@@ -18,10 +18,13 @@ pub(crate) const MAX_REQUEST_BYTES: u32 = 4 * 1024 * 1024;
 
 /// More requests than the broker runs and queues at once. Retryable.
 pub(crate) const BUSY: &str = "plugin_broker_busy";
+
 /// The request frame declared a body over [`MAX_REQUEST_BYTES`].
 pub(crate) const REQUEST_TOO_LARGE: &str = "plugin_broker_request_too_large";
+
 /// The request body is not a version-1 request object.
 pub(crate) const INVALID_REQUEST: &str = "plugin_broker_invalid_request";
+
 /// The run does not authorize this call. The broker admits a plugin tool, one
 /// of the read-only `github.*` built-ins, a claimed worker's owner call, or
 /// a resident cycle's ship, raise, land or move to
@@ -29,8 +32,10 @@ pub(crate) const INVALID_REQUEST: &str = "plugin_broker_invalid_request";
 /// plugin's grants refuse, and a request naming a cwd or workspace outside the
 /// run all answer with this code.
 const REFUSED: &str = "plugin_broker_refused";
+
 /// The tool's input does not satisfy its schema.
 const INVALID_INPUT: &str = "plugin_broker_invalid_input";
+
 /// The call was authorized but could not complete: the backend failed,
 /// timed out, or answered with something other than its envelope.
 const CALL_FAILED: &str = "plugin_broker_call_failed";
@@ -297,6 +302,7 @@ pub(crate) fn call_error_response(error: &OrbitError, action_key: Option<&str>) 
         OrbitError::InvalidInput(_)
         | OrbitError::InvalidInputDiagnostic { .. }
         | OrbitError::UnknownWorkspaceSelector(_)
+        | OrbitError::RequeueReasonRequired
         | OrbitError::ClaimRefused { .. } => INVALID_INPUT,
         _ => CALL_FAILED,
     };

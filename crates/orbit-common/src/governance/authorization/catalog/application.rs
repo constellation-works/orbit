@@ -100,49 +100,127 @@ pub const APPLICATION_TASK_SHOW_FIELDS: &[&str] = &[
     "execution_summary",
 ];
 
-/// Input-dependent floors: a tool input carrying `field` additionally
-/// requires the governed operation `operation`, beside the tool's own row.
-/// The tool chokepoint applies each one; application consent reads them to
-/// refuse such inputs outright.
-pub const INPUT_DEPENDENT_OPERATION_FLOORS: &[(&str, &str, &str)] = &[
-    (
+/// How an operator repeats a pilot assessment the caller was refused.
+pub const TASK_REPILOT_REMEDY: &str = "An operator can run `orbit task repilot <task-id>` on \
+     the owning workspace outside a managed activity.";
+
+/// Input-dependent floors. The tool chokepoint applies each one whose
+/// trigger the input meets; application consent reads them by field name to
+/// refuse such inputs outright, whatever their value.
+pub const INPUT_DEPENDENT_OPERATION_FLOORS: &[InputOperationFloor] = &[
+    floor(
         "orbit.pipeline.invoke",
         "default_input",
         "orbit.routine.control",
+        InputFloorTrigger::True,
     ),
-    (
+    floor(
         "orbit.auto_task.update",
         "expected_enabled",
         "orbit.routine.control",
+        InputFloorTrigger::Present,
     ),
-    (
+    floor(
         "orbit.auto_task.mint",
         "acknowledge_unconditional",
         "orbit.routine.control",
+        InputFloorTrigger::Present,
     ),
-    (
+    // [granted-tools §1] A grant lifts an activity's deny list, so writing
+    // one is operator authority. Keyed on presence: an empty list clears a
+    // grant, which is a change. An auto-task definition's grant is copied to
+    // every task it mints.
+    floor(
         "orbit.task.add",
         "granted_tools",
         TASK_GRANT_TOOLS_OPERATION_ID,
+        InputFloorTrigger::Present,
     ),
-    (
+    floor(
         "orbit.task.update",
         "granted_tools",
         TASK_GRANT_TOOLS_OPERATION_ID,
+        InputFloorTrigger::Present,
     ),
-    (
+    floor(
         "orbit.auto_task.add",
         "granted_tools",
         TASK_GRANT_TOOLS_OPERATION_ID,
+        InputFloorTrigger::Present,
     ),
-    (
+    floor(
         "orbit.auto_task.update",
         "granted_tools",
         TASK_GRANT_TOOLS_OPERATION_ID,
+        InputFloorTrigger::Present,
     ),
-    ("orbit.task.update", "repilot", "orbit.task.repilot"),
-    ("orbit.auto_task.list", "view", "orbit.workflow.run.show"),
+    InputOperationFloor {
+        remedy: Some(TASK_REPILOT_REMEDY),
+        handler_records: true,
+        ..floor(
+            "orbit.task.update",
+            "repilot",
+            "orbit.task.repilot",
+            InputFloorTrigger::True,
+        )
+    },
+    floor(
+        "orbit.auto_task.list",
+        "view",
+        "orbit.workflow.run.show",
+        InputFloorTrigger::Equals("bounded"),
+    ),
 ];
+
+/// When an input field triggers an [`InputOperationFloor`] at the tool
+/// chokepoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputFloorTrigger {
+    /// The field is present, whatever its value: an empty list still writes.
+    Present,
+    /// The field is the JSON boolean `true`.
+    True,
+    /// The field is this JSON string.
+    Equals(&'static str),
+}
+
+/// One input-dependent floor: a `tool` input whose `field` meets `trigger`
+/// additionally requires the governed operation `operation`, beside the
+/// tool's own row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputOperationFloor {
+    /// Canonical built-in tool name.
+    pub tool: &'static str,
+    /// Input field the floor reads.
+    pub field: &'static str,
+    /// Governed operation the input additionally requires.
+    pub operation: &'static str,
+    /// Value condition under which the chokepoint applies the floor.
+    pub trigger: InputFloorTrigger,
+    /// Sentence appended to a capability denial of this floor.
+    pub remedy: Option<&'static str>,
+    /// The handler this input reaches records its own decision on
+    /// `operation`, so the chokepoint refuses without recording a success and
+    /// the audit trail counts the authorization once.
+    pub handler_records: bool,
+}
+
+impl InputOperationFloor {
+    /// Whether a `tool` call with `input` meets this floor.
+    pub fn applies(&self, tool: &str, input: &serde_json::Value) -> bool {
+        if self.tool != tool {
+            return false;
+        }
+        let Some(value) = input.get(self.field) else {
+            return false;
+        };
+        match self.trigger {
+            InputFloorTrigger::Present => true,
+            InputFloorTrigger::True => value.as_bool() == Some(true),
+            InputFloorTrigger::Equals(expected) => value.as_str() == Some(expected),
+        }
+    }
+}
 
 /// One row of the closed built-in application-consent ceiling. A consent may
 /// narrow a row, never exceed it; a built-in without a row is refused. Every
@@ -161,6 +239,22 @@ pub struct ApplicationOperationCeiling {
     pub constrained_callback: bool,
     /// Fields a constrained operation may list.
     pub constrained_fields: &'static [&'static str],
+}
+
+const fn floor(
+    tool: &'static str,
+    field: &'static str,
+    operation: &'static str,
+    trigger: InputFloorTrigger,
+) -> InputOperationFloor {
+    InputOperationFloor {
+        tool,
+        field,
+        operation,
+        trigger,
+        remedy: None,
+        handler_records: false,
+    }
 }
 
 /// The ceiling row for a built-in tool, or `None` when application consent
@@ -196,11 +290,11 @@ pub fn application_operator_floored<'a>(
     fields.any(|field| {
         INPUT_DEPENDENT_OPERATION_FLOORS
             .iter()
-            .filter(|(floored, input, _)| *floored == tool && *input == field)
-            .any(|(_, _, operation)| {
+            .filter(|floor| floor.tool == tool && floor.field == field)
+            .any(|floor| {
                 GOVERNED_OPERATIONS
                     .iter()
-                    .any(|row| row.id == *operation && operator_floor(row))
+                    .any(|row| row.id == floor.operation && operator_floor(row))
             })
     })
 }

@@ -1,26 +1,27 @@
 //! The forge a task's terminal decision closes Orbit-authored PRs through.
 //!
 //! When a task lands, is rejected or is archived, Core closes the delivery
-//! and `[BLOCKED]` PRs Orbit opened for it (`application::task::pr_closure`),
+//! and `[BLOCKED]` PRs Orbit opened for it (`app::task::pr_closure`),
 //! and an owner drain checks a dead delivery leaf's PR is still open before
 //! it adopts the leaf. When an operator merges a task's delivery PR outside
 //! Orbit, Core settles the task from that merge
-//! (`application::task::external_merge`). The blocked-task triage re-requests
+//! (`app::task::external_merge`). The blocked-task triage re-requests
 //! the failed checks on a blocked task's PR head. Those policies only need a few
 //! forge operations, so they reach them through [`TaskPrForge`] rather than
 //! the `gh` CLI directly: production uses [`GhTaskPrForge`], and fixtures
 //! inject a fake forge. A resident holding the merge right lands a task's
-//! delivery PR through it (`application::task::external_merge`). No operation
+//! delivery PR through it (`app::task::external_merge`). No operation
 //! deletes a branch.
 
 pub mod refresh;
 mod rerun;
 
 mod review_delivery;
+mod rollup;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_engine::{CheckState, classify_rollup_context};
+use orbit_engine::CheckState;
 use orbit_exec::ExecRequest;
 use orbit_types::plugin::is_full_commit_id;
 use orbit_types::workflow::MergeMessage;
@@ -249,6 +250,13 @@ pub trait TaskPrForge: Send + Sync {
         Ok(None)
     }
 
+    /// The last cached review-delivery observation for pull request `number`,
+    /// including one older than a live read's freshness window. Never calls
+    /// the forge. `None` when this forge has no observation cached.
+    fn cached_review_delivery(&self, _repo_root: &Path, _number: u64) -> Option<ReviewDelivery> {
+        None
+    }
+
     /// Re-request the checks that failed on exactly commit `head_sha` of pull
     /// request `number`, returning acknowledged requests and any uncertain
     /// request. Errors must occur before a request is attempted; once one is
@@ -364,7 +372,7 @@ impl GhTaskPrForge {
     pub fn new(env: &orbit_common::Env) -> Self {
         Self {
             env: env.clone(),
-            review_deliveries: Default::default(),
+            review_deliveries: review_delivery::ReviewDeliveryCache::shared(),
         }
     }
 }
@@ -378,6 +386,10 @@ impl TaskPrForge for GhTaskPrForge {
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
         self.review_deliveries
             .read(&self.env, repo_root, number, deadline)
+    }
+
+    fn cached_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
+        self.review_deliveries.cached(repo_root, number)
     }
 
     fn lease_pull_request(
@@ -501,24 +513,9 @@ impl TaskPrForge for GhTaskPrForge {
         repo_root: &Path,
         number: u64,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        let Some(pull) = open_pull_request_document(&self.env, repo_root, number)? else {
+        let Some((_, blockers)) = known_mergeability_blockers(&self.env, repo_root, number)? else {
             return Ok(None);
         };
-        // Unknown mergeability is its own answer: callers that merge or defer
-        // must not treat it as a conflict, a clean merge, or an unreadable
-        // rollup. Check reads use `pull_request_required_checks` instead.
-        if pull.get("mergeable").and_then(Value::as_str) == Some("UNKNOWN") {
-            return Err(OrbitError::PullRequestMergeabilityUnknown { number });
-        }
-        if !matches!(
-            pull.get("mergeable").and_then(Value::as_str),
-            Some("MERGEABLE" | "CONFLICTING")
-        ) {
-            return Err(unreadable_pull_request_blockers(number));
-        }
-        let mut blockers = pull_request_blockers_from_json(number, &pull)
-            .ok_or_else(|| unreadable_pull_request_blockers(number))?;
-        populate_requires_status_checks(&self.env, repo_root, &pull, &mut blockers);
         Ok(Some(blockers))
     }
 
@@ -527,21 +524,10 @@ impl TaskPrForge for GhTaskPrForge {
         repo_root: &Path,
         number: u64,
     ) -> Result<Option<HandoffLandingPullRequest>, OrbitError> {
-        let Some(pull) = open_pull_request_document(&self.env, repo_root, number)? else {
+        let Some((pull, blockers)) = known_mergeability_blockers(&self.env, repo_root, number)?
+        else {
             return Ok(None);
         };
-        if pull.get("mergeable").and_then(Value::as_str) == Some("UNKNOWN") {
-            return Err(OrbitError::PullRequestMergeabilityUnknown { number });
-        }
-        if !matches!(
-            pull.get("mergeable").and_then(Value::as_str),
-            Some("MERGEABLE" | "CONFLICTING")
-        ) {
-            return Err(unreadable_pull_request_blockers(number));
-        }
-        let mut blockers = pull_request_blockers_from_json(number, &pull)
-            .ok_or_else(|| unreadable_pull_request_blockers(number))?;
-        populate_requires_status_checks(&self.env, repo_root, &pull, &mut blockers);
         let base_branch = pull
             .get("baseRefName")
             .and_then(Value::as_str)
@@ -826,6 +812,30 @@ fn open_pull_request_document(
     Ok(Some(pull))
 }
 
+/// Blockers of open pull request `number` with known mergeability, beside
+/// the document they were read from. Unknown mergeability is its own answer:
+/// callers that merge or defer must not treat it as a conflict, a clean
+/// merge, or an unreadable rollup. Check reads use
+/// `pull_request_required_checks` instead.
+fn known_mergeability_blockers(
+    env: &orbit_common::Env,
+    repo_root: &Path,
+    number: u64,
+) -> Result<Option<(Value, PullRequestBlockers)>, OrbitError> {
+    let Some(pull) = open_pull_request_document(env, repo_root, number)? else {
+        return Ok(None);
+    };
+    match pull.get("mergeable").and_then(Value::as_str) {
+        Some("UNKNOWN") => return Err(OrbitError::PullRequestMergeabilityUnknown { number }),
+        Some("MERGEABLE" | "CONFLICTING") => {}
+        _ => return Err(unreadable_pull_request_blockers(number)),
+    }
+    let mut blockers = pull_request_blockers_from_json(number, &pull)
+        .ok_or_else(|| unreadable_pull_request_blockers(number))?;
+    populate_requires_status_checks(env, repo_root, &pull, &mut blockers);
+    Ok(Some((pull, blockers)))
+}
+
 fn unreadable_pull_request_blockers(number: u64) -> OrbitError {
     OrbitError::Execution(format!(
         "gh api graphql did not report the author, head, mergeability and complete \
@@ -837,43 +847,25 @@ fn unreadable_pull_request_blockers(number: u64) -> OrbitError {
 /// true only for `CONFLICTING`; `UNKNOWN` and any other spelling are not a
 /// conflict, and a missing mergeability field does not hide the checks. A
 /// head the rollup does not describe, or a truncated rollup, cannot be
-/// judged, so neither is reported as no blocker. Every context must say
+/// judged, so neither is reported as no blocker; nor is an empty head SHA
+/// or an omitted rollup, while an explicit `null` rollup reports no checks.
+/// A required context without a usable name or context is kept as
+/// `unnamed check`. Every context must say
 /// whether it is required: an unreadable flag cannot prove a failed or
 /// unfinished check optional.
 fn pull_request_blockers_from_json(number: u64, pull: &Value) -> Option<PullRequestBlockers> {
-    let head_sha = pull.get("headRefOid")?.as_str()?.to_string();
+    let rollup = rollup::head_rollup(pull)?;
+    let head_sha = rollup.head_sha.to_string();
     let conflicting = pull.get("mergeable").and_then(Value::as_str) == Some("CONFLICTING");
-    let commit = pull.pointer("/commits/nodes/0/commit")?;
-    if commit.get("oid")?.as_str()? != head_sha {
-        return None;
-    }
     let mut failed_required_checks = Vec::new();
     let mut pending_required_checks = Vec::new();
     let mut passed_required_checks = Vec::new();
-    if let Some(contexts) = commit
-        .get("statusCheckRollup")
-        .filter(|rollup| !rollup.is_null())
-        .map(|rollup| rollup.get("contexts"))
-    {
-        let contexts = contexts?;
-        if contexts.pointer("/pageInfo/hasNextPage")?.as_bool()? {
-            return None;
-        }
-        for context in contexts.get("nodes")?.as_array()? {
-            if !context.get("isRequired")?.as_bool()? {
-                continue;
-            }
-            let name = context
-                .get("name")
-                .or_else(|| context.get("context"))
-                .and_then(Value::as_str)
-                .unwrap_or("unnamed check")
-                .to_string();
-            match classify_rollup_context(context) {
-                Some(CheckState::Failed) => failed_required_checks.push(name),
-                Some(CheckState::Passed) => passed_required_checks.push(name),
-                Some(CheckState::Pending) | None => pending_required_checks.push(name),
-            }
+    for check in rollup.required_checks()? {
+        let name = check.name.unwrap_or("unnamed check").to_string();
+        match check.state {
+            Some(CheckState::Failed) => failed_required_checks.push(name),
+            Some(CheckState::Passed) => passed_required_checks.push(name),
+            Some(CheckState::Pending) | None => pending_required_checks.push(name),
         }
     }
     let requires_status_checks = if !failed_required_checks.is_empty()
@@ -1022,6 +1014,19 @@ fn populate_requires_status_checks(
             blockers.unreported_required_checks.push(name);
         }
     }
+}
+
+/// Run lease lifetime maintenance with this runtime's forge.
+pub fn sweep_lease_lifetimes(
+    runtime: &crate::RuntimeKernel,
+    deadline: std::time::Instant,
+) -> Result<(), OrbitError> {
+    crate::stored::locks::lease::sweep_lease_lifetimes(runtime, deadline, &|repo, binding| {
+        runtime
+            .task_pr_forge()
+            .lease_pull_request(repo, binding)
+            .map(|pull| pull.map(|pull| (pull.merged, pull.base_branch, pull.number)))
+    })
 }
 
 #[cfg(test)]

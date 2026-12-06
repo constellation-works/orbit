@@ -14,12 +14,14 @@ mod probes;
 pub mod resource;
 pub mod signal;
 
+use orbit_store::ExecutorDefDirStamp;
 use orbit_store::FileStore;
 use orbit_store::skill_store::SkillDirs;
 use orbit_tools::ToolRegistry;
-use std::collections::BTreeMap;
+use orbit_types::task::HostOs;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use self::admission::{AdmissionPolicy, CachedPolicy};
@@ -58,9 +60,17 @@ impl OrbitExecutionAssets {
 
 /// The last tree each run passed full required validation on, by run id.
 pub(crate) type ValidatedTrees = Arc<Mutex<BTreeMap<String, orbit_engine::ValidatedTree>>>;
+
 /// When each pull request was last checked for an out-of-run repair, by
 /// pull request number.
 pub(crate) type PrRepairChecks = Arc<Mutex<BTreeMap<u64, Instant>>>;
+
+pub(crate) type DeclaredExecutorHostOs = Arc<BTreeMap<String, BTreeSet<HostOs>>>;
+
+pub(crate) struct CachedExecutorHostOs {
+    pub(crate) stamp: ExecutorDefDirStamp,
+    pub(crate) declared: DeclaredExecutorHostOs,
+}
 
 /// The layer an operation that starts, validates or lands work runs against.
 #[derive(Clone)]
@@ -82,6 +92,8 @@ pub struct Host {
     pub(crate) host_load: Arc<HostLoadProbe>,
     pub(crate) admission_policy: Arc<Mutex<Option<CachedPolicy>>>,
     pub(crate) admission_policy_snapshot: Option<Arc<AdmissionPolicy>>,
+    pub(crate) executor_host_os: Arc<Mutex<Option<CachedExecutorHostOs>>>,
+    pub(crate) executor_host_os_snapshot: Option<Arc<OnceLock<DeclaredExecutorHostOs>>>,
     /// The home whose headless browser kit admission reads for `ui` tasks.
     /// `None` is the current user's, read again on every admission pass; a
     /// fixture points it at a home it controls.
@@ -122,6 +134,8 @@ impl Host {
             host_load: Arc::default(),
             admission_policy: Arc::default(),
             admission_policy_snapshot: None,
+            executor_host_os: Arc::default(),
+            executor_host_os_snapshot: None,
             browser_kit_home,
             claim_known_red_budget: Duration::from_secs(600),
             validated_trees: Arc::default(),

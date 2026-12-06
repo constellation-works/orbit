@@ -38,9 +38,13 @@ re-diagnosing the same problem.
 
 ## Record shape
 
-Records live in Orbit's store, keyed by `(workspace_id, friction_id)` — IDs are
-workspace-local and monthly (`F<YYYY>-<MM>-<NNN>`), so the same ID in two
-workspaces is two unrelated records. Agents write them through
+Records live in Orbit's store. Each has a permanent canonical ID (`FR-0001`,
+unique on the owner hub) and a legacy monthly ID (`F<YYYY>-<MM>-<NNN>`) that is
+unique only inside the workspace that filed it, so the same monthly ID in two
+workspaces names two unrelated records. Prefer the canonical ID in links,
+comments and handoffs; quote a legacy ID with its workspace
+(`<workspace>:<monthly-id>`). Every issued monthly ID stays a permanent alias
+of its canonical ID. Agents write them through
 `orbit.friction` (actions `add` and `update`) and read them through
 `orbit.search` (kind `friction`); the `orbit friction` CLI serves people.
 
@@ -99,6 +103,46 @@ then ID. It returns up to 1000 hits by default (also the maximum `limit`); each
 hit carries the full friction `record` (tags, model, `during_task`,
 `rehome_to`), and a `notes` entry reports a listing cut off at `limit`.
 
+Origin and applicability are different filters. `origin` is the workspace that
+filed the report and never changes; `applies_to` is the workspace a
+`workspace:<name>` tag says the report is specific to, wherever it was filed.
+Use `origin` for what one repository's agents hit and `applies_to` for what
+affects one repository. Filing a second report for a problem someone else
+already filed is correct: each occurrence stays its own record.
+
+To search across origins, include `"scope":"shared"` with a host Operator
+grant; only that combination extends the query beyond the bound workspace.
+An ordinary workspace-local friction call without `scope`, `origin`,
+`applies_to`, a positive `offset`, or a federated workspace selector
+(`workspaces` / `all_workspaces`) reads only the bound workspace and omits
+`workspace`. A hub-filtered friction call (one that sets `scope`,
+`origin`, `applies_to`, or a positive offset (`offset > 0`)) returns hits
+with `workspace` populated (`workspace.workspace_id` names the origin), even
+when the read stays within the bound workspace. A federated search
+(`workspaces` or
+`all_workspaces: true`) with a host Operator grant likewise returns hits from
+other workspaces with `workspace` populated. `offset: 0` alone does not select
+the hub path; without another hub filter, ordinary first-page hits omit
+`workspace`. Shared listings (without
+`query`) also include the origin at `record.workspace_id`. Use
+`origin` to filter where a report was filed and `applies_to` to filter its
+workspace applicability. Both accept a workspace name or stable ID. Use
+`offset` with `limit` to page through authorized matches. The CLI list and
+dashboard API provide the same filters.
+
+A hit carries its workspace-scoped monthly `id` and, when one exists, its
+`canonical_id`. Scope never grants access: a record outside the caller's
+visibility is absent from results and counts, and answers a lookup as if it
+did not exist, so never copy a record's details into a workspace the reader
+cannot see.
+
+`orbit_friction` action `stats` accepts the same scope and workspace filters.
+Use `month`, `from`, or `to` to bound the report and completion period.
+Applicability filters return counts without rates.
+With a date filter, pending task completion history in any selected origin
+leaves friction counts available but omits task totals and rates. The report
+includes an `incomplete period coverage` note.
+
 The human `orbit friction list` command and the dashboard show search guidance
 notes. `orbit friction list --json` remains a bare record array for
 compatibility.
@@ -122,6 +166,9 @@ taxonomy.
 
 The refusal names each unknown tag and lists the valid tags, and nothing
 is recorded. Run `orbit friction tags` to see the accepted vocabulary before filing.
+To record applicability, include a tag such as `workspace:orbit`. The owner
+resolves it to a workspace ID. It follows renames and leaves the report's
+origin and permissions intact.
 Re-homing is the exception: a tag the owning taxonomy does not define is dropped,
 not refused (see [Re-homing](#re-homing-a-friction-to-its-owning-workspace)).
 
@@ -162,7 +209,8 @@ cause, give that task
 friction IDs are workspace-local: auto-resolve looks up that ID only in the
 task's workspace and records `resolved_by_task` when the task reaches `done`.
 
-IDs are not global. Filing the task does not itself resolve anything — the
+Relations and description citations use the monthly ID in the task's own
+workspace; IDs without a workspace stay local. Filing the task does not itself resolve anything — the
 record stays open until the fix lands. Owner-side landing also recognizes
 valid friction IDs in the task description and acceptance criteria, deduplicated
 with its `resolves` relations. This includes background citations: keep
@@ -281,10 +329,25 @@ orbit search "<terms>" --kind friction        # lexical friction search
 The `orbit friction` commands above are for people at a terminal. They are not
 `orbit.friction` actions, and that tool refuses `show`, `list` and `comment`. An
 MCP session or `orbit tool run` caller reads and lists only through
-`orbit.search`. `{"kind":"friction","query":"<ID>","all":true}` reads one record.
+`orbit.search`. `{"kind":"friction","query":"<ID>","all":true,"scope":"shared"}`
+searches for matching friction records across visible origins.
 
-The query is a substring match over several fields, so take the hit whose `id`
-equals `<ID>`. `all` is required to reach a triaged or resolved record, since a
+The query is a substring match over several fields, so take the hit whose
+`canonical_id` or `id` equals `<ID>`. A legacy ID shared by several workspaces
+can return one hit per origin; with shared scope, choose the hit by
+`workspace.workspace_id`. Query hits omit `record`; on a shared listing without
+`query`, the origin is also available at `record.workspace_id`. Over the CLI,
+a canonical or qualified legacy ID selects one record directly, and an update
+or resolve through either form changes the same record:
+
+```bash
+orbit friction show FR-0001
+orbit friction show <workspace>:<monthly-id>   # legacy, qualified
+orbit friction resolve FR-0001
+```
+
+A bare legacy ID means the caller's own workspace; when that workspace has no
+such record, the command lists the qualified addresses instead of guessing. `all` is required to reach a triaged or resolved record, since a
 query otherwise defaults to open records. Omit `query` to list them, across every
 status.
 

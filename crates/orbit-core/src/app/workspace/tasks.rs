@@ -11,7 +11,6 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 use orbit_common::OrbitError;
 use serde_json::Value;
@@ -21,9 +20,11 @@ use super::{
     AggregateTaskRow, AggregateTaskSection, AggregateWorkspaceSource, UnavailableWorkspace,
 };
 use crate::Core;
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::{
     TaskCandidateKey, TaskCandidateKeys, TaskListFilter, TaskListQuery, TaskRow,
 };
+use crate::fan_out::{available_workers, fan_out};
 
 /// Upper bound on the scoped threads one aggregate task read fans out to.
 /// Each workspace read is independent (its own runtime and store), so the
@@ -93,22 +94,26 @@ fn select_candidates(
             workspace_core(bound, &workspace.source).ok().map(|_| index)
         })
         .collect();
-    let opened_results = fan_out(opened_indices.len(), |slot| {
-        let index = opened_indices[slot];
-        let workspace = &request.workspaces[index];
-        let core = match workspace_core(bound, &workspace.source) {
-            Ok(core) => core,
-            Err(error) => return Err(error.to_string()),
-        };
-        workspace_candidates(
-            core,
-            workspace.id,
-            &request.sections,
-            index,
-            request.resume_index,
-            batch_indexed,
-        )
-    });
+    let opened_results = fan_out(
+        opened_indices.len(),
+        available_workers(MAX_AGGREGATE_FAN_OUT),
+        |slot| {
+            let index = opened_indices[slot];
+            let workspace = &request.workspaces[index];
+            let core = match workspace_core(bound, &workspace.source) {
+                Ok(core) => core,
+                Err(error) => return Err(error.to_string()),
+            };
+            workspace_candidates(
+                core,
+                workspace.id,
+                &request.sections,
+                index,
+                request.resume_index,
+                batch_indexed,
+            )
+        },
+    );
     transpose_selections(&request.workspaces, request.sections.len(), opened_results)
 }
 
@@ -160,10 +165,8 @@ fn workspace_candidates(
         .map(|section| section_filter(section, workspace_index, resume_index))
         .collect();
     let pages = if batch_indexed {
-        let indexed = core
-            .runtime()
-            .observe_task_candidate_key_pages(&filters)
-            .map_err(|error| {
+        let indexed =
+            task::observe_task_candidate_key_pages(core.runtime(), &filters).map_err(|error| {
                 tracing::warn!(
                     workspace = %workspace_id,
                     %error,
@@ -229,12 +232,15 @@ fn section_keys(
 ) -> Result<TaskCandidateKeys, OrbitError> {
     let runtime = core.runtime();
     if pilot_warnings {
-        let page = runtime.query_task_rows(&TaskListQuery {
-            filter: filter.clone(),
-            pilot_warnings: true,
-            limit,
-            ..Default::default()
-        })?;
+        let page = task::query_task_rows(
+            runtime,
+            &TaskListQuery {
+                filter: filter.clone(),
+                pilot_warnings: true,
+                limit,
+                ..Default::default()
+            },
+        )?;
         return Ok(TaskCandidateKeys {
             items: page
                 .items
@@ -248,7 +254,7 @@ fn section_keys(
             total_without_cursor: page.total_without_cursor,
         });
     }
-    if let Some(keys) = runtime.observe_task_candidate_keys(filter, limit)? {
+    if let Some(keys) = task::observe_task_candidate_keys(runtime, filter, limit)? {
         return Ok(keys);
     }
     observed_keys(core, filter, limit)
@@ -259,7 +265,7 @@ fn observed_keys(
     filter: &TaskListFilter,
     limit: usize,
 ) -> Result<TaskCandidateKeys, OrbitError> {
-    let page = core.runtime().observe_task_candidates(filter, limit)?;
+    let page = task::observe_task_candidates(core.runtime(), filter, limit)?;
     Ok(TaskCandidateKeys {
         items: page
             .items
@@ -428,8 +434,7 @@ fn read_dependency_statuses(
     };
     let core = workspace_core(bound, &request.workspaces[first_row.workspace_index].source)
         .map_err(|error| OrbitError::Execution(error.to_string()))?;
-    core.runtime()
-        .dependency_status_index(rows.iter().map(|entry| &entry.row.task))
+    task::dependency_status_index(core.runtime(), rows.iter().map(|entry| &entry.row.task))
 }
 
 fn group_candidates_by_workspace(
@@ -451,7 +456,7 @@ fn hydrate_workspace_rows(core: &Core, ids: &[String]) -> WorkspaceRowBatch {
     let runtime = core.runtime();
     let rows: Vec<_> = ids
         .iter()
-        .map(|id| runtime.get_listed_task_row(id))
+        .map(|id| task::get_listed_task_row(runtime, id))
         .collect();
     let read = || {
         rows.iter()
@@ -496,48 +501,4 @@ fn record_unavailable(
             error,
         });
     }
-}
-
-/// Run `work(index)` for every index in `0..count` on up to
-/// [`MAX_AGGREGATE_FAN_OUT`] scoped threads, returning results in index order.
-/// Each worker claims the next unclaimed index so one slow workspace delays no
-/// other. A panicking worker re-raises in the caller.
-fn fan_out<T>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T>
-where
-    T: Send,
-{
-    if count <= 1 {
-        return (0..count).map(work).collect();
-    }
-    let workers = std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(4)
-        .min(MAX_AGGREGATE_FAN_OUT)
-        .min(count);
-    let next_index = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        let handles = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut claimed = Vec::new();
-                    loop {
-                        let index = next_index.fetch_add(1, AtomicOrdering::Relaxed);
-                        if index >= count {
-                            return claimed;
-                        }
-                        claimed.push((index, work(index)));
-                    }
-                })
-            })
-            .collect::<Vec<_>>();
-        let mut results = Vec::with_capacity(count);
-        for handle in handles {
-            match handle.join() {
-                Ok(claimed) => results.extend(claimed),
-                Err(payload) => std::panic::resume_unwind(payload),
-            }
-        }
-        results.sort_unstable_by_key(|(index, _)| *index);
-        results.into_iter().map(|(_, result)| result).collect()
-    })
 }

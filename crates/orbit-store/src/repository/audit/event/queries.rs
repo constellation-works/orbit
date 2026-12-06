@@ -7,7 +7,7 @@ use orbit_types::telemetry::AuditEvent;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::row::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
-use super::{param_refs, since_tool_filter, where_clause};
+use super::{SqlParams, param_refs, since_tool_filter, where_clause};
 use crate::contract::AuditEventFilter;
 
 pub(super) fn execution_exists(conn: &Connection, execution_id: &str) -> Result<bool, OrbitError> {
@@ -19,10 +19,7 @@ pub(super) fn execution_exists(conn: &Connection, execution_id: &str) -> Result<
     .map_err(sqlite_store_error)
 }
 
-pub(super) fn list(
-    conn: &Connection,
-    filter: &AuditEventFilter,
-) -> Result<Vec<AuditEvent>, OrbitError> {
+fn filter_conditions(filter: &AuditEventFilter) -> (Vec<String>, SqlParams) {
     let (mut conditions, mut param_values) =
         since_tool_filter(filter.since.as_ref(), filter.tool_name.as_deref());
     if let Some(ref target_type) = filter.target_type {
@@ -96,7 +93,26 @@ pub(super) fn list(
         ));
         param_values.push(Box::new(entry_execution_id.clone()));
     }
+    (conditions, param_values)
+}
 
+pub(super) fn count_filtered(
+    conn: &Connection,
+    filter: &AuditEventFilter,
+) -> Result<i64, OrbitError> {
+    let (conditions, param_values) = filter_conditions(filter);
+    let where_clause = where_clause(&conditions);
+    let sql = format!("SELECT COUNT(*) FROM audit_events {where_clause}");
+    let param_refs = param_refs(&param_values);
+    conn.query_row(&sql, param_refs.as_slice(), |row| row.get(0))
+        .map_err(sqlite_store_error)
+}
+
+pub(super) fn list(
+    conn: &Connection,
+    filter: &AuditEventFilter,
+) -> Result<Vec<AuditEvent>, OrbitError> {
+    let (conditions, mut param_values) = filter_conditions(filter);
     let where_clause = where_clause(&conditions);
 
     let limit = if filter.limit == 0 {

@@ -1,9 +1,9 @@
 //! The dashboard's task rows and task detail. A detail builds on the show
 //! record every read surface shares
-//! ([`task_show_json`](crate::application::task::task_show_json)) and adds
+//! ([`task_show_json`](crate::app::task::task_show_json)) and adds
 //! only the dashboard's own extras, through the shared core enrichment. List
 //! rows and the detail both carry the same `riskiness` object, estimated
-//! from one [`TaskRiskinessModel`] the dashboard caches and lends each read.
+//! from one [`TaskRiskinessEstimator`] the dashboard caches and lends each read.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,13 +13,13 @@ use orbit_types::identity::HumanCrew;
 use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
 
-use crate::app::codebase::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessModel};
-use crate::application::task::TaskAutomationPort;
-use crate::application::task::{
-    self, DashboardPageReads, PullRequestLinks, TaskOsReadout, TaskRow,
-    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
+use crate::app::task::{
+    DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
     summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
 };
+use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
+use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
+use crate::app::task::{TaskAgentPort, TaskAutomationPort, TaskRunReadPort};
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::{OrbitError, OrbitRuntime, ResolvedCrewProjection, Task, TaskStatus};
 
@@ -66,7 +66,7 @@ pub(super) struct TaskListProjection {
     /// Reads the origin remote once, on the page's first unlinked PR ref.
     pull_request_links: PullRequestLinks,
     /// The page's riskiness model; `None` when it is unavailable.
-    riskiness: Option<Arc<TaskRiskinessModel>>,
+    riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
 }
 
 impl TaskListProjection {
@@ -85,7 +85,7 @@ impl TaskListProjection {
         }
     }
 
-    pub(super) fn with_riskiness(mut self, model: Option<Arc<TaskRiskinessModel>>) -> Self {
+    pub(super) fn with_riskiness(mut self, model: Option<Arc<dyn TaskRiskinessEstimator>>) -> Self {
         self.riskiness = model;
         self
     }
@@ -108,6 +108,7 @@ impl TaskListProjection {
     /// it itself otherwise.
     pub(super) fn detail_page_reads(&self) -> DashboardPageReads<'_> {
         DashboardPageReads {
+            defer_decision_options: true,
             pull_request_links: Some(&self.pull_request_links),
             active_triage: self.active_triage.get().and_then(|read| read.as_ref().ok()),
             preparing: Some(&self.preparing),
@@ -151,13 +152,16 @@ impl TaskListProjection {
             .iter()
             .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
         {
-            let open = super::observe_open_decisions_json_in(
-                runtime,
-                task,
-                &row.history,
-                &row.comments,
-                &row.artifacts,
-            )?;
+            let open = super::open_decision_summaries_json(
+                &super::observe_local_task_decision_requests_in(
+                    runtime,
+                    task,
+                    &row.history,
+                    &row.comments,
+                    &row.artifacts,
+                    chrono::Utc::now(),
+                )?,
+            );
             if open.as_array().is_some_and(|items| !items.is_empty()) {
                 object.insert("open_decisions".into(), open);
             }
@@ -220,7 +224,7 @@ impl TaskListProjection {
         let triage = self
             .active_triage
             .get_or_init(|| {
-                task::active_task_triage_map(runtime).map_err(|error| error.to_string())
+                super::active_task_triage_map(runtime).map_err(|error| error.to_string())
             })
             .as_ref()
             .map_err(|error| OrbitError::Execution(error.clone()))?;
@@ -285,7 +289,10 @@ pub(super) fn stamp_human_crew_from_runtime(
 
 /// A task's `riskiness` object: the model's estimate, or `unavailable` with
 /// a null probability when no model could be built.
-pub(super) fn task_riskiness_json(model: Option<&TaskRiskinessModel>, task: &Task) -> Value {
+pub(super) fn task_riskiness_json(
+    model: Option<&dyn TaskRiskinessEstimator>,
+    task: &Task,
+) -> Value {
     let unavailable = || {
         json!({
             "estimator_version": TASK_RISKINESS_ESTIMATOR_VERSION,
@@ -296,7 +303,7 @@ pub(super) fn task_riskiness_json(model: Option<&TaskRiskinessModel>, task: &Tas
     let Some(model) = model else {
         return unavailable();
     };
-    serde_json::to_value(model.estimate(task)).unwrap_or_else(|error| {
+    model.estimate_json(task).unwrap_or_else(|error| {
         tracing::warn!(task_id = %task.id, %error, "riskiness estimate not serialisable");
         unavailable()
     })
@@ -327,7 +334,7 @@ pub(super) fn task_detail_json(
     runtime: &OrbitRuntime,
     row: &TaskRow,
     status_by_id: &BTreeMap<String, TaskStatus>,
-    riskiness: Option<&TaskRiskinessModel>,
+    riskiness: Option<&dyn TaskRiskinessEstimator>,
     page: &DashboardPageReads<'_>,
     include_candidate: bool,
 ) -> Result<Value, OrbitError> {
@@ -338,29 +345,21 @@ pub(super) fn task_detail_json(
             task_riskiness_json(riskiness, &row.task),
         );
         stamp_human_crew_from_runtime(runtime, object);
-        if let Some(triage) = crate::app::run::escalation_triage_eligibility_json(runtime, row)? {
-            object.insert("escalation_triage".to_string(), triage);
-        }
-        // Detail-only: the stage reads the run and its audit trail, which
-        // list rows never pay for.
-        if let Some(stage) = crate::app::run::job_run_stage(runtime, row)? {
-            object.insert("job_run_stage".to_string(), stage);
-        }
-        if let Some(worktree) = crate::app::run::job_run_worktree(runtime, row)? {
-            object.insert("job_run_worktree".to_string(), worktree);
-        }
+        let job = crate::app::port::TaskJob(runtime);
+        job.attach_task_run_detail(row, object)?;
         // Detail-only: the piloted, reviewed and recovered hands read pilot
         // runs, the review ledger and recovery invocations.
-        let hands = crate::app::agent::task_handled_by(runtime, row);
+        let agent = crate::app::port::TaskAgent(runtime);
+        let hands = agent.task_handled_by(row);
         if !hands.is_empty() {
             object.insert("handled_by".to_string(), Value::Array(hands));
         }
-        let recorded_crews = crate::app::agent::task_recorded_crews(runtime, &row.task);
+        let recorded_crews = agent.task_recorded_crews(&row.task);
         if !recorded_crews.is_empty() {
             object.insert("recorded_crews".to_string(), Value::Object(recorded_crews));
         }
         if include_candidate {
-            match runtime.task_has_discardable_candidate(&row.task) {
+            match super::task_has_discardable_candidate(runtime, &row.task) {
                 Ok(published) => {
                     object.insert("published_candidate".to_string(), Value::Bool(published));
                 }
@@ -373,7 +372,7 @@ pub(super) fn task_detail_json(
                 }
             }
         }
-        super::why_stuck::attach_why_stuck(runtime, row, object)?;
+        job.attach_why_stuck(row, object)?;
     }
     Ok(value)
 }

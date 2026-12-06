@@ -28,9 +28,13 @@ use super::isolated_test;
 
 /// The production claimed PR leaf definition.
 const JOB: &str = "task_claimed_pr_pipeline";
+
 const RUN_ID: &str = "jrun-claimed-review-source";
+
 const NEXT_RUN_ID: &str = "jrun-claimed-review-next";
+
 const REQUEST_ID: &str = "claimed-review-admission";
+
 const NEXT_REQUEST_ID: &str = "claimed-review-requeue";
 
 struct Host {
@@ -413,6 +417,7 @@ fn federated(
     FederatedMcpHost::new(
         vec![Destination::ssh("owner-ssh", owner_machine)],
         std::sync::Arc::new(SshDestinationProbe::new(
+            &orbit_common::Env::capture(),
             follower_machine.to_string(),
             Duration::from_secs(60),
             Duration::from_secs(60),

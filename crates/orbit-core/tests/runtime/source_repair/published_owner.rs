@@ -1,12 +1,13 @@
 //! Public lifecycle regression: publication, observation failure, requeue, adoption.
-use super::*;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::ReviewGate;
 use orbit_engine::{Dispatch, HostEnvironment, RunLifecycle};
 use orbit_types::workflow::{JobRun, PipelineState};
 use std::path::Path;
+
+use super::*;
 
 pub(super) fn save_run(f: &Fixture, run: &JobRun) {
     f.runtime
@@ -338,10 +339,9 @@ esac
 }
 
 pub(super) fn requeue(f: &mut Fixture) {
-    let observed = f
-        .runtime
-        .final_recovery_revision(&f.runtime.get_task(&f.task).unwrap())
-        .unwrap();
+    let observed =
+        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
+            .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -358,9 +358,7 @@ pub(super) fn requeue(f: &mut Fixture) {
     std::thread::scope(|scope| {
         let apply = || {
             barrier.wait();
-            runtime
-                .apply_final_recovery(&request, Some(&output))
-                .unwrap()
+            task::apply_final_recovery(runtime, &request, Some(&output)).unwrap()
         };
         let first = scope.spawn(apply);
         let second = scope.spawn(apply);
@@ -368,9 +366,7 @@ pub(super) fn requeue(f: &mut Fixture) {
         assert_eq!(second.join().unwrap(), FinalRecoveryOutcome::Requeued);
     });
     assert_eq!(
-        f.runtime
-            .apply_final_recovery(&request, Some(&output))
-            .unwrap(),
+        task::apply_final_recovery(&f.runtime, &request, Some(&output)).unwrap(),
         FinalRecoveryOutcome::Requeued,
         "lost reply replays the same durable decision"
     );
@@ -435,9 +431,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     let original_checkout = publication_inner(&mut f, false, false, true);
     let original = serde_json::to_value(&f.source).unwrap();
     let original_log_path = format!("validation/{}/0.json", f.source.run_id);
-    let original_validation = f
-        .runtime
-        .get_task_artifact(&f.task, &original_log_path)
+    let original_validation = task::get_task_artifact(&f.runtime, &f.task, &original_log_path)
         .unwrap()
         .unwrap()
         .content;
@@ -449,8 +443,8 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     let original_branch = f.branch.clone();
     // A current specification is necessary input, but does not itself admit
     // another worker. Only the explicit operator request below grants that.
-    f.runtime.update_task_with_identity(&f.task,
-        orbit_core::application::task::TaskUpdateParams {
+    task::update_task_with_identity(&f.runtime, &f.task,
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("Bounded current specification: reduce redundant fixture work while preserving critical behavioral coverage.".into()),
             ..Default::default()
         }, None, Some("codex".into())).unwrap();
@@ -546,9 +540,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     assert_eq!(adopted["implement"], true);
     assert_eq!(adopted["reused_branch"], original_branch);
     assert_eq!(adopted["prior_pull_request"], "17");
-    let artifact = f
-        .runtime
-        .get_task_artifact(&f.task, &format!("validation/{id}/0.json"))
+    let artifact = task::get_task_artifact(&f.runtime, &f.task, &format!("validation/{id}/0.json"))
         .unwrap()
         .unwrap();
     let validation: Value = serde_json::from_slice(&artifact.content).unwrap();
@@ -559,8 +551,7 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
         "native evidence belongs to the fresh attempt"
     );
     assert_eq!(
-        f.runtime
-            .get_task_artifact(&f.task, &original_log_path)
+        task::get_task_artifact(&f.runtime, &f.task, &original_log_path)
             .unwrap()
             .unwrap()
             .content,
@@ -608,8 +599,8 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
     f.state = orbit_core::app::run::read_run_state(&f.runtime, id)
         .unwrap()
         .unwrap();
-    f.runtime.update_task_with_identity(&f.task,
-        orbit_core::application::task::TaskUpdateParams {
+    task::update_task_with_identity(&f.runtime, &f.task,
+        orbit_core::app::task::TaskUpdateParams {
             description: Some("Second bounded specification after a successful same-PR publication; preserve the original provenance.".into()),
             ..Default::default()
         }, None, Some("codex".into())).unwrap();
@@ -691,12 +682,11 @@ fn successful_publication_with_no_local_commands_stays_review_only() {
         f.branch
     );
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
-        f.runtime
-            .get_task_artifact(&f.task, &format!("validation/{id}/0.json"))
+        task::get_task_artifact(&f.runtime, &f.task, &format!("validation/{id}/0.json"))
             .unwrap()
             .is_none(),
         "no local-command evidence is fabricated when policy configures no commands"
@@ -777,17 +767,17 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
             "policy" => request["source_repair"]["policy_digest"] = json!("obsolete"),
             "source" => request["source_repair"]["binding"]["source_digest"] = json!("forged"),
             "scope" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("unapproved change since inspection".into()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::app::task::TaskUpdateParams {
+                        description: Some("unapproved change since inspection".into()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "live" => {
                 f.source.pid = Some(std::process::id());
@@ -888,8 +878,7 @@ fn successful_rework_refuses_changed_authority_scope_and_publication() {
             .unwrap_err();
         assert!(error.to_string().contains("refused"), "{case}: {error}");
         assert!(
-            !f.runtime
-                .get_task_history(&f.task)
+            !task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "source_repair_reserved"),
@@ -928,8 +917,7 @@ fn successful_rework_reconciles_unknown_spawn_reply() {
     assert_eq!(first["run_id"], second["run_id"]);
     assert_eq!(first["replayed"], true);
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")
@@ -967,8 +955,7 @@ fn successful_rework_binds_current_policy_before_submission_and_source_effects()
         .unwrap_err();
     assert!(error.to_string().contains("policy_digest"), "{error}");
     assert!(
-        !f.runtime
-            .get_task_history(&f.task)
+        !task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "source_repair_reserved")
@@ -1038,8 +1025,7 @@ pub(super) fn published_completion_requeue_adopts_without_reimplementation() {
     assert_eq!(resumed["reused_branch"], f.branch);
     assert_eq!(resumed["prior_pull_request"], "17");
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "published_owner_requeued")
@@ -1087,7 +1073,7 @@ pub(super) fn failed_requeued_publisher_is_inspected_and_submitted_without_a_suc
     publication(&mut f);
     requeue(&mut f);
 
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.job_run_id.as_deref(), Some(f.source.run_id.as_str()));
 
@@ -1098,7 +1084,7 @@ pub(super) fn failed_requeued_publisher_is_inspected_and_submitted_without_a_suc
     let binding = inspection["binding"].clone();
     assert_eq!(binding["source_run_id"], f.source.run_id);
     assert!(binding["superseded"].is_null());
-    let still_directly_bound = f.runtime.get_task(&f.task).unwrap();
+    let still_directly_bound = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(still_directly_bound.status, TaskStatus::Backlog);
     assert_eq!(
         still_directly_bound.job_run_id.as_deref(),
@@ -1122,8 +1108,7 @@ pub(super) fn failed_requeued_publisher_is_inspected_and_submitted_without_a_suc
         Some(f.source.run_id.as_str())
     );
     assert!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "source_repair_reserved")
@@ -1182,17 +1167,17 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
 
         if case == "changed" {
             let binding = f.inspect();
-            f.runtime
-                .update_task_with_identity(
-                    &f.task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        description: Some("changed after source inspection".into()),
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &f.runtime,
+                &f.task,
+                orbit_core::app::task::TaskUpdateParams {
+                    description: Some("changed after source inspection".into()),
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
             let refused = f
                 .runtime
                 .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding))
@@ -1209,8 +1194,7 @@ pub(super) fn failed_requeued_direct_publisher_retains_authority_and_drift_refus
             assert!(refused.to_string().contains("refused"), "{case}: {refused}");
         }
         assert!(
-            !f.runtime
-                .get_task_history(&f.task)
+            !task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "source_repair_reserved")
@@ -1225,17 +1209,17 @@ pub(super) fn published_requeue_refuses_changed_scope_head_and_incomplete_source
         requeue(&mut f);
         match case {
             "scope" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("changed mandate".into()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::app::task::TaskUpdateParams {
+                        description: Some("changed mandate".into()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "head" => {
                 let mut answer: Value =
@@ -1516,9 +1500,9 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
-    let holder = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::app::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
             acceptance_criteria: vec!["Observable".into()],
@@ -1527,9 +1511,10 @@ pub(super) fn published_requeue_is_admitted_past_held_locks_and_reuses_its_pr() 
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     let set_status = |id: &str, status| {
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
@@ -1668,9 +1653,9 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
-    let holder = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::app::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
             acceptance_criteria: vec!["Observable".into()],
@@ -1679,9 +1664,10 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &holder,
@@ -1697,8 +1683,7 @@ pub(super) fn operator_shipped_published_requeue_overrides_held_local_lock() {
             .unwrap()
     };
     let overrides = |f: &Fixture| {
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "readiness_overridden")
@@ -1764,9 +1749,9 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     let mut f = Fixture::drained();
     publication(&mut f);
     requeue(&mut f);
-    let holder = f
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let holder = task::add_task(
+        &f.runtime,
+        orbit_core::app::task::TaskAddParams {
             title: "Overlapping work in review".into(),
             description: "Changes the same file".into(),
             acceptance_criteria: vec!["Observable".into()],
@@ -1775,9 +1760,10 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
             complexity: orbit_types::task::TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     let set_status = |id: &str, status| {
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
@@ -1866,7 +1852,7 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
     assert_eq!(stopped.state, JobRunState::Held);
     stopped.pid = None;
     save_run(&f, &stopped);
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(
         task.job_run_id.as_deref(),
@@ -1929,8 +1915,9 @@ pub(super) fn footprint_held_resume_keeps_the_preserved_publication() {
 pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn() {
     let f = Fixture::drained();
     let add = |title: &str| {
-        f.runtime
-            .add_task(orbit_core::application::task::TaskAddParams {
+        task::add_task(
+            &f.runtime,
+            orbit_core::app::task::TaskAddParams {
                 title: title.into(),
                 description: "Changes the same file".into(),
                 acceptance_criteria: vec!["Observable".into()],
@@ -1939,9 +1926,10 @@ pub(super) fn deferred_resumed_runs_behind_one_holder_take_the_footprint_in_turn
                 complexity: orbit_types::task::TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
     let set_status = |id: &str, status| {
         orbit_core::test_support::EngineHost::new(&f.runtime)

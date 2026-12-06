@@ -10,8 +10,12 @@ use std::time::{Duration, Instant};
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use chrono::{TimeZone, Utc};
 use orbit_automation::delivery::stall::StallReport;
+use orbit_common::OrbitError;
 use orbit_store::Store;
-use orbit_store::contract::FrictionListFilter;
+use orbit_store::contract::{
+    FrictionAddParams, FrictionListFilter, FrictionRehomeParams, FrictionUpdateParams,
+};
+use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::automation::recovery::HistoryDivergence;
 
@@ -176,8 +180,33 @@ fn concurrent_reporters_for_one_divergence_persist_one_friction() {
     let ids = list_all(&store, &workspace_id, &files_root);
     assert_eq!(
         ids,
-        vec![id_a],
+        vec![id_a.clone()],
         "ORB-13928: one persisted friction for one divergence"
+    );
+    let expected_key =
+        FrictionDedupeKey::new("automation-stall:repo:agent-main:history_diverged:commit-a")
+            .expect("valid key");
+    assert_eq!(
+        store
+            .read()
+            .expect("read store")
+            .friction()
+            .dedupe_key(&workspace_id, &id_a)
+            .expect("read dedupe key"),
+        Some(expected_key.clone()),
+        "concurrent keyed insert persists the typed automatic_dedupe_key atomically"
+    );
+    let stored = FrictionStore::open(store.clone(), &workspace_id, &files_root)
+        .expect("open friction store")
+        .show(&id_a)
+        .expect("show friction")
+        .expect("persisted friction");
+    assert!(
+        stored
+            .record
+            .body
+            .contains(&expected_key.legacy_body_marker_line()),
+        "report body stays compatible with older consumers"
     );
 }
 
@@ -189,7 +218,12 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
         return;
     }
     let _serialize = serialize_reports();
-    let (_root, runtime) = runtime();
+    let (root, runtime) = runtime();
+    let store = runtime.sqlite_store().expect("store");
+    let workspace_id = runtime.workspace_id().expect("workspace");
+    let files_root = runtime.data_root().join("frictions");
+    let frictions =
+        FrictionStore::open(store.clone(), &workspace_id, &files_root).expect("open friction");
     let at = Utc.with_ymd_and_hms(2026, 10, 4, 12, 0, 0).unwrap();
 
     let first = report(&runtime, "host/ws/auto-task/alpha", "commit-a", at);
@@ -207,12 +241,226 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
         "a different divergence gets its own record"
     );
 
-    let ids = list_all(
-        &runtime.sqlite_store().expect("store"),
-        &runtime.workspace_id().expect("workspace"),
-        &runtime.data_root().join("frictions"),
-    );
+    let ids = list_all(&store, &workspace_id, &files_root);
     assert_eq!(ids.len(), 2, "two divergences persist two frictions");
     assert!(ids.contains(&first));
     assert!(ids.contains(&distinct));
+
+    // 1. Editing the body to drop the marker still reuses the record on both
+    //    the preliminary typed lookup and direct keyed write.
+    let key_a =
+        FrictionDedupeKey::new("automation-stall:repo:agent-main:history_diverged:commit-a")
+            .expect("valid key");
+    let key_c =
+        FrictionDedupeKey::new("automation-stall:repo:agent-main:history_diverged:commit-c")
+            .expect("valid key");
+    frictions
+        .update(
+            &first,
+            FrictionUpdateParams {
+                status: None,
+                tags: None,
+                title: None,
+                body: Some(format!(
+                    "Body rewritten without its original marker.\n{}",
+                    key_c.legacy_body_marker_line()
+                )),
+                resolved_by_task: None,
+                rehome_to: None,
+                updated_at: at + chrono::Duration::minutes(1),
+            },
+        )
+        .expect("update body");
+
+    // Preliminary lookup must hit the typed column directly (miss hook must not fire).
+    dedupe_miss_hook::install(|| {
+        panic!("preliminary typed lookup must hit without falling through to insert");
+    });
+    let _clear = ClearHook;
+    let reused_preliminary = report(&runtime, "host/ws/auto-task/beta", "commit-a", at);
+    assert_eq!(reused_preliminary, first);
+    dedupe_miss_hook::clear();
+
+    // Keyed write path must also reuse the record despite the edited body.
+    let reused_write = frictions
+        .add_or_reuse_with_key(
+            &key_a,
+            FrictionAddParams {
+                model: "system".to_string(),
+                title: Some("Duplicate".to_string()),
+                body: "Different body with no marker".to_string(),
+                tags: vec![],
+                status: FrictionStatus::Open,
+                during_task: None,
+                applicable_workspace_ids: Vec::new(),
+                created_at: at + chrono::Duration::minutes(2),
+            },
+        )
+        .expect("add_or_reuse_with_key");
+    assert_eq!(reused_write.record.id, first);
+
+    // Body-marker fallback must not fire for a row whose typed column is set.
+    assert!(
+        frictions
+            .find_by_dedupe_key(&key_c)
+            .expect("lookup key_c")
+            .is_none(),
+        "body edit mentioning another key must not match a typed row"
+    );
+
+    // 2. Equal keys in a different workspace remain isolated.
+    let other_files_root = root.path().join("other-ws").join("frictions");
+    orbit_store::migrate::friction::prepare_workspace_frictions(
+        &store,
+        "ws_other",
+        &other_files_root,
+    )
+    .expect("prepare ws_other");
+    let other_frictions =
+        FrictionStore::open(store.clone(), "ws_other", &other_files_root).expect("open other");
+    let other_created = other_frictions
+        .add_or_reuse_with_key(
+            &key_a,
+            FrictionAddParams {
+                model: "system".to_string(),
+                title: Some("Other workspace".to_string()),
+                body: "Independent workspace record".to_string(),
+                tags: vec![],
+                status: FrictionStatus::Open,
+                during_task: None,
+                applicable_workspace_ids: Vec::new(),
+                created_at: at + chrono::Duration::minutes(3),
+            },
+        )
+        .expect("insert in ws_other");
+    assert_eq!(
+        store
+            .read()
+            .expect("read store")
+            .friction()
+            .dedupe_key("ws_other", &other_created.record.id)
+            .expect("dedupe key in ws_other"),
+        Some(key_a.clone())
+    );
+    assert_eq!(
+        list_all(&store, "ws_other", &other_files_root),
+        vec![other_created.record.id]
+    );
+
+    // 3. Re-home preserves typed key metadata on both the source and copied target.
+    let target_files_root = root.path().join("target-ws").join("frictions");
+    orbit_store::migrate::friction::prepare_workspace_frictions(
+        &store,
+        "ws_target",
+        &target_files_root,
+    )
+    .expect("prepare ws_target");
+    let rehomed = frictions
+        .rehome(
+            &first,
+            FrictionRehomeParams {
+                target_workspace_id: "ws_target".to_string(),
+                target_files_root: target_files_root.clone(),
+                target_label: "ws_target".to_string(),
+                source_label: workspace_id.clone(),
+                rehomed_at: at + chrono::Duration::minutes(4),
+            },
+        )
+        .expect("rehome keyed friction");
+    assert_eq!(
+        store
+            .read()
+            .expect("read store")
+            .friction()
+            .dedupe_key(&workspace_id, &first)
+            .expect("source key"),
+        Some(key_a.clone()),
+        "source retains its typed dedupe key after re-home"
+    );
+    assert_eq!(
+        store
+            .read()
+            .expect("read store")
+            .friction()
+            .dedupe_key("ws_target", &rehomed.target.record.id)
+            .expect("target key"),
+        Some(key_a.clone()),
+        "re-homed copy preserves the typed dedupe key"
+    );
+    let target_frictions =
+        FrictionStore::open(store.clone(), "ws_target", &target_files_root).expect("open target");
+    target_frictions
+        .update(
+            &rehomed.target.record.id,
+            FrictionUpdateParams {
+                status: None,
+                tags: None,
+                title: None,
+                body: Some("Target body edited without any marker".to_string()),
+                resolved_by_task: None,
+                rehome_to: None,
+                updated_at: at + chrono::Duration::minutes(5),
+            },
+        )
+        .expect("edit target body");
+    assert_eq!(
+        target_frictions
+            .find_by_dedupe_key(&key_a)
+            .expect("find target by key")
+            .map(|row| row.record.id),
+        Some(rehomed.target.record.id.clone()),
+        "re-homed copy remains reusable by typed key after body edits"
+    );
+    assert_eq!(
+        target_frictions
+            .add_or_reuse_with_key(
+                &key_a,
+                FrictionAddParams {
+                    model: "system".to_string(),
+                    title: Some("Retry in target".to_string()),
+                    body: "Should reuse re-homed copy".to_string(),
+                    tags: vec![],
+                    status: FrictionStatus::Open,
+                    during_task: None,
+                    applicable_workspace_ids: Vec::new(),
+                    created_at: at + chrono::Duration::minutes(6),
+                },
+            )
+            .expect("reuse in target")
+            .record
+            .id,
+        rehomed.target.record.id
+    );
+
+    // 4. Invalid empty, whitespace-only, or multiline keys are refused.
+    for invalid in ["", "   ", "line1\nline2", "line1\rline2"] {
+        assert!(
+            FrictionDedupeKey::new(invalid).is_err(),
+            "key {invalid:?} must be refused"
+        );
+        let error = frictions
+            .add_or_reuse(
+                invalid,
+                FrictionAddParams {
+                    model: "system".to_string(),
+                    title: Some("Invalid".to_string()),
+                    body: "Should never be persisted".to_string(),
+                    tags: vec![],
+                    status: FrictionStatus::Open,
+                    during_task: None,
+                    applicable_workspace_ids: Vec::new(),
+                    created_at: at,
+                },
+            )
+            .expect_err("adapter must refuse invalid dedupe key");
+        assert!(
+            matches!(error, OrbitError::InvalidInput(_)),
+            "expected InvalidInput, got {error:?}"
+        );
+    }
+    assert_eq!(
+        list_all(&store, &workspace_id, &files_root).len(),
+        2,
+        "refused keys must not create rows"
+    );
 }

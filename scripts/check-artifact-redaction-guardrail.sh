@@ -5,8 +5,7 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"
 
 targets=(
-  "crates/orbit-core/src/adapter/tool_host/task"
-  "crates/orbit-core/src/adapter/tool_host/friction_tools.rs"
+  "crates/orbit-core/src/adapter/tool_host/dispatch.rs"
   "crates/orbit-core/src/app/friction"
   "crates/orbit-core/src/app/task"
   "crates/orbit-tools/src/builtin/orbit/task"
@@ -15,7 +14,6 @@ targets=(
   # choke point) and provider CLI argv. Redaction must flow through
   # orbit_common::security::redaction (redact_all / argv_redactor), never a
   # surface-local helper here.
-  "crates/orbit-core/src/application/task/add.rs"
   "crates/orbit-web/src/api/tasks"
   "crates/orbit-engine/src/activity_job/cli_runner/orchestrator"
   "crates/orbit-engine/src/activity_job/cli_runner/response_diagnostics.rs"

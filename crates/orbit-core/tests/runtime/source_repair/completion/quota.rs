@@ -2,6 +2,7 @@
 
 use orbit_common::{Env, GithubCoreQuotaHold};
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_engine::PluginBrokerHandle;
 use orbit_store::contract::{JobRunStepParams, KeyedJobRunAdmission, TaskHistoryUpdateParams};
@@ -163,42 +164,43 @@ fn capacity(f: &Fixture, remaining: u64) {
 }
 
 fn resident_call(f: &Fixture, label: &str, rights: &[&str], replay: bool) -> Result<Value, String> {
-    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+    use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_core::runtime::plugin::broker::{ForwardCallError, forward_call_with_status};
     use orbit_types::task::TaskArtifact;
 
     let workspace = f.runtime.workspace_id().unwrap();
-    let mandate = f
-        .runtime
-        .add_task(TaskAddParams {
+    let mandate = task::add_task(
+        &f.runtime,
+        TaskAddParams {
             title: format!("Recover unchanged completion ({label})"),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
-    f.runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    json!({
-                        "schema": "resident.mandate/v1",
-                        "goal": "Recover held completion",
-                        "exit_criteria": ["The preserved pull request completes"],
-                        "workspaces": [workspace],
-                        "watch": {"tasks": [f.task]},
-                        "crew": "fixture",
-                        "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
-                    })
-                    .to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id;
+    task::update_task_as_human(
+        &f.runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                json!({
+                    "schema": "resident.mandate/v1",
+                    "goal": "Recover held completion",
+                    "exit_criteria": ["The preserved pull request completes"],
+                    "workspaces": [workspace],
+                    "watch": {"tasks": [f.task]},
+                    "crew": "fixture",
+                    "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
+                })
+                .to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     crate::resident_cycle::call(
         &f.runtime,
         "orbit.resident.grant",
@@ -252,9 +254,7 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     let (mut f, calls) = held_fixture(false);
     let source = f.source.run_id.clone();
     let history = |fixture: &Fixture| {
-        fixture
-            .runtime
-            .get_task_artifact_manifest(&fixture.task)
+        task::get_task_artifact_manifest(&fixture.runtime, &fixture.task)
             .unwrap()
             .into_iter()
             .find(|entry| entry.path == REVIEW_GATE_ARTIFACT)
@@ -330,7 +330,7 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     };
     assert_eq!(children(), 0);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Review
     );
 
@@ -364,7 +364,7 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     assert!(result.unwrap().success);
     assert_eq!(started, ["complete_pr"]);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Done
     );
     assert_eq!(history(&f), original_review);
@@ -388,7 +388,7 @@ pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
         refusal.contains("core quota remains exhausted"),
         "{refusal}"
     );
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     let decision = DecisionRequest::new(
         f.task.clone(),
         DecisionGate::ReviewApproval,
@@ -419,7 +419,7 @@ pub(crate) fn resident_quota_recovery_respects_operator_decisions() {
         "{refusal}"
     );
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Review
     );
 }

@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_types::policy::WorkspaceWriteScope;
 use regex::Regex;
 use std::path::{Path, PathBuf};
 
@@ -17,15 +18,36 @@ pub(super) fn sbpl_filter_for_deny_rule(rule: &str) -> String {
     }
 }
 
-pub(super) fn sbpl_filter_for_allow_rule(rule: &str) -> String {
-    let rule = physical_rule(rule);
-    if rule_can_use_subpath(&rule) {
+pub(super) fn sbpl_filter_for_allow_rule(
+    rule: &str,
+    scope: Option<&WorkspaceWriteScope>,
+) -> Result<String, OrbitError> {
+    let rule = match scope.filter(|scope| scope.contains_rule(rule)) {
+        Some(scope) => {
+            let prefix_end = rule_prefix_end(rule);
+            let prefix = if prefix_end == 0 {
+                Path::new("/")
+            } else {
+                Path::new(&rule[..prefix_end])
+            };
+            let physical = orbit_common::fs::physical::resolve_symlinks(prefix)?;
+            if !scope.allows_resolution(prefix, &physical) {
+                return Err(OrbitError::PolicyDenied(format!(
+                    "workspace write grant `{}` does not retain its authorized physical path",
+                    prefix.display()
+                )));
+            }
+            rule.to_string()
+        }
+        None => physical_rule(rule),
+    };
+    Ok(if rule_can_use_subpath(&rule) {
         let path = subpath_root(&rule);
         format!("(subpath \"{}\")", sbpl_escape(&path))
     } else {
         let regex = glob_rule_to_regex(&rule);
         format!("(regex \"{}\")", sbpl_escape(&regex))
-    }
+    })
 }
 
 /// The physical directory every path an absolute `rule` matches sits at or
@@ -70,7 +92,8 @@ pub(super) fn glob_deny_matcher(rule: &str) -> Result<Option<Regex>, OrbitError>
 /// credential path was denied, so over-approximating is the safe direction.
 /// [ORB-10931]
 pub(super) fn deny_rule_reaches_path(rule: &str, path: &Path) -> bool {
-    crate::physical_with_missing_tail(path).starts_with(subpath_root(&physical_rule(rule)))
+    crate::path_identity::physical_with_missing_tail(path)
+        .starts_with(subpath_root(&physical_rule(rule)))
 }
 
 /// Seatbelt compares physical paths. Resolve only the literal directory above
@@ -81,15 +104,18 @@ fn physical_rule(rule: &str) -> String {
     if !rule.starts_with('/') {
         return rule.to_string();
     }
-    let wildcard = rule.find(['*', '?']);
-    let prefix_end = wildcard
-        .and_then(|index| rule[..index].rfind('/'))
-        .unwrap_or(rule.len());
+    let prefix_end = rule_prefix_end(rule);
     if prefix_end == 0 {
         return rule.to_string();
     }
-    let physical = crate::physical_with_missing_tail(Path::new(&rule[..prefix_end]));
+    let physical = crate::path_identity::physical_with_missing_tail(Path::new(&rule[..prefix_end]));
     format!("{}{}", physical.display(), &rule[prefix_end..])
+}
+
+fn rule_prefix_end(rule: &str) -> usize {
+    rule.find(['*', '?'])
+        .and_then(|index| rule[..index].rfind('/'))
+        .unwrap_or(rule.len())
 }
 
 fn rule_can_use_subpath(rule: &str) -> bool {

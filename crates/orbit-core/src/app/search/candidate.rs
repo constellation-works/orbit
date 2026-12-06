@@ -5,13 +5,13 @@ use orbit_common::OrbitError;
 use orbit_search::{SOURCE_KIND_TASK, bm25_or_page, bm25_page};
 use orbit_types::task::TaskStatus;
 
-use crate::OrbitRuntime;
-use crate::application::task::TaskListFilter;
-
-use super::convert::{fill_task_record_fields, lexical_task_hit};
+use super::convert::lexical_task_hit;
 use super::filter::{SearchStatusFilters, resolve_task_statuses, task_has_all_tags};
 use super::{GlobalSearchHit, GlobalSearchParams};
-use crate::application::task::task_selectors_contain_path;
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskListFilter;
+use crate::app::task::task_selectors_contain_path;
 
 /// Ranked any-term chunks read per requested result by the partial-match fill.
 const OR_SCAN_CHUNKS_PER_RESULT: usize = 20;
@@ -33,7 +33,7 @@ pub(super) fn task_branch(
     rt: &OrbitRuntime,
     ctx: BranchContext<'_>,
 ) -> Result<Vec<GlobalSearchHit>, OrbitError> {
-    rt.in_task_read_section(|| task_branch_in_section(rt, ctx))
+    task::in_task_read_section(rt, || task_branch_in_section(rt, ctx))
 }
 
 fn task_branch_in_section(
@@ -66,8 +66,7 @@ fn task_branch_in_section(
     };
 
     let mut out = Vec::new();
-    for (mut hit, task) in candidates {
-        fill_task_record_fields(&mut hit, &task);
+    for (hit, _) in candidates {
         out.push(hit);
     }
     out.truncate(limit);
@@ -87,9 +86,9 @@ fn accepted_task_page(
     if rt.stored().task().held_by_owner() {
         // The owner answers whole listings only.
         let tasks = if tags.is_empty() {
-            rt.list_tasks()?
+            task::list_tasks(rt)?
         } else {
-            rt.list_tasks_by_tags(tags)?
+            task::list_tasks_by_tags(rt, tags)?
         };
         return Ok(tasks
             .into_iter()
@@ -237,7 +236,8 @@ fn lexical_task_candidates(
                 {
                     let remaining = candidate_limit - candidates.len();
                     let mut collected = Vec::new();
-                    rt.search_tasks_visit(
+                    task::search_tasks_visit(
+                        rt,
                         query,
                         &[],
                         Some(statuses),
@@ -280,7 +280,8 @@ fn lexical_task_candidates(
             }
             _ => {
                 let seen = RefCell::new(&mut seen);
-                rt.search_tasks_visit(
+                task::search_tasks_visit(
+                    rt,
                     query,
                     &[],
                     Some(statuses),
@@ -341,15 +342,15 @@ fn task_ids_in_statuses(
     if rt.stored().task().held_by_owner() {
         return Ok(None);
     }
-    Ok(rt
-        .task_candidate_keys(
-            &TaskListFilter {
-                statuses: Some(statuses.to_vec()),
-                ..TaskListFilter::default()
-            },
-            usize::MAX,
-        )?
-        .map(|keys| keys.items.into_iter().map(|key| key.id).collect()))
+    Ok(task::task_candidate_keys(
+        rt,
+        &TaskListFilter {
+            statuses: Some(statuses.to_vec()),
+            ..TaskListFilter::default()
+        },
+        usize::MAX,
+    )?
+    .map(|keys| keys.items.into_iter().map(|key| key.id).collect()))
 }
 
 /// Hydrate one BM25 hit for its summary and the filters. The listing read
@@ -359,9 +360,9 @@ fn task_ids_in_statuses(
 /// an unreadable task always has. A worker reads through its owner.
 fn lexical_hit_task(rt: &OrbitRuntime, id: &str) -> Option<orbit_types::task::Task> {
     if rt.stored().task().held_by_owner() {
-        return rt.get_task(id).ok();
+        return task::get_task(rt, id).ok();
     }
-    rt.get_listed_task_row(id)
+    task::get_listed_task_row(rt, id)
         .ok()
         .flatten()
         .map(|row| row.task)

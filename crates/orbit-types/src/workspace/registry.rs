@@ -136,6 +136,7 @@ pub struct WorkspaceRegistry {
     /// `deny_unknown_fields`; delete this field after that release, when the
     /// key becomes an ordinary unknown one.
     #[serde(default, rename = "owner_host_ids", skip_serializing)]
+    // compat-until: 2026-10-20 (2075be0eaba7, ORB-12725)
     pub retired_owner_host_ids: BTreeMap<String, String>,
     #[serde(default)]
     pub workspaces: Vec<Workspace>,

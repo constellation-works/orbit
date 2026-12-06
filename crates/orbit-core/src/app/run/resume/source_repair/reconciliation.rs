@@ -2,13 +2,15 @@
 
 use super::*;
 use crate::app::run::resume::plan::RESUME_LINEAGE_SCAN_LIMIT;
+use crate::app::task;
 
 pub(super) fn source_repair_reservation_digests(
     rt: &OrbitRuntime,
     task: &str,
 ) -> Result<Value, OrbitError> {
-    let records = orbit_types::workflow::source_repair_reservations(&rt.get_task_history(task)?)
-        .map_err(|e| refuse(e.to_string()))?;
+    let records =
+        orbit_types::workflow::source_repair_reservations(&task::get_task_history(rt, task)?)
+            .map_err(|e| refuse(e.to_string()))?;
     let mut digests = serde_json::Map::new();
     for record in records {
         if digests
@@ -29,7 +31,7 @@ pub(super) fn source_repair_linked_run(
     source: &str,
     key: &str,
 ) -> Result<Option<JobRun>, OrbitError> {
-    let entries = rt.get_task_history(task)?;
+    let entries = task::get_task_history(rt, task)?;
     let links = entries
         .iter()
         .filter(|e| e.event == SOURCE_REPAIR_LINKED)
@@ -94,7 +96,7 @@ pub(super) fn validate_source_repair_plan_correction(
     original: &SourceRepairAdmission,
     binding: &SourceRepairBinding,
 ) -> Result<(), OrbitError> {
-    crate::application::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
+    crate::app::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
     let mut unchanged = binding.clone();
     unchanged.task_digest = original.binding.task_digest.clone();
     if unchanged != original.binding {

@@ -1,12 +1,14 @@
 //! Captured owner review decisions and exact-head before-landing enforcement
 //! across distributed landing-repair claims.
 
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, ToOwner, revision};
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::ReviewGate;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
 use orbit_types::workflow::{ReviewAdmission, ReviewVerdict};
+
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, ToOwner, revision};
+use super::*;
 
 /// Approve, dispatch and record a repairable landing stop on `leaf`'s accepted
 /// handoff so the owner moves its claim to `repair_pending` and returns the
@@ -54,8 +56,7 @@ fn stop_handoff_for_repair(leaf: &ReviewedLeaf, delivered_candidate: &HandoffCan
             },
         ),
     ] {
-        owner
-            .mutate_execution_claim(Some(&landing), id, &mutation)
+        task::mutate_execution_claim(owner, Some(&landing), id, &mutation)
             .expect("landing transition");
     }
     ReviewGate::record_handoff_landing(
@@ -200,11 +201,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
         first_claim_id.as_str()
     );
     assert_eq!(console_repair["repair"]["owner_review_timing"], "none");
-    let repair_pulled_note = leaf
-        .pair
-        .wire
-        .owner
-        .get_task_history(&leaf.task)
+    let repair_pulled_note = task::get_task_history(&leaf.pair.wire.owner, &leaf.task)
         .unwrap()
         .into_iter()
         .rev()

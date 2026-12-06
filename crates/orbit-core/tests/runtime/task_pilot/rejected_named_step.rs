@@ -7,7 +7,8 @@
 //! `contract_conflicts` entry. The incident is a criterion that said a
 //! rejected task alone enforces the outcome [ORB-29690].
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -17,16 +18,17 @@ fn rejected_named_step_holds_and_done_named_step_does_not() {
     let workspace = Workspace::new();
     let rejected = predecessor(&workspace, TaskStatus::Proposed, "Rejected step");
     let rejection_note = "the design must record that the refusal was dropped";
-    workspace
-        .runtime
-        .reject_task(&rejected.id, rejection_note.to_string(), None)
-        .expect("reject the named step");
+    task::reject_task(
+        &workspace.runtime,
+        &rejected.id,
+        rejection_note.to_string(),
+        None,
+    )
+    .expect("reject the named step");
     let open = predecessor(&workspace, TaskStatus::Backlog, "Open step");
     let done = predecessor(&workspace, TaskStatus::Done, "Done step");
     let archived = predecessor(&workspace, TaskStatus::Proposed, "Archived step");
-    workspace
-        .runtime
-        .archive_task_as_operator(&archived.id, false)
+    task::archive_task_as_operator(&workspace.runtime, &archived.id, false)
         .expect("archive the named step");
 
     let held = consumer(
@@ -106,23 +108,24 @@ fn rejected_named_step_holds_and_done_named_step_does_not() {
 }
 
 fn predecessor(workspace: &Workspace, status: TaskStatus, title: &str) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("{title} is a named step."),
             acceptance_criteria: vec!["The named step is recorded.".into()],
             plan: "Inspect README.md.".into(),
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap_or_else(|error| panic!("file {title}: {error}"))
+        },
+    )
+    .unwrap_or_else(|error| panic!("file {title}: {error}"))
 }
 
 fn consumer(workspace: &Workspace, description: &str, criterion: &str) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Named step consumer".into(),
             description: description.into(),
             acceptance_criteria: vec![criterion.into()],
@@ -130,13 +133,14 @@ fn consumer(workspace: &Workspace, description: &str, criterion: &str) -> Task {
             status: Some(TaskStatus::Proposed),
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .expect("file the consumer")
+        },
+    )
+    .expect("file the consumer")
 }
 
 fn assess(workspace: &Workspace, task: &Task) -> Value {
     let prepared = workspace.prepare(&[&task.id]);
-    let current = workspace.runtime.get_task(&task.id).unwrap();
+    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert_eq!(current.status, TaskStatus::Proposed);
     let assessment = json!({
         "task_id": task.id,
@@ -172,11 +176,11 @@ fn assess(workspace: &Workspace, task: &Task) -> Value {
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Proposed,
         "apply records the hold and leaves the task proposed"
     );
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap())
 }
 
@@ -236,7 +240,7 @@ fn public_warnings(
     workspace: &Workspace,
     task: &Task,
 ) -> Vec<orbit_types::workflow::DrainHoldFinding> {
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     orbit_core::app::task::task_pilot_warning_findings(&workspace.runtime, task, &comments, &|_| {
         false
     })

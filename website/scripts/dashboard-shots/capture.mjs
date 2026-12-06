@@ -68,6 +68,19 @@ if (selection === "--fixture-core") {
     reason: "No sustained resource pressure",
   };
   const workspace = { id: "ws_demo", name: "dashboard-demo", role: "owner", owner_machine_id: "hm_demo_local", status: "active" };
+  const unavailableHosts = [
+    ["build-box", "BOX"],
+    ["build-cache", "CACHE"],
+    ["build-linux", "LNX"],
+    ["build-macos", "MAC"],
+    ["release-runner", "REL"],
+    ["test-worker", "TEST"],
+  ].map(([name, taskPrefix], index) => ({
+    name, machine_id: `hm_demo_remote_${index + 1}`, ssh: `${name}.invalid`, task_prefix: taskPrefix,
+    local: false, legacy: false, reachable: false,
+    error: { code: "unreachable_destination", message: `ssh: Could not resolve hostname ${name}.invalid` },
+    binary_version: null, protocol_fingerprint: null, skew: false, skew_fields: [], workspaces: [],
+  }));
   await page.route("**/api/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     let payload = [];
@@ -76,9 +89,9 @@ if (selection === "--fixture-core") {
         payload = [{ id: "ws_demo", name: "dashboard-demo", status: "active", is_default: true }];
         break;
       case "/api/hosts":
-        // An isolated demo registry: the serving host, and a remote whose
-        // address is intentionally unreachable (`.invalid`), so the view shows
-        // its real error reporting without publishing production host names.
+        // An isolated demo registry: one serving host and six intentionally
+        // unreachable `.invalid` remotes. Seven rows exercise Fleet's compact
+        // view, which puts unreachable hosts first, without publishing names.
         payload = {
           host_file: "~/.orbit/hosts.toml",
           legacy: false,
@@ -91,11 +104,7 @@ if (selection === "--fixture-core") {
               reachable: true, error: null, binary_version: "0.28.1", protocol_fingerprint: "e7525a3b5f1e", skew: false, skew_fields: [],
               workspaces: [workspace],
             },
-            {
-              name: "build-box", machine_id: "hm_demo_build", ssh: "build-box.invalid", task_prefix: "BOX", local: false, legacy: false,
-              reachable: false, error: { code: "unreachable_destination", message: "ssh: Could not resolve hostname build-box.invalid" }, binary_version: null, protocol_fingerprint: null, skew: false, skew_fields: [],
-              workspaces: [],
-            },
+            ...unavailableHosts,
           ],
         };
         break;
@@ -216,10 +225,14 @@ if (selection === "--fixture-core") {
         }
         break;
     }
-    // Fleet drains: the demo workspace's row, and the unreachable remote's error.
+    // Fleet drains: the demo workspace's row, and each unreachable remote's error.
     if (pathname.endsWith("/fleet/drains")) {
-      if (pathname.includes("/build-box/")) {
-        await route.fulfill({ status: 502, json: { error: "ssh: Could not resolve hostname build-box.invalid", code: "unreachable_destination" } });
+      const unreachableHost = unavailableHosts.find(({ name }) => pathname === `/api/on/${encodeURIComponent(name)}/fleet/drains`);
+      if (unreachableHost) {
+        await route.fulfill({
+          status: 502,
+          json: { error: unreachableHost.error.message, code: unreachableHost.error.code },
+        });
         return;
       }
       payload = {
@@ -261,17 +274,66 @@ async function tall(height, fn) {
   }
 }
 
-async function hostsShot() {
-  await open("fleet/hosts", "#fleet-body .fleet-host-card");
-  // Show the Fleet heading and host cards, but leave per-host diagnostics in
-  // the dialog, which can contain paths and other machine-local details.
+// Show the Fleet heading and host cards or compact rows, but leave per-host
+// diagnostics in the dialog, which can contain machine-local details.
+async function hostTargets() {
   const targets = [
     page.locator("#fleet-controls h1"),
-    ...await page.locator("#fleet-body .fleet-host-card").all(),
+    ...await page.locator("#fleet-body .fleet-host-card, #fleet-body .fleet-row").all(),
   ];
   const add = page.locator("#fleet-controls .host-add-open");
   if (await add.count()) targets.unshift(add);
-  await shot("dashboard-hosts", targets, 0);
+  return targets;
+}
+
+// The viewport height that puts every target above the log ticker.
+async function hostsHeight() {
+  const targets = await hostTargets();
+  const boxes = (await Promise.all(targets.map((target) => target.boundingBox()))).filter(Boolean);
+  const contentBottom = Math.max(...boxes.map((box) => box.y + box.height));
+  const viewport = page.viewportSize();
+  const logBar = await page.locator("#log-statusbar").boundingBox();
+  const logBarHeight = logBar ? viewport.height - logBar.y : 0;
+  return Math.ceil(contentBottom + logBarHeight + 1);
+}
+
+// When the whole live probe request times out or fails, Fleet keeps the cached
+// registry and shows this notice above the list. Unreachable rows in a
+// completed response are live results and raise no notice.
+const PROBE_FAILED = "Host checks failed:";
+
+// The failure reason from Fleet's notice, or null when the live probe completed.
+async function liveProbeFailure() {
+  const notice = page.locator("#fleet-body .host-notice", { hasText: PROBE_FAILED }).first();
+  if (!(await notice.count())) return null;
+  // The notice reads "Host checks failed: <reason>. Use Reload to try again."
+  // and a Dismiss button follows it.
+  const text = await notice.textContent();
+  return text.match(/Host checks failed: (.+?)\. Use Reload/)?.[1] ?? "the request did not complete";
+}
+
+async function hostsShot() {
+  await open("fleet/hosts", "#fleet-body .fleet-host-card, #fleet-body .fleet-row");
+  // The first read lists remote hosts unprobed. Fleet disables Reload while
+  // the live probes run and enables it again when they finish, whether they
+  // returned or failed. The page aborts a live request after 30 seconds, so
+  // allow longer than that. Measure only after that render.
+  await page.locator("#fleet-controls .fleet-reload:not([disabled])").waitFor({ timeout: 60_000 });
+  const failure = await liveProbeFailure();
+  if (failure) {
+    console.warn(`warning: Fleet's live host probe failed (${failure}); the Hosts image shows the cached registry, not live probe results`);
+  }
+  await tall(Math.max(HEIGHT, await hostsHeight()), async () => {
+    // Fleet's follow-up reads can still move the last row, so grow the
+    // viewport until the list fits before cropping.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const needed = await hostsHeight();
+      if (needed <= page.viewportSize().height) break;
+      await page.setViewportSize({ width: WIDTH, height: needed });
+      await settle(600);
+    }
+    await shot("dashboard-hosts", await hostTargets(), 0);
+  });
 }
 
 // A pull-request run: its header and step timeline. Without a run id, the

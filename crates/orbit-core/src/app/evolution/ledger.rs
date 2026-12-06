@@ -1,7 +1,8 @@
 //! Workspace capability-gap ledger and proposal suppression.
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskEvolutionPort;
+use crate::app::task;
+use crate::app::task::TaskEvolutionPort;
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::record::{EvolutionOccurrence, EvolutionRecord, EvolutionState};
@@ -120,9 +121,9 @@ pub(crate) fn ingest_checkpoint_costs(
 
 /// Repair projection after a checkpoint append whose post-commit ingestion
 /// was interrupted. Safe to call repeatedly, including on a duplicate write.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn reconcile_evolution_checkpoint(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
-    ingest_checkpoint_costs(rt, &rt.get_task_comments(task_id)?)
+    ingest_checkpoint_costs(rt, &task::get_task_comments(rt, task_id)?)
 }
 
 /// Record one interactive cost using the same validator and ledger as residents.
@@ -136,7 +137,7 @@ pub(super) fn add_evolution_cost(
     cost.validate_cost_event()
         .map_err(|error| invalid(error.to_string()))?;
     if let Some(id) = &mandate {
-        rt.get_task(id)?;
+        task::get_task(rt, id)?;
     }
     if cycle.is_some() && mandate.is_none() {
         return Err(invalid("`cycle` requires `mandate`"));
@@ -237,12 +238,11 @@ fn evolution_proposal_state(
     if record.state == EvolutionState::Proposed
         && let Some(id) = &record.proposal_task
     {
-        let task = rt.get_task(id)?;
+        let task = task::get_task(rt, id)?;
         if task.status == TaskStatus::Done {
             record.state = EvolutionState::Resolved;
         } else if task.status == TaskStatus::Rejected {
-            let at = rt
-                .get_task_history(id)?
+            let at = task::get_task_history(rt, id)?
                 .iter()
                 .rev()
                 .find(|entry| entry.to_status == Some(TaskStatus::Rejected))

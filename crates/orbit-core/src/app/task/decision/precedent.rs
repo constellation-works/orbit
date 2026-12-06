@@ -21,10 +21,11 @@ use super::rules::{
     set_rule_auto_in_markdown,
 };
 use crate::OrbitRuntime;
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::TaskRecords;
-use crate::application::task::TaskUpdateParams;
-use crate::application::task::base_revision::{list_blob_paths_at, read_blob_at};
+use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TaskRecords;
+use crate::app::task::TaskUpdateParams;
+use crate::app::task::base_revision::{list_blob_paths_at, read_blob_at};
 
 const CORPUS_REL: &str = "docs/agents/corpus";
 
@@ -53,7 +54,7 @@ pub(crate) fn auto_answer_from_precedent(
     {
         return Ok(request.clone());
     }
-    let Ok(revision) = rt.workspace_base_revision() else {
+    let Ok(revision) = task::workspace_base_revision(rt) else {
         return Ok(request.clone());
     };
     let documents = read_corpus_decision_documents_at(rt, &revision);
@@ -88,7 +89,8 @@ pub(crate) fn auto_answer_from_precedent(
         "Precedent answer: rule `{}` chose option `{}` because the operator approved auto on this current rule. Citations: {citation_text}. Reverse it with `orbit decision reverse {}`, which re-opens the request.",
         rule.id, rule.answer, request.id
     );
-    rt.update_task_as_precedent(
+    task::update_task_as_precedent(
+        rt,
         &request.task_id,
         TaskUpdateParams {
             comment: Some(comment),
@@ -122,18 +124,9 @@ pub(crate) fn auto_answer_from_precedent(
         confirmation: None,
         apply: None,
     };
-    let entry = TaskHistoryEntry {
-        at: now,
-        by: PRECEDENT_ACTOR.to_string(),
-        event: DECISION_ANSWERED_EVENT.to_string(),
-        note: serde_json::to_string(&resolution).ok(),
-        from_status: None,
-        to_status: None,
-        operation_id: Some(request.id.clone()),
-        decision: None,
-        surface: None,
-        caller: None,
-    };
+    let entry = TaskHistoryEntry::new(now, PRECEDENT_ACTOR, DECISION_ANSWERED_EVENT)
+        .with_note(serde_json::to_string(&resolution).ok())
+        .with_operation_id(Some(request.id.clone()));
     rt.stores().task_records().update(
         &request.task_id,
         TaskRecordUpdateParams {
@@ -218,53 +211,54 @@ pub(super) fn reopen_automation_answer(
     else {
         return Err(refuse("is not an openable automation answer"));
     };
-    let (writer, previous, kind) = match resolution.answered_by.as_str() {
-        PRECEDENT_ACTOR => {
-            let Some(precedent) = resolution.precedent.as_ref() else {
-                return Err(refuse("has no precedent record to reverse"));
-            };
-            if !precedent.operator_approved {
-                return Err(refuse("was not approved by the operator"));
+    let peer = resolution.answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR
+        && request.gate == orbit_types::task::DecisionGate::ConsensusCall;
+    if !peer {
+        let (writer, previous, kind) = match resolution.answered_by.as_str() {
+            PRECEDENT_ACTOR => {
+                let Some(precedent) = resolution.precedent.as_ref() else {
+                    return Err(refuse("has no precedent record to reverse"));
+                };
+                if !precedent.operator_approved {
+                    return Err(refuse("was not approved by the operator"));
+                }
+                (PRECEDENT_ACTOR, precedent.previous_status, "Precedent")
             }
-            (PRECEDENT_ACTOR, precedent.previous_status, "Precedent")
+            MODEL_ANSWER_ACTOR => {
+                let Some(model) = resolution.model.as_ref() else {
+                    return Err(refuse("has no model record to reverse"));
+                };
+                (MODEL_ANSWER_ACTOR, model.previous_status, "Model answer")
+            }
+            _ => return Err(refuse("is not an openable automation answer")),
+        };
+        let Some(previous) = previous else {
+            return Err(refuse("does not record the status to restore"));
+        };
+        let task = task::get_task(rt, task_id)?;
+        if task.status != previous {
+            let comment =
+                format!("{kind} reversed by {actor_label}: request {request_id} is open again.");
+            task::update_task_as_decision_automation(
+                rt,
+                task_id,
+                TaskUpdateParams {
+                    comment: Some(comment),
+                    status: Some(previous),
+                    ..Default::default()
+                },
+                writer,
+            )?;
         }
-        MODEL_ANSWER_ACTOR => {
-            let Some(model) = resolution.model.as_ref() else {
-                return Err(refuse("has no model record to reverse"));
-            };
-            (MODEL_ANSWER_ACTOR, model.previous_status, "Model answer")
-        }
-        _ => return Err(refuse("is not an openable automation answer")),
-    };
-    let Some(previous) = previous else {
-        return Err(refuse("does not record the status to restore"));
-    };
-    let task = rt.get_task(task_id)?;
-    if task.status != previous {
-        let comment =
-            format!("{kind} reversed by {actor_label}: request {request_id} is open again.");
-        rt.update_task_as_decision_automation(
-            task_id,
-            TaskUpdateParams {
-                comment: Some(comment),
-                status: Some(previous),
-                ..Default::default()
-            },
-            writer,
-        )?;
     }
-    let entry = TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: actor_label.to_string(),
-        event: DECISION_REOPENED_EVENT.to_string(),
-        note: Some(json!({"request_id": request_id}).to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: Some(request_id.to_string()),
-        decision: None,
-        surface: None,
-        caller: None,
-    };
+
+    let entry = TaskHistoryEntry::new(
+        chrono::Utc::now(),
+        actor_label.to_string(),
+        DECISION_REOPENED_EVENT,
+    )
+    .with_note(Some(json!({"request_id": request_id}).to_string()))
+    .with_operation_id(Some(request_id.to_string()));
     rt.stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {

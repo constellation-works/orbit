@@ -53,8 +53,12 @@ task out of every automatic approval, the CI sweep's included; `no-drain` also
 opts it out of this drain's.
 
 `orbit run auto --auto-fix` separately (default-off) lets the drain repair
-failed required checks and merge conflicts on PRs its runs opened, using the
-low-complexity crew pool, three repairs per PR. It never merges: add
+failed required checks and merge conflicts on PRs its runs opened, using
+`workflow.purpose_crews.auto_fix`, else `workflow.low_complexity_crews` when
+the purpose pool is unset, empty, wholly disabled or incompatible with the
+execution host. If it has usable candidates, `--allow-crew` narrows that pool;
+excluding every candidate refuses the draw instead of triggering the fallback.
+The drain allows three repairs per PR and never merges: add
 `--complete` only if `done` delivery is authorized. Not combinable with
 `--pull`. See [orchestration-auto-fix.md](orchestration-auto-fix.md#auto-fix-authorization).
 

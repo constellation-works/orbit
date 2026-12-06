@@ -10,6 +10,10 @@ pub use machine::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings, MachineWebSettings,
     ResourceThrottleSettings, WorkerContainmentSettings,
 };
+pub use resolve::parse_resident_shift_start;
 pub(crate) use resolve::resolve_bounded_range;
-pub use snapshot::{ExperimentSettings, MidRunSteeringSettings, StandingDrainSettings};
+pub(crate) use snapshot::{AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold};
+pub use snapshot::{
+    ExperimentSettings, MidRunSteeringSettings, ResidentSeatSettings, StandingDrainSettings,
+};
 pub use table::{CONFIG_KEY_REGISTRY, ConfigSnapshot};

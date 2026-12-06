@@ -1,7 +1,11 @@
 //! The skill app: file-skill listing, inspection, doctor diagnostics and
 //! client discovery-link management (`orbit skill`).
+//!
+//! Tier: leaf. Names: none.
 
 mod catalog;
+
+mod discovery_link;
 
 mod doctor;
 
@@ -11,9 +15,11 @@ use orbit_common::OrbitError;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
-pub use crate::bootstrap::init::{LinkResult, UnlinkResult};
+
 pub use crate::skill_catalog::LoadedSkill;
 pub(crate) use catalog::{DEFAULT_SKILL_FILES, default_skill_ids};
+pub(crate) use discovery_link::ensure_skill_links;
+pub use discovery_link::{LinkResult, UnlinkResult};
 pub use doctor::{SkillDoctorResult, SkillDoctorStatus};
 pub(crate) use doctor::{dangling_client_skill_links, skill_link_remediation, skill_link_roots};
 pub(crate) use materialize::{
@@ -52,28 +58,12 @@ pub enum Outcome {
     Unlinked(UnlinkResult),
 }
 
-/// Why a skill command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct SkillApp;
 
 impl App for SkillApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let (subcommand, target) = match command {
@@ -86,7 +76,7 @@ impl App for SkillApp {
         Operation::command("skill", subcommand).target(Some("skill"), target)
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::List => Outcome::Listed(doctor::list_file_skills(runtime)?),
@@ -103,19 +93,16 @@ impl App for SkillApp {
                     if selected.is_empty() {
                         return Err(OrbitError::InvalidInput(format!(
                             "no skill diagnostic named '{name}'"
-                        ))
-                        .into());
+                        )));
                     }
                     return Ok(Outcome::Diagnosed(selected));
                 }
                 Outcome::Diagnosed(rows)
             }
-            Command::Link => {
-                Outcome::Linked(crate::bootstrap::init::link_skills(&runtime.global_root())?)
+            Command::Link => Outcome::Linked(discovery_link::link_skills(&runtime.global_root())?),
+            Command::Unlink => {
+                Outcome::Unlinked(discovery_link::unlink_skills(&runtime.global_root())?)
             }
-            Command::Unlink => Outcome::Unlinked(crate::bootstrap::init::unlink_skills(
-                &runtime.global_root(),
-            )?),
         })
     }
 }

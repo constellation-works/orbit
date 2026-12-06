@@ -93,10 +93,6 @@ CLEANUP_SECONDS = 5
 # creates it shortly after the last one does, not atomically with it.
 ABSENT_GRACE_SECONDS = 120
 
-FIELDS = (".jobs[] | {id, run_id, run_attempt, head_sha, name, status, conclusion, started_at, completed_at, html_url,"
-          " steps: [.steps[]? | {name, number, status, conclusion}]}")
-
-
 def usable_jobs(rows):
     """Map each job name to its row, or None when any row is not a usable job.
 
@@ -289,16 +285,6 @@ class JobListingPoller:
             pages.append((http_status, headers, body))
         return pages
 
-    def _usable_rows(self, lines):
-        """Jobs from one JSON row per line, or None when a line or row is unusable."""
-        try:
-            jobs = usable_jobs([json.loads(line) for line in lines if line.strip()])
-        except ValueError:
-            jobs = None
-        if jobs is None:
-            self._malformed_rows = True
-        return jobs
-
     def read_job_listing(self, remaining):
         self._page_rate_wait = None
         self._last_http_status = ""
@@ -319,12 +305,10 @@ class JobListingPoller:
         self.requests += 1
         if self.paginated:
             status, stdout = request_job_listing(
-                ["--include", "--paginate", "--jq", FIELDS, self.endpoint], remaining)
+                ["--include", "--paginate", "--jq", ".", self.endpoint], remaining)
             pages = self._parse_paginated_listing(stdout)
             if not pages:
-                if status:
-                    return None
-                return self._usable_rows(stdout.splitlines())
+                return None
             minimum = self.server_minimum
             for http_status, headers, _ in pages:
                 minimum = max(minimum, self._backoff_minimum(headers, http_status))
@@ -333,7 +317,31 @@ class JobListingPoller:
                 return None
             if any(http_status != "200" for http_status, _, _ in pages):
                 return None
-            return self._usable_rows(line for _, _, body in pages for line in body)
+            rows = []
+            total = None
+            try:
+                for index, (_, headers, body) in enumerate(pages):
+                    payload = json.loads("\n".join(body))
+                    count, page = payload["total_count"], payload["jobs"]
+                    if isinstance(count, bool) or not isinstance(count, int) or count < 0 or not isinstance(page, list):
+                        return None
+                    if total is None:
+                        total = count
+                    if count != total:
+                        return None
+                    has_next = 'rel="next"' in headers.get("link", "")
+                    if has_next != (index + 1 < len(pages)):
+                        return None
+                    rows.extend(page)
+                jobs = usable_jobs(rows)
+                if jobs is None:
+                    self._malformed_rows = True
+                    return None
+                if len(rows) != total or len(jobs) != len(rows):
+                    return None
+                return jobs
+            except (ValueError, KeyError, TypeError):
+                return None
         arguments = ["--include", self.endpoint]
         if self.etag:
             arguments += ["--header", f"If-None-Match: {self.etag}"]
@@ -584,7 +592,7 @@ def await_workflow_jobs(args, poller):
                       f"retry/reset after {poller.job_rate_wait:g} s exceeds "
                       f"remaining {remaining_now:g} s", file=sys.stderr)
                 return 1
-        if jobs is not None and time.monotonic() < deadline:
+        if jobs is not None:
             pending = []
             absent = []
             for name in args.jobs:
@@ -594,7 +602,9 @@ def await_workflow_jobs(args, poller):
                     continue
                 status, conclusion, url = job["status"], job.get("conclusion"), job.get("html_url")
                 started, completed = job.get("started_at") or "", job.get("completed_at") or ""
-                step = next((step for step in job.get("steps") or [] if step.get("name") == args.step), None)
+                step = (next((step for step in job.get("steps") or []
+                              if step.get("name") == args.step), None)
+                        if args.step is not None else None)
                 if step is not None and step.get("status") == "completed":
                     if step.get("conclusion") != "success":
                         dependency_failure_record(jobs, job, step)
@@ -643,6 +653,8 @@ def await_workflow_jobs(args, poller):
                 except ListingTimeout:
                     blocked = True
                     listing = "artifact listing still running at the deadline, killed"
+                    poller._note_failure("artifact")
+                    poller.artifact_last_error = "request killed at deadline"
                 if available is None:
                     remaining_now = deadline - time.monotonic()
                     if (not blocked and poller.artifact_rate_wait is not None
@@ -652,7 +664,7 @@ def await_workflow_jobs(args, poller):
                               f"retry/reset after {poller.artifact_rate_wait:g} s exceeds "
                               f"remaining {remaining_now:g} s", file=sys.stderr)
                         return 1
-                    pending.append("archive parts (listing unavailable)")
+                    pending.append(f"archive parts ({poller.unavailable_text('artifact')})")
                 else:
                     missing = [name for name in args.artifacts if name not in available]
                     if missing:

@@ -19,6 +19,7 @@ use super::api::FleetReadinessFacts;
 use super::drain_progress::{self, DrainProgress};
 use super::{hosts, projection};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::unit::admission::{
     BacklogSnapshot, ClaimHolders, PassError, ResourceGate, backlog_snapshot_observed,
@@ -45,6 +46,9 @@ pub(super) enum ReadinessDetail {
     Tasks(Vec<Value>),
     Unavailable { task_id: String },
 }
+
+pub(super) type ReadinessSnapshotDetail =
+    (Value, Option<ReadinessDetail>, BTreeMap<String, TaskStatus>);
 
 struct ProjectedReadinessTasks {
     tasks: Vec<Value>,
@@ -104,8 +108,8 @@ pub(super) fn readiness_snapshot(
     limit: usize,
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
-) -> Result<Value, OrbitError> {
-    Ok(readiness_snapshot_with_detail(
+) -> Result<(Value, BTreeMap<String, TaskStatus>), OrbitError> {
+    let (payload, _, statuses) = readiness_snapshot_with_detail(
         runtime,
         task_ids,
         &[],
@@ -113,8 +117,8 @@ pub(super) fn readiness_snapshot(
         limit,
         allowed_crews,
         depth,
-    )?
-    .0)
+    )?;
+    Ok((payload, statuses))
 }
 
 /// One admission snapshot, projected for `task_ids`, and when `detail_task_ids`
@@ -132,7 +136,7 @@ pub(super) fn readiness_snapshot_with_detail(
     limit: usize,
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
-) -> Result<(Value, Option<ReadinessDetail>), OrbitError> {
+) -> Result<ReadinessSnapshotDetail, OrbitError> {
     let snapshot = runtime.admission_policy_snapshot();
     let runtime = &snapshot;
     if !(1..=MAX_READINESS_LIMIT).contains(&limit) {
@@ -342,8 +346,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let follower_evidence = hosts::FollowerEvidence::read(runtime);
     // A wait no host's drain can take until a provider limit resets, read
     // once from the census and this host's readings.
-    let provider_limit_waits = runtime
-        .provider_limit_waits(chrono::Utc::now())
+    let provider_limit_waits = task::provider_limit_waits(runtime, chrono::Utc::now())
         .inspect_err(|error| {
             tracing::warn!("readiness cannot read provider-limit waits: {error}");
         })
@@ -447,7 +450,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // [ORB-14698] Every live provider usage reading, with whether it keeps
     // its crews out of admission and until when.
     let now = Utc::now();
-    let provider_limits = runtime.provider_limits_view(now);
+    let provider_limits = task::provider_limits_view(runtime, now);
     if let Some(error) = &provider_limits.error {
         tracing::warn!("readiness shows no provider limits: {error}");
     }
@@ -650,5 +653,5 @@ pub(super) fn readiness_snapshot_with_detail(
     {
         payload["live_agents"] = counts;
     }
-    Ok((payload, detail))
+    Ok((payload, detail, snapshot.status_by_id))
 }

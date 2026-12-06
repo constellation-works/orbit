@@ -11,6 +11,7 @@ use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::experiment::ExperimentVerb;
 use orbit_common::governance::friction::FrictionVerb;
 use orbit_common::governance::notice::NoticeVerb;
+use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::resident::ResidentVerb;
 use orbit_common::governance::search::SearchVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -113,7 +114,10 @@ pub enum OrbitBuiltinAction {
     /// ADR-0209 bearing 1 [ORB-10358]: friction verbs are registry data, so one
     /// action variant carries the verb instead of one variant per verb.
     Friction(FrictionVerb),
+    /// Set one configuration key for a resident with the `config` right.
+    ConfigSet,
     PipelineInvoke,
+    PipelineCancel,
     PipelineWait,
     /// Shared lexical search operation.
     Search(SearchVerb),
@@ -130,8 +134,39 @@ pub enum OrbitBuiltinAction {
     Resident(ResidentVerb),
     /// Capability-gap costs and evolution records.
     Evolution(orbit_common::governance::evolution::EvolutionVerb),
-    /// Crew memory spaces: the run-bound show, write and propose.
-    Memory(orbit_common::governance::memory::MemoryVerb),
+}
+
+impl OrbitBuiltinAction {
+    /// The canonical tool name for this action.
+    pub fn tool_name(self) -> &'static str {
+        match self {
+            OrbitBuiltinAction::CommandExec => "orbit.command.exec",
+            OrbitBuiltinAction::DesktopRead => "orbit.desktop.read",
+            OrbitBuiltinAction::DesktopAutomation => "orbit.desktop.automation",
+            OrbitBuiltinAction::DesktopTaskSnapshot => "orbit.desktop.task.snapshot",
+            OrbitBuiltinAction::DesktopTaskWrite => "orbit.desktop.task.write",
+            OrbitBuiltinAction::ConfigSet => "orbit.config.set",
+            OrbitBuiltinAction::PipelineInvoke => "orbit.pipeline.invoke",
+            OrbitBuiltinAction::PipelineCancel => "orbit.pipeline.cancel",
+            OrbitBuiltinAction::PipelineWait => "orbit.pipeline.wait",
+            OrbitBuiltinAction::AutoTask(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Agents(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Automation(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Attention(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Codebase(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Decision(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Drain(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Evolution(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Experiment(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Friction(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Search(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Task(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Workflow(verb) => verb.tool_name(),
+            OrbitBuiltinAction::WorkspaceClaim(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Notice(verb) => verb.tool_name(),
+            OrbitBuiltinAction::Resident(verb) => verb.tool_name(),
+        }
+    }
 }
 
 impl From<DecisionVerb> for OrbitBuiltinAction {
@@ -311,11 +346,5 @@ impl From<orbit_common::governance::evolution::EvolutionVerb> for OrbitBuiltinAc
 impl From<AttentionVerb> for OrbitBuiltinAction {
     fn from(verb: AttentionVerb) -> Self {
         Self::Attention(verb)
-    }
-}
-
-impl From<orbit_common::governance::memory::MemoryVerb> for OrbitBuiltinAction {
-    fn from(verb: orbit_common::governance::memory::MemoryVerb) -> Self {
-        Self::Memory(verb)
     }
 }

@@ -1,17 +1,18 @@
 //! Job-bound diagnostic and checkout evidence for current CI failures.
 
 use orbit_tools::github_cli::strip_ansi_sequences;
-use orbit_types::workflow::{CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError};
+use orbit_types::workflow::{
+    BoundCiDiagnosticUnit, CONCURRENCY_CANCELLATION_FIELD, CiErrorGap, CiErrorOperation,
+    CiErrorStage, CiRetryableError, CiStepAttribution, job_concurrency_cancellation,
+    job_is_inconclusive_cancellation,
+};
 use serde_json::{Value, json};
 
 use super::collect::{
     Bounds, investigation_slots, push_retryable_error, push_typed_retryable_error,
 };
 use super::log_signature::{StepBinding, step_binding};
-use super::partition::{
-    CONCURRENCY_CANCELLATION_FIELD, job_concurrency_cancellation, job_is_inconclusive_cancellation,
-    run_is_completed,
-};
+use super::partition::run_is_completed;
 use super::query::{CiQueries, LogScope};
 
 /// The findings for a cancelled run whose expansion has nothing to repair —
@@ -301,7 +302,10 @@ fn investigate_job<Q: CiQueries + ?Sized>(
                 );
             }
             failure["log_source_complete"] = json!(log.source_complete);
-            failure["diagnostic_unit"] = diagnostic.unwrap_or(Value::Null);
+            failure["diagnostic_unit"] = diagnostic
+                .as_ref()
+                .map(BoundCiDiagnosticUnit::to_json)
+                .unwrap_or(Value::Null);
             failure["log_excerpt"] = json!(strip_ansi_sequences(&log.text));
             failure["log_truncated"] = json!(log.truncated);
             failure["log_total_bytes"] = json!(log.total_bytes);
@@ -503,22 +507,21 @@ pub(super) fn bound_diagnostic(
     log: &super::query::RunLog,
     failure: &Value,
     job_id: u64,
-) -> Option<Value> {
+) -> Option<BoundCiDiagnosticUnit> {
     if !log.source_complete {
         return None;
     }
-    let mut unit = if let Some(text) = &log.diagnostic {
-        let clean = strip_ansi_sequences(text);
-        json!({"kind": "runner_command", "complete": true, "text": clean, "returned_bytes": clean.len()})
-    } else {
-        let regions = log.failure_regions.clone()?;
-        if regions["command_complete"] != true || regions["selection_complete"] != true {
-            return None;
-        }
-        regions
-    };
-    let text = unit["text"].as_str()?;
-    let job = failure["failed_jobs"].as_array()?.first()?;
+    if !failure["job_id"].is_null() && failure["job_id"].as_u64() != Some(job_id) {
+        return None;
+    }
+    let jobs = failure["failed_jobs"].as_array()?;
+    if jobs.len() != 1 {
+        return None;
+    }
+    let job = jobs.first()?;
+    if !job["job_id"].is_null() && job["job_id"].as_u64() != Some(job_id) {
+        return None;
+    }
     let steps = job["failed_steps"].as_array()?;
     if steps.len() != 1 {
         return None;
@@ -526,18 +529,23 @@ pub(super) fn bound_diagnostic(
     let step = steps[0]["name"]
         .as_str()
         .filter(|name| !name.trim().is_empty())?;
+    let mut unit = if let Some(text) = &log.diagnostic {
+        let clean = strip_ansi_sequences(text);
+        BoundCiDiagnosticUnit::runner_command(job_id, step, clean)?
+    } else {
+        let regions = log.failure_regions.as_ref()?;
+        BoundCiDiagnosticUnit::from_raw_failure_regions(regions, job_id, step)?
+    };
     if log.source == orbit_tools::github_cli::SOURCE_RUN_LOG {
         let job_name = job["name"].as_str()?;
-        match step_binding(text, job_name, step) {
+        match step_binding(unit.text(), job_name, step) {
             Some(StepBinding::Unattributed) => {
-                unit["step_attribution"] = json!("unattributed");
+                unit = unit.with_step_attribution(CiStepAttribution::Unattributed);
             }
             Some(StepBinding::Named) => {}
             None => return None,
         }
     }
-    unit["job_id"] = json!(job_id);
-    unit["step"] = json!(step);
     Some(unit)
 }
 

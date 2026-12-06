@@ -9,7 +9,7 @@ Contents:
   - [Distributed drain tools](#distributed-drain-tools)
   - [Experiment tools](#experiment-tools)
   - [Artifact and recovery tools](#artifact-and-recovery-tools)
-  - [Workflow and crew memory tools](#workflow-and-crew-memory-tools)
+  - [Workflow tools](#workflow-tools)
 - [Model provenance](#model-provenance)
   - [Historical agent invocations](#historical-agent-invocations)
 - [Missing operations](#missing-operations)
@@ -76,10 +76,12 @@ failed steps by default, or the full log, plus runner checkout evidence.
   secret the redactor finds only across lines, a read whose status request failed,
   and a status answer that names no host and repository. A read past the 8 MiB
   source limit fails and stores nothing.
-- **Bounds.** At most 256 MiB in total and 24 hours per entry; there are no
-  settings. Every store removes entries past either bound (oldest first for size,
-  and any staging file a crashed write left behind), and a lookup removes an
-  expired entry it finds.
+- **Bounds.** Entries older than 24 hours are not served. Successful stores
+  best-effort prune expired entries and staging files, then oldest entries above
+  256 MiB. Publication and cleanup share one lock, with at most 2 seconds of
+  advisory-lock wait per store. On contention the store and cleanup are skipped,
+  so the directory can temporarily exceed the size target; cleanup preserves
+  entries replaced since classification.
 - **Earlier releases.** Earlier releases kept unredacted logs in
   `cache/github-run-logs/`. Orbit does not read those files; it removes them when
   the cache is next opened or an agent sandbox is prepared.
@@ -256,9 +258,13 @@ require operator capability; agent sessions are refused. `show`, `list` and
   recording the chosen arm (or none), the reason, and the readout JSON at that
   moment on the conclusion event (which `orbit experiment show` returns). A
   chosen arm files one proposed task naming the experiment, arm, readout
-  verdict and overlay; no arm files nothing. Assignment stops; fresh admissions
-  apply no overlay while already-admitted runs and claims keep their captured
-  treatment. It changes no configuration or repository file.
+  verdict and overlay; no arm files nothing. Assignment stops. A fresh admission
+  gets no overlay from the concluded experiment, but another running live
+  experiment whose population the task matches can still apply its overlay to
+  that admission. Already-admitted runs and claims keep their captured
+  treatment for supported surfaces (instructions, skills, tools, crew,
+  allowlisted config), including on resume. Historical crew-memory captures
+  remain stored but are no longer delivered. Concluding changes no configuration or repository file.
 - `orbit.experiment.delete` (operator CLI only) deletes a draft, concluded or
   abandoned experiment with its arms, events and assignments. It is refused for
   running or paused experiments, any that ran live and assigned tasks to arms
@@ -366,7 +372,7 @@ require operator capability; agent sessions are refused. `show`, `list` and
   `reconcile_review`, `review_reset`, `requeue`, `recover_claim` and
   `revoke_handoff`.
 
-### Workflow and crew memory tools
+### Workflow tools
 
 - `orbit.run` action `show` (`orbit.workflow.run.show`) fetches one durable
   workflow run by ID (operator only). The full response puts agent invocation
@@ -374,17 +380,6 @@ require operator capability; agent sessions are refused. `show`, `list` and
   extra result fields; stdout blob references retain full provider output) under
   top-level `agent_invocation`, or at `run.agent_invocation` with
   `view: bounded`.
-- `orbit.memory.show`, `orbit.memory.write` and `orbit.memory.propose` are
-  dormant, run-bound crew-memory operations (never listed by `orbit tool list`
-  and refused for operators and ordinary sessions). `show` reads a space's
-  newest or chosen `revision` (digest, size, cited evidence, writer and reason;
-  empty when uninitialized) from a crew-memory dreaming run or a memory
-  experiment arm, limited to its own model space or `global`. `write` replaces a
-  dreaming task's own model space whole (at most 8 files and 6 KiB total, file
-  names `[a-z0-9-]{1,40}.md`, at least one evidence task ID from the run's
-  evidence pack, score-blind and not-instructions lints; `global` and other
-  models' keys are refused). `propose` proposes a global-memory note (at most 2
-  proposals per dreaming run, 3 KiB cap, same provenance and lints).
 
 ## Model provenance
 

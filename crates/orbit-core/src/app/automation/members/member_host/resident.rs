@@ -9,50 +9,22 @@ use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::Task;
 use orbit_types::workflow::RESIDENT_TAG;
 use orbit_types::workflow::automation::members::{
-    MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, bundle_crew,
+    MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember,
 };
 use serde_json::json;
 
 use super::super::Host;
-use crate::app::resident::{self, ResidentDue, ResidentMandateState};
-
-/// Why a mandate is not a member now, or its due state.
-enum MandateDue {
-    NotMember(String),
-    Due(Box<ResidentDue>),
-}
+use crate::app::automation::{AutomationResidentPort, MandateDue, MandateEvaluationMode};
+use crate::app::task;
 
 impl Host<'_> {
     fn mandate_due(&self, task: Task, now: DateTime<Utc>) -> Result<MandateDue, OrbitError> {
-        let history = self.runtime.get_task_history(&task.id)?;
-        let view = resident::resident_view(self.runtime, task.clone(), &history)?;
-        let (state, reason) = view.state();
-        if state != ResidentMandateState::Active {
-            // A stopped mandate is never a cycle member, but on a real
-            // (non-preview) tick recover its handoff when its live cycle
-            // died before finalizing, so it reaches review without
-            // waiting for a cycle that will never be admitted.
-            if state == ResidentMandateState::Ended && !self.dry_run {
-                resident::hand_off_stopped_resident_at(self.runtime, &task.id, now)?;
-            }
-            return Ok(MandateDue::NotMember(reason.unwrap_or_else(|| {
-                format!(
-                    "mandate_{}",
-                    orbit_common::protocol::serde_string_label(&state)
-                        .unwrap_or_else(|| "inactive".to_string())
-                )
-            })));
-        }
-        let Ok(mandate) = view.mandate else {
-            return Ok(MandateDue::NotMember("mandate_invalid".into()));
+        let mode = if self.dry_run {
+            MandateEvaluationMode::Preview
+        } else {
+            MandateEvaluationMode::Live
         };
-        Ok(MandateDue::Due(Box::new(resident::resident_due(
-            self.runtime,
-            &task,
-            mandate,
-            &history,
-            now,
-        )?)))
+        crate::app::port::AutomationResident(self.runtime).mandate_due(task, now, mode)
     }
 
     /// Every active mandate that is due, or due and held by its floor or a
@@ -66,12 +38,12 @@ impl Host<'_> {
         let statuses = self.observed_statuses();
         let mut candidates = Vec::new();
         let mut withheld = BTreeMap::new();
-        for task in self.runtime.list_task_metadata()? {
+        for task in task::list_task_metadata(self.runtime)? {
             if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) || !statuses.contains(&task.status)
             {
                 continue;
             }
-            let task = self.runtime.get_task(&task.id)?;
+            let task = task::get_task(self.runtime, &task.id)?;
             let id = task.id.to_string();
             let due = match self.mandate_due(task, now)? {
                 MandateDue::NotMember(_) => continue,
@@ -87,14 +59,14 @@ impl Host<'_> {
             candidates.push(StateMember {
                 key: id.clone(),
                 task_ids: vec![id.clone()],
-                fingerprint: due.fingerprint(),
+                fingerprint: due.fingerprint,
                 source: source.clone(),
                 evidence: json!({"task_id": id, "reasons": due.reasons, "digest": due.digest}),
                 // Due as soon as the floor allows: the wait began when the
                 // last cycle started.
                 first_seen: due.episode_start,
                 changed_at: due.episode_start,
-                crew: bundle_crew(Some(&due.mandate.crew)),
+                crew: due.crew,
             });
         }
         Ok(MemberPage {
@@ -110,7 +82,7 @@ impl Host<'_> {
         &self,
         member: &StateMember,
     ) -> Result<MemberAdmission, AutomationError> {
-        let task = match self.runtime.get_task(&member.key) {
+        let task = match task::get_task(self.runtime, &member.key) {
             Ok(task) => task,
             Err(OrbitError::NotFound {
                 kind: NotFoundKind::Task,
@@ -129,7 +101,7 @@ impl Host<'_> {
         if due.reasons.is_empty() {
             return Ok(MemberAdmission::Retire("not_due".into()));
         }
-        if due.fingerprint() != member.fingerprint {
+        if due.fingerprint != member.fingerprint {
             return Ok(MemberAdmission::Retire("material_changed".into()));
         }
         Ok(MemberAdmission::Admit)
@@ -150,9 +122,9 @@ impl Host<'_> {
         let mut applied = Vec::new();
         let mut failed = BTreeMap::new();
         let mut superseded = BTreeMap::new();
-        let cycle = crate::app::resident::resident_cycle_id(action_id);
+        let cycle = crate::app::port::AutomationResident(self.runtime).cycle_id(action_id);
         for member in attempt.members() {
-            let history = match self.runtime.get_task_history(&member.key) {
+            let history = match task::get_task_history(self.runtime, &member.key) {
                 Ok(history) => history,
                 Err(OrbitError::NotFound {
                     kind: NotFoundKind::Task,

@@ -33,10 +33,15 @@ use super::super::protocol::{MAX_REQUEST_BYTES, read_frame, write_frame};
 use super::broker::EchoDispatch;
 
 const CLIENT_TEST: &str = "host::plugin::broker::tests::sandbox::broker_client";
+
 const CLIENT_ENV: &str = "ORBIT_BROKER_TEST_CLIENT";
+
 const RESULT_ENV: &str = "ORBIT_BROKER_TEST_RESULT";
+
 const TARGET_ENV: &str = "ORBIT_BROKER_TEST_TARGET";
+
 const HOLD_ENV: &str = "ORBIT_BROKER_TEST_HOLD";
+
 const WAIT: Duration = Duration::from_secs(60);
 
 /// Paths the sandboxed provider reads and writes. The root is disk-backed
@@ -80,6 +85,7 @@ impl Scratch {
                     read: vec!["/**".to_string()],
                     modify: vec![format!("{}/**", self.root.join("results").display())],
                 },
+                workspace_write_scope: None,
                 allow_fallback: false,
                 managed_worktree: false,
                 runtime_write_authority: Vec::new(),

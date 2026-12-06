@@ -17,8 +17,9 @@ use super::binding::{
 use super::completion_repair::{grant_completion_repair, rewind_to_completion};
 use crate::OrbitRuntime;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
-use crate::application::task::TaskRecords;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
+use crate::app::task;
+use crate::app::task::TaskRecords;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
 /// Maximum `retry_source_run_id` hops walked upward from the resume source.
@@ -141,7 +142,7 @@ fn plan_resume(
     // command the operator reaches for next; it must replay that journal
     // like every other runtime read does, not refuse until something
     // unrelated happens to.
-    let claims = rt.resolve_execution_claims().map_err(|error| {
+    let claims = task::resolve_execution_claims(rt).map_err(|error| {
         let partition = rt
             .workspace_id()
             .unwrap_or_else(|_| "<unresolved>".to_string());
@@ -554,7 +555,7 @@ fn refuse_foreign_resume_binding(
 ) -> Result<(), OrbitError> {
     let mut refused = Vec::new();
     for task_id in resume_binding_task_ids(input, resume_state) {
-        let task = match rt.get_task(&task_id) {
+        let task = match task::get_task(rt, &task_id) {
             Ok(task) => task,
             Err(OrbitError::NotFound { .. }) => continue,
             Err(error) => return Err(error),
@@ -634,7 +635,7 @@ pub(crate) fn reconcile_resume_task_ownership(
             );
             continue;
         }
-        let owned = rt.list_run_tasks(lineage_run_id)?;
+        let owned = task::list_run_tasks(rt, lineage_run_id)?;
         for task in owned {
             if !visited.insert(task.id.clone()) {
                 continue;
@@ -676,7 +677,7 @@ fn reclaim_task_for_resumed_run(
     rt.ensure_coordination_task_write_permitted()?;
     let mut changed = false;
     rt.stores().tasks().with_task_write_lock(id, &mut || {
-            let task = rt.get_task(id)?;
+            let task = task::get_task(rt, id)?;
             // Only a completion repair readmits a task its lineage's final
             // recovery requeued to `backlog`.
             let shelved = task.status == TaskStatus::Blocked
@@ -686,7 +687,7 @@ fn reclaim_task_for_resumed_run(
             {
                 return Ok(());
             }
-            let history = rt.get_task_history(id)?;
+            let history = task::get_task_history(rt, id)?;
             let block = history.iter().rev().find(|entry| entry.to_status.is_some());
             let blocking_run = block.and_then(|entry| {
                 if task.status == TaskStatus::Backlog {

@@ -7,6 +7,7 @@ use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery, TaskHand
 use super::refusal;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 
 /// The owner's own reading of the candidate a claim is settling.
@@ -140,7 +141,7 @@ fn observe_handoff_candidate(
         }
     }
     let review = observe_handoff_review(rt, handoff, &candidate)?;
-    let light_delivery = rt.owner_light_delivery(&handoff.task_id, &candidate)?;
+    let light_delivery = task::owner_light_delivery(rt, &handoff.task_id, &candidate)?;
     // An empty list is no required check: the handoff is accepted with no
     // validation logs, the way the owner's own delivery runs none.
     Ok(HandoffObservation {

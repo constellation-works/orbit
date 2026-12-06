@@ -12,8 +12,8 @@
 //! the host. Another workspace's delivery, running past its profile with
 //! nothing measured, keeps the forecast from being idle without adding to it.
 
-use super::*;
 use chrono::{Duration as ChronoDuration, DurationRound};
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
 use orbit_core::runtime::host_resource::forecast::{AdmissionReservationRequest, ForecastDecision};
@@ -24,6 +24,8 @@ use orbit_store::contract::{
     AdmissionForecastRecord, AdmissionReservation, HostResourceMinute, RunResourceMinute,
 };
 use orbit_types::workflow::{DrainPassOutcome, JobRun, PullAdmissionFit};
+
+use super::*;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -315,17 +317,16 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
 
 /// Tag the owner's copy of `task` with `tags`.
 fn tag_owner_task(pair: &Pair, task: &str, tags: &[&str]) {
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        orbit_core::app::task::TaskUpdateParams {
+            tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
 }
 
 /// A recurring task whose template this host has never run is priced by
@@ -1043,6 +1044,7 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
         }
     });
 }
+
 /// Host mode edits affect the same pull drain's next pass.
 fn a_live_pull_drain_reloads_host_policy() {
     crate::scenarios::with_immutable_host_load(|| {

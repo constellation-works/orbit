@@ -1,5 +1,7 @@
 //! Public recovery of reviewer-modified sources and refusal of forged provenance.
 
+use orbit_core::app::task;
+
 use super::published_owner::{checkpoint, next, requeue};
 use super::*;
 
@@ -37,7 +39,9 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().github_pr_number(),
+        task::get_task(&f.runtime, &f.task)
+            .unwrap()
+            .github_pr_number(),
         Some("17")
     );
     assert_eq!(git(&f.repo, &["rev-parse", &f.branch]), f.head);
@@ -89,6 +93,7 @@ crate::scenario_table!(
     before_pr_reviewer_source,
     before_pr_reviewer_publication_preserves_the_pr
 );
+
 crate::scenario_table!(
     before_landing_reviewer_source,
     before_landing_reviewer_publication_preserves_the_pr
@@ -225,15 +230,14 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
                 );
             }
             assert!(
-                !f.runtime
-                    .get_task_history(&f.task)
+                !task::get_task_history(&f.runtime, &f.task)
                     .unwrap()
                     .iter()
                     .any(|entry| entry.event == "source_repair_reserved"),
                 "{case} must not reserve authority"
             );
             assert_eq!(
-                f.runtime.get_task(&f.task).unwrap().status,
+                task::get_task(&f.runtime, &f.task).unwrap().status,
                 TaskStatus::Review
             );
             assert_eq!(git(&f.repo, &["rev-parse", &f.branch]), f.head);

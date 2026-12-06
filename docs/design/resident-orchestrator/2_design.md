@@ -2,8 +2,8 @@
 title: Resident Orchestrator — Design
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-27
-last_validated: 2026-11-27
+updated_date: 2026-12-04
+last_validated: 2026-12-04
 status: Draft
 feature: resident-orchestrator
 doc_role: design
@@ -77,9 +77,9 @@ The mandate's **authority** is a separate record on the same task, with its own 
 Keeping it apart from the mandate means the manager can draft and edit a mandate freely while
 authority changes stay human-only.
 
-The assignment task's own lifecycle carries the resident's: `in-progress` while it runs, `review`
-when it hands off, `done` with an execution summary. A resident never moves its own assignment past
-`review`: closing a mandate is the human's call, like every other `review → done`.
+The assignment is `in-progress` while the resident runs. Core moves a handoff to `review` for
+the human to close as `done` with an execution summary. At a standing seat's routine deadline,
+core archives the assignment with its summary ([standing residents §3](../standing-residents/2_design.md#3-shift-change)).
 
 ## 3. Authority
 
@@ -209,17 +209,28 @@ workspace and marks it due when:
 
 - an item its **wake digest** covers changed in a way the mandate acts on since its last
   checkpoint's observation ([§5.1](#51-slice-3-as-implemented)); or
-- its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat; or
+- its last checkpoint's **planned next wake** came, clamped between the floor and the heartbeat,
+  unless that cycle ended `incomplete` (its planned wake is then ignored, and the heartbeat stands
+  in for it); or
 - its **heartbeat** has elapsed since the last cycle started; or
+- its **sweep** has elapsed: `cadence.sweep_minutes` is set and no model cycle has started for that
+  long (from task creation before the first). An unchanged heartbeat check starts no model cycle,
+  so it does not reset this clock; or
 - a control action asks for a cycle (`wake`, `resume`, `release`);
 
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
-the heartbeat; minimum 5 min) and no cycle is live.
+the heartbeat; validated minimum 5 min, checked at clock ticks) and no cycle is live. The sweep is an
+independent reason, not a second heartbeat: `sweep_minutes` is at least the floor, and a sweep due with
+no change starts a model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
-entry point can record an `unchanged` checkpoint and return without starting a model cycle.
-The configured heartbeat is not a maximum interval between model cycles.
+entry point can record an `unchanged` checkpoint and return without starting a model cycle. Any
+other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
+still starts one. The configured heartbeat is not a maximum interval between model cycles. With
+`sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
+permitting; a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
+the sweep interval rather than unchanged checks.
 
 The wake digest is a hash over the facts that can change what a cycle should do:
 
@@ -251,16 +262,20 @@ The floor bounds cost when there is something to react to. It defaults to the he
 ([ORB-25105]), so the heartbeat makes a mandate due for a check at that interval even when nothing
 changed. A heartbeat-only check with an unchanged watched baseline can record an `unchanged`
 checkpoint without starting a model cycle. A manager sets a lower floor only when the operator asks
-for faster reaction. The floor cannot go below the clock cadence or 5 min. A busy mandate whose
-qualifying changes arrive on every tick starts one model cycle per floor interval and sees all
-accumulated changes together.
+for faster reaction. The validated floor minimum is 5 min; the clock cadence is not part of that check.
+The clock observes the floor at each tick, so the floor takes effect at the first tick at or after it
+elapses. A busy mandate whose qualifying changes arrive on every tick starts one model cycle per floor
+interval and sees all
+accumulated changes together. An idle mandate with `sweep_minutes` set starts one model cycle per
+sweep interval; unchanged heartbeat checks fill the time between sweeps only when the sweep is longer
+than the heartbeat.
 
 Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
 unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
 without starting model cycles. Drain churn on tasks it acted on is not a qualifying change. A planned
 next wake or a qualifying change can start a model cycle sooner, subject to the floor; with an
-explicit 5-minute floor the ceiling is 12 model cycles an hour, only while the resident keeps
-planning early wakes or qualifying changes keep arriving.
+explicit 5-minute floor on a clock that ticks at least every 5 minutes, the ceiling is 12 model cycles an
+hour, only while the resident keeps planning early wakes or qualifying changes keep arriving.
 
 ### 4.4 Ending
 
@@ -271,7 +286,7 @@ with `outcome: ended` and the reason:
   is checkable (all watched tasks `done`, for example). The resident writes an execution summary
   and a `handoff` checkpoint; `resident_finalize` moves the assignment to `review` and the human
   closes it.
-- **deadline passed**. The owner sweep stops the mandate and hands the assignment to review. When no cycle is live, the summary carries the last recorded checkpoint notes and blocking requests, or says no state was recorded. A live cycle may checkpoint and finalize, but cannot exercise delivery rights after the deadline.
+- **deadline passed**. The owner sweep stops the mandate. Core settles the assignment after any live cycle finishes or is recovered. The summary can carry the last recorded checkpoint notes and blocking requests. A live cycle may checkpoint and finalize, but cannot exercise delivery rights after the deadline.
 - **human stop** (`orbit resident control stop`, through the manager or directly). The stop then
   hands the assignment to `review`.
 - **takeover**. The human or an interactive session takes the mandate; firing stops until `release`
@@ -290,6 +305,8 @@ cycle's own run owns the task, so `resident_finalize` settles the `handoff` chec
 While the mandate is active core keeps the assignment `in-progress`, set when the mandate is created
 or attached and at the latest when a cycle starts: `backlog` would offer it to drains. The
 manager surfaces it in the next digest and `orbit attention` lists the review as `review_waiting`.
+A seat's routine deadline handoff is archived and goes to the next shift's first brief and the
+digest. A blocking decision, an incomplete ending, or an operator stop still goes to review.
 
 ## 5. The cycle
 
@@ -411,13 +428,13 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   [ORB-25105], compares the digests instead); `heartbeat` (since the last cycle *start*, or task creation);
   `next_wake` (the last checkpoint's `next_wake.not_before`, clamped between floor and heartbeat
   after the last cycle start, ignored when that checkpoint is not the last cycle's or ended
-  `incomplete`); `deadline` (once, when the deadline passed after the last cycle started) and
+  `incomplete`); `sweep` (the mandate sets `cadence.sweep_minutes` and no model cycle started for that long: lease publication alone does not start a model; the provider launch advances the clock, while an `unchanged` heartbeat skip does not); `deadline` (once, when the deadline passed after the last cycle started) and
   `recovery:<cycle>` (a dead live cycle);
 - **withheld**: `cycle_live` (a live cycle that is not dead) or `cadence_floor` (the floor since the
   last cycle start has not elapsed).
 
 A due mandate becomes a member whose fingerprint is `after:<last cycle>|<why>` (`wake:<at>`,
-`heartbeat`, `next_wake`, `changed`, or else the digest), with
+`heartbeat`, `sweep`, `next_wake`, `changed`, or else the digest), with
 its debounce clock at the last cycle start, so it is admitted on the first tick the floor allows.
 Admission re-evaluates with the observation's clock and retires a member whose reason changed. A
 cycle run settles its member once it stops: applied if it started its cycle, failed (and retried)
@@ -549,7 +566,7 @@ only):
 
 | View action | Route | Mechanism |
 |---|---|---|
-| List mandates, ended ones included, with state, stalled flag, effective rights and workspaces, deadline, open requests, live cycle and latest checkpoint | `GET /api/residents?all=true` | Batched core card read `list_resident_mandate_cards`: what `orbit.resident.show` reports, with the checkpoint time moved to `latest_checkpoint.at` (below), including `ended_at` from the ending stop or terminal status event (null when unknown), plus `goal`, `open_decisions` and `cycle_authority`, in one bundle read per mandate and one notice scan |
+| List mandates, ended ones included, with state, stalled flag, effective rights and workspaces, deadline, open requests, live cycle and latest checkpoint, plus this workspace's configured seat | `GET /api/residents?all=true` | Batched core card read `list_resident_mandate_cards`: what `orbit.resident.show` reports, with the checkpoint time moved to `latest_checkpoint.at` (below), including `ended_at` from the ending stop or terminal status event (null when unknown), plus `goal`, `open_decisions` and `cycle_authority`, in one bundle read per mandate and one notice scan. `seats` is the same status `orbit resident list` reports for this workspace |
 | Show one mandate, with its grant and narrow history and the latest checkpoint's wake digest | `GET /api/residents/{id}` | `orbit.resident.show` |
 | Create a mandate | `POST /api/residents` | One action: the `resident`-tagged assignment and its `resident/mandate.json`. The draft is checked first by the rule every mandate read applies (the `resident.mandate/v1` parser plus a configured crew), and a refused draft returns that message and writes nothing |
 | Widen | `POST /api/residents/{id}/grant` with rights or workspaces to add and a quote | The request-and-answer of [§3](#3-authority), recorded `via: decision:<id>` |
@@ -565,7 +582,7 @@ The dashboard runs the tools with its own session envelope (Agent, plus Operator
 `--operator`), never the terminal it was started from. So the tools' own authority rules apply
 unchanged.
 
-The dock keeps one compact card per live resident: its one-line ellipsised goal, status pill, task id, crew, deadline, next wake, last checkpoint time, and its warning line when present. Ended mandates stay behind the `Ended (N)` disclosure and collapse to one row each (goal, `ended`, task id, and when it stopped). Each card has a `Details` button that opens a wide native modal `<dialog>` (`#resident-detail-dialog`) holding the full mandate state — Status (the full-status grid, status line, open requests and controls), Current authority (effective rights, workspaces, effect, and the widen/narrow form), Latest checkpoint (actions, decisions, costs, requests, and notes), and History (exit criteria and authority history) — with all existing controls and gating unchanged. Opening a resident's details sets `#tasks/residents/<task-id>` so reload, Back/Forward and pasted links reopen that dialog; closing via `Esc` or the `esc` close button returns to `#tasks/residents` and restores focus to the card's `Details` button, and following a task link inside the dialog closes it and navigates. Background refreshes keep an open dialog open, preserve each `detailsPanel` disclosure's open state, and keep its scroll position. Both the details dialog and the start flow (`#resident-start-dialog`) fill the viewport at phone widths. Legacy `#operations/residents` links normalize in place to `#tasks/residents`. The tab counts non-ended mandates, omitting the count at zero.
+The dock lists each configured seat first: the workspace name, a status pill, the crew, and under that either the live shift's state and next wake or the reason the seat is empty. Mandates with no seat stay as one compact card per live resident: its one-line ellipsised goal, status pill, task id, crew, deadline, next wake, last checkpoint time, and its warning line when present. Those ended mandates stay behind the `Ended (N)` disclosure and collapse to one row each (goal, `ended`, task id, and when it stopped). Each card has a `Details` button that opens a wide native modal `<dialog>` (`#resident-detail-dialog`) holding the full mandate state — Status (the full-status grid, status line, open requests and controls), Current authority (effective rights, workspaces, effect, and the widen/narrow form), Latest checkpoint (actions, decisions, costs, requests, and notes), and History (exit criteria and authority history) — with all existing controls and gating unchanged. Opening a filled seat opens that shift's dialog and adds the seat's recent handoff checkpoints (shifts on the seat that are ended, or handed off to `review`, whose latest checkpoint outcome is `handoff`). A handed-off shift on a configured seat appears only in that seat's history, never as a live card or in the `No seat` list. An empty seat opens `#tasks/residents/seat:<workspace>` with the empty reason and those handoffs, and no shift controls. Opening a resident's details sets `#tasks/residents/<task-id>` so reload, Back/Forward and pasted links reopen that dialog; closing via `Esc` or the `esc` close button returns to `#tasks/residents` and restores focus to the card's `Details` button, and following a task link inside the dialog closes it and navigates. Background refreshes keep an open dialog open, preserve each `detailsPanel` disclosure's open state, and keep its scroll position. Both the details dialog and the start flow (`#resident-start-dialog`) fill the viewport at phone widths. Legacy `#operations/residents` links normalize in place to `#tasks/residents`. The tab counts live mandates (non-ended, excluding a handed-off shift on a configured seat), omitting the count at zero.
 
 The start flow offers the assessed complexity tiers `low`, `medium`, `hard` and `xhard`;
 the API validates the submitted tier. Repeating a widening whose rights and workspaces are
@@ -857,7 +874,8 @@ residents and shaped like the architecture and prompt audits.
 
 ### 11.4 The manager digest
 
-`orbit resident digest` is a derived view. It lists residents and their state, open escalations,
+`orbit resident digest` is a derived view. It lists residents and their state, one line per seat
+handoff in the window, open escalations,
 reversible decisions awaiting veto, the top pains by summed cost with their evidence counts, and
 open evolution proposals (filed by the pass before its removal). The manager surfaces it to the human weekly, at the start of a
 manager session, or on request. Constellation's session-brief hook can inject it, as it does `orbit

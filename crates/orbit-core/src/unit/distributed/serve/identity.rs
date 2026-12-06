@@ -1,11 +1,12 @@
 use orbit_common::OrbitError;
-use orbit_store::TaskCommitBoundary;
+use orbit_store::TaskCoordination;
 use orbit_store::contract::{AdmissionIdentity, AdmissionLookup, AdmissionReceipt, ExecutionClaim};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::tool::ToolSessionContext;
 
 use super::refusal;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::distributed::contract::{session_machine_id, trusted_identity};
 
 /// The receipt this owner recorded when it admitted `claim_id`'s claim.
@@ -14,18 +15,18 @@ pub(crate) fn claim_receipt(
     claim_id: &str,
 ) -> Result<AdmissionReceipt, OrbitError> {
     let claim = current_claim(rt, claim_id)?;
-    admitted_claim_receipt(&admission_boundary(rt)?, &claim)
+    admitted_claim_receipt(&admission_claims(rt)?, &claim)
 }
 
 /// The receipt this owner recorded when it admitted `claim`, read through
-/// an already open `boundary`. A caller holding many claims from one
+/// an already open claim handle. A caller holding many claims from one
 /// inspection uses this instead of [`claim_receipt`], which
 /// re-inspects every claim and reopens the boundary on each call.
 pub(crate) fn admitted_claim_receipt(
-    boundary: &TaskCommitBoundary,
+    claims: &TaskCoordination,
     claim: &ExecutionClaim,
 ) -> Result<AdmissionReceipt, OrbitError> {
-    let AdmissionLookup::Found { receipt, .. } = boundary.lookup_admission(
+    let AdmissionLookup::Found { receipt, .. } = claims.lookup_admission(
         &AdmissionIdentity::trusted_local(claim.executed_on.clone()),
         &claim.request_id,
     )?
@@ -35,8 +36,8 @@ pub(crate) fn admitted_claim_receipt(
     Ok(*receipt)
 }
 
-pub(crate) fn admission_boundary(rt: &OrbitRuntime) -> Result<TaskCommitBoundary, OrbitError> {
-    TaskCommitBoundary::new(
+pub(crate) fn admission_claims(rt: &OrbitRuntime) -> Result<TaskCoordination, OrbitError> {
+    TaskCoordination::open(
         rt.sqlite_store()?,
         TaskRegistryStore::open(&task_registry_path(&rt.global_root()))?,
         rt.workspace_id()?,
@@ -78,7 +79,7 @@ pub(super) fn current_claim(
     if claim_id.is_empty() {
         return Err(OrbitError::InvalidInput("`claim_id` is required".into()));
     }
-    rt.inspect_execution_claims()?
+    task::inspect_execution_claims(rt)?
         .into_iter()
         .map(|inspection| inspection.claim)
         .find(|claim| claim.claim_id == claim_id)

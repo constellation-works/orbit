@@ -3,10 +3,9 @@
 
 use chrono::{DateTime, Utc};
 use isolated_cli_fixture::Fixture;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -336,26 +335,28 @@ fn task_show_summarizes_active_run_and_limits_artifacts() {
                     .put(&runtime.workspace_id().unwrap(), &run, None)
             })
             .unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Run summary fixture".into(),
                 acceptance_criteria: vec!["Show the active run".into()],
                 complexity: TaskComplexity::Low,
                 status: Some(TaskStatus::InProgress),
                 external_refs: vec![ExternalRef::github_pr("42").unwrap()],
                 ..Default::default()
-            })
-            .unwrap();
-        runtime
-            .update_task_as_human(
-                &task.id.to_string(),
-                TaskUpdateParams {
-                    pr_status: Some(Some("approve".into())),
-                    ..Default::default()
-                },
-                "task-show-fixture".into(),
-            )
-            .unwrap();
+            },
+        )
+        .unwrap();
+        task::update_task_as_human(
+            &runtime,
+            &task.id.to_string(),
+            TaskUpdateParams {
+                pr_status: Some(Some("approve".into())),
+                ..Default::default()
+            },
+            "task-show-fixture".into(),
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id.to_string(),
@@ -569,26 +570,26 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = runtime.get_task(id).unwrap();
-    let observed = runtime.final_recovery_revision(&task).unwrap();
-    let outcome = runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: id.to_string(),
-                run_id: run_id.to_string(),
-                observed,
-                repo_root: repo.to_path_buf(),
-                base_ref: "main".into(),
-                completion: FinalRecoveryCompletion::Review,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "escalate",
-                "diagnosis": "the failure needs an operator",
-                "human_action": "move the task back to backlog after fixing the cause",
-            })),
-        )
-        .unwrap();
+    let task = task::get_task(runtime, id).unwrap();
+    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let outcome = task::apply_final_recovery(
+        runtime,
+        &FinalRecoveryRequest {
+            task_id: id.to_string(),
+            run_id: run_id.to_string(),
+            observed,
+            repo_root: repo.to_path_buf(),
+            base_ref: "main".into(),
+            completion: FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "escalate",
+            "diagnosis": "the failure needs an operator",
+            "human_action": "move the task back to backlog after fixing the cause",
+        })),
+    )
+    .unwrap();
     assert_eq!(outcome, FinalRecoveryOutcome::Escalated { reason: None });
 }
 
@@ -1347,16 +1348,18 @@ fn requeued_task_with_fresh_pr(fixture: &Fixture) -> String {
         .unwrap()
         .with_actor(ActorIdentity::human("requeue-pr-fixture"));
     // The earlier run's pull request, still recorded after the requeue.
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Requeue PR fixture".into(),
             acceptance_criteria: vec!["Show the fresh pull request".into()],
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::InProgress),
             external_refs: vec![ExternalRef::github_pr("9189").unwrap()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // The requeue back to backlog with a discarded candidate keeps the
     // old ref; it does not clear `external_refs`.
     orbit_core::test_support::EngineHost::new(&runtime)

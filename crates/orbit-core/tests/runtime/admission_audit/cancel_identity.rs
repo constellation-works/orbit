@@ -1,22 +1,21 @@
 //! Cancellation preserves concurrent worker progress and process identity.
 
-use std::process::{Command, Stdio};
-
 use chrono::Utc;
+use orbit_common::process::identity::process_is_alive;
 use orbit_common::process::identity::{
     ProbeOutcome, STABLE_TOKEN_PREFIX, probe_process_start_identity,
 };
+use orbit_core::runtime::OrbitRuntime;
 use orbit_store::V2AuditEventInsertParams;
 use orbit_types::workflow::JobRun;
 use rusqlite::{Connection, params};
+use std::process::{Command, Stdio};
 
 use super::run_support::{insert_pending_run, test_runtime};
-use orbit_common::process::identity::process_is_alive;
-use orbit_core::runtime::OrbitRuntime;
-
 use crate::scenarios::Outcome;
 
 const PROBE_CONTROL: &str = "ORBIT_TEST_CANCEL_IDENTITY_PROBE";
+
 const PROVIDER_ROW: &str = "cancel_job_run_leaves_a_process_that_only_reuses_the_provider_pid";
 
 /// Observe the actual libtest command, including the table child's forwarding,

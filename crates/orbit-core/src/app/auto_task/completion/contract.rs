@@ -12,6 +12,7 @@ use super::super::step_observation::StepContext;
 use super::{binding, trust};
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::runtime::scripts::ScriptGrantState;
 
 /// How far a recorded proof is rechecked. Reading records is cheap enough for
@@ -202,11 +203,9 @@ fn proof_stands(
     if age < Duration::zero() {
         return Err("its result is dated in the future".to_string());
     }
-    let task = runtime
-        .get_task(&result.task_id)
+    let task = task::get_task(runtime, &result.task_id)
         .map_err(|error| format!("task {} is unreadable: {error}", result.task_id))?;
-    let history = runtime
-        .get_task_history(&result.task_id)
+    let history = task::get_task_history(runtime, &result.task_id)
         .map_err(|error| format!("task {} history is unreadable: {error}", result.task_id))?;
     if task.status != TaskStatus::Done
         || trust::trusted_completion_time(&history).as_ref() != Some(&result.completed_at)
@@ -216,8 +215,7 @@ fn proof_stands(
             result.task_id
         ));
     }
-    let manifest = runtime
-        .get_task_artifact_manifest(&result.task_id)
+    let manifest = task::get_task_artifact_manifest(runtime, &result.task_id)
         .map_err(|error| format!("its evidence is unreadable: {error}"))?;
     for evidence in &result.evidence {
         if !manifest
@@ -312,8 +310,7 @@ pub(in crate::app::auto_task) fn reused_result(
     if age < Duration::zero() {
         return Err("the accepted result is dated in the future".to_string());
     }
-    let task = runtime
-        .get_task(&candidate.task_id)
+    let task = task::get_task(runtime, &candidate.task_id)
         .map_err(|error| format!("task {} is unreadable: {error}", candidate.task_id))?;
     let revalidated =
         binding::validate_completion(runtime, step, &step.checked, record, &contract, &task, now)?;

@@ -27,7 +27,10 @@ mod isolated_test;
 mod workflow_gate;
 
 /// The CLI's short UTC time form, so expected human text follows the clock.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this binary uses only some of the shared timestamp helpers"
+)]
 #[path = "../../src/output/common/timestamp.rs"]
 mod short_time;
 

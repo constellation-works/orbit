@@ -4,8 +4,10 @@
 //! disabled cycle routine surfaces the still-active mandate in attention
 //! with an enable-or-stop next action.
 
-use super::*;
 use orbit_core::app::resident;
+use orbit_core::app::task;
+
+use super::*;
 
 fn mandate_with_deadline(fx: &Fixture, watched: &str, deadline: Option<DateTime<Utc>>) -> String {
     let id = fx.add_task(TaskAddParams {
@@ -126,7 +128,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         "{after}"
     );
     assert_eq!(
-        fx.runtime.get_task(&mandate).unwrap().status,
+        task::get_task(&fx.runtime, &mandate).unwrap().status,
         TaskStatus::Review
     );
     let status_notice = call(
@@ -144,14 +146,16 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         status_notice["notice"]["closed"]["cause"], "resident_mandate_ended",
         "{status_notice}"
     );
-    let summary = fx.runtime.get_task(&mandate).unwrap().execution_summary;
+    let summary = task::get_task(&fx.runtime, &mandate)
+        .unwrap()
+        .execution_summary;
     assert!(summary.contains("Workload: two slices remain"), "{summary}");
     assert!(summary.contains("Blocker: awaiting approval"), "{summary}");
     assert!(
         summary.contains("approval (task") && summary.contains("decision-1"),
         "{summary}"
     );
-    let history = fx.runtime.get_task_history(&mandate).unwrap();
+    let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
     assert!(
         history.iter().any(|entry| {
             entry.event == "resident_control"
@@ -166,7 +170,7 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
     // A mandate whose deadline is still ahead is untouched, and expiring
     // again changes nothing.
     assert_ne!(
-        fx.runtime.get_task(&ahead).unwrap().status,
+        task::get_task(&fx.runtime, &ahead).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(shown(&fx, &ahead)["state"], "active");

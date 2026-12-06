@@ -7,7 +7,8 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -34,11 +35,12 @@ fn runtime_on(os: HostOs) -> (TempDir, OrbitRuntime) {
 fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        runtime.list_task_metadata().unwrap().len()
+        task::list_task_metadata(runtime).unwrap().len()
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -48,8 +50,9 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) 
             context_files: vec![format!("file:{file}")],
             status: Some(status),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
@@ -187,9 +190,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert_eq!(entry["eligible"], false, "{readiness}");
     assert_eq!(entry["reason"], "host_os_mismatch", "{readiness}");
     assert_eq!(entry["detail"], wait, "{readiness}");
-    let warning = linux
-        .host_os_backlog_warning()
-        .expect("a drain start warns");
+    let warning = task::host_os_backlog_warning(&linux).expect("a drain start warns");
     assert!(warning.contains(&format!("{} {wait}", mac.id)), "{warning}");
 
     let refused = ship(&linux, &mac.id);
@@ -217,7 +218,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         admitted(&backlog(&mac_host)),
         vec![mac.id, either.id, anywhere.id]
     );
-    assert!(mac_host.host_os_backlog_warning().is_none());
+    assert!(task::host_os_backlog_warning(&mac_host).is_none());
 }
 
 /// Retagging a backlog task applies at its next admission; retagging a task
@@ -249,7 +250,7 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
         "host_os_mismatch"
     );
     assert_eq!(
-        linux.get_task(&running.id).unwrap().status,
+        task::get_task(&linux, &running.id).unwrap().status,
         TaskStatus::InProgress
     );
     let jobs = orbit_core::runtime::JobRuns::shared(
@@ -283,7 +284,7 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
         "{add}"
     );
     assert!(
-        runtime.list_tasks().unwrap().is_empty(),
+        task::list_tasks(&runtime).unwrap().is_empty(),
         "nothing was created"
     );
 
@@ -300,7 +301,7 @@ fn an_unsupported_os_tag_is_rejected_on_add_and_update() {
         "{update}"
     );
     assert_eq!(
-        runtime.get_task(&valid.id).unwrap().tags,
+        task::get_task(&runtime, &valid.id).unwrap().tags,
         vec!["os:linux".to_string()]
     );
 }

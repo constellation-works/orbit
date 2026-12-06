@@ -6,13 +6,45 @@ use orbit_types::task::{
 };
 
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskResidentPort;
 
-/// Where a decision read takes artifact manifests from: the manifest it has
-/// already loaded, if any, and whether it observes those artifacts.
+/// Where a decision read takes artifact manifests from (the manifest it has
+/// already loaded, if any) and whether it derives evidence-dependent answers.
 #[derive(Clone, Copy)]
 struct ArtifactReads<'a> {
     manifest: Option<&'a [ArtifactManifestFileV2]>,
-    observational: bool,
+    /// Derive the answers whose eligibility reads candidate, review and
+    /// forge evidence (`land`, `accept-findings`, discard disclosure).
+    /// A local projection folds the same requests without them.
+    derive: bool,
+}
+
+/// A digest of the local records that decide derived answer eligibility:
+/// the task (status, specification, linked run, references), its history
+/// (block episodes, receipts, review settlements, discards, answers) and
+/// its artifact manifest (review report, handoff receipt). Comments do not
+/// decide a derived answer, so a concurrent comment does not refuse one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DecisionInputs(String);
+
+impl DecisionInputs {
+    fn of(
+        task: &Task,
+        history: &[TaskHistoryEntry],
+        artifacts: &[ArtifactManifestFileV2],
+    ) -> Result<Self, OrbitError> {
+        let encoded = serde_json::to_vec(&(task, history, artifacts))
+            .map_err(|error| OrbitError::Execution(format!("encode decision inputs: {error}")))?;
+        Ok(Self(orbit_common::security::release::sha256_hex(&encoded)))
+    }
+}
+
+/// A task's decision requests folded from local records, with the digest of
+/// the records a derived answer is judged on.
+pub(crate) struct LocalDecisions {
+    pub(crate) requests: Vec<DecisionRequest>,
+    pub(crate) inputs: DecisionInputs,
 }
 
 /// Read effective human-decision requests, rechecking the current task,
@@ -23,13 +55,13 @@ pub fn get_task_decision_requests(
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
     // Owner-routed reads retain their authority and transport contract.
     if rt.stored().task().held_by_owner() {
-        let task = rt.get_task(id)?;
-        let history = rt.get_task_history(id)?;
-        let comments = rt.get_task_comments(id)?;
+        let task = task::get_task(rt, id)?;
+        let history = task::get_task_history(rt, id)?;
+        let comments = task::get_task_comments(rt, id)?;
         return task_decision_requests_in(rt, &task, &history, &comments, chrono::Utc::now());
     }
-    let stamps = rt.task_bundle_stamps(&[id.to_string()]);
-    let (requests, observed_at) = get_task_decision_requests_for_scan(rt, id)?;
+    let stamps = task::task_bundle_stamps(rt, &[id.to_string()]);
+    let (requests, observed_at) = get_task_decision_requests_for_scan(rt, id, true)?;
     if !requests.is_empty() || stamps.contains_key(id) {
         super::listing::record_decision_snapshots(
             rt,
@@ -53,19 +85,27 @@ pub fn get_task_decision_requests(
 
 /// One lightweight bundle read supplies the current task, history and
 /// comments together. Worker reads stay on the owner's existing route.
+/// Without `derive` the requests are folded from local records only (see
+/// [`local_task_decision_requests`]).
 pub(crate) fn get_task_decision_requests_for_scan(
     rt: &OrbitRuntime,
     id: &str,
+    derive: bool,
 ) -> Result<(Vec<DecisionRequest>, chrono::DateTime<chrono::Utc>), OrbitError> {
     if rt.stored().task().held_by_owner() {
-        return Ok((get_task_decision_requests(rt, id)?, chrono::Utc::now()));
+        let requests = if derive {
+            get_task_decision_requests(rt, id)?
+        } else {
+            local_task_decision_requests(rt, id)?.requests
+        };
+        return Ok((requests, chrono::Utc::now()));
     }
     // Keep the row and its immutable payload checks in one task read
     // section, so an ordinary bundle rewrite cannot interleave them.
     // Bypass the listed-row cache: decision scans reuse cross-process
     // proofs and assert exact bundle reads, while readiness shares the
     // in-process cache across requests.
-    rt.in_task_read_section(|| {
+    task::in_task_read_section(rt, || {
         let row = rt
             .stores()
             .tasks()
@@ -88,7 +128,7 @@ pub(crate) fn get_task_decision_requests_for_scan(
             observed_at,
             ArtifactReads {
                 manifest: Some(&row.artifacts),
-                observational: false,
+                derive,
             },
             &|receipt| {
                 crate::app::task::pilot::task_pilot_audit_with_reader(rt, id, receipt, &|path| {
@@ -125,17 +165,46 @@ pub(crate) fn task_decision_requests_in(
         now,
         ArtifactReads {
             manifest: None,
-            observational: false,
+            derive: true,
         },
         &|receipt| crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt),
     )
 }
 
-/// Observational [`task_decision_requests_in`]: resolves any
-/// artifact-backed pilot receipt and block-triage candidate/review reads
-/// from the already-loaded records and settled bundles without entering
-/// the task-commit boundary.
-pub(crate) fn observe_task_decision_requests_in(
+/// The task's requests folded from local records only: request and
+/// resolution history, expiry, supersession, binding and plugin lifecycle,
+/// with stored answers as recorded. No answer whose eligibility needs
+/// candidate, review or forge evidence is derived, so no remote Git or
+/// forge read runs. An answer admission uses it under the task lock.
+pub(crate) fn local_task_decision_requests(
+    rt: &OrbitRuntime,
+    task_id: &str,
+) -> Result<LocalDecisions, OrbitError> {
+    let task = task::get_task(rt, task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
+    let artifacts = task::get_task_artifact_manifest(rt, task_id)?;
+    let requests = task_decision_requests_with_audit(
+        rt,
+        &task,
+        &history,
+        &comments,
+        chrono::Utc::now(),
+        ArtifactReads {
+            manifest: None,
+            derive: false,
+        },
+        &|receipt| crate::app::task::pilot::task_pilot_audit(rt, &task.id, receipt),
+    )?;
+    Ok(LocalDecisions {
+        requests,
+        inputs: DecisionInputs::of(&task, &history, &artifacts)?,
+    })
+}
+
+/// Observational [`local_task_decision_requests`] over records a board
+/// read already loaded: the projection behind board decision summaries.
+pub(crate) fn observe_local_task_decision_requests_in(
     rt: &OrbitRuntime,
     task: &Task,
     history: &[TaskHistoryEntry],
@@ -151,7 +220,7 @@ pub(crate) fn observe_task_decision_requests_in(
         now,
         ArtifactReads {
             manifest: Some(artifacts),
-            observational: true,
+            derive: false,
         },
         &|receipt| crate::app::task::pilot::observe_task_pilot_audit(rt, &task.id, receipt),
     )
@@ -166,10 +235,7 @@ fn task_decision_requests_with_audit(
     reads: ArtifactReads<'_>,
     audit: &dyn Fn(orbit_types::task::CommentReceipt<'_>) -> Result<serde_json::Value, OrbitError>,
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
-    let ArtifactReads {
-        manifest,
-        observational,
-    } = reads;
+    let ArtifactReads { manifest, derive } = reads;
     let pilot_operation = if task.status == TaskStatus::Backlog
         && crate::app::task::pilot::pilot_admission_hold_with_audit(
             rt,
@@ -187,13 +253,12 @@ fn task_decision_requests_with_audit(
     let mut requests =
         orbit_types::task::decision_requests_from_history(task, history, pilot_operation, now);
     super::raise::refresh_plugin_decision_states(rt, &mut requests)?;
-    super::handoff_landing::add_handoff_landing_answers_with(
-        rt,
-        task,
-        &mut requests,
-        manifest,
-        observational,
-    )?;
+    crate::app::port::TaskResident(rt).refresh_consensus_call_states(&mut requests)?;
+    if !derive {
+        super::handoff_landing::strip_stored_landing_answers(&mut requests);
+        return Ok(requests);
+    }
+    super::handoff_landing::add_handoff_landing_answers_with(rt, task, &mut requests, manifest)?;
     super::candidate_disposition::add_candidate_disposition_answers_with(
         rt,
         task,
@@ -201,7 +266,6 @@ fn task_decision_requests_with_audit(
         comments,
         manifest,
         &mut requests,
-        observational,
     )?;
     Ok(requests)
 }

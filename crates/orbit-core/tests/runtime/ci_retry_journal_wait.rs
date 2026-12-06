@@ -5,20 +5,21 @@
 //! 62.5 s of lock wait, including a 30 s acquisition timeout. The observed
 //! read passes a queued admission and still returns the stored journal.
 
+use orbit_common::fs::io::{
+    FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
+};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskArtifact;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use orbit_common::fs::io::{
-    FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
-};
-use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::RunLifecycle;
-use orbit_types::task::TaskArtifact;
-
 use super::review_gate_audit::Fixture;
 
 const JOURNAL: &str = "ci-rerun/jrun-fixture/diagnostics.json";
+
 const JOURNAL_CONTENT: &str = r#"{"schema_version":1,"execution":"jrun-fixture"}"#;
 
 /// The lock target of the fixture's one task partition.
@@ -148,18 +149,17 @@ impl Drop for Convoy {
 
 fn ci_retry_journal_read_passes_a_queued_admission() {
     let fixture = Fixture::new();
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(JOURNAL, JOURNAL_CONTENT)],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(JOURNAL, JOURNAL_CONTENT)],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     let mut convoy = Convoy::form(partition_lock_target(fixture._root.path()));
 
     // An ordinary read still yields to the queued admission: it cannot enter

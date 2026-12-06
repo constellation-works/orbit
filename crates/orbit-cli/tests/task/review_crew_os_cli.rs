@@ -7,6 +7,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::task;
 use orbit_types::workflow::automation::BatchState;
 use serde_json::{Value, json};
 use std::fs;
@@ -20,6 +21,7 @@ use crate::review_after_landing_cli::{
 };
 
 const CONSUMER: &str = "delivery-code-review";
+
 const POOL_KEY: &str = "workflow.purpose_crews.review";
 
 /// A second crew on the `muse` executor beside the seeded `muse-wonder`; the
@@ -207,7 +209,7 @@ fn a_review_crew_no_host_can_run_under_the_tags_is_never_drawn() {
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
             .unwrap();
-        runtime.delete_task(&minted).unwrap();
+        task::delete_task(&runtime, &minted).unwrap();
         reclaim(&runtime, &key);
         assert_eq!(
             minted_crew(&fixture, &runtime),

@@ -17,13 +17,12 @@ use crate::contract::{
 ///
 /// Authorization rows are the canonical capability decisions. Legacy tool
 /// wrappers repeat their message without a shared invocation ID, so those
-/// wrappers are evidence only. Other denied tool rows are policy decisions,
-/// except lock contention and owner-side claim-settlement and late-effort
-/// protocol refusals.
+/// wrappers are evidence only. Callers supply excluded tool names.
 /// Raw audit status counts and listings intentionally retain every row.
 pub(super) fn denials_by_operation(
     conn: &Connection,
     since: Option<&DateTime<Utc>>,
+    excluded_tools: &[&str],
 ) -> Result<Vec<(String, i64)>, OrbitError> {
     let sql = "WITH decisions AS (
         SELECT COALESCE(tool_name, target_id, 'unknown') AS operation,
@@ -38,21 +37,36 @@ pub(super) fn denials_by_operation(
         WHERE status = 'denied' AND (?1 IS NULL OR timestamp >= ?1)
           AND (command = 'authorization' OR (
             command = 'tool'
-            AND COALESCE(tool_name, '') NOT IN (
-              'orbit.task.locks.reserve', 'orbit.workspace.claim.acquire',
-              'orbit.workspace.claim.release', 'orbit.drain.claim.settle',
-              'orbit.drain.claim.effort'
-            )
-            AND COALESCE(error_message, '') NOT GLOB
-              'operation * requires the `*` capability (*)*'
+            AND COALESCE(tool_name, '') NOT IN (SELECT value FROM json_each(?2))
+            AND CASE WHEN json_valid(arguments_json)
+                THEN COALESCE(json_extract(arguments_json, '$.denial_correlation_version'), 0)
+                ELSE 0 END = 1
+              AND NOT EXISTS (
+                SELECT 1 FROM audit_events AS auth
+                WHERE auth.command = 'authorization' AND auth.status = 'denied'
+                  AND CASE WHEN json_valid(auth.arguments_json)
+                    THEN json_extract(auth.arguments_json, '$.dispatch_execution_id') END = audit_events.execution_id
+              )
+              OR command = 'tool'
+              AND COALESCE(tool_name, '') NOT IN (SELECT value FROM json_each(?2))
+              AND CASE WHEN json_valid(arguments_json)
+                THEN COALESCE(json_extract(arguments_json, '$.denial_correlation_version'), 0)
+                ELSE 0 END != 1
+              AND COALESCE(error_message, '') NOT GLOB
+                'operation * requires the `*` capability (*)*'
+
           ))
     )
     SELECT operation, COUNT(DISTINCT attempt) FROM decisions
     GROUP BY operation ORDER BY COUNT(DISTINCT attempt) DESC, operation ASC";
+    // Historical rows lack correlation; retire the prose fallback once all such rows expire.
+    let excluded_json = serde_json::to_string(excluded_tools)
+        .map_err(|e| OrbitError::InvalidInput(e.to_string()))?;
     let mut stmt = conn.prepare(sql).map_err(sqlite_store_error)?;
-    stmt.query_map(params![since.map(DateTime::to_rfc3339)], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-    })
+    stmt.query_map(
+        params![since.map(DateTime::to_rfc3339), excluded_json],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+    )
     .map_err(sqlite_store_error)?
     .collect::<Result<Vec<_>, _>>()
     .map_err(sqlite_store_error)

@@ -1,11 +1,9 @@
 //! Parse curated corpus decision rules and match operator-approved precedent.
 
 use chrono::NaiveDate;
-use orbit_types::identity::lower_hex;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
-use crate::application::task::corpus_path;
+use crate::app::task::corpus_path;
 
 pub use super::rendering::set_rule_auto_in_markdown;
 
@@ -138,7 +136,7 @@ struct DependencyYaml {
 
 /// SHA-256 hex of `bytes`.
 pub fn corpus_content_digest(bytes: &[u8]) -> String {
-    lower_hex(Sha256::digest(bytes))
+    orbit_types::identity::sha256_hex(bytes)
 }
 
 /// SHA-256 hex of the config binding `key=value`, or `key=absent`.

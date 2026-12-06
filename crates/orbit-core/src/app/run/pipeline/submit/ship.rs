@@ -1,6 +1,7 @@
 use super::AutoDrainRequest;
 use crate::app::run::pipeline::*;
 use crate::app::run::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
+use crate::app::task;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 
@@ -267,13 +268,14 @@ pub fn submit_ship_run(
         // no-oped at the gate. Refuse it here, naming the status and the
         // way back into the backlog. A task scheduled ahead is refused
         // the same way unless an operator's ship overrides its schedule.
-        let task = rt.ensure_task_can_enter_workflow_honouring_schedule(
+        let task = task::ensure_task_can_enter_workflow_honouring_schedule(
+            rt,
             task_id,
             crate::application::workflow::SHIP_WORKFLOW_ALIAS,
             !operator_override,
         )?;
         if operator_override {
-            let hold = rt.schedule_hold(&task)?;
+            let hold = task::schedule_hold(rt, &task)?;
             let gates =
                 crate::app::port::JobAdmission(rt).operator_overridden_gates(&task, hold.is_some());
             if !gates.is_empty() {
@@ -357,7 +359,7 @@ pub fn submit_ship_run(
     let overrider = actor.unwrap_or(&rt.actor().label).to_string();
     for (task_id, not_before, gates) in &overridden {
         if let Some(not_before) = not_before {
-            rt.record_schedule_override(task_id, *not_before, &overrider)?;
+            task::record_schedule_override(rt, task_id, *not_before, &overrider)?;
         }
         crate::app::port::JobAdmission(rt).record_readiness_override(task_id, gates, &overrider)?;
     }
@@ -460,7 +462,7 @@ pub fn submit_workspace_auto_run(
 }
 
 fn validate_strict_worker_containment(rt: &OrbitRuntime, strict: bool) -> Result<(), OrbitError> {
-    if strict && !rt.settings().worker_containment().enabled {
+    if strict && !rt.settings().worker_containment().is_enabled() {
         return Err(OrbitError::InvalidInput(
             "--strict-worker-containment requires machine.worker_containment to be warn or strict, not off"
                 .into(),

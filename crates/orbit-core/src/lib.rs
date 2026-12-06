@@ -53,6 +53,8 @@ pub mod adapter;
 pub(crate) mod adapter;
 pub mod app;
 
+mod fan_out;
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod application;
@@ -76,9 +78,6 @@ pub mod composition;
 #[cfg(not(feature = "test-support"))]
 #[allow(dead_code, unused_imports)]
 pub(crate) mod composition;
-
-#[path = "metrics/mod.rs"]
-pub(crate) mod metric;
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -127,6 +126,10 @@ pub mod test_support {
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
     /// Replaced with the run id in every argv entry of a substitute worker.
     pub use crate::app::run::RUN_ID_PLACEHOLDER;
+    /// Rebuild an auto-drain receipt for an already-admitted run, for
+    /// deterministic regression tests of post-admission catalog failures
+    /// [ORB-31111].
+    pub use crate::app::run::auto_drain_submission_receipt;
     /// Substitute the detached pipeline worker program for this whole test
     /// process. Any test that submits a pipeline run (ship, resume, auto, job)
     /// must install one: a test harness has no production entry-point marker,
@@ -138,17 +141,23 @@ pub mod test_support {
     /// Stop a worker's startup observer around reaping and exit recording.
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
+    pub use crate::app::task::install_candidate_selection_checkpoint;
     pub use crate::app::task::{
         with_decision_answer_checkpoint, with_decision_dkim_resolver,
-        with_decision_raise_checkpoint,
+        with_decision_raise_checkpoint, with_handoff_landing_lock_probe,
+        with_handoff_landing_merge_checkpoint,
     };
-    pub use crate::application::task::candidate_checkpoint::install_candidate_selection_checkpoint;
     /// Fail this thread's next plugin-manifest digest record as a store error.
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;
     /// Fail this thread's next rollback after a plugin digest record fails.
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::fail_next_plugin_manifest_restore;
     /// Run a competing plugin migration before this thread publishes a manifest.
     pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::with_plugin_manifest_publish_hook;
+    /// Fail this thread's next managed auto-task manifest digest write.
+    pub use crate::application::tool_name_migration::plugin_manifest_publish_hook::{
+        fail_next_auto_task_manifest_restore, fail_next_auto_task_manifest_write,
+        with_auto_task_publish_hook,
+    };
     pub use crate::runtime::{
         with_host_load_sampling_wait, with_owner_read_retry_wait, with_pipeline_poll_wait,
     };
@@ -208,6 +217,11 @@ pub mod test_support {
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::OrbitRuntime;
+
+    /// Delivery repository identity reads on this thread.
+    pub fn delivery_repository_reads() -> u64 {
+        crate::app::run::delivery_repository_reads()
+    }
 
     /// The `Core` a service opens over a fixture's workspace handle. It
     /// shares the handle's stores, so the fixture sees what the server writes.
@@ -305,7 +319,6 @@ pub(crate) use app::run::{
 pub(crate) use app::run::{
     DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
-pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 pub(crate) use application::contracts::DrainEntryPoint;
 pub(crate) use application::workflow::{
     CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,
@@ -316,13 +329,10 @@ pub(crate) use orbit_runtime::context::ActorIdentity;
 pub(crate) use orbit_store::V2AuditEventFilter;
 pub(crate) use orbit_store::skill_store as skill_catalog;
 pub(crate) use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, Task, TaskStatus};
-pub(crate) use orbit_types::telemetry::incident::FailureIncidentReport;
 pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;
-pub(crate) use unit::backlog_forecast::BacklogForecastHistory;
-pub(crate) use unit::distributed::WorkspacePullRequest;
-pub(crate) use unit::workspace_auto::{FleetReadinessFacts, IDLE_WITH_WORK_DAYS, IdleWithWork};
+pub(crate) use unit::workspace_auto::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 #[cfg(test)]
 #[path = "../tests/support/admission.rs"]

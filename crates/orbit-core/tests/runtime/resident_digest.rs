@@ -2,17 +2,17 @@
 //! omits an ended mandate with its vetoes while keeping handed-off and active
 //! ones.
 
-use orbit_core::app::resident;
-use std::path::Path;
-
 use chrono::{Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::resident;
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskEnvelopeV2, TaskStatus};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::ResidentLiveCycle;
 use serde_json::{Value, json};
+use std::path::Path;
 
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
@@ -27,23 +27,27 @@ fn runtime_at(root: &Path) -> OrbitRuntime {
 }
 
 fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
-    let watched = runtime
-        .add_task(TaskAddParams {
+    let watched = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "watched task".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let id = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "resident mandate".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Keep the watched task moving",
@@ -53,19 +57,19 @@ fn mandate(runtime: &OrbitRuntime, heartbeat_minutes: u32) -> String {
         "crew": "sol",
         "cadence": {"floor_minutes": 5, "heartbeat_minutes": heartbeat_minutes}
     });
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     id
 }
 
@@ -330,30 +334,30 @@ fn digest_omits_an_ended_mandate_and_its_vetoes_but_keeps_handed_off_and_active_
     );
     // A task starts with a plan, and proposed must pass in-progress before review.
     for id in [&active, &handed_off] {
-        runtime
-            .update_task_as_human(
-                id,
-                TaskUpdateParams {
-                    plan: Some("Run cycles until stopped.".into()),
-                    status: Some(TaskStatus::InProgress),
-                    ..Default::default()
-                },
-                "human:daniel".into(),
-            )
-            .unwrap();
-    }
-    runtime
-        .update_task_as_human(
-            &handed_off,
+        task::update_task_as_human(
+            &runtime,
+            id,
             TaskUpdateParams {
-                status: Some(TaskStatus::Review),
+                plan: Some("Run cycles until stopped.".into()),
+                status: Some(TaskStatus::InProgress),
                 ..Default::default()
             },
             "human:daniel".into(),
         )
         .unwrap();
+    }
+    task::update_task_as_human(
+        &runtime,
+        &handed_off,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Review),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     assert_eq!(
-        runtime.get_task(&stopped).unwrap().status,
+        task::get_task(&runtime, &stopped).unwrap().status,
         TaskStatus::Review
     );
     assert_eq!(

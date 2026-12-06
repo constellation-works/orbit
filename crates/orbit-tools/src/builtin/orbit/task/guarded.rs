@@ -20,6 +20,24 @@ const UPDATE_ENVELOPE_KEYS: &[&str] = &[
     "model",
 ];
 
+const CREATE_REQUIRED_KEYS: &[&str] = &[
+    "workspace",
+    "request_id",
+    "title",
+    "description",
+    "acceptance_criteria",
+];
+
+const UPDATE_REQUIRED_KEYS: &[&str] = &["workspace", "request_id", "id", "expected_revision"];
+
+const REVIEW_REQUIRED_KEYS: &[&str] = &[
+    "workspace",
+    "request_id",
+    "id",
+    "expected_revision",
+    "verdict",
+];
+
 pub(crate) fn is_guarded(input: &Value) -> bool {
     GUARDED_SELECTOR_KEYS
         .iter()
@@ -91,6 +109,11 @@ fn validate_guarded_write_fields(
             continue;
         };
         if value.is_null() {
+            // Guarded creation names a null `title` like an omission, with its
+            // selector and requirements, instead of the spec's plain refusal.
+            if create && param.name == "title" {
+                continue;
+            }
             if param.required {
                 return Err(OrbitError::InvalidInput(format!(
                     "missing `{}`",
@@ -213,25 +236,17 @@ fn reject_guarded_unknown_fields(
     }
     Ok(())
 }
-fn guarded_required_string(input: &Value, field: &str, create: bool) -> Result<String, OrbitError> {
-    if input.get(field).is_some() {
-        return required_string(input, &[field], field);
-    }
-    let required: &[&str] = if create {
-        &[
-            "workspace",
-            "request_id",
-            "title",
-            "description",
-            "acceptance_criteria",
-        ]
-    } else {
-        &["workspace", "request_id", "id", "expected_revision"]
-    };
+
+fn guarded_missing_required_field(
+    input: &Value,
+    field: &str,
+    required: &[&str],
+    create: bool,
+) -> OrbitError {
     let missing: Vec<_> = required
         .iter()
         .copied()
-        .filter(|key| input.get(*key).is_none())
+        .filter(|key| input.get(*key).is_none_or(Value::is_null))
         .collect();
     let selectors = guarded_selectors_present(input);
     let verb = if selectors.len() == 1 {
@@ -266,9 +281,34 @@ fn guarded_required_string(input: &Value, field: &str, create: bool) -> Result<S
         quote_list(required),
         quote_list(&missing)
     );
-    Err(OrbitError::invalid_input_with_suggestions(
-        message,
-        suggestions,
+    OrbitError::invalid_input_with_suggestions(message, suggestions)
+}
+
+fn guarded_required_string(input: &Value, field: &str, create: bool) -> Result<String, OrbitError> {
+    if input.get(field).is_some() {
+        return required_string(input, &[field], field);
+    }
+    let required = if create {
+        CREATE_REQUIRED_KEYS
+    } else {
+        UPDATE_REQUIRED_KEYS
+    };
+    Err(guarded_missing_required_field(
+        input, field, required, create,
+    ))
+}
+
+fn guarded_required_field(
+    input: &Value,
+    field: &str,
+    required: &[&str],
+    create: bool,
+) -> Result<(), OrbitError> {
+    if input.get(field).is_some_and(|value| !value.is_null()) {
+        return Ok(());
+    }
+    Err(guarded_missing_required_field(
+        input, field, required, create,
     ))
 }
 pub(super) fn write(
@@ -278,6 +318,15 @@ pub(super) fn write(
 ) -> Result<Value, OrbitError> {
     if !create && let Some(object) = input.as_object_mut() {
         orbit_common::governance::task::normalize_task_id_alias(object)?;
+    }
+    if !create && input.get("complete").is_some() && input.get("verdict").is_none_or(Value::is_null)
+    {
+        return Err(guarded_missing_required_field(
+            &input,
+            "verdict",
+            REVIEW_REQUIRED_KEYS,
+            false,
+        ));
     }
     let (allowed, mode) = guarded_mode(create, &input);
     validate_guarded_write_fields(&input, create, allowed)?;
@@ -325,6 +374,20 @@ pub(super) fn write(
     }
     keys.extend(allowed);
     reject_guarded_unknown_fields(&input, &keys, create, mode, &accepted)?;
+    if create {
+        guarded_required_field(&input, "acceptance_criteria", CREATE_REQUIRED_KEYS, true)?;
+        for field in ["title", "description"] {
+            if input.get(field).is_none_or(Value::is_null) {
+                return Err(guarded_missing_required_field(
+                    &input,
+                    field,
+                    CREATE_REQUIRED_KEYS,
+                    true,
+                ));
+            }
+            required_string(&input, &[field], field)?;
+        }
+    }
     let values = allowed
         .iter()
         .filter_map(|key| input.get(*key).map(|value| ((*key).into(), value.clone())))

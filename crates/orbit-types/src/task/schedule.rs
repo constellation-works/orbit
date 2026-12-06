@@ -7,7 +7,9 @@
 //! dashboard's Ship), which records a [`SCHEDULE_OVERRIDDEN_EVENT`] naming the scheduled time
 //! before the run is submitted. Every admission route reads that event, so
 //! the override covers the run from submission through dispatch and resume.
-//! Changing `not_before` afterwards reinstates the hold for the new time.
+//! Changing `not_before` afterwards reinstates the hold for a new time; a time
+//! that already has the event stays overridden, because task updates leave the
+//! event in history.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 

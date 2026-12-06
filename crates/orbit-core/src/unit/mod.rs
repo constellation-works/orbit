@@ -8,11 +8,15 @@ pub mod crew_pool;
 
 pub mod distributed;
 
+pub(crate) mod friction;
+
 pub mod landing;
 
 pub(crate) mod managed_asset;
 
 pub(crate) mod pull_drain;
+
+pub(crate) mod routine_sweep_lock;
 
 pub(crate) mod sweep_filing;
 

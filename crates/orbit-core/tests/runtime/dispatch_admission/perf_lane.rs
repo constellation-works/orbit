@@ -1,5 +1,6 @@
-use super::*;
 use orbit_engine::Dispatch;
+
+use super::*;
 
 fn classify(runtime: &OrbitRuntime, drain: &str) -> Value {
     orbit_core::test_support::EngineHost::new(runtime)

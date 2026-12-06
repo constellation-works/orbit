@@ -16,6 +16,7 @@ mod lifecycle;
 mod line_queue;
 mod loader;
 mod mcp;
+mod mcp_result;
 mod migrate;
 mod schema;
 mod source;
@@ -24,10 +25,11 @@ mod tool;
 pub use backend::{
     BrokeredCaller, DECISION_CHANNEL_STORE_DIR, DeliveredPluginSecret, DroppedFsRoot,
     ORBIT_PRODUCT_MARKER, PLUGIN_GRANT_WITNESS_DIR, PLUGIN_SECRET_STORE_DIR,
-    PLUGIN_TIMEOUT_CEILING_MS, PluginBackendSpec, PluginConfigSection, PluginProgramStatus,
-    PluginSandboxProfile, PluginSecretDelivery, PluginSecretRotation, PluginSecretSource,
-    RenderedFsRoots, mark_resolution_drift, orbit_product_markers_above_roots,
-    plugin_grant_witness_relative, program_statuses, render_fs_roots, resolve_declared_programs,
+    PLUGIN_TIMEOUT_CEILING_MS, PluginBackendSpec, PluginConfigSection, PluginProgramGrantStore,
+    PluginProgramGrants, PluginProgramStatus, PluginSandboxProfile, PluginSecretDelivery,
+    PluginSecretRotation, PluginSecretSource, ProgramGrantStore, RenderedFsRoots,
+    mark_resolution_drift, orbit_product_markers_above_roots, plugin_grant_witness_relative,
+    program_statuses, render_fs_roots, resolve_declared_programs, resolve_program_with_link,
 };
 pub use build::{
     PLUGIN_BUILD_DENIED_ENV, PLUGIN_BUILD_DENIED_ENV_PREFIXES, PLUGIN_BUILD_DIR_PREFIX,
@@ -59,7 +61,8 @@ pub use loader::{
     plugin_symlink_refusal, refuse_covering_fs_write_roots, refuse_plugin_tree_symlinks,
     resolve_plugin_definitions, validate_loaded_plugin,
 };
-pub use mcp::{McpBackend, McpExpectedTool};
+pub use mcp::McpBackend;
+pub use mcp_result::McpExpectedTool;
 pub use migrate::{SidecarManifest, load_sidecar_manifest, migrate_sidecars};
 pub use schema::{CompiledSchema, input_schema_from_params, params_from_input_schema};
 pub use source::{

@@ -31,8 +31,10 @@ orbit friction add \
 | `--tag <TAGS>` | Taxonomy tag. Repeat the flag or comma-separate several. See [Taxonomy](#taxonomy). |
 | `--during-task <TASK>` | The task you were working on. An ID that names no task is refused. |
 
-The record starts as `open`. The command prints its ID, in the form
-`FYYYY-MM-NNN`, which `show`, `update`, `resolve` and `rehome` take.
+The record starts as `open`. The command prints its workspace ID, in the form
+`FYYYY-MM-NNN`, and its `canonical_id`, in the form `FR-0001`. `show`,
+`update`, `resolve` and `rehome` take either; see
+[Refer to a record](#refer-to-a-record).
 
 The record lands in the active workspace. Select another with the global
 `--workspace <SELECTOR>` or `--root <DIR>`.
@@ -124,6 +126,47 @@ orbit friction list --month 2026-10 --model claude --json
 For a script, add `--json`, `--format plain` or `--format ndjson` to any
 `orbit friction` command.
 
+### Refer to a record
+
+Every record has a canonical ID such as `FR-0001` that is unique on this
+machine. A monthly ID such as `F2026-12-001` is unique only inside its
+workspace, so two workspaces can each hold a different `F2026-12-001`.
+`show`, `update`, `resolve` and `rehome` accept these forms:
+
+| Form | Selects |
+|---|---|
+| `FR-0001` | That record, whichever workspace it was filed in. |
+| `<machine-id>/FR-0001` | That record when this machine is the named one; never a record from another machine. |
+| `<workspace>:F2026-12-001` | The record filed in that workspace. Use a registered name, a `ws_*` ID or a checkout path. A stored `ws_*` ID still works after the workspace is removed. |
+| `F2026-12-001` | The record in the active workspace, as before. |
+
+When the active workspace has no record with a bare monthly ID but other
+workspaces do, the command fails and lists their canonical IDs, so you can
+choose one. A command never guesses which record you meant.
+
+A canonical ID is permanent, and so is every monthly ID that was ever issued:
+each `(workspace, monthly ID)` pair keeps naming its original record, so old
+links, exports and task citations keep working. Both forms address the same
+record, and an update or resolve through one shows through the other:
+
+```bash
+orbit friction show FR-0001                     # canonical
+orbit friction show orbit:F2026-12-001          # legacy, qualified by workspace
+orbit --workspace orbit friction show F2026-12-001   # legacy, scoped to a workspace
+```
+
+To open a friction a task cites as `F2026-12-001`, use the task's workspace:
+`--workspace <task's workspace>` or the `<workspace>:` prefix. A citation
+with no workspace context cannot be matched by guessing; look it up with
+`orbit search` or ask the task's author for the `FR-` ID. A record moved by
+`rehome` keeps both ends: the original ID still opens the resolved source, and
+`rehomed_as` names the copy.
+
+Inside an Orbit-managed run, a record in another workspace behaves as if it
+does not exist. A record from a removed workspace stays readable, but `update`
+and `resolve` refuse it. `rehome` moves only a record in the active workspace.
+Every record in JSON output carries `canonical_id` and its `workspace_id`.
+
 `orbit search` covers frictions together with tasks, and can reach other
 workspaces. It matches frictions by case-insensitive substring and shows `open`
 ones by default:
@@ -132,8 +175,45 @@ ones by default:
 orbit search "reservation limit" --kind friction
 orbit search "sandbox" --kind friction --all               # add triaged and resolved
 orbit search "sandbox" --kind friction --status friction:resolved
-orbit search "sandbox" --kind friction --all-workspaces    # every workspace on this machine
+orbit search "sandbox" --kind friction --scope shared      # authorized workspaces on this machine
 ```
+
+## Read a shared view
+
+Use shared scope to read the workspaces your Operator grant covers on this
+machine. Without that grant, the view covers your current workspace.
+The CLI uses its local Operator grant, MCP uses its session grant, and the
+dashboard API uses the server's startup grant. Managed runs and claimed
+workers stay in their own workspace.
+
+```bash
+orbit friction list --scope shared --origin orbit
+orbit friction list --scope shared --applies-to orbit
+orbit search "reservation limit" --kind friction --scope shared
+orbit friction stats --scope shared --month 2026-12
+```
+
+Two filters answer different questions. **Origin** (`--origin`) is where the
+report was filed; it is set when the record is created and never changes.
+**Applicability** (`--applies-to`) is where the problem applies: add
+`--tag workspace:orbit` when a report is specific to another workspace. Use
+origin to see what one repository's agents hit, and applicability to see what
+affects one repository, whoever reported it. The tag follows that workspace when
+its name changes. Editing or clearing the tag leaves the original report
+and its origin in place. Existing taxonomy tags remain available.
+
+Each filing is its own report: a second agent hitting the same problem files a
+second record, and the shared view lists both. Shared output carries each
+report's `canonical_id`, `workspace_id` and, for display, the origin name.
+A caller sees only what its own grant allows; naming a workspace or ID it
+cannot read behaves as if the report did not exist.
+
+`orbit_search` accepts `scope: "shared"`, `origin`, `applies_to`, `limit`
+and `offset` for friction-only searches. Use `orbit_friction` with
+`action: "stats"` for rates. The dashboard API accepts `scope=shared`,
+`origin` and `applies_to` on `/api/frictions` and
+`/api/frictions/stats`. Requests that omit scope keep their workspace default;
+the dashboard's Knowledge view always asks for shared scope.
 
 ## Triage: open, triaged, resolved
 
@@ -178,8 +258,13 @@ orbit friction stats --json
   `frictions_per_10_tasks`
 - `by_tag`: the same rates split by tag within each family
 
-A rate is frictions per 10 done tasks. A high rate on a small `tasks_done` is a
-small sample, so read the counts beside it.
+A rate is frictions per 10 done tasks. Shared rates sum reports and
+completions over the same origin workspaces. Use `--month` for a calendar
+month or `--from` and `--to` for timestamp bounds. An applicability filter
+shows raw counts because it has no matching task denominator.
+When a date-filtered report has pending task completion history in any
+selected origin, it still includes friction counts but omits task totals and
+rates. It reports this as `incomplete period coverage`.
 
 ## Rehome a record filed in the wrong workspace
 

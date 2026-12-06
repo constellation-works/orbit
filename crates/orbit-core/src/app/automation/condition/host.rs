@@ -3,13 +3,11 @@
 //! job through the keyed run path; both resolve a key to the action it
 //! already admitted, so a retry never admits a second one.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::condition::{
-    CheckedCondition, ConditionEvaluator, ConditionHost, ConditionObservation, SelfFacts,
-    SubjectObservation, TaskFacts, Truth, own_task_ids, self_facts,
+    CheckedCondition, ConditionEvaluator, ConditionHost, ConditionObservation, SubjectObservation,
+    TaskFacts, Truth, own_task_ids, self_facts,
 };
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
@@ -19,11 +17,13 @@ use orbit_types::workflow::automation::{
 };
 use orbit_types::workflow::{AutoTaskDefinition, DedupePolicy, RoutineDefinition, auto_task_tag};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::facts::{self, FactInputs, natural_id_order};
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 
 /// Longest rendering of one `{{subject.*}}` placeholder value.
 const PLACEHOLDER_LIMIT: usize = 200;
@@ -61,30 +61,39 @@ pub(crate) struct Host<'a> {
 }
 
 impl Host<'_> {
-    /// The definition's own minted tasks: never its subjects, and out of its
-    /// board unless `board_includes_own`.
-    fn own_tasks(&self, state: &ConditionState) -> BTreeSet<String> {
-        match self.target {
-            Target::Mint(_) => own_task_ids(Some(state)),
-            Target::Job(_) => BTreeSet::new(),
-        }
-    }
-
-    fn is_own(&self, task: &Task, own: &BTreeSet<String>) -> bool {
+    pub(crate) fn is_own(&self, task: &Task, own: &BTreeSet<String>) -> bool {
         own.contains(&task.id)
             || matches!(self.target, Target::Mint(definition)
                 if task.tags.contains(&auto_task_tag(&definition.name)))
     }
 
-    /// `self` as the next pass reads it: the fire records, plus the accepted-
-    /// result history when the condition reads `self.last_succeeded_at`.
-    fn self_facts(&self, state: &ConditionState, now: DateTime<Utc>) -> SelfFacts {
-        let facts = self_facts(Some(state), now);
-        if self.checked.reads.self_last_succeeded {
-            facts::with_accepted_history(self.runtime, self.target.auto_task(), facts)
-        } else {
-            facts
-        }
+    /// Prepare the read model shared by firing and explain.
+    pub(crate) fn prepare_facts(
+        &self,
+        state: Option<&ConditionState>,
+        now: DateTime<Utc>,
+    ) -> Result<(BTreeSet<String>, facts::GatheredFacts), OrbitError> {
+        let own = self.own_tasks(state);
+        let inputs = FactInputs {
+            own_tasks: if self.condition.board_includes_own {
+                BTreeSet::new()
+            } else {
+                own.clone()
+            },
+            self_facts: {
+                let facts = self_facts(state, now);
+                if self.checked.reads.self_last_succeeded {
+                    facts::with_accepted_history(self.runtime, self.target.auto_task(), facts)
+                } else {
+                    facts
+                }
+            },
+        };
+        let mut gathered = facts::gather(self.runtime, &self.checked.reads, now, &inputs)?;
+        gathered
+            .unavailable
+            .extend(facts::unreadable_history_note(&inputs.self_facts));
+        Ok((own, gathered))
     }
 
     /// Observe without committing anything: the same view explain shows.
@@ -93,19 +102,7 @@ impl Host<'_> {
         state: &ConditionState,
         now: DateTime<Utc>,
     ) -> Result<(ConditionObservation, Vec<String>), OrbitError> {
-        let own = self.own_tasks(state);
-        let inputs = FactInputs {
-            own_tasks: if self.condition.board_includes_own {
-                BTreeSet::new()
-            } else {
-                own.clone()
-            },
-            self_facts: self.self_facts(state, now),
-        };
-        let mut gathered = facts::gather(self.runtime, &self.checked.reads, now, &inputs)?;
-        gathered
-            .unavailable
-            .extend(facts::unreadable_history_note(&inputs.self_facts));
+        let (own, gathered) = self.prepare_facts(Some(state), now)?;
         let evaluator = ConditionEvaluator::new(&gathered.facts);
         let rearm = |subject: Option<&TaskFacts>| {
             self.checked
@@ -210,6 +207,15 @@ impl Host<'_> {
         ))
     }
 
+    /// The definition's own minted tasks: never its subjects, and out of its
+    /// board unless `board_includes_own`.
+    fn own_tasks(&self, state: Option<&ConditionState>) -> BTreeSet<String> {
+        match self.target {
+            Target::Mint(_) => own_task_ids(state),
+            Target::Job(_) => BTreeSet::new(),
+        }
+    }
+
     fn origin(&self, fire: &ConditionFire) -> ConditionOrigin {
         ConditionOrigin {
             trigger: self.target.trigger_label(),
@@ -221,12 +227,15 @@ impl Host<'_> {
 
     /// Stamp the minted task with the fire that created it, once.
     fn stamp_origin(&self, task_id: &str, fire: &ConditionFire) -> Result<(), OrbitError> {
-        let history = self.runtime.get_task_history(task_id)?;
+        let history = task::get_task_history(self.runtime, task_id)?;
         if facts::origin_of(&history).is_some_and(|origin| origin.fire_id == fire.fire_id) {
             return Ok(());
         }
-        self.runtime
-            .append_system_history(task_id, vec![condition_entry(self.origin(fire).to_note())])
+        task::append_system_history(
+            self.runtime,
+            task_id,
+            vec![condition_entry(self.origin(fire).to_note())],
+        )
     }
 
     /// Note on a task subject that the fire acted on it, so its history says
@@ -242,9 +251,7 @@ impl Host<'_> {
             "revision": fire.revision,
         })
         .to_string();
-        let marked = self
-            .runtime
-            .get_task_history(&fire.subject)
+        let marked = task::get_task_history(self.runtime, &fire.subject)
             .map(|history| {
                 history.iter().any(|entry| {
                     entry.event == CONDITION_FIRED_EVENT
@@ -258,9 +265,8 @@ impl Host<'_> {
         if marked {
             return;
         }
-        if let Err(error) = self
-            .runtime
-            .append_system_history(&fire.subject, vec![condition_entry(note)])
+        if let Err(error) =
+            task::append_system_history(self.runtime, &fire.subject, vec![condition_entry(note)])
         {
             tracing::warn!(
                 subject = %fire.subject,
@@ -291,9 +297,14 @@ impl Host<'_> {
             if fire.revision.is_empty() { "-" } else { &fire.revision },
             fire.depth,
         ));
-        let task = self
-            .runtime
-            .add_task_admitted(params, None, None, Some(&fire.action_key))?;
+        let (task, _) = task::add_task_with_options(
+            self.runtime,
+            params,
+            task::TaskAddOptions {
+                action_key: Some(&fire.action_key),
+                ..Default::default()
+            },
+        )?;
         self.stamp_origin(&task.id, fire)?;
         Ok(task.id)
     }
@@ -390,18 +401,8 @@ impl ConditionHost for Host<'_> {
 }
 
 fn condition_entry(note: String) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at: Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: CONDITION_FIRED_EVENT.to_string(),
-        note: Some(note),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: None,
-        surface: None,
-        caller: None,
-    }
+    TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, CONDITION_FIRED_EVENT)
+        .with_note(Some(note))
 }
 
 /// `{{subject.<path>}}` placeholders in a template, rendered from the

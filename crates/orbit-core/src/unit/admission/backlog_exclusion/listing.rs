@@ -20,7 +20,8 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::gc;
-use crate::application::task::TaskWorkspaceAutoPort;
+use crate::app::task;
+use crate::app::task::TaskWorkspaceAutoPort;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::auto_admission::PERF_LANE_SELECTOR;
@@ -32,8 +33,7 @@ fn live_execution_claims(
     runtime: &OrbitRuntime,
     action: &str,
 ) -> Result<Vec<ExecutionClaim>, DispatchError> {
-    Ok(runtime
-        .inspect_live_execution_claims()
+    Ok(task::inspect_live_execution_claims(runtime)
         .map_err(|error| DispatchError::DeterministicActionFailed {
             action: action.to_string(),
             message: format!("read execution claims: {error}"),
@@ -275,7 +275,7 @@ fn list_backlog_tasks_impl(
             crate::app::automation::FootprintPilots::load(runtime).state()
         };
         for task_id in &explicit_task_ids {
-            let task = runtime.get_task(task_id).map_err(|err| {
+            let task = task::get_task(runtime, task_id).map_err(|err| {
                 DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
                     message: format!("load task {task_id}: {err}"),
@@ -352,7 +352,7 @@ fn list_backlog_tasks_impl(
             // who pays for the hierarchy read, never who is withheld.
             if has_epic_tag(&task.tags) && task.context_files.is_empty() {
                 if epic_roots.is_none() {
-                    let workspace_tasks = runtime.list_task_metadata().map_err(|err| {
+                    let workspace_tasks = task::list_task_metadata(runtime).map_err(|err| {
                         DispatchError::DeterministicActionFailed {
                             action: action.to_string(),
                             message: format!("list tasks: {err}"),

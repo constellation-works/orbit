@@ -2,7 +2,8 @@
 mod failure_diagnostic;
 
 use chrono::{DateTime, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_types::task::is_valid_orb_task_id;
@@ -253,14 +254,15 @@ scenario_test!(
 
 fn run_tasks_body(fixture: &Fixture) {
     let tasks = ["First delivered task", "Second delivered task"].map(|title| {
-        fixture
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fixture.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "run projection fixture".into(),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     });
     let expected = json!([
         {"id": tasks[0].id, "title": tasks[0].title},
@@ -374,7 +376,9 @@ scenario_test!(
 
 fn run_lists_body(fixture: &Fixture) {
     let other = add_workspace(fixture, "ws_http_runs_other", "other");
-    let created = Utc::now() - chrono::Duration::seconds(1);
+    // Backdated well past the startup grace, as a slow runner would be. The
+    // Running rows survive reconciliation only through their verified owner.
+    let created = Utc::now() - chrono::Duration::seconds(30);
     let seed = |id: &str, job: &str, state: JobRunState, offset_ms: i64| {
         let mut run = fixture.seed_run(id, job, state);
         run.created_at = created + chrono::Duration::milliseconds(offset_ms);
@@ -382,6 +386,12 @@ fn run_lists_body(fixture: &Fixture) {
         run.started_at = Some(run.created_at);
         run.finished_at = state.is_terminal().then_some(run.created_at);
         run.input = Some(json!({"task_id": "ORB-1"}));
+        if state == JobRunState::Running {
+            // This test process is the owner: its pid and start-identity token.
+            run.pid = Some(std::process::id());
+            run.pid_start_time =
+                orbit_common::process::identity::process_start_identity_token(std::process::id());
+        }
         fixture.save_run(&run);
         run
     };
@@ -1326,14 +1336,15 @@ scenario_test!(
 );
 
 fn held_on_another_host_body(fixture: &Fixture) {
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Claimed elsewhere".into(),
             description: "a follower ran it".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     bind_task_run_to_host(fixture, &task.id, "jrun-held-c1");
     let server = fixture.server(false);
     let response = server.get("/api/runs/jrun-held-c1?workspace=ws_http_fixture");

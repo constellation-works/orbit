@@ -44,5 +44,5 @@ The domain modules are `desktop`, `identity`, `plugin`, `policy`, `record`, `res
 - `telemetry`: Audit event, actor attribution, invocation trace, pricing, provider limit, and incident contracts and grouping; imports `identity`, `plugin`, `record`, `task`, `tool`, and `workflow` within `orbit-types` only (I/O-free).
 - `timestamp`: UTC timestamp contracts for persisted records using the legacy date format; imports no sibling modules (I/O-free).
 - `tool`: Tool schema, family, invocation, MCP toolset/rules, and application-consent contracts; imports `identity` and `task` within `orbit-types` only (I/O-free).
-- `workflow`: Activity-job, automation, auto-task, routine, experiment, and delivery workflow contracts; imports sibling `orbit-types` modules only (I/O-free).
+- `workflow`: Activity-job, automation, auto-task, routine, experiment, and delivery workflow contracts; imports `identity`, `plugin`, `policy`, `task`, `timestamp`, `tool`, and `workspace` within `orbit-types` only, never `resource`: `resource` imports `workflow`, and `ExecutorResourceSpec::into_executor_def` converts the wire spec into the runtime `ExecutorDef` (I/O-free).
 - `workspace`: Workspace registry, checkout role, path layout, and task-publication binding contracts; imports `identity` and `plugin` within `orbit-types` only (I/O-free).

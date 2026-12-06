@@ -9,7 +9,8 @@ use tempfile::TempDir;
 
 use crate::OrbitRuntime;
 use crate::app::run::pipeline::worker::class_capture::work_class;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::host_resource::delivery::RESOURCE_CLASS_KEY;
 
 fn tags(values: &[&str]) -> Vec<String> {
@@ -102,15 +103,17 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
         return;
     }
     let (_root, runtime) = runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Docs audit fixture".into(),
             tags: tags(&["auto-task:docs-audit", "no-diff-expected"]),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
 
     let parent_input = admitted(&runtime, "task_auto_pipeline", &task.id, None, false);
     assert_eq!(
@@ -121,15 +124,15 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     assert_eq!(parent_input[RESOURCE_CLASS_KEY]["resumed"], false);
     let parent = persisted_run(&runtime, "task_auto_pipeline", parent_input.clone());
 
-    runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(Vec::new()),
-                ..Default::default()
-            },
-        )
-        .expect("edit tags");
+    task::update_task(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(Vec::new()),
+            ..Default::default()
+        },
+    )
+    .expect("edit tags");
 
     let child_input = admitted(
         &runtime,
@@ -246,14 +249,16 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
     use crate::app::run::WorkerScopeCgroup;
 
     let (root, runtime) = runtime();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Scope fixture".into(),
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     let input = admitted(&runtime, "task_pr_pipeline", &task.id, None, false);
     let run = persisted_run(&runtime, "task_pr_pipeline", input);
     let store = runtime.sqlite_store().unwrap();

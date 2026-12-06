@@ -1,7 +1,6 @@
 use orbit_common::Env;
-use orbit_engine::HostEnvironment;
 use orbit_engine::{DispatchError, ResolvedSandbox};
-use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE};
+use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope};
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::path::Path;
 use std::path::PathBuf;
@@ -95,6 +94,7 @@ fn resolve_executor_sandbox_on_with_env(
                 read: Vec::new(),
                 modify: Vec::new(),
             },
+            workspace_write_scope: None,
             allow_fallback: false,
             managed_worktree: false,
             runtime_write_authority: Vec::new(),
@@ -128,7 +128,7 @@ fn resolve_executor_sandbox_on_with_env(
                         ))
                     })
                 };
-                let mut resolved = resolve_profile(profile_root)?;
+                let (mut resolved, mut workspace_write_scope) = resolve_profile(profile_root)?;
                 // A writer from the active managed worktree takes its `modify`
                 // rules from that worktree, as on Linux: the profile's grants
                 // and every policy deny, `**/.env` included, then apply inside
@@ -139,7 +139,9 @@ fn resolve_executor_sandbox_on_with_env(
                     && let Some(worktree) =
                         subprocess_cwd.and_then(|cwd| active_worktree_root(runtime, cwd))
                 {
-                    resolved.modify = resolve_profile(Some(&worktree))?.modify;
+                    let (worktree_profile, worktree_scope) = resolve_profile(Some(&worktree))?;
+                    resolved.modify = worktree_profile.modify;
+                    workspace_write_scope = worktree_scope;
                 }
                 // Same boundary as linux-bwrap: an activity profile with an
                 // empty modify surface stays a non-writer of the source tree
@@ -172,6 +174,7 @@ fn resolve_executor_sandbox_on_with_env(
                 Ok(Some(ResolvedSandbox {
                     kind,
                     fs_profile: resolved,
+                    workspace_write_scope: Some(workspace_write_scope),
                     allow_fallback: executor.allow_fallback,
                     managed_worktree: recovery_checkout.is_some(),
                     runtime_write_authority: Vec::new(),
@@ -188,12 +191,14 @@ fn resolve_executor_sandbox_on_with_env(
             }
             #[cfg(target_os = "linux")]
             {
-                let mut resolved = resolve_fs_profile_absolute(runtime, fs_profile, subprocess_cwd)
-                    .map_err(|err| {
-                        DispatchError::CliInvocationFailed(format!(
-                            "resolve fsProfile for linux-bwrap: {err}"
-                        ))
-                    })?;
+                let (mut resolved, workspace_write_scope) =
+                    resolve_fs_profile_absolute(runtime, fs_profile, subprocess_cwd).map_err(
+                        |err| {
+                            DispatchError::CliInvocationFailed(format!(
+                                "resolve fsProfile for linux-bwrap: {err}"
+                            ))
+                        },
+                    )?;
                 // Runtime and provider conveniences must not turn an activity
                 // profile with an empty modify surface into a workspace writer.
                 // Besides violating that profile, workspace re-allows make a
@@ -244,6 +249,7 @@ fn resolve_executor_sandbox_on_with_env(
                 Ok(Some(ResolvedSandbox {
                     kind,
                     fs_profile: resolved,
+                    workspace_write_scope: Some(workspace_write_scope),
                     allow_fallback: executor.allow_fallback,
                     managed_worktree,
                     runtime_write_authority,
@@ -383,7 +389,7 @@ pub(super) fn resolve_fs_profile_absolute(
     runtime: &OrbitRuntime,
     fs_profile: Option<&str>,
     workspace_override: Option<&Path>,
-) -> Result<ResolvedFsProfile, orbit_common::OrbitError> {
+) -> Result<(ResolvedFsProfile, WorkspaceWriteScope), orbit_common::OrbitError> {
     let profile_name = fs_profile.unwrap_or(UNRESTRICTED_FS_PROFILE);
     let resolved = runtime
         .policy_engine()
@@ -400,7 +406,7 @@ pub(super) fn resolve_fs_profile_absolute(
         });
     let workspace_str = workspace_root.display().to_string();
 
-    Ok(ResolvedFsProfile {
+    let profile = ResolvedFsProfile {
         name: resolved.name,
         read: resolved
             .read
@@ -412,7 +418,9 @@ pub(super) fn resolve_fs_profile_absolute(
             .into_iter()
             .map(|rule| absolutize_rule(&workspace_str, &rule))
             .collect(),
-    })
+    };
+    let workspace_scope = WorkspaceWriteScope::new(workspace_root, &profile);
+    Ok((profile, workspace_scope))
 }
 
 /// Codex's `--add-dir` side roots from the runtime provider config, as
@@ -433,9 +441,7 @@ pub(super) fn codex_side_write_roots(
         return Ok(Vec::new());
     }
 
-    let config = HostEnvironment::agent_provider_config(
-        &crate::adapter::engine_host::EngineHost::new(runtime),
-    );
+    let config = crate::adapter::engine_host::runtime_host::agent::agent_provider_config(runtime);
     let Some(raw_dirs) = config.get("writable_dirs_json") else {
         return Ok(Vec::new());
     };
@@ -601,7 +607,7 @@ fn append_contained_runtime_modify_root(
 /// containment in `root` cannot be established.
 #[cfg(any(target_os = "macos", all(target_os = "linux", test)))]
 fn contained_runtime_store(root: &Path, relative: &str) -> Option<PathBuf> {
-    let physical = orbit_exec::physical_with_missing_tail(&root.join(relative));
+    let physical = orbit_common::fs::physical::physical_with_missing_tail(&root.join(relative));
     let mut ancestor = physical.as_path();
     let contained = physical.starts_with(root)
         && loop {

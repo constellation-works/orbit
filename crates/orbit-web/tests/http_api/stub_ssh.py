@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stub `ssh` with OpenSSH's `-L` argv contract, for the host-forward tests.
+"""Stub `ssh` with OpenSSH's TCP and Unix `-L` argv contract, for the host-forward tests.
 
 `ssh.json` beside this file configures it:
 
@@ -14,11 +14,11 @@
                                 "fail_first_spawn_bind": <bool>,
                                 "bind_delay": <seconds>}}}
 
-Every invocation first appends one JSON line to `log`: its pid, its start
-key (`starttime`, the Linux `/proc/<pid>/stat` field 22 that tells this process
-from a later one reusing its pid; null without `/proc`), its mode (`attach` for
-a bare `-N` forward, `spawn` when a remote command follows the host), the host,
-the remote command and the full argv. Then:
+Every invocation first appends one JSON line to `log`: its pid, its kernel
+start key (`starttime`, matching the Rust fixture's encoding on Linux and
+macOS, so a reused pid does not match), its mode (`attach` for a bare `-N`
+forward, `spawn` when a remote command follows the host), the host, the remote
+command and the full argv. Then:
 
 - an unknown host exits 255, as ssh does when it cannot connect;
 - `exit` sleeps `delay` seconds and exits with that status, never binding.
@@ -46,6 +46,7 @@ failed test cannot leak it.
 monotonic timestamps. Callers print this evidence before cleaning up a failed
 fixture; an absent child entry must not be confused with an identity timeout.
 """
+import ctypes
 import errno
 import json
 import os
@@ -71,13 +72,51 @@ def phase(stage, **details):
 
 
 def start_key():
-    """This process's kernel start key, or None where /proc is absent."""
+    """This process's kernel start key in orbit-common's encoding."""
+    if sys.platform == "darwin":
+        return darwin_start_key()
     try:
         stat = Path("/proc/self/stat").read_text()
     except OSError:
         return None
     # Fields after the parenthesised command name start at field 3.
     return int(stat.rsplit(")", 1)[1].split()[19])
+
+
+def darwin_start_key():
+    """Read proc_bsdinfo's microsecond start time through macOS libproc."""
+    class ProcBsdInfo(ctypes.Structure):
+        # proc_bsdinfo has 12 uint32 fields before comm in sys/proc_info.h.
+        _fields_ = [
+            ("prefix", ctypes.c_uint32 * 12),
+            ("comm", ctypes.c_char * 16),
+            ("name", ctypes.c_char * 32),
+            ("nfiles", ctypes.c_uint32),
+            ("pgid", ctypes.c_uint32),
+            ("pjobc", ctypes.c_uint32),
+            ("ttydev", ctypes.c_uint32),
+            ("ttypgid", ctypes.c_uint32),
+            ("nice", ctypes.c_int32),
+            ("start_tvsec", ctypes.c_uint64),
+            ("start_tvusec", ctypes.c_uint64),
+        ]
+
+    info = ProcBsdInfo()
+    proc_pidinfo = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidinfo
+    proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    proc_pidinfo.restype = ctypes.c_int
+    size = ctypes.sizeof(info)
+    result = proc_pidinfo(os.getpid(), 3, 0, ctypes.byref(info), size)
+    if result != size:
+        error = ctypes.get_errno()
+        raise OSError(error, f"proc_pidinfo returned {result} bytes, expected {size}")
+    return (info.start_tvsec << 20) | min(info.start_tvusec, (1 << 20) - 1)
 
 
 def main():
@@ -104,6 +143,15 @@ def main():
     if host_config is None:
         sys.stderr.write(f"stub ssh: unknown host {host}\n")
         sys.exit(255)
+    if isinstance(local_port, tuple):
+        local_path, remote_path = local_port
+        assert not os.stat(Path(local_path).parent).st_mode & 0o077
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(local_path)
+        listener.listen(64)
+        while True:
+            client, _ = listener.accept()
+            threading.Thread(target=proxy, args=(client, remote_path), daemon=True).start()
     if host_config.get("exit") is not None:
         if host_config.get("hold"):
             wait_for(Path(config["release"]))
@@ -219,7 +267,9 @@ def parse_forward(argv):
             parts = argv[index + 1].split(":")
             if len(parts) == 4:
                 return int(parts[1])
-    sys.stderr.write("stub ssh: expected -L host:local:host:remote\n")
+            if len(parts) == 2 and all(part.startswith("/") for part in parts):
+                return tuple(parts)
+    sys.stderr.write("stub ssh: expected -L host:local:host:remote or local:remote\n")
     sys.exit(255)
 
 
@@ -229,7 +279,12 @@ def proxy(client, target):
         client.close()
         return
     try:
-        remote = socket.create_connection(("127.0.0.1", target), timeout=5)
+        if isinstance(target, str):
+            remote = socket.socket(socket.AF_UNIX)
+            remote.settimeout(5)
+            remote.connect(target)
+        else:
+            remote = socket.create_connection(("127.0.0.1", target), timeout=5)
         remote.settimeout(None)
     except OSError as error:
         phase("remote_failed", errno=error.errno)

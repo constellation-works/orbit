@@ -29,6 +29,7 @@ use super::purpose::{
 };
 use super::task_type::{task_type_pool_route, type_assignment_candidates, type_pool_candidates};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::{CrewCandidate, INSPECTION_CREW_UNAVAILABLE, InspectionPool};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
@@ -334,8 +335,8 @@ fn auto_task_crew_candidates_unresolved(
         ));
     }
     let result = match usage_pressure_redraw_view(rt, task)? {
-        Some(redraw) => rt.admissible_crew_candidates(&redraw, pools)?,
-        None => rt.admissible_crew_candidates(task, pools)?,
+        Some(redraw) => task::admissible_crew_candidates(rt, &redraw, pools)?,
+        None => task::admissible_crew_candidates(rt, task, pools)?,
     };
     let Some(allowlist) = allowlist else {
         return Ok(result);
@@ -371,8 +372,8 @@ fn auto_task_crew_candidates_unresolved(
     };
     let mut candidates =
         reresolve_auto_candidates(rt, candidates, &task_auto_effort_subject(task))?;
-    let hold = rt.admission_provider_hold(task);
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let hold = task::admission_provider_hold(rt, task);
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     candidates.retain(|candidate| {
         hold.as_ref()
             .is_none_or(|hold| !hold.excludes(&candidate.crew.name))
@@ -576,13 +577,14 @@ fn claimed_leaf_redraw(
         } else {
             capture_auto_crew_pools(rt, input)?
         };
-        let (crews, draw_source, _) = rt.admissible_claimed_leaf_crew_candidates(&view, &pools)?;
+        let (crews, draw_source, _) =
+            task::admissible_claimed_leaf_crew_candidates(rt, &view, &pools)?;
         (crews, draw_source)
     };
     let mut crews = reresolve_auto_candidates(rt, crews, &task_auto_effort_subject(&view))?;
     if type_source {
-        let hold = rt.admission_provider_hold(&view);
-        let gate = rt.provider_limit_gate(now);
+        let hold = task::admission_provider_hold(rt, &view);
+        let gate = task::provider_limit_gate(rt, now);
         crews.retain(|candidate| {
             hold.as_ref().is_none_or(|hold| {
                 !hold.excluded_crews.is_empty() && !hold.excludes(&candidate.crew.name)
@@ -617,7 +619,7 @@ fn claimed_leaf_redraw(
         &mut crews,
         allowlist.as_ref(),
         &rt.provider_limit_policy().usage_pressure,
-        || rt.usage_pressure_read(chrono::Utc::now()),
+        || task::usage_pressure_read(rt, chrono::Utc::now()),
     );
     if weighting.is_none() && excluded.is_empty() {
         return Ok(None);
@@ -899,11 +901,9 @@ pub(super) fn pool_member_candidates(
             PoolHost::Executing | PoolHost::Executor(_) => true,
         })
         .filter(|candidate| match (&serving, host) {
-            (Some(oses), _) => rt.crew_runs_on_hosts(&candidate.crew, &declared, oses),
-            (None, PoolHost::Executor(os)) => {
-                OrbitRuntime::crew_runs_on_os(&candidate.crew, &declared, os)
-            }
-            (None, _) => rt.crew_runs_on_host(&candidate.crew, &declared),
+            (Some(oses), _) => task::crew_runs_on_hosts(rt, &candidate.crew, &declared, oses),
+            (None, PoolHost::Executor(os)) => task::crew_runs_on_os(&candidate.crew, &declared, os),
+            (None, _) => task::crew_runs_on_host(rt, &candidate.crew, &declared),
         })
         .collect::<Vec<_>>();
     if crews.is_empty() {

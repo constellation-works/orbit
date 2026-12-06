@@ -1,15 +1,18 @@
 //! A final-recovery `resume` applied in the publishing run itself, then a later
 //! auto-fix publication and failure with an expired completion deadline, still
 //! leaves the published PR repairable through explicit fresh operator authority.
-use super::inline_publication::{refused_without_effects, reload, rework};
-use super::published_owner::{move_published_branch, publication, record_auto_fix_push, save_run};
-use super::*;
+
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::{
     FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryDecision,
     FinalRecoveryKey, FinalRecoveryRepairCommit, PR_AUTO_FIX_ADMITTED_EVENT,
 };
 use std::path::Path;
+
+use super::inline_publication::{refused_without_effects, reload, rework};
+use super::published_owner::{move_published_branch, publication, record_auto_fix_push, save_run};
+use super::*;
 
 /// The failed run's inherited receipt, as the engine records an applied `resume`.
 fn resume_receipt(f: &Fixture) -> FinalRecoveryCheckpoint {
@@ -130,8 +133,7 @@ fn incident() -> (Fixture, PathBuf, String, String) {
 }
 
 fn history_events(f: &Fixture, event: &str) -> usize {
-    f.runtime
-        .get_task_history(&f.task)
+    task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == event)
@@ -144,7 +146,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
         .unwrap()
         .unwrap();
-    let ledger = f.runtime.get_task_history(&f.task).unwrap();
+    let ledger = task::get_task_history(&f.runtime, &f.task).unwrap();
     let inspection = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -212,8 +214,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     );
     for entry in &ledger {
         assert!(
-            f.runtime
-                .get_task_history(&f.task)
+            task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|kept| kept.at == entry.at
@@ -370,28 +371,28 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     assert_eq!(f.inspect()["head_sha"], moved);
 
     // Changed task specification refuses, and a clean worktree is required.
-    let task = f.runtime.get_task(&f.task).unwrap();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A different scope".into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some("A different scope".into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     refused_without_effects(&f, f.request("inspect"), "changed specification");
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(task.description),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some(task.description),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
     let retained = Path::new(
         original.pipeline["worktree"]["workspace_path"]
             .as_str()

@@ -8,8 +8,10 @@
 //! has passed starts a one-pass, repair-only pull against itself, whose real
 //! `pull_refill` pass takes the repair through the owner's admission.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate};
+
+use super::*;
 
 /// [ORB-17303] A follower's stopped landing whose executor never pulls again
 /// is not stranded: the owner's `orbit run auto` drain names that executor
@@ -126,9 +128,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             },
         ),
     ] {
-        owner
-            .mutate_execution_claim(Some(&landing), id, &mutation)
-            .unwrap();
+        task::mutate_execution_claim(&owner, Some(&landing), id, &mutation).unwrap();
     }
     ReviewGate::record_handoff_landing(
         &orbit_core::test_support::EngineHost::new(&owner),
@@ -430,10 +430,9 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         bound.run_tool("orbit.task.artifact.put", json!({
             "id": task, "path": "repair-context.txt", "source_path": source, "model": "codex"
         })).unwrap();
-        assert_eq!(bound.get_task(&task).unwrap().id, task);
+        assert_eq!(task::get_task(&bound, &task).unwrap().id, task);
         assert_eq!(
-            bound
-                .get_task_artifact(&task, "repair-context.txt")
+            task::get_task_artifact(&bound, &task, "repair-context.txt")
                 .unwrap()
                 .unwrap()
                 .content,
@@ -443,7 +442,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             "id": task, "execution_summary": "repair advanced through owner coordination", "model": "codex"
         })).unwrap();
         assert_eq!(
-            owner.get_task(&task).unwrap().execution_summary,
+            task::get_task(&owner, &task).unwrap().execution_summary,
             "repair advanced through owner coordination"
         );
         let mut wrong = binding;
@@ -453,8 +452,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             .with_worker_invocation(wrong, Arc::new(RepairOwnerCoordinator(owner.clone())))
             .unwrap();
         assert!(
-            wrong
-                .get_task(&task)
+            task::get_task(&wrong, &task)
                 .unwrap_err()
                 .to_string()
                 .contains("worker owner destination mismatch")
@@ -569,9 +567,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
             },
         ),
     ] {
-        broken_owner
-            .mutate_execution_claim(Some(&landing), id, &mutation)
-            .unwrap();
+        task::mutate_execution_claim(&broken_owner, Some(&landing), id, &mutation).unwrap();
     }
     ReviewGate::record_handoff_landing(
         &orbit_core::test_support::EngineHost::new(&broken_owner),

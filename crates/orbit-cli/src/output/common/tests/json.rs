@@ -3,7 +3,8 @@ use clap::Parser;
 use orbit_common::OrbitError;
 use orbit_common::test_env;
 use orbit_core::app::resident;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow};
 use serde_json::{Value, json};
@@ -96,23 +97,27 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
 
     let runtime = orbit_core::test_support::runtime_from_roots(&global, &repo.join(".orbit"))
         .expect("runtime");
-    let watched = runtime
-        .add_task(TaskAddParams {
+    let watched = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Watched work".into(),
             ..Default::default()
-        })
-        .expect("watched task")
-        .id
-        .to_string();
-    let mandate = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .expect("watched task")
+    .id
+    .to_string();
+    let mandate = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Resident assignment".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .expect("mandate task")
-        .id
-        .to_string();
+        },
+    )
+    .expect("mandate task")
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Watch work",
@@ -122,19 +127,19 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120},
     });
-    runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .expect("attach mandate");
+    task::update_task_as_human(
+        &runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .expect("attach mandate");
 
     let jobs = runtime.stores().jobs();
     jobs.insert_automation_job_run(
@@ -185,9 +190,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "{payload}"
     );
 
-    let comments = runtime
-        .get_task_comments(&watched)
-        .expect("watched comments");
+    let comments = task::get_task_comments(&runtime, &watched).expect("watched comments");
     assert!(
         comments
             .iter()
@@ -195,8 +198,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
         "expected task.update handler to succeed before ledger close failed: {comments:?}"
     );
 
-    let rows: Vec<ResidentActionRow> = runtime
-        .get_task_history(&mandate)
+    let rows: Vec<ResidentActionRow> = task::get_task_history(&runtime, &mandate)
         .expect("mandate history")
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -215,8 +217,7 @@ fn failed_terminal_resident_ledger_append_keeps_started_action_key() {
     let denied = error_payload(&refusal);
     assert!(denied.get("action_key").is_none(), "{denied}");
     assert_eq!(
-        runtime
-            .get_task_history(&mandate)
+        task::get_task_history(&runtime, &mandate)
             .expect("mandate history after refusal")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

@@ -1,12 +1,10 @@
 use orbit_exec::{
     LinuxBwrapCommand, bwrap_program_for_audit, claude_state_dir_from_env,
-    compile_linux_bwrap_argv_with_authority, sandbox_exec_program_for_audit,
+    compile_linux_bwrap_scoped_argv, sandbox_exec_program_for_audit,
 };
 use orbit_types::workflow::ExecutorSandboxKind;
-use orbit_types::workflow::activity_job::Provider;
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
 
 use super::super::dispatcher::ResolvedSandbox;
 use super::spawn::linux_bwrap_mask;
@@ -78,7 +76,7 @@ pub(super) fn try_audit_argv_for_dispatch(
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
             // The audited plan carries the same mask the launcher mounts.
-            let plan = compile_linux_bwrap_argv_with_authority(
+            let plan = compile_linux_bwrap_scoped_argv(
                 process_env,
                 &sb.fs_profile,
                 &LinuxBwrapCommand {
@@ -89,10 +87,20 @@ pub(super) fn try_audit_argv_for_dispatch(
                 },
                 Vec::new(),
                 linux_bwrap_mask(sb).as_ref(),
+                sb.workspace_write_scope.as_ref(),
             )?;
             let mut out = Vec::with_capacity(plan.args.len() + 1);
             out.push(plan.wrapper);
-            out.extend(plan.args);
+            let mut wrapper_options = true;
+            let mut descriptor = false;
+            for arg in plan.args {
+                wrapper_options &= arg != "--";
+                let next_descriptor =
+                    wrapper_options && matches!(arg.as_str(), "--bind-fd" | "--ro-bind-fd");
+                // The audit plan and the spawn each open their own descriptors.
+                out.push(if descriptor { "<fd>".to_string() } else { arg });
+                descriptor = next_descriptor;
+            }
             Ok(out)
         }
         _ => Ok(audit_argv_for_dispatch(process_env, program, args, sandbox)),
@@ -142,20 +150,6 @@ pub(super) fn apply_provider_static_arg_fixups(
     if provider == "claude" {
         rewrite_claude_debug_file_path(process_env, static_args);
     }
-}
-
-/// Per-invocation argv fixups that depend on the spawn deadline.
-///
-/// Today this only merges Antigravity `--print-timeout` so `agy`'s documented
-/// 5m default cannot cut off a longer Orbit activity budget. [ORB-11337]
-/// Returns the provider print-timeout it injected, if any, so completion can
-/// tell a run that spent that budget from one that exited early. [ORB-14683]
-pub(super) fn apply_provider_runtime_arg_fixups(
-    provider: Provider,
-    args: &mut Vec<String>,
-    remaining_deadline: Duration,
-) -> Option<Duration> {
-    orbit_agent::apply_antigravity_print_timeout(provider, args, remaining_deadline)
 }
 
 /// Replace the value following any `--debug-file` token in `static_args`

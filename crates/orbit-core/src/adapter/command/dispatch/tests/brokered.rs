@@ -723,19 +723,21 @@ fn resident_cycle_run(
     runtime: &OrbitRuntime,
     rights: &[&str],
 ) -> PluginBrokerRun {
-    use crate::application::task::{TaskAddParams, TaskUpdateParams};
+    use crate::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_types::task::TaskArtifact;
     use orbit_types::tool::{McpCapability, ToolSessionContext};
 
-    let mandate = runtime
-        .add_task(TaskAddParams {
+    let mandate = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "[orchestration]: broker - sol".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .expect("assignment")
-        .id
-        .to_string();
+        },
+    )
+    .expect("assignment")
+    .id
+    .to_string();
     let workspace = runtime.workspace_id().expect("workspace id");
     let body = json!({
         "schema": "resident.mandate/v1",
@@ -746,19 +748,19 @@ fn resident_cycle_run(
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .expect("mandate");
+    task::update_task_as_human(
+        runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .expect("mandate");
     runtime
         .execute_tool_command_dispatch_with_session_context(
             "orbit.resident.grant",
@@ -923,15 +925,17 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         disallow_list: vec!["orbit.command.exec".to_string()],
     });
     let merging_run = merging.job_run_id.clone().expect("cycle run");
-    let delivered = runtime
-        .add_task(crate::application::task::TaskAddParams {
+    let delivered = task::add_task(
+        &runtime,
+        crate::app::task::TaskAddParams {
             title: "Delivered".into(),
             status: Some(orbit_types::task::TaskStatus::Review),
             ..Default::default()
-        })
-        .expect("task")
-        .id
-        .to_string();
+        },
+    )
+    .expect("task")
+    .id
+    .to_string();
     let run_id = cycle.job_run_id.clone().expect("cycle run");
     let serving = serve(&fixture, cycle);
     // SAFETY: the fixture's scoped environment holds the process-wide env lock
@@ -1012,7 +1016,7 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .value;
     assert!(completed["resident_action_key"].is_string(), "{completed}");
     assert_eq!(
-        runtime.get_task(&delivered).expect("task").status,
+        task::get_task(&runtime, &delivered).expect("task").status,
         orbit_types::task::TaskStatus::Done
     );
 }
@@ -1028,7 +1032,7 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     )) {
         return;
     }
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
     use orbit_types::task::DecisionGate;
     use orbit_types::workflow::ActivityToolDenyPolicy;
 
@@ -1041,17 +1045,19 @@ fn a_sandboxed_resident_raise_creates_the_request_through_its_broker() {
     .expect("human crew");
     let runtime = fixture.runtime();
     let raise_on = |crew: &str, title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Which export format ships first?".into(),
                 acceptance_criteria: vec!["Decided".into()],
                 crew: Some(crew.into()),
                 ..Default::default()
-            })
-            .expect("task")
-            .id
-            .to_string()
+            },
+        )
+        .expect("task")
+        .id
+        .to_string()
     };
     let human_task = raise_on("dk", "Decide the export format");
     let agent_task = raise_on("sol", "Build the export");
@@ -1172,7 +1178,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     )) {
         return;
     }
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
     use orbit_types::workflow::{ActivityToolDenyPolicy, RESIDENT_ACTION_EVENT, ResidentActionRow};
 
     const RAISE: &str = "orbit.decision.raise";
@@ -1184,17 +1190,19 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     .expect("human crew");
     let runtime = fixture.runtime();
     let add = |crew: &str, title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Which export format ships first?".into(),
                 acceptance_criteria: vec!["Decided".into()],
                 crew: Some(crew.into()),
                 ..Default::default()
-            })
-            .expect("task")
-            .id
-            .to_string()
+            },
+        )
+        .expect("task")
+        .id
+        .to_string()
     };
     let human_task = add("dk", "Decide the export format");
     let agent_task = add("sol", "Build the export");
@@ -1225,9 +1233,7 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
     let serving = serve(&fixture, cycle);
     let ledger_keys = |tool: &str| -> Vec<String> {
         let mut keys: Vec<String> = Vec::new();
-        for row in serving
-            .runtime
-            .get_task_history(&mandate)
+        for row in task::get_task_history(&serving.runtime, &mandate)
             .expect("history")
             .iter()
             .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

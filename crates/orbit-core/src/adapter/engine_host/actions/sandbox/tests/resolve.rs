@@ -76,7 +76,7 @@ impl CodexSideRootFixture {
             global.join("tasks/ORB-1.yaml"),
             global.join("cache/artifact"),
         ];
-        let root = orbit_exec::physical_with_missing_tail(
+        let root = orbit_common::fs::physical::physical_with_missing_tail(
             runtime.paths().repo_root.parent().expect("fixture root"),
         );
         Self {
@@ -165,7 +165,8 @@ fn sbpl_regex(quoted: &str) -> regex::Regex {
 #[test]
 fn macos_child_profile_denies_registered_auto_task_definitions() {
     let (_root, runtime, _repo_root) = runtime_with_workspace_layout();
-    let mut resolved = resolve_fs_profile_absolute(&runtime, None, None).expect("resolve profile");
+    let (mut resolved, _) =
+        resolve_fs_profile_absolute(&runtime, None, None).expect("resolve profile");
     append_orbit_child_runtime_write_roots(&runtime, true, &mut resolved);
     deny_registered_checkout_host_stores(&runtime, &mut resolved);
 
@@ -500,18 +501,19 @@ fn codex_side_roots_compile_to_store_subpaths_only() {
     let (_root, runtime, _repo_root) = runtime_with_workspace_config(Some(CODEX_WORKSPACE_WRITE));
     let fixture = CodexSideRootFixture::new(&runtime);
     assert_codex_side_roots_configured(&runtime);
-    let mut resolved =
+    let (mut resolved, scope) =
         resolve_fs_profile_absolute(&runtime, None, Some(&fixture.worktree)).expect("profile");
     append_codex_side_write_roots(&runtime, "codex", &mut resolved).expect("side roots");
 
-    let sbpl = orbit_exec::compile_macos_sandbox_profile(
+    let sbpl = orbit_exec::compile_macos_scoped_sandbox_profile(
         &orbit_common::Env::capture(),
         &resolved,
         "codex",
+        Some(&scope),
     )
     .expect("compile");
     for path in &fixture.protected {
-        let physical = orbit_exec::physical_with_missing_tail(path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "a Codex side root must not reach {}:\n{sbpl}",
@@ -519,7 +521,7 @@ fn codex_side_roots_compile_to_store_subpaths_only() {
         );
     }
     for path in &fixture.granted {
-        let physical = orbit_exec::physical_with_missing_tail(path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "the Codex side roots must keep {} writable:\n{sbpl}",

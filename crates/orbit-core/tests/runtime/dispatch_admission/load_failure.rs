@@ -1,6 +1,7 @@
 //! A drain does not re-admit a task whose own leaf failed at job load.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::V2AuditEventInsertParams;
@@ -184,16 +185,16 @@ fn a_load_failed_leaf_is_not_readmitted_by_the_same_drain() {
     );
 
     // A task that changes after its leaf failed is admitted again.
-    runtime
-        .update_task_as_human(
-            &first.id,
-            orbit_core::application::task::TaskUpdateParams {
-                title: Some("load fails a (retried)".to_string()),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &first.id,
+        orbit_core::app::task::TaskUpdateParams {
+            title: Some("load fails a (retried)".to_string()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
     let pass = classify(&runtime, &drain);
     assert_eq!(pass["loose_task_ids"], json!([first.id]), "{pass}");
     assert_eq!(

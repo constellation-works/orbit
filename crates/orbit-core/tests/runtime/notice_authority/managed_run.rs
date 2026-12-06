@@ -1,13 +1,11 @@
 //! Managed-run notice authority and fail-closed rejection scenarios.
 
-#[cfg(unix)]
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::Env;
 use orbit_core::adapter::command::{ToolCommandCall, ToolEntryPoint};
 use orbit_core::app::resident;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::HostEnvironment as _;
 use orbit_engine::RunLifecycle as _;
@@ -15,6 +13,8 @@ use orbit_tools::{ActivityBinding, ToolContext};
 use orbit_types::task::{ExecutionLocation, TaskArtifact};
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext, WorkerInvocation};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::path::Path;
 
 #[cfg(unix)]
 use super::FIXTURE_CLAUDE_WORKER_TOKEN;
@@ -76,15 +76,17 @@ fn insert_run(runtime: &OrbitRuntime, job_id: &str, input: Option<Value>) -> Str
 }
 
 fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> String {
-    let id = runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let mandate = json!({
         "schema": "resident.mandate/v1",
         "goal": format!("Deliver {title}"),
@@ -94,19 +96,19 @@ fn add_resident_task(runtime: &OrbitRuntime, title: &str, watched: &str) -> Stri
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    mandate.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                mandate.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     id
 }
 
@@ -152,12 +154,7 @@ fn dispatched_agent_implement_env(
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let yaml = std::fs::read_to_string(assets.join("activities/agent_implement.yaml")).unwrap();
@@ -782,15 +779,17 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
     }
     drop(broker);
 
-    let mandate = runtime
-        .add_task(TaskAddParams {
+    let mandate = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "[orchestration]: broker - sol".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let workspace = runtime.workspace_id().unwrap();
     let mandate_body = json!({
         "schema": "resident.mandate/v1",
@@ -801,19 +800,19 @@ pub(super) fn managed_notice_writes_use_the_brokers_activity_task() {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    mandate_body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &mandate,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                mandate_body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     runtime
         .execute_tool_command_dispatch_with_session_context(
             "orbit.resident.grant",

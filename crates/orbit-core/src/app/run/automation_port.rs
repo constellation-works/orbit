@@ -21,9 +21,9 @@ pub(crate) trait JobAutomationPort {
     /// singleton dispatcher partition before task work starts.
     fn run_bundle_crews(&self, run: &JobRun, input: &Value) -> BundleCrews;
 
-    /// The repository this workspace's source names, or `None` when it
-    /// cannot be read.
-    fn source_repository(&self) -> Option<String>;
+    /// The repository this workspace's source names, or the error when reading
+    /// that identity fails.
+    fn source_repository(&self) -> Result<String, OrbitError>;
 
     /// The warning a local drain reports while no enabled, unpaused
     /// task-pilot routine of this workspace is owned by this machine.

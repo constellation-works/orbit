@@ -69,13 +69,9 @@ pub(super) fn open(root: &Path, name: &str) -> Result<Record, OrbitError> {
     crate::fs::io::create_private_dir_all(&root).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    match OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-    {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    match crate::fs::io::open_private_file(&path, &mut options) {
         Ok(file) => Ok(Record {
             file,
             writable: true,
@@ -115,7 +111,7 @@ pub(super) fn read_generation(file: &mut File) -> Result<String, OrbitError> {
     }
     let digest = record.strip_prefix("1:").and_then(|s| s.strip_suffix('\n'));
     match digest {
-        Some(s) if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) => Ok(s.into()),
+        Some(s) if orbit_types::identity::is_sha256_hex(s) => Ok(s.into()),
         _ => Err(refusal::upgrade_admission_refusal(
             UpgradeAdmissionRefusalKind::Other,
             "invalid generation record",

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::contract::SkillSections;
-use crate::fs::yaml::parse_yaml_with;
+use crate::driver::file::yaml::parse_yaml_with;
 
 const PURPOSE_SECTION: &str = "Purpose";
 

@@ -7,10 +7,8 @@
 //! resolving host, the claim receipt and the audit trail share.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::error::TagInstructionError;
-use crate::identity::lower_hex;
 
 /// Schema version of [`CapturedTagInstructions`].
 pub const TAG_INSTRUCTIONS_SCHEMA_VERSION: u32 = 1;
@@ -156,7 +154,7 @@ impl TagInstruction {
             tag: tag.to_string(),
             role,
             source,
-            sha256: lower_hex(Sha256::digest(bytes)),
+            sha256: crate::identity::sha256_hex(bytes),
             text: text.to_string(),
         })
     }
@@ -218,13 +216,26 @@ impl CapturedTagInstructions {
         tags: &[String],
         role: TagInstructionRole,
     ) -> Result<Vec<TagInstruction>, TagInstructionError> {
+        let selected = self.select_uncapped(tags, role)?;
+        check_tag_instruction_prompt_budget(role, &selected)?;
+        Ok(selected)
+    }
+
+    /// Resolve every selected tag from this capture without enforcing
+    /// [`MAX_TAG_INSTRUCTION_PROMPT_BYTES`], so callers can apply experiment
+    /// default suppression before checking the final prompt budget.
+    pub fn select_uncapped(
+        &self,
+        tags: &[String],
+        role: TagInstructionRole,
+    ) -> Result<Vec<TagInstruction>, TagInstructionError> {
         if self.schema_version != TAG_INSTRUCTIONS_SCHEMA_VERSION {
             return Err(TagInstructionError::Capture(format!(
                 "captured tag instructions use schema version {}; this host reads {}",
                 self.schema_version, TAG_INSTRUCTIONS_SCHEMA_VERSION
             )));
         }
-        select_tag_instructions(tags, role, |tag| {
+        select_tag_instructions_uncapped(tags, |tag| {
             if let Some(refusal) = self
                 .refusals
                 .iter()
@@ -261,22 +272,13 @@ pub fn instruction_tags(tags: &[String]) -> Vec<String> {
     tags
 }
 
-/// The instructions an activity in `role` receives for a task carrying
-/// `tags`, in [`instruction_tags`] order. `resolve` answers one normalized
-/// tag; a refusal from it refuses the whole selection, and the total text
-/// must fit [`MAX_TAG_INSTRUCTION_PROMPT_BYTES`].
-pub fn select_tag_instructions(
-    tags: &[String],
+/// Enforce [`MAX_TAG_INSTRUCTION_PROMPT_BYTES`] over the final `instructions`
+/// an activity in `role` will receive.
+pub fn check_tag_instruction_prompt_budget(
     role: TagInstructionRole,
-    mut resolve: impl FnMut(&str) -> Result<Option<TagInstruction>, TagInstructionError>,
-) -> Result<Vec<TagInstruction>, TagInstructionError> {
-    let mut selected = Vec::new();
-    for tag in instruction_tags(tags) {
-        if let Some(instruction) = resolve(&tag)? {
-            selected.push(instruction);
-        }
-    }
-    let bytes = selected
+    instructions: &[TagInstruction],
+) -> Result<(), TagInstructionError> {
+    let bytes = instructions
         .iter()
         .map(|instruction| instruction.text.len())
         .sum::<usize>();
@@ -287,6 +289,36 @@ pub fn select_tag_instructions(
             limit: MAX_TAG_INSTRUCTION_PROMPT_BYTES,
         });
     }
+    Ok(())
+}
+
+/// Resolve each selected tag in [`instruction_tags`] order without checking
+/// [`MAX_TAG_INSTRUCTION_PROMPT_BYTES`]; per-file refusals from `resolve`
+/// still fail immediately.
+pub fn select_tag_instructions_uncapped(
+    tags: &[String],
+    mut resolve: impl FnMut(&str) -> Result<Option<TagInstruction>, TagInstructionError>,
+) -> Result<Vec<TagInstruction>, TagInstructionError> {
+    let mut selected = Vec::new();
+    for tag in instruction_tags(tags) {
+        if let Some(instruction) = resolve(&tag)? {
+            selected.push(instruction);
+        }
+    }
+    Ok(selected)
+}
+
+/// The instructions an activity in `role` receives for a task carrying
+/// `tags`, in [`instruction_tags`] order. `resolve` answers one normalized
+/// tag; a refusal from it refuses the whole selection, and the total text
+/// must fit [`MAX_TAG_INSTRUCTION_PROMPT_BYTES`].
+pub fn select_tag_instructions(
+    tags: &[String],
+    role: TagInstructionRole,
+    resolve: impl FnMut(&str) -> Result<Option<TagInstruction>, TagInstructionError>,
+) -> Result<Vec<TagInstruction>, TagInstructionError> {
+    let selected = select_tag_instructions_uncapped(tags, resolve)?;
+    check_tag_instruction_prompt_budget(role, &selected)?;
     Ok(selected)
 }
 

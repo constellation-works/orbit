@@ -2,7 +2,9 @@
 
 /// Internal transport revision, independent of public tool discovery.
 pub const INTERNAL_DRAIN_PROTOCOL: u64 = 1;
+
 pub(crate) const CALL_METHOD: &str = "orbit/internal/drain/call";
+
 pub(crate) const PREFLIGHT_METHOD: &str = "orbit/internal/drain/preflight";
 
 /// Resolve only the six protocol operations, including their retired wire names.

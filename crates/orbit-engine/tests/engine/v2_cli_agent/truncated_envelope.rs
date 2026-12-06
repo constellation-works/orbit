@@ -15,10 +15,13 @@ use serde_json::json;
 use super::*;
 
 const CAPTURE_LIMIT_ENV: &str = "ORBIT_CLI_RUNNER_OUTPUT_CAPTURE_LIMIT_BYTES";
+
 /// Small enough that the padding below outgrows it several times over.
 const CAPTURE_LIMIT: usize = 4_096;
+
 const VALID: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"summary":"the answer"},"error":null}"#;
+
 const CONTRADICTORY: &str = r#"{"schemaVersion":1,"status":"success","result":{"summary":"the answer"},"error":{"code":"none","message":"nothing went wrong"}}"#;
 
 /// A Claude stream that outgrows the capture and ends on one assistant message

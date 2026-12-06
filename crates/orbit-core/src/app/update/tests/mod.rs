@@ -8,3 +8,6 @@ mod stage;
 
 #[cfg(unix)]
 mod converge;
+
+#[cfg(unix)]
+mod observation;

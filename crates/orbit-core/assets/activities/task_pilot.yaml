@@ -747,60 +747,11 @@ spec:
       that does not exist at `source_revision` follows the Existence rule
       below: report it as an evidence gap unless creation is authorized, and
       never invent a filename.
-    - MCP-surface companions: when a plan adds, removes or renames a builtin
-      MCP tool, or changes its advertised placement, id route, advertised
-      description or input schema, locate the applicable companions at
-      `source_revision` (`rg -l` on the named test or table, `rg --files` for a
-      named golden file) and declare each one under its specific trigger below as
-      a `file:` selector. Record each mapping and its `path:line` evidence in
-      `assessment_rationale`. A workspace without these fixtures adds none.
-      - The handwritten exact advertised-name list, asserted by the test
-        `canonical_builtin_definitions_preserve_the_exact_workspace_surface`, is
-        a handwritten expected-value fixture. Declare its file for an advertised
-        add, remove, rename or placement change, and for an id-route change: its
-        per-tool id-route tables are asserted by
-        `every_builtin_id_route_is_declared_and_preserves_the_former_tables`.
-      - The derived golden `authorization_matrix.json`, asserted by the test
-        `authorization_matrix_matches_live_registry`, has one row per registered
-        builtin tool, advertised or not, and per governed operation. Declare it
-        when a builtin tool is added, removed or renamed. A placement or id-route
-        change alone does not change it. Regenerate it with the workspace's
-        documented golden command and review the diff; never hand-edit it.
-      - The handwritten `GOVERNED_TOOL_PLACEMENT` table, asserted against the
-        live registry in the same test module, records each governed tool
-        operation's advertised placement. Inspect it for every plan in this rule.
-        Declare its file only when the table must change: a placement change, or
-        a governed tool operation added, removed or renamed.
-      - The claimed-worker routing match in `worker_tools.rs`
-        (`src/adapter/tool_host/worker_tools.rs` in the `orbit-core` crate;
-        declare it as the workspace-relative `file:` selector for that path),
-        routed by the exhaustive `worker_route` match (`worker_tools.rs:51-150`;
-        the file header notes a new tool family or verb must be placed there
-        before the crate compiles). Declare its `file:` selector when the plan
-        adds, removes or renames a builtin orbit.* tool or verb. A placement or
-        id-route change alone, and a body-only tool edit that keeps the name,
-        verbs and id route, adds none of this companion.
-      A body-only tool edit that keeps the name, verbs, placement and id route
-      declares none of the four companions above.
-      - The handwritten per-role MCP surface budget (`mcp_role_budgets.json`
-        in the `orbit-mcp` crate's `tests/boundary/` directory), read by
-        `role_surface_budget` in `role_surface.rs`, is another companion.
-        Locate it at `source_revision` with `rg --files -g 'mcp_role_budgets.json'`,
-        verify the matching include in `role_surface.rs`, and declare its exact
-        workspace-relative path as a `file:` selector. Its ceilings bound each
-        role's tool count and approximate tokens (serialized name, description
-        and input-schema byte count divided by four). Declare this fixture when a
-        plan adds, removes or renames a builtin MCP tool, or changes its advertised
-        description or input schema. A placement-only change, id-route-only
-        change, or implementation-only edit that leaves the advertised name,
-        description and input schema unchanged does not trigger it. Keep the
-        measured surface within the recorded ceilings. If a change requires
-        more surface, raise only the affected ceiling in this file as a reviewed
-        decision and explain in the PR why the role needs the extra surface, as
-        the file comment requires.
-      No other golden, snapshot, tool-list or routing file is implied by this
-      rule; the role-budget fixture above is the fifth companion, and any
-      further companion needs its own source evidence.
+    - Workspace companion rules: read applicable rules in the workspace guide
+      at `source_revision`. Declare only verified companion paths whose specific
+      triggers apply, respecting their exclusions and scope limits. Cite each
+      mapping and its `path:line` source evidence in `assessment_rationale`; do not invent
+      companions or infer additional ones without their own source evidence.
     - Registration wiring: for a new or renamed action or a changed
       cross-module interface, inspect the existing sites it needs to resolve
       and run: the typed action catalog or registry, any embedding or asset
@@ -924,6 +875,35 @@ spec:
     another OS's admission refusal requires no particular host: report it in
     none of `required_os`, `required_machine` or `utility_warnings`.
 
+    - **Sandboxed Git metadata writes.** Inspect the description and acceptance
+      criteria for instructions that require the implementing agent to mutate
+      the current checkout's Git metadata, including `git rebase`, index or
+      ref updates, `git checkout --`, `git reset`, `git clean`, or worktree
+      operations such as `git worktree add` and `git worktree remove`. The
+      managed `.git` mount is read-only; the pipeline's deterministic
+      `sync_base` step owns rebasing onto the integration branch.
+      When a task instructs the implementer to perform one of these writes in
+      the task checkout, return a `utility_warnings` object with
+      `holds_promotion: true`. Quote the instruction, explain that the managed
+      `.git` mount cannot accept it, and ask the author to remove the in-agent
+      Git-write step and rely on `sync_base` for rebasing. For another required
+      metadata write, ask for a supported pipeline/host route or a criterion
+      rewrite. Read-only Git inspection, ordinary file edits, and Git mutations
+      confined to a test's disposable temporary repository are not this case.
+      Exclude a task whose subject is Orbit's own `git_rebase` implementation
+      or tests when its references describe the code or exercise Git in
+      disposable test repositories; those references do not require writing
+      the managed task checkout's `.git` metadata. Do not apply this exclusion
+      if the task separately instructs the implementer to mutate the managed
+      task checkout. Examples:
+
+      - Description: `Rebase onto current agent-main before editing.` This
+        directs an in-agent write to the task checkout; emit the holding
+        `utility_warnings` finding described above.
+      - Title: `Test Orbit's git_rebase recovery`; criteria: `Add regression
+        coverage using a disposable repository.` This is about Orbit's own
+        `git_rebase` tests; do not emit a holding finding for those references.
+
     - **Tool feasibility.** A criterion is infeasible when it needs a tool over
       a transport that does not advertise it (an MCP session reaches only
       MCP-advertised tools, so `proc.spawn` is CLI-only); when it names a tool
@@ -1013,6 +993,29 @@ spec:
       changing an allowlist to grant the lane submit. A criterion that only
       mentions a decision in docs, with no sign-off requirement, is not
       reported here.
+
+      Also hold promotion for a breaking change to a stable-tier crate, even
+      when no acceptance criterion mentions sign-off. This applies when the
+      task has the `stable-tier-breaking` tag or its description explicitly
+      declares a breaking change to the stable tier. Treat a clear statement
+      that the change is additive as an exclusion, and do not apply this hold
+      to a crate identified as experimental or internal; the word "stable"
+      alone does not establish a breaking stable-tier change. If the tag
+      conflicts with a clear additive or non-stable-tier description, do not
+      hold on that tag alone. Check the task's comments for an operator-authored
+      comment that explicitly approves this specific breaking change or grants
+      its owner sign-off. Confirm that the comment's `by` label identifies an
+      operator or human author (for example, `operator`, `human`, or
+      `human:<name>`); an agent, system, or task-pilot comment is not operator
+      sign-off, and an operator comment that does not clearly approve this
+      change is not enough. If no
+      such sign-off comment exists, return a `utility_warnings` object with
+      `holds_promotion: true` naming `ARCHITECTURE.md`'s stable-tier breaking
+      change sign-off rule, citing the matching tag or description as evidence,
+      and asking an operator to record explicit owner sign-off before
+      promotion. This adds only a promotion hold; do not claim an agent can
+      record sign-off or change the existing operator promotion or resident
+      `promote_held` guards.
     - **Contract existence.** Inventory every concrete contract required by
       the description and criteria: tools, tool output fields, schema fields,
       port methods, config sections and authority requirements. Check the
@@ -1258,7 +1261,8 @@ spec:
       re-pilot clear a condition only when authoritative rescope or evidence
       establishes it is satisfied.
     - `finding_invalid`: only for a review-filed bug (type `bug` tagged
-      `code-review`, `delivery-code-review`, `qa-sweep` or `security-review`).
+      `code-review`, `delivery-code-review`, `qa-full-sweep`, `qa-sweep` or
+      `security-review`).
       Read the cited code at `source_revision` and decide
       whether the defect exists there. Return `{"evidence":"..."}` with
       `path:line` citations at `source_revision` only when it does not: the
@@ -1494,9 +1498,6 @@ spec:
     - orbit.experiment.reweight
     - orbit.experiment.start
     - orbit.experiment.update
-    - orbit.memory.propose
-    - orbit.memory.show
-    - orbit.memory.write
     - orbit.notice.close
     - orbit.notice.post
     - orbit.resident.checkpoint
@@ -1508,6 +1509,8 @@ spec:
     - orbit.auto_task:mint
     - orbit.auto_task:update
     - orbit.command.exec
+    - orbit.config.set
+    - orbit.pipeline.cancel
     - orbit.pipeline.invoke
     - orbit.pipeline.wait
     - orbit.routine.control

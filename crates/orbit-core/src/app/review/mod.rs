@@ -27,6 +27,8 @@
 //! Store persists ledgers, certificates and landings; Engine owns the Git
 //! mechanics. The internal handoff seam records explicit operator completion
 //! approval; it never merges or reads a verdict from a tag or timestamp.
+//!
+//! Tier: core. Names: task, run, automation.
 
 mod admission;
 
@@ -80,6 +82,7 @@ use serde_json::Value;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
+use crate::app::task;
 pub use crate::application::operator_input::replay_key;
 
 pub(crate) use admission::{
@@ -99,6 +102,9 @@ pub(crate) use distributed_port::ReviewDistributedPort;
 pub(crate) use fulfilment::test_support as fulfilment_test_support;
 pub(crate) use fulfilment::{fulfil_review_evidence, fulfilment_artifact_paths};
 pub(crate) use handoff::accept_task_handoff_outcome;
+pub(crate) use handoff::{
+    ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims, raw_claim_json,
+};
 pub(crate) use landing::record_review_landing;
 pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
 pub(crate) use projection::task_review_projection;
@@ -310,28 +316,12 @@ pub enum Outcome {
     Dashboard(DashboardWritten),
 }
 
-/// Why a review command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow refused or failed the command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ReviewApp;
 
 impl App for ReviewApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         // Consent verbs are audited under the admin role the command line
@@ -355,7 +345,7 @@ impl App for ReviewApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::ConsentApplication {
@@ -477,7 +467,7 @@ pub(crate) fn reset_review(
     let id = required_string(input, &["id"], "id")?;
     let lineage = required_string(input, &["lineage_key"], "lineage_key")?;
     let reason = required_string(input, &["reason"], "reason")?;
-    runtime.get_task(&id)?;
+    task::get_task(runtime, &id)?;
     runtime.ensure_coordination_task_write_permitted()?;
     let actor = runtime.actor().resolve_write_label(None, None)?;
     let adopt = input

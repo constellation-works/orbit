@@ -90,13 +90,6 @@ impl<'a> Tally<'a> {
             .map(|(unit, count)| (unit.as_str(), *count))
     }
 
-    /// Each task behind the count with its count and the records behind it.
-    pub(super) fn task_records(&self) -> impl Iterator<Item = (&TaskFacts, f64, &[Occurrence])> {
-        self.tasks
-            .values()
-            .map(|tally| (tally.task, tally.count, tally.occurrences.as_slice()))
-    }
-
     pub(super) fn add(
         &mut self,
         task: &'a TaskFacts,
@@ -184,8 +177,12 @@ pub(super) struct RowInput<'a> {
     /// the population of the review terms' rates and expectations.
     /// Zero means unmeasured, with null rates and neutral contributions.
     pub(super) reviewed_units: Option<usize>,
-    /// No unit of the row has been judged yet (reviewers only): it gets no
-    /// score or rank, is listed last, and stays out of the fleet average.
+    /// No supported outcome can be scored yet: a reviewer has no judged
+    /// units, or a pilot has no assessed tasks and too few settled assessments
+    /// for warning terms. Enough settled assessments can score warnings without
+    /// assessed tasks, but the row still needs task support to rank.
+    /// An unjudged row has no score or rank, is listed last, and stays out of
+    /// the fleet average.
     pub(super) unjudged: bool,
 }
 

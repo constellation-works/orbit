@@ -34,6 +34,20 @@ Classification reads only an already-recorded exit row: reconciliation that beat
 
 `orbit run history --task <id>` lists runs whose `input.task_ids` array
 contains the task or whose top-level `input.task_id` matches.
+Call the MCP tool `orbit_run` with `action: "list"` to filter by task. The
+default view takes `task_id` directly:
+
+```json
+{"action":"list","task_id":"<task-id>"}
+```
+
+The bounded view adds `view: "bounded"` and requires an explicit workspace
+selector:
+
+```json
+{"action":"list","view":"bounded","workspace":"<selector>","task_id":"<task-id>"}
+```
+
 `orbit run history --json` prints `{"runs":[<job-run>]}`; `--failures` prints
 `{"failures":[{task_id, run_id, step, crew, cause, show}]}`; it and `--incidents` add `upgrade_paused` when an upgrade paused a listed run.
 

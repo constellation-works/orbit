@@ -29,7 +29,7 @@ impl TaskComment {
         }
         let receipt = self.receipt()?;
         let operation = receipt.operation_id;
-        if operation.len() != 64 || !operation.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if !crate::identity::is_sha256_hex(operation) {
             return None;
         }
         let receipt: Value = serde_json::from_str(receipt.body).ok()?;

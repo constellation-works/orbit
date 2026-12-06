@@ -12,14 +12,15 @@ use orbit_types::workflow::handoff::AcceptedHandoff;
 
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
+use crate::app::task;
 use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::application::operator_input;
-use crate::application::task;
 
 use super::candidate::ExpectedCandidate;
 use super::console_json::{
     claim_json, handoff_json, mutation_json, phase_from_label, settled_claim_summary_json,
 };
+use super::inspection::{ClaimFacts, ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims};
 
 // ---------------------------------------------------------------------------
 // Owner operator console [ORB-12516]
@@ -158,7 +159,13 @@ pub fn handoff_console_refusal(
 /// owner-local run and a claim's age are *not* evidence that the attempt
 /// died, and the projection never labels them as revocation.
 pub fn distributed_claim_console(rt: &OrbitRuntime) -> Result<serde_json::Value, OrbitError> {
-    distributed_claim_console_at(rt, chrono::Utc::now())
+    distributed_claim_console_filtered_at(
+        rt,
+        None,
+        DistributedClaimState::All,
+        true,
+        chrono::Utc::now(),
+    )
 }
 
 /// Read the owner claim console with bounded task and lifecycle selection.
@@ -172,16 +179,6 @@ pub fn distributed_claim_console_filtered(
     distributed_claim_console_filtered_at(rt, task_id, state, detail, chrono::Utc::now())
 }
 
-#[cfg(feature = "test-support")]
-/// [`distributed_claim_console`] observed at `now`, so a reservation
-/// expiry can be projected without waiting out its real TTL.
-pub(crate) fn distributed_claim_console_at(
-    rt: &OrbitRuntime,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<serde_json::Value, OrbitError> {
-    distributed_claim_console_filtered_at(rt, None, DistributedClaimState::All, true, now)
-}
-
 fn distributed_claim_console_filtered_at(
     rt: &OrbitRuntime,
     task_id: Option<&str>,
@@ -189,37 +186,25 @@ fn distributed_claim_console_filtered_at(
     detail: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<serde_json::Value, OrbitError> {
-    if let Err(error) = rt.ensure_coordination_task_write_permitted() {
-        return Ok(serde_json::json!({
-            "schema_version": HANDOFF_CONSOLE_SCHEMA,
-            "owner_workspace": false,
-            "refusal": HandoffConsoleRefusal::ReplicaCheckout.code(),
-            "refusal_detail": error.to_string(),
-            "distributed_execution_enabled":
-                DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED,
-            "claims": Vec::<serde_json::Value>::new(),
-        }));
-    }
-    let inspected_claims = match (task_id, state) {
-        (Some(task_id), _) => rt.stores().tasks().inspect_task_execution_claims(task_id)?,
-        (None, DistributedClaimState::Active) => {
-            rt.stores().tasks().inspect_live_execution_claims()?
-        }
-        (None, DistributedClaimState::Settled | DistributedClaimState::All) => {
-            rt.stores().tasks().inspect_execution_claims()?
+    let profile = ClaimInspectionProfile::DashboardConsole {
+        task_id,
+        state,
+        detail,
+    };
+    let claims = match inspect_owner_claims(rt, profile)? {
+        OwnerClaimRead::Owner(claims) => claims,
+        OwnerClaimRead::Replica(error) => {
+            return Ok(serde_json::json!({
+                "schema_version": HANDOFF_CONSOLE_SCHEMA,
+                "owner_workspace": false,
+                "refusal": HandoffConsoleRefusal::ReplicaCheckout.code(),
+                "refusal_detail": error.to_string(),
+                "distributed_execution_enabled":
+                    DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED,
+                "claims": Vec::<serde_json::Value>::new(),
+            }));
         }
     };
-    let claims = inspected_claims
-        .iter()
-        .filter(|claim| {
-            task_id.is_none_or(|task_id| claim.claim.task_id == task_id)
-                && match state {
-                    DistributedClaimState::Active => claim.claim.phase.is_unsettled(),
-                    DistributedClaimState::Settled => !claim.claim.phase.is_unsettled(),
-                    DistributedClaimState::All => true,
-                }
-        })
-        .collect::<Vec<_>>();
     let local_machine = rt.automation_machine_identity().map(str::to_string);
 
     // Read accepted handoffs once and join in memory. The old projection did
@@ -262,8 +247,9 @@ fn distributed_claim_console_filtered_at(
 
     let mut rows = Vec::with_capacity(claims.len());
     for claim in &claims {
-        if !claim.claim.phase.is_unsettled() && !detail {
-            rows.push(settled_claim_summary_json(claim));
+        let facts = ClaimFacts::of(claim, now);
+        if !facts.unsettled() && !detail {
+            rows.push(settled_claim_summary_json(&facts));
             continue;
         }
         let handoff = accepted_by_claim
@@ -282,7 +268,7 @@ fn distributed_claim_console_filtered_at(
                     claim.unresolved_merge_intent.as_deref(),
                 )
             });
-        let mut row = claim_json(claim, handoff, local_machine.as_deref(), now);
+        let mut row = claim_json(claim, &facts, handoff, local_machine.as_deref());
         let current = claim_is_current_on_task(rt, claim);
         row["current"] = serde_json::json!(current);
         row["recover_targets"] = claim_recover_targets_json(rt, claim, current)?;
@@ -327,8 +313,11 @@ pub fn approve_handoff_as_operator(
         review: None,
         // Acceptance ran the known-red bases; approval rechecks the logs.
         known_red: Vec::new(),
-        light_delivery: rt
-            .owner_light_delivery(&accepted.handoff.task_id, &accepted.handoff.candidate)?,
+        light_delivery: task::owner_light_delivery(
+            rt,
+            &accepted.handoff.task_id,
+            &accepted.handoff.candidate,
+        )?,
     };
     let context = ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
@@ -423,8 +412,7 @@ pub fn recover_claim_as_operator<'a>(
     let request_id = operator_input::scoped_replay_key(replay_scope, claim_id, &request_key);
     let expected_phase = expected_phase.trim();
     rt.ensure_coordination_task_write_permitted()?;
-    let claim = rt
-        .resolve_execution_claims()?
+    let claim = task::resolve_execution_claims(rt)?
         .into_iter()
         .find(|claim| claim.claim.claim_id == claim_id)
         .ok_or_else(|| OrbitError::ClaimRefused {
@@ -438,7 +426,11 @@ pub fn recover_claim_as_operator<'a>(
     // already revoked skips the check, so an identical request replays
     // its receipt even after the task moved on.
     if claim.claim.phase != ExecutionClaimPhase::Revoked {
-        task::ensure_claim_recovery_target(rt, &rt.get_task(&claim.claim.task_id)?, status)?;
+        crate::app::task::ensure_claim_recovery_target(
+            rt,
+            &task::get_task(rt, &claim.claim.task_id)?,
+            status,
+        )?;
     }
     let observed = task::execution_claim_phase_label(claim.claim.phase);
     let Some(expected_phase) = phase_from_label(expected_phase) else {
@@ -455,7 +447,8 @@ pub fn recover_claim_as_operator<'a>(
         claim.claim.claim_id.clone(),
         actor.to_string(),
     );
-    let result = rt.mutate_execution_claim(
+    let result = task::mutate_execution_claim(
+        rt,
         Some(&context),
         &request_id,
         &ClaimMutation::Recover {
@@ -476,7 +469,7 @@ pub fn recover_claim_as_operator<'a>(
 /// rather than a claim's phase or creation time. A failed claim can remain
 /// in history after a newer pull; unreadable provenance proves no currency.
 fn claim_is_current_on_task(rt: &OrbitRuntime, claim: &ClaimInspection) -> bool {
-    let Ok(history) = rt.get_task_history(&claim.claim.task_id) else {
+    let Ok(history) = task::get_task_history(rt, &claim.claim.task_id) else {
         return false;
     };
     history
@@ -502,10 +495,10 @@ fn claim_recover_targets_json(
     }
     // A task this owner cannot read offers no target rather than failing
     // the whole console; the recovery itself reports why.
-    let Ok(task) = rt.get_task(&claim.claim.task_id) else {
+    let Ok(task) = task::get_task(rt, &claim.claim.task_id) else {
         return Ok(serde_json::json!([]));
     };
-    let targets = task::claim_recovery_targets(rt, &task);
+    let targets = crate::app::task::claim_recovery_targets(rt, &task);
     Ok(serde_json::json!(
         targets.iter().map(ToString::to_string).collect::<Vec<_>>()
     ))
@@ -523,7 +516,7 @@ fn console_handoff(
     handoff_id: &str,
 ) -> Result<(ClaimInspection, AcceptedHandoff), OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
-    for claim in rt.resolve_execution_claims()? {
+    for claim in task::resolve_execution_claims(rt)? {
         let Some(accepted) = rt
             .stores()
             .tasks()

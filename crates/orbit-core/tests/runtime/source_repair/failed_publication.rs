@@ -1,24 +1,33 @@
 //! Stopped failed publications receive fresh authority through the public tool.
-use super::*;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
+
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 use orbit_engine::{Recovery, RunLifecycle};
 use std::path::Path;
 
+use super::*;
+
 pub(super) fn escalate(f: &Fixture, id: &str) {
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: id.into(),
-        observed: f.runtime.final_recovery_revision(&task).unwrap(),
+        observed: task::final_recovery_revision(&f.runtime, &task).unwrap(),
         repo_root: f.repo.clone(),
         base_ref: "origin/main".into(),
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: Default::default(),
     };
-    let outcome = f.runtime.apply_final_recovery(&request, Some(&json!({"decision":"escalate",
-        "diagnosis":"publication needs explicit source repair", "human_action":"inspect retained host publication"}))).unwrap();
+    let outcome = task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({
+            "decision": "escalate",
+            "diagnosis": "publication needs explicit source repair",
+            "human_action": "inspect retained host publication",
+        })),
+    )
+    .unwrap();
     assert!(matches!(outcome, FinalRecoveryOutcome::Escalated { .. }));
 }
 
@@ -127,8 +136,7 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
         before
     );
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")
@@ -156,10 +164,10 @@ fn scheduled_failed_publication_waits_before_source_repair() {
     };
     set_schedule("2099-01-01T00:00:00Z");
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Backlog
     );
-    let before_history = f.runtime.get_task_history(&f.task).unwrap();
+    let before_history = task::get_task_history(&f.runtime, &f.task).unwrap();
     let before_runs = orbit_core::app::run::list_job_runs(&f.runtime, JobRunListParams::default())
         .unwrap()
         .len();
@@ -175,11 +183,11 @@ fn scheduled_failed_publication_waits_before_source_repair() {
         .unwrap_err();
     assert!(matches!(error, OrbitError::TaskScheduled { .. }), "{error}");
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Backlog
     );
     assert_eq!(
-        f.runtime.get_task_history(&f.task).unwrap().len(),
+        task::get_task_history(&f.runtime, &f.task).unwrap().len(),
         before_history.len()
     );
     assert_eq!(
@@ -594,11 +602,12 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
 }
 
 pub(super) fn refused_without_writes(f: &Fixture, source: &str, binding: &Value, case: &str) {
-    let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
     let state =
         serde_json::to_value(orbit_core::app::run::read_run_state(&f.runtime, source).unwrap())
             .unwrap();
-    let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let history =
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let mut inspect = f.request("inspect");
     inspect["id"] = json!(source);
     let mut submit = f.submit(binding.clone());
@@ -616,12 +625,12 @@ pub(super) fn refused_without_writes(f: &Fixture, source: &str, binding: &Value,
         );
     }
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task,
         "{case}: task changed"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history,
         "{case}: authority reserved"
     );
@@ -735,35 +744,34 @@ fn failed_push_refusals_preserve_task_and_receipts() {
         })
         .unwrap();
     provider_refusals(&f, id, &binding);
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     for scope in [false, true] {
         let params = if scope {
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 context_files: Some(vec!["file:other-scope".into()]),
                 ..Default::default()
             }
         } else {
-            orbit_core::application::task::TaskUpdateParams {
+            orbit_core::app::task::TaskUpdateParams {
                 description: Some("changed mandate".into()),
                 ..Default::default()
             }
         };
-        f.runtime
-            .update_task_with_identity(&f.task, params, None, Some("codex".into()))
+        task::update_task_with_identity(&f.runtime, &f.task, params, None, Some("codex".into()))
             .unwrap();
         refused_without_writes(&f, id, &binding, "task meaning/scope");
-        f.runtime
-            .update_task_with_identity(
-                &f.task,
-                orbit_core::application::task::TaskUpdateParams {
-                    description: Some(task.description.clone()),
-                    context_files: Some(task.context_files.clone()),
-                    ..Default::default()
-                },
-                None,
-                Some("codex".into()),
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            orbit_core::app::task::TaskUpdateParams {
+                description: Some(task.description.clone()),
+                context_files: Some(task.context_files.clone()),
+                ..Default::default()
+            },
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
     }
 }
 
@@ -1011,7 +1019,9 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
             "workspace_path":checkout,"base":"main","base_sync":"remote","mode":"pr","base_sha":setup["base_sha"]}));
         assert_eq!(admitted["applies"], true, "fresh review is required");
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().github_pr_number(),
+            task::get_task(&f.runtime, &f.task)
+                .unwrap()
+                .github_pr_number(),
             Some("17")
         );
         assert_eq!(
@@ -1210,19 +1220,20 @@ fn escalated_completion_receipt_requires_explicit_rework_authority() {
     let (f, _, _) = escalated_completion_fixture();
     // A real completion-preservation receipt has a distinct contract. It is
     // retained, never rewritten into a blocked-publication receipt for admission.
-    let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
-    let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+    let task = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let history =
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
     let error = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.submit(f.inspect()))
         .unwrap_err();
     assert!(error.to_string().contains("unmet_acceptance"), "{error}");
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
         task
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         history
     );
     f.assert_original();
@@ -1429,7 +1440,8 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
         .to_string()
     };
     let refuses = |case: &str, reason: &str| {
-        let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
+        let history =
+            serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap();
         let state = serde_json::to_value(
             orbit_core::app::run::read_run_state(&f.runtime, &source).unwrap(),
         )
@@ -1448,7 +1460,7 @@ fn uncertified_rebase_tips_and_drifted_publications_still_refuse() {
         assert!(error.to_string().contains(reason), "{case}: {error}");
         assert_eq!(remote_head(), published, "{case}: published branch moved");
         assert_eq!(
-            serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+            serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
             history,
             "{case}: task history written"
         );

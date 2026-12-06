@@ -60,6 +60,7 @@ impl DestinationProbe for InProcessDestinationProbe {
         context.self_reported_actor = call_context.self_reported_actor;
         self.inner.refuse_internal_drain(name, input, context)
     }
+
     fn probe(&self, destination: &Destination) -> Result<DestinationSnapshot, OrbitError> {
         self.discover(destination, json!({}))
     }
@@ -105,6 +106,7 @@ impl RoutedSession for InProcessRoutedSession {
         context.self_reported_actor = call_context.self_reported_actor;
         self.inner.call_internal_drain(name, arguments, context)
     }
+
     fn snapshot(&mut self) -> Result<DestinationSnapshot, OrbitError> {
         Ok(self.snapshot.clone())
     }
@@ -230,6 +232,7 @@ impl DestinationProbe for CompositeDestinationProbe {
     ) -> Result<Value, OrbitError> {
         self.local.refuse_internal_drain(name, input, context)
     }
+
     fn open_worker_route(
         &self,
         destination: &Destination,

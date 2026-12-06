@@ -18,9 +18,11 @@ NODE_PATH="$PWD/.orbit/tmp/orbit-playwright/node_modules" \
 
 `--fixture-core` intercepts every dashboard API read, so the selected
 workspace can be `ws_demo` even when the local server has no such workspace,
-and the host file the pages show is an isolated demo registry: `local-demo`
-is local and `build-box` uses `build-box.invalid`, an intentionally
-unreachable example target, so Fleet shows its unreachable-host state.
+and the host file the pages show is an isolated demo registry. `local-demo` is
+local; six remote examples use `.invalid` targets and are intentionally
+unreachable. Seven hosts exercise Fleet's compact Hosts view, where unreachable
+rows sort before the local host, and show its Hosts, Workspaces, Drains and
+Remote access tabs.
 The page clock is pinned to 2026-10-08 07:26:47 PDT, so relative times and the
 refresh clock come out the same on every capture. For the Drain shot only, the
 fixture holds admissions on a CPU throttle, so the Tasks dock shows its throttle
@@ -55,27 +57,63 @@ node website/scripts/dashboard-shots/capture.mjs \
 
 `PLAYWRIGHT_MODULE` selects the kit's Playwright module and bundled Chromium.
 `--hosts-only` captures only the Fleet host registry from the selected live
-dashboard's host file.
+dashboard's host file. If the live probe request fails, the image shows cached
+registry data and the terminal says so; see the Fleet paragraph below.
 
-Run the browser regression with the same Playwright/browser setup:
+The existing run-detail regression remains available with `npm --prefix website
+run test:dashboard-capture`. It checks the header, timeline and unchanged API
+response and keeps evidence under `.orbit/tmp/dashboard-capture-*`. Task
+redaction covers all 2–5 uppercase ASCII-letter prefixes, including historical
+ORB IDs; dates, counts and other labels remain. Inspect rendered pixels even
+when the capture script sanitizes text.
+
+## Manual Fleet capture QA
+
+Use the prepared browser kit above. The local synthetic server serves the
+checkout's dashboard assets and one local host plus unreachable `.invalid`
+remotes; it does not contact those remotes. For each case start the server in
+one terminal, then copy its printed dashboard URL into the capture command in
+a second terminal with the browser kit sourced there too. Stop the server
+with Ctrl-C after the capture finishes.
+Use a separate output directory for each case.
 
 ```bash
-npm --prefix website run test:dashboard-capture
+node website/scripts/dashboard-shots/fleet-manual-server.mjs 6
+# In another terminal, replace URL with the printed URL:
+node website/scripts/dashboard-shots/capture.mjs 'URL' .orbit/tmp/fleet-6 --hosts-only
 ```
 
-It runs the actual capture script against a local synthetic dashboard and
-checks the header and timeline at screenshot time, plus the unchanged API
-response. Task redaction covers all 2–5 uppercase ASCII-letter prefixes,
-including historical ORB IDs. It conservatively redacts any text token with
-that ID shape; dates, counts and other labels remain. The test keeps its PNG
-and text evidence under `.orbit/tmp/dashboard-capture-*` for inspection.
-This regression does not replace the rendered-pixel inspection below.
+Repeat with `7` and `.orbit/tmp/fleet-7`. For the late-probe case start
+`node website/scripts/dashboard-shots/fleet-manual-server.mjs 24 --hold`,
+then run the capture with `.orbit/tmp/fleet-24` as its output. Wait for the
+server to print `Live probe received; press Enter to release it.` before
+pressing Enter in that server terminal. An early Enter leaves the probe held;
+the printed request is the checkpoint that the live request arrived before
+release. Wait for `Probe released.` and the capture to finish.
+
+Open each `dashboard-hosts.png` and inspect the pixels: six hosts should be
+settled cards, seven settled compact rows, and 24 settled compact rows after
+the held probe. Each should show its unreachable-host notice and the complete
+last host, with no log ticker. Save all three images as QA evidence and record
+the observed probe checkpoint and release for the 24-host case.
 
 The browser viewport is 1440 × 900 CSS pixels at device scale factor 2, and
 taller for Automation (1100), the task list and run detail (1600), and the
-Tasks dock (1800) so their panels fit. Every crop stops above the log ticker
-along the bottom edge, which prints host paths. The Fleet crop includes the
-page heading and host cards; per-host diagnostics stay in the details dialog.
+Tasks dock (1800) so their panels fit. The Fleet capture waits for the live
+host probes to finish, then grows the viewport to fit every host card or
+compact row. Every crop stops above the log ticker along the bottom edge, which
+prints host paths. The Fleet crop includes the
+page heading and the full Hosts list; per-host diagnostics stay in the details
+dialog.
+
+If the live registry request times out or fails (the browser aborts it after
+30 seconds), Fleet keeps the cached registry it listed first, whose remote rows
+read Unprobed, and shows a "Host checks failed" notice above the list. The
+capture still writes the full Hosts crop and exits 0, but prints a `warning:`
+line that the image shows cached registry data, not live probe results. Treat
+that image as cached. A completed response that marks some hosts unreachable is
+a live result and prints no warning.
+
 Before committing, look at
 each image for anything that shouldn't be public, including production task,
 friction or run identifiers, a task title or a user name. Inspect the rendered
@@ -86,9 +124,9 @@ pixels even when the capture script sanitizes text.
 | `dashboard-tasks.png` | 2880 × 1732 | The Tasks view with status filters, task cards, the Tasks dock's Drain, Notices, Residents and Log tabs, and host readings and clock in the rail foot | Quickstart, Use the Dashboard |
 | `dashboard-approve-ship.png` | 1744 × 988 | Task cards with **Approve**, **View run**, and **Ship** actions | First Task |
 | `dashboard-run-detail.png` | 2396 × 1892 | A synthetic successful `task_pr_pipeline` run, its Jobs › History back link, and 21-step timeline | First Task |
-| `dashboard-drain-card.png` | 720 × 1854 | The Tasks dock with its throttle status and 1–24 hour Start a window controls | Delivery Workflows, Use the Dashboard |
-| `dashboard-automation.png` | 2880 × 2092 | Automation → Routines with the sweep clock, filter, Next hour, Active group and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
-| `dashboard-hosts.png` | 2384 × 772 | Fleet heading and host cards with local health and an unreachable remote | Use the Dashboard |
+| `dashboard-drain-card.png` | 720 × 1750 | The Tasks dock's Drain, Notices, Residents and Log tabs, throttle status, and Start a window steppers | Delivery Workflows, Use the Dashboard |
+| `dashboard-automation.png` | 2880 × 2144 | Automation → Routines with the sweep clock, filter, Next hour, two enabled routines and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
+| `dashboard-hosts.png` | 2382 × 974 | Fleet tabs and compact Hosts rows, with six unreachable remotes before the local host | Use the Dashboard |
 
 The Tasks image was regenerated on 2026-11-28 from this checkout's dashboard
 assets (`crates/orbit-web/assets/dashboard`), not from the installed `orbit`
@@ -102,14 +140,11 @@ an earlier capture run, which stopped at the Approve and Ship shot because
 the old `#tasks-panel > .controls` selector no longer existed; that run did
 not regenerate the other images.
 
-The Fleet image was checked against the current dashboard on 2026-11-15 with
-synthetic workspace and host data. Only the Tasks image was regenerated in
-`website/src/assets/dashboard/` on 2026-11-28. The published approval, Drain
-and Automation images were not regenerated for that update. The `--fixture-core`
-option intercepts dashboard API reads and uses synthetic workspace and host
-data. The run-detail image is a
+The Drain, Automation and Fleet images were regenerated on 2026-11-29 from the
+same current dashboard assets using `--fixture-core`; the Automation fixture
+has two enabled routines and one paused routine. The run-detail image is a
 synthetic successful `task_pr_pipeline` sample with demo task and host labels;
-its dates and timing are illustrative. For live run-detail captures, the script
-replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect
+its dates and timing are illustrative. For live run-detail captures, the
+script replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect
 the rendered pixels for task titles, user names, host names and paths before
 publishing a live capture.

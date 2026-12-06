@@ -6,18 +6,25 @@ mod stalled_review;
 
 use chrono::{Duration, SecondsFormat, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::activity_job::load_job_asset;
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::{DispatchError, V2AuditWriter, execute_job_with_resume};
 use orbit_store::contract::{
     AdmissionRunContext, ClaimInspection, ClaimRun, ExecutionClaim, ExecutionClaimPhase,
     ExecutionLocation, JobRunOrder, JobRunQuery, JobRunStepParams, LocalPullAdmission,
     LocalPullPhase, PullDestination,
 };
+use orbit_tools::ToolContext;
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::PipelineState;
+use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::{Value, json};
+use std::sync::{Mutex, mpsc};
 
 const ATTENTION_HOST: &str = "attention-host";
 
@@ -52,6 +59,82 @@ impl<'a> SetupRun<'a> {
             run_finished_at: at,
             state,
             error,
+        }
+    }
+}
+
+struct PausingHost {
+    runtime: OrbitRuntime,
+    pause_step: String,
+    entered: mpsc::Sender<()>,
+    release: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for PausingHost {}
+}
+
+impl_test_host! {
+    impl RuntimeHostRunSettings for PausingHost {}
+}
+
+impl_test_host! {
+    impl HostEnvironment for PausingHost {}
+}
+
+impl_test_host! {
+    impl ReviewGate for PausingHost {}
+}
+
+impl_test_host! {
+    impl RunLifecycle for PausingHost {}
+}
+
+impl_test_host! {
+    impl Recovery for PausingHost {
+        fn checkpoint_step(
+            &self,
+            run_id: &str,
+            step_index: u32,
+            step_id: &str,
+            output: &Value,
+            compound_outputs: &std::collections::BTreeMap<String, Value>,
+            script_outputs: &std::collections::BTreeMap<
+                String,
+                orbit_types::workflow::activity_job::ScriptOutputSet,
+            >,
+        ) -> Result<(), DispatchError> {
+            orbit_engine::Recovery::checkpoint_step(
+                &orbit_core::test_support::EngineHost::new(&self.runtime),
+                run_id,
+                step_index,
+                step_id,
+                output,
+                compound_outputs,
+                script_outputs,
+            )
+        }
+    }
+}
+
+impl_test_host! {
+    impl Dispatch for PausingHost {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _config: &Value,
+            input: &Value,
+            _tool_context: ToolContext,
+        ) -> Result<Value, DispatchError> {
+            assert_eq!(action, "probe");
+            let label = input["label"].as_str().unwrap_or_default();
+            if label == self.pause_step {
+                let _ = self.entered.send(());
+                if let Some(rx) = self.release.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            }
+            Ok(json!({ "probed": label }))
         }
     }
 }
@@ -107,15 +190,17 @@ fn attention_does_not_recover_a_pending_task_commit() {
     let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Pending commit attention fixture".into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
 
     // A committed-transition committer that died before applying leaves an
@@ -141,9 +226,9 @@ fn attention_does_not_recover_a_pending_task_commit() {
         journal_state(&runtime, "attention-pending-1").as_deref(),
         Some("prepared")
     );
-    let before = runtime.observe_task_metadata().unwrap();
+    let before = task::observe_task_metadata(&runtime).unwrap();
     assert!(
-        runtime.inspect_execution_claims().is_err(),
+        task::inspect_execution_claims(&runtime).is_err(),
         "the pending journal makes claim inspection unavailable"
     );
 
@@ -177,20 +262,20 @@ fn attention_does_not_recover_a_pending_task_commit() {
         Some("prepared"),
         "default attention must not recover the pending commit"
     );
-    assert_eq!(runtime.observe_task_metadata().unwrap(), before);
+    assert_eq!(task::observe_task_metadata(&runtime).unwrap(), before);
     assert!(
-        runtime.inspect_execution_claims().is_err(),
+        task::inspect_execution_claims(&runtime).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
     // Ordinary operational reads retain recovery behavior.
-    runtime.list_task_metadata().unwrap();
+    task::list_task_metadata(&runtime).unwrap();
     assert_eq!(
         journal_state(&runtime, "attention-pending-1").as_deref(),
         Some("aborted"),
         "an ordinary metadata read aborts the prepared journal row"
     );
-    assert!(runtime.inspect_execution_claims().is_ok());
+    assert!(task::inspect_execution_claims(&runtime).is_ok());
 }
 
 fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
@@ -221,36 +306,40 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
 
     let (_root, runtime) = attention_runtime();
     let prerequisite = add_named_task(&runtime, "Warning prerequisite", TaskStatus::Backlog);
-    let direct = runtime
-        .add_task(TaskAddParams {
+    let direct = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Direct prerequisite".into(),
             status: Some(TaskStatus::Backlog),
             dependencies: vec![prerequisite.clone()],
             ..Default::default()
-        })
-        .unwrap();
-    let proposal = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let proposal = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Proposed warning subject".into(),
             status: Some(TaskStatus::Proposed),
             dependencies: vec![direct.id],
             ..Default::default()
-        })
-        .unwrap();
-    runtime
-        .update_task_as_human(
-            &proposal.id,
-            TaskUpdateParams {
-                comment: Some(format!(
-                    "operation_id={}\n{}",
-                    "a".repeat(64),
-                    json!({"assessment": {"blocked_by": ["Confirm the operator workflow"]}}),
-                )),
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &proposal.id,
+        TaskUpdateParams {
+            comment: Some(format!(
+                "operation_id={}\n{}",
+                "a".repeat(64),
+                json!({"assessment": {"blocked_by": ["Confirm the operator workflow"]}}),
+            )),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
 
     use orbit_core::test_support::fixture_store::maintenance::task_registry::{
         TaskRegistryStore, task_registry_path,
@@ -310,7 +399,7 @@ fn pilot_warning_attention_preserves_a_commit_interrupted_during_traversal() {
             .contains(&prerequisite)
     );
 
-    runtime.get_task(&proposal.id).unwrap();
+    task::get_task(&runtime, &proposal.id).unwrap();
     assert_eq!(journal_state(&runtime, journal).as_deref(), Some("aborted"));
     assert!(!lease.exists());
     let response = query();
@@ -328,15 +417,17 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
     let runtime = OrbitRuntime::from_roots(&global, &orbit).unwrap();
     let operator = session(McpCapability::Operator);
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Pending commit friction fixture".into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
 
     use orbit_store::contract::FrictionAddParams;
@@ -349,6 +440,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -360,6 +452,7 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Triaged,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -384,8 +477,8 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         journal_state(&runtime, "attention-pending-friction-1").as_deref(),
         Some("prepared")
     );
-    let before = runtime.observe_task_metadata().unwrap();
-    assert!(runtime.inspect_execution_claims().is_err());
+    let before = task::observe_task_metadata(&runtime).unwrap();
+    assert!(task::inspect_execution_claims(&runtime).is_err());
 
     // Friction reads use a separate workspace-partitioned store, so a
     // friction-only query must return the open record (never an empty
@@ -403,15 +496,15 @@ fn friction_attention_does_not_recover_a_pending_task_commit() {
         Some("prepared"),
         "friction attention must not abort or replay the pending commit: {response}"
     );
-    assert_eq!(runtime.observe_task_metadata().unwrap(), before);
+    assert_eq!(task::observe_task_metadata(&runtime).unwrap(), before);
     assert!(
-        runtime.inspect_execution_claims().is_err(),
+        task::inspect_execution_claims(&runtime).is_err(),
         "attention left the pending commit for an ordinary read"
     );
 
     // Once an ordinary read settles the journal, settled friction status
     // filtering continues to list only the open record.
-    runtime.list_task_metadata().unwrap();
+    task::list_task_metadata(&runtime).unwrap();
     assert_eq!(
         journal_state(&runtime, "attention-pending-friction-1").as_deref(),
         Some("aborted")
@@ -445,15 +538,17 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         let operator = session(McpCapability::Operator);
         let workspace_id = runtime.workspace_id().unwrap();
 
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Delivery hold attention fixture".into(),
                 description: "Fixture task.".into(),
                 acceptance_criteria: vec!["Fixture task is observable.".into()],
                 status: Some(TaskStatus::Review),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
 
         let jobs = runtime.stores().jobs();
         let now = Utc::now();
@@ -696,7 +791,202 @@ fn run_stuck_names_the_current_step() {
     jobs.mark_job_run_running(&fresh.run_id, started, dead_pid)
         .unwrap();
 
-    let response = call(&runtime, json!({"kind": "run_stuck"}), &operator);
+    let first_step_run = jobs
+        .insert_job_run("some_job", 1, started, Some(json!({})), None)
+        .unwrap();
+    jobs.mark_job_run_running(&first_step_run.run_id, started, std::process::id())
+        .unwrap();
+    let first_state =
+        PipelineState::new(first_step_run.run_id.clone(), "some_job".into(), json!({}));
+    jobs.write_run_state(&first_step_run.run_id, &first_state)
+        .unwrap();
+
+    let second_step_run = jobs
+        .insert_job_run("some_job", 1, started, Some(json!({})), None)
+        .unwrap();
+    jobs.mark_job_run_running(&second_step_run.run_id, started, std::process::id())
+        .unwrap();
+    let second_state =
+        PipelineState::new(second_step_run.run_id.clone(), "some_job".into(), json!({}));
+    jobs.write_run_state(&second_step_run.run_id, &second_state)
+        .unwrap();
+
+    #[cfg(unix)]
+    let foreign = {
+        let run = jobs
+            .insert_job_run("some_job", 1, started, Some(json!({})), None)
+            .unwrap();
+        jobs.mark_job_run_running(&run.run_id, started, std::process::id())
+            .unwrap();
+        let foreign_namespace = match orbit_common::process::identity::current_pid_namespace() {
+            Some("999999999999") => "999999999998",
+            _ => "999999999999",
+        };
+        let connection =
+            rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
+        connection
+            .execute(
+                "UPDATE job_runs SET pid_start_time = ?1 WHERE run_id = ?2",
+                rusqlite::params![
+                    format!("ps-lstart-utc-v2:pidns={foreign_namespace}:1"),
+                    run.run_id
+                ],
+            )
+            .unwrap();
+        run
+    };
+
+    let build_job = |step_ids: &[&str]| -> JobV2 {
+        let steps: Vec<Value> = step_ids
+            .iter()
+            .map(|id| {
+                json!({
+                    "id": id,
+                    "default_input": { "label": id },
+                    "spec": { "type": "deterministic", "action": "probe", "config": {} },
+                })
+            })
+            .collect();
+        load_job_asset(
+            &json!({
+                "schemaVersion": 2,
+                "kind": "Job",
+                "metadata": { "name": "some_job" },
+                "spec": { "state": "enabled", "kind": "workflow", "steps": steps },
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .spec
+    };
+    let first_job = build_job(&["execute"]);
+    let second_job = build_job(&["prepare", "execute"]);
+    let parallel_run = jobs
+        .insert_job_run("some_job", 1, started, Some(json!({})), None)
+        .unwrap();
+    jobs.mark_job_run_running(&parallel_run.run_id, started, std::process::id())
+        .unwrap();
+    let parallel_state =
+        PipelineState::new(parallel_run.run_id.clone(), "some_job".into(), json!({}));
+    jobs.write_run_state(&parallel_run.run_id, &parallel_state)
+        .unwrap();
+    let parallel_job = load_job_asset(
+        &json!({
+            "schemaVersion": 2,
+            "kind": "Job",
+            "metadata": { "name": "some_job" },
+            "spec": {
+                "state": "enabled",
+                "kind": "workflow",
+                "steps": [{
+                    "id": "fan",
+                    "parallel": {
+                        "join": { "mode": "all" },
+                        "branches": [
+                            {
+                                "id": "branch_a",
+                                "default_input": { "label": "branch_a" },
+                                "spec": {
+                                    "type": "deterministic",
+                                    "action": "probe",
+                                    "config": {},
+                                },
+                            }
+                        ]
+                    }
+                }]
+            },
+        })
+        .to_string(),
+    )
+    .unwrap()
+    .spec;
+    let audit_for = |run_id: &str| {
+        V2AuditWriter::with_disk_sinks(
+            &runtime.paths().audit_dir,
+            runtime.stores().host_store().clone(),
+            runtime.workspace_id().unwrap(),
+            run_id,
+            "system",
+            Some(runtime.paths().repo_root.as_path()),
+        )
+        .unwrap()
+    };
+    let (first_entered_tx, first_entered_rx) = mpsc::channel();
+    let (first_release_tx, first_release_rx) = mpsc::channel();
+    let first_host = PausingHost {
+        runtime: runtime.clone(),
+        pause_step: "execute".into(),
+        entered: first_entered_tx,
+        release: Mutex::new(Some(first_release_rx)),
+    };
+    let (second_entered_tx, second_entered_rx) = mpsc::channel();
+    let (second_release_tx, second_release_rx) = mpsc::channel();
+    let second_host = PausingHost {
+        runtime: runtime.clone(),
+        pause_step: "execute".into(),
+        entered: second_entered_tx,
+        release: Mutex::new(Some(second_release_rx)),
+    };
+    let (parallel_entered_tx, parallel_entered_rx) = mpsc::channel();
+    let (parallel_release_tx, parallel_release_rx) = mpsc::channel();
+    let parallel_host = PausingHost {
+        runtime: runtime.clone(),
+        pause_step: "branch_a".into(),
+        entered: parallel_entered_tx,
+        release: Mutex::new(Some(parallel_release_rx)),
+    };
+    let first_audit = audit_for(&first_step_run.run_id);
+    let second_audit = audit_for(&second_step_run.run_id);
+    let parallel_audit = audit_for(&parallel_run.run_id);
+
+    let (response, after_finish) = std::thread::scope(|scope| {
+        let first_handle = scope.spawn(|| {
+            execute_job_with_resume(
+                &first_job,
+                json!({}),
+                &first_step_run.run_id,
+                first_audit,
+                &first_host,
+                None,
+            )
+            .unwrap()
+        });
+        let second_handle = scope.spawn(|| {
+            execute_job_with_resume(
+                &second_job,
+                json!({}),
+                &second_step_run.run_id,
+                second_audit,
+                &second_host,
+                None,
+            )
+            .unwrap()
+        });
+        let parallel_handle = scope.spawn(|| {
+            execute_job_with_resume(
+                &parallel_job,
+                json!({}),
+                &parallel_run.run_id,
+                parallel_audit,
+                &parallel_host,
+                None,
+            )
+            .unwrap()
+        });
+        first_entered_rx.recv().unwrap();
+        second_entered_rx.recv().unwrap();
+        parallel_entered_rx.recv().unwrap();
+        let response = call(&runtime, json!({"kind": "run_stuck"}), &operator);
+        let _ = first_release_tx.send(());
+        let _ = second_release_tx.send(());
+        let _ = parallel_release_tx.send(());
+        first_handle.join().unwrap();
+        second_handle.join().unwrap();
+        parallel_handle.join().unwrap();
+        let after_finish = call(&runtime, json!({"kind": "run_stuck"}), &operator);
+        (response, after_finish)
+    });
     let item = |run_id: &str| -> Value {
         response["items"]
             .as_array()
@@ -709,6 +999,11 @@ fn run_stuck_names_the_current_step() {
 
     let slow_item = item(&slow.run_id);
     assert_eq!(slow_item["detail"]["cause"], "wall_clock_bound");
+    #[cfg(unix)]
+    assert_eq!(slow_item["detail"]["owner_liveness"], "alive");
+    #[cfg(not(unix))]
+    assert_eq!(slow_item["detail"]["owner_liveness"], "unknown");
+    assert_eq!(slow_item["detail"]["current_step_source"], "step_row");
     assert_eq!(slow_item["detail"]["current_step_id"], "implement");
     assert_eq!(slow_item["detail"]["current_step_status"], "success");
     assert!(slow_item["detail"]["last_progress_at"].is_string());
@@ -720,14 +1015,59 @@ fn run_stuck_names_the_current_step() {
     );
 
     let dead_item = item(&dead.run_id);
+    #[cfg(unix)]
     assert_eq!(dead_item["detail"]["cause"], "dead_owner");
+    #[cfg(unix)]
+    assert_eq!(dead_item["detail"]["owner_liveness"], "stopped");
     assert_eq!(dead_item["detail"]["current_step_id"], "worktree_setup");
     assert_eq!(dead_item["detail"]["current_step_status"], "failed");
 
     let fresh_item = item(&fresh.run_id);
+    #[cfg(unix)]
     assert_eq!(fresh_item["detail"]["cause"], "dead_owner");
+    assert_eq!(fresh_item["detail"]["current_step_source"], "none");
     assert!(fresh_item["detail"]["current_step_id"].is_null());
     assert!(fresh_item["detail"]["current_step_status"].is_null());
+
+    let first_item = item(&first_step_run.run_id);
+    assert_eq!(first_item["detail"]["current_step_id"], "execute");
+    assert_eq!(first_item["detail"]["current_step_source"], "audit");
+    assert!(first_item["detail"]["current_step_status"].is_null());
+
+    let second_item = item(&second_step_run.run_id);
+    assert_eq!(second_item["detail"]["current_step_id"], "execute");
+    assert_eq!(second_item["detail"]["current_step_source"], "audit");
+    assert!(second_item["detail"]["current_step_status"].is_null());
+
+    let parallel_item = item(&parallel_run.run_id);
+    assert_eq!(parallel_item["detail"]["current_step_id"], "branch_a");
+    assert_eq!(parallel_item["detail"]["current_step_source"], "audit");
+    assert!(parallel_item["detail"]["current_step_status"].is_null());
+
+    let finished_first_item = after_finish["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["refs"]["run_id"] == first_step_run.run_id)
+        .unwrap()
+        .clone();
+    assert_eq!(finished_first_item["detail"]["current_step_id"], "execute");
+    assert_eq!(
+        finished_first_item["detail"]["current_step_source"],
+        "audit"
+    );
+    assert_eq!(
+        finished_first_item["detail"]["current_step_status"],
+        "success"
+    );
+    #[cfg(unix)]
+    if !cfg!(target_os = "linux")
+        || orbit_common::process::identity::current_pid_namespace().is_some()
+    {
+        let foreign_item = item(&foreign.run_id);
+        assert_eq!(foreign_item["detail"]["owner_liveness"], "unknown");
+        assert_eq!(foreign_item["detail"]["cause"], "wall_clock_bound");
+    }
 }
 
 fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
@@ -744,31 +1084,33 @@ fn attention_runtime() -> (tempfile::TempDir, OrbitRuntime) {
 }
 
 fn add_named_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             description: "Fixture task.".into(),
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 fn settle_task(runtime: &OrbitRuntime, id: &str) {
-    runtime
-        .update_task_with_identity(
-            id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Landed through a later run.".into()),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        runtime,
+        id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Landed through a later run.".into()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
 }
 
 fn fail_run(runtime: &OrbitRuntime, task_id: Option<&str>) -> String {
@@ -935,17 +1277,17 @@ fn watcher_supersession_requires_a_newer_verified_delivery() {
                 rusqlite::params![owner_time.to_rfc3339(), owner.run_id],
             )
             .unwrap();
-        runtime
-            .update_task_with_identity(
-                &task,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(owner.run_id)),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &runtime,
+            &task,
+            TaskUpdateParams {
+                job_run_id: Some(Some(owner.run_id)),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         let response = call(&runtime, json!({"kind": "run_failed"}), &operator);
         let item = run_item(&response, &watcher.run_id);
         if newer && delivery && matches_task {

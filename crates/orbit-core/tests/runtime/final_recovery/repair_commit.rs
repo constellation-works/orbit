@@ -2,13 +2,11 @@
 
 mod evidence;
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
     FinalRecoveryApplied, V2AuditWriter, execute_job_with_resume,
@@ -21,6 +19,8 @@ use orbit_types::workflow::{
     ReviewManifest,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use super::super::review_gate_audit::Fixture;
 
@@ -477,11 +477,11 @@ impl_test_host! {
 impl_test_host! {
     impl RunLifecycle for RepairPipeline<'_> {
         fn list_run_tasks(&self, run: &str) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
-            self.fixture.runtime.list_run_tasks(run)
+            task::list_run_tasks(&self.fixture.runtime, run)
         }
 
         fn get_task(&self, task: &str) -> Result<orbit_types::task::Task, OrbitError> {
-            self.fixture.runtime.get_task(task)
+            task::get_task(&self.fixture.runtime, task)
         }
 
         fn apply_task_automation_update(
@@ -793,9 +793,7 @@ fn recover(fixture: &Fixture) {
             .all(|output| output["decision"] == "passed")
     );
     let manifest: ReviewManifest = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "review-manifest.json")
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, "review-manifest.json")
             .unwrap()
             .unwrap()
             .content,
@@ -864,9 +862,7 @@ fn final_recovery_repair_commit_gets_a_fresh_before_pr_review() {
     );
     assert_eq!(admissions[0]["head_sha"], repair.head_sha);
     let manifest: ReviewManifest = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "review-manifest.json")
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, "review-manifest.json")
             .unwrap()
             .unwrap()
             .content,
@@ -919,18 +915,15 @@ fn final_recovery_persists_repair_evidence_without_task_write_tools() {
         "repair evidence must survive the final-recovery tool denial: {outcome:?}"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .get_task(&fixture.task_id)
+        task::get_task(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .execution_summary,
         "Outcome: success\nChanges: repaired candidate with evidence."
     );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, "recovery/repair.log")
-        .unwrap()
-        .expect("the host attaches recovery evidence without operator action");
+    let artifact =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/repair.log")
+            .unwrap()
+            .expect("the host attaches recovery evidence without operator action");
     assert_eq!(artifact.content, b"repair validation passed\n");
 }
 
@@ -959,27 +952,21 @@ fn final_recovery_refuses_unattributed_repair_evidence_before_persisting() {
         "the failed step's diagnostic is preserved: {diagnosis}"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .get_task(&fixture.task_id)
+        task::get_task(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .execution_summary,
         prior_summary,
         "the refused evidence must not replace the task summary"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "recovery/prior.log")
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/prior.log")
             .unwrap()
             .expect("the prior artifact stays attached")
             .content,
         b"prior evidence\n"
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "recovery/repair.log")
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/repair.log")
             .unwrap()
             .is_none(),
         "the refused evidence must not attach its artifacts"
@@ -989,24 +976,21 @@ fn final_recovery_refuses_unattributed_repair_evidence_before_persisting() {
 /// Attaches the prior summary and artifact a refused resume must leave intact,
 /// and returns the prior summary.
 fn attach_prior_evidence(fixture: &Fixture) -> String {
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
-                    "recovery/prior.log",
-                    "prior evidence\n",
-                )],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
-    fixture
-        .runtime
-        .get_task(&fixture.task_id)
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                "recovery/prior.log",
+                "prior evidence\n",
+            )],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+    task::get_task(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .execution_summary
 }
@@ -1032,27 +1016,21 @@ fn refused_evidence_escalation(repair: &'static str) -> String {
         panic!("{repair}: a refused resume escalates: {checkpoint:?}");
     };
     assert_eq!(
-        fixture
-            .runtime
-            .get_task(&fixture.task_id)
+        task::get_task(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .execution_summary,
         prior_summary,
         "{repair}: the refused evidence must not replace the task summary"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "recovery/prior.log")
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/prior.log")
             .unwrap()
             .expect("the prior artifact stays attached")
             .content,
         b"prior evidence\n"
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "recovery/repair.log")
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "recovery/repair.log")
             .unwrap()
             .is_none(),
         "{repair}: the refused evidence must not attach its artifacts"
@@ -1200,11 +1178,10 @@ fn final_recovery_does_not_authorize_an_unrecorded_head_change() {
                 ),
                 "{case}: diagnosis should name saved diff artifact: {checkpoint:?}"
             );
-            let artifact = fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, &expected_artifact)
-                .unwrap()
-                .expect("refused final recovery saves uncommitted diff artifact");
+            let artifact =
+                task::get_task_artifact(&fixture.runtime, &fixture.task_id, &expected_artifact)
+                    .unwrap()
+                    .expect("refused final recovery saves uncommitted diff artifact");
             let text = String::from_utf8_lossy(&artifact.content);
             assert!(text.contains("repaired"), "{case}: {text}");
             if case == "protected" {
@@ -1261,9 +1238,7 @@ fn final_recovery_transition_evidence_excludes_protected_paths() {
         let text = if case.starts_with("scratch-") {
             std::fs::read_to_string(fixture.repo.join(".orbit/tmp").join(&name)).unwrap()
         } else {
-            let artifact = fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, &name)
+            let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
                 .unwrap()
                 .unwrap();
             String::from_utf8(artifact.content).unwrap()
@@ -1389,9 +1364,7 @@ fn final_recovery_evidence_refuses_unisolatable_object_store() {
     );
     let name = format!("recovery-uncommitted-{run}.patch");
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, &name)
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
             .unwrap()
             .is_none(),
         "no patch is saved without isolation"
@@ -1551,9 +1524,7 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
         "the original owner's checkpoints stay immutable"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .get_task(&fixture.task_id)
+        task::get_task(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -1607,18 +1578,17 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
     }
     orbit_core::app::run::write_run_state(&fixture.runtime, &resumed, &receipt).unwrap();
     for rebound in [resumed.as_str(), "jrun-foreign"] {
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    job_run_id: Some(Some(rebound.into())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            orbit_core::app::task::TaskUpdateParams {
+                job_run_id: Some(Some(rebound.into())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         // The batch no longer owns the task, so the commit refuses before
         // any receipt can be consulted.
         let error = commit_as(&fixture, Some(&resumed)).unwrap_err();
@@ -1627,18 +1597,17 @@ fn resumed_final_recovery_repair_keeps_the_original_checkpoint_owner() {
             "a task rebound away from the owner gains no commit authority: {error}"
         );
     }
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                job_run_id: Some(Some(owner.clone())),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        orbit_core::app::task::TaskUpdateParams {
+            job_run_id: Some(Some(owner.clone())),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     commit_as(&fixture, Some(&resumed)).unwrap();
     git(
         &fixture,
@@ -1669,9 +1638,7 @@ fn final_recovery_refused_patch_reproduces_binary_and_final_whitespace() {
     assert!(outcome.is_err(), "{outcome:?}");
     let run = fixture.input["job_run_id"].as_str().unwrap();
     let name = format!("recovery-uncommitted-{run}.patch");
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &name)
+    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
         .unwrap()
         .expect("refused final recovery saves patch artifact");
     let candidate_head = host.validation_heads.lock().unwrap()[0].0.clone();
@@ -1768,9 +1735,7 @@ fn final_recovery_refused_patch_preserves_non_utf8_paths() {
             && diagnosis.contains(&name),
         "refusal and saved patch artifact expected: {diagnosis}"
     );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &name)
+    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
         .unwrap()
         .expect("refused non-UTF-8 candidate saves uncommitted diff artifact");
     let text = String::from_utf8_lossy(&artifact.content);
@@ -1889,9 +1854,7 @@ fn final_recovery_refused_patch_reproduces_worktree_rename() {
             && diagnosis.contains(&name),
         "refusal and saved patch artifact expected: {diagnosis}"
     );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &name)
+    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
         .unwrap()
         .expect("refused rename candidate saves uncommitted diff artifact");
 
@@ -1974,9 +1937,7 @@ fn final_recovery_refused_patch_preserves_staged_ignored_addition() {
             && !diagnosis.contains("failed to capture uncommitted diff"),
         "refusal and saved patch artifact expected: {diagnosis}"
     );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &name)
+    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
         .unwrap()
         .expect("refused candidate with staged ignored addition saves patch artifact");
     let text = String::from_utf8_lossy(&artifact.content);
@@ -2087,9 +2048,7 @@ fn final_recovery_refused_patch_preserves_staged_only_work() {
         diagnosis.contains("recovery_commit_refused:protected_path:") && diagnosis.contains(&name),
         "staged-only refused repair must attach uncommitted diff artifact: {diagnosis}"
     );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &name)
+    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
         .unwrap()
         .expect("refused repair with only live-index work saves uncommitted diff artifact");
     let text = String::from_utf8_lossy(&artifact.content);
@@ -2168,9 +2127,7 @@ fn final_recovery_refused_patch_preserves_staged_only_work() {
     assert!(mixed_outcome.is_err(), "{mixed_outcome:?}");
     let mixed_run = mixed.input["job_run_id"].as_str().unwrap();
     let mixed_name = format!("recovery-uncommitted-{mixed_run}.patch");
-    let mixed_artifact = mixed
-        .runtime
-        .get_task_artifact(&mixed.task_id, &mixed_name)
+    let mixed_artifact = task::get_task_artifact(&mixed.runtime, &mixed.task_id, &mixed_name)
         .unwrap()
         .expect("mixed refused repair saves uncommitted diff artifact");
     let mixed_text = String::from_utf8_lossy(&mixed_artifact.content);
@@ -2265,9 +2222,7 @@ fn final_recovery_refused_patch_omits_staged_path_under_replaced_dir() {
             && !diagnosis.contains("failed to inspect uncommitted path"),
         "refusal must name the saved patch, not an inspection failure: {diagnosis}"
     );
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, &name)
+    let artifact = task::get_task_artifact(&fixture.runtime, &fixture.task_id, &name)
         .unwrap()
         .expect("refused repair with a replaced parent directory saves patch artifact");
     let text = String::from_utf8_lossy(&artifact.content);

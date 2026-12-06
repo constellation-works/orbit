@@ -1,8 +1,10 @@
 //! A waiter whose only diagnostic is an authenticated dependency record
 //! takes its dependencies' class, not `candidate`.
+
 use super::*;
 
 const SIGNATURE: &str = "ci-download: outcome=failed class=transient";
+
 const DOWNLOAD_504: &str = "\
 test\tTests\tcurl: (22) The requested URL returned error: 504
 test\tTests\tci-download: attempt=9 curl_exit=22 http='504' seconds=0.400

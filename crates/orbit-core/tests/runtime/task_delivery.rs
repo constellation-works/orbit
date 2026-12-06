@@ -6,16 +6,16 @@ mod resume;
 #[path = "source_repair.rs"]
 mod source_repair;
 
-use std::path::Path;
-
 use chrono::{Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{CommitObservationStatus, JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::TempDir;
 
 use local_landing::completion_held_local_merge_is_observed_as_no_landing;
@@ -61,18 +61,20 @@ impl Fixture {
         crate::fixture_template::seed_store(&global);
         let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
         let task = |title: &str| {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: title.into(),
                     description: "Delivery lookup fixture.".into(),
                     acceptance_criteria: vec!["Observe the matching delivery run.".into()],
                     plan: "Read delivery history.".into(),
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
         };
         let selected = task("Selected task");
         let other_task = task("Other task");
@@ -349,6 +351,143 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     }
 }
 
+fn break_git_checkout(repo: &Path) -> std::path::PathBuf {
+    let git_dir = repo.join(".git");
+    let backup = repo.join(".git-backup");
+    std::fs::rename(&git_dir, &backup).unwrap();
+    std::fs::write(&git_dir, "gitdir: /nonexistent\n").unwrap();
+    backup
+}
+
+fn restore_git_checkout(repo: &Path, backup: &Path) {
+    let git_dir = repo.join(".git");
+    std::fs::remove_file(&git_dir).unwrap();
+    std::fs::rename(backup, &git_dir).unwrap();
+}
+
+/// [F2026-11-758] Unreadable repository identities report `repository: null`
+/// alongside a one-line `repository_unavailable` reason, healthy checkouts
+/// keep the hash with no marker, and default + explicit-run observations share
+/// one identity read.
+fn repository_identity_failure_and_single_read_cache() {
+    // Healthy fixture without origin: `git:<digest>`, no unavailable marker.
+    let no_origin = Fixture::new();
+    no_origin.run(
+        "delivered",
+        "fixture_delivery",
+        1,
+        Some(json!({"task_ids": [no_origin.task]})),
+    );
+    let before = orbit_core::test_support::delivery_repository_reads();
+    let default_obs =
+        orbit_core::app::run::observe_task_delivery(&no_origin.runtime, &no_origin.task, None)
+            .unwrap();
+    assert_eq!(
+        orbit_core::test_support::delivery_repository_reads() - before,
+        1
+    );
+    assert!(
+        default_obs
+            .repository
+            .as_deref()
+            .is_some_and(|id| id.starts_with("git:")),
+        "{default_obs:?}"
+    );
+    assert_eq!(default_obs.repository_unavailable, None);
+    let wire = serde_json::to_value(&default_obs).unwrap();
+    assert!(wire.get("repository_unavailable").is_none(), "{wire}");
+
+    // Breaking `.git` before the explicit-run observation proves both paths
+    // answer from the single read and cannot disagree.
+    let repo = no_origin._root.path().join("repo");
+    let _backup = break_git_checkout(&repo);
+    let explicit_obs = orbit_core::app::run::observe_task_delivery(
+        &no_origin.runtime,
+        &no_origin.task,
+        Some("delivered"),
+    )
+    .unwrap();
+    assert_eq!(
+        orbit_core::test_support::delivery_repository_reads() - before,
+        1
+    );
+    assert_eq!(explicit_obs, default_obs);
+
+    // Healthy fixture with GitHub origin: `owner/name`, no unavailable marker.
+    let github = Fixture::new();
+    let github_repo = github._root.path().join("repo");
+    assert!(
+        crate::git_test_support::command()
+            .args([
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/orbit.git",
+            ])
+            .current_dir(&github_repo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    github.run(
+        "delivered",
+        "fixture_delivery",
+        1,
+        Some(json!({"task_ids": [github.task]})),
+    );
+    let github_obs =
+        orbit_core::app::run::observe_task_delivery(&github.runtime, &github.task, None).unwrap();
+    assert_eq!(github_obs.repository.as_deref(), Some("acme/orbit"));
+    assert_eq!(github_obs.repository_unavailable, None);
+
+    // Unreadable git common dir on first read: `repository: null` + one-line
+    // `repository_unavailable`, preserved across the subsequent observation even
+    // after `.git` is restored.
+    let broken = Fixture::new();
+    broken.run(
+        "delivered",
+        "fixture_delivery",
+        1,
+        Some(json!({"task_ids": [broken.task]})),
+    );
+    let broken_repo = broken._root.path().join("repo");
+    let backup = break_git_checkout(&broken_repo);
+    let before = orbit_core::test_support::delivery_repository_reads();
+    let shown = broken
+        .runtime
+        .run_tool(
+            "orbit.task.show",
+            json!({"id": broken.task, "field": "delivery", "model": "codex"}),
+        )
+        .unwrap();
+    assert_eq!(
+        orbit_core::test_support::delivery_repository_reads() - before,
+        1
+    );
+    assert_eq!(shown["repository"], Value::Null);
+    let reason = shown["repository_unavailable"]
+        .as_str()
+        .expect("unavailable reason on wire");
+    assert!(!reason.is_empty() && !reason.contains('\n'), "{reason:?}");
+
+    restore_git_checkout(&broken_repo, &backup);
+    let explicit_after_restore = orbit_core::app::run::observe_task_delivery(
+        &broken.runtime,
+        &broken.task,
+        Some("delivered"),
+    )
+    .unwrap();
+    assert_eq!(
+        orbit_core::test_support::delivery_repository_reads() - before,
+        1
+    );
+    assert_eq!(explicit_after_restore.repository, None);
+    assert_eq!(
+        explicit_after_restore.repository_unavailable.as_deref(),
+        Some(reason)
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "bounded Linux measurement; run explicitly with --ignored --nocapture"]
@@ -436,6 +575,7 @@ crate::scenario_table!(
     newest_delivery_uses_submitted_task_bindings_scenarios,
     newest_delivery_uses_submitted_task_bindings,
     direct_path_run_is_observed_through_its_pinned_definition,
+    repository_identity_failure_and_single_read_cache,
     public_resume_retains_commit_producer_and_reads_current_landing,
     inherited_commit_refuses_invalid_parent_evidence,
     repeated_resume_authenticates_each_parent_and_requires_current_landing,

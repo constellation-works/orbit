@@ -2,7 +2,7 @@
 title: Auto-tasks — Design
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-11-22
+updated_date: 2026-12-04
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: Current implementation of the auto-task record, due-math, host-local cursor, generic scheduler, CRUD surfaces, the on-demand manual mint, and the dashboard Operations surface.
 tags: [auto-tasks]
-paths: ["crates/orbit-core/src/app/auto_task/**", "crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs", "crates/orbit-web/src/api/auto_tasks.rs", "crates/orbit-web/assets/dashboard/js/operations-auto-tasks.js"]
+paths: ["crates/orbit-core/src/app/auto_task/**", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-web/src/api/auto_tasks.rs", "crates/orbit-web/assets/dashboard/js/operations-auto-tasks.js"]
 related_features: [auto-tasks, routines]
 related_artifacts: [ORB-10149, ORB-10439, ORB-10441, ORB-10446, ORB-10472, ORB-10583, ORB-10800, ORB-10876, ORB-11095, ORB-11315, ORB-11730, ORB-12665, ORB-12698, ORB-13422, ORB-15327, ORB-20704]
 ---
@@ -319,7 +319,7 @@ chore of a later sweep can shadow the last decided sweep.
 evaluated after `skip_if_unchanged` on `Fire` only. The host's
 `probe_blocked_candidates` reads every blocked task and applies the
 the block-episode candidate rule (`triage_candidacy` in
-`crates/orbit-core/src/application/task/blocked_recovery/triage.rs`): the
+`crates/orbit-core/src/app/task/blocked_recovery/triage.rs`): the
 latest transition into `blocked` is one episode, and it qualifies when its
 claimed leaf requires an operator-resolved external prerequisite, its final-recovery
 decision escalated, or it has no decision and is older than the backstop's 72 hours, unless a human set or touched it or it was already
@@ -708,7 +708,7 @@ template-supplied status.
 It also carries the template's explicit complexity; a template that omits the
 field receives the compatibility fallback `unassessed` at this one mapping.
 
-Title provenance is enforced by `OrbitRuntime::add_task_with_identity`, the
+Title provenance is enforced by `app::task::add_task_with_options`, the
 shared creation boundary used by CLI, MCP, dashboard, scheduler, and internal
 callers. An `auto-task:<name>` tag maps to `[auto-task] ` and takes precedence
 for scheduler-minted parent tasks. Otherwise finding tags use this fixed,

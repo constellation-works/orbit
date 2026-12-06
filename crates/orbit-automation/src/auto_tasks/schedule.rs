@@ -4,7 +4,7 @@
 //!
 //! Catch-up always collapses: fires missed while the host was down produce a
 //! single make-up task, not one per missed slot. Cron schedules reuse the
-//! routine due-math (`crate::routines::due`) under [`MissedRunPolicy::CatchUpOnce`];
+//! routine due-math (`crate::routines::due`) under `catch_up_once`;
 //! interval schedules fire at most one task for the most recent boundary.
 //!
 //! [`decide_due`] and [`next_scheduled_slot`] answer different questions and
@@ -16,7 +16,7 @@
 
 use chrono::{DateTime, Duration, Local, Utc};
 use orbit_common::OrbitError;
-use orbit_types::workflow::{AutoTaskSchedule, MAX_AUTO_TASK_INTERVAL_MINUTES, MissedRunPolicy};
+use orbit_types::workflow::{AutoTaskSchedule, MAX_AUTO_TASK_INTERVAL_MINUTES};
 
 use crate::routines::due::{DueDecision, due_decision, next_occurrence, parse_cron};
 
@@ -123,12 +123,7 @@ fn decide_cron(
     // shared due-math and translate the resulting slot back to UTC.
     let lower_bound_local = lower_bound.with_timezone(&Local);
     let now_local = now.with_timezone(&Local);
-    match due_decision(
-        &cron,
-        MissedRunPolicy::CatchUpOnce,
-        &lower_bound_local,
-        &now_local,
-    )? {
+    match due_decision(&cron, &lower_bound_local, &now_local)? {
         DueDecision::Fire { slot, .. } => Ok(AutoTaskDueDecision::Fire {
             slot: slot.with_timezone(&Utc).to_rfc3339(),
         }),

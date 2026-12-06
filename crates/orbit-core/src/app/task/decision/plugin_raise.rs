@@ -109,7 +109,7 @@ pub(super) fn check_opaque(field: &str, value: &str) -> Result<(), OrbitError> {
 }
 
 pub(crate) fn is_plugin_decision_holder(task: &Task, plugin: &str) -> bool {
-    task.created_by.as_deref() == Some(crate::application::task::SYSTEM_ACTOR_LABEL)
+    task.created_by.as_deref() == Some(crate::app::task::SYSTEM_ACTOR_LABEL)
         && task.title == holder_title(plugin)
         && task.tags.contains(&format!("plugin-request:{plugin}"))
 }

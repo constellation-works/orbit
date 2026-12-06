@@ -173,17 +173,20 @@ impl ServeArgs {
                             .to_string(),
                     )
                 })?;
-                orbit_mcp::serve_mcp_remote_proxy(RemoteProxyArgs {
-                    ssh_host,
-                    orchestrator: self.orchestrator,
-                    authority: requested_authority(self.operator),
-                    toolsets: resolve_mcp_toolsets(
-                        &global_root,
-                        self.role.as_deref().or(self.operator.then_some("operator")),
-                        self.toolset.as_deref(),
-                        env,
-                    )?,
-                })?
+                orbit_mcp::serve_mcp_remote_proxy(
+                    RemoteProxyArgs {
+                        ssh_host,
+                        orchestrator: self.orchestrator,
+                        authority: requested_authority(self.operator),
+                        toolsets: resolve_mcp_toolsets(
+                            &global_root,
+                            self.role.as_deref().or(self.operator.then_some("operator")),
+                            self.toolset.as_deref(),
+                            env,
+                        )?,
+                    },
+                    env,
+                )?
             }
             Some(ServeMode::Federated) => {
                 if let Some(ssh_host) = self.ssh_host {
@@ -333,15 +336,7 @@ fn configured_mcp_toolsets(
     };
     let role = match flagged_role {
         Some(role) => Some(role),
-        None => config
-            .as_ref()
-            .and_then(|config| config.machine_mcp_role.as_deref())
-            .map(|role| {
-                role.parse::<McpRole>().map_err(|error| {
-                    OrbitError::InvalidInput(format!("{}: {error}", orbit_mcp::MCP_ROLE_CONFIG_KEY))
-                })
-            })
-            .transpose()?,
+        None => config.as_ref().and_then(|config| config.machine_mcp_role),
     };
     let base = role.map_or_else(
         McpToolsetSelection::default_only,

@@ -9,7 +9,8 @@ use orbit_common::OrbitError;
 use orbit_core::app::plugin::{PluginAddOptions, install_plugin};
 use orbit_core::app::review::review_switches;
 use orbit_core::app::run::ShipMode;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_engine::Dispatch;
@@ -54,8 +55,9 @@ fn seed(runtime: &OrbitRuntime, title: &str) -> String {
 }
 
 fn seed_with_tags(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The task is observable.".to_string()],
@@ -66,10 +68,11 @@ fn seed_with_tags(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String 
             task_type: Some(orbit_types::task::TaskType::Chore),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("seed task")
-        .id
-        .to_string()
+        },
+    )
+    .expect("seed task")
+    .id
+    .to_string()
 }
 
 fn install_local_delivery_plugin(runtime: &OrbitRuntime) -> OrbitRuntime {

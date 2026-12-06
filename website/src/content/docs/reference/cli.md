@@ -56,7 +56,7 @@ with `--host <host>` when it is on another host. An unknown prefix fails with
 | Command | Purpose |
 |---|---|
 | `orbit task add --title <title> --complexity <low\|medium\|hard\|xhard>` | Create a task. Common options: `--description`, `--acceptance-criteria`, `--context`, `--crew`. |
-| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step; `--status` follows the [transition rules](/concepts/tasks/#transition-rules) unless you add `--force`. Set `--hold-reason` and `--hold-until` together to keep a task out of automatic drains; `--release-hold` releases it. |
+| `orbit task update <id>` | Update fields or append a `--comment`. `--approve` takes the next approval step; `--status` follows the [transition rules](/concepts/tasks/#transition-rules) unless you add `--force`. An operator moving a [human-crew](/reference/config/#human-crews) task may set any status without `--force`, except to leave `done` or `archived`. For targets other than `done`, a run-owned refusal can be retried with `--force`; the dashboard asks before retrying. Completion to `done` has a separate guard: even with `--force`, it is refused while a linked run or recorded child has a verified live owner. Stop that owner first. Agents and MCP callers keep the rules. Set `--hold-reason` and `--hold-until` together to keep a task out of automatic drains; `--release-hold` releases it. |
 | `orbit task repilot <id>` | Request one new pilot assessment. `--full` runs a full assessment instead of a re-check. |
 | `orbit task archive <id> [--force]` | Archive a task in any status. If a live local run owns it, archiving requires `--force`. Restore it with `orbit task update <id> --status <status> --force`. |
 | `orbit task list` | List tasks, 50 by default. Filter with `--status`, `--tag`, `--type`, `--path`, `--ready` or `--scheduled`. |
@@ -186,6 +186,7 @@ Each `orbit gc` command reports what it would remove; `--confirm` removes it.
 | `orbit doctor providers` | Show each executor's provider CLI, sandbox readiness and usage limits. |
 | `orbit doctor fs-access <profile> <path>` | Dry-run a path against a [filesystem profile's](/reference/policy-format/) read and modify rules. |
 | `orbit doctor admission-receipts [--compact]` | Show owner admission receipt counts and sizes; `--compact` replaces idle and settled receipts with tombstones. |
+| `orbit ps [--all] [--json]` | List the live Orbit processes: role, pid, image start and whether each runs this executable (`same`) or another one (`other`). It reads the registrations of the roots it visits (the one this invocation uses, the host-global one and the current directory's workspace), works outside a workspace and changes nothing. By default it lists `mcp serve`, `mcp listen`, `dashboard` and `drain`; `--all` adds one-shot commands and clock ticks. Before an [update](/getting-started/install/#stay-current), run `orbit ps --all` to identify the registered processes. Rows marked `other` run another image, so they are the ones to stop before the update takes effect, but the list is not the full set of processes that may still run the old image: it omits processes with no registration, and an incomplete result cannot show that a registration is missing or gone. A process that cannot write under its authority, such as a sandboxed one, is not listed. The output says when the result is incomplete and why, for example when a root cannot be read completely or the command runs inside an Orbit-managed activity, where pids are not host pids; with `--json`, `complete` is `false` and `reasons` lists them. |
 
 See [Investigate failures from the terminal](/how-to/diagnostics/).
 
@@ -273,11 +274,13 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 | Command | Purpose |
 |---|---|
-| `orbit resident show <task>` \| `list` | Show a [mandate](/reference/resident-mandates/) with its authority and grant history, or list mandates. |
+| `orbit resident show <task-or-seat>` \| `list [--all]` | Show a [mandate or standing seat](/reference/resident-mandates/#standing-seats) with its authority and state, or list mandates and the selected workspace's configured seat if present, even when empty. An empty seat is `between_shifts`, `paused`, `stopped` or `fill_failed`. `--all` includes assignments in done, archived or rejected status without changing workspace scope. |
 | `orbit resident grant <task>` | Widen (`--add`, `--add-workspace`) or narrow (`--remove`, `--drop-workspace`, `--deadline`) a mandate's authority. |
 | `orbit resident relay <task> --quote <words> --source <json>` | Relay a human's words to a resident, verbatim. It never changes authority. |
-| `orbit resident control <task> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `stop` ends the mandate. |
+| `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `pause` and `resume` accept a seat name; the other actions need the mandate's task id. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations, reversals, top pains and open proposals. |
+| `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a `consensus_call` request. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
+| `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. A read is never classified: the text output says `only reads, never classified`, and JSON has `list: null` and `decided_by: "read"`. |
 | `orbit evolution add --event <json>` \| `list` \| `show <id>` | Record an interactive cost event, list evolution signatures with summed costs, or show one record with its occurrences. |
 | `orbit evolution decline <id> [--days <n>]` | Operator only: suppress proposals for a signature. |

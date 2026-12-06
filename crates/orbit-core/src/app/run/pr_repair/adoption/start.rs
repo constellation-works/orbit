@@ -7,6 +7,7 @@ use crate::OrbitRuntime;
 use crate::app::run::pr_repair::ledger::OutOfRunStart;
 use crate::app::run::pr_repair::record_out_of_run_start;
 use crate::app::run::{plan_completion_repair_resume, submit_completion_repair_run};
+use crate::app::task;
 
 /// Whether checkpoint resume accepts `run` rewound for `repair`.
 pub(in crate::app::run::pr_repair) fn plan_repair(
@@ -45,9 +46,9 @@ pub(in crate::app::run::pr_repair) fn start_repair(
     authority: &RepairAuthority<'_>,
     repair: Repair,
 ) -> Verdict {
-    match rt.get_task(&repair.task_id) {
+    match task::get_task(rt, &repair.task_id) {
         Ok(task) if task.status == repair.status => {
-            if let Some(live) = rt.live_task_delivery(&task) {
+            if let Some(live) = task::live_task_delivery(rt, &task) {
                 return Verdict::Skip("live_run", live);
             }
         }

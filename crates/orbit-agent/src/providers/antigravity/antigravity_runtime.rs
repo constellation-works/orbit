@@ -3,10 +3,9 @@ use orbit_common::env_vars;
 use orbit_types::identity::validate_antigravity_model;
 use std::collections::HashMap;
 
-use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::antigravity::antigravity_cli::AntigravityCliTransport;
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
-use crate::types::{AgentInvocationSpec, AgentRequest};
+use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
 const RUNTIME_KEY: &str = "agy";
 

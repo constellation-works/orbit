@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_core::Core;
+use orbit_core::app::drain;
 use orbit_core::app::run::{AccuracySelection, ErrorSummary, ForecastAccuracy};
 use orbit_core::app::run::{BUILD_LIKE_CORES, BUILD_LIKE_MINUTES, ResourceProfile};
 use orbit_core::app::run::{Command, exec};
@@ -200,7 +201,7 @@ fn accuracy(
     use comfy_table::Cell;
     use orbit_types::workflow::DrainPassOutcome;
 
-    let report = exec(core, Command::accuracy(selection, report_at))?.value;
+    let report = exec(core, drain::accuracy(selection, report_at))?.value;
     let doc = serde_json::to_value(&report)
         .map_err(|error| OrbitError::Execution(format!("encode forecast accuracy: {error}")))?;
     let offsets = if wide {

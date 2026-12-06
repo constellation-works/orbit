@@ -25,6 +25,7 @@
 mod cleanup;
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;
 use orbit_core::test_support::fixture_engine::HostEnvironment;
@@ -63,13 +64,18 @@ use std::time::{Duration, Instant};
 use cleanup::ProviderChild;
 
 const CHILD: &str = "ORBIT_CLAIMED_REVIEW_BRIDGE_FIXTURE";
+
 /// The before-PR reviewer's catalog activity.
 const REVIEWER: &str = "agent_review_repair";
+
 /// The leaf run the claim is bound to; the reviewer runs in it.
 const LEAF: &str = "leaf-review-1";
+
 const LINEAGE: &str = "lineage-claimed-review";
+
 /// Content of the follower's SSH trust file. It must never reach the sandbox.
 const HOST_KEY_SECRET: &str = "owner-host ssh-ed25519 FIXTURE-HOST-KEY-SECRET";
+
 /// Content of the follower's SSH identity. It must never reach the sandbox.
 const PRIVATE_KEY_SECRET: &str =
     "-----BEGIN OPENSSH PRIVATE KEY-----\nFIXTURE-PRIVATE-KEY-SECRET\n";
@@ -1228,6 +1234,7 @@ fn sandbox_fixture() {
             FederatedMcpHost::new(
                 vec![Destination::ssh("isolated-owner", &owner_machine)],
                 Arc::new(SshDestinationProbe::new(
+                    &orbit_common::Env::capture(),
                     follower_machine.clone(),
                     Duration::from_secs(60),
                     Duration::from_secs(60),
@@ -1451,10 +1458,10 @@ fn sandbox_fixture() {
     let (owner_runtime, attached_over_mcp) = {
         let _gate = OwnerRuntimeLock::acquire(&base);
         let owner_runtime = owner.runtime();
-        let attached_over_mcp = owner_runtime
-            .get_task_artifact(&task, REVIEW_REPORT_ARTIFACT)
-            .expect("owner artifact")
-            .map(|artifact| artifact.content);
+        let attached_over_mcp =
+            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
+                .expect("owner artifact")
+                .map(|artifact| artifact.content);
         (owner_runtime, attached_over_mcp)
     };
     fs::write(&mcp_put_checked, "").expect("signal the checked MCP put");
@@ -1584,13 +1591,11 @@ fn sandbox_fixture() {
 
     // The owner holds the report's exact bytes once, and no certificate.
     let _gate = OwnerRuntimeLock::acquire(&base);
-    let attached = owner_runtime
-        .get_task_artifact(&task, REVIEW_REPORT_ARTIFACT)
+    let attached = task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
         .expect("owner artifact")
         .expect("report attached");
     assert_eq!(attached.content, report, "the owner stores the exact bytes");
-    let paths = owner_runtime
-        .get_task_artifacts(&task)
+    let paths = task::get_task_artifacts(&owner_runtime, &task)
         .expect("owner artifacts")
         .into_iter()
         .map(|artifact| artifact.path)
@@ -1761,8 +1766,7 @@ fn sandbox_fixture() {
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
         assert_eq!(
-            owner_runtime
-                .get_task_artifact(&task, REVIEW_REPORT_ARTIFACT)
+            task::get_task_artifact(&owner_runtime, &task, REVIEW_REPORT_ARTIFACT)
                 .expect("owner artifact")
                 .expect("report attached")
                 .content,
@@ -1841,8 +1845,7 @@ fn sandbox_fixture() {
     }
     let owner_evidence = || {
         let _gate = OwnerRuntimeLock::acquire(&base);
-        let artifacts = owner_runtime
-            .get_task_artifacts(&task)
+        let artifacts = task::get_task_artifacts(&owner_runtime, &task)
             .expect("owner artifacts")
             .into_iter()
             .map(|artifact| (artifact.path, artifact.content))

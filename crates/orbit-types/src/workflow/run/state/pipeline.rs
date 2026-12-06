@@ -322,6 +322,18 @@ impl PipelineState {
             .and_then(|checkpoint| checkpoint.parked.as_ref())
     }
 
+    /// Whether this run pushed or opened a pull request through its own
+    /// pipeline steps (`push` or `pr_open`), rather than only through a
+    /// failure handoff.
+    #[must_use]
+    pub fn published_through_pipeline(&self) -> bool {
+        ["push", "pr_open"].iter().any(|key| {
+            self.pipeline
+                .get(*key)
+                .is_some_and(|value| !value.is_null())
+        })
+    }
+
     /// Record that `step_id` of this run built a task-context prompt for
     /// `task_id` whose newest comment is `newest`. The task's watermark and
     /// the step's snapshot only advance: an older or missing `newest` leaves

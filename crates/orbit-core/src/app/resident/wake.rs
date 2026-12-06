@@ -16,6 +16,8 @@ pub(super) enum ResidentWakeItemKey {
     Comments,
     Notices,
     Notice(OrbitId),
+    ShiftAnswers(String),
+    AddressedDecisions(String),
     Task(OrbitId),
     Unknown(String),
 }
@@ -34,6 +36,10 @@ impl ResidentWakeItemKey {
                     Self::Task(id.to_owned())
                 } else if let Some(id) = key.strip_prefix("notice:") {
                     Self::Notice(id.to_owned())
+                } else if let Some(seat) = key.strip_prefix("shift_answers:") {
+                    Self::ShiftAnswers(seat.to_owned())
+                } else if let Some(seat) = key.strip_prefix("addressed_decisions:") {
+                    Self::AddressedDecisions(seat.to_owned())
                 } else {
                     Self::Unknown(key)
                 }
@@ -50,6 +56,8 @@ impl ResidentWakeItemKey {
             Self::Comments => "comments".into(),
             Self::Notices => "notices".into(),
             Self::Notice(id) => format!("notice:{id}"),
+            Self::ShiftAnswers(seat) => format!("shift_answers:{seat}"),
+            Self::AddressedDecisions(seat) => format!("addressed_decisions:{seat}"),
             Self::Task(id) => format!("task:{id}"),
             Self::Unknown(key) => key.clone(),
         }

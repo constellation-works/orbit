@@ -8,7 +8,8 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task;
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::{
     AdmissionSelection, BacklogSnapshot, BacklogTaskExclusion, ClaimHolders, PassError,
@@ -139,45 +140,38 @@ pub(super) fn admit_through_section(
         };
         // A retried selection of this task by the same drain keeps its first
         // history entry. Check and append under the same task write lock.
-        runtime
-            .with_task_write_locked(&task.id, || {
-                let Some(row) = runtime.stores().tasks().get_task_row(&task.id, false)? else {
-                    return Ok(());
-                };
-                if row.task.status != TaskStatus::Backlog
-                    || row.history.iter().any(|entry| {
-                        entry.event == ADMITTED_UNPREPARED
-                            && entry
-                                .note
-                                .as_deref()
-                                .and_then(|note| {
-                                    serde_json::from_str::<serde_json::Value>(note).ok()
-                                })
-                                .is_some_and(|note| note["drain_run_id"] == run_id)
-                    })
-                {
-                    return Ok(());
-                }
-                runtime.ensure_coordination_task_write_permitted()?;
-                runtime.stores().task_records().update(
-                    &task.id,
-                    TaskRecordUpdateParams {
-                        actor: DRAIN_ACTOR.to_string(),
-                        append_history: vec![
-                            TaskHistoryEntry::new(
-                                chrono::Utc::now(),
-                                DRAIN_ACTOR,
-                                ADMITTED_UNPREPARED,
-                            )
+        task::with_task_write_locked(runtime, &task.id, || {
+            let Some(row) = runtime.stores().tasks().get_task_row(&task.id, false)? else {
+                return Ok(());
+            };
+            if row.task.status != TaskStatus::Backlog
+                || row.history.iter().any(|entry| {
+                    entry.event == ADMITTED_UNPREPARED
+                        && entry
+                            .note
+                            .as_deref()
+                            .and_then(|note| serde_json::from_str::<serde_json::Value>(note).ok())
+                            .is_some_and(|note| note["drain_run_id"] == run_id)
+                })
+            {
+                return Ok(());
+            }
+            runtime.ensure_coordination_task_write_permitted()?;
+            runtime.stores().task_records().update(
+                &task.id,
+                TaskRecordUpdateParams {
+                    actor: DRAIN_ACTOR.to_string(),
+                    append_history: vec![
+                        TaskHistoryEntry::new(chrono::Utc::now(), DRAIN_ACTOR, ADMITTED_UNPREPARED)
                             .with_note(Some(note)),
-                        ],
-                        expected_status: Some(vec![TaskStatus::Backlog]),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(())
-            })
-            .map_err(|error| PassError::store(action, "record unprepared admission", error))?;
+                    ],
+                    expected_status: Some(vec![TaskStatus::Backlog]),
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .map_err(|error| PassError::store(action, "record unprepared admission", error))?;
     }
     Ok(())
 }

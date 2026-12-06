@@ -1,7 +1,8 @@
 //! Pull admission: cancel-state reads, owner negotiation, the failure breaker, the crew window, `os:` tag routing, host throttling and local/claim exclusion.
 
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::application::contracts::DrainEntryPoint;
-use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::pending_pull_settlements;
@@ -164,7 +165,7 @@ fn pull_admission_preserves_execution_machine_name() {
         assert_eq!(leaf.executed_on, Some(location.clone()));
         let task = pair.owner_task(&pair.tasks[0]);
         assert_eq!(task["job_run_machine"], json!(location));
-        let history = pair.wire.owner.get_task_history(&pair.tasks[0]).unwrap();
+        let history = task::get_task_history(&pair.wire.owner, &pair.tasks[0]).unwrap();
         let pulled = history
             .iter()
             .find(|entry| entry.event == "pulled_by")
@@ -421,18 +422,17 @@ fn obsolete_persisted_request_skew_does_not_fail_a_matching_drain() {
 fn owner_pull_admits_empty_context_without_locks_and_claims_no_diff_work() {
     let pair = Pair::new(2);
     for (index, id) in pair.tasks.iter().enumerate() {
-        pair.wire
-            .owner
-            .update_task_as_human(
-                id,
-                TaskUpdateParams {
-                    context_files: Some(vec![]),
-                    tags: (index == 0).then(|| vec!["no-diff-expected".into()]),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            id,
+            TaskUpdateParams {
+                context_files: Some(vec![]),
+                tags: (index == 0).then(|| vec!["no-diff-expected".into()]),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
     }
     let drain = pair.start_drain();
     let first = pair.pass(&drain);
@@ -1258,16 +1258,16 @@ fn unsatisfiable_claimed_requirements_stay_in_backlog_before_any_leaf() {
                 })).unwrap();
                 // Minted implementation tasks await approval. Approve this one
                 // so owner-local backlog dispatch sees the requirement.
-                owner
-                    .update_task_as_human(
-                        &task.id,
-                        TaskUpdateParams {
-                            status: Some(orbit_types::task::TaskStatus::Backlog),
-                            ..Default::default()
-                        },
-                        "fixture-operator".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    owner,
+                    &task.id,
+                    TaskUpdateParams {
+                        status: Some(orbit_types::task::TaskStatus::Backlog),
+                        ..Default::default()
+                    },
+                    "fixture-operator".into(),
+                )
+                .unwrap();
                 task.id
             } else {
                 backlog_task_with_input(
@@ -1860,7 +1860,7 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
     .unwrap();
     git(repo, &["add", "Makefile"]);
     git(repo, &["commit", "-q", "-m", "still red"]);
-    let refresh = pair.wire.owner.refresh_baseline_holds(None).unwrap();
+    let refresh = task::refresh_baseline_holds(&pair.wire.owner, None).unwrap();
     assert_eq!(refresh.held, vec![task.clone()], "{refresh:?}");
     let moved_red = pair.pass(&drain);
     assert_eq!(
@@ -1878,7 +1878,7 @@ fn a_red_base_failure_releases_the_claim_until_the_command_passes() {
         "admission waits for the tick's verdict on the green tip: {unchecked}"
     );
     assert_eq!(pair.leaf_runs(), leaves);
-    let refresh = pair.wire.owner.refresh_baseline_holds(None).unwrap();
+    let refresh = task::refresh_baseline_holds(&pair.wire.owner, None).unwrap();
     assert_eq!(refresh.lifted, vec![task.clone()], "{refresh:?}");
     let next = pair.queued_leaf(&drain, 1);
     assert_eq!(
@@ -2439,7 +2439,8 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
     // A malformed pilot receipt is surfaced instead of discarded.
     let malformed = pair.tasks[1].clone();
     // The write persists the comment, then its own admission read refuses it.
-    let _ = owner.update_task_as_human(
+    let _ = task::update_task_as_human(
+        owner,
         &malformed,
         TaskUpdateParams {
             comment: Some("operation_id=fixture\n{not json".into()),
@@ -2448,7 +2449,7 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
         "task-pilot".into(),
     );
     assert_eq!(
-        owner.get_task_comments(&malformed).unwrap().len(),
+        task::get_task_comments(owner, &malformed).unwrap().len(),
         1,
         "the malformed receipt must be recorded"
     );
@@ -2460,16 +2461,16 @@ fn a_held_backlog_task_reports_the_hold_at_dispatch_not_a_status_change() {
 
     // A task a human moved out of the admissible set is still a withdrawal.
     let withdrawn = pair.tasks[2].clone();
-    owner
-        .update_task_as_human(
-            &withdrawn,
-            TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::Someday),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        owner,
+        &withdrawn,
+        TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Someday),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let output = gate(&withdrawn);
     assert_eq!(output["status"], "failed", "{output}");
     assert!(
@@ -2715,17 +2716,17 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
         orbit_types::task::TaskStatus::Review,
         orbit_types::task::TaskStatus::Done,
     ] {
-        owner_b
-            .update_task_as_human(
-                &prerequisite,
-                TaskUpdateParams {
-                    status: Some(status),
-                    execution_summary: Some("Prerequisite complete.".into()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .expect("prerequisite moves toward done in its own workspace");
+        task::update_task_as_human(
+            &owner_b,
+            &prerequisite,
+            TaskUpdateParams {
+                status: Some(status),
+                execution_summary: Some("Prerequisite complete.".into()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .expect("prerequisite moves toward done in its own workspace");
     }
 
     let dependent = backlog_task(&owner_a, &repo_a, "src/main.rs", None);
@@ -2747,7 +2748,7 @@ fn cross_workspace_dependency_resolves_through_claim_lookup() {
     // The workspace-local read the claim used before cannot see it; the
     // owner-qualified dependency lookup can.
     assert!(
-        owner_a.get_task(&prerequisite).is_err(),
+        task::get_task(&owner_a, &prerequisite).is_err(),
         "the prerequisite is not in the dependent's workspace"
     );
     let resolved = RunLifecycle::get_dependency_task(
@@ -2913,18 +2914,18 @@ fn an_owner_wave_perf_task_holds_the_lane_for_a_pull_on_that_host() {
 /// leaving it with no claim and no live run.
 fn move_to_review(owner: &OrbitRuntime, task: &str) {
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        owner
-            .update_task_as_human(
-                task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    plan: Some("Verify completion evidence".into()),
-                    execution_summary: Some(String::new()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            owner,
+            task,
+            TaskUpdateParams {
+                status: Some(status),
+                plan: Some("Verify completion evidence".into()),
+                execution_summary: Some(String::new()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
     }
 }
 
@@ -3100,7 +3101,7 @@ fn a_perf_claim_in_one_workspace_blocks_another_workspaces_perf_pull_on_the_same
         "must not grant overlapping perf claim on {FOLLOWER}: {pull_idle}"
     );
     assert_eq!(
-        owner_b.get_task(&waiting_b).unwrap().status,
+        task::get_task(&owner_b, &waiting_b).unwrap().status,
         TaskStatus::Backlog
     );
 

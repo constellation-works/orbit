@@ -1,13 +1,12 @@
 //! Per-line metrics are a ratio of sums, with zero-line and unavailable
 //! rows counted apart, and a lines_changed breach withholds the winner.
 
-use std::path::Path;
-
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::{
     DiffClassCounts, ExperimentAssignment, LandedDiffSource, LandedDiffStats, ReviewableLines,
@@ -16,6 +15,7 @@ use orbit_types::task::TaskHistoryEntry;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use serde_json::json;
+use std::path::Path;
 
 fn open_runtime() -> (tempfile::TempDir, OrbitRuntime) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
@@ -47,8 +47,9 @@ fn arms() -> serde_json::Value {
 }
 
 fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: bool) -> String {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: format!("per-line {arm_name}"),
             complexity: TaskComplexity::Low,
             task_type: Some(TaskType::Chore),
@@ -58,8 +59,9 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
                 TaskStatus::Backlog
             }),
             ..TaskAddParams::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = runtime.workspace_id().unwrap();
     let store = runtime.sqlite_store().unwrap();
     store
@@ -68,8 +70,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
                 tx,
                 &workspace_id,
                 &task.id,
-                true,
-                true,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
                     let record = records
                         .iter()
@@ -109,8 +110,7 @@ fn enroll(runtime: &OrbitRuntime, experiment_id: &str, arm_name: &str, done: boo
 }
 
 fn done_at(runtime: &OrbitRuntime, task_id: &str) -> DateTime<Utc> {
-    runtime
-        .get_task_history(task_id)
+    task::get_task_history(runtime, task_id)
         .unwrap()
         .iter()
         .rev()

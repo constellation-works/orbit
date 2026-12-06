@@ -1,23 +1,25 @@
 //! Prerequisite prose becomes durable dependencies at the real pilot boundary.
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use serde_json::{Value, json};
 
 use super::{Workspace, races::apply_input};
 
 fn target(workspace: &Workspace, status: TaskStatus) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: format!("Prerequisite in {status}"),
             description: "A local prerequisite.".into(),
             plan: "Inspect README.md.".into(),
             acceptance_criteria: vec!["The prerequisite is complete.".into()],
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn input(workspace: &Workspace, task: &Task, warnings: &[String]) -> Value {
@@ -64,17 +66,16 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
         let blocker = target(&workspace, status);
         let existing = target(&workspace, TaskStatus::Done);
         let task = workspace.task("Repair after the prerequisite");
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    dependencies: Some(vec![existing.id.clone()]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                dependencies: Some(vec![existing.id.clone()]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         let warnings = vec![format!(
             "Wait for `{}` to land, then use {}.",
             blocker.id, blocker.id
@@ -83,25 +84,26 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
         let first = workspace.action("apply_task_pilot_results", first_input.clone());
         assert_eq!(first["status"], "succeeded", "{first}");
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .dependencies(),
             [existing.id.clone(), blocker.id.clone()]
         );
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         let replay = workspace.action("apply_task_pilot_results", first_input);
         assert_eq!(replay["status"], "succeeded", "{replay}");
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
         apply(&workspace, &task, &warnings);
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .dependencies(),
             [existing.id, blocker.id.clone()]
         );
-        workspace
-            .runtime
-            .approve_task(&task.id, None, None)
-            .unwrap();
+        task::approve_task(&workspace.runtime, &task.id, None, None).unwrap();
         let waiting = readiness(&workspace, &task);
         assert_eq!(waiting["eligible"], false, "{waiting}");
         assert_eq!(waiting["reason"], "unmet_dependency", "{waiting}");
@@ -111,10 +113,7 @@ fn named_unfinished_blockers_survive_approval_and_repilot_until_done() {
             warnings
         );
         if status == TaskStatus::Review {
-            workspace
-                .runtime
-                .approve_task(&blocker.id, None, None)
-                .unwrap();
+            task::approve_task(&workspace.runtime, &blocker.id, None, None).unwrap();
             let ready = readiness(&workspace, &task);
             assert_eq!(ready["eligible"], true, "{ready}");
             assert_eq!(ready["reason"], "ready", "{ready}");
@@ -127,17 +126,15 @@ fn terminal_missing_foreign_and_free_text_blockers_remain_warnings() {
     let done = target(&workspace, TaskStatus::Done);
     let rejected = target(&workspace, TaskStatus::Rejected);
     let archived = target(&workspace, TaskStatus::Proposed);
-    workspace
-        .runtime
-        .archive_task_as_operator(&archived.id, false)
-        .unwrap();
-    let foreign = workspace
-        .linked_workspace()
-        .add_task(TaskAddParams {
+    task::archive_task_as_operator(&workspace.runtime, &archived.id, false).unwrap();
+    let foreign = task::add_task(
+        &workspace.linked_workspace(),
+        TaskAddParams {
             title: "Other workspace prerequisite".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     for warning in [
         format!("Await {}", done.id),
         format!("Await {}", archived.id),
@@ -148,7 +145,7 @@ fn terminal_missing_foreign_and_free_text_blockers_remain_warnings() {
     ] {
         let task = workspace.task("Warning-only prerequisite");
         apply(&workspace, &task, std::slice::from_ref(&warning));
-        let current = workspace.runtime.get_task(&task.id).unwrap();
+        let current = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert!(current.dependencies().is_empty(), "{current:?}");
         assert_eq!(current.status, TaskStatus::Proposed);
         assert_eq!(
@@ -171,17 +168,16 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
     let existing = target(&workspace, TaskStatus::Done);
     for case in 0..4 {
         let task = workspace.task(&format!("Self-reference case {case}"));
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    dependencies: Some(vec![existing.id.clone()]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                dependencies: Some(vec![existing.id.clone()]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         let (warnings, expected) = match case {
             0 => (vec![task.id.clone()], vec![]),
             1 => (vec![format!("Wait for `{}` to land.", task.id)], vec![]),
@@ -220,7 +216,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
             note.contains("warning") && note.contains(&task.id),
             "{note}"
         );
-        let current = workspace.runtime.get_task(&task.id).unwrap();
+        let current = task::get_task(&workspace.runtime, &task.id).unwrap();
         let mut dependencies = vec![existing.id.clone()];
         if case >= 2 {
             dependencies.push(blocker.id.clone());
@@ -228,7 +224,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
         assert_eq!(current.dependencies(), dependencies, "{current:?}");
         assert_eq!(current.context_files, ["file:README.md"]);
         assert_eq!(current.complexity, Some(TaskComplexity::Low));
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         assert!(
             history.iter().any(|event| {
                 event.event == "task_pilot_applied"
@@ -249,7 +245,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
         assert_eq!(replay["tasks"][0]["outcome"], "already_applied");
         assert_eq!(replay["tasks"][0]["pilot_normalizations"][0], *warning);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
     }
@@ -265,7 +261,7 @@ fn self_blockers_are_dropped_with_a_warning_and_other_metadata_applies() {
     let applied = workspace.action("apply_task_pilot_results", candidate);
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert!(applied["tasks"][0].get("pilot_normalizations").is_none());
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     assert!(
         history.iter().all(|event| {
             event
@@ -281,30 +277,32 @@ fn a_pilot_dependency_cycle_refuses_the_entire_assessment() {
     let workspace = Workspace::new();
     let task = workspace.task("Cyclic assessment");
     let blocker = target(&workspace, TaskStatus::Backlog);
-    workspace
-        .runtime
-        .update_task_as_human(
-            &blocker.id,
-            TaskUpdateParams {
-                dependencies: Some(vec![task.id.clone()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &blocker.id,
+        TaskUpdateParams {
+            dependencies: Some(vec![task.id.clone()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     for warnings in [
         vec![format!("Wait for {}", blocker.id)],
         vec![format!("Wait for {} and {}", task.id, blocker.id)],
     ] {
         let candidate = input(&workspace, &task, &warnings);
-        let before = workspace.runtime.get_task(&task.id).unwrap();
-        let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+        let before = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
         let result = workspace.action("apply_task_pilot_results", candidate);
         assert_eq!(result["status"], "failed", "{result}");
         assert_eq!(result["applied_count"], 0, "{result}");
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), before);
         assert_eq!(
-            workspace.runtime.get_task_comments(&task.id).unwrap(),
+            task::get_task(&workspace.runtime, &task.id).unwrap(),
+            before
+        );
+        assert_eq!(
+            task::get_task_comments(&workspace.runtime, &task.id).unwrap(),
             comments
         );
     }
@@ -329,7 +327,9 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
     let warnings = vec![format!("Wait for `{}` to land.", blocker.id)];
     apply(&workspace, &task, &warnings);
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().dependencies(),
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .dependencies(),
         std::slice::from_ref(&blocker.id),
         "a named non-ORB blocker must become a dependency"
     );
@@ -337,10 +337,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
         orbit_core::app::task::task_pilot_blocker_warnings(&workspace.runtime, &task.id).unwrap(),
         warnings
     );
-    workspace
-        .runtime
-        .approve_task(&task.id, None, None)
-        .unwrap();
+    task::approve_task(&workspace.runtime, &task.id, None, None).unwrap();
     let waiting = readiness(&workspace, &task);
     assert_eq!(waiting["eligible"], false, "{waiting}");
     assert_eq!(waiting["reason"], "unmet_dependency", "{waiting}");
@@ -349,9 +346,7 @@ fn non_orb_prefixed_blockers_become_dependencies_in_a_non_orb_workspace() {
     let free = workspace.task("Warning-only non-ORB prose");
     apply(&workspace, &free, &["Await DANI-abc".to_string()]);
     assert!(
-        workspace
-            .runtime
-            .get_task(&free.id)
+        task::get_task(&workspace.runtime, &free.id)
             .unwrap()
             .dependencies()
             .is_empty()

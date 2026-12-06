@@ -108,6 +108,9 @@ FILE_READERS = (
     (Path(".github/workflows/website-check.yml"), ("orbit-engine",)),
     (Path(".github/workflows/codeql.yml"), ("orbit-engine",)),
     (Path("docs/design/auto-tasks/1_overview.md"), ("orbit-core",)),
+    (Path("docs/config/01-environment.md"), ("orbit-cli",)),
+    (Path("website/src/content/docs/reference/resident-mandates.md"), ("orbit-core",)),
+    (Path("crates/orbit-core/assets/skills"), ("orbit-types",)),
     # The scripted-QA recipe regression extracts and runs this recipe.
     (Path("docs/development/qa.md"), ("orbit-cli",)),
     (Path("crates/orbit-engine/tests/engine/pr_landing/fixtures/base-refresh-forge.sh"), ("orbit-core",)),
@@ -123,7 +126,7 @@ FILE_READERS = (
     (Path("server.json"), ("orbit-cli",)),
     (Path("website/src/content/docs/reference/config.md"), ("orbit-cli",)),
     # default_catalog reads the generated setup references as well as their source.
-    (Path("plugin/skills"), ("orbit-core",)),
+    (Path("plugin/skills"), ("orbit-core", "orbit-types")),
     # Read only by scripts/test-qa-full-sweep.py, which the guardrails run.
     (Path("scripts/qa-full-sweep-inventory.json"), ()),
     # review_baseline_hold executes the sweep and its imported npm validator.
@@ -256,9 +259,9 @@ def pull_request_scope(metadata, paths):
     Stricter than the local gate. A path outside crates/ runs everything
     (workspace manifests, toolchain, .cargo/, .github/, scripts/, plugin/ and
     any other repository file a test may read) unless FILE_READERS declares
-    which crates read it, or it is Markdown outside crates/ and plugin/: no
-    Cargo test reads undeclared Markdown; pages read by tests have
-    FILE_READERS entries that select their readers. The CI guardrails job still
+    which crates read it, or it is Markdown outside crates/ and plugin/.
+    Markdown read by Cargo tests must have FILE_READERS entries selecting their
+    readers. The CI guardrails job still
     runs the scripts/test-* self-tests whose inputs changed, such as
     test-release-promotion.py for RELEASING.md. A member manifest can change
     the features of the whole workspace build, so it runs everything too.
@@ -927,43 +930,53 @@ def run_observed(command, environment):
 
     Cargo compile lines and the test harness result are on different streams.
     Both are needed to attribute compile time to a package. Each pipe has its
-    own reader. A blocking line read waits only for that pipe, so a partial
-    line cannot leave the other pipe unread while the child fills it. Lines
-    are appended whole, so one stream's bytes never split a timing line.
+    own reader and bounded capture. Chunks relay even without a newline; the
+    separate captures keep bytes from the other stream out of timing lines.
 
     A relay failure wakes the supervisor before it joins either reader. The
     command owns a session so cleanup can stop descendants holding the pipes,
     even after the command exits. Its unreaped leader reserves the group id
     until the final group signal. SIGTERM also enters this cleanup
-    path when the surrounding executor stops the gate gracefully.
+    path when the surrounding executor stops the gate gracefully. The handler
+    only records the signal; the supervisor raises at its own checkpoints, so
+    the signal never interrupts a lock held inside a wait.
     """
     process = subprocess.Popen(
         command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, start_new_session=True)
     previous_sigterm = None
     started = []
+    stopped = []
+
+    def check_stopped():
+        if stopped:
+            raise SystemExit(128 + stopped[0])
+
     try:
         if threading.current_thread() is threading.main_thread():
             def interrupted(signum, frame):
-                raise SystemExit(128 + signum)
+                # Raising here could land inside Condition lock restoration
+                # and turn the stop into "release unlocked lock".
+                stopped.append(signum)
 
             previous_sigterm = signal.signal(signal.SIGTERM, interrupted)
-        lines = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
+        stdout_capture = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
+        stderr_capture = BoundedCapture(COMMAND_EVIDENCE_BYTES, is_str=False)
         errors = []
         failed = threading.Event()
         lock = threading.Lock()
 
-        def drain(pipe, dest):
+        def drain(pipe, dest, capture):
             try:
                 while True:
-                    raw = pipe.readline()
+                    raw = pipe.read1(RELAY_CHUNK_BYTES)
                     if raw == b"":
                         return
                     # Publish the line before relaying it. The relay write can
                     # block on the consumer; holding the lock across it would
                     # stop the other pipe from being drained.
                     with lock:
-                        lines.append(raw)
+                        capture.append(raw)
                     dest.write(raw)
                     dest.flush()
             except BaseException as caught:
@@ -972,18 +985,27 @@ def run_observed(command, environment):
                 failed.set()
 
         threads = (
-            threading.Thread(target=drain, args=(process.stdout, sys.stdout.buffer)),
-            threading.Thread(target=drain, args=(process.stderr, sys.stderr.buffer)),
+            threading.Thread(target=drain, args=(process.stdout, sys.stdout.buffer, stdout_capture)),
+            threading.Thread(target=drain, args=(process.stderr, sys.stderr.buffer, stderr_capture)),
         )
         for thread in threads:
             thread.start()
             started.append(thread)
         while any(thread.is_alive() for thread in started):
+            check_stopped()
             if failed.wait(0.05):
                 break
+        check_stopped()
         if errors:
             raise errors[0]
-        return process.wait(), lines.text().decode("utf-8", errors="replace")
+        while True:
+            try:
+                exit_code = process.wait(timeout=0.05)
+                break
+            except subprocess.TimeoutExpired:
+                check_stopped()
+        check_stopped()
+        result = exit_code, b"\n".join((stdout_capture.text(), stderr_capture.text())).decode("utf-8", errors="replace")
     except BaseException:
         # Cleanup must not replace the original relay error. Kill the group
         # after the grace, before reaping the leader: a descendant may ignore
@@ -1002,6 +1024,9 @@ def run_observed(command, environment):
             for pipe in (process.stdout, process.stderr):
                 with contextlib.suppress(OSError):
                     pipe.close()
+    # A stop recorded after the child was reaped still cancels the gate.
+    check_stopped()
+    return result
 
 
 def build_budget_command():

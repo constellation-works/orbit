@@ -25,7 +25,8 @@ use std::collections::BTreeMap;
 use super::CrewPoolDrainPort;
 use super::pool::{POLICY_PIPELINES, SELECTION_KEY};
 use crate::OrbitRuntime;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::run_input::{non_empty, singular_task_id_from_input};
 
 thread_local! {
@@ -216,7 +217,7 @@ pub fn backfill_admitted_task_crews(rt: &OrbitRuntime) -> Result<TaskCrewBackfil
     }
     let mut latest_settlement: BTreeMap<String, (String, chrono::DateTime<chrono::Utc>)> =
         BTreeMap::new();
-    for inspection in rt.inspect_execution_claims()? {
+    for inspection in task::inspect_execution_claims(rt)? {
         let task_id = inspection.claim.task_id.clone();
         let Some(settlement) = inspection.settlement.as_ref() else {
             continue;
@@ -358,7 +359,7 @@ fn write_task_crew(
     };
     let mut changed = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = rt.get_task(task_id)?;
+        let current = task::get_task(rt, task_id)?;
         let refused = match guard {
             // The operator's explicit crew stands over a delivery older
             // than it [ORB-19602]. The history is read under the lock,
@@ -381,30 +382,28 @@ fn write_task_crew(
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 crew: Some(Some(crew.to_string())),
                 crew_source: Some(Some(written.source.clone())),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CREW_ASSIGNED_EVENT.to_string(),
-                    // The new crew stays the note's last backticked
-                    // name for readers of entries without a decision.
-                    note: Some(format!(
-                        "crew changed from `{}` to `{crew}` {}",
-                        current.crew.as_deref().unwrap_or("(none)"),
-                        written.cause,
-                    )),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-                        CrewAssignmentState::new(current.crew.clone(), current.crew_source.clone()),
-                        CrewAssignmentState::new(
-                            Some(crew.to_string()),
-                            Some(written.source.clone()),
-                        ),
-                    ))),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, CREW_ASSIGNED_EVENT)
+                        // The new crew stays the note's last backticked
+                        // name for readers of entries without a decision.
+                        .with_note(Some(format!(
+                            "crew changed from `{}` to `{crew}` {}",
+                            current.crew.as_deref().unwrap_or("(none)"),
+                            written.cause,
+                        )))
+                        .with_decision(Some(TaskDecision::CrewAssignment(
+                            RecordedCrewAssignment::new(
+                                CrewAssignmentState::new(
+                                    current.crew.clone(),
+                                    current.crew_source.clone(),
+                                ),
+                                CrewAssignmentState::new(
+                                    Some(crew.to_string()),
+                                    Some(written.source.clone()),
+                                ),
+                            ),
+                        ))),
+                ],
                 expected_status: Some(vec![current.status]),
                 ..Default::default()
             },
@@ -421,8 +420,7 @@ fn crew_assigned_after(
     task_id: &str,
     at: chrono::DateTime<chrono::Utc>,
 ) -> Result<bool, OrbitError> {
-    Ok(rt
-        .get_task_history(task_id)?
+    Ok(task::get_task_history(rt, task_id)?
         .iter()
         .any(|entry| entry.event == CREW_ASSIGNED_EVENT && entry.at > at))
 }

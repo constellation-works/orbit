@@ -32,13 +32,16 @@ use crate::{OrbitBuiltinAction, Tool, ToolContext, ToolExecutionKind, ToolRegist
 /// A guarded mode is an optional variant of a verb, selected by an input
 /// field, that another host action serves under stricter checks (an
 /// acknowledged unconditional mint, a compare-and-set toggle). Each noun
-/// supplies exhaustive matches for its verb-specific behavior; legacy shape
-/// normalization defaults to preserving input.
+/// supplies exhaustive matches for the methods it overrides; every method
+/// defaults to no behavior, so a noun with no guarded mode, input shaping or
+/// schema extension declares an empty impl.
 pub(super) trait GuardedModes: OperationVerb {
     /// Serve or refuse a call before its spec checks the input: a guarded
     /// mode that owns its whole input contract, or a refusal that must
     /// precede every field check. `None` hands the call on.
-    fn preempt(self, ctx: &ToolContext, input: &Value) -> Option<Result<Value, OrbitError>>;
+    fn preempt(self, _ctx: &ToolContext, _input: &Value) -> Option<Result<Value, OrbitError>> {
+        None
+    }
 
     /// Whether this verb's preemption runs after its input and family fields
     /// are checked. Some authenticated operations expose their request shape
@@ -60,77 +63,41 @@ pub(super) trait GuardedModes: OperationVerb {
     /// to the verb's own handler.
     fn guarded_mode(
         self,
-        ctx: &ToolContext,
-        input: &OperationInput,
-    ) -> Option<Result<Value, OrbitError>>;
+        _ctx: &ToolContext,
+        _input: &OperationInput,
+    ) -> Option<Result<Value, OrbitError>> {
+        None
+    }
 
     /// Complete canonical input bound for the verb's own handler with what
     /// the calling session supplies, such as its workspace, or refuse it.
-    fn shape_input(self, ctx: &ToolContext, input: &mut Value) -> Result<(), OrbitError>;
+    fn shape_input(self, _ctx: &ToolContext, _input: &mut Value) -> Result<(), OrbitError> {
+        Ok(())
+    }
 
     /// JSON Schema the flat parameter list cannot express, such as a guarded
     /// mode's conditionals, applied to the derived input schema. Only MCP
     /// reads it.
-    fn schema_extension(self) -> Option<fn(&mut Value)>;
-}
-
-impl GuardedModes for FrictionVerb {
-    fn preempt(self, _ctx: &ToolContext, _input: &Value) -> Option<Result<Value, OrbitError>> {
-        match self {
-            FrictionVerb::Add
-            | FrictionVerb::List
-            | FrictionVerb::Show
-            | FrictionVerb::Stats
-            | FrictionVerb::Tags
-            | FrictionVerb::Update
-            | FrictionVerb::Resolve
-            | FrictionVerb::Rehome => None,
-        }
-    }
-
-    fn guarded_mode(
-        self,
-        _ctx: &ToolContext,
-        _input: &OperationInput,
-    ) -> Option<Result<Value, OrbitError>> {
-        match self {
-            FrictionVerb::Add
-            | FrictionVerb::List
-            | FrictionVerb::Show
-            | FrictionVerb::Stats
-            | FrictionVerb::Tags
-            | FrictionVerb::Update
-            | FrictionVerb::Resolve
-            | FrictionVerb::Rehome => None,
-        }
-    }
-
-    fn shape_input(self, _ctx: &ToolContext, _input: &mut Value) -> Result<(), OrbitError> {
-        match self {
-            FrictionVerb::Add
-            | FrictionVerb::List
-            | FrictionVerb::Show
-            | FrictionVerb::Stats
-            | FrictionVerb::Tags
-            | FrictionVerb::Update
-            | FrictionVerb::Resolve
-            | FrictionVerb::Rehome => Ok(()),
-        }
-    }
-
     fn schema_extension(self) -> Option<fn(&mut Value)> {
-        match self {
-            FrictionVerb::Add
-            | FrictionVerb::List
-            | FrictionVerb::Show
-            | FrictionVerb::Stats
-            | FrictionVerb::Tags
-            | FrictionVerb::Update
-            | FrictionVerb::Resolve
-            | FrictionVerb::Rehome => None,
-        }
+        None
     }
 }
+
+impl GuardedModes for FrictionVerb {}
+
+impl GuardedModes for orbit_common::governance::agents::AgentsVerb {}
+
+impl GuardedModes for orbit_common::governance::automation::AutomationVerb {}
+
+impl GuardedModes for orbit_common::governance::codebase::CodebaseVerb {}
+
+impl GuardedModes for orbit_common::governance::drain::DrainVerb {}
+
+impl GuardedModes for orbit_common::governance::evolution::EvolutionVerb {}
+
+impl GuardedModes for orbit_common::governance::experiment::ExperimentVerb {}
+
+impl GuardedModes for orbit_common::governance::workspace_claim::WorkspaceClaimVerb {}
 
 /// One registry operation, exposed as a tool.
 ///

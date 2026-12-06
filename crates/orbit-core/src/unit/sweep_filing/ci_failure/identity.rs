@@ -12,6 +12,7 @@ use super::cluster::{COMPILER_CAUSE_LINE, FailureCluster, OPEN_COMPILER_SET_LINE
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::log_signature::{compiler_cause, compiler_diagnostic_set, error_signature};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::digest;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
@@ -63,7 +64,7 @@ impl<'a> CiTaskIdentities<'a> {
         if let Some(identity) = self.tasks.borrow().get(&task.id) {
             return Ok(identity.clone());
         }
-        let history = self.runtime.get_task_history(&task.id)?;
+        let history = task::get_task_history(self.runtime, &task.id)?;
         let identity = match CiFailureIdentity::from_history(&history) {
             Ok(Some(identity)) => {
                 let archive_signature = match &identity.excerpt_signature {

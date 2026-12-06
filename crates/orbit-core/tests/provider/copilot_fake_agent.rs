@@ -6,13 +6,11 @@
 // exit behaviour is covered once on the Muse lane.
 #![allow(clippy::expect_used)]
 
-use std::path::{Path, PathBuf};
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
-use orbit_types::workflow::ExecutorDef;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
+use std::path::{Path, PathBuf};
 
 /// A secret-looking value planted in the activity input. It must reach the
 /// agent on stdin and must never appear in argv.
@@ -103,12 +101,10 @@ fn seed_copilot_executor(runtime: &OrbitRuntime, program: &Path) {
             .expect("parse embedded copilot executor");
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "copilot");
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name.clone(),
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name.clone());
     def.command = Some(program.to_string_lossy().into_owned());
     // Sandbox confinement is asserted by the profile-compilation unit tests;
     // dispatching under a real OS sandbox here would make these cases depend

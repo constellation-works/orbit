@@ -6,10 +6,9 @@ use orbit_common::storage::blob_store::BlobStore;
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::auto_task::cursor_state_path;
 use orbit_core::app::routine::pause_routine;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -429,17 +428,16 @@ fn record_pilot_receipt(
         "operation_id={op_id}\n{}",
         json!({"assessment": assessment})
     ));
-    fixture
-        .runtime
-        .update_task_as_human(
-            id,
-            TaskUpdateParams {
-                comment,
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        id,
+        TaskUpdateParams {
+            comment,
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
     let path = super::codebase::bundle_dir(&fixture.path(""), id)
         .unwrap()
         .join(TASK_EVENTS_FILE_NAME);
@@ -551,7 +549,7 @@ fn add_status_task(fixture: &Fixture, title: &str, status: TaskStatus) -> orbit_
     )
 }
 fn add_task(fixture: &Fixture, params: TaskAddParams) -> orbit_types::task::Task {
-    fixture.runtime.add_task(params).unwrap()
+    task::add_task(&fixture.runtime, params).unwrap()
 }
 fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
     json_ok(server.send(method, path, body))
@@ -1248,7 +1246,12 @@ projections_test!(
         );
         assert_contains(&refused_delete, "error", "hm_fixture_remote");
         check_eq!(fs::read(&definition_path).unwrap() => definition_before; "replica mutations wrote definition");
-        check!(fixture.runtime.list_tasks_by_tags(&["auto-task:qa-sweep".into()]).unwrap().is_empty(); "replica mint created a task");
+        check!(
+            task::list_tasks_by_tags(&fixture.runtime, &["auto-task:qa-sweep".into()])
+                .unwrap()
+                .is_empty();
+            "replica mint created a task"
+        );
     }
 );
 
@@ -1505,8 +1508,8 @@ fn block_with_final_recovery(
     orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(id, update)
         .unwrap();
-    let task = runtime.get_task(id).unwrap();
-    let observed = runtime.final_recovery_revision(&task).unwrap();
+    let task = task::get_task(runtime, id).unwrap();
+    let observed = task::final_recovery_revision(runtime, &task).unwrap();
     let request = FinalRecoveryRequest {
         task_id: id.to_string(),
         run_id: run_id.to_string(),
@@ -1517,9 +1520,7 @@ fn block_with_final_recovery(
         requeue_bound: Default::default(),
     };
     let decision = json!({"decision": "escalate", "diagnosis": "the failure needs an operator", "human_action": "move the task back to backlog after fixing the cause"});
-    let outcome = runtime
-        .apply_final_recovery(&request, Some(&decision))
-        .unwrap();
+    let outcome = task::apply_final_recovery(runtime, &request, Some(&decision)).unwrap();
     check_eq!(outcome => FinalRecoveryOutcome::Escalated { reason: None }; "final recovery outcome for {id}");
 }
 
@@ -1923,5 +1924,35 @@ projections_test!(
                 .collect();
             check_eq!(runs => expected.iter().map(|run| run.to_string()).collect(); "detailed listing stays workspace-isolated for {workspace}: {runs:?}");
         }
+    }
+);
+
+projections_test!(
+    routine_toggle_reports_pilot_switch,
+    fixture,
+    Fixture::new(),
+    {
+        fixture.job("task_pilot_pipeline");
+        let routines = fixture.work.join("routines");
+        fs::create_dir_all(&routines).unwrap();
+        fs::write(routines.join("pilot.yaml"), format!(
+            "schemaVersion: 1\nname: pilot\nenabled: true\ntarget: job:task_pilot_pipeline\ntrigger:\n  state:\n    kind: preparation_eligible\n    owner_machine: {}\n    branch: agent-main\n    debounce_minutes: 2\n    max_wait_minutes: 10\n    max_items: 50\n    retries: 1\n    deadline_minutes: 90\n",
+            fixture.runtime.automation_machine_identity().unwrap()
+        )).unwrap();
+        let server = fixture.server(true);
+        let toggle = |expected, enabled| {
+            json_ok(server.send(
+                "POST",
+                "/api/routines/toggle?workspace=ws_http_fixture",
+                json!({"name":"pilot", "source":"fixture", "target":"job:task_pilot_pipeline",
+                "machine_name":"http-fixture", "expected_enabled":expected, "enabled":enabled}),
+            ))
+        };
+        let off = toggle(true, false);
+        assert_eq!(off["task_pilot"], "off", "{off}");
+        let same = toggle(false, false);
+        assert!(same.get("task_pilot").is_none(), "{same}");
+        let on = toggle(false, true);
+        assert_eq!(on["task_pilot"], "on", "{on}");
     }
 );

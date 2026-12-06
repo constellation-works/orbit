@@ -4,9 +4,9 @@ type: design
 title: "Host Registry — Overview"
 owner: codex
 created_date: 2026-07-16
-updated_date: 2026-11-24
-last_validated: 2026-11-09
-status: Implemented
+updated_date: 2026-12-03
+last_validated: 2026-12-03
+status: Accepted
 stage: shipped
 next: "—"
 feature: host-registry
@@ -83,6 +83,7 @@ remote-host scope is shipped; the questions in the vision are future work.
 | Prefix routing and host selection | `crates/orbit-registry/src/hosts.rs::TaskPrefixTable`, `crates/orbit-mcp/src/federated/` | Done — [ORB-14449] |
 | Observe › Fleet | `crates/orbit-web/src/api/host.rs`, `crates/orbit-web/src/state/hosts.rs` | Done — [ORB-14451] |
 | Registration-time OS snapshot | `crates/orbit-registry/src/hosts.rs::HostEntry` | Done — [ORB-16763] |
+| Replica registration from the dashboard, with the owner's host entry | `crates/orbit-core/src/app/workspace/register/replica.rs` ([specs/host-commands.md](./specs/host-commands.md#replica-registration-and-the-owners-host-entry)) | Done — [ORB-30351] |
 
 ## Task References
 
@@ -96,5 +97,6 @@ remote-host scope is shipped; the questions in the vision are future work.
 - [ORB-14451] implemented dashboard Settings › Hosts through shared registry operations.
 - [ORB-16763] added registration-time host OS facts for serving-host crew selection.
 - [ORB-27669] added operator-recorded offline acknowledgements for planned downtime.
+- [ORB-30351] added dashboard replica registration with the owner's host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

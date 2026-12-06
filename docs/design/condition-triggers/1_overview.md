@@ -65,7 +65,7 @@ about missing predicates or edge state describe the motivation, not current gaps
   (`automation_job_for_key`,
   `crates/orbit-runtime/src/stored/job_runs/mod.rs`). Task
   creation can reserve a key, its input digest and the task ID before it writes the
-  bundle (`add_task_admitted_guarded`, `crates/orbit-core/src/application/task/add.rs`).
+  bundle (`add_task_with_options`, `crates/orbit-core/src/app/task/add.rs`).
   Time-scheduled auto-tasks use a different method. They claim a slot in a cursor
   file before minting and then record the task ID
   (`fire_slot`, `crates/orbit-automation/src/auto_tasks/scheduler/locked.rs`).

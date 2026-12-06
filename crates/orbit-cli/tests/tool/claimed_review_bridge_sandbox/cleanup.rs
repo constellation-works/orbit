@@ -13,9 +13,12 @@ use std::time::{Duration, Instant};
 use super::{Confined, Node, ResolvedFsProfile, fs, wait_for};
 
 const OUTER: &str = "claimed_review_bridge_sandbox::cleanup::abrupt_fixture";
+
 const ROOT_ENV: &str = "ORBIT_CLAIMED_REVIEW_CLEANUP_ROOT";
+
 /// The error the fault-injecting broker returns from sandbox authentication.
 const INJECTED: &str = "injected broker bind failure";
+
 /// Locks the blocked provider and its descendant hold while they run. Exit
 /// closes a process's descriptors and releases its lock, so a free lock
 /// proves its holder is gone, through Bubblewrap's PID namespace and new

@@ -105,7 +105,6 @@ An overlay is an object with any of these fields. Unknown fields are refused.
 | `tools` | `{"add": [...], "remove": [...], "roles": [...]}` | Adds or removes tools. No tool may be in both lists. |
 | `crew` | `{"pool": [{"crew": name, "weight": n}]}` | Draws the implementing crew from this weighted pool instead of the usual draw. |
 | `config` | `{"values": {key: value}, "roles": [...]}` | Sets task-local configuration values. Each key must be listed in `experiments.config_keys`. The only keys Orbit admits, `workflow.explore.max_calls_per_run` and `visual_review.reviewer`, are kept for old experiments and ignored. |
-| `memory` | `{"roles": [...], "global": bool}` | Delivers the model's memory notes to the listed roles; `global: true` adds the shared notes. Memory is kept only while an experiment with a memory arm runs. |
 
 Roles are `implement`, `review` and `recovery`. `roles` defaults to
 `["implement"]`.
@@ -174,13 +173,15 @@ What ends or overrides a treatment:
 - **Pausing or retiring an arm** stops new enrollment. Tasks already assigned
   keep their treatment.
 - **Concluding or abandoning** stops the treatment for fresh admissions. Runs
-  already admitted keep the treatment they captured, including on resume.
+  already admitted keep the treatment they captured for supported surfaces
+  (instructions, skills, tools, crew, allowlisted config), including on resume.
+  Historical crew-memory captures remain stored but are no longer delivered.
 - **An explicit crew** on the run or the task wins over an arm's crew
   overlay. Orbit then suppresses the arm's crew treatment for that admission,
   records the override on the run, and does not count it as delivered.
 
 Two experiments cannot treat the same surface (`instructions`, `skills`,
-`tools`, `crew`, `config`, `memory`) of one task. A task that a second
+`tools`, `crew`, `config`) of one task. A task that a second
 experiment would enroll on an occupied surface is excluded from that
 experiment with a surface conflict, for good. Give overlapping treatments one
 experiment with more arms.
@@ -308,9 +309,6 @@ smaller than the settled tasks. Two warnings mark gaps:
   its early tool calls were lost and its task is unmeasured. Raise
   `ORBIT_CLI_RUNNER_OUTPUT_CAPTURE_LIMIT_BYTES` for later runs.
 
-**Memory arms.** A memory arm's readout also reports, per task, the digest
-of the memory captured for it and the revisions it carried, and counts the
-cost of the memory-writing tasks against that arm.
 
 ## Conclude or abandon
 

@@ -5,12 +5,13 @@
 //! authority; these records only give its exclusive waiters priority.
 
 use fs2::FileExt;
+use orbit_types::identity::lower_hex;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
-use super::super::paths::validated_generation_root;
-use super::super::refusal;
-use super::super::registry::collect_abandoned_stage;
+use crate::fs::generation::paths::validated_generation_root;
+use crate::fs::generation::refusal;
+use crate::fs::generation::registry::collect_abandoned_stage;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 const WAITERS_DIR: &str = ".generation-admission-waiters";
@@ -42,7 +43,7 @@ impl ExclusiveWaiter {
         }
         match crate::fs::io::create_private_dir_all(&dir) {
             Ok(()) => {}
-            Err(error) if read_only(&error) => return Ok(None),
+            Err(error) if crate::fs::io::is_readonly_or_access_error(&error) => return Ok(None),
             Err(error) => {
                 return Err(refusal::upgrade_admission_refusal(
                     UpgradeAdmissionRefusalKind::Other,
@@ -66,11 +67,7 @@ impl ExclusiveWaiter {
         getrandom::fill(&mut nonce).map_err(|error| {
             refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
         })?;
-        let name = format!(
-            "{}-{}",
-            std::process::id(),
-            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
-        );
+        let name = format!("{}-{}", std::process::id(), lower_hex(nonce));
         let staged = dir.join(format!("{name}.staged"));
         let path = dir.join(format!("{name}.waiting"));
         if !staged.starts_with(&dir) || !path.starts_with(&dir) {
@@ -79,14 +76,11 @@ impl ExclusiveWaiter {
                 "admission waiter record escapes its directory",
             ));
         }
-        let file = match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&staged)
-        {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        let file = match crate::fs::io::open_private_file(&staged, &mut options) {
             Ok(file) => file,
-            Err(error) if read_only(&error) => return Ok(None),
+            Err(error) if crate::fs::io::is_readonly_or_access_error(&error) => return Ok(None),
             Err(error) => {
                 return Err(refusal::upgrade_admission_refusal(
                     UpgradeAdmissionRefusalKind::Other,
@@ -106,13 +100,6 @@ impl ExclusiveWaiter {
         waiter.path = path;
         Ok(Some(waiter))
     }
-}
-
-fn read_only(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
-    )
 }
 
 /// Whether a live exclusive waiter has published intent. Its OS lock, not

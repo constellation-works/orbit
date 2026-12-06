@@ -73,7 +73,7 @@ fn plugin_enable_requires_matching_recorded_grants_and_program_paths() {
                 "http-fixture",
                 &PluginEnableOptions {
                     grants: vec!["network".into()],
-                    force: false,
+                    ..Default::default()
                 },
             )
             .unwrap();

@@ -25,7 +25,7 @@ deviate: read it first. `why.md` explains each rule, `checks.md` names the gate 
 enforces it, `exemplars.md` points at worked examples in Orbit, and `CHANGELOG.md`
 records its versions.
 
-Source: the constellation umbrella `docs/standards/` at commit `dedca844edd26c1fbf544a88d53e9ae54c955f6c`.
+Source: the constellation umbrella `docs/standards/` at commit `6799516dffc4a91df2fcc56fb02a38ee51ca00cc`.
 
 ## Normative
 

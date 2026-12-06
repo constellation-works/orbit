@@ -221,6 +221,51 @@ fn writes_validate_values_and_the_entire_effective_section_including_layers_and_
         .expect_err("missing required key is refused without a default");
 }
 
+#[test]
+fn versionless_schema_uri_keeps_draft_7_tuple_items_for_config_writes() {
+    for (index, uri) in [
+        "http://json-schema.org/schema#",
+        "http://json-schema.org/schema",
+        "https://json-schema.org/schema#",
+        "https://json-schema.org/schema",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let namespace = format!("versionless-{index}");
+        register(
+            &namespace,
+            json!({
+                "$schema": uri,
+                "type": "object",
+                "properties": {
+                    "pair": {"type": "array", "items": [{"type": "integer"}, {"type": "string"}]},
+                },
+            }),
+            BTreeMap::new(),
+        );
+        let global = tempfile::tempdir().expect("global root");
+        let workspace = tempfile::tempdir().expect("workspace root");
+        let path = workspace.path().join("config.toml");
+        let key = format!("plugins.{namespace}.pair");
+        let mut store =
+            ConfigStore::open(&orbit_common::Env::capture(), ConfigScope::Workspace, &path)
+                .expect("open store");
+
+        store.set_value(&key, "[1, \"a\"]").expect("stage tuple");
+        store
+            .validate_workspace_for_set(&key, global.path())
+            .unwrap_or_else(|error| panic!("{uri} accepts a matching tuple: {error}"));
+        store
+            .set_value(&key, "[\"a\", 1]")
+            .expect("stage reversed tuple");
+        let error = store
+            .validate_workspace_for_set(&key, global.path())
+            .expect_err("each tuple position is checked");
+        assert!(error.to_string().contains(&key), "{uri}: {error}");
+    }
+}
+
 /// The error one load of the workspace config `body` returns, with an empty
 /// global root.
 fn plugin_section_load_error(body: &str) -> String {

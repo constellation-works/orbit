@@ -1,6 +1,7 @@
 //! Dashboard task labels derived from persisted run input.
 
 use crate::app::run::job_run_task_ids as task_ids;
+use crate::app::task;
 use crate::{JobRun, OrbitError, OrbitRuntime};
 use orbit_types::task::is_valid_orb_task_id;
 use serde_json::{Value, json};
@@ -23,8 +24,7 @@ pub(super) fn task_titles<'a>(
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    Ok(runtime
-        .observe_task_metadata_for_ids(&ids)?
+    Ok(task::observe_task_metadata_for_ids(runtime, &ids)?
         .into_iter()
         .map(|task| (task.id, task.title))
         .collect())

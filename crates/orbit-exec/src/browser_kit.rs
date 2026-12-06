@@ -30,6 +30,7 @@ pub const PLAYWRIGHT_VERSION: &str = "1.64.0";
 /// The npm package screenshot pixel checks decode PNGs with, pinned in
 /// the kit's npm project so every host compares pixels with the same code.
 pub const PIXEL_HELPER_PACKAGE: &str = "pngjs";
+
 /// The exact [`PIXEL_HELPER_PACKAGE`] release this Orbit release installs.
 pub const PIXEL_HELPER_VERSION: &str = "7.0.0";
 
@@ -49,8 +50,11 @@ pub const VERIFICATION_FILE: &str = "orbit-kit.json";
 pub const MANAGED_ENV_SCRIPT_HEADER: &str = "# Managed by `orbit browser-kit`; edits are replaced.";
 
 const HEADLESS_SHELL_DIR_PREFIX: &str = "chromium_headless_shell-";
+
 const FFMPEG_DIR_PREFIX: &str = "ffmpeg-";
+
 const HEADLESS_SHELL_EXECUTABLE: &str = "chrome-headless-shell";
+
 const INSTALLATION_COMPLETE: &str = "INSTALLATION_COMPLETE";
 
 /// The kit's paths, rooted at one directory.

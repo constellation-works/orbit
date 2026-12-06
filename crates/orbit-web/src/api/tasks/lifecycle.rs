@@ -1,7 +1,7 @@
 //! Task approval, rejection, recovery, settlement and archival.
 
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::{
     DASHBOARD_TASK_REQUEUE, DASHBOARD_TASK_SETTLE_MERGED,
@@ -15,12 +15,12 @@ use super::request::{ApproveBody, ArchiveBody, RejectBody, RequeueBody};
 use super::writes::{self, WebTaskMutationMeta, run_audited_web_task_mutation};
 use crate::api::helpers;
 use crate::api::routines::{authorization_denied, authorized_caller};
+use crate::api::write_caller::WebWriteCaller;
 use crate::api::{OptionalJson, bad_request, blocking, map_runtime_error, validate_id};
 use crate::state::{DashboardState, WsCore};
 
 pub(in crate::api) async fn approve_task_action(
-    State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<ApproveBody>,
@@ -30,7 +30,7 @@ pub(in crate::api) async fn approve_task_action(
         Err(message) => return bad_request(message),
     };
     let id = id.to_string();
-    let meta = WebTaskMutationMeta::new(&state, &headers, "approve", Some(id.clone()), json!({}));
+    let meta = WebTaskMutationMeta::new(caller, "approve", Some(id.clone()), json!({}));
     writes::task_mutation_response(
         core,
         "task approval",
@@ -45,8 +45,7 @@ pub(in crate::api) async fn approve_task_action(
 }
 
 pub(in crate::api) async fn reject_task_action(
-    State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
     Json(body): Json<RejectBody>,
@@ -56,7 +55,7 @@ pub(in crate::api) async fn reject_task_action(
         Err(message) => return bad_request(message),
     };
     let id = id.to_string();
-    let meta = WebTaskMutationMeta::new(&state, &headers, "reject", Some(id.clone()), json!({}));
+    let meta = WebTaskMutationMeta::new(caller, "reject", Some(id.clone()), json!({}));
     writes::task_mutation_response(
         core,
         "task rejection",
@@ -83,6 +82,14 @@ pub(super) fn recovery_refusal(error: orbit_common::OrbitError, code: &'static s
             Json(json!({ "error": format!("task not found: {id}{}", guidance.as_deref().unwrap_or_default()), "code": "task_not_found" })),
         )
             .into_response(),
+        orbit_common::OrbitError::RequeueReasonRequired => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE,
+                "code": "requeue_reason_required"
+            })),
+        )
+            .into_response(),
         orbit_common::OrbitError::InvalidInput(message) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": message, "code": code })),
@@ -96,7 +103,7 @@ pub(super) fn recovery_refusal(error: orbit_common::OrbitError, code: &'static s
 /// stopped candidate from any open task.
 pub(in crate::api) async fn requeue_task_action(
     State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<RequeueBody>,
@@ -109,20 +116,9 @@ pub(in crate::api) async fn requeue_task_action(
         Err(message) => return bad_request(message),
     };
     let reason = body.reason.unwrap_or_default();
-    if reason.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({
-                "error": "requeue needs a reason; it is recorded with the decision",
-                "code": "requeue_reason_required"
-            })),
-        )
-            .into_response();
-    }
     let discard = body.discard_candidate;
     let mut meta = WebTaskMutationMeta::new(
-        &state,
-        &headers,
+        caller,
         "requeue",
         Some(id.clone()),
         json!({ "discard_candidate": discard }),
@@ -152,7 +148,7 @@ pub(in crate::api) async fn requeue_task_action(
 /// `POST /tasks/:id/settle-merged` — operator-gated settle from a merged PR.
 pub(in crate::api) async fn settle_merged_task_action(
     State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
 ) -> Response {
@@ -164,13 +160,7 @@ pub(in crate::api) async fn settle_merged_task_action(
         Ok(id) => id.to_string(),
         Err(message) => return bad_request(message),
     };
-    let mut meta = WebTaskMutationMeta::new(
-        &state,
-        &headers,
-        "settle_merged",
-        Some(id.clone()),
-        json!({}),
-    );
+    let mut meta = WebTaskMutationMeta::new(caller, "settle_merged", Some(id.clone()), json!({}));
     meta.role = Some(DASHBOARD_ACTOR.to_string());
     let result = helpers::blocking_join("task settle-merged", move || {
         run_audited_web_task_mutation(
@@ -200,8 +190,7 @@ pub(in crate::api) async fn settle_merged_task_action(
 }
 
 pub(in crate::api) async fn archive_task_action(
-    State(state): State<DashboardState>,
-    headers: HeaderMap,
+    caller: WebWriteCaller,
     WsCore(core): WsCore,
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<ArchiveBody>,
@@ -213,8 +202,7 @@ pub(in crate::api) async fn archive_task_action(
     let archived_id = id.to_string();
     let force = body.force;
     let meta = WebTaskMutationMeta::new(
-        &state,
-        &headers,
+        caller,
         "archive",
         Some(archived_id.clone()),
         json!({ "force": force }),

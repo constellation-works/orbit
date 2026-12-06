@@ -61,6 +61,11 @@ elif [[ ! -s AGENTS.md ]]; then
   fail=1
 fi
 
+if ! discovered_guides=$(find crates -mindepth 2 -name AGENTS.md); then
+  echo "crate-agent-guides: failed to discover guides under crates/" >&2
+  exit 1
+fi
+
 # Any AGENTS.md at the root or under crates/ — required or not — is a regular
 # file, its CLAUDE.md imports it, and the two fit the size budget.
 while IFS= read -r guide; do
@@ -90,13 +95,20 @@ while IFS= read -r guide; do
     echo "crate-agent-guides: $guide and its CLAUDE.md are $size bytes; the budget is $limit"
     fail=1
   fi
-done < <({ echo AGENTS.md; find crates -mindepth 2 -maxdepth 2 -name AGENTS.md; } | sort -u)
+done < <({ echo AGENTS.md; printf '%s\n' "$discovered_guides"; } | sort -u)
 
 # Relative links inside each guide must resolve, so an example module renamed
 # out from under a guide fails here instead of misleading the next agent.
 for guide in "${guides[@]}"; do
   [[ -f "$guide" ]] || continue
   guide_dir="$(dirname "$guide")"
+  scan_status=0
+  links=$(rg -o '\]\(([^)]+)\)' --replace '$1' --no-line-number --no-filename "$guide") || scan_status=$?
+  if (( scan_status > 1 )); then
+    echo "crate-agent-guides: failed to scan links in $guide (rg exit $scan_status)" >&2
+    fail=1
+    continue
+  fi
   while IFS= read -r target; do
     [[ -z "$target" ]] && continue
     case "$target" in
@@ -108,7 +120,7 @@ for guide in "${guides[@]}"; do
       echo "crate-agent-guides: $guide links to '$target', which does not resolve"
       fail=1
     fi
-  done < <(rg -o '\]\(([^)]+)\)' --replace '$1' --no-line-number --no-filename "$guide" || true)
+  done <<< "$links"
 done
 
 if [[ "$fail" -ne 0 ]]; then

@@ -148,16 +148,32 @@ object, removing a root type constraint, and inserting a provably disjoint
    modes do not fetch the unpublished version or prove its install/signature
    chain; the default smoke still provides that proof after npm publication.
 
-6. **Commit and merge the release preparation to `agent-main`.** Keep the
-   Cargo, npm, and `server.json` version bumps, lockfile refresh, and any smoke
-   update together.
+6. **Land the release preparation on `agent-main` through a pull request.**
+   Keep the Cargo, npm, and `server.json` version bumps, lockfile refresh, and
+   any smoke update together. Four required PR checks gate that merge:
+   `Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, and
+   `Test shard 3/3`. The `agent-main` ruleset requires all four before merge
+   and blocks merge commits, so squash or rebase the PR once they pass. Step 7
+   tags the commit that lands.
 
-7. **Tag the release commit on `agent-main`.**
+7. **Tag the release commit on `agent-main`.** A squash or rebase merge writes a
+   new commit, so the PR head and your local `HEAD` are not the release. Read
+   the landed commit from GitHub
+   (`gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`), put it in
+   `release`, and tag that SHA explicitly. The block stops before tagging or
+   pushing unless the fetched `origin/agent-main` contains it.
 
    ```bash
-   git tag -a vX.Y.Z -m "orbit vX.Y.Z"
+   git fetch origin &&
+   release=<merged-commit-sha> &&
+   git merge-base --is-ancestor "$release" origin/agent-main &&
+   git tag -a vX.Y.Z -m "orbit vX.Y.Z" "$release" &&
    git push origin vX.Y.Z
    ```
+
+   A failed `is-ancestor` means the SHA is not on `agent-main`, usually the PR
+   head instead of the landed commit. Fix `release`; a pushed wrong tag starts
+   the release workflow and needs a new patch release.
 
    The metadata step accepts only `vMAJOR.MINOR.PATCH`, optionally followed
    by a prerelease suffix such as `-rc.1`; it rejects other tags before
@@ -190,14 +206,19 @@ object, removing a root type constraint, and inserting a provably disjoint
      A failed Linux leg holds back the desktop assets until it's fixed and
      re-run. These jobs run beside the CLI release and never block it.
 
-   Review the result of every job, but treat CI as informational on
-   `agent-main`: no job is a merge gate. Failures are queued for asynchronous
-   remediation by the `qa-sweep` auto-task. Then
-   follow [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to
-   open a promotion PR for the tagged release commit (not the
-   moving `agent-main` tip) into `main`, and
-   [§10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree) to
-   confirm `main` holds that commit, in the same session.
+   Review the result of every job. These jobs run after the tag exists, so they
+   are not PR checks and cannot gate the release preparation PR; the four
+   required checks in step 6 are the merge gates on `agent-main`. No sweep is
+   guaranteed to queue a failed job: `qa-sweep` validates recent changes by
+   hand, not CI results, and the `ci-failure-sweep` routine that files GitHub
+   Actions failures is seeded disabled and applies its own current-failure
+   rules. For each failed job, verify that an open repair task covers it, or
+   file one. The desktop jobs never block the CLI release, so a desktop failure
+   does not hold steps 9 and 10 or the promotion. Promotion waits for the
+   applicable CLI checks: every bullet except the desktop one. On a prerelease
+   tag the Homebrew tap update is skipped by design, since `bump-homebrew-tap`
+   runs only when `prerelease` is `false`; that skipped result is expected, not
+   a failure.
 
 9. **Publish npm manually** from the merged commit:
 
@@ -207,6 +228,8 @@ object, removing a root type constraint, and inserting a provably disjoint
    # Enter the OTP from your authenticator when prompted.
    ```
 
+   Publish once the GitHub Release exists: the `publish-release` job of step 8
+   creates it, and the tap and installer smokes do not have to finish first.
    Manual publication cannot use GitHub OIDC provenance. Keep the interval
    between the GitHub Release and npm publish short; plugin MCP configs pin
    `@orbit-tools/cli@<version>`, so a marketplace or plugin install before npm
@@ -224,6 +247,14 @@ object, removing a root type constraint, and inserting a provably disjoint
    with the release tag in its `tag` input. The tag-triggered run often starts
    before npm publish and is expected to fail its version assertion; the
    post-publish versioned run must be green.
+
+   Once this versioned run is green, and the applicable step 8 CLI checks are
+   green too, follow
+   [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to open a
+   promotion PR for the tagged release commit (not the moving `agent-main`
+   tip) into `main`, and
+   [§10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree) to confirm
+   `main` holds that commit, in the same session.
 
 11. **Submit the Cursor marketplace listing manually.** See
     [Cursor marketplace listing](#cursor-marketplace-listing).
@@ -303,11 +334,30 @@ public, a repository maintainer may manually dispatch the
 3. Review the public readback step. It verifies the registry name, version,
    npm package, and fixed `mcp serve` package arguments after publishing.
 
-The workflow's only credential is the repository Actions secret
-`MCP_REGISTRY_PAT_TOKEN`. Keep it dedicated to this purpose: it is used only
-for the GitHub membership preflight and the official `mcp-publisher login
-github --token` exchange. Do not substitute a personal `gh` credential or the
-Homebrew TAP token, and never paste the PAT into workflow inputs or logs.
+The workflow uses four credential instances across three kinds:
+
+- `MCP_REGISTRY_PAT_TOKEN` is the manually provisioned repository Actions
+  secret. Keep it dedicated to this purpose: it is used only for the GitHub
+  membership preflight and the Registry GitHub token exchange. Do not
+  substitute a personal `gh` credential or the Homebrew TAP token, and never
+  paste the PAT into workflow inputs or logs.
+- `GITHUB_TOKEN` is the read-only token GitHub Actions issues separately to
+  each job. The `verify-release` job uses its token for the GitHub Release and
+  tag lookups. The `publish` job uses its own token when the pinned
+  `actions/checkout` action checks out the verified commit; its `token` input
+  defaults to `github.token`.
+- The short-lived Registry token, issued by the exchange, is the publish
+  credential. The publish step uses it and nothing else.
+
+Only those two steps receive the PAT, as a step environment variable. Each
+script unexports it so no child inherits it. Curl reads the membership
+Authorization header and the Registry exchange JSON body from stdin; the PAT
+never appears in a child environment or process argument. The exchange returns
+a short-lived Registry token, which the workflow saves in the pinned
+publisher's private token-file format. The publish step runs with no PAT in its
+environment, uses that token, and deletes the file afterwards.
+`scripts/test-mcp-registry-publish-workflow.sh` checks this handoff offline with
+synthetic credentials; run it after any edit to the workflow.
 
 The preflight calls GitHub's active organization-memberships endpoint and
 requires the selected `constellation-works` membership to be `active` with
@@ -324,9 +374,13 @@ selected membership state and role, never tokens, authorization headers, raw
 JWTs, or raw authentication responses.
 
 The workflow downloads `mcp-publisher` v1.8.1 for Linux amd64 and verifies its
-SHA-256 before validating metadata, authenticating, and publishing. It is safe
-to rerun only after resolving a failed preflight or public-readback error; npm
-versions and release tags are immutable.
+SHA-256 before validating metadata, authenticating, and publishing. An HTTP
+lookup failure, invalid membership JSON, or selected membership missing its
+state or role prints the fixed `GitHub membership lookup failed` diagnostic;
+parser output and the response body are not logged. Login and publish failures
+also print fixed messages instead of the tool's output. It is safe to rerun only
+after resolving a failed preflight or public-readback error; npm versions and
+release tags are immutable.
 
 ## Continuous npm-install verification
 

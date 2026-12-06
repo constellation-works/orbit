@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_types::desktop::*;
 use orbit_types::task::{TASK_EVENTS_FILE_NAME, TaskDecision};
 use serde_json::{Value, json};
@@ -38,8 +39,7 @@ fn rewrite_receipt(
 fn desktop_redacts_before_receipt_and_preserves_retries() {
     let (_root, runtime) = test_runtime();
     let session = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("create"), None, None, &session)
+    let snapshot = task::desktop_task_write(&runtime, create("create"), None, None, &session)
         .unwrap()
         .snapshot;
     let secret = "abc123def456ghi789SECRETTOKEN";
@@ -51,16 +51,12 @@ fn desktop_redacts_before_receipt_and_preserves_retries() {
             comment: format!("Authorization: Bearer {secret}"),
         },
     };
-    let once = runtime
-        .desktop_task_write(request.clone(), None, None, &session)
-        .unwrap();
-    let twice = runtime
-        .desktop_task_write(request, None, None, &session)
-        .unwrap();
+    let once = task::desktop_task_write(&runtime, request.clone(), None, None, &session).unwrap();
+    let twice = task::desktop_task_write(&runtime, request, None, None, &session).unwrap();
     assert!(twice.replayed);
     assert_eq!(once.snapshot.revision, twice.snapshot.revision);
     assert!(
-        !runtime.get_task_comments(&snapshot.task.id).unwrap()[0]
+        !task::get_task_comments(&runtime, &snapshot.task.id).unwrap()[0]
             .message
             .contains(secret)
     );
@@ -71,8 +67,7 @@ fn desktop_redacts_before_receipt_and_preserves_retries() {
 fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
     let (_root, runtime) = test_runtime();
     let agent = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("legacy-create"), None, None, &agent)
+    let snapshot = task::desktop_task_write(&runtime, create("legacy-create"), None, None, &agent)
         .unwrap()
         .snapshot;
     let old_payload = format!(
@@ -104,24 +99,22 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
     rewrite_receipt(&runtime, &snapshot.task.id, |row| {
         row.as_object_mut().unwrap().remove("decision");
     });
-    let committed = runtime
-        .desktop_task_snapshot(&snapshot.task.id, &agent)
-        .unwrap();
-    let result = runtime
-        .desktop_task_write(
-            DesktopTaskRequest {
-                request_id: "legacy-edit".into(),
-                operation: DesktopTaskOperation::Edit {
-                    id: snapshot.task.id,
-                    expected_revision: snapshot.revision,
-                    fields,
-                },
+    let committed = task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent).unwrap();
+    let result = task::desktop_task_write(
+        &runtime,
+        DesktopTaskRequest {
+            request_id: "legacy-edit".into(),
+            operation: DesktopTaskOperation::Edit {
+                id: snapshot.task.id,
+                expected_revision: snapshot.revision,
+                fields,
             },
-            None,
-            None,
-            &agent,
-        )
-        .unwrap();
+        },
+        None,
+        None,
+        &agent,
+    )
+    .unwrap();
     assert!(
         result.replayed,
         "the persisted old payload remains the same request"
@@ -135,8 +128,7 @@ fn desktop_legacy_edit_receipt_survives_status_contract_extension() {
 fn desktop_typed_receipts_control_runtime_and_store_replay() {
     let (_root, runtime) = test_runtime();
     let agent = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("typed-create"), None, None, &agent)
+    let snapshot = task::desktop_task_write(&runtime, create("typed-create"), None, None, &agent)
         .unwrap()
         .snapshot;
     let request = DesktopTaskRequest {
@@ -155,7 +147,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
         actor: "codex".into(),
         request_id: request.request_id.clone(),
         payload_digest: orbit_common::security::release::sha256_hex(
-            &serde_json::to_vec(&request).unwrap(),
+            serde_json::to_vec(&request).unwrap(),
         ),
         expected_revision: snapshot.revision,
         fields: match &request.operation {
@@ -167,10 +159,8 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
         status: None,
         append_history: Vec::new(),
     };
-    runtime
-        .desktop_task_write(request.clone(), None, None, &agent)
-        .unwrap();
-    let history = runtime.get_task_history(&snapshot.task.id).unwrap();
+    task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
+    let history = task::get_task_history(&runtime, &snapshot.task.id).unwrap();
     let entry = history
         .iter()
         .find(|h| h.event == "desktop_mutation")
@@ -221,10 +211,8 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
                 _ => unreachable!(),
             }
         });
-        let before = runtime
-            .desktop_task_snapshot(&snapshot.task.id, &agent)
-            .unwrap();
-        let core_result = runtime.desktop_task_write(request.clone(), None, None, &agent);
+        let before = task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent).unwrap();
+        let core_result = task::desktop_task_write(&runtime, request.clone(), None, None, &agent);
         let store_result = store.apply_desktop_task_mutation(&snapshot.task.id, &params);
         match shape {
             "typed" | "legacy" => {
@@ -265,8 +253,7 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
             }
         }
         assert_eq!(
-            runtime
-                .desktop_task_snapshot(&snapshot.task.id, &agent)
+            task::desktop_task_snapshot(&runtime, &snapshot.task.id, &agent)
                 .unwrap()
                 .revision,
             before.revision,
@@ -281,17 +268,23 @@ fn desktop_typed_receipts_control_runtime_and_store_replay() {
 fn desktop_refuses_resident_records_that_need_redaction() {
     let (_root, runtime) = test_runtime();
     let session = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("resident-redaction-create"), None, None, &session)
-        .unwrap()
-        .snapshot;
+    let snapshot = task::desktop_task_write(
+        &runtime,
+        create("resident-redaction-create"),
+        None,
+        None,
+        &session,
+    )
+    .unwrap()
+    .snapshot;
     let id = snapshot.task.id.clone();
-    let comments_before = runtime.get_task_comments(&id).unwrap().len();
+    let comments_before = task::get_task_comments(&runtime, &id).unwrap().len();
     let secret = "abc123def456ghi789SECRETTOKEN";
     // The bearer shape is one redact_all recognizes, as in the plain-comment case above.
     let quote = format!("Authorization: Bearer {secret}");
     let record = json!({"kind": "resident.answer", "quote": quote}).to_string();
-    let error = match runtime.desktop_task_write(
+    let error = match task::desktop_task_write(
+        &runtime,
         DesktopTaskRequest {
             request_id: "resident-redaction".into(),
             operation: DesktopTaskOperation::Comment {
@@ -312,12 +305,11 @@ fn desktop_refuses_resident_records_that_need_redaction() {
         "refused by the redaction check, not by a later rewrite: {error}"
     );
     assert_eq!(
-        runtime.get_task_comments(&id).unwrap().len(),
+        task::get_task_comments(&runtime, &id).unwrap().len(),
         comments_before
     );
     assert_eq!(
-        runtime
-            .desktop_task_snapshot(&id, &session)
+        task::desktop_task_snapshot(&runtime, &id, &session)
             .unwrap()
             .revision,
         snapshot.revision,
@@ -328,10 +320,15 @@ fn desktop_refuses_resident_records_that_need_redaction() {
 fn desktop_replays_pre_upgrade_redacted_resident_comment() {
     let (_root, runtime) = test_runtime();
     let agent = session(false);
-    let snapshot = runtime
-        .desktop_task_write(create("legacy-resident-create"), None, None, &agent)
-        .unwrap()
-        .snapshot;
+    let snapshot = task::desktop_task_write(
+        &runtime,
+        create("legacy-resident-create"),
+        None,
+        None,
+        &agent,
+    )
+    .unwrap()
+    .snapshot;
     let id = snapshot.task.id.clone();
     let secret = "abc123def456ghi789SECRETTOKEN";
     let comment =
@@ -359,7 +356,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
                 actor: "codex".into(),
                 request_id: request.request_id.clone(),
                 payload_digest: orbit_common::security::release::sha256_hex(
-                    &serde_json::to_vec(&old_request).unwrap(),
+                    serde_json::to_vec(&old_request).unwrap(),
                 ),
                 expected_revision: snapshot.revision.clone(),
                 fields: DesktopTaskFields::default(),
@@ -370,12 +367,10 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
             },
         )
         .unwrap();
-    let comments = runtime.get_task_comments(&id).unwrap();
-    let history = runtime.get_task_history(&id).unwrap();
-    let committed = runtime.desktop_task_snapshot(&id, &agent).unwrap();
-    let replay = runtime
-        .desktop_task_write(request.clone(), None, None, &agent)
-        .unwrap();
+    let comments = task::get_task_comments(&runtime, &id).unwrap();
+    let history = task::get_task_history(&runtime, &id).unwrap();
+    let committed = task::desktop_task_snapshot(&runtime, &id, &agent).unwrap();
+    let replay = task::desktop_task_write(&runtime, request.clone(), None, None, &agent).unwrap();
     assert!(replay.replayed);
     assert_eq!(replay.snapshot.revision, committed.revision);
     assert_eq!(comments.len(), 1);
@@ -387,8 +382,7 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
         *comment = json!({"kind": "resident.answer", "quote": format!("different Authorization: Bearer {secret}")}).to_string();
     }
     assert!(
-        runtime
-            .desktop_task_write(conflict, None, None, &agent)
+        task::desktop_task_write(&runtime, conflict, None, None, &agent)
             .unwrap_err()
             .to_string()
             .contains("different payload")
@@ -396,21 +390,153 @@ fn desktop_replays_pre_upgrade_redacted_resident_comment() {
     let mut fresh = request;
     fresh.request_id = "fresh-resident".into();
     assert!(
-        runtime
-            .desktop_task_write(fresh, None, None, &agent)
+        task::desktop_task_write(&runtime, fresh, None, None, &agent)
             .unwrap_err()
             .to_string()
             .contains("sensitive text")
     );
     assert_eq!(
-        runtime.get_task_comments(&id).unwrap().len(),
+        task::get_task_comments(&runtime, &id).unwrap().len(),
         comments.len()
     );
-    assert_eq!(runtime.get_task_history(&id).unwrap().len(), history.len());
     assert_eq!(
-        runtime.desktop_task_snapshot(&id, &agent).unwrap().revision,
+        task::get_task_history(&runtime, &id).unwrap().len(),
+        history.len()
+    );
+    assert_eq!(
+        task::desktop_task_snapshot(&runtime, &id, &agent)
+            .unwrap()
+            .revision,
         committed.revision
     );
+}
+
+// A session's guarded task write owes a `task.mutation` row naming the task it
+// wrote. An applied write records success; a lost revision race or a
+// pre-mutation refusal answers normally but records an unapplied outcome.
+fn desktop_tool_write_audit_records_target_task() {
+    use orbit_engine::HostEnvironment;
+    use orbit_tools::ToolContext;
+    use orbit_types::task::TaskWriteSurface;
+    use orbit_types::telemetry::AuditEventStatus;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let (_root, runtime) = test_runtime();
+    let workspace = runtime.paths().repo_root.display().to_string();
+    let call = |name: &str, input: Value| {
+        orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+            name,
+            input,
+            ToolContext {
+                session_context: ToolSessionContext {
+                    effective_capabilities: [McpCapability::Operator].into(),
+                    write_surface: Some(TaskWriteSurface::Mcp),
+                    ..ToolSessionContext::default()
+                },
+                ..ToolContext::default()
+            },
+        )
+    };
+    let created = call(
+        "orbit.task.add",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-create",
+            "title": "Audit target", "description": "bounded",
+            "acceptance_criteria": ["verified behavior"]}),
+    )
+    .unwrap();
+    let id = created["snapshot"]["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let applied = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-applied",
+            "id": id, "expected_revision": created["snapshot"]["revision"],
+            "comment": "applied guarded comment"}),
+    )
+    .unwrap();
+    assert_eq!(applied["snapshot"]["task"]["id"], id, "{applied}");
+    assert_ne!(
+        applied["snapshot"]["revision"], created["snapshot"]["revision"],
+        "{applied}"
+    );
+    let stale = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-stale",
+            "id": id, "expected_revision": "stale-revision", "comment": "lost the race"}),
+    )
+    .unwrap();
+    assert_eq!(stale["conflict"]["code"], "revision_conflict", "{stale}");
+    let refused = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-refused",
+            "id": id, "expected_revision": applied["snapshot"]["revision"], "comment": ""}),
+    )
+    .unwrap();
+    assert_eq!(refused["mutation_applied"], false, "{refused}");
+    let missing_id = "ZZZZ-99999";
+    let missing = call(
+        "orbit.task.update",
+        json!({"workspace": workspace, "model": "codex", "request_id": "audit-missing",
+            "id": missing_id, "expected_revision": "missing-task-revision",
+            "comment": "comment on missing task"}),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            &missing,
+            orbit_common::OrbitError::NotFound {
+                kind: orbit_common::NotFoundKind::Task,
+                id,
+                ..
+            } if id == missing_id
+        ),
+        "{missing:?}"
+    );
+
+    let rows = orbit_core::app::audit::list_audit_events(
+        &runtime,
+        None,
+        Some("task.mutation".to_string()),
+        None,
+        None,
+        20,
+    )
+    .unwrap();
+    let desktop: Vec<_> = rows
+        .iter()
+        .filter(|row| row.subcommand.as_deref() == Some("desktop_write"))
+        .collect();
+    assert_eq!(desktop.len(), 5, "{rows:?}");
+    for row in &desktop {
+        if row
+            .error_message
+            .as_deref()
+            .is_some_and(|message| message.contains(missing_id))
+        {
+            assert_eq!(row.target_id.as_deref(), Some(missing_id), "{row:?}");
+            assert_eq!(row.status, AuditEventStatus::Failure, "{row:?}");
+            assert_ne!(row.exit_code, 0, "{row:?}");
+        } else {
+            assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
+        }
+    }
+    let statuses: Vec<_> = desktop.iter().map(|row| row.status).collect();
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|s| **s == AuditEventStatus::Success)
+            .count(),
+        2,
+        "{rows:?}"
+    );
+    for row in desktop
+        .iter()
+        .filter(|row| row.status != AuditEventStatus::Success)
+    {
+        assert_ne!(row.exit_code, 0, "{row:?}");
+        assert!(row.error_message.is_some(), "{row:?}");
+    }
 }
 
 // Related boundary scenarios share the isolated table fixture.
@@ -420,5 +546,6 @@ crate::scenario_table!(
     desktop_legacy_edit_receipt_survives_status_contract_extension,
     desktop_typed_receipts_control_runtime_and_store_replay,
     desktop_refuses_resident_records_that_need_redaction,
-    desktop_replays_pre_upgrade_redacted_resident_comment
+    desktop_replays_pre_upgrade_redacted_resident_comment,
+    desktop_tool_write_audit_records_target_task
 );

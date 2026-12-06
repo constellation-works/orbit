@@ -33,7 +33,7 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::run_git;
 use orbit_types::task::{DECISION_ANSWERED_EVENT, Task, TaskHistoryEntry};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::admission::OPERATOR_TOOL_CLASSIFICATIONS;
 use super::note::{NOTES, NOTES_DROPPED};
@@ -43,6 +43,7 @@ use super::{
     VALIDATION_TOOL_WARNINGS,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Prepared-snapshot fields: the mode prepare chose, why a full pilot was
 /// chosen when a prior assessment exists, and that assessment's id.
@@ -208,7 +209,7 @@ pub(super) fn plan(
         Some(true) => return Ok(RecheckPlan::full("footprint_moved", prior_id)),
         Some(false) => {}
     }
-    let history = runtime.get_task_history(&task.id)?;
+    let history = task::get_task_history(runtime, &task.id)?;
     let diff = task_diff(basis, task, &history, comment.at);
     if let Some(reason) = unbounded_scope(&diff) {
         return Ok(RecheckPlan::full(reason, prior_id));
@@ -598,21 +599,4 @@ pub(super) fn mark_full(assessment: &mut Value, reason: Option<&str>, prior: Opt
             None => fields.remove(MODE_REASON),
         };
     }
-}
-
-/// The partition field listing each re-check task's input.
-pub(super) fn partition_rechecks<'a>(
-    ids: impl Iterator<Item = &'a String>,
-    snapshots: &[Value],
-) -> Option<Map<String, Value>> {
-    let rechecks = ids
-        .filter_map(|id| {
-            snapshots
-                .iter()
-                .find(|snapshot| snapshot["task_id"].as_str() == Some(id.as_str()))
-                .and_then(|snapshot| snapshot.get(RECHECK))
-                .map(|input| (id.clone(), input.clone()))
-        })
-        .collect::<Map<_, _>>();
-    (!rechecks.is_empty()).then_some(rechecks)
 }

@@ -39,6 +39,9 @@ pub(crate) const RIGHTS: &[EnumValue] = &[
     EnumValue::plain("recover"),
     EnumValue::plain("promote_held"),
     EnumValue::plain("answer_triage"),
+    EnumValue::plain("jobs"),
+    EnumValue::plain("config"),
+    EnumValue::plain("auto_task"),
 ];
 
 const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
@@ -55,6 +58,24 @@ const TASK_ID: ParamSpec = required(both(
     "The mandate's assignment task",
 ));
 
+/// `show` accepts a mandate task or a configured standing seat name.
+const SHOW_TARGET: ParamSpec = required(both(
+    "task_id",
+    ParamType::String,
+    "A mandate assignment task, or a configured standing seat name. A seat with no live mandate returns that empty-seat state (between_shifts, paused, stopped or fill_failed) and a null task_id.",
+    CliArgKind::Positional,
+    "Mandate task or configured seat name",
+));
+
+/// `pause` and `resume` accept a seat name; the other actions need a mandate.
+const CONTROL_TARGET: ParamSpec = required(both(
+    "task_id",
+    ParamType::String,
+    "A mandate assignment task. Pause and resume also accept a configured standing seat name; stop, wake, takeover and release need the mandate task.",
+    CliArgKind::Positional,
+    "Mandate task, or a seat name for pause and resume",
+));
+
 const GRANT_PARAMS: &[ParamSpec] = &[
     TASK_ID,
     both(
@@ -62,7 +83,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage), repeatable",
+        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage, jobs, config, auto_task), repeatable",
     ),
     both(
         "workspaces",
@@ -121,11 +142,16 @@ const SHOW: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Show,
     cli_path: &["show"],
     tool_name: "orbit.resident.show",
-    tool_description: "Show one resident mandate, its effective authority, latest checkpoint, live cycle and state. Read-only. Returned fields: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
-    cli_about: "Show a resident mandate with its authority and grant history",
+    tool_description: concat!(
+        "Show one mandate task or configured seat with authority, checkpoint and state. ",
+        "An empty seat reports between_shifts, paused, stopped or fill_failed with task_id null. ",
+        "A live mandate is returned with its task_id and seat_status, which may be fill_failed ",
+        "while its opening is unfinished. Read-only.",
+    ),
+    cli_about: "Show a resident mandate or standing seat, with its authority and state",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
-    params: &[&[TASK_ID], ATTRIBUTION],
+    params: &[&[SHOW_TARGET], ATTRIBUTION],
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
@@ -145,8 +171,13 @@ const LIST: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::List,
     cli_path: &["list"],
     tool_name: "orbit.resident.list",
-    tool_description: "List the workspace's resident mandates (tasks tagged resident): each with its state, goal, deadline, effective rights and workspaces, authority revision and open grant request count. Ended mandates only with include_ended. Read-only.",
-    cli_about: "List resident mandates",
+    tool_description: concat!(
+        "List resident mandate tasks and configured standing seats. Rows include ",
+        "state, seat, goal, deadline, effective rights, workspaces, authority revision ",
+        "and open grant count. Empty seats report between_shifts, paused, stopped or ",
+        "fill_failed. Pass include_ended for ended mandates. Read-only.",
+    ),
+    cli_about: "List resident mandates and standing seats",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
     params: &[LIST_PARAMS, ATTRIBUTION],
@@ -318,20 +349,20 @@ pub(crate) const CONTROL_ACTIONS: &[EnumValue] = &[
 ];
 
 const CONTROL_PARAMS: &[ParamSpec] = &[
-    TASK_ID,
+    CONTROL_TARGET,
     required(both(
         "action",
         ParamType::Enum(CONTROL_ACTIONS),
-        "pause (active to paused: no new cycle), resume (paused to active), stop (ends the mandate: no new cycle, then the assignment moves to review), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active).",
+        "pause (active mandate to paused, or pause a configured seat so no next shift opens), resume (paused mandate to active, or resume a paused or stopped seat), stop (ends the mandate: no new cycle, then the assignment moves to review; that seat stays empty until resume names the seat), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active). Stop, wake, takeover and release take a mandate task, not a seat name.",
         CliArgKind::Positional,
         "pause, resume, stop, wake, takeover or release",
     )),
     required(free_text(both(
         "reason",
         ParamType::String,
-        "Why, recorded in the assignment's history with the caller.",
+        "Why. On a mandate, recorded in the assignment's history with the caller. When pause or resume names a seat and moves no live mandate, stored on the seat with the caller; the reply includes seat and the live task_id, or null when the seat is empty.",
         CliArgKind::flag("reason"),
-        "Why, recorded in the history with the caller",
+        "Why; an empty-seat pause or resume stores this on the seat",
     ))),
     both(
         "status_request",
@@ -353,8 +384,12 @@ const CONTROL: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Control,
     cli_path: &["control"],
     tool_name: "orbit.resident.control",
-    tool_description: "Control a resident mandate's firing: pause, resume, stop, wake, takeover or release. Rules, states and output: the orbit skill's manager-oversight.md reference, section `Control a resident, and take one over`.",
-    cli_about: "Pause, resume, stop, wake, take over or release a resident",
+    tool_description: concat!(
+        "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and ",
+        "resume also accept configured seat names. Empty-seat pause or resume saves ",
+        "its reason on the seat and returns seat with task_id null.",
+    ),
+    cli_about: "Pause or resume a mandate or seat; stop, wake, take over or release a mandate",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[CONTROL_PARAMS, ATTRIBUTION],

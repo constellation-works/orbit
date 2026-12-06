@@ -3,15 +3,20 @@
 //! exclusion (ORB-14256, ORB-12768).
 
 use orbit_tools::plugin::{
-    McpBackend, McpExpectedTool, PluginBackend, PluginBackendSpec, PluginTool, PluginToolBinding,
+    McpBackend, McpExpectedTool, PluginBackend, PluginBackendSpec, PluginProgramGrants, PluginTool,
+    PluginToolBinding,
 };
-use orbit_tools::{Tool, ToolContext};
+use orbit_tools::{
+    DeterministicStepPrograms, Tool, ToolCaller, ToolContext, WitnessedProgramGrant,
+};
 use orbit_types::plugin::{
     PluginExecutionKind, PluginGrant, PluginGrantSet, PluginPermissions, PluginProvenance,
     PluginSandbox,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // The child reports the environment it actually received. The exec and MCP
@@ -89,6 +94,140 @@ else:
         send({"jsonrpc": "2.0", "id": request["id"], "result": result})
 "#;
 
+struct FollowFixture {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    link: PathBuf,
+    original: PathBuf,
+    updated: PathBuf,
+    spec: PluginBackendSpec,
+    ctx: ToolContext,
+}
+
+impl FollowFixture {
+    fn new() -> Self {
+        // Seatbelt grants write access to OS scratch, so keep the trusted
+        // links outside it. Linux plugins have no ambient scratch write root.
+        let temp = if cfg!(target_os = "macos") {
+            tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("fixture outside scratch")
+        } else {
+            tempfile::tempdir().expect("fixture root")
+        };
+        let root = temp.path().canonicalize().expect("physical root");
+        let plugin_root = root.join("plugin");
+        std::fs::create_dir(&plugin_root).expect("create plugin directory");
+        let backend = plugin_root.join("backend.py");
+        let script = PROGRAM_BACKEND.replace(
+            r#""aliasprog": shutil.which("aliasprog") or "","#,
+            r#""aliasprog": __import__("subprocess").check_output(["aliasprog"], text=True).strip(),"#,
+        );
+        write_follow_exec(&backend, &script);
+        let original = root.join("program-v1");
+        let updated = root.join("program-v2");
+        write_follow_exec(&original, "#!/bin/sh\nprintf 'original\n'\n");
+        write_follow_exec(&updated, "#!/bin/sh\nprintf 'updated\n'\n");
+        let bin = root.join("bin");
+        std::fs::create_dir(&bin).expect("create PATH directory");
+        let link = bin.join("aliasprog");
+        std::os::unix::fs::symlink(&original, &link).expect("create program link");
+        let spec = PluginBackendSpec {
+            provenance: PluginProvenance {
+                name: "env-fixture".into(),
+                version: "1.0.0".into(),
+                manifest_digest: "fixture".into(),
+                grants: Vec::new(),
+            },
+            plugin_root,
+            global_root: root.join("global"),
+            state_dir: root.join("global/state/plugins/env-fixture"),
+            command: backend,
+            args: vec!["exec".into()],
+            timeout_ms: None,
+            sandbox: PluginSandbox::Default,
+            permissions: PluginPermissions::default(),
+            programs: vec!["aliasprog".into()],
+            program_paths: BTreeMap::from([("aliasprog".into(), original.clone())]),
+            followed_programs: BTreeMap::from([("aliasprog".into(), link.clone())]),
+            program_grant_store: Default::default(),
+            config: Default::default(),
+            grants: PluginGrantSet::default(),
+            secrets: Default::default(),
+        };
+        let ctx = ToolContext {
+            cwd: Some(root.to_string_lossy().into_owned()),
+            workspace_root: Some(root.clone()),
+            proc_spawn_environment: Some(vec![
+                ("HOME".into(), root.to_string_lossy().into_owned()),
+                ("PATH".into(), "/usr/bin:/bin".into()),
+            ]),
+            ..Default::default()
+        };
+        Self {
+            _temp: temp,
+            root,
+            link,
+            original,
+            updated,
+            spec,
+            ctx,
+        }
+    }
+
+    fn tool(spec: PluginBackendSpec, mcp: bool) -> PluginTool {
+        let binding = PluginToolBinding {
+            provenance: spec.provenance.clone(),
+            execution_kind: PluginExecutionKind::ReadOnly,
+            agent_callable: false,
+            diagnostic: None,
+        };
+        let backend = if mcp {
+            let mut spec = spec;
+            spec.args = vec!["mcp".into()];
+            PluginBackend::Mcp(Arc::new(McpBackend::new(
+                Arc::new(spec),
+                vec![McpExpectedTool {
+                    verb: "environment".into(),
+                    input_schema: None,
+                }],
+            )))
+        } else {
+            PluginBackend::Exec(Arc::new(spec))
+        };
+        PluginTool {
+            name: "env-fixture.environment".into(),
+            verb: "environment".into(),
+            description: "report the declared program's output".into(),
+            parameters: Vec::new(),
+            input_schema: None,
+            output_schema: None,
+            execution_kind: PluginExecutionKind::ReadOnly,
+            binding: Arc::new(binding),
+            backend,
+        }
+    }
+
+    fn attested(&self, spec: &PluginBackendSpec) -> ToolContext {
+        ToolContext {
+            caller: ToolCaller::DeterministicStep(DeterministicStepPrograms {
+                activity_allowed_programs: None,
+                witnessed: Some(WitnessedProgramGrant {
+                    plugin: spec.provenance.name.clone(),
+                    programs: Ok(PluginProgramGrants {
+                        programs: spec.program_paths.clone(),
+                        followed_programs: spec.followed_programs.clone(),
+                    }),
+                }),
+            }),
+            ..self.ctx.clone()
+        }
+    }
+
+    fn retarget(&self, target: &Path) {
+        std::fs::remove_file(&self.link).expect("unlink old program");
+        std::os::unix::fs::symlink(target, &self.link).expect("retarget program link");
+    }
+}
+
 #[test]
 fn caller_credentials_require_a_plugin_env_pass_request_and_grant_for_both_transports() {
     // A value available to the host but omitted by the caller's policy must
@@ -160,6 +299,8 @@ fn caller_credentials_require_a_plugin_env_pass_request_and_grant_for_both_trans
                 },
                 programs: Vec::new(),
                 program_paths: Default::default(),
+                followed_programs: Default::default(),
+                program_grant_store: Default::default(),
                 config: Default::default(),
                 grants,
                 secrets: Default::default(),
@@ -332,6 +473,8 @@ fn granted_program_directories_are_put_on_child_path_with_restricted_caller_path
                 ("goneprog".into(), gone_dir.join("goneprog")),
                 ("retargetedprog".into(), retarget_dir.join("retargetedprog")),
             ]),
+            followed_programs: Default::default(),
+            program_grant_store: Default::default(),
             config: Default::default(),
             grants: grants.clone(),
             secrets: Default::default(),
@@ -450,6 +593,8 @@ fn declared_program_reached_through_symlink_runs_recorded_file_by_name() {
         permissions: PluginPermissions::default(),
         programs: vec!["aliasprog".into()],
         program_paths: std::collections::BTreeMap::from([("aliasprog".into(), recorded.clone())]),
+        followed_programs: Default::default(),
+        program_grant_store: Default::default(),
         config: Default::default(),
         grants: grants.clone(),
         secrets: Default::default(),
@@ -605,6 +750,114 @@ fn bare_program_name_reaching_another_file_is_reported_and_not_followed() {
     );
 }
 
+fn write_follow_exec(path: &Path, script: &str) {
+    std::fs::write(path, script).expect("write fixture executable");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .expect("make fixture executable");
+}
+
+#[test]
+fn followed_program_runs_updated_file_for_agent_and_deterministic_calls() {
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "followed_program_runs_updated_file_for_agent_and_deterministic_calls",
+    ) {
+        return;
+    }
+    let fixture = FollowFixture::new();
+    let exec = FollowFixture::tool(fixture.spec.clone(), false);
+    let mcp = FollowFixture::tool(fixture.spec.clone(), true);
+    let step = fixture.attested(&fixture.spec);
+    for tool in [&exec, &mcp] {
+        assert_eq!(
+            tool.execute(&step, json!({})).expect("initial call")["aliasprog"],
+            "original"
+        );
+    }
+
+    fixture.retarget(&fixture.updated);
+    for tool in [&exec, &mcp] {
+        assert_eq!(
+            tool.execute(&step, json!({})).expect("retargeted call")["aliasprog"],
+            "updated"
+        );
+    }
+    std::fs::remove_file(&fixture.original).expect("updater removed old executable");
+    for tool in [&exec, &mcp] {
+        for ctx in [&step, &fixture.ctx] {
+            assert_eq!(
+                tool.execute(ctx, json!({})).expect("updated call")["aliasprog"],
+                "updated"
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_link(
+            fixture
+                .root
+                .join("global/plugins/.programs/env-fixture/aliasprog")
+        )
+        .expect("published program link"),
+        fixture.updated,
+    );
+}
+
+#[test]
+fn unfollowed_program_refuses_after_the_original_executable_is_removed() {
+    let fixture = FollowFixture::new();
+    let mut spec = fixture.spec.clone();
+    spec.followed_programs.clear();
+    let step = fixture.attested(&spec);
+    fixture.retarget(&fixture.updated);
+    std::fs::remove_file(&fixture.original).expect("updater removed old executable");
+
+    let error = FollowFixture::tool(spec, false)
+        .execute(&step, json!({}))
+        .expect_err("pinned grant must refuse");
+    assert!(error.to_string().contains(
+        "program 'aliasprog' is not granted to plugin 'env-fixture' for a deterministic step: its recorded path"
+    ), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("re-run `orbit plugin enable env-fixture`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn followed_program_refuses_a_plugin_writable_link_or_symlink_hop() {
+    let fixture = FollowFixture::new();
+    let mut spec = fixture.spec.clone();
+    spec.grants = PluginGrantSet::from_grants([PluginGrant::Fs]);
+    let grants = PluginProgramGrants {
+        programs: spec.program_paths.clone(),
+        followed_programs: spec.followed_programs.clone(),
+    };
+    spec.permissions.fs.write = vec![fixture.root.join("bin").to_string_lossy().into_owned()];
+    let error = spec
+        .validate_followed_programs(&fixture.ctx.env, Some(&fixture.root), &grants)
+        .expect_err("refuse follow consent in a writable directory");
+    assert!(error.to_string().contains("is plugin-writable"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("orbit plugin enable env-fixture --follow aliasprog"),
+        "{error}"
+    );
+
+    let writable = fixture.root.join("writable");
+    std::fs::create_dir(&writable).expect("create writable directory");
+    let hop = writable.join("hop");
+    std::os::unix::fs::symlink(&fixture.updated, &hop).expect("create writable hop");
+    fixture.retarget(&hop);
+    spec.permissions.fs.write = vec![writable.to_string_lossy().into_owned()];
+    let error = FollowFixture::tool(spec, false)
+        .execute(&fixture.ctx, json!({}))
+        .expect_err("refuse resolution through a writable directory");
+    assert!(error.to_string().contains("is plugin-writable"), "{error}");
+}
+
 /// Overlapping calls for one plugin namespace share the host's link directory.
 /// A call that arrives while another reconciles it must wait for that writer
 /// (bounded advisory lock), then both get a usable `PATH` link; a staging link
@@ -635,6 +888,8 @@ fn overlapping_child_environment_calls_serialize_program_link_publication() {
         permissions: PluginPermissions::default(),
         programs: vec!["aliasprog".into()],
         program_paths: std::collections::BTreeMap::from([("aliasprog".into(), program.clone())]),
+        followed_programs: Default::default(),
+        program_grant_store: Default::default(),
         config: Default::default(),
         grants,
         secrets: Default::default(),

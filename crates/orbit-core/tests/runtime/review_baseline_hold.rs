@@ -5,11 +5,9 @@
 //! tests the base fails too continues as known red instead, before the PR and
 //! before landing.
 
-use std::collections::HashMap;
-use std::path::Path;
-
 use chrono::Utc;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
@@ -22,6 +20,8 @@ use orbit_types::workflow::{
     ValidationOutcome, is_baseline_red_failure,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
 
 use super::review_before_landing::published;
 use super::review_gate_audit::Fixture;
@@ -32,19 +32,24 @@ use crate::scenarios::Outcome;
 /// wherever the candidate's file says so. The red check also logs each
 /// directory it ran in to [`CHECK_CWD_LOG`] in the Git common directory.
 const CHECK: &str = "sh check.sh";
+
 const CHECK_CWD_LOG: &str = "check-cwd.log";
+
 const RED: &str = "#!/bin/sh\npwd -P >> \"$(git rev-parse --path-format=absolute --git-common-dir)/check-cwd.log\"\n\
                    echo 'test suite::broken ... FAILED'\n\
                    if grep -q regressed candidate.txt; then echo 'test suite::regressed ... FAILED'; fi\n\
                    exit 1\n";
+
 /// [`RED`]'s failure as a build error rather than a failed test: it names no
 /// test, so a base that shares it holds the candidate [ORB-15546].
 const RED_BUILD: &str = "#!/bin/sh\npwd -P >> \"$(git rev-parse --path-format=absolute --git-common-dir)/check-cwd.log\"\n\
                          echo 'error: suite::broken does not build'\n\
                          echo '  --> src/lib.rs:1:1'\n\
                          exit 1\n";
+
 /// The failure [`RED_BUILD`] names.
 const BUILD_FAILURE: &str = "src/lib.rs:1:1: error: suite::broken does not build";
+
 /// Fails `suite::flaky` everywhere and `suite::broken` wherever the
 /// candidate's file does not say `mended`: the candidate fails a subset of
 /// the base's tests [ORB-15546].
@@ -52,10 +57,13 @@ const RED_SUBSET: &str = "#!/bin/sh\n\
                           grep -q mended candidate.txt || echo 'test suite::broken ... FAILED'\n\
                           echo 'test suite::flaky ... FAILED'\n\
                           exit 1\n";
+
 const GREEN_ON_BASE: &str = "#!/bin/sh\n\
                              if grep -q after candidate.txt; then echo 'test suite::broken ... FAILED'; exit 1; fi\n\
                              exit 0\n";
+
 const GREEN: &str = "#!/bin/sh\nexit 0\n";
+
 /// Passes everywhere, reporting that it executed no test [ORB-15122].
 const NO_TESTS: &str = "#!/bin/sh\n\
                         printf '{\"schema_version\":1,\"selection\":{\"packages\":[]},\"tests_run\":0}' \
@@ -129,9 +137,7 @@ fn claim_report(fixture: &Fixture, command: &str, sources: &[&str]) -> Value {
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
     serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -250,13 +256,13 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
     assert_eq!(handoff["candidate_preserved"], true, "{handoff}");
     assert_eq!(handoff["pr_created"], false, "{handoff}");
-    let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+    let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
     assert_eq!(
         task.status,
         TaskStatus::Backlog,
         "held, neither rejected nor blocked"
     );
-    let history = fixture.runtime.get_task_history(&fixture.task_id).unwrap();
+    let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
     let latest = history
         .iter()
         .rev()
@@ -269,18 +275,17 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     );
     assert_eq!(git(&fixture.repo, &["rev-parse", "HEAD"]), candidate);
     // Assessed, so admission reaches the red-base check.
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Low),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Low),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let held = readiness(&fixture);
     assert_eq!(
         held["reason"], "baseline_red_hold",
@@ -312,7 +317,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     std::fs::write(fixture.repo.join("check.sh"), GREEN).unwrap();
     git(&fixture.repo, &["commit", "--quiet", "-am", "fix the base"]);
     let green = git(&fixture.repo, &["rev-parse", "HEAD"]);
-    let refresh = fixture.runtime.refresh_baseline_holds(None).unwrap();
+    let refresh = task::refresh_baseline_holds(&fixture.runtime, None).unwrap();
     assert_eq!(refresh.lifted, vec![fixture.task_id.clone()], "{refresh:?}");
     // The fixture has no PR route, so admission still withholds it for that.
     assert_ne!(
@@ -466,7 +471,9 @@ fn a_failure_the_base_does_not_explain_is_never_held() {
     );
     for fixture in [&superset, &contradicted, &in_scope, &untrusted] {
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             TaskStatus::InProgress,
             "no hold is recorded"
         );
@@ -506,18 +513,17 @@ pub(super) fn held_on_red_base() -> (Fixture, BaselineRedHold) {
     )
     .unwrap();
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Low),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Low),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     (fixture, hold)
 }
 
@@ -579,13 +585,11 @@ fn a_moved_base_never_runs_the_check_inside_a_snapshot() {
 
     // A tick whose budget is already spent reads no hold, so it neither
     // checks one nor dispatches a refresh run.
-    let refresh = fixture
-        .runtime
-        .run_baseline_hold_tick(std::time::Instant::now())
-        .unwrap();
+    let refresh =
+        task::run_baseline_hold_tick(&fixture.runtime, std::time::Instant::now()).unwrap();
     assert_eq!(
         refresh,
-        orbit_core::application::task::BaselineHoldRefresh::default()
+        orbit_core::app::task::BaselineHoldRefresh::default()
     );
     assert!(!marker.exists(), "an expired tick ran the required command");
 }
@@ -702,6 +706,7 @@ fn affected_check(honours_selection: bool, fails_where: &str, failure: &str) -> 
 
 /// [`affected_check`] failing the test `suite::broken`.
 const FAILS_TEST: &str = "echo 'test suite::broken ... FAILED'";
+
 /// [`affected_check`] failing to build [`BUILD_FAILURE`], which names no
 /// test.
 const FAILS_BUILD: &str = "echo 'error: suite::broken does not build'; echo '  --> src/lib.rs:1:1'";
@@ -754,6 +759,7 @@ const REPLAYING_GATE: &str = "#!/bin/sh\n\
     printf '{\"schema_version\":1,\"selection\":%s,\"executed_tests\":[\"suite::broken\"],\"tests_run\":1}' \"$selection\" > \"$ORBIT_VALIDATION_SUMMARY\"\n\
     echo 'test suite::broken ... FAILED'\n\
     exit 1\n";
+
 const CHECK_RUNS_LOG: &str = "check-runs.log";
 
 /// [ORB-15590] A genuine signal stops the host's candidate after it reports
@@ -796,9 +802,7 @@ fn a_supervisor_stopped_candidate_never_settles_accept_through_a_base_replay() -
         "partial candidate failures never cause a base replay"
     );
     let evidence: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -816,9 +820,7 @@ fn a_supervisor_stopped_candidate_never_settles_accept_through_a_base_replay() -
         "{check}"
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_history(&fixture.task_id)
+        task::get_task_history(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != KNOWN_RED_VALIDATION_EVENT),
@@ -853,9 +855,7 @@ fn a_shared_gate_failure_is_attributed_by_replaying_only_the_failing_tests() -> 
         "the full selection ran only on the candidate"
     );
     let evidence: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -952,9 +952,7 @@ fn a_deferred_host_pass_never_overrides_the_reviewers_failure() -> Outcome {
     );
 
     let evidence: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .expect("the candidate run is attached as baseline evidence")
             .content,
@@ -1086,9 +1084,7 @@ fn a_deferral_a_passing_nextest_test_printed_never_overrides_the_reviewers_failu
     );
 
     let evidence: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .expect("the candidate run is attached as baseline evidence")
             .content,
@@ -1175,9 +1171,7 @@ fn a_check_the_host_passes_on_the_candidate_settles_accept_on_the_host_run() -> 
         "the record says the host's run replaced the reviewer's: {record:?}"
     );
     let evidence: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .expect("the host's run is attached")
             .content,
@@ -1284,9 +1278,7 @@ fn assert_known_red(fixture: &Fixture, passed: &Value, tests: &[&str]) {
     );
 
     let evidence: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .expect("the host's runs are attached")
             .content,
@@ -1299,9 +1291,7 @@ fn assert_known_red(fixture: &Fixture, passed: &Value, tests: &[&str]) {
         json!(expected.validation.failures.identities),
         "{evidence}"
     );
-    let recorded = fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    let recorded = task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == KNOWN_RED_VALIDATION_EVENT)
@@ -1346,7 +1336,9 @@ fn a_check_failing_only_tests_the_base_fails_continues_as_known_red() {
             .unwrap_or_else(|error| panic!("{case}: {error}"));
         assert_known_red(&fixture, &passed, tests);
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             TaskStatus::InProgress,
             "{case}: neither held nor blocked"
         );
@@ -1365,7 +1357,9 @@ fn a_check_failing_only_tests_the_base_fails_continues_as_known_red() {
     let passed = landing.settle().expect("the landing review approves");
     assert_known_red(&landing, &passed, &["suite::broken"]);
     assert_eq!(
-        landing.runtime.get_task(&landing.task_id).unwrap().status,
+        task::get_task(&landing.runtime, &landing.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Review,
         "the published PR's task stays in review"
     );
@@ -1386,9 +1380,7 @@ fn settlement_replay_reconciles_missing_known_red_history_scenario() {
     fixture.put_report(&claim_report(&fixture, CHECK, &["check.sh"]));
     fixture.settle().unwrap();
     let mut recorded = certificate(&fixture);
-    let existing = fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    let existing = task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == KNOWN_RED_VALIDATION_EVENT)
@@ -1422,7 +1414,7 @@ fn settlement_replay_reconciles_missing_known_red_history_scenario() {
             .settle()
             .expect("settlement resumes from the certificate");
         assert_eq!(passed["known_red"], json!(recorded.known_red));
-        let history = fixture.runtime.get_task_history(&fixture.task_id).unwrap();
+        let history = task::get_task_history(&fixture.runtime, &fixture.task_id).unwrap();
         let entries = history
             .into_iter()
             .filter(|entry| entry.event == KNOWN_RED_VALIDATION_EVENT)
@@ -1489,9 +1481,7 @@ fn a_known_red_shaped_failure_the_host_cannot_vouch_for_still_refuses() {
     assert!(!settled.validation_complete);
     assert_eq!(settled.baseline_red, vec![hold.clone()]);
     let evidence: Value = serde_json::from_slice(
-        &unnamed
-            .runtime
-            .get_task_artifact(&unnamed.task_id, REVIEW_BASELINE_ARTIFACT)
+        &task::get_task_artifact(&unnamed.runtime, &unnamed.task_id, REVIEW_BASELINE_ARTIFACT)
             .unwrap()
             .expect("the diagnostic comparison preserves both runs")
             .content,
@@ -1573,9 +1563,7 @@ fn a_known_red_shaped_failure_the_host_cannot_vouch_for_still_refuses() {
             "{case}"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_history(&fixture.task_id)
+            task::get_task_history(&fixture.runtime, &fixture.task_id)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != KNOWN_RED_VALIDATION_EVENT),

@@ -8,16 +8,14 @@
 //! through the applier — once, even when a crash or a failed run-state write
 //! interrupts the settlement.
 
+mod friction_reference;
 mod recorded_decision;
 mod repair_commit;
 mod revision;
 mod terminalization;
 
-use orbit_core::app::task;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -31,6 +29,8 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 struct Fixture {
@@ -341,18 +341,17 @@ impl Fixture {
         )
         .unwrap();
         assert_eq!(self.status(&task), "blocked");
-        let view = self
-            .runtime
-            .blocked_recovery_view(Utc::now())
+        let view = task::blocked_recovery_view(&self.runtime, Utc::now())
             .unwrap()
             .into_iter()
             .find(|view| view.episode.task_id == task)
             .expect("blocked episode");
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(&task).unwrap())
-            .unwrap();
-        let episode = orbit_core::application::task::BlockedRecoveryInput {
+        let observed = task::final_recovery_revision(
+            &self.runtime,
+            &task::get_task(&self.runtime, &task).unwrap(),
+        )
+        .unwrap();
+        let episode = orbit_core::app::task::BlockedRecoveryInput {
             task_id: task.clone(),
             episode_key: view.episode.key(),
             block_source: "run_failed".to_string(),

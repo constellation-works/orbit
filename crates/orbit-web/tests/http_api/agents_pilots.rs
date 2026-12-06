@@ -5,7 +5,8 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::agent::{AgentQuery, AgentRole, agent_detail, agent_scorecard};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskStatus;
@@ -318,9 +319,7 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         &[],
                         &["file:src/overlap.rs"],
                     );
-                    let operation = fixture
-                        .runtime
-                        .get_task_comments(&task)
+                    let operation = task::get_task_comments(&fixture.runtime, &task)
                         .unwrap()
                         .last()
                         .unwrap()
@@ -564,18 +563,19 @@ fn pilots_grade_each_crew_against_landed_diffs() {
                 now,
             );
             // Left out: no-diff, bulk, unassessed; too old for 30 days.
-            let no_diff = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let no_diff = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "no diff".into(),
                     description: "pilot scorecard fixture".into(),
                     tags: vec!["no-diff-expected".into()],
                     status: Some(TaskStatus::Done),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
             pilot_receipt(&fixture, &no_diff, at, luna, &[], &["file:src/n.rs"]);
             land(&fixture, &repo, &no_diff, &["src/n.rs"], now);
             let bulk: Vec<String> = (0..13).map(|n| format!("bulk/{n}.rs")).collect();
@@ -703,18 +703,19 @@ fn calibrated(fixture: &Fixture, repo: &std::path::Path, sample: CalibrationFixt
         cost,
         now,
     } = sample;
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "pilot scorecard fixture".into(),
             complexity,
             status: Some(TaskStatus::Done),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let selectors: Vec<String> = files.iter().map(|file| format!("file:{file}")).collect();
     let selectors: Vec<&str> = selectors.iter().map(String::as_str).collect();
     pilot_receipt(
@@ -1370,8 +1371,9 @@ fn pilots_settle_held_warnings_from_history() {
                 "four settled assessments are below the minimum of ten"
             );
             assert_eq!(
-                warden["raw"], 0,
-                "provisional terms stay out of the score: {warden}"
+                warden["raw"],
+                Value::Null,
+                "provisional terms leave a zero-unit row unjudged: {warden}"
             );
 
             let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();

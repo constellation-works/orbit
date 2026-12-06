@@ -4,9 +4,6 @@
 //! Operator opt-out regression through persisted resources and real dispatch.
 //! This tests absence of confinement; it makes no claim about sandbox enforcement.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-
 use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
@@ -19,6 +16,8 @@ use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::{
     ActivityV2Spec, AgentLoopSpec, Provider, V2AuditEventKind,
 };
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 fn open_runtime(global: &Path, workspace: &Path) -> OrbitRuntime {
     crate::scenarios::require_isolated_mutable_fixture("sandbox_off::open_runtime");

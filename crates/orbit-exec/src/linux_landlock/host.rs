@@ -70,6 +70,7 @@ pub(crate) const RUNTIME_FILES: &[&str] = &[
 /// pidfd from `SO_PEERPIDFD`, as `runtime/plugin/broker/peer.rs` does). The
 /// `the_child_cannot_read_its_own_proc_entry` boundary test pins this.
 const RUNTIME_PROC_DIRS: &[&str] = &["/proc/sys"];
+
 const RUNTIME_PROC_FILES: &[&str] = &[
     "/proc/cpuinfo",
     "/proc/filesystems",

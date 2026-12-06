@@ -7,7 +7,11 @@ mod lifecycle;
 #[cfg(feature = "test-support")]
 mod test_support;
 
+pub(super) use lifecycle::{
+    clear_resident_live_cycle, live_cycle_from_history, publish_resident_live_cycle,
+};
+
+#[cfg(feature = "test-support")]
 pub use lifecycle::set_resident_live_cycle;
-pub(super) use lifecycle::{live_cycle_from_history, publish_resident_live_cycle};
 #[cfg(feature = "test-support")]
 pub use test_support::with_resident_cycle_admission_checkpoint;

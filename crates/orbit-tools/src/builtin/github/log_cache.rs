@@ -17,10 +17,9 @@
 //! stream ended cleanly.
 //!
 //! Limits (see `docs/config/13-operations.md`, "GitHub run-log cache"): the cache directory
-//! holds at most [`DEFAULT_MAX_TOTAL_BYTES`] and an entry lives at most
-//! [`DEFAULT_MAX_AGE`] from the moment it was written. Every store removes
-//! entries past either bound, oldest first, and a lookup removes the entry it
-//! finds expired.
+//! targets [`DEFAULT_MAX_TOTAL_BYTES`] and an entry is served for at most
+//! [`DEFAULT_MAX_AGE`] from the moment it was written. Successful stores prune
+//! entries past either bound, oldest first, on a best-effort basis.
 //!
 //! A removal acts on the entry it classified, not on whatever now holds the
 //! name: a concurrent store may have replaced it with a fresh log. Publishing
@@ -38,9 +37,11 @@
 //! prepared ([`remove_legacy_github_run_log_cache`]). Any failure to read or
 //! write the cache is a miss, never a read error.
 
+use orbit_common::fs::io::{FileLockGuard, FileLockOptions, acquire_exclusive_file_lock};
 use orbit_common::security::redaction::redact_all;
+use orbit_types::identity::lower_hex;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -54,6 +55,11 @@ pub(crate) const DEFAULT_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// How long a cached log may be served after it was written. Agents page one
 /// log within minutes; a day covers a long investigation and bounds disk use.
 pub(crate) const DEFAULT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The longest a store or removal waits for the publish/remove lock. Cache
+/// upkeep is best effort, so a stalled holder costs one skipped write, not a
+/// hung read.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
 const ENTRY_EXTENSION: &str = "log";
 
@@ -93,13 +99,7 @@ impl LogCacheKey {
             hasher.update(part.as_bytes());
             hasher.update([0]);
         }
-        Self(
-            hasher
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-        )
+        Self(lower_hex(hasher.finalize()))
     }
 }
 
@@ -163,11 +163,7 @@ impl LogCache {
     /// else the machine-global `~/.orbit`. `None` when neither resolves, which
     /// leaves reads uncached.
     pub(crate) fn in_data_root(env: &orbit_common::Env) -> Option<Self> {
-        let root = match env.orbit_root().and_then(std::ffi::OsStr::to_str) {
-            Some(root) if !root.trim().is_empty() => PathBuf::from(root),
-            _ => orbit_common::fs::path::global_orbit_dir(env).ok()?,
-        };
-        Some(Self::in_root(&root))
+        crate::data_root::orbit_data_root(env).map(|root| Self::in_root(&root))
     }
 
     /// The default cache under `root`, after removing the unredacted cache an
@@ -185,35 +181,36 @@ impl LogCache {
         self.directory.join(format!("{}.{ENTRY_EXTENSION}", key.0))
     }
 
-    /// Take the exclusive publish/remove lock. `None` when it cannot be taken;
-    /// the caller then leaves the entry alone (a removal is only housekeeping).
-    /// The lock is released when the returned file is dropped.
-    fn lock_mutations(&self) -> Option<File> {
+    /// Take the exclusive publish/remove lock, waiting at most
+    /// [`LOCK_TIMEOUT`]. `None` when it cannot be taken in time; the caller
+    /// then leaves the entry alone (a store or removal is only housekeeping).
+    /// The lock is released when the returned guard is dropped.
+    fn lock_mutations(&self) -> Option<FileLockGuard> {
         let mut name = self.directory.as_os_str().to_owned();
         name.push(".lock");
-        let lock_path = PathBuf::from(name);
-        if let Some(parent) = lock_path.parent() {
-            orbit_common::fs::io::create_private_dir_all(parent).ok()?;
+        let options = FileLockOptions {
+            timeout: LOCK_TIMEOUT,
+            ..FileLockOptions::default()
+        };
+        match acquire_exclusive_file_lock(Path::new(&name), "github run log cache", options) {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                tracing::debug!(%error, "github run log cache lock unavailable");
+                None
+            }
         }
-        let lock = File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lock_path)
-            .ok()?;
-        lock.lock().ok()?;
-        Some(lock)
     }
 
     /// Remove the file at `path` only while it is still the file `classified`
     /// describes. A path that now holds a different file (a fresh publication
     /// replaced the one that was classified) is left in place. Returns whether
     /// the path was removed.
-    pub(crate) fn remove_if_unchanged(&self, path: &Path, classified: &fs::Metadata) -> bool {
-        let Some(_lock) = self.lock_mutations() else {
-            return false;
-        };
+    fn remove_if_unchanged(
+        &self,
+        path: &Path,
+        classified: &fs::Metadata,
+        _lock: &FileLockGuard,
+    ) -> bool {
         let Ok(current) = fs::symlink_metadata(path) else {
             return false;
         };
@@ -225,7 +222,7 @@ impl LogCache {
 
     /// The cached source bytes for `key`, or `None` on a miss. An entry past
     /// the age bound, or one that is not a plain file within the size bound, is
-    /// removed and reported as a miss.
+    /// reported as a miss. A later successful store prunes stale entries.
     pub(crate) fn get(&self, key: &LogCacheKey) -> Option<Vec<u8>> {
         let path = self.entry_path(key);
         let file = orbit_common::fs::open_read_only_no_follow(&path).ok()?;
@@ -234,7 +231,6 @@ impl LogCache {
             || metadata.len() > self.max_total_bytes
             || self.expired(&metadata, SystemTime::now())
         {
-            self.remove_if_unchanged(&path, &metadata);
             return None;
         }
         let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).ok()?);
@@ -254,9 +250,7 @@ impl LogCache {
         }
         if let Err(error) = self.write_entry(key, bytes) {
             tracing::debug!(%error, "github run log cache write failed");
-            return;
         }
-        self.prune(&self.entry_path(key));
     }
 
     /// Stage in the cache directory (a private temporary file), flush, then
@@ -270,12 +264,13 @@ impl LogCache {
             .tempfile_in(&self.directory)?;
         staged.write_all(bytes)?;
         orbit_common::fs::io::sync_file(staged.as_file())?;
-        let _lock = self
+        let lock = self
             .lock_mutations()
             .ok_or_else(|| std::io::Error::other("github run log cache lock unavailable"))?;
         staged
             .persist(self.entry_path(key))
             .map_err(|error| error.error)?;
+        self.prune(&self.entry_path(key), &lock);
         Ok(())
     }
 
@@ -290,7 +285,7 @@ impl LogCache {
     /// Remove everything past the age bound (staging files a crashed write left
     /// behind included), then the oldest entries until the directory fits the
     /// size bound. `keep` is the entry just written and goes last.
-    fn prune(&self, keep: &Path) {
+    fn prune(&self, keep: &Path, lock: &FileLockGuard) {
         let Ok(entries) = fs::read_dir(&self.directory) else {
             return;
         };
@@ -305,7 +300,7 @@ impl LogCache {
                 continue;
             }
             if self.expired(&metadata, now) {
-                self.remove_if_unchanged(&path, &metadata);
+                self.remove_if_unchanged(&path, &metadata, lock);
                 continue;
             }
             let written = metadata.modified().unwrap_or(now);
@@ -317,7 +312,7 @@ impl LogCache {
             if total <= self.max_total_bytes {
                 break;
             }
-            if self.remove_if_unchanged(&path, &metadata) {
+            if self.remove_if_unchanged(&path, &metadata, lock) {
                 total = total.saturating_sub(metadata.len());
             }
         }

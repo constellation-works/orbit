@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::TaskComment;
@@ -50,9 +51,7 @@ fn mandate(goal: &str) -> Value {
 }
 
 fn resident_tasks(fixture: &Fixture) -> usize {
-    fixture
-        .runtime
-        .list_task_metadata()
+    task::list_task_metadata(&fixture.runtime)
         .unwrap()
         .iter()
         .filter(|task| task.tags.iter().any(|tag| tag == "resident"))
@@ -137,14 +136,15 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
                 ),
             )
             .unwrap();
-            let history = fixture_store::compose::workspace_coordinated_backends(
-                registry,
-                fixture.runtime.workspace_id().unwrap(),
-                fixture.runtime.sqlite_store().unwrap(),
-            )
-            .unwrap()
-            .task
-            .history;
+            let history =
+                fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+                    registry,
+                    fixture.runtime.workspace_id().unwrap(),
+                    fixture.runtime.sqlite_store().unwrap(),
+                )
+                .unwrap()
+                .task
+                .history;
             history
                 .update_task_history(
                     &checkpoint_id,
@@ -242,7 +242,7 @@ fn dashboard_assignment_preserves_mandate_fields() {
                 }),
                 "{created}"
             );
-            let task = fixture.runtime.get_task(id).unwrap();
+            let task = task::get_task(&fixture.runtime, id).unwrap();
             assert_eq!(task.crew.as_deref(), Some("sol"));
             assert_eq!(
                 task.acceptance_criteria,
@@ -811,7 +811,7 @@ fn every_resident_action_is_audited_at_the_dashboard_boundary() {
                 json!(["dispatch", "merge"]),
                 "{shown}"
             );
-            let history = fixture.runtime.get_task_history(&id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
             let controls = history
                 .iter()
                 .filter(|entry| entry.event == "resident_control")
@@ -846,11 +846,8 @@ fn ended_resident_reads_use_the_ending_event() {
                 &format!("/api/residents/{archived}/control{WS}"),
                 json!({"action": "wake", "reason": "Earlier wake"}),
             ));
-            fixture
-                .runtime
-                .archive_task_as_operator(&archived, false)
-                .unwrap();
-            let history = fixture.runtime.get_task_history(&archived).unwrap();
+            task::archive_task_as_operator(&fixture.runtime, &archived, false).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &archived).unwrap();
             let archive_at = history
                 .iter()
                 .find(|entry| entry.to_status == Some(orbit_types::task::TaskStatus::Archived))
@@ -1198,6 +1195,38 @@ fn resident_routine_resolves_catalog_id_when_partition_id_differs() {
                 );
                 assert_eq!(routine["source"], "fixture", "{path}: {listed}");
                 assert!(routine["machine_name"].is_string(), "{path}: {listed}");
+            }
+        },
+    );
+}
+
+#[test]
+fn resident_list_builds_at_most_one_routine_report_per_request() {
+    isolated(
+        "residents::resident_list_builds_at_most_one_routine_report_per_request",
+        || {
+            let fixture = Fixture::new();
+            resident_fixture(&fixture);
+            let trace = fixture.path("routine-status-trace");
+            let server = fixture.server_with_envs(
+                true,
+                &[("ORBIT_TEST_ROUTINE_STATUS_TRACE", trace.as_os_str())],
+            );
+            for path in [
+                format!("/api/residents{WS}"),
+                format!("/api/residents{WS}&all=true"),
+            ] {
+                let before = fs::read_to_string(&trace)
+                    .unwrap_or_default()
+                    .lines()
+                    .count();
+                let response = json_ok(server.get(&path));
+                assert!(response["routine"].is_object(), "{response}");
+                let after = fs::read_to_string(&trace)
+                    .unwrap_or_default()
+                    .lines()
+                    .count();
+                assert_eq!(after - before, 1, "{path}");
             }
         },
     );

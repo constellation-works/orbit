@@ -131,15 +131,19 @@ impl RegistrySource {
     /// the generation at publication.
     pub(super) fn load(&self) -> Result<LoadedRegistry, OrbitError> {
         let fingerprint = self.fingerprint();
-        let registry = workspace_registry::load_validated_registry_from(
+        let listing = orbit_core::app::workspace::list_host_workspaces(
             &self.registry_path,
-            workspace_registry::WorkspaceValidationMode::InMemory,
+            orbit_core::app::workspace::WorkspaceListSelection::CheckoutBindings,
         )?;
+        let registry = listing.registry;
         let mut unavailable = HashSet::new();
-        let entries: Vec<WsEntry> = workspace_registry::local_workspaces(&registry)
+        let entries: Vec<WsEntry> = listing
+            .rows
+            .into_iter()
+            .filter_map(|row| row.checkout.map(|checkout| (row.workspace, checkout)))
             .map(|(workspace, checkout)| {
                 let binding = (workspace.status == WorkspaceStatus::Active)
-                    .then(|| workspace_runtime_binding(workspace, checkout))
+                    .then(|| workspace_runtime_binding(&workspace, &checkout))
                     .and_then(|result| match result {
                         Ok(binding) => Some(binding),
                         Err(error) => {
@@ -153,15 +157,15 @@ impl RegistrySource {
                     });
                 let active = binding.is_some();
                 WsEntry {
-                    id: workspace.id.clone(),
-                    name: workspace.name.clone(),
-                    repo_root: checkout.repo_root.clone(),
-                    orbit_dir: checkout.orbit_dir.clone(),
+                    id: workspace.id,
+                    name: workspace.name,
+                    repo_root: checkout.repo_root,
+                    orbit_dir: checkout.orbit_dir,
                     binding,
                     active,
                     checkout_role: checkout.role,
-                    owner_machine_id: workspace.owner_machine_id.clone(),
-                    git_remote: workspace.git_remote.clone().filter(|remote| {
+                    owner_machine_id: workspace.owner_machine_id,
+                    git_remote: workspace.git_remote.filter(|remote| {
                         orbit_types::workspace::validate_source_remote_credentials(remote).is_ok()
                     }),
                 }

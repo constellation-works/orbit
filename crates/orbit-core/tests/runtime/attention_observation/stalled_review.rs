@@ -1,15 +1,15 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
 use chrono::DateTime;
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, ReviewDelivery, ReviewDeliveryHead, TaskPrForge,
 };
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{ExternalRef, TaskHistoryEntry};
 use orbit_types::workflow::{CI_BASE_SUSPECT_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use super::*;
 
@@ -60,16 +60,18 @@ fn fixture(
         .unwrap();
     let forge = Arc::new(ReviewForge(Mutex::new(ReviewDelivery::Open(head))));
     let runtime = runtime.with_task_pr_forge(forge.clone());
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Review delivery fixture".into(),
             description: "Observe the state of a delivered pull request.".into(),
             acceptance_criteria: vec!["Report a stalled delivery.".into()],
             status: Some(TaskStatus::Review),
             external_refs: vec![ExternalRef::github_pr(PR.to_string()).unwrap()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     (root, runtime, task.id, forge)
 }
 
@@ -97,7 +99,7 @@ fn attention(runtime: &OrbitRuntime, id: &str) -> Value {
 }
 
 fn projection(runtime: &OrbitRuntime, id: &str) -> Option<Value> {
-    let row = runtime.observe_task_row(id).unwrap();
+    let row = task::observe_task_row(runtime, id).unwrap();
     let detail = orbit_core::app::run::delivery_attention(runtime, &row).unwrap();
     assert_eq!(
         orbit_core::app::run::delivery_attention_map(runtime, [&row])
@@ -235,17 +237,17 @@ fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
     assert_eq!(attention(&runtime, &id), json!([]));
     assert_eq!(projection(&runtime, &id), None);
 
-    runtime
-        .force_update_task_with_identity(
-            &id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     *forge.0.lock().unwrap() = ReviewDelivery::Open(open_head(now, 31));
     assert_eq!(attention(&runtime, &id), json!([]));
     assert_eq!(projection(&runtime, &id), None);

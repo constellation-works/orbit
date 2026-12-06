@@ -18,7 +18,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, create_private_dir_all,
-    open_read_only_no_follow, write_new_private_text,
+    open_read_only_no_follow, sync_parent_dir, write_new_private_text,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -193,11 +193,13 @@ impl PluginSecretStore {
 
     /// Delete one secret. `Ok(false)` when it was not set.
     pub fn remove(&self, plugin: &str, name: &str) -> Result<bool, OrbitError> {
-        let _lock = self.lock(plugin)?;
+        let lock = self.lock(plugin)?;
         let mut file = self.read(plugin)?;
         let removed = file.secrets.remove(name).is_some();
         if removed {
-            self.write(plugin, file)?;
+            self.write(plugin, file, &lock)?;
+        } else {
+            lock.sync_created_dirs()?;
         }
         Ok(removed)
     }
@@ -213,7 +215,7 @@ impl PluginSecretStore {
         plugin: &str,
         keep: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>, OrbitError> {
-        let _lock = self.lock(plugin)?;
+        let lock = self.lock(plugin)?;
         let mut file = self.read(plugin)?;
         let removed: Vec<String> = file
             .secrets
@@ -222,12 +224,13 @@ impl PluginSecretStore {
             .cloned()
             .collect();
         if removed.is_empty() {
+            lock.sync_created_dirs()?;
             return Ok(removed);
         }
         for name in &removed {
             file.secrets.remove(name);
         }
-        self.write(plugin, file)?;
+        self.write(plugin, file, &lock)?;
         Ok(removed)
     }
 
@@ -245,12 +248,13 @@ impl PluginSecretStore {
                 "'{name}' is not a valid secret name"
             )));
         }
-        let _lock = self.lock(plugin)?;
+        let lock = self.lock(plugin)?;
         let mut file = self.read(plugin)?;
         let current = file.secrets.get(name).map(|secret| secret.version.clone());
         if let Some(expected) = expected
             && current.as_deref() != expected
         {
+            lock.sync_created_dirs()?;
             return Ok(PluginSecretSwap::Stale { current });
         }
         let version = fresh_version()?;
@@ -262,7 +266,7 @@ impl PluginSecretStore {
                 updated_at: chrono::Utc::now().to_rfc3339(),
             },
         );
-        self.write(plugin, file)?;
+        self.write(plugin, file, &lock)?;
         Ok(PluginSecretSwap::Applied { version })
     }
 
@@ -275,11 +279,35 @@ impl PluginSecretStore {
         Ok(self.dir.join(format!("{plugin}.json")))
     }
 
-    fn lock(&self, plugin: &str) -> Result<FileLockGuard, OrbitError> {
+    fn lock(&self, plugin: &str) -> Result<SecretLock, OrbitError> {
         let path = self.file_path(plugin)?.with_extension("lock");
         self.refuse_unusable_dir()?;
-        acquire_exclusive_file_lock(&path, "plugin secrets", FileLockOptions::default())
-            .map_err(|error| OrbitError::Io(format!("lock {}: {error}", path.display())))
+        // Taking the lock creates any missing directories, so the part of the
+        // chain that is new has to be read first.
+        let sync_dirs = self.dirs_to_sync();
+        let guard =
+            acquire_exclusive_file_lock(&path, "plugin secrets", FileLockOptions::default())
+                .map_err(|error| OrbitError::Io(format!("lock {}: {error}", path.display())))?;
+        Ok(SecretLock {
+            _guard: guard,
+            sync_dirs,
+        })
+    }
+
+    /// The store directory, then each directory above it that does not exist
+    /// yet, ending at the deepest ancestor that does. That ancestor gains an
+    /// entry for the first new directory; nothing above it changes, and it may
+    /// be traverse-only or refuse `fsync`, so it is never opened.
+    fn dirs_to_sync(&self) -> Vec<PathBuf> {
+        let dir = std::path::absolute(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        let mut chain = Vec::new();
+        for ancestor in dir.ancestors() {
+            chain.push(ancestor.to_path_buf());
+            if ancestor.exists() {
+                break;
+            }
+        }
+        chain
     }
 
     /// Only a file that does not exist reads as "nothing set". A masked or
@@ -331,11 +359,16 @@ impl PluginSecretStore {
 
     /// Replace the plugin's file with `file`, or delete it once it is empty.
     /// Called with the plugin's lock held.
-    fn write(&self, plugin: &str, mut file: SecretFile) -> Result<(), OrbitError> {
+    fn write(
+        &self,
+        plugin: &str,
+        mut file: SecretFile,
+        lock: &SecretLock,
+    ) -> Result<(), OrbitError> {
         let path = self.file_path(plugin)?;
         if file.secrets.is_empty() {
             return match std::fs::remove_file(&path) {
-                Ok(()) => Ok(()),
+                Ok(()) => sync_store_dir(&self.dir),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(OrbitError::Io(format!(
                     "remove {}: {error}",
@@ -361,6 +394,12 @@ impl PluginSecretStore {
         if let Err(error) = result {
             let _ = std::fs::remove_file(&staged);
             return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
+        }
+        // Sync bottom-up through the directories this store created, so a
+        // concurrently created or previously unsynced one cannot leave the file
+        // unreachable.
+        for dir in &lock.sync_dirs {
+            sync_store_dir(dir)?;
         }
         Ok(())
     }
@@ -391,6 +430,51 @@ impl PluginSecretStore {
             _ => Ok(()),
         }
     }
+}
+
+/// A held plugin lock and the directories a write under it must sync.
+struct SecretLock {
+    _guard: FileLockGuard,
+    sync_dirs: Vec<PathBuf>,
+}
+
+impl SecretLock {
+    // A no-op can still have created the store while acquiring its lock.
+    // Publish that chain before a later operation mistakes it for durable.
+    fn sync_created_dirs(&self) -> Result<(), OrbitError> {
+        if self.sync_dirs.len() > 1 {
+            for dir in &self.sync_dirs {
+                sync_store_dir(dir)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+type SyncObserver = Box<dyn FnMut(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static SYNC_OBSERVER: std::cell::RefCell<Option<SyncObserver>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_syncs(observer: Option<SyncObserver>) {
+    SYNC_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
+}
+
+fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
+    #[cfg(test)]
+    SYNC_OBSERVER.with(|slot| {
+        if let Some(observer) = slot.borrow_mut().as_mut() {
+            observer(path);
+        }
+    });
+    std::fs::File::open(path)
+        .and_then(|dir| sync_parent_dir(&dir))
+        .map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
 }
 
 /// On Unix, refuse an existing store directory that another user owns or

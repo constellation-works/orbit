@@ -4,6 +4,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::task;
 use orbit_types::workflow::automation::{
     AcceptedCoverage, AutomationState, BatchState, ExaminationCheck, evidence_template,
 };
@@ -171,14 +172,14 @@ fn terminal_claim_adopts_settings_and_doctor_reports_its_status() {
                     .assert()
                     .success();
             }
-            "deleted" => runtime.delete_task(&action_id).unwrap(),
+            "deleted" => task::delete_task(&runtime, &action_id).unwrap(),
             _ => {
                 fixture.json(&[
                     "task", "update", &action_id, "--status", status, "--force", "--json",
                 ]);
             }
         }
-        let terminal = runtime.get_task(&action_id).ok();
+        let terminal = task::get_task(&runtime, &action_id).ok();
         retune(&fixture, 30);
         let preview = fixture.json(&["auto-task", "recover", CONSUMER, "--json"]);
         assert_eq!(preview["action"]["action_id"], action_id);
@@ -229,7 +230,7 @@ fn terminal_claim_adopts_settings_and_doctor_reports_its_status() {
                 .unwrap(),
             receipts
         );
-        assert_eq!(runtime.get_task(&action_id).ok(), terminal);
+        assert_eq!(task::get_task(&runtime, &action_id).ok(), terminal);
     }
 }
 
@@ -246,7 +247,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
             .command(&["task", "archive", &action_id])
             .assert()
             .success();
-        let archived = runtime.get_task(&action_id).unwrap();
+        let archived = task::get_task(&runtime, &action_id).unwrap();
         retune(&fixture, 30);
         let preview = fixture.json(&["auto-task", "recover", CONSUMER, "--json"]);
         assert_eq!(preview["action"]["reissuable"], true);
@@ -284,7 +285,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
         assert_ne!(new_id, &action_id);
         assert_eq!(new_attempt.state, BatchState::Admitted);
         assert_debt_unchanged(&before, &evaluated);
-        let task = runtime.get_task(new_id).unwrap();
+        let task = task::get_task(&runtime, new_id).unwrap();
         // Guidance may contain JSON examples before the appended frozen input.
         // Check the reissued obligations, rather than whichever example is first.
         let frozen: Value = serde_json::from_str(
@@ -305,7 +306,7 @@ fn archived_claim_reissues_the_same_obligations_as_a_new_task() {
             serde_json::to_value(&attempt.batch).unwrap()
         );
         assert!(task.description.contains(&action_id));
-        assert_eq!(runtime.get_task(&action_id).unwrap(), archived);
+        assert_eq!(task::get_task(&runtime, &action_id).unwrap(), archived);
         assert_eq!(
             store
                 .read()
@@ -328,7 +329,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
             .command(&["task", "archive", &action_id])
             .assert()
             .success();
-        let closed = runtime.get_task(&action_id).unwrap();
+        let closed = task::get_task(&runtime, &action_id).unwrap();
         let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
             .unwrap()
             .unwrap();
@@ -347,7 +348,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
             Some("task_closed_without_accepted_evidence")
         );
         if status == "deleted" {
-            runtime.delete_task(&action_id).unwrap();
+            task::delete_task(&runtime, &action_id).unwrap();
         }
 
         // [ORB-14579] The old task belongs to attempt 1. A later definition
@@ -451,7 +452,7 @@ fn unminted_retry_recovers_after_a_legacy_task_closed_and_settings_changed() {
                 .unwrap(),
             receipts
         );
-        assert_eq!(runtime.get_task(&action_id).unwrap(), closed);
+        assert_eq!(task::get_task(&runtime, &action_id).unwrap(), closed);
         assert_eq!(
             store
                 .read()
@@ -504,7 +505,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
             .command(&["task", "archive", &action_id])
             .assert()
             .success();
-        let archived = runtime.get_task(&action_id).unwrap();
+        let archived = task::get_task(&runtime, &action_id).unwrap();
         retune(&fixture, 15);
         let now = Utc::now();
         let tick = run_auto_task_scheduler_at(&runtime, now, SchedulerOptions::default()).unwrap();
@@ -535,7 +536,7 @@ fn scheduler_settles_closed_claims_and_adopts_but_refuses_open_tasks() {
                 .unwrap(),
             receipts
         );
-        assert_eq!(runtime.get_task(&action_id).unwrap(), archived);
+        assert_eq!(task::get_task(&runtime, &action_id).unwrap(), archived);
         // Another edit on a later tick must retain the same terminal proof;
         // retry_scheduled is only true during the original settlement pass.
         retune(&fixture, 45);

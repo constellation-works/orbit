@@ -11,24 +11,6 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Tags the review templates stamp on the findings they file. Each template
-/// requires a finding to carry its evidence — every cited source path and
-/// the regression-test location — as `context_files`.
-const REVIEW_FINDING_TAGS: [&str; 5] = [
-    "code-review",
-    "delivery-code-review",
-    "qa-full-sweep",
-    "qa-sweep",
-    "security-review",
-];
-
-/// Whether a review filed the task, so omitted evidence needs an explicit
-/// inspection reason before the pilot can drop it.
-pub(in super::super) fn review_filed(tags: &[String]) -> bool {
-    tags.iter()
-        .any(|tag| REVIEW_FINDING_TAGS.contains(&tag.as_str()))
-}
-
 /// The selectors of a review-filed task's prepared scope that `after` omits
 /// and that still resolve, with their recorded kind, at the pinned source (or
 /// in the workspace without one). These are the only selectors eligible for

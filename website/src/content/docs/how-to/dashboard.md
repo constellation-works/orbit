@@ -33,9 +33,15 @@ another machine, use `orbit web connect` or
 
 ## Change the theme
 
-Use the **Theme** picker in the dashboard header to choose **Dark**, **Light**,
-or **System**. The dashboard starts in Dark and remembers your choice in this
-browser. System follows your device's appearance setting as it changes.
+Choose **Dark**, **Light**, or **System** from the **Theme** picker. Where the
+picker sits depends on the window width:
+
+- **Wider than 760px:** the **Theme** picker is in the dashboard header.
+- **760px or narrower**, such as a phone: the **Theme** picker is in the footer
+  of the **More** dialog. Choose **More** in the bottom navigation bar.
+
+The dashboard starts in Dark and remembers your choice in this browser. System
+follows your device's appearance setting as it changes.
 
 ## Open it over SSH
 
@@ -277,9 +283,22 @@ Open a task to see its detail and every action its status allows:
 You can also change the crew from the row and the status from the detail.
 Moves the [lifecycle table](/concepts/tasks/#transition-rules) allows still
 ask for the evidence they need, such as a plan or completion summary. Every
-other status sits under **force (off-table)**. Picking one asks for
+other status sits under **force (off-table)**, except on a task assigned to a
+[human crew](/reference/config/#human-crews). There the status control lists
+every other status directly, with no off-table group and no forced
+confirmation, and the server records the operator's move as a human-crew
+bypass. Moving to `blocked`, `archived`, or `rejected` still asks for
+confirmation first, on a human-crew task as on any other task. For a target
+other than `done`, when a non-terminal local run owns the task, the dashboard
+can offer a force confirmation; accepting it retries the move with force and
+records a normal `forced` event without the human-crew bypass note. Completion
+to `done` has a separate guard: even with force, it is refused while a linked
+run or recorded child has a verified live owner. Stop that owner before
+completing. Picking an off-table status on any other task asks for
 confirmation, then applies an operator override, as
 `orbit task update <id> --status <status> --force` does.
+A task that is already **done** or **archived** keeps the table and the
+**force (off-table)** group, human crew or not.
 
 The detail's [**Artifacts**](/concepts/tasks/#task-artifacts) tab lists and
 previews files already stored on the task; it does not attach files.
@@ -516,7 +535,7 @@ The **Drain** tab in the Tasks dock starts and watches a
 [delivery window](/how-to/continuous-delivery/): a time-bounded run that
 ships approved backlog tasks in parallel.
 
-![The Tasks dock's Drain pane, with an Auto-drain card showing the load throttle hold, and Start a window controls for 1 to 24 hours.](../../../assets/dashboard/dashboard-drain-card.png)
+![The Tasks dock's Drain pane with Drain, Notices, Residents and Log tabs, a load throttle hold, and Start a window length and parallel-task steppers.](../../../assets/dashboard/dashboard-drain-card.png)
 
 To start a window:
 
@@ -736,8 +755,12 @@ finishes under).
   approved), or **With new arrivals** (at the recent filing rate).
 - **unknown** in a tile means the figure cannot be computed. It is never
   zero, and the tile's info icon gives the reason.
-- When some tasks depend on work the drain cannot start, the totals cover
-  only the schedulable tasks, and a note gives the counts.
+- A task that depends on work the drain cannot start, or is blocked with no
+  return history or an unsupported return tail, is excluded from the full
+  totals, and any exclusion withholds them. The note under the totals gives
+  how many tasks the schedulable subset covers and any drain, cost and token
+  figures the forecast has for them, labelled as a subset estimate, not a
+  full total. When the subset has no figures, the note says why instead.
 
 The **Data gaps** tab lists what reduces confidence in the forecast. The
 **Accuracy** tab checks earlier forecasts against what happened: a
@@ -788,6 +811,7 @@ term with its weight.
 | A dash for cost | Missing or unpriced telemetry, not free work. Cost never changes the score. |
 | **Provisional** (Reviewers) | Reviews younger than 30 days can still be charged a regression filed later, so those scores can fall. |
 | **accepts often** (Reviewers) | The reviewer's accept rate is 10 or more points above other reviewers' on the same task tiers. Shown, never scored. |
+| **unjudged** (Reviewers or Pilots) | No score or rank; the row is left out of the fleet average. For Pilots, this means zero assessed tasks and no supported term. Settled warning evidence stays visible; warning terms need 10 settled assessments to score. With that support, warning terms can score without assessed tasks, but the row stays unranked until it meets assessed-task support. |
 
 On Implementers, the **execution** control picks which tasks count:
 **Managed** (default, implemented by a delivery run), **Interactive** (worked
@@ -795,7 +819,8 @@ in an interactive session, with no cost or run-time record), or **All**.
 
 From a terminal, `orbit agents scorecard --role <role>` ranks one role over
 its own `--window` (`30d` by default), and
-`orbit agents show --role <role> --crew <crew>` lists one row's tasks.
+`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`
+lists that row's tasks, using its model and effort and the scorecard's window.
 
 ### Experiments
 
@@ -851,7 +876,7 @@ and auto-tasks are, see [Schedule recurring work](/how-to/recurring-work/).
 
 ### Routines
 
-![Automation → Routines: the filter toolbar above the Next hour timeline, the Active group listing every matching routine, and the Paused group collapsed. Active cards show each routine's switch, cadence, next fire, and last run.](../../../assets/dashboard/dashboard-automation.png)
+![Automation → Routines with the sweep clock, routine filter, Next hour timeline, two enabled routines, and the Paused group collapsed.](../../../assets/dashboard/dashboard-automation.png)
 
 Each routine's switch writes its `enabled` field; it does not start or stop
 the scheduler clock. Paused routines sit in the collapsed **Paused** group.
@@ -924,14 +949,36 @@ capabilities. Review the diff shown, then grant it with
 
 ## Knowledge › Frictions
 
-**Knowledge** lists the selected workspace's friction records: what made
-work harder than it should have been, reported with `orbit friction add`.
-The list opens on **Active** records (`open` and `triaged`); **Show** changes
-the status filter. Select a row to open the full record and triage it:
+**Knowledge** lists the shared friction view: every report your session may
+read on this machine, each shown once. With an Operator grant on the dashboard
+server that is every registered workspace; without one it is the selected
+workspace. Each row shows the report's canonical ID (`FR-0001`) and the
+workspace it was filed in. The list opens on **Active** records (`open` and
+`triaged`); **Show** changes the status filter. Two further filters narrow
+the view and the three counts above it, independently of each other:
+
+- **Filed in** keeps reports whose origin is the chosen workspace.
+- **Applies to** keeps reports tagged `workspace:<name>` for the chosen
+  workspace, wherever they were filed.
+
+Select a row to open the full record and triage it. The detail shows its
+origin and the workspaces it applies to. When a record has both a canonical ID
+and a distinct monthly ID, the detail shows the monthly ID as **Legacy ID**:
 
 - **status** sets `open`, `triaged`, or `resolved`, and **tags** replaces
-  the record's tags, as `orbit friction update` does.
+  the record's tags, as `orbit friction update` does. Add or remove a
+  `workspace:<name>` tag to change where the report applies; its origin does
+  not change.
 - **Resolve** marks the record resolved, as `orbit friction resolve` does.
+
+An update changes the same record whether it is addressed by its canonical or
+its legacy ID. A selected record is `#knowledge/frictions/FR-0001` in the
+address bar. A bookmark made before canonical IDs, such as
+`?workspace=<name>#knowledge/frictions/F2026-12-001`, still opens the report it
+named in that workspace, even if another workspace has its own
+`F2026-12-001`. A bare legacy ID opens the report in the selected workspace; when that
+workspace has none, the detail lists the qualified addresses to use. Your access is the same as in the CLI: a report you cannot
+read behaves as if it did not exist.
 
 Nothing here files a task or moves a record to another workspace. For both,
 see [Report and triage friction](/how-to/friction/).
@@ -1023,11 +1070,17 @@ Fleet has four tabs: **Hosts**, **Workspaces** (the default), **Drains** and
 **Remote access**. The address keeps the selected tab (`#fleet/hosts`,
 `#fleet/workspaces`, `#fleet/drains` or `#fleet/remote-access`), so a reload
 or a shared link opens the same tab. Banners about the whole page, and a notice
-naming each host whose membership Fleet cannot read, sit above the tabs. The
-notice says **unreachable** when those hosts did not answer, and **unavailable**
-when at least one answered but reported an error instead of its membership, as
-the serving host does when its workspace catalog cannot be read. Select a name in
-the notice to open that host's drawer.
+naming each host that is down, sit above the tabs. A down host has a failed
+workspace reading. For the serving host, that can be a local read failure: if
+its workspace catalog cannot be read, the down notice can name it as
+unavailable before remote probes finish. The catalog error appears in that
+host's drawer. The notice says **unreachable** when every named
+host is recorded as unreachable, and **unavailable** when at least one named
+host is recorded as reachable with a failed reading. Select a name in the
+notice to open that host's drawer. A host that is pending (being checked, never
+probed, or with a discarded reading) or marked offline is not named, even when
+its membership is unknown. On the **Workspaces** tab, its cells show the
+unknown symbol unless it reported membership.
 
 ### Workspaces
 
@@ -1047,8 +1100,8 @@ checkouts across hosts.
   to `ci-runner-5` sit under one `ci-runner` heading and show only their
   numbers. Hover a column to see its full name. The header, the workspace
   column and the counts stay in place while you scroll. A count of `?` means
-  Fleet cannot read that host's membership: the host did not answer, or it is
-  the serving host and its workspace list could not be read.
+  Fleet cannot read that host's membership: the host is down, or it is pending
+  or offline and reported no workspaces.
 - **A host marked offline** shows `offline` under its name. Its cells show the
   unknown symbol unless it reported membership, as the cells of a host not yet
   probed do.
@@ -1112,12 +1165,15 @@ the conflict remains.
 
 A registration can also be retired after it succeeds. Once Fleet has seen the
 target carry the workspace as a replica, a later probe that answers without the
-workspace retires the registration. If that probe arrives while Fleet is still
-reading the readiness report, the registration is retired when that read
-settles, even if the read succeeds, so the completed receipt and the report are
-not shown. The cell then returns to fresh registration: the command and
+workspace marks the registration as lost while Fleet is reading the readiness
+report. A later probe that sees the target as a replica clears that mark, and
+an inconclusive probe leaves it unchanged. When the read settles, Fleet retires
+the registration while the mark is still set: replica → answering absence →
+unknown retires even when the pending read returns a report, while replica →
+answering absence → replica keeps the completed receipt and readiness report.
+After retirement, the cell returns to fresh registration: the command and
 **Register here** form again, where the row allows them. An offline or
-unreachable target does not count as removal.
+unreachable probe alone does not mark the registration as lost.
 
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
@@ -1151,10 +1207,11 @@ why a replica runs the owner's checks.
 
 ### Hosts, Drains and Remote access
 
-![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
+![Fleet's Hosts tab with Fleet tabs above compact host rows, unreachable hosts first and the local host last.](../../../assets/dashboard/dashboard-hosts.png)
 
-The screenshot shows a demo registry. `build-box.invalid` is an intentionally
-unreachable example.
+The screenshot shows a demo registry. Its `.invalid` SSH targets are
+intentionally unreachable examples; the six remote hosts appear before
+`local-demo`.
 
 **Hosts** shows each host as a card with its machine ID, SSH target, task
 prefix, and Orbit version, and with CPU, memory, disk, and I/O readings. With

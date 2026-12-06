@@ -12,21 +12,9 @@ const FIRE_COLUMNS: &str =
     "routine_name, slot, attempt, state, run_id, source_workspace, detail, created_at, updated_at";
 
 impl<Access> RoutineRepository<'_, Access> {
-    /// Most recent fire attempt for one routine, if any.
-    pub fn latest_fire(&self, routine_name: &str) -> Result<Option<RoutineFireRecord>, OrbitError> {
-        self.one_fire(
-            &format!(
-                "SELECT {FIRE_COLUMNS} FROM routine_fires
-                 WHERE routine_name = ?1
-                 ORDER BY slot DESC, attempt DESC LIMIT 1"
-            ),
-            routine_name,
-        )
-    }
-
     /// Newest intent or dispatched fire for one routine, if work is in flight.
     ///
-    /// `overlap: forbid` uses this rather than [`Self::latest_fire`]:
+    /// `overlap: forbid` uses this rather than the newest fire of any state:
     /// a later skipped slot is terminal and must not hide an older run.
     pub fn blocking_fire(
         &self,

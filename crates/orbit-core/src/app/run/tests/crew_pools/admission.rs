@@ -3,6 +3,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::crew_pool;
 
 /// [ORB-14697] A pool member whose provider reads at or above its usage
@@ -39,15 +40,16 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
     // Created before the pool exists, the task's crew is the default's, so
     // admission draws it from the whole pool.
     write("");
-    let task = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .add_task(crate::application::task::TaskAddParams {
+    let task = task::add_task(
+        &OrbitRuntime::from_roots(&global, &workspace).expect("build runtime"),
+        crate::app::task::TaskAddParams {
             title: "Provider limit draw fixture".into(),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     assert_eq!(
         task.crew_source
             .as_ref()
@@ -300,15 +302,16 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
     };
     // Created before the pool exists, the task draws the whole pool.
     write("");
-    let task = OrbitRuntime::from_roots(&global, &workspace)
-        .expect("build runtime")
-        .add_task(crate::application::task::TaskAddParams {
+    let task = task::add_task(
+        &OrbitRuntime::from_roots(&global, &workspace).expect("build runtime"),
+        crate::app::task::TaskAddParams {
             title: "Running drain pool fixture".into(),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     write("medium_complexity_crews = [\"sol\", \"sonnet\"]");
     let launch = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
     let frozen =

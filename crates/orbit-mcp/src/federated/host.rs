@@ -3,11 +3,12 @@
 use orbit_common::governance::authorization::{
     self, CallerCapabilities, CallerEnvelope, OperationSurface,
 };
+use orbit_common::protocol::tool_input::TOOL_INPUT_TRANSPORT_WRAPPER_KEYS;
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, TaskPrefixRoute, TaskPrefixTable, unknown_task_prefix};
 use orbit_types::tool::{
     McpToolAnnotations, McpToolDefinition, McpToolScope, ToolSchema, ToolSessionContext,
-    mcp_advertised_tool_name,
+    mcp_advertised_tool_name, tool_operation_name,
 };
 use orbit_types::workspace::WorkspaceStatus;
 use serde_json::{Map, Value, json};
@@ -24,6 +25,22 @@ use super::task_route::id_only_task_target;
 /// Every other advertised tool is delivered to the destination encoded in the
 /// caller's host-qualified selector.
 pub const FEDERATED_WORKSPACE_LIST_TOOL: &str = "orbit.workspace.list";
+
+/// Arguments the mux rewrites or every destination accepts, so the
+/// destination's advertised schema is not consulted for them. The transport
+/// wrapper keys in `TOOL_INPUT_TRANSPORT_WRAPPER_KEYS` (among them
+/// `task_list_compact`, which the mux stamps into a routed task-list call) are
+/// exempt as well.
+const MUX_OWNED_ARGUMENTS: [&str; 3] = ["workspace", "model", "action"];
+
+/// Top-level keys marking a host-owned worker projection. Their fields are
+/// the projection's, not the public schema's, and the destination
+/// authenticates them. This mirrors the keys `check_worker_host_input`
+/// (`orbit-runtime`) and `execute_worker_projection` (`orbit-core`) enforce;
+/// no other `_`-prefixed key (including the `_meta` transport wrapper) is a
+/// projection.
+const HOST_OWNED_WORKER_PROJECTION_KEYS: [&str; 3] =
+    ["_worker_read", "_worker_update", "_worker_steering"];
 
 /// Names the local workspace holding a mirror of a task id, if one exists.
 ///
@@ -521,6 +538,7 @@ impl crate::McpHost for FederatedMcpHost {
         if name == FEDERATED_WORKSPACE_LIST_TOOL {
             return self.list_workspaces(&input);
         }
+        orbit_tools::validate_family_action(name, &input)?;
         super::task_route::normalize_task_id_alias_if_accepted(name, &mut input)?;
         if let Some(task_id) = self
             .prefix_routed_task(name, &input, &session_context)
@@ -569,6 +587,7 @@ impl orbit_tools::OwnerCoordinator for FederatedMcpHost {
                 "owner route requires worker binding".into(),
             ));
         }
+        orbit_tools::validate_family_action(name, &input)?;
         super::task_route::normalize_task_id_alias_if_accepted(name, &mut input)?;
         self.route_workspace_call(name, input, session, false)
     }
@@ -619,28 +638,6 @@ fn ensure_on_public_surface(
     // advertised schema carries the operation's arguments.
     let surface_name =
         orbit_types::tool::tool_family_of_operation(name).map_or(name, |(family, _)| family.name);
-    for argument in [
-        "view",
-        "snapshot",
-        "request_id",
-        "expected_revision",
-        "verdict",
-        "complete",
-        "approve_proposed",
-        "expected_enabled",
-        "acknowledge_unconditional",
-        "default_input",
-        "include_catalog",
-    ] {
-        if input.get(argument).is_some()
-            && !session.supports_tool_argument(surface_name, argument)?
-        {
-            return Err(OrbitError::ToolNotOnThisHost(format!(
-                "'{name}' argument '{argument}' is unsupported on '{}'",
-                destination.machine_id
-            )));
-        }
-    }
     if !tool_on_surface(&advertised, surface_name)
         && !session_cannot_authorize_governed_tool(name, session_context)
     {
@@ -649,7 +646,89 @@ fn ensure_on_public_surface(
             destination.machine_id
         )));
     }
+    // A tool omitted only because this session cannot authorize it has no
+    // advertised schema to check; it reaches the destination's own refusal.
+    if tool_on_surface(&advertised, surface_name) {
+        // Projection markers reach the destination's authentication gate.
+        // Only known arguments of the matching read projection are exempt
+        // for a host-bound worker; unknown siblings still face the schema.
+        let carried = input
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.keys().map(String::as_str))
+            .filter(|argument| {
+                !MUX_OWNED_ARGUMENTS.contains(argument)
+                    && !TOOL_INPUT_TRANSPORT_WRAPPER_KEYS.contains(argument)
+                    && !HOST_OWNED_WORKER_PROJECTION_KEYS.contains(argument)
+                    && !worker_projection_argument(name, input, session_context, argument)
+            })
+            // A spoke broker's path-free payload is undeclared by design; the
+            // destination's handler authenticates it.
+            .filter(|argument| {
+                *argument != "artifacts"
+                    || !orbit_tools::is_preloaded_artifact_payload(
+                        tool_operation_name(name, input),
+                        input,
+                    )
+            });
+        if let Some(argument) = unsupported_arguments(session, surface_name, carried)?
+            .first()
+            .copied()
+        {
+            return Err(OrbitError::ToolNotOnThisHost(format!(
+                "'{name}' argument '{argument}' is unsupported on '{}'",
+                destination.machine_id
+            )));
+        }
+    }
     Ok(())
+}
+
+/// Arguments of owner-side task read projections that are not public inputs.
+/// Keep this in step with the requests in runtime's stored task access.
+fn worker_projection_argument(
+    name: &str,
+    input: &Value,
+    context: &ToolSessionContext,
+    argument: &str,
+) -> bool {
+    if name != "orbit.task.show" || !context.worker_host_call || context.worker_invocation.is_none()
+    {
+        return false;
+    }
+    match input.get("_worker_read").and_then(Value::as_str) {
+        Some("task_metadata") => argument == "metadata_page",
+        Some("comments") => argument == "pilot_artifacts",
+        Some("terminal_transitions" | "defect_filings") => argument == "since",
+        Some("tags") => argument == "tags",
+        Some("search") => matches!(argument, "query" | "tags"),
+        Some("filtered") => matches!(
+            argument,
+            "status"
+                | "priority"
+                | "parent_id"
+                | "job_run_id"
+                | "external_ref"
+                | "has_external_ref_system"
+        ),
+        _ => false,
+    }
+}
+
+/// The arguments among `arguments` that the destination's advertised schema
+/// for `tool` does not declare, in input order.
+pub(super) fn unsupported_arguments<'a>(
+    session: &mut dyn RoutedSession,
+    tool: &str,
+    arguments: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<&'a str>, OrbitError> {
+    let mut unsupported = Vec::new();
+    for argument in arguments {
+        if !session.supports_tool_argument(tool, argument)? {
+            unsupported.push(argument);
+        }
+    }
+    Ok(unsupported)
 }
 
 /// Whether the public-list filter would omit this governed tool for the caller.

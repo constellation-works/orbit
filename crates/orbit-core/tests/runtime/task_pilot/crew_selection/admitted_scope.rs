@@ -1,5 +1,7 @@
 //! Admission identity survives metadata edits across delivery boundaries.
 
+use orbit_core::app::task;
+
 use super::*;
 
 /// ORB-19929: scope metadata must not rename the crew of an admitted delivery.
@@ -41,19 +43,18 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
         "low_lane"
     );
     // The run reserves the backlog task even before worktree_setup binds it.
-    let updated = workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Hard),
-                tags: Some(vec!["scope-expanded".into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    let updated = task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Hard),
+            tags: Some(vec!["scope-expanded".into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(updated.complexity, Some(TaskComplexity::Hard));
     assert_eq!(updated.tags, vec!["scope-expanded"]);
     assert_eq!(
@@ -76,10 +77,10 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
 
     // Pilot's shared rerating port must respect the same backlog reservation.
     assess(&workspace, &updated, TaskComplexity::Low);
-    let reserved = workspace.runtime.get_task(&task.id).unwrap();
+    let reserved = task::get_task(&workspace.runtime, &task.id).unwrap();
     assess(&workspace, &reserved, TaskComplexity::Hard);
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().crew,
+        task::get_task(&workspace.runtime, &task.id).unwrap().crew,
         task.crew
     );
     assert_eq!(redraws(&workspace, &task), 0);
@@ -125,32 +126,30 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         std::fs::create_dir_all(workspace.repo.join("ui")).unwrap();
         std::fs::write(workspace.repo.join("ui/view.mjs"), "export {};\n").unwrap();
         let task = task(&workspace, false);
-        let task = workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    complexity: Some(TaskComplexity::Hard),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        let task = task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                complexity: Some(TaskComplexity::Hard),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(task.crew.as_deref(), Some("hard_lane"));
         // The identical scope change must still route an unadmitted task.
-        let routed = workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    context_files: Some(vec!["file:ui/view.mjs".into()]),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        let routed = task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                context_files: Some(vec!["file:ui/view.mjs".into()]),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(routed.crew.as_deref(), Some("low_lane"));
         assert_eq!(
             routed
@@ -160,18 +159,17 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
                 .as_deref(),
             Some("type:ui/hard")
         );
-        let task = workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    context_files: Some(task.context_files),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        let task = task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                context_files: Some(task.context_files),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(task.crew.as_deref(), Some("hard_lane"));
         install_delivery_job(&workspace);
         let held_worker = hold_delivery_worker();
@@ -214,10 +212,14 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
                 ..Default::default()
             },
         ] {
-            let updated = workspace
-                .runtime
-                .update_task_with_identity(&task.id, edit, None, Some("codex".into()))
-                .unwrap();
+            let updated = task::update_task_with_identity(
+                &workspace.runtime,
+                &task.id,
+                edit,
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
             assert_eq!(
                 updated.crew, task.crew,
                 "ORB-19929: {status} scope edits preserve admitted crew"
@@ -227,9 +229,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         }
         assert_eq!(redraws(&workspace, &task), redraws_before);
         assert_eq!(
-            workspace
-                .runtime
-                .list_tasks()
+            task::list_tasks(&workspace.runtime)
                 .unwrap()
                 .into_iter()
                 .find(|row| row.id == task.id)
@@ -278,25 +278,22 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
                 .unwrap();
         assert_eq!(fresh_input["crew_selection"]["crew"], "low_lane");
         assert_eq!(
-            workspace
-                .runtime
-                .get_task(&task.id)
+            task::get_task(&workspace.runtime, &task.id)
                 .unwrap()
                 .crew
                 .as_deref(),
             Some("low_lane")
         );
-        let corrected = workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    crew: Some(Some("hard_lane".into())),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        let corrected = task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                crew: Some(Some("hard_lane".into())),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         assert_eq!(
             corrected
                 .crew_source
@@ -312,9 +309,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             historical
         );
         assert!(
-            workspace
-                .runtime
-                .get_task_history(&task.id)
+            task::get_task_history(&workspace.runtime, &task.id)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "crew_assigned" && entry.by.starts_with("human:"))
@@ -384,18 +379,17 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
         "admission reached the selection checkpoint, so the lock ordering was probed"
     );
     held_worker.wait_for_reap();
-    let updated = workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Hard),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    let updated = task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Hard),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let run =
         orbit_core::app::run::show_job_run_observed(&workspace.runtime, &admitted.run_id).unwrap();
     assert_eq!(

@@ -55,7 +55,9 @@ pub use orbit_common::env_vars::ORBIT_TEST_MCP_LIFECYCLE_INTERVAL_MS as LIFECYCL
 /// A partial line longer than this is not handed over; the session keeps
 /// serving and retries at a later idle point.
 const MAX_CARRYOVER: usize = 32 * 1024;
+
 const READ_CHUNK: usize = 64 * 1024;
+
 /// Match rmcp's stream limit, including the terminating newline.
 const MAX_STDIO_LINE: usize = rmcp::transport::async_rw::DEFAULT_MAX_LINE_LENGTH;
 

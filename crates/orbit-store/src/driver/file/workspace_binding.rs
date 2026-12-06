@@ -1,11 +1,11 @@
 use orbit_common::OrbitError;
+use orbit_types::identity::validate_workspace_partition_id;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::contract::WorkspaceConfig;
-use crate::fs::path_safety::validate_partition_id;
-use crate::fs::yaml::{parse_yaml_with, write_yaml_atomic_with};
+use crate::driver::file::yaml::{parse_yaml_with, write_yaml_atomic_with};
 
 const CONFIG_SCHEMA_VERSION: u32 = 1;
 const CONFIG_FILE_NAME: &str = "config.yaml";
@@ -110,4 +110,33 @@ fn validate_workspace_config_doc(doc: WorkspaceConfigDoc) -> Result<WorkspaceCon
         schema_version: doc.schema_version,
         workspace_id: validate_partition_id(&doc.workspace_id)?,
     })
+}
+
+/// Validate a persisted task-store partition id: the canonical `ws_<name>`
+/// form a workspace registration supplies, or the legacy `<slug>-<hash>` form
+/// the task registry mints for an unregistered checkout.
+pub(crate) fn validate_partition_id(raw: &str) -> Result<String, OrbitError> {
+    let trimmed = raw.trim();
+    let logical = validate_workspace_partition_id(trimmed).is_ok();
+    let legacy = trimmed.rsplit_once('-').is_some_and(|(slug, suffix)| {
+        !slug.is_empty()
+            && !slug.starts_with('-')
+            && !slug.ends_with('-')
+            && !slug.contains("--")
+            && slug
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+            && suffix.len() == 6
+            && suffix
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    });
+
+    if logical || legacy {
+        Ok(trimmed.to_string())
+    } else {
+        Err(OrbitError::InvalidInput(format!(
+            "workspace_id '{trimmed}' must use canonical ws_<name> or legacy <slug>-<6char> form"
+        )))
+    }
 }

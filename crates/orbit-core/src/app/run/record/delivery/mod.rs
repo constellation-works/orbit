@@ -28,3 +28,6 @@ pub(crate) use observation::{
     observe_codebase_task_delivery, observe_run_delivery_for_task,
 };
 pub use observation::{observe_run_delivery, observe_task_delivery};
+
+#[cfg(feature = "test-support")]
+pub(crate) use observation::delivery_repository_reads;

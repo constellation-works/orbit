@@ -13,6 +13,7 @@ mod shared_completion;
 
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::run::JobRunListParams;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::test_support::impl_test_host;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
@@ -111,7 +112,7 @@ fn add_auto_task(runtime: &OrbitRuntime, name: &str) {
 fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
     let runtime = runtime_with_job("release-readiness", READINESS);
     add_auto_task(&runtime, "full-qa-sweep");
-    let tasks_before = runtime.list_tasks().unwrap().len();
+    let tasks_before = task::list_tasks(&runtime).unwrap().len();
 
     let entry =
         orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness").unwrap();
@@ -169,7 +170,7 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
         "a refused submission must record no run"
     );
     assert_eq!(
-        runtime.list_tasks().unwrap().len(),
+        task::list_tasks(&runtime).unwrap().len(),
         tasks_before,
         "explain and a refused submission mint no task"
     );
@@ -295,7 +296,7 @@ fn a_schema_version_3_job_keeps_its_version_without_its_fields() {
 // child already complete when the parked run resumes.
 fn receipts_respect_step_expiry_after_downtime() {
     use chrono::{Duration, Utc};
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_engine::{V2AuditWriter, execute_job_with_resume};
     use orbit_types::workflow::{
         AUTO_TASK_CHECKPOINT_VERSION, AutoTaskRunCheckpoint, AutoTaskStepRecord,
@@ -370,13 +371,15 @@ fn receipts_respect_step_expiry_after_downtime() {
         ("board.empty", 10, 3, AutoTaskStepStatus::Timeout),
     ] {
         let runtime = OrbitRuntime::in_memory().unwrap();
-        let child = runtime
-            .add_task(TaskAddParams {
+        let child = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "completed child".into(),
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         // The receipt's real timestamp fixes the relative clock without sleeps.
         let started = child.updated_at - Duration::hours(age_hours);
         let yaml = format!(
@@ -704,20 +707,20 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         // Implementation mints now await approval. Keep the continuation
         // admission checks below focused on an approved child.
         assert_eq!(
-            runtime.get_task(&task_id).unwrap().status,
+            task::get_task(&runtime, &task_id).unwrap().status,
             TaskStatus::Proposed
         );
-        runtime
-            .update_task_as_human(
-                &task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-                "fixture-operator".into(),
-            )
-            .expect("approve the minted child before resume admission");
-        let history = runtime.get_task_history(&task_id).unwrap();
+        task::update_task_as_human(
+            &runtime,
+            &task_id,
+            orbit_core::app::task::TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "fixture-operator".into(),
+        )
+        .expect("approve the minted child before resume admission");
+        let history = task::get_task_history(&runtime, &task_id).unwrap();
         let original = orbit_core::app::run::read_run_state(&runtime, &source.run_id)
             .unwrap()
             .unwrap()
@@ -783,7 +786,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             seeded, original,
             "resume preserves the binding and both wait clocks"
         );
-        assert_eq!(runtime.list_tasks().unwrap().len(), 1);
+        assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
         let AutoTaskAdmission::Bound {
             task_id: rebound,
             minted: true,
@@ -847,8 +850,8 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             }
             _ => assert_eq!(pull("after-resume").receipt.claim.unwrap().task_id, task_id),
         }
-        assert_eq!(runtime.list_tasks().unwrap().len(), 1);
-        let after = runtime.get_task_history(&task_id).unwrap();
+        assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
+        let after = task::get_task_history(&runtime, &task_id).unwrap();
         assert_eq!(after[0], history[0], "creation provenance stays immutable");
         jobs.finalize_job_run(&resumed.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();

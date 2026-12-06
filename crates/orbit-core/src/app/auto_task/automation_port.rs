@@ -7,7 +7,7 @@ use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition};
 
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
-use crate::application::task::TaskAddParams;
+use crate::app::task::TaskAddParams;
 
 pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
 

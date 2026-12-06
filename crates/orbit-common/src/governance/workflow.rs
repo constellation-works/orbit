@@ -215,6 +215,11 @@ const RUN_LIST: OperationSpec<WorkflowVerb> = OperationSpec {
         mcp_only("limit", ParamType::Integer, "Max runs (1-200, default 25)."),
         mcp_only("job_id", ParamType::String, "Job ID filter."),
         mcp_only(
+            "task_id",
+            ParamType::String,
+            "Task ID filter: input.task_ids membership or top-level input.task_id match.",
+        ),
+        mcp_only(
             "state",
             ParamType::String,
             "Run-state filter, or `terminal`.",
@@ -288,7 +293,11 @@ const RUN_SHOW: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::RunShow,
     cli_path: &[],
     tool_name: "orbit.workflow.run.show",
-    tool_description: "Fetch one durable workflow run by ID (operator only). Full vs bounded layout: the orbit skill's tool-surface-registry.md reference, section `Workflow and crew memory tools`.",
+    tool_description: concat!(
+        "Fetch one durable workflow run by ID (operator only). Full vs bounded layout: ",
+        "the orbit skill's tool-surface-registry.md reference, section `Workflow ",
+        "tools`.",
+    ),
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,

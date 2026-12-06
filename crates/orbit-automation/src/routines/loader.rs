@@ -33,6 +33,7 @@ pub const LOCAL_ROUTINES_SUBDIR: &str = "local";
 /// A job of the same name that the source workspace still defines itself
 /// resolves through the catalog first and is never treated as retired.
 pub const RETIRED_ROUTINE_JOBS: &[(&str, &str)] = &[
+    ("crew_memory_dream_pipeline", "crew memory was retired"),
     (
         "auto_task_scheduler_pipeline",
         "auto-task definitions are evaluated directly by every clock tick",
@@ -148,6 +149,9 @@ pub struct RetiredRoutine {
     /// owning managed-routine provenance narrows it — see
     /// [`retired_routine_reason`].
     pub reason: String,
+    /// Retired state trigger, when this definition was retired because of its
+    /// trigger kind. Skip rules and retired jobs leave this unset.
+    pub retired_trigger: Option<StateTriggerKind>,
     /// Set when the caller's [`RoutineSkipRule`] parked the definition rather
     /// than its target job being retired. Core's only rule is a plugin that
     /// is not active where the file lives, which list surfaces hide unless
@@ -283,14 +287,6 @@ pub fn retired_trigger_reason(kind: StateTriggerKind, advice: &str) -> String {
         .copied()
         .unwrap_or((kind, "unknown", "this trigger is retired"));
     format!("trigger 'state:{token}' is retired in this Orbit ({why}); {advice}")
-}
-
-/// The retired trigger whose [`retired_trigger_reason`] composed `reason`.
-pub fn retired_trigger_of_reason(reason: &str) -> Option<StateTriggerKind> {
-    RETIRED_STATE_TRIGGERS
-        .iter()
-        .find(|(_, token, _)| reason.starts_with(&format!("trigger 'state:{token}' is retired")))
-        .map(|(kind, ..)| *kind)
 }
 
 /// Load routines from every source workspace among `workspaces` (the same
@@ -574,6 +570,7 @@ fn load_routine_file(
                 path: path.to_path_buf(),
                 job: definition.target.job_name().to_string(),
                 reason,
+                retired_trigger: None,
                 skipped: true,
             }),
             catalog_error: None,
@@ -598,6 +595,7 @@ fn load_routine_file(
                 path: path.to_path_buf(),
                 job: definition.target.job_name().to_string(),
                 reason: retired_trigger_reason(kind, &sync_retirement_advice(&source.workspace)),
+                retired_trigger: Some(kind),
                 skipped: false,
             }),
             catalog_error: None,
@@ -626,6 +624,7 @@ fn load_routine_file(
                     reason,
                     &sync_retirement_advice(&source.workspace),
                 ),
+                retired_trigger: None,
                 skipped: false,
             }),
             catalog_error: None,

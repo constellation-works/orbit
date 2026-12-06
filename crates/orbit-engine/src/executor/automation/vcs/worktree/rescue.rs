@@ -26,20 +26,24 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use super::super::git::{git_output, git_output_with_env, git_run_bytes, git_success};
 use super::super::operations::CANDIDATE_REF_PREFIX;
+use crate::executor::automation::vcs::git::{
+    git_output, git_output_with_env, git_run_bytes, git_success, with_scratch_index,
+    working_tree_snapshot,
+};
 
 /// The store's directory under the owning checkout.
 const RESCUE_STORE: &str = ".orbit/state/rescue/worktree-gc";
+
 /// Local ref that keeps a rescue patch's base commit reachable after GC
 /// deletes the run branch. One ref per patch file, same leaf name.
 const RESCUE_BASE_REF_PREFIX: &str = "refs/orbit/rescue/worktree-gc/";
+
 /// Largest patch GC writes; a bigger candidate keeps its worktree.
 const MAX_RESCUE_PATCH_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Total the store may hold; when full, GC keeps worktrees instead.
 const MAX_RESCUE_STORE_BYTES: u64 = 256 * 1024 * 1024;
-/// Scratch index name under the worktree's private Git directory.
-const SCRATCH_INDEX: &str = "orbit-gc-rescue.index";
 
 /// Where a removed worktree's uncommitted candidate can be recovered.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -79,11 +83,7 @@ pub(super) fn candidate_snapshot(
             worktree,
             &["rev-parse", "--verify", "HEAD^{tree}"],
         )?;
-        let tree = with_scratch_index(process_env, worktree, |scratch| {
-            git_output_with_env(process_env, worktree, &["read-tree", "HEAD"], scratch)?;
-            git_output_with_env(process_env, worktree, &["add", "--all", "--", "."], scratch)?;
-            git_output_with_env(process_env, worktree, &["write-tree"], scratch)
-        })?;
+        let tree = working_tree_snapshot(process_env, worktree, None)?;
         // Only paths changed in the real index need this check: an ordinary
         // unstaged edit differs from the index but has no unique staged state.
         // A single-tree recovery cannot preserve two versions of a staged
@@ -673,36 +673,4 @@ fn rescue_patch_is_gone(patch: &Path) -> bool {
         fs::symlink_metadata(patch),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound
     )
-}
-
-/// Run `body` against a fresh scratch index, removing it afterwards.
-fn with_scratch_index<T>(
-    process_env: &orbit_common::Env,
-    worktree: &Path,
-    body: impl FnOnce(&[(&str, &str)]) -> Result<T, OrbitError>,
-) -> Result<T, OrbitError> {
-    let index = scratch_index(process_env, worktree)?;
-    let index_env = index.to_string_lossy().into_owned();
-    let result = body(&[("GIT_INDEX_FILE", index_env.as_str())]);
-    if let Err(error) = fs::remove_file(&index)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(index = %index.display(), %error, "scratch index left behind");
-    }
-    result
-}
-
-/// Absolute: `--git-path` answers relative to the worktree when its Git
-/// directory is inside it.
-fn scratch_index(process_env: &orbit_common::Env, worktree: &Path) -> Result<PathBuf, OrbitError> {
-    let path = PathBuf::from(git_output(
-        process_env,
-        worktree,
-        &["rev-parse", "--git-path", SCRATCH_INDEX],
-    )?);
-    Ok(if path.is_absolute() {
-        path
-    } else {
-        worktree.join(path)
-    })
 }

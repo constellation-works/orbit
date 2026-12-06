@@ -6,16 +6,16 @@ mod git_test_support;
 
 orbit_common::isolate_test_process!();
 
-use std::path::Path;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_core::app::auto_task::{cursor_state_path, cursor_store};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskArtifact, TaskStatus, TaskType};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, SWEEP_CURSOR_ARTIFACT};
 use serde_json::Value;
+use std::path::Path;
 
 const BUNDLED_AUTO_TASKS: &[(&str, &str)] = &[
     (
@@ -268,14 +268,16 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         "without a completed cursor the sweep must remain eligible"
     );
 
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Full QA decision".into(),
             task_type: Some(TaskType::Chore),
             tags: tags_of(rollup).into_iter().map(str::to_string).collect(),
             ..Default::default()
-        })
-        .unwrap_or_else(|error| panic!("file the roll-up: {error}"));
+        },
+    )
+    .unwrap_or_else(|error| panic!("file the roll-up: {error}"));
     assert_eq!(
         orbit_core::app::auto_task::open_auto_task_instance(&runtime, &definition)
             .unwrap_or_else(|error| panic!("read open instances: {error}")),
@@ -286,11 +288,21 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
         scheduler_report(&runtime, due).blocking_task_id,
         Some(task.id.clone())
     );
-    runtime.update_task_with_identity(&task.id, TaskUpdateParams {
-        upsert_artifacts: vec![TaskArtifact::from_text(SWEEP_CURSOR_ARTIFACT,
-            serde_json::json!({"schema_version": 1, "ref": "sweep-fixture", "cursor": head}).to_string())],
-        ..Default::default()
-    }, None, None).unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                SWEEP_CURSOR_ARTIFACT,
+                serde_json::json!({"schema_version": 1, "ref": "sweep-fixture", "cursor": head})
+                    .to_string(),
+            )],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     complete(&runtime, &task.id);
 
     // Later completed coordinator and area chores have no cursor. If either
@@ -298,14 +310,16 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
     let coordinator =
         orbit_core::app::auto_task::auto_task_mint(&runtime, &definition.name).unwrap();
     complete(&runtime, &coordinator.id);
-    let area = runtime
-        .add_task(TaskAddParams {
+    let area = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Synthetic QA area".into(),
             task_type: Some(TaskType::Chore),
             tags: tags_of(area).into_iter().map(str::to_string).collect(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     complete(&runtime, &area.id);
     assert!(
         area.created_at > task.created_at,
@@ -350,33 +364,35 @@ fn qa_full_sweep_tool_contracts_and_symbolic_cursor_mints_next_sweep() {
 
     // A symbolic cursor can resolve to the current tip just like the valid
     // SHA above. It must be treated as inconclusive so the next tick mints.
-    let symbolic_cursor = runtime
-        .add_task(TaskAddParams {
+    let symbolic_cursor = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Sweep with a symbolic cursor".into(),
             task_type: Some(TaskType::Chore),
             tags: tags_of(rollup).into_iter().map(str::to_string).collect(),
             ..Default::default()
-        })
-        .unwrap();
-    runtime
-        .update_task_with_identity(
-            &symbolic_cursor.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    SWEEP_CURSOR_ARTIFACT,
-                    serde_json::json!({
-                        "schema_version": 1,
-                        "ref": "sweep-fixture",
-                        "cursor": "sweep-fixture"
-                    })
-                    .to_string(),
-                )],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_with_identity(
+        &runtime,
+        &symbolic_cursor.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                SWEEP_CURSOR_ARTIFACT,
+                serde_json::json!({
+                    "schema_version": 1,
+                    "ref": "sweep-fixture",
+                    "cursor": "sweep-fixture"
+                })
+                .to_string(),
+            )],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     complete(&runtime, &symbolic_cursor.id);
 
     let next_tick = run_auto_task_scheduler_at(
@@ -430,17 +446,17 @@ fn git(repo: &Path, args: &[&str]) -> String {
 }
 
 fn complete(runtime: &OrbitRuntime, id: &str) {
-    runtime
-        .force_update_task_with_identity(
-            id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        runtime,
+        id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 fn scheduler_report(
@@ -460,15 +476,16 @@ fn scheduler_report(
 fn ac_specificity_messages(criteria: &[String]) -> Vec<String> {
     let runtime = OrbitRuntime::in_memory()
         .unwrap_or_else(|error| panic!("build in-memory runtime: {error}"));
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Lint a shipped auto-task template".into(),
             acceptance_criteria: criteria.to_vec(),
             ..Default::default()
-        })
-        .unwrap_or_else(|error| panic!("mint a task from the template criteria: {error}"));
-    runtime
-        .lint_task(task.id.as_str())
+        },
+    )
+    .unwrap_or_else(|error| panic!("mint a task from the template criteria: {error}"));
+    task::lint_task(&runtime, task.id.as_str())
         .unwrap_or_else(|error| panic!("lint the minted task: {error}"))
         .findings
         .into_iter()

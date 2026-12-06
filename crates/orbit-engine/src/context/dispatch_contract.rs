@@ -1,7 +1,7 @@
 //! Dispatch contracts owned by the runtime host port, independent of engine flows.
 
 use orbit_common::{OrbitError, RecoverableVcsConflict};
-use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
 use orbit_types::telemetry::InvocationTrace;
 use orbit_types::workflow::ExecutorSandboxKind;
 use serde_json::Value;
@@ -87,6 +87,8 @@ pub struct ResolvedSandbox {
     /// `FsProfile`. The engine passes this to `orbit_exec::compile_*_profile`
     /// to produce a kernel-shaped payload. Unused and empty for explicit off.
     pub fs_profile: ResolvedFsProfile,
+    /// Workspace policy provenance for the positive rules in `fs_profile`.
+    pub workspace_write_scope: Option<WorkspaceWriteScope>,
     /// Whether to fall back to bare exec if the OS primitive is unavailable.
     pub allow_fallback: bool,
     /// Whether the subprocess runs in an Orbit-owned disposable worktree.
@@ -164,6 +166,13 @@ pub enum DispatchError {
     #[error("deterministic action `pr_complete` failed: execution failed: {message}")]
     CompletionCoreQuota {
         hold: orbit_common::GithubCoreQuotaHold,
+        message: String,
+    },
+
+    /// A local GraphQL quota refusal of the delivery PR lookup.
+    #[error("deterministic action `pr_open` failed: execution failed: {message}")]
+    PrOpenGraphqlQuota {
+        reset_epoch_seconds: u64,
         message: String,
     },
 
@@ -460,6 +469,7 @@ impl DispatchError {
                 | DispatchError::GitObjectLinkEscape(_)
                 | DispatchError::FootprintUnavailable(_)
                 | DispatchError::CompletionCoreQuota { .. }
+                | DispatchError::PrOpenGraphqlQuota { .. }
                 | DispatchError::InspectionToolsUnavailable { .. }
                 | DispatchError::ImageInputUnavailable { .. }
                 | DispatchError::GitTimeout { .. }

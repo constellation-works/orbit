@@ -10,7 +10,8 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskRow, job_run_is_locally_navigable};
+use crate::app::task::TaskRow;
+use crate::app::task::job_run_is_locally_navigable;
 
 /// The branch and worktree path a run's `worktree` step recorded.
 #[derive(Debug, Default)]

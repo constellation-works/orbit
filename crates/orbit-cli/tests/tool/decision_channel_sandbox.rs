@@ -31,7 +31,9 @@ use tempfile::TempDir;
 use crate::git_repo;
 
 const CHILD_TIMEOUT: Duration = Duration::from_secs(120);
+
 const CHANNEL: &str = "approvals";
+
 const SENDER: &str = "alex@example.com";
 
 /// Runs the callback its tool name selects and leaves the nested `orbit`'s
@@ -437,7 +439,10 @@ fn a_confined_bound_plugin_runs_the_digest_and_submission_end_to_end() {
 fn a_plugin_request_retires_an_open_task_approval() {
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
-        #[allow(clippy::print_stdout)]
+        #[expect(
+            clippy::print_stdout,
+            reason = "the skip notice is reported in test output instead of passing silently"
+        )]
         {
             println!("skipping the native Landlock run: {}", probe.detail);
         }
@@ -515,7 +520,7 @@ printf '{"ok":true,"output":{}}\n'
         )
         .expect("runtime")
         .with_actor(ActorIdentity::human("fixture-operator"));
-        let task = runtime.get_task(&task_id).expect("proposed task");
+        let task = task::get_task(&runtime, &task_id).expect("proposed task");
         let request = DecisionRequest::new(
             task.id.clone(),
             DecisionGate::ProposedApproval,
@@ -802,7 +807,10 @@ fn readiness_timeout() -> io::Error {
 fn an_answered_plugin_request_runs_its_apply_tool_once() {
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
-        #[allow(clippy::print_stdout)]
+        #[expect(
+            clippy::print_stdout,
+            reason = "the skip notice is reported in test output instead of passing silently"
+        )]
         {
             println!("skipping the native Landlock run: {}", probe.detail);
         }
@@ -1011,8 +1019,8 @@ esac
     let replay = std::thread::spawn(move || {
         let _ = replay_tx.send(task::submit_decision_via_channel(&replay_runtime, params));
     });
-    let other_before_release = done_rx.recv_timeout(Duration::from_secs(1));
-    let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(1));
+    let other_before_release = done_rx.recv_timeout(Duration::from_secs(20));
+    let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(20));
     let released =
         test_env::release_fixture_fifo(&release, Instant::now() + Duration::from_secs(1));
     let answered = submit.join().expect("submit thread");

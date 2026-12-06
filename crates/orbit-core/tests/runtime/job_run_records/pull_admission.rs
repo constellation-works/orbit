@@ -1,9 +1,5 @@
 //! Job-run ids and local pull occupancy, each fixture in an isolated child.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Barrier};
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_common::{process, test_env};
 use orbit_core::runtime::JobRuns;
@@ -12,10 +8,14 @@ use orbit_store::contract::{
     AdmissionRequest, AdmissionRunContext, AdmissionShipContract, PullDestination,
 };
 use orbit_types::workflow::{JobRunState, PipelineState};
+use std::collections::HashSet;
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
 use tempfile::TempDir;
 
 /// How long one isolated test may run before it is killed and fails.
 const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
+
 /// Run `test` alone in a child with authority cleared and a disposable `HOME`; `true` inside the child.
 fn allocation_admission_isolated(test: &str) -> bool {
     const MARKER: &str = "ORBIT_TEST_STORE_ALLOCATION_CHILD";
@@ -43,6 +43,7 @@ fn allocation_admission_isolated(test: &str) -> bool {
     test_env::assert_child_test_passed(test, output.status, output.stdout, output.stderr);
     false
 }
+
 // Keep each test's exact-name child and deadline; only its setup guard is shared.
 macro_rules! allocation_test {
     ($name:ident, $body:block) => {
@@ -52,7 +53,9 @@ macro_rules! allocation_test {
         }
     };
 }
+
 type JobRun = orbit_types::workflow::JobRun;
+
 /// One pull-admission fixture: a store, its drain parent and destination.
 struct PullFixture {
     _root: TempDir,
@@ -60,6 +63,7 @@ struct PullFixture {
     parent: JobRun,
     destination: PullDestination,
 }
+
 impl PullFixture {
     fn new(job: &str, limits: Option<(u32, u32)>) -> Self {
         let root = TempDir::new().unwrap();
@@ -84,6 +88,7 @@ impl PullFixture {
             destination,
         }
     }
+
     fn admit(&self, request_id: &str, ceiling: usize) -> bool {
         let request = pull_request(&self.parent.run_id, request_id);
         self.jobs
@@ -91,9 +96,11 @@ impl PullFixture {
             .unwrap()
             .is_some()
     }
+
     fn occupancy(&self) -> orbit_store::contract::DrainLeafOccupancy {
         self.jobs.drain_leaf_occupancy().unwrap()
     }
+
     fn mark_retrying(&self, run_id: &str) {
         let store = Store::open(&self._root.path().join("pull.db")).unwrap();
         let run_id = run_id.to_string();
@@ -108,6 +115,7 @@ impl PullFixture {
             })
             .unwrap();
     }
+
     fn leaf(&self, job: &str, task: &str) -> JobRun {
         self.jobs
             .insert_job_run(
@@ -120,6 +128,7 @@ impl PullFixture {
             .unwrap()
     }
 }
+
 // Job-run ids and pull occupancy.
 fn finish(jobs: &JobRuns, run_id: &str) {
     let at = Utc::now();
@@ -130,6 +139,7 @@ fn finish(jobs: &JobRuns, run_id: &str) {
             .unwrap()
     );
 }
+
 // [ORB-13599] Archive/delete remove a run's row; its id stays reserved and is never reminted in the same minute.
 allocation_test!(removed_job_run_ids_are_never_reallocated, {
     let root = TempDir::new().unwrap();
@@ -175,6 +185,7 @@ allocation_test!(removed_job_run_ids_are_never_reallocated, {
     let got = unique.len();
     assert_eq!(got, minted.len(), "every id minted once: {minted:?}");
 });
+
 fn admission_request(
     request_id: &str,
     caller_version: &str,
@@ -205,6 +216,7 @@ fn admission_request(
         admissible: None,
     }
 }
+
 fn ship_contract(mode: &str, branch: &str) -> AdmissionShipContract {
     AdmissionShipContract {
         mode: mode.into(),
@@ -217,6 +229,7 @@ fn ship_contract(mode: &str, branch: &str) -> AdmissionShipContract {
         review: None,
     }
 }
+
 fn pull_request(run_id: &str, request_id: &str) -> AdmissionRequest {
     admission_request(
         request_id,
@@ -227,6 +240,7 @@ fn pull_request(run_id: &str, request_id: &str) -> AdmissionRequest {
         ship_contract("local", "main"),
     )
 }
+
 // Twelve connections race for pull admission under a ceiling of three: exactly three are admitted, one slot each.
 allocation_test!(concurrent_pull_admission_obeys_the_shared_ceiling, {
     const RACERS: usize = 12;
@@ -269,6 +283,7 @@ allocation_test!(concurrent_pull_admission_obeys_the_shared_ceiling, {
     let ok = !fixture.admit("late", CEILING);
     assert!(ok, "a full ceiling admits nothing more");
 });
+
 // The drain's live (retuned) limit is the only ceiling on pulled leaves, past any per-leaf limit.
 allocation_test!(pull_admission_is_bound_only_by_the_drains_live_limit, {
     const SUBMITTED: usize = 3;
@@ -286,6 +301,7 @@ allocation_test!(pull_admission_is_bound_only_by_the_drains_live_limit, {
         "one leaf definition holds every slot, with no ceiling of its own"
     );
 });
+
 // A retrying claimed leaf owns one drain slot; terminal leaf history releases its slot.
 allocation_test!(
     retrying_claimed_leaf_occupies_capacity_and_terminal_history_does_not,
@@ -319,6 +335,7 @@ allocation_test!(
         );
     }
 );
+
 /// Record a schema-valid before-landing admission result, as the leaf's
 /// `landing_review_gate_admit` checkpoint does.
 fn checkpoint_landing_review(jobs: &JobRuns, run_id: &str, applies: bool) {
@@ -356,6 +373,7 @@ fn checkpoint_landing_review(jobs: &JobRuns, run_id: &str, applies: bool) {
     state.record_pipeline_output("landing_review_gate_admit", output);
     jobs.write_run_state(run_id, &state).unwrap();
 }
+
 // [ORB-15194] A reviewing claimed leaf keeps its slot but admits one replacement, up to the ceiling of reviewing leaves.
 allocation_test!(
     reviewing_claimed_leaves_admit_replacements_up_to_the_ceiling,

@@ -1,11 +1,10 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_core::runtime::JobRuns;
 use orbit_store::Store;
-use orbit_types::workflow::JobRunState;
-
 use orbit_store::contract::{
     CPU_ACCOUNTING_LINUX, ResourceHistoryKeep, ResourceMinutesTable, RunResourceMinute,
 };
+use orbit_types::workflow::JobRunState;
 
 #[test]
 fn freshness_tracks_finished_runs_and_retention_removal() {

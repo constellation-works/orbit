@@ -1,9 +1,11 @@
 //! Completion recovery through the production CLI resume, engine actions and
 //! real task/run stores. Only the remote forge and prior worktree are fixtures.
+
 use chrono::Utc;
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
-use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -193,23 +195,28 @@ impl Delivery {
     }
 
     fn block(&self, run: &str) {
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: self.task.clone(),
-                    run_id: run.into(),
-                    observed: self
-                        .runtime
-                        .final_recovery_revision(&self.runtime.get_task(&self.task).unwrap())
-                        .unwrap(),
-                    repo_root: self.cli.repo.clone(),
-                    base_ref: "agent-main".into(),
-                    completion: FinalRecoveryCompletion::Done,
-                    requeue_bound: Default::default(),
-                },
-                Some(&json!({"decision":"escalate", "diagnosis":"Completion cannot proceed yet.", "human_action":"Resume after checks pass."})),
-            )
-            .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: self.task.clone(),
+                run_id: run.into(),
+                observed: task::final_recovery_revision(
+                    &self.runtime,
+                    &task::get_task(&self.runtime, &self.task).unwrap(),
+                )
+                .unwrap(),
+                repo_root: self.cli.repo.clone(),
+                base_ref: "agent-main".into(),
+                completion: FinalRecoveryCompletion::Done,
+                requeue_bound: Default::default(),
+            },
+            Some(&json!({
+                "decision": "escalate",
+                "diagnosis": "Completion cannot proceed yet.",
+                "human_action": "Resume after checks pass.",
+            })),
+        )
+        .unwrap();
         assert_eq!(self.status(), TaskStatus::Blocked);
     }
 
@@ -223,7 +230,7 @@ impl Delivery {
     }
 
     fn status(&self) -> TaskStatus {
-        self.runtime.get_task(&self.task).unwrap().status
+        task::get_task(&self.runtime, &self.task).unwrap().status
     }
 
     fn resume(&self, source: &str, expected: &str) -> String {
@@ -349,12 +356,12 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
     let original_state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
         .unwrap()
         .unwrap();
-    let original_history = fx.runtime.get_task_history(&fx.task).unwrap();
+    let original_history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
 
     // First retry restores review, but the forge still refuses completion.
     let retry = fx.resume(&fx.run, "failed");
     assert_eq!(fx.status(), TaskStatus::Review);
-    let history = fx.runtime.get_task_history(&fx.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
     assert_eq!(
         &history[..original_history.len()],
         original_history.as_slice()
@@ -368,13 +375,19 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
     // Repeating completion-tail resume while already in review writes no
     // admission event, and never replays the implementation sentinels.
     let repeated = fx.resume(&retry, "failed");
-    assert_eq!(fx.runtime.get_task_history(&fx.task).unwrap(), history);
+    assert_eq!(
+        task::get_task_history(&fx.runtime, &fx.task).unwrap(),
+        history
+    );
     fx.block(&repeated);
     forge(forge_root.path(), true);
     let completed = fx.resume(&repeated, "success");
     assert_eq!(fx.status(), TaskStatus::Done);
     assert_eq!(
-        fx.runtime.get_task(&fx.task).unwrap().job_run_id.as_deref(),
+        task::get_task(&fx.runtime, &fx.task)
+            .unwrap()
+            .job_run_id
+            .as_deref(),
         Some(fx.run.as_str())
     );
     assert_eq!(
@@ -391,7 +404,7 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
         json!([fx.task])
     );
     assert_eq!(state.pipeline["complete_pr"]["merge"]["merged"], true);
-    let history = fx.runtime.get_task_history(&fx.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
     assert!(
         history
             .last()
@@ -491,7 +504,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
             let running = fx.cli.poll_run(&retry, "running", Duration::from_secs(20));
             assert_eq!(fx.status(), TaskStatus::InProgress);
             assert_eq!(
-                fx.runtime.get_task(&companion).unwrap().status,
+                task::get_task(&fx.runtime, &companion).unwrap().status,
                 TaskStatus::InProgress
             );
             if case == "superseded" {
@@ -521,7 +534,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
             retry
         };
         for id in [&fx.task, &companion] {
-            let task = fx.runtime.get_task(id).unwrap();
+            let task = task::get_task(&fx.runtime, id).unwrap();
             if case == "superseded" && id == &fx.task {
                 assert_eq!(
                     task.status,
@@ -541,7 +554,7 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
                 Some(fx.run.as_str()),
                 "delivery keeps its checkpoint batch"
             );
-            let history = fx.runtime.get_task_history(id).unwrap();
+            let history = task::get_task_history(&fx.runtime, id).unwrap();
             let last = history.last().unwrap();
             assert_eq!(
                 last.event,
@@ -557,13 +570,13 @@ fn resumed_terminal_runs_block_readmitted_tasks() {
         if case == "failed" {
             let repeated = fx.resume(&retry, "failed");
             for id in [&fx.task, &companion] {
-                let task = fx.runtime.get_task(id).unwrap();
+                let task = task::get_task(&fx.runtime, id).unwrap();
                 assert_eq!(
                     task.status,
                     TaskStatus::Blocked,
                     "repeated failures also clean up readmission"
                 );
-                let history = fx.runtime.get_task_history(id).unwrap();
+                let history = task::get_task_history(&fx.runtime, id).unwrap();
                 assert!(
                     history
                         .last()
@@ -707,7 +720,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             _ => {}
         }
         orbit_core::app::run::write_run_state(&fx.runtime, &fx.run, &state).unwrap();
-        let before = fx.runtime.get_task(&fx.task).unwrap();
+        let before = task::get_task(&fx.runtime, &fx.task).unwrap();
         // A task bound to a run outside this lineage is a foreign claim.
         // Resume refuses before it copies checkpoints; it does not start a
         // run that would later fail while attaching validation evidence.
@@ -732,7 +745,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 "{message}"
             );
             assert_eq!(
-                fx.runtime.get_task(&fx.task).unwrap(),
+                task::get_task(&fx.runtime, &fx.task).unwrap(),
                 before,
                 "unrelated binding stays untouched"
             );
@@ -750,8 +763,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 "{case}: completion guard remains authoritative"
             );
             assert!(
-                !fx.runtime
-                    .get_task_history(&fx.task)
+                !task::get_task_history(&fx.runtime, &fx.task)
                     .unwrap()
                     .iter()
                     .any(|entry| entry.event == "resume_review_restored"),
@@ -776,7 +788,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
                 "{case}: the refusal preserves the operator's decision"
             );
         }
-        let after = fx.runtime.get_task(&fx.task).unwrap();
+        let after = task::get_task(&fx.runtime, &fx.task).unwrap();
         if case == "early" {
             assert_eq!(after.status, TaskStatus::Blocked);
         }
@@ -792,8 +804,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             "{case}: completion guard remains authoritative"
         );
         assert!(
-            !fx.runtime
-                .get_task_history(&fx.task)
+            !task::get_task_history(&fx.runtime, &fx.task)
                 .unwrap()
                 .iter()
                 .any(|entry| entry.event == "resume_review_restored"),
@@ -828,8 +839,7 @@ fn failure_handoff_note(event: &str, run: &str) -> String {
 }
 
 fn latest_resume_event(fx: &Delivery) -> orbit_types::task::TaskHistoryEntry {
-    fx.runtime
-        .get_task_history(&fx.task)
+    task::get_task_history(&fx.runtime, &fx.task)
         .unwrap()
         .into_iter()
         .rev()
@@ -916,8 +926,8 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             state.record_step(tail_index, JobRunState::Failed, None, None);
         }
         orbit_core::app::run::write_run_state(&fx.runtime, &fx.run, &state).unwrap();
-        let original_history = fx.runtime.get_task_history(&fx.task).unwrap();
-        let before = fx.runtime.get_task(&fx.task).unwrap();
+        let original_history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
+        let before = task::get_task(&fx.runtime, &fx.task).unwrap();
         fx.resume(
             &fx.run,
             if case == "finished_scan" {
@@ -926,7 +936,7 @@ fn resume_preserves_promotion_across_non_completion_tails() {
                 "failed"
             },
         );
-        let history = fx.runtime.get_task_history(&fx.task).unwrap();
+        let history = task::get_task_history(&fx.runtime, &fx.task).unwrap();
         assert_eq!(
             &history[..original_history.len()],
             original_history.as_slice(),
@@ -940,7 +950,7 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             "{case}"
         );
         if case == "manual_block" {
-            assert_eq!(fx.runtime.get_task(&fx.task).unwrap(), before);
+            assert_eq!(task::get_task(&fx.runtime, &fx.task).unwrap(), before);
             assert_eq!(history, original_history, "operator block stays untouched");
         } else {
             let expected = if case == "early" {

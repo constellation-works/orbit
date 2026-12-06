@@ -1,7 +1,6 @@
 //! Import a recovery's evidence under the host's admitted task authority.
 
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
 use orbit_types::task::{TaskArtifact, canonical_artifact_path};
 use orbit_types::workflow::{JobRunState, is_reserved_review_artifact};
 use serde::Deserialize;
@@ -10,7 +9,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskUpdateParams, admit_agent_artifact};
+use crate::app::task;
+use crate::app::task::TaskUpdateParams;
+use crate::app::task::admit_agent_artifact;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,8 +42,7 @@ pub(super) fn persist_final_recovery_evidence(
     workspace: &Path,
     evidence: &Value,
 ) -> Result<(), OrbitError> {
-    let run = super::EngineHost::new(runtime)
-        .get_job_run(run_id)?
+    let run = super::claims::get_job_run(runtime, run_id)?
         .ok_or_else(|| refused("the run does not exist"))?;
     let running = run.state == JobRunState::Running;
     let admitted = crate::app::run::read_run_state(runtime, run_id)?.is_some_and(|state| {
@@ -64,7 +64,7 @@ pub(super) fn persist_final_recovery_evidence(
             return Err(refused("the task is not the claimed task"));
         }
     } else {
-        let task = runtime.get_task(task_id)?;
+        let task = task::get_task(runtime, task_id)?;
         let owns_task = match task.job_run_id.as_deref() {
             Some(owner) => {
                 crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
@@ -155,7 +155,7 @@ pub(super) fn persist_final_recovery_evidence(
             .stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {
-                let task = runtime.get_task(task_id)?;
+                let task = task::get_task(runtime, task_id)?;
                 let owns_task = match task.job_run_id.as_deref() {
                     Some(owner) => {
                         crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
@@ -168,7 +168,7 @@ pub(super) fn persist_final_recovery_evidence(
                 let params = update
                     .take()
                     .ok_or_else(|| refused("evidence write invoked twice"))?;
-                runtime.update_task_as_system(task_id, params, Some(run_id.to_string()))?;
+                task::update_task_as_system(runtime, task_id, params, Some(run_id.to_string()))?;
                 Ok(())
             })?;
     }

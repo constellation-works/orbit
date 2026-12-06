@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use orbit_common::OrbitError;
 use orbit_store::contract::ForwardCompatibleOpen;
+use orbit_store::friction_submission::backfill_friction_identities;
 use orbit_store::maintenance::migration::{
     PendingSchemaMigration, SUPPORTED_SCHEMA_VERSION, pending_schema_migrations_after,
 };
@@ -85,10 +86,12 @@ impl MigrateStatus {
     }
 }
 
-pub(super) fn status(core: &Core) -> Result<MigrateStatus, OrbitError> {
+pub(super) fn apply(core: &Core) -> Result<MigrateStatus, OrbitError> {
     let runtime = core.runtime();
     let orbit_dir = runtime.shared_root();
-    let schema_version = runtime.sqlite_store()?.schema_version()?;
+    let store = runtime.sqlite_store()?;
+    backfill_friction_identities(&store)?;
+    let schema_version = store.schema_version()?;
 
     Ok(MigrateStatus {
         orbit_dir: orbit_dir.clone(),
@@ -101,6 +104,6 @@ pub(super) fn status(core: &Core) -> Result<MigrateStatus, OrbitError> {
         pending_schema: pending_schema_migrations_after(schema_version),
         applied_layout: runtime.layout_upgrade_report().applied.clone(),
         layout_forward_compatible: runtime.layout_upgrade_report().forward_compatible.clone(),
-        schema_forward_compatible: runtime.sqlite_store()?.forward_compatible_open().cloned(),
+        schema_forward_compatible: store.forward_compatible_open().cloned(),
     })
 }

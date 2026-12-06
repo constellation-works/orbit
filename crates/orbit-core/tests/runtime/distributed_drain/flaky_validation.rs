@@ -1,11 +1,13 @@
 //! Accepted claimed evidence uses the same owner friction dedupe as local delivery.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::ReviewGate;
 use orbit_store::contract::FrictionListFilter;
 use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{FLAKY_VALIDATION_EVENT, FlakyValidation};
+
+use super::*;
 
 #[test]
 fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
@@ -71,16 +73,16 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
         path: artifact.path.clone(),
         sha256: sha256_hex(&artifact.content),
     }];
-    owner
-        .mutate_execution_claim(
-            Some(&context),
-            "flaky-log",
-            &ClaimMutation::Evidence(ClaimEvidence {
-                artifacts: vec![artifact],
-                ..Default::default()
-            }),
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&context),
+        "flaky-log",
+        &ClaimMutation::Evidence(ClaimEvidence {
+            artifacts: vec![artifact],
+            ..Default::default()
+        }),
+    )
+    .unwrap();
     let observation = HandoffObservation {
         candidate: delivered.candidate.clone(),
         footprint_widening: vec![],
@@ -109,7 +111,7 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
         )
         .unwrap();
     }
-    let history = owner.get_task_history(&delivered.task_id).unwrap();
+    let history = task::get_task_history(owner, &delivered.task_id).unwrap();
     assert!(
         history
             .iter()

@@ -20,6 +20,7 @@
 use super::consumer_states;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 use orbit_automation::{
     AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
 };
@@ -212,15 +213,6 @@ impl Inventory {
     }
 }
 
-/// Attempt ids are lowercase SHA-256 digests; nothing else is provably an
-/// attempt pin.
-fn is_attempt_id(id: &str) -> bool {
-    id.len() == 64
-        && id
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn unproven(detail: impl std::fmt::Display) -> AutomationError {
     AutomationError::Deferred(DeferredReason::AutomationPinOwnerUnproven(format!(
         "{detail}"
@@ -332,7 +324,7 @@ pub(crate) fn pin(
     owner: &Owner,
     attempt: &MemberAttempt,
 ) -> Result<String, AutomationError> {
-    if !is_attempt_id(&attempt.id) {
+    if !orbit_types::identity::is_lower_sha256_hex(&attempt.id) {
         return Err(AutomationError::Evidence(format!(
             "attempt id {} is not a digest",
             attempt.id
@@ -362,7 +354,7 @@ pub(crate) fn release(
     owner: &Owner,
     attempt: &MemberAttempt,
 ) -> Result<bool, AutomationError> {
-    if !is_attempt_id(&attempt.id) {
+    if !orbit_types::identity::is_lower_sha256_hex(&attempt.id) {
         return Ok(false);
     }
     let refname = owner.pin(&attempt.id)?;
@@ -409,12 +401,9 @@ pub fn pin_attempt_source(
 pub fn release_unreferenced_attempt_pins(
     runtime: &OrbitRuntime,
 ) -> Result<AttemptPinCleanup, OrbitError> {
-    let Some(_lock) =
-        orbit_store::try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))?
-    else {
+    let Some(_lock) = try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))? else {
         return Err(OrbitError::InvalidInput(
-            "a routine sweep is evaluating consumers; retry --fix-automation-pins after it \
-             finishes"
+            "the routine sweep lock is busy; retry --fix-automation-pins when it is available"
                 .into(),
         ));
     };
@@ -437,7 +426,9 @@ pub fn release_unreferenced_attempt_pins(
         runtime.execution_env_policy().process_env(),
     )? {
         match refname.strip_prefix(LEGACY_NAMESPACE) {
-            Some(id) if is_attempt_id(id) => cleanup.retained_legacy += 1,
+            Some(id) if orbit_types::identity::is_lower_sha256_hex(id) => {
+                cleanup.retained_legacy += 1
+            }
             _ => cleanup.unrecognized.push(refname),
         }
     }
@@ -456,7 +447,9 @@ pub fn release_unreferenced_attempt_pins(
         runtime.execution_env_policy().process_env(),
     )? {
         match refname.strip_prefix(namespace.as_str()) {
-            Some(id) if is_attempt_id(id) => candidates.push((id.to_string(), refname, object)),
+            Some(id) if orbit_types::identity::is_lower_sha256_hex(id) => {
+                candidates.push((id.to_string(), refname, object))
+            }
             _ => cleanup.unrecognized.push(refname),
         }
     }

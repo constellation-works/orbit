@@ -399,6 +399,15 @@ pub struct ClaimFailure {
     /// an operator, as it does any `environment` failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_requirement: Option<orbit_types::workflow::AgentBlocker>,
+    /// [ORB-32026] Set on a `transient` failure whose agent an Orbit upgrade
+    /// refused mid-step (`[upgrade_pending]`). The owner counts the release in
+    /// the task's automatic-readmission episode
+    /// ([`orbit_types::workflow::UpgradeReadmissionEpisode`]), shared with its
+    /// own runs, and blocks the task with the candidate kept once the episode
+    /// is exhausted. An owner that predates the field treats it as an ordinary
+    /// `transient` release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upgrade_pending: bool,
 }
 
 impl ClaimFailure {

@@ -1,6 +1,7 @@
 //! Operator status writes cannot interrupt a local run's task ownership.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -161,7 +162,7 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     // The task deliberately has no job_run_id and no distributed claim.
-    assert!(runtime.get_task(&id).unwrap().job_run_id.is_none());
+    assert!(task::get_task(&runtime, &id).unwrap().job_run_id.is_none());
     let before = fixture.json(&["task", "show", &id, "--json"]);
     let input = json!({"id": id, "status": "someday", "comment": "must not persist"}).to_string();
     for (args, expect_force) in [
@@ -212,21 +213,21 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "progress"
     );
 
-    runtime
-        .update_task_from_activity(
-            &id,
-            TaskActivityUpdate {
-                status: TaskStatus::Review,
-                expected_status: TaskStatus::InProgress,
-                execution_summary: None,
-                comment: None,
-                note: None,
-                agent: None,
-                model: None,
-                calling_run_id: Some(run.run_id.clone()),
-            },
-        )
-        .unwrap();
+    task::update_task_from_activity(
+        &runtime,
+        &id,
+        TaskActivityUpdate {
+            status: TaskStatus::Review,
+            expected_status: TaskStatus::InProgress,
+            execution_summary: None,
+            comment: None,
+            note: None,
+            agent: None,
+            model: None,
+            calling_run_id: Some(run.run_id.clone()),
+        },
+    )
+    .unwrap();
     assert_eq!(
         fixture.json(&["task", "show", &id, "--json"])["status"],
         "review"
@@ -234,10 +235,9 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     // The task still has no job_run_id and no execution claim. Approval must
     // refuse on the non-terminal run's task_ids alone, without writing a
     // comment or a history entry.
-    assert!(runtime.get_task(&id).unwrap().job_run_id.is_none());
+    assert!(task::get_task(&runtime, &id).unwrap().job_run_id.is_none());
     assert!(
-        runtime
-            .inspect_execution_claims()
+        task::inspect_execution_claims(&runtime)
             .unwrap()
             .iter()
             .all(|inspection| inspection.claim.task_id != id)
@@ -298,21 +298,21 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "Approve after the owner run ends.",
         "--json",
     ]);
-    runtime
-        .update_task_from_activity(
-            &id,
-            TaskActivityUpdate {
-                status: TaskStatus::Review,
-                expected_status: TaskStatus::InProgress,
-                execution_summary: Some("Ready for approval.".to_string()),
-                comment: None,
-                note: None,
-                agent: None,
-                model: None,
-                calling_run_id: None,
-            },
-        )
-        .unwrap();
+    task::update_task_from_activity(
+        &runtime,
+        &id,
+        TaskActivityUpdate {
+            status: TaskStatus::Review,
+            expected_status: TaskStatus::InProgress,
+            execution_summary: Some("Ready for approval.".to_string()),
+            comment: None,
+            note: None,
+            agent: None,
+            model: None,
+            calling_run_id: None,
+        },
+    )
+    .unwrap();
     assert_eq!(
         fixture.json(&["task", "update", &id, "--approve", "--json"])["status"],
         "done"
@@ -332,10 +332,14 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
         "--json",
     ]);
     let trusted_id = trusted["id"].as_str().unwrap();
-    assert!(runtime.get_task(trusted_id).unwrap().job_run_id.is_none());
     assert!(
-        runtime
-            .inspect_execution_claims()
+        task::get_task(&runtime, trusted_id)
+            .unwrap()
+            .job_run_id
+            .is_none()
+    );
+    assert!(
+        task::inspect_execution_claims(&runtime)
             .unwrap()
             .iter()
             .all(|inspection| inspection.claim.task_id != trusted_id)
@@ -350,10 +354,14 @@ fn status_changes_respect_local_run_ownership_and_explicit_force() {
     )
     .unwrap();
     assert_eq!(
-        runtime
-            .approve_task(trusted_id, Some("drain promotion".to_string()), None)
-            .unwrap()
-            .status,
+        task::approve_task(
+            &runtime,
+            trusted_id,
+            Some("drain promotion".to_string()),
+            None
+        )
+        .unwrap()
+        .status,
         TaskStatus::Backlog
     );
     assert_eq!(

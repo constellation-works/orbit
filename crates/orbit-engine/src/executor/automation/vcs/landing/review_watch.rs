@@ -36,10 +36,6 @@ use std::time::Duration;
 use super::super::super::ci::bounded_u64;
 use super::super::super::input::input_string_field;
 use super::super::completion_deadline::now_ms;
-use super::super::git;
-use super::super::pr::{
-    CheckState, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status_before,
-};
 use super::super::remote_probe::fixed_wait;
 use super::run::transport_failure;
 use crate::context::{
@@ -48,17 +44,28 @@ use crate::context::{
 use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
+use crate::executor::automation::vcs::freshness::resolve_pr_base;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, PullRequestStatus, read_pr_status_before,
+};
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
+
 const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
+
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
+
 const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
+
 const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// Who the history entry names.
 const WATCH_ACTOR: &str = "owner-landing";
+
 const TRANSIENT_OUTAGE_HOLD: &str =
     "the provider kept failing transiently, so the checks were not observed";
+
 const DEADLINE_EXPIRED_HOLD: &str =
     "the watch's deadline expired before the pull request's status was observed";
 
@@ -483,9 +490,9 @@ fn fork_point(
         .head_sha
         .as_deref()
         .ok_or_else(|| "the pull request reported no head".to_string())?;
-    let (fork, branch, tip) =
-        git::resolve_pr_base(process_env, workspace, input, &base_name, Some(head))?;
-    Ok((fork.unwrap_or_default(), branch, tip))
+    let base = resolve_pr_base(process_env, workspace, input, &base_name, Some(head))
+        .map_err(|error| error.to_string())?;
+    Ok((base.fork_point.unwrap_or_default(), base.branch, base.tip))
 }
 
 /// Append the observation once: an entry with the same replay key (the

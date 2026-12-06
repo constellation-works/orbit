@@ -1,6 +1,7 @@
 //! The host-only recovery authority SQLite database (`authority.db`): its file
 //! name, open paths, connection pragmas, and ordered schema ledger.
 
+mod ledger;
 pub mod schema;
 
 use orbit_common::OrbitError;
@@ -20,14 +21,13 @@ impl AuthorityDb {
     /// Open (creating on first use) and migrate the recovery authority database
     /// at `path`, keeping WAL sidecars persistent for read-only workers.
     pub(crate) fn open(path: &Path) -> Result<Self, OrbitError> {
-        let connection = Connection::open(path)
-            .map_err(|error| authority_error("open recovery authority database", error))?;
+        let connection = orbit_common::storage::sqlite::open_private(path)?.connection;
 
         // This is a connection-local flag, not a schema write. Set it before
         // compatibility evaluation so a query-only open or a refused newer
         // schema cannot delete the sidecars on close and strand sandboxed readers.
         persist_wal_sidecars(&connection)?;
-        let forward = schema::migrate(&connection, path)?;
+        let forward = ledger::migrate(&connection, path)?;
         if forward.is_some_and(|open| !open.writable) {
             connection
                 .pragma_update(None, "query_only", true)
@@ -56,7 +56,7 @@ impl AuthorityDb {
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| authority_error("read worker authority", error))?;
-        schema::check_read_compatibility(&connection)?;
+        ledger::check_read_compatibility(&connection)?;
         Ok(Self { connection })
     }
 

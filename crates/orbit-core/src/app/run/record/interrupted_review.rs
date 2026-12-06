@@ -26,6 +26,7 @@ use std::path::Path;
 
 use super::projection::job_run_task_ids;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 
 /// Keep the uncommitted repair of the review `run` stopped inside, if
@@ -88,8 +89,7 @@ fn try_keep_interrupted_review(
         "carried": false,
     });
     // The commit type is the task's own; an unreadable task counts as a chore.
-    let commit_type = rt
-        .get_task(task_id)
+    let commit_type = task::get_task(rt, task_id)
         .map(|task| workflow::CommitType::for_task_type(task.task_type))
         .unwrap_or(workflow::CommitType::Chore);
     match preserve_interrupted_review(

@@ -1,7 +1,7 @@
 //! The host-OS wait a task meets on this host, judged over the same crew
 //! candidates as the draw. `task` reads it through
-//! `TaskJobPort::host_os_wait_for_task`; the executor `host_os` limits it
-//! takes are task-owned (`task/executor_host_os.rs`).
+//! `TaskCrewPoolPort::host_os_wait_for_task`; the executor `host_os` limits it
+//! takes are task-owned (`task/executor_host_os_limit.rs`).
 
 use orbit_common::OrbitError;
 use orbit_types::task::{ExecutorOsLimit, Task, TaskOsRequirement};

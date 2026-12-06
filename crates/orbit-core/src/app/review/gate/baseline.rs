@@ -80,11 +80,12 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams;
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::TaskRecordUpdateParams;
 
 use super::judgement::{Judgement, SettlementInputs, extend_note, write_artifact};
-use crate::application::task::TaskRecords;
+use crate::app::task::TaskRecords;
 
 impl Judgement {
     /// Check every baseline claim in the report and return the holds the
@@ -559,10 +560,13 @@ pub(super) fn record_known_red(
                 .with_task_write_lock(task_id, &mut || {
                     // Read and append under one lock: a replay repairs partial
                     // settlement without duplicating a completed decision.
-                    if runtime.get_task_history(task_id)?.iter().any(|entry| {
-                        entry.event == KNOWN_RED_VALIDATION_EVENT
-                            && KnownRedValidation::from_entry(entry).as_ref() == Some(record)
-                    }) {
+                    if task::get_task_history(runtime, task_id)?
+                        .iter()
+                        .any(|entry| {
+                            entry.event == KNOWN_RED_VALIDATION_EVENT
+                                && KnownRedValidation::from_entry(entry).as_ref() == Some(record)
+                        })
+                    {
                         return Ok(());
                     }
                     runtime.with_mutation(|| {
@@ -570,20 +574,17 @@ pub(super) fn record_known_red(
                             task_id,
                             TaskRecordUpdateParams {
                                 actor: "system".into(),
-                                append_history: vec![TaskHistoryEntry {
-                                    at: Utc::now(),
-                                    by: "system".to_string(),
-                                    event: KNOWN_RED_VALIDATION_EVENT.to_string(),
-                                    note: Some(note.clone()),
-                                    from_status: None,
-                                    to_status: None,
-                                    operation_id: None,
-                                    decision: Some(TaskDecision::KnownRedValidation(
-                                        record.clone(),
+                                append_history: vec![
+                                    TaskHistoryEntry::new(
+                                        Utc::now(),
+                                        "system",
+                                        KNOWN_RED_VALIDATION_EVENT,
+                                    )
+                                    .with_note(Some(note.clone()))
+                                    .with_decision(Some(
+                                        TaskDecision::KnownRedValidation(record.clone()),
                                     )),
-                                    surface: None,
-                                    caller: None,
-                                }],
+                                ],
                                 ..Default::default()
                             },
                         )?;

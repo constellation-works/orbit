@@ -50,7 +50,16 @@ const ID: &[ParamSpec] = &[required(both(
     "The experiment's id or name",
 ))];
 
-const ARMS_DESCRIPTION: &str = "The arms as a JSON array, each {\"name\", \"control\", \"weight\", \"overlay\"}. Exactly one arm is the control; weights are positive integers (default 1). An overlay is an object with any of: instructions (role implement, review or recovery to a repository file path, or false to suppress the shipped default), skills ({\"replace\": {skill name: bundle directory}, \"roles\"}), tools ({\"add\", \"remove\", \"roles\"}), crew ({\"pool\": [{\"crew\", \"weight\"}]}), config ({\"values\": {key: value}, \"roles\"}) and memory ({\"roles\", \"global\"}: deliver the drawn crew's model memory, and the global memory when global is true, as data; experimental). Roles default to implement. Unknown fields are refused.";
+const ARMS_DESCRIPTION: &str = concat!(
+    "The arms as a JSON array, each {\"name\", \"control\", \"weight\", ",
+    "\"overlay\"}. Exactly one arm is the control; weights are positive integers ",
+    "(default 1). An overlay is an object with any of: instructions (role ",
+    "implement, review or recovery to a repository file path, or false to suppress ",
+    "the shipped default), skills ({\"replace\": {skill name: bundle directory}, ",
+    "\"roles\"}), tools ({\"add\", \"remove\", \"roles\"}), crew ({\"pool\": ",
+    "[{\"crew\", \"weight\"}]}) and config ({\"values\": {key: value}, \"roles\"}). ",
+    "Roles default to implement. Unknown fields are refused.",
+);
 
 const POPULATION_DESCRIPTION: &str = "Which tasks the experiment enrolls, as a JSON object with any of: complexity, task_type, tags_include, tags_exclude and origin, each a list of strings. Empty enrolls every task.";
 
@@ -339,7 +348,12 @@ const ABANDON: OperationSpec<ExperimentVerb> = OperationSpec {
     verb: ExperimentVerb::Abandon,
     cli_path: &["abandon"],
     tool_name: "orbit.experiment.abandon",
-    tool_description: "Abandon a draft, running or paused experiment without a conclusion. It enrolls no new tasks. A fresh admission applies no overlay from the abandoned experiment; runs and claims already admitted keep the treatment they captured. Operator only: an agent session is refused.",
+    tool_description: concat!(
+        "Abandon a draft, running or paused experiment. Enrollment ends. ",
+        "Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. ",
+        "Runs and claims keep treatment where supported; historical crew-memory captures stay stored, not delivered. ",
+        "Operators only.",
+    ),
     cli_about: "Abandon an experiment without a conclusion",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,

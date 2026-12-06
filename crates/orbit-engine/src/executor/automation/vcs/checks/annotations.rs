@@ -17,13 +17,16 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::super::git::{git_output, git_output_paths};
 use super::super::operations;
 use super::super::pr_answers::{RequiredChecks, read_required_checks_observed};
+use super::changed_path::candidate_changed_paths;
+use super::failure::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_output;
 
 /// Annotations an evidence text lists before it summarizes the rest.
 const MAX_LISTED: usize = 20;
+
 /// Bytes of one annotation's message an evidence text keeps.
 const MAX_MESSAGE_BYTES: usize = 600;
 
@@ -232,20 +235,21 @@ pub(super) fn unanswered_required<H: HostEnvironment + RuntimeHostProcessEnviron
     pr: &str,
     head: &str,
     unanswered: &[&(Option<String>, String)],
-    recovery: &mut super::recovery::CheckRecovery,
-) -> Vec<super::recovery::FailedJob> {
+    deadline_ms: Option<u64>,
+    required_observation: &mut Option<Value>,
+) -> Vec<FailedJob> {
     let workspace = &context.workspace_path;
-    let inconclusive = |label: String, why: String| super::recovery::FailedJob {
+    let inconclusive = |label: String, why: String| FailedJob {
         run_id: None,
         job_id: 0,
         label,
-        class: super::recovery::CheckFailureClass::Inconclusive,
+        class: CheckFailureClass::Inconclusive,
         signature: String::new(),
         why,
         excerpt: String::new(),
         tip_passes: false,
     };
-    let observation = recovery.required_observation.insert(Value::Null);
+    let observation = required_observation.insert(Value::Null);
     let required = match read_required_checks_observed(host, workspace, pr, observation) {
         Ok(required) if required.head_sha == head => {
             let matches = required.reported_head_sha.as_deref() == Some(head);
@@ -272,24 +276,23 @@ pub(super) fn unanswered_required<H: HostEnvironment + RuntimeHostProcessEnviron
             )];
         }
     };
-    let deadline = (recovery.deadline_ms > 0).then_some(recovery.deadline_ms);
     let mut changed = None;
     let mut classified = Vec::new();
     for check in unanswered {
         if !required.requires(check.0.as_deref(), &check.1) {
             continue;
         }
-        let found = match source_annotations(host, workspace, pr, head, check, &required, deadline)
-        {
-            Ok(found) => found,
-            Err(gap) => {
-                classified.push(inconclusive(
-                    check.1.clone(),
-                    format!("no failed job answers it and {gap}"),
-                ));
-                continue;
-            }
-        };
+        let found =
+            match source_annotations(host, workspace, pr, head, check, &required, deadline_ms) {
+                Ok(found) => found,
+                Err(gap) => {
+                    classified.push(inconclusive(
+                        check.1.clone(),
+                        format!("no failed job answers it and {gap}"),
+                    ));
+                    continue;
+                }
+            };
         let changed = changed.get_or_insert_with(|| {
             candidate_changed_paths(
                 &host.process_env(),
@@ -300,21 +303,21 @@ pub(super) fn unanswered_required<H: HostEnvironment + RuntimeHostProcessEnviron
         });
         let (class, why) = match changed {
             Err(error) => (
-                super::recovery::CheckFailureClass::Inconclusive,
+                CheckFailureClass::Inconclusive,
                 format!("the candidate's changed files could not be read: {error}"),
             ),
             Ok(changed) if found.paths.is_subset(changed) => (
-                super::recovery::CheckFailureClass::Candidate,
+                CheckFailureClass::Candidate,
                 "its source failure annotations name only files the candidate changed".into(),
             ),
             Ok(_) => (
-                super::recovery::CheckFailureClass::Inconclusive,
+                CheckFailureClass::Inconclusive,
                 "its source failure annotations name files the candidate did not change, so \
                  neither the candidate nor the base is proven at fault"
                     .into(),
             ),
         };
-        classified.push(super::recovery::FailedJob {
+        classified.push(FailedJob {
             run_id: None,
             job_id: found.check_run_id,
             label: found.label,
@@ -338,22 +341,6 @@ pub(super) fn source_path(path: &str) -> bool {
             .split('/')
             .next()
             .is_some_and(|first| !first.eq_ignore_ascii_case(".github"))
-}
-
-/// Exact paths changed by the candidate, including both sides of renames.
-pub(super) fn candidate_changed_paths(
-    process_env: &orbit_common::Env,
-    workspace: &Path,
-    base: &str,
-    head: &str,
-) -> Result<BTreeSet<String>, String> {
-    git_output_paths(
-        process_env,
-        workspace,
-        &["diff", "--name-only", "-z", "--no-renames", base, head],
-    )
-    .map(|paths| paths.into_iter().collect())
-    .map_err(|error| error.to_string())
 }
 
 fn bounded(text: &str, max: usize) -> String {

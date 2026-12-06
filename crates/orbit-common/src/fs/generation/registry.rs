@@ -18,6 +18,7 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use fs2::FileExt;
+use orbit_types::identity::lower_hex;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -195,6 +196,37 @@ impl Drop for PendingClaim {
     }
 }
 
+/// One live participant under an authority root, as one read found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedParticipant {
+    /// The record's file stem, `<pid>-<nonce>`: new for every registration, so
+    /// it names one process image and never a recycled pid.
+    pub registration: String,
+    /// The canonical authority root the record sits in.
+    pub authority_root: PathBuf,
+    /// What the participant wrote about itself. Only the held lock that put it
+    /// here was observed.
+    pub record: ParticipantRecord,
+}
+
+/// What [`observe_participants`] read under one authority root.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ParticipantLookup {
+    /// Participants whose record lock was held, oldest image first.
+    pub participants: Vec<ObservedParticipant>,
+    /// What could not be read. Empty when the lookup is complete; a
+    /// participant named here may be live yet absent from `participants`.
+    pub unread: Vec<String>,
+}
+
+impl ParticipantLookup {
+    /// Whether every record under the root was read. Only a complete lookup
+    /// can show that a participant is absent.
+    pub fn is_complete(&self) -> bool {
+        self.unread.is_empty()
+    }
+}
+
 /// Register `record` under `root`. Call with admission held, shared or
 /// exclusive.
 ///
@@ -216,11 +248,7 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     let _ = live_participants(&root, None, true);
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).ok()?;
-    let name = format!(
-        "{}-{}.json",
-        record.pid,
-        nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
-    );
+    let name = format!("{}-{}.json", record.pid, lower_hex(nonce));
     let path = dir.join(&name);
     let staged = dir.join(format!("{name}.{STAGED_EXTENSION}"));
     if !path.starts_with(&dir) || !staged.starts_with(&dir) {
@@ -229,12 +257,9 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     // Concurrent joiners collect records while this one registers, so the
     // record is created, locked and written under a name they skip, and only
     // then renamed into place: no collector sees it unlocked.
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&staged)
-        .ok()?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    let mut file = crate::fs::io::open_private_file(&staged, &mut options).ok()?;
     let registered = (|| {
         FileExt::try_lock_exclusive(&file).ok()?;
         let encoded = serde_json::to_vec(record).ok()?;
@@ -327,6 +352,109 @@ pub(super) fn live_participants(
     live
 }
 
+/// The live participants under `root`, for a reader that only reports them.
+///
+/// A record is live when its lock is held. Nothing is removed, rewritten or
+/// locked beyond an instant's shared probe: an abandoned record stays for the
+/// next registration to collect. Unlike `live_participants`, a root,
+/// directory, record or decode that cannot be read is named in
+/// [`ParticipantLookup::unread`] instead of reading as no participant. A root
+/// with no participants directory is complete and empty.
+pub fn observe_participants(root: &Path) -> ParticipantLookup {
+    let mut lookup = ParticipantLookup::default();
+    let root = match validated_generation_root(root) {
+        Ok(root) => root,
+        Err(error) => {
+            lookup.unread.push(format!(
+                "authority root {} cannot be read: {error}",
+                root.display()
+            ));
+            return lookup;
+        }
+    };
+    let dir = root.join(PARTICIPANTS_DIR);
+    if !dir.starts_with(&root) {
+        lookup.unread.push(format!(
+            "participant records of {} escape the root",
+            root.display()
+        ));
+        return lookup;
+    }
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return lookup,
+        Err(error) => {
+            lookup.unread.push(format!(
+                "participant records of {} cannot be listed: {error}",
+                root.display()
+            ));
+            return lookup;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                lookup.unread.push(format!(
+                    "a participant record of {} cannot be listed: {error}",
+                    root.display()
+                ));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if !path.starts_with(&dir) || path.extension().and_then(|ext| ext.to_str()) != Some("json")
+        {
+            continue;
+        }
+        let Some(registration) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let mut file = match File::open(&path) {
+            Ok(file) => file,
+            // Withdrawn between the listing and the open.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                lookup.unread.push(format!(
+                    "participant record {registration} of {} cannot be opened: {error}",
+                    root.display()
+                ));
+                continue;
+            }
+        };
+        match FileExt::try_lock_shared(&file) {
+            Ok(()) => {
+                // Nobody holds it: the owner exited without withdrawing it.
+                let _ = FileExt::unlock(&file);
+                continue;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => {
+                lookup.unread.push(format!(
+                    "participant record {registration} of {} cannot be probed: {error}",
+                    root.display()
+                ));
+                continue;
+            }
+        }
+        match read_record::<ParticipantRecord>(&mut file) {
+            Some(record) => lookup.participants.push(ObservedParticipant {
+                registration: registration.to_string(),
+                authority_root: root.clone(),
+                record,
+            }),
+            None => lookup.unread.push(format!(
+                "held participant record {registration} of {} cannot be decoded",
+                root.display()
+            )),
+        }
+    }
+    lookup
+        .participants
+        .sort_by_key(|found| (found.record.started_at, found.record.pid));
+    lookup
+}
+
 /// Whether a registered participant is between withdrawing its record from
 /// [`live_participants`] and releasing the generation lock: a releasing
 /// record its owner still holds.
@@ -393,18 +521,14 @@ pub(super) fn claim_pending(
             "pending record path escapes the root",
         ));
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(|error| {
-            refusal::upgrade_admission_refusal(
-                UpgradeAdmissionRefusalKind::Other,
-                format!("cannot record the pending generation switch: {error}"),
-            )
-        })?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    let mut file = crate::fs::io::open_private_file(&path, &mut options).map_err(|error| {
+        refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            format!("cannot record the pending generation switch: {error}"),
+        )
+    })?;
     // A `pending_switch` reader holds the record shared for an instant; only a
     // claim that outlasts a short retry is another waiter's.
     let settle = std::time::Instant::now() + CLAIM_SETTLE;
@@ -440,17 +564,36 @@ pub(super) fn claim_pending(
     Ok(claim)
 }
 
-/// The pending switch under `root`, if a live waiter holds one.
+/// The pending switch under `root`, if a live waiter holds one. A record that
+/// cannot be observed reads as none; `observe_pending_switch` tells that apart.
 pub fn pending_switch(root: &Path) -> Option<PendingSwitch> {
-    let root = validated_generation_root(root).ok()?;
+    observe_pending_switch(root).ok().flatten()
+}
+
+/// The pending switch under `root`: `Ok(None)` when no live waiter holds one,
+/// and `Err` with why when that cannot be told: the root is not valid, the
+/// record cannot be opened, or a waiter holds it but its content cannot be
+/// decoded, as while the waiter is still publishing it.
+pub(super) fn observe_pending_switch(root: &Path) -> Result<Option<PendingSwitch>, String> {
+    let root = validated_generation_root(root).map_err(|error| error.to_string())?;
     let path = root.join(PENDING_RECORD);
     if !path.starts_with(&root) {
-        return None;
+        return Err("the pending record path escapes the root".to_string());
     }
-    let mut file = File::open(&path).ok()?;
-    if FileExt::try_lock_shared(&file).is_ok() {
-        let _ = FileExt::unlock(&file);
-        return None;
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("the pending record cannot be opened: {error}")),
+    };
+    match FileExt::try_lock_shared(&file) {
+        Ok(()) => {
+            let _ = FileExt::unlock(&file);
+            return Ok(None);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Err(error) => return Err(format!("the pending record cannot be probed: {error}")),
     }
-    read_record(&mut file)
+    read_record(&mut file).map(Some).ok_or_else(|| {
+        "a waiting upgrade holds the pending record but it cannot be read".to_string()
+    })
 }

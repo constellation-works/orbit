@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::super::context::GateContext;
 use crate::OrbitRuntime;
-use crate::application::task::light_delivery::{
+use crate::app::task::{
     carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
 };
 

@@ -40,6 +40,7 @@ use super::attempt;
 use super::dispatch;
 use super::{LANDING_JOB, LandingDispatch};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::operator_input;
 
 /// Retry a stopped, terminal-job dispatched, or uncertain landing under
@@ -105,7 +106,7 @@ pub(super) fn reserve_landing_retry(
             });
         }
     }
-    let (claim, accepted) = rt.landing_claim(&request.handoff_id)?;
+    let (claim, accepted) = task::landing_claim(rt, &request.handoff_id)?;
     if claim.claim.phase != ExecutionClaimPhase::HandedOff || claim.landing_invalidated {
         return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
     }
@@ -133,7 +134,8 @@ pub(super) fn reserve_landing_retry(
         actor.to_string(),
     )
     .with_handoff_observation(observation);
-    if let Err(error) = rt.mutate_execution_claim(
+    if let Err(error) = task::mutate_execution_claim(
+        rt,
         Some(&context),
         &format!("landing-retry:{}", request.request_key),
         &ClaimMutation::RetryLanding(request.clone()),
@@ -185,7 +187,7 @@ fn attach_retry_job(
     request: &LandingRetryRequest,
     run_id: &str,
 ) -> Result<(), OrbitError> {
-    let (claim, _) = rt.landing_claim(&request.handoff_id)?;
+    let (claim, _) = task::landing_claim(rt, &request.handoff_id)?;
     // A worker may finish before the submitter receives its reply. The
     // run key is already durable; a settled attempt needs no launch attach.
     if claim.claim.phase == ExecutionClaimPhase::Landed {
@@ -196,7 +198,8 @@ fn attach_retry_job(
     {
         return Ok(());
     }
-    rt.mutate_execution_claim(
+    task::mutate_execution_claim(
+        rt,
         Some(&attempt::landing_invocation(rt, &claim)),
         &format!("landing-retry-attach:{}:{run_id}", request.request_key),
         &ClaimMutation::AttachLandingRetry {

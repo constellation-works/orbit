@@ -8,21 +8,26 @@
 //! screenshot cannot be captured or rendered describes the view, not the
 //! attachment, so it stays and holds the drain's approval.
 
-use std::path::Path;
-
 use chrono::Utc;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::Workspace;
 
 const INCIDENT: &str = "Acceptance criterion 4 requires screenshots attached as task artifacts, but the supplied tool allowlist has no orbit.task.artifact.put and required_tools is empty";
+
 const OPERATOR: &str = "The operator should review the proposed approach.";
+
 const UNGRANTED: &str = "acceptance criterion requires `orbit.pipeline.invoke`, which the `agent_implement` allowlist does not grant and this task's `required_tools` does not declare";
+
 const MIXED: &str = "Acceptance criterion 1 requires screenshots attached as task artifacts, and acceptance criterion 2 requires `orbit.pipeline.invoke`, but the supplied tool allowlist does not grant that call and required_tools is empty";
+
 const CAPTURE: &str = "Criterion 3 needs a screenshot artifact of the dashboard, but the implement lane has no headless browser, so capturing it is infeasible";
+
 const RENDER: &str = "Criterion 2 needs a task artifact screenshot of the drain card, but the dashboard view cannot render in this lane, so the artifact is infeasible";
 
 const MANUAL_QA_TOOL_WARNING: &str = concat!(
@@ -45,9 +50,9 @@ fn install_real_implement_activity(workspace: &Workspace) {
 }
 
 fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    orbit_core::app::task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Show drain approval findings".into(),
             description: "The dashboard approval hold should name each pilot warning.".into(),
             acceptance_criteria: criteria,
@@ -57,8 +62,9 @@ fn ui_task(workspace: &Workspace, criteria: Vec<String>) -> Task {
             context_files: vec!["file:README.md".into()],
             tags: vec!["ui".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// A running auto drain that started with `approve_proposed` and dispatched a
@@ -171,7 +177,7 @@ fn apply(workspace: &Workspace, task: &Task, utility_warnings: &[&str]) -> (Valu
         })
         .unwrap_or_else(|| panic!("no drain approval decision for {}: {applied}", task.id))
         .clone();
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     (audit, decision)
 }

@@ -137,6 +137,25 @@ const ADD: FrictionOperation = FrictionOperation {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
+const READ_SCOPE: &[ParamSpec] = &[
+    text_param(
+        "scope",
+        "Read the current workspace or shared authorized workspaces",
+    ),
+    text_param(
+        "origin",
+        "Filter by the workspace where the report was filed",
+    ),
+    ParamSpec {
+        cli: Some(CliBinding {
+            kind: flag("applies-to"),
+            help: Description::Static("Filter by workspace applicability"),
+            required: false,
+        }),
+        ..text_param("applies_to", "Filter by workspace applicability")
+    },
+];
+
 const LIST: FrictionOperation = FrictionOperation {
     verb: FrictionVerb::List,
     cli_path: &["list"],
@@ -145,51 +164,54 @@ const LIST: FrictionOperation = FrictionOperation {
     cli_about: "List friction records",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
-    params: &[&[
-        text_param("model", "Optional model filter"),
-        defaulted(
-            text_param(
-                "status",
-                "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status. Omitted, every status is listed",
+    params: &[
+        READ_SCOPE,
+        &[
+            text_param("model", "Optional model filter"),
+            defaulted(
+                text_param(
+                    "status",
+                    "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status. Omitted, every status is listed",
+                ),
+                "open,triaged",
+                "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status",
             ),
-            "open,triaged",
-            "Status filter: open, triaged or resolved, comma-separated for several, or `all` for every status",
-        ),
-        text_param("tag", "Optional tag filter"),
-        text_param(
-            "month",
-            "Optional YYYY-MM month filter for reported records",
-        ),
-        text_param(
-            "q",
-            "Optional case-insensitive query over id, model, tags, status, task, and body",
-        ),
-        text_param("from", "Optional RFC3339 lower bound for created_at"),
-        text_param("to", "Optional RFC3339 upper bound for created_at"),
-        count_param("limit", "Optional maximum number of records to return"),
-        count_param("offset", "Optional number of records to skip"),
-        defaulted(
+            text_param("tag", "Optional tag filter"),
             text_param(
-                "order",
-                "Creation-time order: `oldest` or `newest` first. Omitted, oldest first",
+                "month",
+                "Optional YYYY-MM month filter for reported records",
             ),
-            "newest",
-            "Creation-time order: `oldest` or `newest` first",
-        ),
-        ParamSpec {
-            name: "response_mode",
-            aliases: &[],
-            param_type: ParamType::String,
-            required: false,
-            preserve_empty: false,
-            default: None,
-            redact: Redaction::None,
-            mcp_description: Some(Description::Static(
-                "Optional response shape: `with_notes` returns `{records, notes}`; omit for the legacy record array",
-            )),
-            cli: None,
-        },
-    ]],
+            text_param(
+                "q",
+                "Optional case-insensitive query over id, model, tags, status, task, and body",
+            ),
+            text_param("from", "Optional RFC3339 lower bound for created_at"),
+            text_param("to", "Optional RFC3339 upper bound for created_at"),
+            count_param("limit", "Optional maximum number of records to return"),
+            count_param("offset", "Optional number of records to skip"),
+            defaulted(
+                text_param(
+                    "order",
+                    "Creation-time order: `oldest` or `newest` first. Omitted, oldest first",
+                ),
+                "newest",
+                "Creation-time order: `oldest` or `newest` first",
+            ),
+            ParamSpec {
+                name: "response_mode",
+                aliases: &[],
+                param_type: ParamType::String,
+                required: false,
+                preserve_empty: false,
+                default: None,
+                redact: Redaction::None,
+                mcp_description: Some(Description::Static(
+                    "Optional response shape: `with_notes` returns `{records, notes}`; omit for the legacy record array",
+                )),
+                cli: None,
+            },
+        ],
+    ],
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
@@ -227,12 +249,24 @@ const STATS: FrictionOperation = FrictionOperation {
     cli_about: "Compute friction rates",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
-    params: &[],
+    params: &[
+        READ_SCOPE,
+        &[
+            text_param("month", "Optional YYYY-MM reporting and completion period"),
+            text_param(
+                "from",
+                "Optional RFC3339 lower bound for the reporting and completion period",
+            ),
+            text_param(
+                "to",
+                "Optional RFC3339 upper bound for the reporting and completion period",
+            ),
+        ],
+    ],
     at_least_one_of: &[],
     retired_fields: &[],
     unknown_fields: UnknownFields::Warn,
-    // Aggregate administration stays off the MCP surface.
-    mcp_scope: None,
+    mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
@@ -271,7 +305,7 @@ const UPDATE: FrictionOperation = FrictionOperation {
             preserve_empty: false,
             default: None,
             redact: Redaction::None,
-            mcp_description: Some(Description::Static("Friction ID (FYYYY-MM-NNN).")),
+            mcp_description: Some(FRICTION_ID_HELP),
             cli: Some(CliBinding {
                 kind: CliArgKind::Positional,
                 help: FRICTION_ID_HELP,
@@ -457,7 +491,9 @@ const REHOME: FrictionOperation = FrictionOperation {
     ),
 };
 
-const FRICTION_ID_HELP: Description = Description::Static("Friction record ID, e.g. FYYYY-MM-NNN");
+const FRICTION_ID_HELP: Description = Description::Static(
+    "Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace",
+);
 const BODY_HELP: Description =
     Description::Static("Markdown body describing what happened and why it caused friction");
 // The MCP descriptions carry the authoring guidance an agent needs at call

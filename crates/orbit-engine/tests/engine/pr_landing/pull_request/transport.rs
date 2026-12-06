@@ -10,24 +10,39 @@
 //! provider refuses because the base moved (HTTP 405) was never applied, so
 //! the run resolves its intent as unmerged and asks again on fresh evidence,
 //! up to the same attempt ceiling `pr_complete` uses.
+
+#[path = "quota.rs"]
+mod quota;
+
 use orbit_engine::HandoffLandingStep;
+use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::handoff::{LandingStopEvidence, LandingWaitGate};
 
 use super::absent_context::{AcceptedLanding, NEW, accepted_landing, setup};
 use super::*;
 
 const TLS: &str = "Post \"https://api.github.com/graphql\": net/http: TLS handshake timeout";
+
 const RESET: &str = "Get \"https://api.github.com/repos/orbit/test/pulls/42\": read tcp \
                      10.0.0.2:51234->140.82.112.6:443: read: connection reset by peer";
+
 const BAD_CREDENTIALS: &str = "gh: Bad credentials (HTTP 401)";
+
 /// `gh` on a host with no route to GitHub: the GraphQL dial never connects.
 const UNREACHABLE: &str = "Post \"https://api.github.com/graphql\": dial tcp 172.182.252.137:443: connect: network is unreachable";
+
 /// Only the PR status read carries this field list.
 const STATUS_READ: &str = "--json number,state,isDraft";
+
 const REQUIRED_READ: &str = "isRequired(pullRequestNumber";
+
 const MERGE_WRITE: &str = "pulls/42/merge";
+
 const INTENT: &str = "accepted-fixture:42";
+
 /// The intent id of the second merge request after one base-modified refusal.
 const RETRY_INTENT: &str = "accepted-fixture:42:2";
+
 const BASE_MODIFIED_405: &str =
     "gh: Base branch was modified. Review and try the merge again. (HTTP 405)";
 
@@ -362,6 +377,89 @@ fn faulty_landing(
         fs::write(fx.forge.join("fault-repeat"), "repeat").unwrap();
     }
     (fx, host)
+}
+
+/// The owner's task store stayed locked past its deadline.
+fn task_store_busy() -> OrbitError {
+    OrbitError::StorageLockBusy {
+        layer: orbit_common::StorageLayer::Store,
+        message: "timed out after 30000ms acquiring task commit boundary".into(),
+    }
+}
+
+#[test]
+fn a_held_landing_promises_the_waiting_gate_only_when_its_stop_was_recorded() {
+    isolated(
+        "landing_transport::a_held_landing_promises_the_waiting_gate_only_when_its_stop_was_recorded",
+        |sandbox| {
+            // The stop persists: its typed waiting gate is what the owner
+            // sweep reads, so the hold may promise the re-observation.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, STATUS_READ, TLS, true);
+
+                let (outcome, _) = land(&host);
+
+                let held = outcome.expect_err("an unreachable forge holds the landing");
+                let message = held.to_string();
+                assert!(
+                    matches!(
+                        held,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                            ..
+                        }
+                    ) && message.contains("owner waiting-gate sweep will re-observe the forge")
+                        && !message.contains("no stop or waiting gate was recorded"),
+                    "{message}"
+                );
+                assert_eq!(
+                    steps(&host),
+                    [HandoffLandingStep::Stop { repairable: false }]
+                );
+                let evidence = host.updates.lock().unwrap()[0].evidence.clone();
+                let LandingStopEvidence::OwnerRefusal(refusal) =
+                    LandingStopEvidence::parse(&evidence)
+                else {
+                    panic!("the hold records an owner landing refusal: {evidence}");
+                };
+                assert_eq!(
+                    refusal.waiting_gate,
+                    Some(LandingWaitGate::ForgeObservationUnavailable),
+                    "{evidence}"
+                );
+                assert!(mutations(&fx).is_empty(), "nothing merged");
+            });
+
+            // The stop write loses to the same lock: no stopped attempt or
+            // typed gate exists, so the hold names the owner outbox and the
+            // explicit retry instead, keeps the candidate and merges nothing.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = faulty_landing(row, STATUS_READ, TLS, true);
+                host.fail_next_stop_with(task_store_busy());
+
+                let (outcome, _) = land(&host);
+
+                let held = outcome.expect_err("the unrecorded stop still holds the landing");
+                let message = held.to_string();
+                assert!(
+                    matches!(
+                        held,
+                        OrbitError::DeliveryRefused {
+                            refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                            ..
+                        }
+                    ) && message.contains("the candidate stays in review")
+                        && message.contains("no stop or waiting gate was recorded")
+                        && message.contains("owner's landing outbox reopens the handoff")
+                        && message.contains("`orbit task retry-handoff`")
+                        && !message.contains("will re-observe the forge"),
+                    "{message}"
+                );
+                assert!(steps(&host).is_empty(), "no stop was recorded");
+                assert!(mutations(&fx).is_empty(), "nothing merged");
+            });
+        },
+    );
 }
 
 #[test]

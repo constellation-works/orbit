@@ -1,5 +1,5 @@
-//! One-time per-workspace import of the legacy Markdown friction tree
-//! (ORB-10680).
+//! One-time import of each workspace's legacy
+//! Markdown tree.
 //!
 //! The import is transactional and idempotent. Everything it does — the
 //! discovery walk, every insert, and the completion marker — lives in one
@@ -12,8 +12,6 @@
 //! Legacy files are never modified or deleted: after the marker commits they
 //! are read-only rollback evidence.
 
-mod submission;
-
 use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::Connection;
@@ -24,9 +22,6 @@ use std::path::{Path, PathBuf};
 use crate::FileStore;
 use crate::driver::file::friction_store::LegacyFrictionDir;
 use crate::{Store, Tx};
-
-pub use submission::{add, add_or_reuse, next_friction_sequence, submit};
-pub(crate) use submission::{allocate, project_committed_friction};
 
 /// Shape of the import this binary knows how to produce and re-verify. A
 /// marker recorded by a newer binary is refused rather than reinterpreted.
@@ -77,6 +72,32 @@ pub fn import_workspace_frictions(
             &source_key,
         )
     })
+}
+
+/// Whether `source_root` holds legacy reports that no completed import of
+/// `workspace_id` covers. Read-only: it never writes the marker. A corpus
+/// this process cannot inspect counts as pending, since its size is unknown.
+pub fn legacy_import_pending(
+    store: &Store,
+    workspace_id: &str,
+    source_root: &Path,
+) -> Result<bool, OrbitError> {
+    let source_key = source_key(source_root);
+    if completed_marker(store.read()?.connection(), workspace_id, &source_key)?.is_some() {
+        return Ok(false);
+    }
+    let Ok(canonical_root) = resolve_import_root(source_root) else {
+        return Ok(true);
+    };
+    let Some(corpus_root) = canonical_root else {
+        return Ok(false);
+    };
+    let files = FileStore::new(LegacyFrictionDir { root: corpus_root });
+    Ok(files
+        .read()
+        .friction()
+        .paths()
+        .map_or(true, |paths| !paths.is_empty()))
 }
 
 fn completed_marker(
@@ -308,4 +329,52 @@ fn source_key(source_root: &Path) -> String {
         .unwrap_or_else(|_| source_root.to_path_buf())
         .to_string_lossy()
         .into_owned()
+}
+
+/// Run the explicit, idempotent legacy friction import. A read-only store
+/// skips the import; the next writable open performs it. Once this store
+/// handle has observed a completed import for `(workspace_id, files_root)`,
+/// later reads skip the `friction_import_state` check.
+///
+/// Returns `true` when the partition's rows cover its legacy corpus, and
+/// `false` when legacy reports exist that this handle could not import, so a
+/// read over the partition would undercount.
+pub fn prepare_workspace_frictions(
+    store: &crate::Store,
+    workspace_id: &str,
+    files_root: &std::path::Path,
+) -> Result<bool, orbit_common::OrbitError> {
+    // A store that cannot write can never persist the import, so attempting it
+    // would only repeat a doomed write transaction (and its warning) on every
+    // open. The next writable open imports and persists it.
+    let imported = !store.is_read_only()
+        && store.prepare_friction_workspace_once(workspace_id, files_root, || {
+            let _span = orbit_common::tracing::trace_span!(
+                target: "orbit.store.friction_import_check",
+                "friction_import_check"
+            )
+            .entered();
+            match import_workspace_frictions(store, workspace_id, files_root) {
+                Ok(_) => Ok(true),
+                Err(error) if error.is_readonly_or_access_failure() => {
+                    orbit_common::tracing::warn!(
+                        target: "orbit.store.friction",
+                        workspace_id,
+                        root = %files_root.display(),
+                        error = %error,
+                        "skipped incidental legacy-friction import persistence"
+                    );
+                    Ok(false)
+                }
+                Err(error) => Err(error),
+            }
+        })?;
+    if imported {
+        return Ok(true);
+    }
+    Ok(!crate::migrate::friction::legacy_import_pending(
+        store,
+        workspace_id,
+        files_root,
+    )?)
 }

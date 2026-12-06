@@ -95,3 +95,45 @@ pub(super) fn apply_friction_rehome_target(conn: &Connection) -> Result<(), Orbi
     }
     add_column_if_missing(conn, "friction_records", "rehome_to", "TEXT")
 }
+
+/// v100 `friction_automatic_dedupe_key` migration: persist automatic
+/// submission dedupe keys outside the mutable report body.
+///
+/// Additive: older binaries ignore the nullable column and its partial index,
+/// and their upserts leave the column untouched because it is absent from
+/// their `SET` list. Existing rows stay `NULL` and continue to match their
+/// legacy body-marker line until superseded by keyed rows.
+pub(super) fn apply_friction_automatic_dedupe_key(conn: &Connection) -> Result<(), OrbitError> {
+    if !table_exists(conn, "friction_records")? {
+        return Ok(());
+    }
+    add_column_if_missing(conn, "friction_records", "automatic_dedupe_key", "TEXT")?;
+    conn.execute_batch(
+        r#"
+            CREATE INDEX IF NOT EXISTS idx_friction_records_automatic_dedupe_key
+                ON friction_records(workspace_id, automatic_dedupe_key, created_at, friction_id)
+                WHERE automatic_dedupe_key IS NOT NULL;
+        "#,
+    )
+    .map_err(sqlite_store_error)
+}
+
+pub(super) fn apply_friction_applicability(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch(
+        "ALTER TABLE friction_records ADD COLUMN applicable_workspace_ids TEXT
+         NOT NULL DEFAULT '[]'
+         CHECK (json_valid(applicable_workspace_ids) AND json_type(applicable_workspace_ids) = 'array');
+         CREATE TABLE friction_revision (version INTEGER NOT NULL);
+         INSERT INTO friction_revision VALUES (0);
+         CREATE TRIGGER friction_revision_insert AFTER INSERT ON friction_records BEGIN
+             UPDATE friction_revision SET version = version + 1;
+         END;
+         CREATE TRIGGER friction_revision_update AFTER UPDATE ON friction_records BEGIN
+             UPDATE friction_revision SET version = version + 1;
+         END;
+         CREATE TRIGGER friction_revision_delete AFTER DELETE ON friction_records BEGIN
+             UPDATE friction_revision SET version = version + 1;
+         END;",
+    )
+    .map_err(sqlite_store_error)
+}

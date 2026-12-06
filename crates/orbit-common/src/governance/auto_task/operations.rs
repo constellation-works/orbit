@@ -85,6 +85,11 @@ const ADD: AutoTaskOperation = AutoTaskOperation {
     },
     effect: Effect::Write,
     params: &[&[
+        mcp_only(
+            "workspace",
+            ParamType::String,
+            crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION,
+        ),
         required(both(
             "name",
             ParamType::String,

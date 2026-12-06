@@ -19,10 +19,12 @@
 .drain-phase[data-drain-state="draining"] { color: var(--state-running); border-color: color-mix(in srgb, var(--state-running) 40%, transparent); background: color-mix(in srgb, var(--state-running) 10%, var(--bg-elev)); }
 .drain-phase[data-drain-state="winding_down"] { color: var(--warn-fg); border-color: var(--warn-line); background: var(--warn-wash); }
 .drain-phase[data-drain-state="pulling"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); border-style: dashed; }
+.drain-phase[data-drain-state="unreachable"] { color: var(--danger-fg); border-color: color-mix(in srgb, var(--danger-fg) 40%, transparent); background: color-mix(in srgb, var(--danger-fg) 8%, var(--bg-elev)); }
 .drain-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-mute); flex: 0 0 auto; }
 .drain-dot.draining, [data-drain-state="draining"] > .drain-dot { background: var(--state-running); animation: drain-pulse 1.5s ease-in-out infinite; }
 .drain-dot.winding_down, [data-drain-state="winding_down"] > .drain-dot { background: var(--warn-fg); }
 .drain-dot.pulling, [data-drain-state="pulling"] > .drain-dot { background: var(--accent); }
+.drain-dot.unreachable, [data-drain-state="unreachable"] > .drain-dot { background: var(--state-failed); }
 @keyframes drain-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--state-running) 25%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .drain-dot.draining, [data-drain-state="draining"] > .drain-dot { animation: none; } }
 
@@ -210,9 +212,8 @@
    › Forecast. Its adjusted state shows a Backlog label and the time, cost and
    token rows. Each is a flat line with a dot at p50 and colour strongest
    there, fading outward to p90; a tick, when there is one, is the
-   pre-regression baseline's p50. A no-figure miss keeps the label and arrow
-   but draws no forecast rows; a baseline-only forecast draws muted bars
-   without a visible label. */
+   pre-regression baseline's p50. An unavailable forecast shows its state;
+   baseline-only rows are muted and labelled. */
 .drain-backlog-forecast {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-10); padding-top: var(--space-10);
   border-top: 1px dashed var(--hair); color: inherit; font-size: var(--text-sm); line-height: 1.45;
@@ -225,6 +226,10 @@
    arrow ends the label row instead of wrapping alone [ORB-20480]. */
 .drain-backlog-forecast-go { margin-left: auto; color: var(--fg-mute); }
 .drain-backlog-forecast.unavailable { color: var(--fg-mute); }
+/* The short visible reason beside the unavailable label: empty, load failure
+   or the model gap. It wraps with the label row and never scrolls the card. */
+.drain-backlog-forecast-reason { flex: 0 1 auto; min-width: 0; color: var(--fg-dim); overflow-wrap: anywhere; }
+.drain-backlog-forecast-baseline-label { order: 1; flex: 1 1 100%; color: var(--fg-dim); }
 .drain-backlog-forecast .drain-forecast-peaks.drain-backlog-forecast-bars { order: 1; flex: 1 1 100%; grid-template-columns: max-content minmax(0, 1fr) auto; gap: var(--space-10) var(--space-14); margin-top: var(--space-8); }
 .drain-backlog-forecast .drain-backlog-forecast-bars .drain-forecast-figure { grid-column: auto; min-width: 0; }
 .drain-backlog-forecast-meter { --mark: var(--accent); position: relative; display: block; height: 10px; }

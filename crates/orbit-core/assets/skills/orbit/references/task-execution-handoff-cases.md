@@ -12,9 +12,11 @@ Contents:
 
 An `orbit` command run inside a managed activity can be refused at once with
 `upgrade admission refused: [upgrade_pending] a generation switch is pending: …`
-while an Orbit upgrade holds admission. This is not a task blocker and not a
-transient error to work around. Do not retry the command, wait for the upgrade
-to finish, or reach the same result another way.
+while an Orbit upgrade holds admission. The refusal is not a
+`task_blocked_by_agent` outcome and is not a transient error to work around. Do
+not retry the command, wait for the upgrade to finish, or reach the same result
+another way. The owner can still block a task after its shared upgrade-readmission
+episode is exhausted.
 
 Stop the step and leave the
 worktree as it is: keep every uncommitted change, and do not commit, revert or
@@ -24,34 +26,57 @@ Use this kind only for this refusal; a failing check or a missing prerequisite
 is a different outcome. A reviewer whose step is refused the same way follows
 this too.
 
-The step then ends on `upgrade_pending`. Whether the task returns to `backlog` or
-blocks depends on who ran it and the task's claim release budget:
+The owner counts each distinct failed run or claimed release in one per-task
+upgrade-readmission episode shared across hosts. The first two qualifying
+refusals return the task to `backlog` under history event
+`upgrade_pending_requeued`. For a claimed leaf, the settlement also has phase
+`revoked` and `last_event` `upgrade_pending_requeued`. The third qualifying
+refusal blocks the task with its candidate kept under
+`upgrade_readmission_exhausted`; a claimed settlement has phase `failed` and
+that same `last_event`. This limit is three outcomes per episode, with no time
+window. Alternating refusal kinds, hosts or builds still count.
 
-- **Owner run:** the task is never blocked. Run finalization requeues it to
-  `backlog` (`upgrade_pending_requeued`) and keeps the candidate — it commits what
-  you left and pushes that commit to a durable ref on `origin` — and the next run
-  resumes it once the upgrade settles.
-- **Claimed leaf:** the leaf releases its claim as `transient`, which counts
-  against the task's 2-in-24h release budget (an ordinary `upgrade_pending` refusal
-  carries neither `provider_limit` nor `owner_busy`). Within budget
-  (`claim_released`), the task returns to the owner's `backlog` and its next claim
-  resumes the kept candidate.
-  - On the 3rd+ budgeted release within 24 hours, the
-    owner instead fails the claim and moves the task to `blocked`, so no next claim
-    can start until an operator moves it back to `backlog` (any committed candidate
-    is still kept).
-  - Identify that blocked state on the owner via
-    `orbit task show <task-id>` (`orbit.task.show`) and
-    `orbit run settlements --json`:
-    - `status: blocked`,
-    - the
-      `claim_release_budget_exhausted` history event (`note` starting
-      `release budget exhausted (2 in 24h): …`),
-    - the `Blocked: follower drains released
-      this claim …` comment listing each counted release, and
-    - on the settlement/claim
-      `phase` `failed` and `last_event` `claim_release_budget_exhausted`
-      (`release.budget_exhausted: true` on the stored claim record).
+To identify a readmission hold, inspect the task with `orbit task show
+<task-id>` (`orbit.task.show`). Its status is `blocked` and history has an
+`upgrade_readmission_exhausted` event whose note starts `upgrade readmission
+exhausted:` and names the attempt IDs, candidate, blocker, last progress and next
+action. For a claimed leaf, also inspect `orbit run settlements --json`; the
+settlement has phase `failed` and `last_event` `upgrade_readmission_exhausted`.
+
+A separate per-task **claim-release budget** counts qualifying claimed releases
+only, not owner runs. An ordinary `upgrade_pending` refusal carries neither
+`provider_limit` nor `owner_busy`, so it counts toward the limit of two releases
+in 24 hours. When this budget alone is exhausted, identify the hold by task
+status `blocked` and history event `claim_release_budget_exhausted`, whose note
+starts `release budget exhausted (2 in 24h):`; the system comment starts
+`Blocked: follower drains released this claim` and lists the counted timestamps,
+failure classes and reasons. The settlement has phase `failed` and
+`last_event` `claim_release_budget_exhausted` (`release.budget_exhausted: true`
+on the stored claim).
+
+A claimed refusal can exhaust both limits on the same release. The task history
+then uses `upgrade_readmission_exhausted`; the settlement's
+`release.budget_exhausted: true` marks the claim-budget cutoff, and there is no
+second `claim_release_budget_exhausted` event.
+
+An owner `task_pr_pipeline` run spends no claim-release budget. Its first two
+qualifying refusals return the task to `backlog` under
+`upgrade_pending_requeued`; the third blocks it under
+`upgrade_readmission_exhausted`. The owner pipeline commits the candidate and
+pushes it to `refs/orbit/candidates/<task-id>/<run-id>` on `origin`, without
+opening a pull request.
+
+An episode ends only when the task moves to `review` or `done`, or an operator
+records `upgrade_readmission_reset`. Requeues, probes, waiting and time do not
+end it. To reset an exhausted episode, confirm `orbit doctor` reports the
+upgrade settled, then an operator runs `orbit task requeue <task-id> --reason
+'<why>'`. Requeue rechecks that the installed binary is compatible with live
+Orbit processes and that no upgrade is waiting to switch the store generation.
+If the upgrade is pending, processes still refuse the binary, or compatibility
+cannot be observed, it refuses without writing. A successful requeue records
+the operator, reason and prior attempts in `upgrade_readmission_reset`. A
+resident cannot perform this reset. A claim-release-budget-only block uses the
+operator requeue after its cutoff and does not write `upgrade_readmission_reset`.
 
 A claimed PR leaf that already published its head reuses it and needs no extra
 ref. A run on another host resumes the candidate only when it was pushed or
@@ -102,8 +127,8 @@ rerun validation before attaching the evidence.
 ## Invalid review finding
 
 A review-filed bug (type `bug` tagged `code-review`, `delivery-code-review`,
-`security-review` or `qa-sweep`) can be wrong. Confirm the defect at your
-base before editing.
+`qa-full-sweep`, `qa-sweep` or `security-review`) can be wrong. Confirm the
+defect at your base before editing.
 
 When it does not exist there (the code does not do what
 the finding claims, or the claimed consequence cannot happen), change

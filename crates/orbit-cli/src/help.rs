@@ -17,6 +17,8 @@
 
 use clap::{Command, Id};
 
+use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_words};
+
 /// Extra columns a continuation sits under the line it continues, when that
 /// line is itself indented.
 const HANG_INDENT: usize = 2;
@@ -28,6 +30,7 @@ const MIN_EXPLANATION_WIDTH: usize = 24;
 
 /// Spaces before a grouped row.
 const GROUP_INDENT: usize = 2;
+
 /// Minimum spaces between the longest name and its description.
 const GROUP_GAP: usize = 2;
 
@@ -214,6 +217,7 @@ const ROOT_OBSERVE: &[GroupedRow] = &[
         "doctor",
         "Diagnose workspace health, provider CLIs, and filesystem access",
     ),
+    ("ps", "List the live Orbit processes"),
 ];
 
 const ROOT_ANALYTICS: &[GroupedRow] = &[
@@ -253,6 +257,7 @@ const ROOT_ADVANCED: &[GroupedRow] = &[
         "application",
         "Consent to scoped application calls and manage credentials",
     ),
+    ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
         "List, show and answer human decision requests on held work",
@@ -353,7 +358,7 @@ fn hang_wrap_text(text: &str, width: usize) -> String {
     let mut paragraph: Vec<&str> = Vec::new();
     let mut block: Vec<&str> = Vec::new();
     let flush_paragraph = |paragraph: &mut Vec<&str>, out: &mut Vec<String>| {
-        if paragraph.iter().any(|line| line.chars().count() > width) {
+        if paragraph.iter().any(|line| display_width(line) > width) {
             out.push(hang_wrap_line(&paragraph.join(" "), width));
         } else {
             out.extend(paragraph.iter().map(|line| line.to_string()));
@@ -423,7 +428,7 @@ fn aligned_description_column(line: &str) -> Option<usize> {
 /// description column, or where every row fits, keep the previous per-line
 /// behavior so piped and wide output stays byte-identical.
 fn hang_wrap_block(block: &[&str], width: usize, out: &mut Vec<String>) {
-    if block.iter().all(|line| line.chars().count() <= width) {
+    if block.iter().all(|line| display_width(line) <= width) {
         out.extend(block.iter().map(|line| line.to_string()));
         return;
     }
@@ -452,7 +457,7 @@ fn hang_wrap_block(block: &[&str], width: usize, out: &mut Vec<String>) {
         let aligned = aligned_description_column(line) == Some(column);
         if aligned && stack_block {
             out.push(hang_stack_aligned_row(line, column, width));
-        } else if line.chars().count() <= width {
+        } else if display_width(line) <= width {
             out.push(line.to_string());
         } else if aligned {
             out.push(hang_wrap_aligned_row(line, column, width));
@@ -494,7 +499,7 @@ fn hang_stack_aligned_row(line: &str, column: usize, width: usize) -> String {
 /// the explanation stacked beneath it.
 fn stack_aligned_row(prefix: &str, explanation: &str, lead: usize, width: usize) -> String {
     let command = prefix.trim_end();
-    let mut stacked = if command.chars().count() > width {
+    let mut stacked = if display_width(command) > width {
         hang_wrap_line(command, width)
     } else {
         command.to_string()
@@ -518,43 +523,11 @@ fn hang_wrap_aligned_row(line: &str, column: usize, width: usize) -> String {
         || explanation
             .split_whitespace()
             .next()
-            .is_none_or(|word| word.chars().count() > width - column)
+            .is_none_or(|word| display_width(word) > width - column)
     {
         return stack_aligned_row(&prefix, explanation, lead, width);
     }
-    let available = width - column;
-    let mut chunks: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut current_len = 0usize;
-    for word in explanation.split_whitespace() {
-        let word_len = word.chars().count();
-        if current.is_empty() {
-            current.push_str(word);
-            current_len = word_len;
-        } else if current_len + 1 + word_len <= available {
-            current.push(' ');
-            current.push_str(word);
-            current_len += 1 + word_len;
-        } else {
-            chunks.push(std::mem::take(&mut current));
-            current.push_str(word);
-            current_len = word_len;
-        }
-    }
-    if !current.is_empty() {
-        chunks.push(current);
-    }
-    if chunks.is_empty() {
-        return prefix.trim_end().to_string();
-    }
-    let mut wrapped = String::from(&prefix);
-    wrapped.push_str(&chunks[0]);
-    for chunk in chunks.iter().skip(1) {
-        wrapped.push('\n');
-        wrapped.push_str(&" ".repeat(column));
-        wrapped.push_str(chunk);
-    }
-    wrapped
+    wrap_hanging(&prefix, explanation, column, width, Overflow::Keep)
 }
 
 /// Wrap a stacked explanation onto its own lines indented past `lead`.
@@ -565,39 +538,17 @@ fn hang_wrap_stacked_explanation(explanation: &str, lead: usize, width: usize) -
     } else {
         indent
     };
-    let available = width.saturating_sub(indent);
-    if available == 0 {
-        return format!("{}{}", " ".repeat(indent), explanation.trim());
-    }
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let mut current_len = 0usize;
-    for word in explanation.split_whitespace() {
-        let word_len = word.chars().count();
-        if current.is_empty() {
-            current.push_str(word);
-            current_len = word_len;
-        } else if current_len + 1 + word_len <= available {
-            current.push(' ');
-            current.push_str(word);
-            current_len += 1 + word_len;
-        } else {
-            lines.push(format!("{}{}", " ".repeat(indent), current));
-            current = word.to_string();
-            current_len = word_len;
-        }
-    }
-    if !current.is_empty() {
-        lines.push(format!("{}{}", " ".repeat(indent), current));
-    }
-    if lines.is_empty() {
-        lines.push(" ".repeat(indent));
-    }
-    lines.join("\n")
+    wrap_hanging(
+        &" ".repeat(indent),
+        explanation,
+        indent,
+        width,
+        Overflow::Keep,
+    )
 }
 
 fn hang_wrap_line(line: &str, width: usize) -> String {
-    if line.chars().count() <= width {
+    if display_width(line) <= width {
         return line.to_string();
     }
     let lead = line.chars().take_while(|c| *c == ' ').count();
@@ -609,25 +560,13 @@ fn hang_wrap_line(line: &str, width: usize) -> String {
     } else {
         continuation
     };
-    let mut lines: Vec<String> = Vec::new();
-    let mut current = " ".repeat(lead.min(width.saturating_sub(1)));
-    let mut has_word = false;
-    for word in line.split_whitespace() {
-        let word_len = word.chars().count();
-        let current_len = current.chars().count();
-        if !has_word {
-            current.push_str(word);
-            has_word = true;
-        } else if current_len + 1 + word_len <= width {
-            current.push(' ');
-            current.push_str(word);
-        } else {
-            lines.push(std::mem::replace(&mut current, " ".repeat(continuation)));
-            current.push_str(word);
-        }
-    }
-    lines.push(current);
-    lines.join("\n")
+    wrap_hanging(
+        &" ".repeat(lead.min(width.saturating_sub(1))),
+        line,
+        continuation,
+        width,
+        Overflow::Keep,
+    )
 }
 
 /// Display width of a row name in terminal columns (character count is the
@@ -655,31 +594,7 @@ fn wrap_description(description: &str, available: usize) -> Vec<String> {
     if available == 0 {
         return vec![description.to_string()];
     }
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    let mut current_len = 0usize;
-    for word in description.split(' ') {
-        let word_len = word.chars().count();
-        if current.is_empty() {
-            current.push_str(word);
-            current_len = word_len;
-        } else if current_len + 1 + word_len <= available {
-            current.push(' ');
-            current.push_str(word);
-            current_len += 1 + word_len;
-        } else {
-            lines.push(std::mem::take(&mut current));
-            current.push_str(word);
-            current_len = word_len;
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
-    }
-    lines
+    wrap_words(description, available, available, Overflow::Keep)
 }
 
 /// Render grouped rows with a uniform description column. `term_width` is the
@@ -707,15 +622,15 @@ fn render_grouped_rows<'a>(
             match term_width {
                 None | Some(0) => vec![format!("{prefix}{about}")],
                 Some(width) => {
-                    let prefix_len = prefix.chars().count();
-                    let about_len = about.chars().count();
+                    let prefix_len = display_width(&prefix);
+                    let about_len = display_width(about);
                     if prefix_len + about_len <= width {
                         vec![format!("{prefix}{about}")]
                     } else if width <= column
                         || about
                             .split_whitespace()
                             .next()
-                            .is_some_and(|word| word.chars().count() > width - column)
+                            .is_some_and(|word| display_width(word) > width - column)
                     {
                         // Stack rows when the description column leaves no room.
                         let name_indent = GROUP_INDENT.min(width.saturating_sub(name_width(name)));

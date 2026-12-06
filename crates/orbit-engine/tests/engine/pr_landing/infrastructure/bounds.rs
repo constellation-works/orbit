@@ -1,4 +1,5 @@
 //! Public completion regressions for rerun scope, DAG work and absolute budgets.
+
 use orbit_engine::test_support::impl_test_host;
 
 use super::*;
@@ -14,6 +15,7 @@ fn complete_infrastructure(
     input["completion"] = json!("review");
     action(host, "pr_complete", &input)
 }
+
 fn rerun_count(fx: &Fixture) -> usize {
     fs::read_to_string(fx.forge.join("calls"))
         .unwrap()
@@ -622,10 +624,18 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                     // identity it reuses [ORB-25864]: the Nth PR read starts the Nth
                     // snapshot.
                     let snapshot_reads = std::rc::Rc::new(std::cell::Cell::new(0));
+                    // The pre-mutation recheck resolves the workflow blob with
+                    // `git rev-parse` after the cached contents read. A 1s virtual
+                    // remainder is that process's wall-clock timeout, so one slow
+                    // spawn skips `gh run rerun` and the following observation is
+                    // the fourth PR read. Stay under the 15s per-read cap and above
+                    // that stall. The other cases keep a 1s budget.
+                    let max_wait_seconds: u64 = if case == "lost_reply" { 8 } else { 1 };
+                    let deadline_ms = 1_000 + max_wait_seconds * 1_000;
                     let mut input = fx.complete_ungated_input();
                     input["auto_fix"] = json!(true);
                     input["completion"] = json!("review");
-                    input["max_wait_seconds"] = json!(1);
+                    input["max_wait_seconds"] = json!(max_wait_seconds);
                     let result = orbit_engine::test_support::with_prerequisite_clock(
                         move || {
                             if case == "log_fallback"
@@ -642,10 +652,17 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                             if timeout == 0 {
                                 return;
                             }
-                            assert!(
-                                timeout <= 1000,
-                                "{case}: {label} receives at most the remaining completion budget, got {timeout}"
-                            );
+                            if case == "lost_reply" {
+                                assert_eq!(
+                                    timeout, 8_000,
+                                    "{case}: {label} keeps the virtual remainder as its process timeout, got {timeout}"
+                                );
+                            } else {
+                                assert!(
+                                    timeout <= 1000,
+                                    "{case}: {label} receives at most the remaining completion budget, got {timeout}"
+                                );
+                            }
                             observed.borrow_mut().push(label.into());
                             if label == PR_READ {
                                 snapshot_reads.set(snapshot_reads.get() + 1);
@@ -661,7 +678,7 @@ fn prerequisite_expiry_stops_next_read_and_preserves_single_shot() {
                                 _ => false,
                             };
                             if expired {
-                                now.set(2001);
+                                now.set(deadline_ms + 1);
                             } else if case == "shrinking" {
                                 assert_eq!(
                                     timeout,

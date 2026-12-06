@@ -26,7 +26,7 @@ wrapper: /usr/bin/bwrap
 --dir /tmp/orbit-workspace
 --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --dir /tmp/orbit-build
---bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
+--bind-fd <fd> /tmp/orbit-build
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
@@ -35,12 +35,12 @@ wrapper: /usr/bin/bwrap
 --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace/
 --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit /tmp/orbit-workspace/.orbit
 --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp /tmp/orbit-workspace/.orbit/tmp
---ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
---ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
---ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
---ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
---ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
---bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--ro-bind-fd <fd> /tmp/orbit-build
+--bind-fd <fd> /tmp/orbit-build
 --ro-bind <HOME>/.orbit/state/plugin-broker/masked <HOME>/.orbit/state/plugins
 --ro-bind <HOME>/.orbit/state/plugin-broker/masked <HOME>/.orbit/state/plugin-secrets
 --ro-bind <HOME>/.orbit/state/plugin-broker/masked <HOME>/.orbit/state/decision-channels

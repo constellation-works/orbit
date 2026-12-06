@@ -1,8 +1,10 @@
 //! History filters reach SQL before the page cap; task identity and timing
 //! are visible through the built CLI without scraping persisted input.
+
 use chrono::{Duration, Utc};
 use orbit_core::app::run::job_run_to_json;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::workflow::{ChildDispatch, DrainWorkerLimit, JobRunTrigger, PipelineState};
 use serde_json::json;
 
@@ -155,14 +157,16 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
     let runtime =
         OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
             .unwrap();
-    let task_id = runtime
-        .add_task(TaskAddParams {
+    let task_id = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Synthetic diagnostic failure".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let workspace_id = fixture.workspace_id();
     let db = fixture.db();
     for (id, hours) in [
@@ -291,13 +295,15 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
     let runtime =
         OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
             .unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "History delivery fixture".into(),
             description: "Identify the task in its delivery run.".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let task_id = task.id.to_string();
     let now = Utc::now();
     let db = fixture.db();
@@ -782,7 +788,7 @@ fn history_failures_reports_one_row_per_task_and_root_cause() {
     ) {
         return;
     }
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::workflow::{PipelineState, RunRootCause};
 
     let fixture = Fixture::terminal();
@@ -790,15 +796,17 @@ fn history_failures_reports_one_row_per_task_and_root_cause() {
         OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
             .unwrap();
     let task = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "History failure fixture.".into(),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     let echoed = task("echoed failure");
     let other = task("separate failure");

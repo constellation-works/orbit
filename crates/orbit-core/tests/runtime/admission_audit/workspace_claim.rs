@@ -5,13 +5,14 @@
 //! or protocol adapter in the picture — that placement is the whole point, and a
 //! test that went through one surface would not prove the others inherit it.
 
+use orbit_core::app::run::{CompletionPolicy, ShipMode};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
 
 use super::tool_support::{run_tool_as_operator, test_runtime, unmanaged_tool_env_guard};
-use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 
 /// Acquire the claim and return its token.
 fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
@@ -29,14 +30,16 @@ fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
 }
 
 fn add_backlog_task(runtime: &OrbitRuntime) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Workspace claim fixture".to_string(),
             description: "A task selected by a workspace-claim test.".to_string(),
             ..Default::default()
-        })
-        .expect("create backlog task")
-        .id
+        },
+    )
+    .expect("create backlog task")
+    .id
 }
 
 #[test]

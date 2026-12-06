@@ -148,10 +148,13 @@ impl StopWatch {
 /// A pipe end the workers can wait on together with their [`StopWatch`].
 #[cfg(unix)]
 pub(super) trait PipeFd: AsFd {}
+
 #[cfg(unix)]
 impl<T: AsFd> PipeFd for T {}
+
 #[cfg(not(unix))]
 pub(super) trait PipeFd {}
+
 #[cfg(not(unix))]
 impl<T> PipeFd for T {}
 

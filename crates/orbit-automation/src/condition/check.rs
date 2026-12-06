@@ -22,8 +22,10 @@ use super::typing::check_types;
 
 /// Longest admitted expression source, in bytes.
 pub const MAX_CONDITION_SOURCE_BYTES: usize = 4 * 1024;
+
 /// Most AST nodes an expression may parse to, macro expansions included.
 pub const MAX_CONDITION_NODES: usize = 200;
+
 /// Deepest admitted comprehension nesting.
 pub const MAX_COMPREHENSION_NESTING: usize = 2;
 

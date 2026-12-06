@@ -32,7 +32,8 @@ use orbit_types::workflow::activity_job::{
 use orbit_types::workflow::{
     BaselineRedHold, ClaimFailureClass, failed_provider, is_baseline_red_failure,
     is_owner_route_unavailable, is_provider_capacity_exhausted, is_provider_failure,
-    is_provider_refusal, is_provider_unavailable, is_validation_route_unavailable,
+    is_provider_limit, is_provider_refusal, is_provider_unavailable,
+    is_validation_route_unavailable,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -1274,9 +1275,17 @@ fn fan_out_prefers_a_provider_failure_over_an_ordinary_failure() {
     fs::write(&fake.path, r#"#!/bin/sh
 prompt=$(cat)
 case "$prompt" in
+  *later-provider-worker*)
+    echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"later_provider","message":"[provider_limit] provider=codex usage limit reached"}}'
+    exit 0
+    ;;
+  *capacity-code-worker*)
+    echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"provider_capacity","message":"capacity reported by the typed error code"}}'
+    exit 0
+    ;;
   *provider-worker*)
-    echo '{"type":"turn.failed","error":{"message":"Selected model is at capacity. Please try a different model."}}'
-    exit 1
+    echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"first_provider","message":"[provider_capacity] provider=codex selected model at capacity"}}'
+    exit 0
     ;;
   *)
     echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"work_failed","message":"ordinary work failure"}}'
@@ -1288,32 +1297,113 @@ esac
     let host = CapacityHost::new(&fake.path, worktree.path());
     let mut spec = agent_spec(Provider::Codex);
     spec.instruction = "{{ input.label }}".into();
-    for labels in [
-        vec!["ordinary-worker", "provider-worker"],
-        vec!["provider-worker", "ordinary-worker"],
+    for (labels, expected_code, expected_message) in [
+        (
+            vec![
+                "ordinary-worker",
+                "capacity-code-worker",
+                "later-provider-worker",
+            ],
+            "provider_capacity",
+            "capacity reported by the typed error code",
+        ),
+        (
+            vec![
+                "capacity-code-worker",
+                "ordinary-worker",
+                "later-provider-worker",
+            ],
+            "provider_capacity",
+            "capacity reported by the typed error code",
+        ),
+        (
+            vec![
+                "ordinary-worker",
+                "provider-worker",
+                "later-provider-worker",
+            ],
+            "first_provider",
+            "[provider_capacity] provider=codex selected model at capacity",
+        ),
+        (
+            vec![
+                "provider-worker",
+                "ordinary-worker",
+                "later-provider-worker",
+            ],
+            "first_provider",
+            "[provider_capacity] provider=codex selected model at capacity",
+        ),
+        (
+            vec![
+                "later-provider-worker",
+                "ordinary-worker",
+                "provider-worker",
+            ],
+            "later_provider",
+            "[provider_limit] provider=codex usage limit reached",
+        ),
     ] {
-        let job = load_job_asset(&json!({
-            "schemaVersion": 2, "kind": "Job", "metadata": {"name": "fanout_failure"},
-            "spec": {"state": "enabled", "kind": "workflow", "steps": [{
-                "id": "workers",
-                "fan_out": {"items": serde_json::to_string(&labels).unwrap(), "max_workers": 2, "worker": {
-                    "id": "worker", "spec": ActivityV2Spec::AgentLoop(spec.clone()),
-                    "default_input": {"label": "{{ item }}"},
-                }},
-                "fan_in": {"join": {"mode": "all"}, "errors": "worker_errors"},
-            }]},
-        }).to_string()).unwrap().spec;
+        let job = load_job_asset(
+            &json!({
+                "schemaVersion": 2, "kind": "Job", "metadata": {"name": "fanout_failure"},
+                "spec": {"state": "enabled", "kind": "workflow", "steps": [{
+                    "id": "workers",
+                    "fan_out": {
+                        "items": serde_json::to_string(&labels).unwrap(),
+                        "max_workers": 3,
+                        "worker": {
+                        "id": "worker", "spec": ActivityV2Spec::AgentLoop(spec.clone()),
+                        "default_input": {"label": "{{ item }}"},
+                        },
+                    },
+                    "fan_in": {"join": {"mode": "all"}, "errors": "worker_errors"},
+                }]},
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .spec;
         let run = run_job(&job, &host, "mixed-failure");
         let message = failure_message(&run.outcome);
-        assert!(
-            is_provider_capacity_exhausted(None, Some(&message)),
-            "a later provider failure must form a hold despite an earlier work failure: {message}"
-        );
         let outcome = run.outcome.unwrap();
         assert!(!outcome.success);
         assert_eq!(
+            outcome.failure_code.as_ref().map(|code| code.as_str()),
+            Some(expected_code),
+            "the selected provider diagnostic keeps its matching code: {message}"
+        );
+        assert!(
+            message.contains(expected_message),
+            "the code stays paired with its message: {message}"
+        );
+        match expected_code {
+            "first_provider" => assert!(
+                is_provider_capacity_exhausted(
+                    outcome.failure_code.as_ref().map(|code| code.as_str()),
+                    Some(&message),
+                ),
+                "the first provider failure must survive later provider failures: {message}"
+            ),
+            "later_provider" => assert!(
+                is_provider_limit(
+                    outcome.failure_code.as_ref().map(|code| code.as_str()),
+                    Some(&message),
+                ),
+                "the first provider failure must survive later provider failures: {message}"
+            ),
+            "provider_capacity" => assert!(
+                is_provider_capacity_exhausted(
+                    outcome.failure_code.as_ref().map(|code| code.as_str()),
+                    Some(&message),
+                ),
+                "a code-only provider failure must survive ordinary and later marked failures: {message}"
+            ),
+            _ => unreachable!("each scenario names a provider failure code"),
+        }
+        assert_eq!(
             outcome.pipeline["worker_errors"].as_array().unwrap().len(),
-            2
+            labels.len()
         );
     }
 }
@@ -1324,9 +1414,17 @@ fn parallel_join_keeps_a_branch_provider_failure() {
     fs::write(&fake.path, r#"#!/bin/sh
 prompt=$(cat)
 case "$prompt" in
+  *later-provider-branch*)
+    echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"later_provider","message":"[provider_limit] provider=codex usage limit reached"}}'
+    exit 0
+    ;;
+  *capacity-code-branch*)
+    echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"provider_capacity","message":"capacity reported by the typed error code"}}'
+    exit 0
+    ;;
   *provider-branch*)
-    echo '{"type":"turn.failed","error":{"message":"Selected model is at capacity. Please try a different model."}}'
-    exit 1
+    echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"first_provider","message":"[provider_capacity] provider=codex selected model at capacity"}}'
+    exit 0
     ;;
   *)
     echo '{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"work_failed","message":"ordinary work failure"}}'
@@ -1338,9 +1436,52 @@ esac
     let host = CapacityHost::new(&fake.path, worktree.path());
     let mut spec = agent_spec(Provider::Codex);
     spec.instruction = "{{ input.label }}".into();
-    for labels in [
-        ["ordinary-branch", "provider-branch"],
-        ["provider-branch", "ordinary-branch"],
+    for (labels, expected_code, expected_message) in [
+        (
+            [
+                "ordinary-branch",
+                "capacity-code-branch",
+                "later-provider-branch",
+            ],
+            "provider_capacity",
+            "capacity reported by the typed error code",
+        ),
+        (
+            [
+                "capacity-code-branch",
+                "ordinary-branch",
+                "later-provider-branch",
+            ],
+            "provider_capacity",
+            "capacity reported by the typed error code",
+        ),
+        (
+            [
+                "ordinary-branch",
+                "provider-branch",
+                "later-provider-branch",
+            ],
+            "first_provider",
+            "[provider_capacity] provider=codex selected model at capacity",
+        ),
+        (
+            [
+                "provider-branch",
+                "ordinary-branch",
+                "later-provider-branch",
+            ],
+            "first_provider",
+            "[provider_capacity] provider=codex selected model at capacity",
+        ),
+        (
+            [
+                "later-provider-branch",
+                "ordinary-branch",
+                "provider-branch",
+            ],
+            "later_provider",
+            "[provider_limit] provider=codex usage limit reached",
+        ),
     ] {
         let branches: Vec<Value> = labels
             .iter()
@@ -1366,10 +1507,40 @@ esac
         .spec;
         let run = run_job(&job, &host, "parallel-mixed-failure");
         let message = failure_message(&run.outcome);
-        assert!(
-            is_provider_capacity_exhausted(None, Some(&message)),
-            "a branch provider failure must form a hold despite an ordinary failure: {message}"
+        let outcome = run.outcome.unwrap();
+        assert_eq!(
+            outcome.failure_code.as_ref().map(|code| code.as_str()),
+            Some(expected_code),
+            "the selected provider diagnostic keeps its matching code: {message}"
         );
+        assert!(
+            message.contains(expected_message),
+            "the code stays paired with its message: {message}"
+        );
+        match expected_code {
+            "first_provider" => assert!(
+                is_provider_capacity_exhausted(
+                    outcome.failure_code.as_ref().map(|code| code.as_str()),
+                    Some(&message),
+                ),
+                "the first provider failure must survive later provider failures: {message}"
+            ),
+            "later_provider" => assert!(
+                is_provider_limit(
+                    outcome.failure_code.as_ref().map(|code| code.as_str()),
+                    Some(&message),
+                ),
+                "the first provider failure must survive later provider failures: {message}"
+            ),
+            "provider_capacity" => assert!(
+                is_provider_capacity_exhausted(
+                    outcome.failure_code.as_ref().map(|code| code.as_str()),
+                    Some(&message),
+                ),
+                "a code-only provider failure must survive ordinary and later marked failures: {message}"
+            ),
+            _ => unreachable!("each scenario names a provider failure code"),
+        }
     }
 }
 

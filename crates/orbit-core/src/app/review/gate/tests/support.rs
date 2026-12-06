@@ -4,22 +4,22 @@
 //! capture, the gate's Git evidence and ledger budgets exercise the production
 //! paths [ORB-11333].
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::Utc;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::{Task, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::OrbitRuntime;
 use crate::app::review::gate::review_gate_admit;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::seed_default_jobs;
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::test_support::runtime_with_workspace_config;
 
 /// Workspace config with a before-PR reviewer crew distinct from the
@@ -137,8 +137,9 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 
 /// A task in progress whose scope is the seeded source file.
 fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The fixture outcome is observable.".to_string()],
@@ -148,8 +149,9 @@ fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::InProgress),
             ..TaskAddParams::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 /// Persist a delivery run for `job` carrying the captured review admission,
@@ -180,18 +182,18 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 /// Point the tasks at `run_id`, as admitting them to a delivery run does.
 fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
-        runtime
-            .update_task(
-                task_id,
-                TaskUpdateParams {
-                    execution_summary: Some(
-                        "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
-                    ),
-                    job_run_id: Some(Some(run_id.to_string())),
-                    ..TaskUpdateParams::default()
-                },
-            )
-            .expect("bind task to run");
+        task::update_task(
+            runtime,
+            task_id,
+            TaskUpdateParams {
+                execution_summary: Some(
+                    "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
+                ),
+                job_run_id: Some(Some(run_id.to_string())),
+                ..TaskUpdateParams::default()
+            },
+        )
+        .expect("bind task to run");
     }
 }
 

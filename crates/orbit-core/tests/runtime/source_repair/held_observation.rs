@@ -5,7 +5,7 @@
 
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState,
 };
@@ -118,8 +118,8 @@ fn open_request(f: &Fixture) -> DecisionRequest {
 /// the hold itself.
 fn held_snapshot(f: &Fixture) -> (Value, Value, JobRunState, usize) {
     (
-        serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
-        serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+        serde_json::to_value(task::get_task_history(&f.runtime, &f.task).unwrap()).unwrap(),
         orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id)
             .unwrap()
             .state,
@@ -161,9 +161,9 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
             && action.contains("delivery_forge_observation_unavailable"),
         "the human action names the resume: {action}"
     );
-    let task = f.runtime.get_task(&f.task).unwrap();
-    let history = f.runtime.get_task_history(&f.task).unwrap();
-    let next = f.runtime.blocked_next_step(&task, &history).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let next = task::blocked_next_step(&f.runtime, &task, &history).unwrap();
     assert_eq!(
         next.resume_command.as_deref(),
         Some(format!("orbit job resume {run}").as_str())
@@ -188,7 +188,9 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     answer(&f, &request, "dismiss").unwrap();
     assert_eq!(status(&f), TaskStatus::Blocked);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().github_pr_number(),
+        task::get_task(&f.runtime, &f.task)
+            .unwrap()
+            .github_pr_number(),
         Some("17")
     );
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 0);
@@ -207,7 +209,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
         orbit_core::app::run::submit_resume_run(&f.runtime, run, Some("operator"), None).unwrap();
     let resumed = orbit_core::app::run::show_job_run_observed(&f.runtime, &resumed.run_id).unwrap();
     assert_eq!(resumed.retry_source_run_id.as_deref(), Some(run.as_str()));
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     assert!(
         matches!(task.status, TaskStatus::InProgress | TaskStatus::Review),
         "the resume readmits the task: {}",
@@ -247,17 +249,17 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
     );
     assert_eq!(held_snapshot(&f), before);
     // Discarding stays the operator's explicit selection.
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                discard_candidate: true,
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            discard_candidate: true,
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     assert_eq!(status(&f), TaskStatus::Backlog);
     assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
 }
@@ -267,11 +269,9 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
 fn the_held_resume_is_not_offered_without_its_prerequisites() {
     let mut f = held_observation_fixture();
     let next_resume = |f: &Fixture| {
-        let task = f.runtime.get_task(&f.task).unwrap();
-        let history = f.runtime.get_task_history(&f.task).unwrap();
-        f.runtime
-            .blocked_next_step(&task, &history)
-            .and_then(|next| next.resume_command)
+        let task = task::get_task(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        task::blocked_next_step(&f.runtime, &task, &history).and_then(|next| next.resume_command)
     };
     let request = raise_block_triage(&f);
 

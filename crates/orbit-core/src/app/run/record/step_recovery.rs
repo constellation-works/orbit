@@ -12,6 +12,7 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Authenticate the active run, tasks, and inherited worktree checkpoint
@@ -48,7 +49,7 @@ pub(crate) fn validate_step_recovery_mutation(
     }
     let mut task_owner = None;
     for task_id in &observed_task_ids {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         let owner = task.job_run_id.as_deref().ok_or_else(|| {
             OrbitError::Execution(format!(
                 "step recovery '{step_id}' task '{task_id}' has no active run owner"

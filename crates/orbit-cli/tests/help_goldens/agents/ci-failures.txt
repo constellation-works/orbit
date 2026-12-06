@@ -1,4 +1,12 @@
-List required-check failures on candidate heads by cause
+List required-check failures on candidate heads by cause.
+
+Classes: code (the failure cites a file the head changed, or the same head failed the
+same check again on a rerun), flaky (the same head later passed the same check),
+infrastructure (a declared infrastructure signature, the runner or network, or a base
+that fails the same check) and unknown. --json carries each record's evidence and
+its audited class changes.
+
+Details: the installed orbit skill reference `cli-command-details.md`.
 
 Usage: orbit agents ci-failures [OPTIONS]
 
@@ -29,8 +37,4 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-Classes: code (the failure cites a file the head changed, or the same head failed the
-same check again on a rerun), flaky (the same head later passed the same check),
-infrastructure (a declared infrastructure signature, the runner or network, or a base
-that fails the same check) and unknown. --json carries each record's evidence and
-its audited class changes.
+Use --json to inspect evidence and audited class changes.

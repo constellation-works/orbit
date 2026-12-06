@@ -7,9 +7,10 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, AutoTaskTempla
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::OrbitRuntime;
 use crate::app::auto_task::{self, AutoTaskAddParams, AutoTaskUpdateParams};
 use crate::app::task;
-use crate::{OrbitRuntime, application::task::TaskUpdateParams};
+use crate::app::task::TaskUpdateParams;
 
 impl OrbitRuntime {
     pub(crate) fn execute_application_builtin(
@@ -79,7 +80,8 @@ impl OrbitRuntime {
                 let comment = string("comment")?;
                 let plan = string("plan")?;
                 let execution_summary = string("execution_summary")?;
-                let task = self.update_task_as_application(
+                let task = task::update_task_as_application(
+                    self,
                     &id,
                     TaskUpdateParams {
                         plan,
@@ -111,7 +113,8 @@ impl OrbitRuntime {
                 let parsed: ApplicationAutoTaskAdd = parse_application_input(input)?;
                 // Admitted by the ceiling and already checked. Not stored.
                 let _workspace = parsed.workspace;
-                let warnings = self.validate_required_tools(&parsed.template.required_tools)?;
+                let warnings =
+                    task::validate_required_tools(self, &parsed.template.required_tools)?;
                 let definition = {
                     let _actor = auto_task::record_write_actor(actor);
                     crate::app::auto_task::auto_task_add(

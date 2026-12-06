@@ -44,6 +44,7 @@ mod host_output;
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{Duration as ChronoDuration, Utc};
 use orbit_common::test_env;
+use orbit_core::app::task;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -466,7 +467,7 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
     // public registered-runtime composition so machine identity, task prefix
     // and workspace binding stay identical to the CLI path. In particular,
     // a bare Core runtime would leave a fresh allocator at its default prefix.
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntimeRoots;
     use orbit_core::test_support::fixture_engine::RunLifecycle;
     use orbit_types::workflow::JobRunState;
@@ -478,16 +479,16 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
     })
     .map(orbit_core::composition::Opening::into_runtime)
     .expect("registered GC fixture runtime");
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: format!("GC fixture task {label}"),
             complexity: orbit_types::task::TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("GC fixture task");
-    runtime
-        .archive_task_as_operator(&task.id, false)
-        .expect("archive GC fixture task");
+        },
+    )
+    .expect("GC fixture task");
+    task::archive_task_as_operator(&runtime, &task.id, false).expect("archive GC fixture task");
     let task_id = task.id.to_string();
     let now = Utc::now();
     let run = orbit_core::test_support::EngineHost::new(&runtime)

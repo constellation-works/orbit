@@ -966,7 +966,7 @@ function renderAuditSummary(data, ctx) {
     );
     if (capped) {
       card.appendChild(el("div", {
-        class: "metric-trend",
+        class: "metric-trend audit-card-note",
         text: incidentScanPartialCoverageNote(scanLimit),
       }));
     }

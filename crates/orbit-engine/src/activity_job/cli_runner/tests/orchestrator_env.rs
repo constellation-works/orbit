@@ -24,6 +24,7 @@ use super::test_support::{
 };
 
 const STDOUT_MARKER: &str = "provider-stdout-marker";
+
 const STDERR_MARKER: &str = "provider-stderr-marker";
 
 /// [ORB-14090] A path the Linux post-run guard rejects is still evidenced:
@@ -67,6 +68,7 @@ fn linux_post_run_guard_exercise() {
                 format!("!{}/**", workspace.join("forbidden-secret").display()),
             ],
         },
+        workspace_write_scope: None,
         allow_fallback: false,
         managed_worktree: true,
         runtime_write_authority: Vec::new(),
@@ -143,6 +145,7 @@ fn linux_post_run_guard_scratch_exercise() {
                 format!("!{root}/**/*.env"),
             ],
         },
+        workspace_write_scope: None,
         allow_fallback: false,
         managed_worktree: true,
         runtime_write_authority: Vec::new(),
@@ -200,6 +203,48 @@ fn linux_post_run_guard_scratch_exercise() {
 /// and emits the finish event through the connection the refresh left in place.
 #[test]
 fn persistence_refresh_failure_keeps_provider_output_and_finish_event() {
+    // A resident launch is recorded only after its provider process exists.
+    {
+        let temp = tempdir().expect("tempdir");
+        let script = temp.path().join("grok");
+        let host = TestHost::with_command(script.display().to_string());
+        let spec = test_agent_loop_spec_for("grok", Duration::from_secs(10));
+        let audit = persisted_writer(
+            &temp.path().join("audit"),
+            "resident-run",
+            "grok:grok-build",
+        );
+        let input = serde_json::json!({"prompt": "hi"});
+        let _ = run_cli_backend(
+            &host,
+            &spec,
+            "resident_cycle",
+            "resident-run",
+            audit.clone(),
+            &input,
+            None,
+        );
+        assert_eq!(
+            host.resident_launches(),
+            0,
+            "missing executable must not advance the clock"
+        );
+        write_provider_script(&script, false, None);
+        let _ = run_cli_backend(
+            &host,
+            &spec,
+            "resident_cycle",
+            "resident-run",
+            audit,
+            &input,
+            None,
+        );
+        assert_eq!(
+            host.resident_launches(),
+            1,
+            "spawned provider advances the clock"
+        );
+    }
     let temp = tempdir().expect("tempdir");
     let script = temp.path().join("grok");
     write_provider_script(&script, false, None);
@@ -448,6 +493,7 @@ fn write_granting_cargo_deny_exercise() {
                 format!("{root}/.orbit/tmp/**"),
             ],
         },
+        workspace_write_scope: None,
         allow_fallback: false,
         managed_worktree: true,
         runtime_write_authority: Vec::new(),
@@ -531,6 +577,7 @@ fn read_only_cargo_deny_exercise() {
             read: vec!["/**".to_string()],
             modify: Vec::new(),
         },
+        workspace_write_scope: None,
         allow_fallback: false,
         managed_worktree: true,
         runtime_write_authority: Vec::new(),
@@ -603,6 +650,7 @@ fn uncreatable_cargo_deny_exercise() {
                 format!("{root}/.orbit/tmp/**"),
             ],
         },
+        workspace_write_scope: None,
         allow_fallback: false,
         managed_worktree: true,
         runtime_write_authority: Vec::new(),

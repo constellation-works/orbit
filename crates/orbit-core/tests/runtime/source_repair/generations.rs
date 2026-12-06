@@ -1,8 +1,11 @@
 //! A fully published repair becomes the next cancelled recovery source.
-use super::*;
+
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::JobTargetType;
+
+use super::*;
 
 // The fixture's compact definition keeps its original publication indices.
 fn checkpoint(f: &Fixture, id: &str, step: &str, output: Value) {
@@ -202,8 +205,7 @@ fn assert_refused(f: &Fixture, id: &str, binding: &Value, case: &str) {
         );
     }
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "source_repair_reserved")
@@ -392,8 +394,7 @@ pub(super) fn cancelled_published_repair_accepts_fresh_generation() {
         .unwrap_err();
     assert!(error.to_string().contains("budget exhausted"), "{error}");
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == "source_repair_reserved")

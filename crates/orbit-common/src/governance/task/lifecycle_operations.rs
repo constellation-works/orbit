@@ -226,14 +226,26 @@ pub(super) const REVIEW_RESET: TaskOperation = TaskOperation {
 };
 
 /// Requeue a blocked task onto the candidate its stopped run published, or
-/// the latest candidate a claim of the task kept.
+/// the latest candidate a claim of the task kept, or discard a stopped
+/// candidate on any open task (operator only).
 pub(super) const REQUEUE: TaskOperation = TaskOperation {
     verb: TaskVerb::Requeue,
     cli_path: &["requeue"],
     tool_name: "orbit.task.requeue",
-    tool_description: "Return a blocked task to the backlog onto its published or kept candidate (operator or eligible resident cycle). Rules: the orbit skill's tool-surface-capability-map.md reference, row `Blocked-task requeue`.",
+    tool_description: concat!(
+        "Return a blocked task to the backlog onto its published or kept candidate (operator or ",
+        "eligible resident cycle), or discard a stopped candidate on any open task (operator ",
+        "only). Rules: the orbit skill's tool-surface-capability-map.md reference, row ",
+        "`Blocked-task requeue`."
+    ),
     cli_about: "Requeue a blocked task onto its published candidate",
-    cli_help: CliHelp::NONE,
+    cli_help: CliHelp {
+        long_about: Some(concat!(
+            "Requeue a blocked task onto its published or kept candidate, or discard a stopped ",
+            "candidate on any open task (operator only) and return it to backlog."
+        )),
+        ..CliHelp::NONE
+    },
     effect: Effect::Write,
     params: &[&[
         HOST_PARAM,
@@ -243,7 +255,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
             ParamType::String,
             "Task ID.",
             CliArgKind::Positional,
-            "Blocked task to requeue",
+            "Task to requeue (blocked, or any open task with --discard-candidate)",
         ))),
         required(free_text(both(
             "reason",
@@ -255,9 +267,12 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
         both(
             "discard_candidate",
             ParamType::Switch,
-            "Close kept candidate/PRs and implement fresh.",
+            "Operator only: discard stopped candidate/PRs (any open task) and implement fresh.",
             CliArgKind::flag("discard-candidate"),
-            "Discard the published or kept candidate and rerun from scratch",
+            concat!(
+                "Operator only: discard a stopped candidate on any open task (or a blocked ",
+                "task), close undelivered PRs and rerun from scratch"
+            ),
         ),
     ]],
     at_least_one_of: &[],

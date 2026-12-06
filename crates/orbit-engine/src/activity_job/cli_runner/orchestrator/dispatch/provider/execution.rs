@@ -1,20 +1,17 @@
 //! Provider invocation, execution and continuity fallback.
 
-use orbit_agent::AgentRequest;
+use orbit_agent::{AgentRequest, apply_antigravity_print_timeout};
 use orbit_common::env_vars;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
 use orbit_tools::plugin::BrokeredCaller;
+use orbit_types::workflow::ActivityToolDenyPolicy;
 use orbit_types::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
-use orbit_types::workflow::{ActivityToolDenyPolicy, tool_allowed};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::super::super::super::dispatcher::DispatchError;
-use super::super::super::super::argv::{
-    apply_provider_runtime_arg_fixups, codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
-};
 use super::super::super::super::envelope::{agent_visible_tools, cli_agent_envelope_json};
 use super::super::super::super::launcher::{orbit_tool_env, resolve_provider_launcher};
 use super::super::super::super::plugin_broker::RunPluginBroker;
@@ -26,8 +23,12 @@ use super::super::super::prepare::{
 use super::super::{CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess};
 use super::{environment, preparation};
 use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::cli_runner::argv::{
+    codex_mcp_server_launch_args, try_audit_argv_for_dispatch,
+};
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::cli_runner::orchestrator::policy::advertise_resident_tools;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
 use crate::context::PluginBrokerRun;
@@ -99,7 +100,7 @@ fn stage_provider_argv(
     // build-admission credit has been earned yet, so the budget derives from
     // the runtime alone: the provider stops itself before Orbit's wall clock
     // kills it. [ORB-11337] [ORB-15206]
-    let print_timeout = apply_provider_runtime_arg_fixups(
+    let print_timeout = apply_antigravity_print_timeout(
         ctx.provider_enum,
         &mut subprocess_args,
         ctx.wall_clock_timeout,
@@ -139,6 +140,7 @@ fn stage_provider_argv(
         stdin_blob_ref,
     })
 }
+
 pub(in super::super) fn dispatch_prepared_provider(
     process_env: &orbit_common::Env,
     context: CliDispatchContext<'_>,
@@ -200,12 +202,6 @@ pub(in super::super) fn dispatch_prepared_provider(
         subprocess_cwd,
         subprocess_cwd_string,
     } = source_checkout;
-    // At most one live arm delivers memory: the memory surface is one
-    // experiment's per task (`surface_conflict`).
-    let crew_memory = experiment_overlays
-        .iter()
-        .find_map(|overlay| overlay.memory.as_ref())
-        .map(|delivery| &delivery.block);
     let envelope_input = pinned_recovery_input
         .as_ref()
         .or(inspection_input.as_ref())
@@ -257,11 +253,7 @@ pub(in super::super) fn dispatch_prepared_provider(
     if inspection.is_some() {
         activity_tools.resident_tools.clear();
     }
-    if let Some(disallow_list) = &tool_disallow_list {
-        activity_tools
-            .resident_tools
-            .retain(|tool| !tool_allowed(tool, disallow_list));
-    }
+    advertise_resident_tools(&mut activity_tools, tool_disallow_list.as_deref());
     let mut visible_tools = agent_visible_tools(&activity_tools.effective_tools);
     visible_tools.extend(activity_tools.resident_tools.iter().map(String::as_str));
     let envelope_json = cli_agent_envelope_json(
@@ -271,7 +263,6 @@ pub(in super::super) fn dispatch_prepared_provider(
         inspection_task_ctx.as_ref().or(task_ctx.as_ref()),
         &activity_tools.requested_tools,
         &visible_tools,
-        crew_memory,
     )?;
 
     let agent_req = AgentRequest {
@@ -443,13 +434,9 @@ pub(in super::super) fn dispatch_prepared_provider(
     audit.emit_lossy(V2AuditEventKind::CliInvocationStarted {
         provider: provider.clone(),
         reasoning_effort: config.reasoning_effort.map(|effort| effort.to_string()),
-        configuration_fingerprint: serde_json::to_vec(spec).ok().map(|bytes| {
-            use sha2::{Digest, Sha256};
-            format!(
-                "sha256:{}",
-                orbit_types::identity::lower_hex(Sha256::digest(bytes))
-            )
-        }),
+        configuration_fingerprint: serde_json::to_vec(spec)
+            .ok()
+            .map(|bytes| format!("sha256:{}", orbit_types::identity::sha256_hex(bytes))),
         task_scope_blob_ref,
         argv_redacted: staged_argv.argv_redacted.clone(),
         stdin_blob_ref: staged_argv.stdin_blob_ref.clone(),
@@ -581,7 +568,6 @@ pub(in super::super) fn dispatch_prepared_provider(
             inspection_task_ctx.as_ref().or(task_ctx.as_ref()),
             &activity_tools.requested_tools,
             &visible_tools,
-            crew_memory,
         )?;
         let fallback_invocation = agent
             .invoke(AgentRequest {

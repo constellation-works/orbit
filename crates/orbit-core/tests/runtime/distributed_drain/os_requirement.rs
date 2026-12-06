@@ -3,6 +3,7 @@
 //! OS and returns it to the backlog. A blocker naming this host's own OS, or
 //! an OS outside the `os:` namespace, still blocks the task.
 
+use orbit_core::app::task;
 use orbit_types::task::{HostOs, TaskDecision};
 use orbit_types::workflow::{
     AgentBlocker, OS_REQUIREMENT_REQUEUED_EVENT, agent_blocker_from_output,
@@ -113,7 +114,7 @@ fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
         "the owner keeps the candidate: {claim}"
     );
 
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -208,7 +209,7 @@ fn an_incompatible_assigned_crew_holds_the_candidate() {
     let claim = pair.owner_claim_for_leaf(&leaf);
     assert_eq!(claim["claim"]["phase"], "failed", "{claim}");
     assert_eq!(claim["preserved_candidate"]["candidate"]["head_sha"], HEAD);
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     assert!(
         history.iter().any(|entry| entry
             .note
@@ -223,17 +224,16 @@ fn conflicting_os_tags_hold_and_suppress_the_host() {
     let current = HostOs::current().expect("supported test host");
     let tag = current.tag();
     let task_id = pair.tasks[0].clone();
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(vec![tag.clone()]),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task_id,
+        orbit_core::app::task::TaskUpdateParams {
+            tags: Some(vec![tag.clone()]),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
     let os = foreign_os();
     let (pair, drain, leaf, task) = stopped_on_pair(
         pair,

@@ -7,17 +7,18 @@
 //! cleared environment, so `HOME` is the only channel); the child also gets
 //! `ORBIT_FAKE_GH_STATE` pointing there for its own use.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 const CHILD_ENV: &str = "ORBIT_TEST_CI_SWEEP_CHILD";
+
 const STATE_ENV: &str = "ORBIT_FAKE_GH_STATE";
 
 const FAKE_GH: &str = r#"#!/bin/sh
@@ -52,6 +53,7 @@ esac
 "#;
 
 pub(crate) const JOB_NAME: &str = "Check / Clippy / Test";
+
 pub(crate) const FAILED_STEP: &str = "Test";
 
 const DECLARED_DOWNLOAD_CONFIG: &str = "[workflow]\nci_infrastructure_signatures = \
@@ -439,8 +441,7 @@ fn unbindable_log() -> String {
 }
 
 pub(crate) fn open_sweep_tasks(runtime: &OrbitRuntime) -> Vec<orbit_types::task::Task> {
-    runtime
-        .list_tasks()
+    task::list_tasks(runtime)
         .unwrap()
         .into_iter()
         .filter(|task| task.tags.iter().any(|tag| tag == "ci-failure-sweep"))
@@ -1754,4 +1755,149 @@ fn ci_workspace_checkout_after_helper_stays_unobserved() {
         "{output:#}"
     );
     assert!(open_sweep_tasks(&workspace.runtime).is_empty());
+}
+
+/// Filing intake decodes `diagnostic_unit` once and preserves compatibility
+/// (absent v1 units, absent/valid v2 units, region reporting) while refusing
+/// malformed or misattributed v2 regions and misattributed truncated commands.
+#[test]
+fn diagnostic_unit_compatibility_and_refusal_cases() {
+    if !super::isolated("sweep::diagnostic_unit_compatibility_and_refusal_cases") {
+        return;
+    }
+    let (_root, runtime, commits) = super::operator_commits("", 1);
+    let checkout = commits[0].clone();
+
+    // 1. Legacy version-1 snapshot without `diagnostic_unit` keeps the legacy
+    // recollection refusal rather than failing decode or looking like bad regions.
+    let mut legacy = crafted_job_run(
+        &checkout,
+        9_600,
+        "thread 'legacy_case' panicked at src/lib.rs:5:1:\nboom\n",
+    );
+    legacy.as_object_mut().unwrap().remove("diagnostic_unit");
+    let v1_input = super::evidence_input(vec![legacy], json!({"schema_version": 1}));
+    let v1_err = super::file_input(&runtime, v1_input)
+        .expect_err("legacy v1 snapshot requires recollection")
+        .to_string();
+    assert!(
+        v1_err.contains("legacy run-scoped evidence has no verified job binding"),
+        "{v1_err}"
+    );
+
+    // 2. Valid schema-2 `runner_failure_regions` with a cut block files with
+    // the exact region-accounting note and suppresses compiler cross-job proof.
+    let region_text = concat!(
+        "##[group]Run cargo test\n##[endgroup]\n",
+        "error[E0063]: missing field `id`\n  --> src/lib.rs:9:5\n",
+        "[... output block cut; 12 bytes not retained ...]\n",
+        "##[error]Process completed with exit code 101.\n",
+    );
+    let valid_regions = json!({
+        "kind": "runner_failure_regions",
+        "complete": false,
+        "command_complete": true,
+        "selection_complete": true,
+        "text": region_text,
+        "returned_bytes": region_text.len(),
+        "command_bytes": 10_000,
+        "retained_source_bytes": 400,
+        "omitted_bytes": 9_600,
+        "assertion_payload_omitted_bytes": 120,
+        "failure_anchor_count": 3,
+        "job_id": 9_601,
+        "step": "Run CI",
+    });
+    let mut regions_run = crafted_job_run(&checkout, 9_601, "truncated display");
+    regions_run["log_truncated"] = json!(true);
+    regions_run["log_source_complete"] = json!(true);
+    regions_run["diagnostic_unit"] = valid_regions.clone();
+    let filed = super::file(&runtime, vec![regions_run]);
+    assert_eq!(filed["filed_count"], json!(1), "{filed:#}");
+    let tasks = open_sweep_tasks(&runtime);
+    assert_eq!(tasks.len(), 1);
+    assert!(
+        tasks[0].description.contains(
+            "9600 of 10000 source bytes omitted, including 120 assertion payload bytes. All 3 recognized failure anchors"
+        ),
+        "{}",
+        tasks[0].description
+    );
+    assert!(
+        tasks[0]
+            .description
+            .contains("A block cut short of its end is marked in the text"),
+        "{}",
+        tasks[0].description
+    );
+    assert!(
+        !tasks[0].description.contains("Compiler cause identity:"),
+        "partial failure regions must not claim an exhaustive compiler cause: {}",
+        tasks[0].description
+    );
+
+    // 3. Refusal cases: malformed or misattributed v2 `runner_failure_regions`
+    // must be rejected even when `log_truncated` is false and `log_excerpt` has
+    // a concrete diagnostic.
+    for (label, mutate) in [
+        (
+            "contradictory omission sum",
+            Box::new(|u: &mut Value| u["command_bytes"] = json!(9_999)) as Box<dyn Fn(&mut Value)>,
+        ),
+        (
+            "incomplete selection",
+            Box::new(|u| u["selection_complete"] = json!(false)),
+        ),
+        (
+            "assertions exceed omitted",
+            Box::new(|u| u["assertion_payload_omitted_bytes"] = json!(9_601)),
+        ),
+        ("wrong job_id", Box::new(|u| u["job_id"] = json!(9_999))),
+        (
+            "mismatched step",
+            Box::new(|u| u["step"] = json!("Other Step")),
+        ),
+    ] {
+        let mut bad_unit = valid_regions.clone();
+        mutate(&mut bad_unit);
+        let mut bad_run = crafted_job_run(
+            &checkout,
+            9_601,
+            "thread 'fallback_must_not_hide_bad_regions' panicked at src/lib.rs:5:1:\nboom\n",
+        );
+        bad_run["log_truncated"] = json!(false);
+        bad_run["log_source_complete"] = json!(true);
+        bad_run["diagnostic_unit"] = bad_unit;
+        let err = super::file_input(&runtime, super::evidence_input(vec![bad_run], json!({})))
+            .expect_err(&format!("case {label} must not file"))
+            .to_string();
+        assert!(
+            err.contains(
+                "failure regions have invalid completeness, omission accounting or attribution"
+            ),
+            "case {label}: {err}"
+        );
+    }
+
+    // 4. Mismatched step on a `runner_command` cannot rescue a truncated excerpt.
+    let mut bad_cmd_run = crafted_job_run(&checkout, 9_602, "truncated display");
+    bad_cmd_run["log_truncated"] = json!(true);
+    bad_cmd_run["log_source_complete"] = json!(true);
+    bad_cmd_run["diagnostic_unit"] = json!({
+        "kind": "runner_command",
+        "complete": true,
+        "job_id": 9_602,
+        "step": "Wrong Step",
+        "text": "error: test failed\n",
+    });
+    let cmd_err = super::file_input(
+        &runtime,
+        super::evidence_input(vec![bad_cmd_run], json!({})),
+    )
+    .expect_err("mismatched runner_command step must not count as complete evidence")
+    .to_string();
+    assert!(
+        cmd_err.contains("job diagnostic evidence is missing or truncated"),
+        "{cmd_err}"
+    );
 }

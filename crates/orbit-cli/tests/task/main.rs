@@ -46,6 +46,7 @@ mod crew_effort_admission;
 mod decision_cli;
 mod delivery_remote_source;
 mod friction_lifecycle_cli;
+mod friction_references_cli;
 mod friction_tracing;
 #[cfg(unix)]
 mod hydrate_follower_observation;
@@ -57,6 +58,7 @@ mod reconcile_review;
 mod repilot_cli;
 mod required_inputs;
 mod rescue_close_cli;
+mod resident_list_cli;
 mod resident_metrics_cli;
 mod review_after_landing_cli;
 mod review_crew_model_access_cli;

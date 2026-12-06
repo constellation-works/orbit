@@ -2,6 +2,7 @@
 //! 3 starting versus 14,159 billed output tokens. Content and system frames
 //! are omitted; the result answer is replaced with an Orbit envelope. Usage,
 //! model, request IDs and message start/delta/stop ordering are unchanged.
+
 use orbit_agent::provider_long_prompt_requests;
 use orbit_types::telemetry::{
     InputTokenBasis, PriceRow, PromptTierRow, TokenUsage, cost_from_rows,
@@ -9,6 +10,7 @@ use orbit_types::telemetry::{
 use serde_json::Value;
 
 const STREAM: &str = include_str!("../fixtures/claude_final_usage.jsonl");
+
 const MODEL: &str = "claude-haiku-5-5";
 
 fn frames() -> Vec<Value> {

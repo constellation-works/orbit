@@ -1,4 +1,5 @@
 //! Regression for diagnostic prose overflowing a real terminal.
+
 use super::table_rendering::run_cli_on_terminal_at_width;
 use crate::task_workspace::{TaskSeed, TestWorkspace};
 
@@ -319,6 +320,61 @@ fn task_show_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
         let json_terminal = run_cli_on_terminal_at_width(&workspace, &json, width);
         let actual_json: serde_json::Value = serde_json::from_slice(&json_terminal.stdout).unwrap();
         assert_eq!(actual_json, expected_json, "--json at {width} columns");
+    }
+}
+
+#[test]
+fn task_show_history_rows_hang_under_their_text_on_terminals() {
+    let workspace = TestWorkspace::new("task-show-history-hang", TaskSeed::new(""));
+    let seeded = workspace
+        .seed_tasks(&[workspace.task_seed("History hang")])
+        .remove(0);
+    let id = seeded["id"].as_str().expect("task id").to_owned();
+    // Two fields in one update make the history note long enough to wrap at
+    // both checked widths.
+    workspace.run(
+        &[
+            "task",
+            "update",
+            &id,
+            "--description",
+            "A description edited in the same update as the criteria, so the history note names both fields.",
+            "--acceptance-criteria",
+            "The criterion lands in the same history entry as the description.",
+        ],
+        "update two fields",
+    );
+    let show = ["task", "show", id.as_str()];
+    let piped = String::from_utf8(workspace.run(&show, "piped task show").stdout).unwrap();
+    let piped_row = piped
+        .lines()
+        .find(|line| line.starts_with("  [") && line.contains("task fields updated"))
+        .expect("two-field history row");
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+    for width in ["60", "80"] {
+        let limit = width.parse::<usize>().unwrap();
+        assert!(
+            piped_row.chars().count() > limit,
+            "fixture must wrap at {width} columns: {piped_row}"
+        );
+        let terminal = run_cli_on_terminal_at_width(&workspace, &show, width);
+        let raw = String::from_utf8(terminal.stdout).unwrap();
+        let stdout = ansi.replace_all(&raw, "").replace("\r\n", "\n");
+        assert_eq!(
+            stdout.split_whitespace().collect::<Vec<_>>(),
+            piped.split_whitespace().collect::<Vec<_>>(),
+            "task show at {width} columns must keep every word, in order"
+        );
+        let lines: Vec<_> = stdout.lines().collect();
+        let index = lines
+            .iter()
+            .position(|line| line.starts_with("  [") && line.contains(": updated"))
+            .expect("history row");
+        let continuation = lines[index + 1];
+        assert!(
+            continuation.starts_with("   ") && !continuation.trim().is_empty(),
+            "wrapped history row at {width} columns must hang past its entry column: {continuation:?}"
+        );
     }
 }
 

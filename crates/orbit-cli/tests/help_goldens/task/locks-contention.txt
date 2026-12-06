@@ -35,3 +35,5 @@ a third.
 Surfaces are the ones conflict admission reserves: declared selectors,
 including valid ones whose target no longer exists. A task declaring
 nothing locks nothing and is counted apart.
+
+Details: the installed orbit skill reference `cli-command-details.md`.

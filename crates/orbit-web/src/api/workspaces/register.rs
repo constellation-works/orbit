@@ -20,9 +20,9 @@ use serde::Deserialize;
 use serde_json::json;
 use std::ffi::OsStr;
 
-use crate::api::forward::web_write_caller;
 use crate::api::host::{parse_body, status_for};
 use crate::api::routines::{authorization_denied, authorized_caller};
+use crate::api::write_caller::WebWriteCaller;
 use crate::state::{DashboardState, host_error_code};
 
 /// The request. Nothing else is accepted: no `force` and none of init's
@@ -58,9 +58,9 @@ struct WorkspaceBody {
 /// own row.
 pub(in crate::api) async fn register_workspace(
     State(state): State<DashboardState>,
+    WebWriteCaller(caller): WebWriteCaller,
     request: Request,
 ) -> Response {
-    let caller = web_write_caller(&state, request.headers());
     let origin = DashboardOrigin {
         host: state
             .env()

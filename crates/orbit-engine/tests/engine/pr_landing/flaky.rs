@@ -367,7 +367,7 @@ fn candidate_replay_rows(test: &str, route: &str, selected: &[&str]) {
                 )
                 .unwrap()
                 .spec;
-                let schema = jsonschema::JSONSchema::compile(&activity.output_schema_json).unwrap();
+                let schema = jsonschema::draft7::new(&activity.output_schema_json).unwrap();
                 assert!(
                     schema.is_valid(&output),
                     "{route}: the shipped activity schema must accept the actual flaky result: {output}"

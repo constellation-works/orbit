@@ -32,16 +32,7 @@ pub(crate) const DEPRECATED_CONFIG_KEY_WARNING: &str = "config key is deprecated
      how this release reads it — move it to its replacement before a later release makes it \
      an error";
 
-// compat-until: 2026-12-01 (9365d1f462ba)
-/// [ORB-12236] Registering an owner checkout is the automation opt-in, so the
-/// versioned `[routines] role` key no longer selects anything. Accepted and
-/// ignored for one release; delete this guard after 2026-12-01, when the key
-/// becomes an ordinary unknown section.
-pub(crate) const RETIRED_ROUTINES_CONFIG_WARNING: &str = "[routines] is retired and ignored; every registered owner checkout is a routine source — \
-     remove the section from config.toml";
-
 pub(super) struct CompatibilityKeys {
-    pub(super) retired_routines: bool,
     /// Fixed keys from [`registry::REMOVED_CONFIG_KEYS`] the document still
     /// sets, with their migration notes.
     pub(super) removed_keys: Vec<(&'static str, &'static str)>,
@@ -52,9 +43,6 @@ pub(super) struct CompatibilityKeys {
 
 impl CompatibilityKeys {
     pub(super) fn warn(&self, config_path: &Path) {
-        if self.retired_routines {
-            warn_retired_routines_config(config_path);
-        }
         for (key, note) in &self.removed_keys {
             warn_removed_key(config_path, key, note);
         }
@@ -148,7 +136,6 @@ pub(super) fn reject_retired_crew_backend(crew: &str, raw: Option<&str>) -> Resu
 pub(crate) fn warn_compatibility_keys(document: &toml::Value, config_path: &Path) {
     crate::unknown::warn_unknown_keys(document, config_path);
     CompatibilityKeys {
-        retired_routines: config_document::config_value_at_path(document, "routines").is_some(),
         removed_keys: removed_keys_present(document),
         deprecated_keys: deprecated_keys_present(document),
     }
@@ -276,14 +263,6 @@ fn warn_deprecated_key(config_path: &Path, key: &str, note: &str) {
         key,
         note,
         DEPRECATED_CONFIG_KEY_WARNING,
-    );
-}
-
-fn warn_retired_routines_config(config_path: &Path) {
-    let path = redact_home_dir(&config_path.display().to_string());
-    tracing::warn!(
-        config = %path,
-        RETIRED_ROUTINES_CONFIG_WARNING,
     );
 }
 

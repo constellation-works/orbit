@@ -4,7 +4,8 @@
 pub mod host;
 
 pub use crate::activity_job::cli_runner::{
-    with_bwrap_probe_unavailable, with_cli_supervision_clock,
+    ComposedActivityToolPolicy, composed_activity_tool_policy, with_bwrap_probe_unavailable,
+    with_cli_supervision_clock,
 };
 pub use crate::activity_job::job_executor::loop_clock::with_loop_clock;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

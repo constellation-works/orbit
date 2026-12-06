@@ -24,8 +24,13 @@ pub struct RunDeliveryObservation {
     /// Workspace whose run and task stores answered.
     pub workspace_id: String,
     /// Stable repository identity: `owner/name` for a GitHub remote, otherwise
-    /// `git:<digest>`. Null when the checkout cannot be inspected.
+    /// `git:<digest>`. Null when reading the checkout's repository identity
+    /// failed, paired with [`Self::repository_unavailable`].
     pub repository: Option<String>,
+    /// One-line reason reading [`Self::repository`] failed; omitted when
+    /// [`Self::repository`] is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_unavailable: Option<String>,
     pub task_id: String,
     pub run_id: String,
     pub job_id: String,

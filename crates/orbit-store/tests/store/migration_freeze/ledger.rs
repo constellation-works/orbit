@@ -375,8 +375,13 @@ fn legacy_db_adopts_versioned_ledger() {
     if !migration_freeze_isolated("ledger::legacy_db_adopts_versioned_ledger") {
         return;
     }
-    let path = std::env::current_dir().unwrap().join("orbit.db");
-    let conn = Connection::open(&path).expect("open fixture connection");
+    // Seed an owner-only database so adoption exercises schema migration on
+    // hosts that cannot repair permissions on an existing SQLite file.
+    let database = tempfile::NamedTempFile::new_in(std::env::current_dir().unwrap())
+        .expect("create legacy database fixture")
+        .into_temp_path();
+    let path: &Path = database.as_ref();
+    let conn = Connection::open(path).expect("open fixture connection");
 
     // Schema as the pre-ledger idempotent migrations would have left an
     // old database: legacy `tools` shape, `adrs` without tags/paths, and
@@ -435,8 +440,8 @@ fn legacy_db_adopts_versioned_ledger() {
     .expect("create legacy schema");
 
     drop(conn);
-    drop(Store::open(&path).expect("adopt legacy db"));
-    let conn = Connection::open(&path).unwrap();
+    drop(Store::open(path).expect("adopt legacy db"));
+    let conn = Connection::open(path).unwrap();
 
     // Baseline ran idempotently: new columns exist and legacy data survived.
     assert!(table_has_column(&conn, "tools", "enabled").expect("enabled column"));
@@ -823,6 +828,23 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0098".to_string(),
                 "audit_decision_provenance".to_string()
             ),
+            (
+                "migration.v0099".to_string(),
+                "friction_identity".to_string()
+            ),
+            (
+                "migration.v0100".to_string(),
+                "friction_automatic_dedupe_key".to_string()
+            ),
+            (
+                "migration.v0101".to_string(),
+                "v2_audit_body_kind_crew_index".to_string()
+            ),
+            (
+                "migration.v0102".to_string(),
+                "friction_applicability".to_string()
+            ),
+            ("migration.v0103".to_string(), "consensus_lease".to_string()),
         ]
     );
 }

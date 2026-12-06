@@ -1,12 +1,17 @@
 //! Codex managed-checkout side roots through the exported provider config and sandbox resolver.
-use super::engine_support::{runtime_with_workspace_config, seed_executor};
-#[cfg(target_os = "macos")]
-use super::sandbox_resolve::last_compiled_file_write_allows_under;
+
 use orbit_core::adapter::engine_host::EngineHost;
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, HostEnvironment};
 #[cfg(target_os = "linux")]
 use orbit_exec::{compile_linux_bwrap_argv, prepare_linux_bwrap_write_grants};
+
+use super::engine_support::{runtime_with_workspace_config, seed_executor};
+#[cfg(target_os = "macos")]
+use super::sandbox_resolve::last_compiled_file_write_allows_under;
+
 const CODEX_WORKSPACE_WRITE: &str = "[execution.codex]\nsandbox = \"workspace-write\"\n";
+
 /// Host state a workspace-write Codex run must not reach, the runtime stores
 /// it must, and the two non-registered cwds it runs from. [ORB-14538]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -65,7 +70,7 @@ impl CodexSideRootFixture {
             global.join("cache/artifact"),
         ];
         #[cfg(target_os = "macos")]
-        let root = orbit_exec::physical_with_missing_tail(
+        let root = orbit_common::fs::physical::physical_with_missing_tail(
             runtime.paths().repo_root.parent().expect("fixture root"),
         );
         Self {
@@ -191,13 +196,15 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
 /// canonical semantic.db path.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn seed_indexed_task(runtime: &orbit_core::runtime::OrbitRuntime) -> std::path::PathBuf {
-    runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    task::add_task(
+        runtime,
+        orbit_core::app::task::TaskAddParams {
             title: "Resident indexing fixture quasarbeacon".into(),
             description: "Seeded so the lexical index file set exists.".into(),
             ..Default::default()
-        })
-        .expect("seed indexed task");
+        },
+    )
+    .expect("seed indexed task");
     runtime
         .paths()
         .orbit_dir
@@ -305,7 +312,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
         )
         .expect("compile Codex profile");
         for path in &fixture.protected {
-            let physical = orbit_exec::physical_with_missing_tail(path);
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
                 "Codex from {} must not write {}:\n{sbpl}",
@@ -314,7 +321,7 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
             );
         }
         for path in fixture.granted.iter().chain([&cwd.join("src/lib.rs")]) {
-            let physical = orbit_exec::physical_with_missing_tail(path);
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
                 "Codex from {} must keep writing {}:\n{sbpl}",
@@ -360,7 +367,7 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
 
     for suffix in ["", "-wal", "-shm"] {
         let path = std::path::PathBuf::from(format!("{}{suffix}", semantic_db.display()));
-        let physical = orbit_exec::physical_with_missing_tail(&path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(&path);
         assert!(
             last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "a reviewer-profile lane that writes tasks must index them: {} stays \
@@ -372,7 +379,7 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let source = fixture.worktree.join("src/lib.rs");
     let other_state = state.join("auto-tasks.json");
     for path in fixture.protected.iter().chain([&source, &other_state]) {
-        let physical = orbit_exec::physical_with_missing_tail(path);
+        let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
         assert!(
             !last_compiled_file_write_allows_under(&sbpl, &physical, &fixture.root),
             "the lexical-index grant must not widen to {}:\n{sbpl}",

@@ -12,8 +12,9 @@ use super::model::{DecisionSubmitCaller, DecisionSubmitParams, MAX_DECISION_RAW_
 use super::registration::ChannelRegistration;
 use super::token;
 use crate::OrbitRuntime;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// Submit a human's answer through a registered channel, applying it
 /// in core as the registered human when — and only when — every
@@ -248,7 +249,7 @@ fn decision_token_consumed(
     request: &DecisionRequest,
     fingerprint: &str,
 ) -> Result<bool, OrbitError> {
-    let history = rt.get_task_history(&request.task_id)?;
+    let history = task::get_task_history(rt, &request.task_id)?;
     Ok(history.iter().any(|entry| {
         (entry.event == DECISION_TOKEN_CONSUMED_EVENT || entry.event == DECISION_ANSWERED_EVENT)
             && entry
@@ -264,25 +265,20 @@ fn consume_decision_token(
     fingerprint: &str,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    let entry = TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: DECISION_TOKEN_CONSUMED_EVENT.to_string(),
-        note: Some(
-            serde_json::json!({
-                "request_id": request.id,
-                "token_sha256": fingerprint,
-                "reason": reason,
-            })
-            .to_string(),
-        ),
-        from_status: None,
-        to_status: None,
-        operation_id: Some(request.id.clone()),
-        decision: None,
-        surface: None,
-        caller: None,
-    };
+    let entry = TaskHistoryEntry::new(
+        chrono::Utc::now(),
+        SYSTEM_ACTOR_LABEL,
+        DECISION_TOKEN_CONSUMED_EVENT,
+    )
+    .with_note(Some(
+        serde_json::json!({
+            "request_id": request.id,
+            "token_sha256": fingerprint,
+            "reason": reason,
+        })
+        .to_string(),
+    ))
+    .with_operation_id(Some(request.id.clone()));
     rt.stores().task_records().update(
         &request.task_id,
         TaskRecordUpdateParams {

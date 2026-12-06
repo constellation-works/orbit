@@ -19,11 +19,11 @@
 use orbit_common::{DependencyNotDelivered, Env, OrbitError};
 use orbit_types::task::{TaskStatus, archived_task_completed_before_archive};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::delivery_marker::commits_matching;
+use crate::executor::automation::vcs::delivery_marker::{commits_matching, commits_matching_ids};
 use crate::executor::automation::vcs::git::{BaseSyncMode, git_output, normalize_base_branch};
 
 /// How many delivery commits to name per undelivered dependency. Enough to
@@ -50,6 +50,102 @@ struct UndeliveredDependency {
     task_id: String,
     dependency_id: String,
     commits: Vec<String>,
+}
+
+/// The completed prerequisites whose delivery markers are absent from a
+/// pinned admission base. A second search for these ids can find delivery
+/// commits on other refs, using the same evidence as worktree setup.
+pub struct DependencyDeliveryScan {
+    base_ref: String,
+    base_sha: String,
+    missing: BTreeSet<String>,
+}
+
+impl DependencyDeliveryScan {
+    /// Find completed prerequisites that have no delivery marker on the base.
+    /// As in the individual check, an unresolved base supplies no evidence.
+    pub fn read(
+        process_env: &Env,
+        repo_root: &Path,
+        base_ref: String,
+        mut ids: BTreeSet<String>,
+    ) -> Result<Option<Self>, OrbitError> {
+        let Some(base_sha) = resolve_admission_base(process_env, repo_root, &base_ref) else {
+            return Ok(None);
+        };
+        let reached = commits_matching_ids(process_env, repo_root, &ids, &[&base_sha], 1)?;
+        ids.retain(|id| !reached.contains_key(id));
+        Ok(Some(Self {
+            base_ref,
+            base_sha,
+            missing: ids,
+        }))
+    }
+
+    /// Fully qualified ref a delivery in this mode would cut from.
+    pub fn base_ref(base: &str, sync_mode: BaseSyncMode) -> Option<String> {
+        let branch = normalize_base_branch(base).ok()?;
+        Some(match sync_mode {
+            BaseSyncMode::Local => format!("refs/heads/{branch}"),
+            BaseSyncMode::Remote => format!("refs/remotes/origin/{branch}"),
+        })
+    }
+
+    /// The revision pinned for this scan.
+    pub fn base_sha(&self) -> &str {
+        &self.base_sha
+    }
+
+    /// Whether the verdict also depends on refs other than the base.
+    pub fn needs_other_refs(&self) -> bool {
+        !self.missing.is_empty()
+    }
+
+    /// Collect evidence for missing deliveries that exist on other refs.
+    /// A prerequisite whose marker does not exist anywhere is not withheld.
+    pub fn read_other_refs(
+        self,
+        process_env: &Env,
+        repo_root: &Path,
+    ) -> Result<DependencyDeliveryEvidence, OrbitError> {
+        let elsewhere = commits_matching_ids(
+            process_env,
+            repo_root,
+            &self.missing,
+            &["--all"],
+            MAX_EVIDENCE_COMMITS,
+        )?;
+        Ok(DependencyDeliveryEvidence {
+            base_ref: self.base_ref,
+            elsewhere,
+        })
+    }
+}
+
+/// One admission pass's Git evidence, reusable while its base and any refs
+/// the scan depended on are unchanged.
+pub struct DependencyDeliveryEvidence {
+    base_ref: String,
+    elsewhere: BTreeMap<String, Vec<String>>,
+}
+
+impl DependencyDeliveryEvidence {
+    /// The same wait detail worktree setup gives for these prerequisites.
+    pub fn hold_detail(&self, task_id: &str, dependencies: &[String]) -> Option<String> {
+        let mut inspected = BTreeSet::new();
+        let undelivered = dependencies
+            .iter()
+            .filter(|id| inspected.insert(id.as_str()))
+            .filter_map(|id| {
+                Some(UndeliveredDependency {
+                    task_id: task_id.to_string(),
+                    dependency_id: id.clone(),
+                    commits: self.elsewhere.get(id)?.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        (!undelivered.is_empty()).then(|| undelivered_detail(&self.base_ref, &undelivered))
+    }
 }
 
 pub(in crate::executor::automation) fn dependency_delivery_mode_from_input(
@@ -172,18 +268,10 @@ pub fn undelivered_dependency_for_admission<
     base: &str,
     sync_mode: BaseSyncMode,
 ) -> Result<Option<DependencyNotDelivered>, OrbitError> {
-    let Ok(branch) = normalize_base_branch(base) else {
+    let Some(base_ref) = DependencyDeliveryScan::base_ref(base, sync_mode) else {
         return Ok(None);
     };
-    let base_ref = match sync_mode {
-        BaseSyncMode::Local => format!("refs/heads/{branch}"),
-        BaseSyncMode::Remote => format!("refs/remotes/origin/{branch}"),
-    };
-    let Ok(base_sha) = git_output(
-        process_env,
-        repo_root,
-        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
-    ) else {
+    let Some(base_sha) = resolve_admission_base(process_env, repo_root, &base_ref) else {
         return Ok(None);
     };
     match ensure_dependencies_delivered_into_base(
@@ -196,6 +284,15 @@ pub fn undelivered_dependency_for_admission<
         Err(OrbitError::DependencyNotDelivered(detail)) => Ok(Some(*detail)),
         result => result.map(|()| None),
     }
+}
+
+fn resolve_admission_base(process_env: &Env, repo_root: &Path, base_ref: &str) -> Option<String> {
+    git_output(
+        process_env,
+        repo_root,
+        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+    )
+    .ok()
 }
 
 /// `Some(commits)` when the repository holds delivery commits for

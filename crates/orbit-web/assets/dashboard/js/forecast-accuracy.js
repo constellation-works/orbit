@@ -2,8 +2,8 @@
 // charts and the previous model's line, with the whole-backlog scores, stored
 // forecasts and method collapsed.
 
-import { el, forecastView, forecastCard, pinnedInfoHint, forecastMoreSection, forecastTable, COMPLEXITY_LABELS, reportsReviewMode, scheduleShowsReview } from './forecast-shared.js';
-import { formatDate, formatDateTime } from './common.js';
+import { el, forecastView, forecastCard, forecastMoreSection, forecastTable, COMPLEXITY_LABELS, reportsReviewMode, scheduleShowsReview } from './forecast-shared.js';
+import { formatDate, formatDateTime, pinnedInfoHint } from './common.js';
 import { fmtShare, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd, num } from './forecast-summary.js';
 
 // An older forecast omits review-mode coverage. Its sampling table keeps these

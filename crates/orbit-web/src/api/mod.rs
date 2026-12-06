@@ -47,11 +47,14 @@ mod search;
 mod task_search;
 mod tasks;
 mod workspaces;
+mod write_caller;
 
 use helpers::*;
 
 pub(crate) use origin::{nosniff_json_responses, require_localhost_host, require_localhost_origin};
 pub(super) use route::{request_shutdown, router};
+#[cfg(unix)]
+pub(crate) use write_caller::AuthenticatedForward;
 
 #[cfg(test)]
 pub(crate) mod tests;

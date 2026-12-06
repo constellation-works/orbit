@@ -243,7 +243,7 @@ fn open_file_sha256(mut file: std::fs::File, path: &Path) -> Result<String, Orbi
 pub fn plugin_artifact_digest(outputs: &[PluginBuildOutputRecord]) -> String {
     format!(
         "sha256:{}",
-        lower_hex(Sha256::digest(artifact_digest_preimage(outputs).as_bytes()))
+        orbit_types::identity::sha256_hex(artifact_digest_preimage(outputs).as_bytes())
     )
 }
 

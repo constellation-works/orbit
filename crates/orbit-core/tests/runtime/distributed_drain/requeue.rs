@@ -1,8 +1,10 @@
 //! Machine-qualified requeue through the public tool boundary.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
+
+use super::*;
 
 /// A settled follower claim fences its leaf even while an unrelated owner
 /// run with the same ID is live or has published its own candidate.
@@ -76,8 +78,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
         assert_eq!(pair.owner_status(&task_id), "backlog");
         assert_eq!(requeued["resumes"], Value::Null, "{requeued}");
         assert_eq!(
-            owner
-                .get_task(&task_id)
+            task::get_task(owner, &task_id)
                 .unwrap()
                 .job_run_machine
                 .unwrap()
@@ -133,8 +134,8 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
     let owner = &pair.wire.owner;
     pair.leaf_fails_with(&leaf, "candidate implementation failed");
     let refused = |check: &str, run: &str| {
-        let before = owner.get_task(&task).unwrap();
-        let history = owner.get_task_history(&task).unwrap();
+        let before = task::get_task(owner, &task).unwrap();
+        let history = task::get_task_history(owner, &task).unwrap();
         let error = requeue(owner, &task)
             .expect_err("delivery must stop first")
             .to_string();
@@ -142,8 +143,11 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
             error.contains(check) && error.contains(run),
             "ORB-16822: the refusal must identify the {check} and its run {run}: {error}"
         );
-        assert_eq!(owner.get_task(&task).unwrap().updated_at, before.updated_at);
-        assert_eq!(owner.get_task_history(&task).unwrap(), history);
+        assert_eq!(
+            task::get_task(owner, &task).unwrap().updated_at,
+            before.updated_at
+        );
+        assert_eq!(task::get_task_history(owner, &task).unwrap(), history);
         assert_eq!(pair.owner_status(&task), "blocked");
     };
     pair.pass(&drain);
@@ -182,7 +186,10 @@ fn requeue_names_the_live_run_or_pr_pipeline() {
                 },
             )
             .unwrap();
-        assert_eq!(owner.get_task(&task).unwrap().job_run_machine, location);
+        assert_eq!(
+            task::get_task(owner, &task).unwrap().job_run_machine,
+            location
+        );
         refused("its run", &local.run_id);
         jobs.finalize_job_run(&local.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();

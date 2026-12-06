@@ -31,20 +31,26 @@ if end < 0:
     print("test-validate-agent-plugin: validator embedded Python not terminated", file=sys.stderr)
     raise SystemExit(1)
 source = text[start:end]
-try:
-    tree = ast.parse(source, filename=str(validator), feature_version=(3, 9))
-except SyntaxError as exc:
-    print(f"test-validate-agent-plugin: validator is not Python 3.9 compatible: {exc}", file=sys.stderr)
-    raise SystemExit(1)
-first = tree.body[0] if tree.body else None
-has_future = (
-    isinstance(first, ast.ImportFrom)
-    and first.module == "__future__"
-    and any(alias.name == "annotations" for alias in first.names)
-)
-if not has_future:
-    print("test-validate-agent-plugin: validator must defer annotations for Python 3.9", file=sys.stderr)
-    raise SystemExit(1)
+shared_module = validator.with_name("plugin_validation.py")
+for path, text_to_parse in ((validator, source),
+                            (shared_module, shared_module.read_text(encoding="utf-8"))):
+    try:
+        tree = ast.parse(text_to_parse, filename=str(path), feature_version=(3, 9))
+    except SyntaxError as exc:
+        print(f"test-validate-agent-plugin: {path.name} is not Python 3.9 compatible: {exc}",
+              file=sys.stderr)
+        raise SystemExit(1)
+    if path == validator:
+        first = tree.body[0] if tree.body else None
+        has_future = (
+            isinstance(first, ast.ImportFrom)
+            and first.module == "__future__"
+            and any(alias.name == "annotations" for alias in first.names)
+        )
+        if not has_future:
+            print("test-validate-agent-plugin: validator must defer annotations for Python 3.9",
+                  file=sys.stderr)
+            raise SystemExit(1)
 PY
 
 fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/orbit-agent-plugin.XXXXXX")"

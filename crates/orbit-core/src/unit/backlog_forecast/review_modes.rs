@@ -6,14 +6,14 @@ use chrono::Duration;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{
-    JobRun, JobRunState, JobTargetType, PipelineState, ReviewAdmission, ReviewGateAdmissionOutput,
-    ReviewTiming, ShipMode,
+    self, JobRun, JobRunState, JobTargetType, PipelineState, ReviewAdmission,
+    ReviewGateAdmissionOutput, ReviewTiming, ShipMode,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskJobPort, TaskReviewPort};
+use crate::app::task::TaskReviewPort;
 use crate::runtime::run::cost::InvocationSpend;
 
 /// Coverage key for a historical checkpoint the strict decoder refused.
@@ -86,12 +86,13 @@ impl ReviewHistory {
         let mut modes: HashMap<String, BTreeSet<ReviewMode>> = HashMap::new();
         let mut gaps: BTreeMap<String, ReviewEvidenceGap> = BTreeMap::new();
         for (run_id, invocations) in by_run {
-            let run = crate::app::port::TaskJob(runtime).stored_job_run(run_id)?;
+            let run = crate::app::run::get_job_run_backend(runtime, run_id)?;
             // Pilots, sweeps and coordinators are separate work, even when
             // linked to the delivered task. Missing runs remain unknown.
-            if run.as_ref().is_some_and(|run| {
-                !crate::app::port::TaskJob(runtime).is_forecast_delivery_run(run)
-            }) {
+            if run
+                .as_ref()
+                .is_some_and(|run| !crate::app::run::is_forecast_delivery_run(run))
+            {
                 continue;
             }
             let enforced = enforced_review_mode(runtime, run.as_ref(), &invocations)?;
@@ -138,7 +139,7 @@ impl ReviewHistory {
             let run = task
                 .job_run_id
                 .as_deref()
-                .map(|run| crate::app::port::TaskJob(runtime).stored_job_run(run))
+                .map(|run| crate::app::run::get_job_run_backend(runtime, run))
                 .transpose()?
                 .flatten();
             let captured = run
@@ -173,7 +174,16 @@ impl ReviewHistory {
             return Ok((ReviewMode::None, "no_diff_expected".into(), None));
         }
         let mode = ReviewMode::from_timing(self.current.timing);
-        let route = crate::app::port::TaskJob(runtime).forecast_task_delivery_mode(task);
+        let route = crate::app::run::resolve_delivery_route(
+            runtime,
+            std::slice::from_ref(task),
+            runtime.automatic_delivery_ship_mode(),
+        )
+        .map(|route| match route.job_name.as_str() {
+            workflow::TASK_PR_PIPELINE_JOB => Some(ShipMode::Pr),
+            workflow::TASK_LOCAL_PIPELINE_JOB => Some(ShipMode::Local),
+            _ => None,
+        });
         let Ok(route) = route else {
             return Ok((
                 ReviewMode::Unknown,
@@ -220,7 +230,7 @@ fn forecast_checkpoint(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<ForecastCheckpoint, OrbitError> {
-    match crate::app::port::TaskJob(runtime).stored_run_state(run_id) {
+    match crate::app::run::read_run_state(runtime, run_id) {
         Ok(None) => Ok(ForecastCheckpoint::Missing),
         Ok(Some(state)) => Ok(ForecastCheckpoint::Readable(Box::new(state))),
         Err(error) => {

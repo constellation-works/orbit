@@ -9,26 +9,19 @@
 //! refetch.
 
 use axum::extract::{Query, State};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::Response;
 use orbit_core::Core;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::run::LandedDiffStats;
-use orbit_types::task::{UNSET_BUCKET, complexity_bucket, complexity_bucket_ord};
+use orbit_core::app::codebase::{self, Command, LandedDiffStats, Outcome};
+use orbit_types::task::{complexity_bucket, complexity_bucket_ord};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
-use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
-use super::trend::{TrendWindow, trend_range};
-use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
-use crate::state::run_read;
+use super::trend::{TrendWindow, average, memoized_trend_response, parse_complexities};
+use crate::api::map_runtime_error;
 use crate::state::{DashboardState, Ws};
 
-/// Complexities a request may name; `unassessed` is an alias of the unset
-/// bucket.
-const COMPLEXITIES: [&str; 5] = ["low", "medium", "hard", "xhard", UNSET_BUCKET];
 /// A point summarizing fewer deliveries than this is marked thin.
 const MIN_DELIVERIES: usize = 3;
 /// Individual series, including a slot for unassigned work when present.
@@ -70,22 +63,12 @@ impl Cell {
         let mut mean = Map::new();
         let mut median = Map::new();
         for (index, measure) in MEASURES.iter().enumerate() {
-            let mut values: Vec<i64> = self.rows.iter().map(|row| row[index]).collect();
-            values.sort_unstable();
+            let values: Vec<i64> = self.rows.iter().map(|row| row[index]).collect();
             let total: i64 = values.iter().sum();
             sum.insert((*measure).to_string(), json!(total));
-            if n == 0 {
-                mean.insert((*measure).to_string(), Value::Null);
-                median.insert((*measure).to_string(), Value::Null);
-                continue;
-            }
-            let middle = if n % 2 == 1 {
-                values[n / 2] as f64
-            } else {
-                (values[n / 2 - 1] as f64 + values[n / 2] as f64) / 2.0
-            };
-            mean.insert((*measure).to_string(), json!(total as f64 / n as f64));
-            median.insert((*measure).to_string(), json!(middle));
+            let (mean_value, median_value) = average(values.into_iter());
+            mean.insert((*measure).to_string(), mean_value);
+            median.insert((*measure).to_string(), median_value);
         }
         json!({
             "n": n,
@@ -134,33 +117,6 @@ impl Series {
     }
 }
 
-fn parse_complexities(raw: Option<&str>) -> Result<Option<BTreeSet<&'static str>>, String> {
-    let requested: Vec<&str> = raw
-        .unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect();
-    if requested.is_empty() {
-        return Ok(None);
-    }
-    let mut set = BTreeSet::new();
-    for value in requested {
-        let bucket = if value == "unassessed" {
-            UNSET_BUCKET
-        } else {
-            value
-        };
-        let Some(known) = COMPLEXITIES.iter().find(|known| **known == bucket) else {
-            return Err(format!(
-                "unknown complexity '{value}': expected low, medium, hard, xhard or unassessed"
-            ));
-        };
-        set.insert(*known);
-    }
-    Ok(Some(set))
-}
-
 pub(in crate::api) async fn diagnostics_diff_stats(
     State(state): State<DashboardState>,
     Ws(runtime): Ws,
@@ -172,34 +128,22 @@ pub(in crate::api) async fn diagnostics_diff_stats(
             return map_runtime_error(orbit_common::OrbitError::InvalidInput(message));
         }
     };
-    let range = match trend_range(&DiagnosticsQuery {
-        outcome: None,
-        since: q.since,
-        month: q.month,
-        limit: None,
-    }) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
-    let complexity_key = complexities
-        .as_ref()
-        .map(|set| set.iter().copied().collect::<Vec<_>>().join(","))
-        .unwrap_or_default();
-    let key = (
-        "diff_stats".to_string(),
-        format!("range={}|complexity={}", range.key, complexity_key),
-    );
-    let compute_runtime = Arc::clone(&runtime);
-    match state
-        .metrics_trends_memo()
-        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            diff_stats_trend(&compute_runtime, &range, complexities.as_ref())
-        })
-        .await
-    {
-        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
-        Err(error) => map_runtime_error(error),
-    }
+    memoized_trend_response(
+        &state,
+        runtime,
+        "diff_stats",
+        (q.since, q.month),
+        complexities,
+        |range, complexities| {
+            let complexity_key = complexities
+                .as_ref()
+                .map(|set| set.iter().copied().collect::<Vec<_>>().join(","))
+                .unwrap_or_default();
+            Ok(format!("range={}|complexity={}", range.key, complexity_key))
+        },
+        |runtime, range, complexities| diff_stats_trend(runtime, range, complexities.as_ref()),
+    )
+    .await
 }
 
 /// One delivery's measures, in [`MEASURES`] order.
@@ -222,10 +166,15 @@ fn diff_stats_trend(
     range: &DiagnosticsRange,
     complexities: Option<&BTreeSet<&'static str>>,
 ) -> Result<Value, orbit_common::OrbitError> {
-    let rows = run_read(
+    let Outcome::LandedDiffStats(rows) = codebase::exec(
         runtime,
-        RunCommand::landed_diff_stats(TrendWindow::read_since_with_day_lead(range)),
-    )?;
+        Command::LandedDiffStats(TrendWindow::read_since_with_day_lead(range)),
+    )?
+    else {
+        return Err(orbit_common::OrbitError::Execution(
+            "expected landed diff statistics".into(),
+        ));
+    };
     let window = TrendWindow::with_day_lead(range, rows.first().map(|row| row.landed_at));
     let bucket_count = window.bucket_count();
     let lead_count = window.lead_count();

@@ -5,13 +5,11 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::process::Command;
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::run::JobRunCancelOutcome;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Recovery;
@@ -21,11 +19,16 @@ use orbit_types::task::ExecutionLocation;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::process::Command;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const JOB: &str = "resume_binding_fixture";
+
 const LOCAL_MACHINE: &str = "hm_local_resume";
+
 const FOREIGN_MACHINE: &str = "hm_9ca6004473492f06";
+
 const FOREIGN_NAME: &str = "Daniels-Mac-mini.local";
 
 fn run_isolated_test(test_name: &str) -> bool {
@@ -111,8 +114,9 @@ impl Fixture {
     }
 
     fn task(&self) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Resume binding".into(),
                 description: "A delivery whose binding resume must honor.".into(),
                 acceptance_criteria: vec!["Resume honors the binding.".into()],
@@ -121,9 +125,10 @@ impl Fixture {
                 task_type: Some(TaskType::Bug),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     fn bind(&self, task: &str, run: &str) {
@@ -390,7 +395,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         assert_eq!(git(&repo, &["branch", "--show-current"]).trim(), "main");
         assert_eq!(git(&repo, &["write-tree"]), index);
         assert_eq!(git(&repo, &["status", "--porcelain"]), status);
-        let comments = fx.runtime.get_task_comments(&task).unwrap();
+        let comments = task::get_task_comments(&fx.runtime, &task).unwrap();
         for repair_ref in [first_ref, second_ref] {
             assert_eq!(
                 comments
@@ -416,7 +421,10 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
                 .pipeline["interrupted_review"],
             *second
         );
-        assert_eq!(fx.runtime.get_task_comments(&task).unwrap(), comments);
+        assert_eq!(
+            task::get_task_comments(&fx.runtime, &task).unwrap(),
+            comments
+        );
         assert_eq!(
             git(&repo, &["rev-parse", second_ref]).trim(),
             second["repair_commit"].as_str().unwrap()
@@ -457,13 +465,13 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
     };
     let foreign_run = fx.failed_run(&fx.located(foreign.clone()), &task, "foreign-batch", None);
     fx.bind(&task, &foreign_run);
-    let bound = fx.runtime.get_task(&task).unwrap();
+    let bound = task::get_task(&fx.runtime, &task).unwrap();
     assert_eq!(bound.job_run_id.as_deref(), Some(foreign_run.as_str()));
     assert_eq!(bound.job_run_machine.as_ref(), Some(&foreign));
     let runs_before = fx.jobs.list_job_runs(JOB).unwrap();
     let state_before = fx.jobs.read_run_state(&source).unwrap().unwrap();
-    let history_before = fx.runtime.get_task_history(&task).unwrap();
-    let artifacts_before = fx.runtime.get_task_artifacts(&task).unwrap();
+    let history_before = task::get_task_history(&fx.runtime, &task).unwrap();
+    let artifacts_before = task::get_task_artifacts(&fx.runtime, &task).unwrap();
 
     let error =
         orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
@@ -503,13 +511,16 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
         state_before,
         "source checkpoints stay unread for a new run"
     );
-    let task_after = fx.runtime.get_task(&task).unwrap();
+    let task_after = task::get_task(&fx.runtime, &task).unwrap();
     assert_eq!(task_after.job_run_id, bound.job_run_id);
     assert_eq!(task_after.job_run_machine, bound.job_run_machine);
     assert_eq!(task_after.status, bound.status);
-    assert_eq!(fx.runtime.get_task_history(&task).unwrap(), history_before);
     assert_eq!(
-        fx.runtime.get_task_artifacts(&task).unwrap(),
+        task::get_task_history(&fx.runtime, &task).unwrap(),
+        history_before
+    );
+    assert_eq!(
+        task::get_task_artifacts(&fx.runtime, &task).unwrap(),
         artifacts_before,
         "validation evidence is not attached"
     );
@@ -592,7 +603,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
             .unwrap()["job_run_id"],
         json!(source)
     );
-    let rebound = fx.runtime.get_task(&source_task).unwrap();
+    let rebound = task::get_task(&fx.runtime, &source_task).unwrap();
     assert_eq!(rebound.job_run_id.as_deref(), Some(source.as_str()));
     assert_eq!(rebound.job_run_machine.as_ref(), Some(&fx.local));
 
@@ -634,8 +645,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     assert_eq!(seeded.initial_input["job_run_id"], json!(ancestor));
     assert_ne!(seeded.run_id, ancestor);
     assert_eq!(
-        fx.runtime
-            .get_task(&batch_task)
+        task::get_task(&fx.runtime, &batch_task)
             .unwrap()
             .job_run_id
             .as_deref(),
@@ -737,13 +747,13 @@ fn resume_handoff_admission_cases() {
                 },
             )
             .unwrap();
-        let before = fx.runtime.get_task(&task).unwrap();
-        let history = fx.runtime.get_task_history(&task).unwrap();
+        let before = task::get_task(&fx.runtime, &task).unwrap();
+        let history = task::get_task_history(&fx.runtime, &task).unwrap();
         let resumed =
             orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
                 .unwrap();
-        let after = fx.runtime.get_task(&task).unwrap();
-        let after_history = fx.runtime.get_task_history(&task).unwrap();
+        let after = task::get_task(&fx.runtime, &task).unwrap();
+        let after_history = task::get_task_history(&fx.runtime, &task).unwrap();
         assert_eq!(
             &after_history[..history.len()],
             history.as_slice(),
@@ -839,7 +849,10 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .attach_task_validation_log(&task, &owner, path, br#"{"ok":true}"#.to_vec())
         .expect("the owning run still attaches validation evidence");
-    assert_eq!(fx.runtime.get_task_artifacts(&task).unwrap().len(), 1);
+    assert_eq!(
+        task::get_task_artifacts(&fx.runtime, &task).unwrap().len(),
+        1
+    );
 
     let other = "jrun-foreign-owner";
     let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
@@ -852,7 +865,7 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
         message,
         format!("run '{other}' does not own task '{task}'; it cannot attach validation evidence")
     );
-    let artifacts = fx.runtime.get_task_artifacts(&task).unwrap();
+    let artifacts = task::get_task_artifacts(&fx.runtime, &task).unwrap();
     assert_eq!(artifacts.len(), 1);
     assert_eq!(artifacts[0].path, path);
     assert_eq!(artifacts[0].content, br#"{"ok":true}"#);

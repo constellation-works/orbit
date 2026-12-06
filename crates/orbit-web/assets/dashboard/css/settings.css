@@ -102,8 +102,8 @@
 }
 .settings-section-toggle:hover { background: var(--bg-hover); color: var(--fg); }
 .settings-section-body[hidden] { display: none; }
-/* A table wider than its section (Crews, Hosts) scrolls inside the section, never the page. */
-.settings-section-body:has(> .host-list), .config-crews > .settings-section-body { overflow-x: auto; }
+/* A table wider than its section (Crews) scrolls inside the section, never the page. */
+.config-crews > .settings-section-body { overflow-x: auto; }
 .settings-empty { padding: var(--space-10) var(--space-16); color: var(--fg-dim); font-size: var(--text-sm); }
 /* A line of text inside a section, and a callout between sections. */
 .settings-note { padding: var(--space-10) var(--space-16); border-bottom: 1px solid var(--hair); color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -243,7 +243,6 @@
 .config-editor-head { display: flex; gap: var(--space-10); align-items: baseline; flex-wrap: wrap; }
 .config-editor-foot { display: flex; gap: var(--space-10); align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .config-editor-actions { display: inline-flex; gap: var(--space-6); }
-.config-toggle { display: inline-flex; gap: var(--space-8); align-items: center; color: var(--fg-dim); font-size: var(--text-sm); }
 .config-chiplist { display: flex; flex-wrap: wrap; gap: var(--space-6); align-items: center; }
 .config-entry-remove { flex: none; background: none; border: none; color: var(--fg-mute); cursor: pointer; padding: 0; }
 .config-entry-remove:hover { color: var(--state-failed); }
@@ -341,68 +340,19 @@
 .config-review-remedy { color: var(--fg-soft); font-size: var(--text-sm); }
 .host-notice:empty { display: none; }
 .host-notice { color: var(--state-success); font: var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere; }
-.host-add .host-editor, .host-row .host-editor {
+.host-add .host-editor {
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elev);
 }
-.host-row .host-editor { margin: 0 var(--space-16) var(--space-10); background: var(--bg-sunk); }
 .host-fields { display: flex; flex-wrap: wrap; gap: var(--space-10); }
 .host-field { display: flex; flex-direction: column; gap: var(--space-4); flex: 1 1 220px; }
 .host-editor .config-row-error { padding: 0; }
-/* One grid owns the columns. A per-row grid whose last track is `auto` sizes
-   that track to its own actions cell, so a row with Rename/Remove resolves
-   every fr column differently from a row whose actions cell is empty. */
-.host-list {
-  display: grid;
-  grid-template-columns: minmax(180px, 2fr) minmax(100px, 0.9fr) minmax(64px, 0.7fr) minmax(80px, 0.7fr) minmax(70px, 0.8fr) minmax(120px, 1.3fr) minmax(150px, 1.6fr) auto;
-  column-gap: var(--space-12);
-}
-.host-row, .host-grid {
-  display: grid; grid-template-columns: subgrid; grid-column: 1 / -1;
-}
-.host-grid { align-items: start; padding: var(--space-10) var(--space-16); }
-.host-row > .host-error, .host-row > .host-editor { grid-column: 1 / -1; }
-.host-head { border-bottom: 1px solid var(--hair); }
-.host-row + .host-row { border-top: 1px solid var(--hair); }
-.host-identity, .host-workspaces { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.host-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-6); font-weight: 600; }
+.host-workspaces { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .host-local { color: var(--fg-mute); font-size: var(--text-sm); font-weight: 400; }
-.host-facts { color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .host-workspace { color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.host-version, .host-protocol { font-size: var(--text-sm); overflow-wrap: anywhere; }
-.host-health { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); min-width: 0; }
-.host-health-readings { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); min-width: 0; }
-.host-health .host-resource {
-  height: 22px; padding: 0 var(--space-6); gap: var(--space-4); font-size: var(--text-xs); border-radius: var(--radius-xs);
-}
-.host-health .host-resource[data-resource="cpu"],
-.host-health .host-resource[data-resource="memory"],
-.host-health .host-resource[data-resource="disk"] { min-width: 0; }
-.host-health-error, .host-health-pending, .host-drain {
-  font: var(--text-sm)/1.4 var(--font-sans); color: var(--fg-dim); overflow-wrap: anywhere;
-}
-.host-drain.active { color: var(--state-pending); }
-.host-drain.throttled { color: var(--state-failed); }
 .host-reach, .host-skew { font: var(--text-sm)/1.5 var(--font-sans); }
 .host-reach.ok { color: var(--state-success); }
 .host-reach.down, .host-reach.warn, .host-skew.warn { color: var(--state-failed); }
 .host-reach.unknown { color: var(--fg-mute); }
 .host-actions { display: inline-flex; gap: var(--space-6); justify-content: flex-end; }
 .host-actions > .settings-btn { margin: calc(-1 * var(--space-4)) 0; }
-.host-error {
-  margin: 0 var(--space-16) var(--space-8); padding: var(--space-6) var(--space-8); border-left: 3px solid var(--state-failed);
-  color: var(--fg-dim); font: var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere;
-}
 .host-dependents { margin: 0; padding-left: var(--space-20); color: var(--fg); font-size: var(--text-sm); }
-.host-cell { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.host-label { display: none; }
-@media (max-width: 900px) {
-  .host-head { display: none; }
-  .host-list, .host-row { display: block; }
-  .host-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-6) var(--space-12); padding: var(--space-10) var(--space-12); }
-  .host-identity, .host-actions, .host-health { grid-column: 1 / -1; }
-  .host-grid > .host-cell:nth-child(1), .host-grid > .host-cell:nth-child(7) { grid-column: 1 / -1; }
-  .host-actions { justify-content: flex-start; }
-  .host-actions > .settings-btn { margin: 0; }
-  .host-label { display: block; color: var(--fg-dim); font-size: var(--text-sm); }
-  .host-row .host-editor, .host-error { margin-left: var(--space-12); margin-right: var(--space-12); }
-}

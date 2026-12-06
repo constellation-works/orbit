@@ -6,10 +6,15 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_common::security::release::sha256_hex;
-use orbit_types::tool::{family_action_tool_names, is_tool_family_operation};
+use orbit_types::tool::{
+    family_action_tool_names, is_tool_family_operation, tool_requirement_name,
+};
 use std::fs;
 use std::path::Path;
 
+#[cfg(any(test, feature = "test-support"))]
+use super::plugin_manifest_publish_hook;
+use super::plugin_recovery::{consented_yaml_tool_rewrite, retain_tool_name_original};
 use super::{TOOL_NAME_MIGRATION_LEDGER, ToolNameRewrite};
 use crate::app::auto_task::AUTO_TASK_ASSET_KIND;
 use crate::app::auto_task::auto_tasks_dir;
@@ -17,6 +22,13 @@ use crate::unit::managed_asset::{
     MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout, load_managed_asset_manifest,
     restore_managed_asset,
 };
+
+const AUTO_TASK_ORIGINALS_SUBDIR: &str = "auto-task-tool-name-originals";
+
+enum HealFileError {
+    Read(OrbitError),
+    Write(OrbitError),
+}
 
 /// Rewrite the operation names of the YAML list under `key` in `raw`: a block
 /// sequence below the key or a flow sequence on its line. Everything else,
@@ -62,17 +74,70 @@ pub(super) fn rewrite_yaml_keyed_list(
     rewritten
 }
 
-/// Replace each operation name on `line` that stands as a whole list item:
-/// after `-`, `[` or `,` and before `,`, `]`, `#` or the line end, optionally
-/// quoted.
-fn rewrite_line_tool_names(line: &str) -> String {
-    let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.';
+/// Split `line` before its YAML `#` comment, respecting single- and
+/// double-quoted scalars so comments stay byte-identical.
+fn split_yaml_comment(line: &str) -> (&str, &str) {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if byte == b'\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match byte {
+            b'\'' => in_single = true,
+            b'"' => in_double = true,
+            b'#' if index == 0 || bytes[index - 1] == b' ' || bytes[index - 1] == b'\t' => {
+                return line.split_at(index);
+            }
+            _ => {}
+        }
+    }
+    (line, "")
+}
+
+/// Rewrite each whole list item on `line` that `map` changes. An item is a
+/// token after `-`, `[` or `,` and before `,`, `]`, `#` or the line end,
+/// optionally quoted. `token_len` gives the byte length of the token at the
+/// start of its argument. `map` sees only items and returns the replacement,
+/// or `None` to keep the token. Whole-line and trailing YAML comments and every
+/// other byte are copied as they are.
+pub(super) fn rewrite_yaml_list_item_tokens(
+    line: &str,
+    token_len: impl Fn(&str) -> usize,
+    map: impl FnMut(&str) -> Option<String>,
+) -> String {
+    let (code, comment) = split_yaml_comment(line);
+    let mut rewritten = rewrite_yaml_list_item_tokens_including_comments(code, token_len, map);
+    rewritten.push_str(comment);
+    rewritten
+}
+
+// Historical scanner, retained only to prove interrupted writes made by it.
+pub(super) fn rewrite_yaml_list_item_tokens_including_comments(
+    line: &str,
+    token_len: impl Fn(&str) -> usize,
+    mut map: impl FnMut(&str) -> Option<String>,
+) -> String {
     let mut rewritten = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(start) = rest.find(is_name_char) {
+    while let Some(start) = rest.find(is_tool_name_char) {
         let (before, tail) = rest.split_at(start);
-        let end = tail.find(|c: char| !is_name_char(c)).unwrap_or(tail.len());
-        let (token, after) = tail.split_at(end);
+        let (token, after) = tail.split_at(token_len(tail));
         rewritten.push_str(before);
         let opened = rewritten
             .trim_end()
@@ -85,39 +150,44 @@ fn rewrite_line_tool_names(line: &str) -> String {
             .chars()
             .next()
             .is_none_or(|next| matches!(next, ',' | ']' | '#' | '\n' | '\r'));
-        if opened && closed && is_tool_family_operation(token) {
-            rewritten.push_str(&orbit_types::tool::tool_requirement_name(token));
-        } else {
-            rewritten.push_str(token);
-        }
+        let replacement = if opened && closed { map(token) } else { None };
+        rewritten.push_str(replacement.as_deref().unwrap_or(token));
         rest = after;
     }
     rewritten.push_str(rest);
     rewritten
 }
 
-/// Rewrite one auto-task definition file whose `template.required_tools`
-/// names a pre-family operation, and keep a tracked file managed. `None` when
-/// the file needs nothing, cannot be parsed (doctor reports it faulty), or its
-/// layout cannot be rewritten in place exactly (logged and left alone).
-/// `write: false` reports the rewrite without making it.
-///
-/// The caller holds the workspace auto-task cursor lock when `write`.
-pub(crate) fn heal_auto_task_definition_file(
-    dir: &Path,
-    path: &Path,
-    write: bool,
-) -> Result<Option<ToolNameRewrite>, OrbitError> {
-    let raw = fs::read_to_string(path).map_err(|error| {
-        OrbitError::io_with_context(&error, format!("read {}: {error}", path.display()))
-    })?;
-    let Ok(definition) = parse_auto_task_yaml(&raw) else {
-        return Ok(None);
-    };
-    let Some(after) = family_action_tool_names(&definition.template.required_tools) else {
-        return Ok(None);
-    };
-    let healed = rewrite_yaml_list_tool_names(&raw, "required_tools");
+/// Replay the former scanner solely to recognize its published bytes.
+pub(super) fn historical_yaml_list_tool_names(raw: &str, key: &str) -> String {
+    rewrite_yaml_keyed_list(raw, key, |line| {
+        rewrite_yaml_list_item_tokens_including_comments(line, tool_name_len, |token| {
+            is_tool_family_operation(token).then(|| tool_requirement_name(token).into_owned())
+        })
+    })
+}
+
+/// The byte length of the plain tool-name token at the start of `text`.
+pub(super) fn tool_name_len(text: &str) -> usize {
+    text.find(|c: char| !is_tool_name_char(c))
+        .unwrap_or(text.len())
+}
+
+fn is_tool_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '.'
+}
+
+/// Replace each operation name on `line` that stands as a whole list item.
+fn rewrite_line_tool_names(line: &str) -> String {
+    rewrite_yaml_list_item_tokens(line, tool_name_len, |token| {
+        is_tool_family_operation(token).then(|| tool_requirement_name(token).into_owned())
+    })
+}
+
+fn auto_task_tool_rewrite(path: &Path, name: &str, raw: &str) -> Option<(String, ToolNameRewrite)> {
+    let definition = parse_auto_task_yaml(raw).ok()?;
+    let after = family_action_tool_names(&definition.template.required_tools)?;
+    let healed = rewrite_yaml_list_tool_names(raw, "required_tools");
     let mut expected = definition.clone();
     expected.template.required_tools = after.clone();
     if parse_auto_task_yaml(&healed).ok().as_ref() != Some(&expected) {
@@ -127,43 +197,201 @@ pub(crate) fn heal_auto_task_definition_file(
             "auto-task definition names pre-family tools in a layout that cannot be rewritten \
              in place; admission still reads them as family actions"
         );
-        return Ok(None);
+        return None;
     }
+    Some((
+        healed,
+        ToolNameRewrite {
+            kind: "auto_task",
+            name: name.to_string(),
+            path: path.to_path_buf(),
+            before: definition.template.required_tools,
+            after,
+        },
+    ))
+}
+
+fn write_auto_task_managed_digest(
+    dir: &Path,
+    name: &str,
+    digest: String,
+) -> Result<(), OrbitError> {
+    #[cfg(any(test, feature = "test-support"))]
+    if plugin_manifest_publish_hook::take_auto_task_manifest_write_failure() {
+        return Err(OrbitError::Store(
+            "injected auto-task manifest write failure".to_string(),
+        ));
+    }
+    restore_managed_asset(
+        dir,
+        AUTO_TASK_ASSET_KIND,
+        ManagedAssetLayout::YamlStem,
+        name,
+        digest,
+    )
+}
+
+fn settle_failed_auto_task_digest_record(
+    dir: &Path,
+    path: &Path,
+    name: &str,
+    consented: &str,
+    raw_digest: &str,
+    healed_digest: &str,
+    error: OrbitError,
+) -> Result<bool, OrbitError> {
+    let recorded = match load_managed_asset_manifest(
+        &dir.join(MANAGED_ASSET_MANIFEST_FILE),
+        AUTO_TASK_ASSET_KIND,
+        ManagedAssetLayout::YamlStem,
+    ) {
+        Ok(manifest) => manifest.and_then(|manifest| manifest.assets.get(name).cloned()),
+        Err(read_error) => {
+            tracing::warn!(
+                target: "orbit.core.tool_names",
+                definition = name,
+                %error,
+                %read_error,
+                "left rewritten auto-task definition in place because its managed manifest could not be re-read"
+            );
+            return Err(error);
+        }
+    };
+    if recorded.as_deref() == Some(healed_digest) {
+        return Ok(true);
+    }
+    if recorded.as_deref() == Some(raw_digest) {
+        #[cfg(any(test, feature = "test-support"))]
+        if plugin_manifest_publish_hook::take_auto_task_restore_failure() {
+            return Err(error);
+        }
+        if let Err(restore) = atomic_write_text(path, consented) {
+            tracing::warn!(
+                target: "orbit.core.tool_names",
+                definition = name,
+                %error,
+                %restore,
+                "auto-task definition rewrite could not be restored after its managed digest was not recorded"
+            );
+        }
+    }
+    Err(error)
+}
+
+/// Rewrite one auto-task definition file whose `template.required_tools`
+/// names a pre-family operation, and keep a tracked file managed. `None` when
+/// the file needs nothing, cannot be parsed (doctor reports it faulty), or its
+/// layout cannot be rewritten in place exactly (logged and left alone).
+/// `write: false` reports the rewrite without making it.
+///
+/// A managed file whose rewritten body already landed on disk while its
+/// manifest digest stayed at the pre-family bytes converges its digest back to
+/// the healed bytes without treating an operator fork as managed.
+///
+/// The caller holds the workspace auto-task cursor lock when `write`.
+fn heal_auto_task_definition_file(
+    dir: &Path,
+    path: &Path,
+    write: bool,
+    preserve_managed_forks: bool,
+) -> Result<Option<ToolNameRewrite>, HealFileError> {
+    let raw = fs::read_to_string(path).map_err(|error| {
+        HealFileError::Read(OrbitError::io_with_context(
+            &error,
+            format!("read {}: {error}", path.display()),
+        ))
+    })?;
+    let Ok(definition) = parse_auto_task_yaml(&raw) else {
+        return Ok(None);
+    };
     let name = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or(definition.name.as_str())
         .to_string();
-    if write {
-        let tracked = load_managed_asset_manifest(
-            &dir.join(MANAGED_ASSET_MANIFEST_FILE),
-            AUTO_TASK_ASSET_KIND,
-            ManagedAssetLayout::YamlStem,
-        )?
-        .and_then(|manifest| manifest.assets.get(&name).cloned());
-        atomic_write_text(path, &healed).map_err(|error| {
-            OrbitError::io_with_context(&error, format!("rewrite {}: {error}", path.display()))
-        })?;
-        // The manifest proves Orbit wrote the old bytes; the rename is
-        // Orbit's too, so the file stays managed rather than reading as a
-        // fork.
-        if tracked.as_deref() == Some(sha256_hex(raw.as_bytes()).as_str()) {
-            restore_managed_asset(
-                dir,
-                AUTO_TASK_ASSET_KIND,
-                ManagedAssetLayout::YamlStem,
-                &name,
-                sha256_hex(healed.as_bytes()),
-            )?;
+    let raw_digest = sha256_hex(raw.as_bytes());
+    let tracked = load_managed_asset_manifest(
+        &dir.join(MANAGED_ASSET_MANIFEST_FILE),
+        AUTO_TASK_ASSET_KIND,
+        ManagedAssetLayout::YamlStem,
+    )
+    .map_err(HealFileError::Write)?
+    .and_then(|manifest| manifest.assets.get(&name).cloned());
+    let state_dir = dir.parent().map(|root| root.join("state"));
+
+    if let Some((healed, rewrite)) = auto_task_tool_rewrite(path, &name, &raw) {
+        if preserve_managed_forks
+            && tracked
+                .as_deref()
+                .is_some_and(|expected| expected != raw_digest)
+        {
+            return Ok(None);
         }
+        if write {
+            let is_managed = tracked.as_deref() == Some(raw_digest.as_str());
+            if is_managed && let Some(state_dir) = state_dir.as_deref() {
+                retain_tool_name_original(
+                    state_dir,
+                    AUTO_TASK_ORIGINALS_SUBDIR,
+                    &raw,
+                    &raw_digest,
+                    "auto-task definition",
+                )
+                .map_err(HealFileError::Write)?;
+            }
+            #[cfg(any(test, feature = "test-support"))]
+            plugin_manifest_publish_hook::before_auto_task_publish();
+            atomic_write_text(path, &healed).map_err(|error| {
+                HealFileError::Write(OrbitError::io_with_context(
+                    &error,
+                    format!("rewrite {}: {error}", path.display()),
+                ))
+            })?;
+            // The manifest proves Orbit wrote the old bytes; the rename is
+            // Orbit's too, so the file stays managed rather than reading as a
+            // fork.
+            if is_managed {
+                let healed_digest = sha256_hex(healed.as_bytes());
+                if let Err(error) =
+                    write_auto_task_managed_digest(dir, &name, healed_digest.clone())
+                {
+                    settle_failed_auto_task_digest_record(
+                        dir,
+                        path,
+                        &name,
+                        &raw,
+                        &raw_digest,
+                        &healed_digest,
+                        error,
+                    )
+                    .map_err(HealFileError::Write)?;
+                }
+            }
+        }
+        return Ok(Some(rewrite));
     }
-    Ok(Some(ToolNameRewrite {
-        kind: "auto_task",
-        name,
-        path: path.to_path_buf(),
-        before: definition.template.required_tools,
-        after,
-    }))
+
+    // Torn pair recovery: the rewritten definition already landed on disk, but
+    // the managed manifest still holds the pre-family digest.
+    if let Some(tracked_digest) = tracked
+        && tracked_digest != raw_digest
+        && let Some(rewrite) = consented_yaml_tool_rewrite(
+            state_dir.as_deref(),
+            AUTO_TASK_ORIGINALS_SUBDIR,
+            "required_tools",
+            &raw,
+            &tracked_digest,
+            |bytes| sha256_hex(bytes),
+            |original| auto_task_tool_rewrite(path, &name, original),
+        )
+    {
+        if write {
+            write_auto_task_managed_digest(dir, &name, raw_digest).map_err(HealFileError::Write)?;
+        }
+        return Ok(Some(rewrite));
+    }
+
+    Ok(None)
 }
 
 /// [`heal_auto_task_definition_file`] over every regular `*.yaml` file in
@@ -196,15 +424,6 @@ fn heal_auto_task_catalog_with_fork_policy(
         Ok(metadata) if metadata.file_type().is_dir() => {}
         _ => return Ok(Vec::new()),
     }
-    let manifest = if preserve_managed_forks {
-        load_managed_asset_manifest(
-            &dir.join(MANAGED_ASSET_MANIFEST_FILE),
-            AUTO_TASK_ASSET_KIND,
-            ManagedAssetLayout::YamlStem,
-        )?
-    } else {
-        None
-    };
     let mut paths = fs::read_dir(&dir)
         .map_err(|error| {
             OrbitError::io_with_context(&error, format!("read {}: {error}", dir.display()))
@@ -219,35 +438,35 @@ fn heal_auto_task_catalog_with_fork_policy(
         .collect::<Vec<_>>();
     paths.sort();
     let mut rewrites = Vec::new();
+    let mut first_write_error: Option<OrbitError> = None;
     for path in paths {
-        let name = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_default();
-        let is_modified_managed_asset = manifest
-            .as_ref()
-            .and_then(|manifest| manifest.assets.get(name))
-            .is_some_and(|expected_digest| {
-                fs::read(&path)
-                    .ok()
-                    .is_some_and(|raw| sha256_hex(&raw) != *expected_digest)
-            });
-        if is_modified_managed_asset {
-            continue;
-        }
-        match heal_auto_task_definition_file(&dir, &path, write) {
+        match heal_auto_task_definition_file(&dir, &path, write, preserve_managed_forks) {
             Ok(Some(rewrite)) => rewrites.push(rewrite),
             Ok(None) => {}
-            Err(error) => tracing::warn!(
+            Err(HealFileError::Read(error)) => tracing::warn!(
                 target: "orbit.core.tool_names",
                 path = %path.display(),
                 %error,
                 "skipped rewriting pre-family tool names in an auto-task definition"
             ),
+            Err(HealFileError::Write(error)) => {
+                tracing::warn!(
+                    target: "orbit.core.tool_names",
+                    path = %path.display(),
+                    %error,
+                    "failed to persist auto-task tool-name migration"
+                );
+                if first_write_error.is_none() {
+                    first_write_error = Some(error);
+                }
+            }
         }
     }
     if write {
         record_tool_name_rewrites(&orbit_root.join("state"), &rewrites);
+    }
+    if let Some(error) = first_write_error {
+        return Err(error);
     }
     Ok(rewrites)
 }

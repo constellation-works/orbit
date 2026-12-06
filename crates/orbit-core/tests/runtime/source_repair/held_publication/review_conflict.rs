@@ -5,7 +5,8 @@
 //! whose head moved, that is security-tagged, or that already reserved a
 //! resident recovery is refused with nothing written.
 
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::workflow::{SOURCE_REPAIR_KEY, SourceRepairAdmission};
 
 use super::*;
@@ -18,7 +19,7 @@ fn conflicting_review_fixture() -> (Fixture, ChecksForge) {
     let mut f =
         held_completion_fixture_with_policy(DeliveryRefusal::CompletionConflict, "before-pr");
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::Review
     );
     let forge = green_forge(&mut f);
@@ -42,13 +43,16 @@ fn advance_base_conflicting(f: &Fixture) -> String {
 }
 
 fn refused_without_writes(f: &Fixture, expected: &str) {
-    let task = f.runtime.get_task(&f.task).unwrap();
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     let (_, broker) = resident_recovery_cycle(f);
     let error = format!("{:?}", resident_resume_delivery(f, &broker).unwrap_err());
     assert!(error.contains(expected), "expected {expected:?}: {error}");
-    assert_eq!(f.runtime.get_task(&f.task).unwrap(), task);
-    assert_eq!(f.runtime.get_task_history(&f.task).unwrap(), history);
+    assert_eq!(task::get_task(&f.runtime, &f.task).unwrap(), task);
+    assert_eq!(
+        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        history
+    );
 }
 
 fn resident_resumes_conflicting_review_delivery_through_fresh_checks_and_review() {
@@ -66,7 +70,7 @@ fn resident_resumes_conflicting_review_delivery_through_fresh_checks_and_review(
         "{admitted}"
     );
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().status,
+        task::get_task(&f.runtime, &f.task).unwrap().status,
         TaskStatus::InProgress
     );
     // The leaf is a fresh delivery: no auto-fix or completion authority
@@ -161,16 +165,16 @@ fn resident_review_delivery_refusals_write_nothing() {
     // A security task stays the operator's.
     {
         let (f, _forge) = conflicting_review_fixture();
-        f.runtime
-            .update_task_as_human(
-                &f.task,
-                TaskUpdateParams {
-                    tags: Some(vec!["security".into()]),
-                    ..Default::default()
-                },
-                "human:operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                tags: Some(vec!["security".into()]),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
         refused_without_writes(&f, "a security task requires an operator");
     }
     // A task that already reserved a resident recovery is refused, even when

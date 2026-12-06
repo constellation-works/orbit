@@ -12,9 +12,7 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::task::pilot::{NoDiffClosure, PILOT_VERIFIED_NO_DIFF};
-use crate::application::task::{
-    CiSweepAdmissionDecision, CiSweepFilingEvidence, PromotionDecision,
-};
+use crate::app::task::{CiSweepAdmissionDecision, CiSweepFilingEvidence, PromotionDecision};
 
 use super::super::drain_promotion::{self, Approval, DrainAdmissionDecision, DrainAuthority};
 

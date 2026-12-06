@@ -249,7 +249,10 @@ requires the delivery selection.
 
 Delivery reports what the run committed and landed for the task: typed status,
 base/head and landed commit SHAs, PR number, timestamps and provenance only,
-from the host's own commit and merge step records. Missing or inconsistent
+from the host's own commit and merge step records. Its `repository` field is
+`owner/name` for a GitHub remote or `git:<digest>` otherwise; when reading that
+identity fails, `repository` is `null` and `repository_unavailable` gives a
+one-line reason (omitted when `repository` is present). Missing or inconsistent
 evidence is reported as unavailable, never inferred. Full run details remain
 on the operator-only `orbit.run` action `show`.
 
@@ -344,7 +347,12 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
 - `--status` on a task assigned to a human crew takes any status directly,
   with no plan, evidence or review and no `--force`; task history records it
   as a human-crew bypass. Such a task needs `--force` only to leave `done` or
-  `archived`.
+  `archived`. For a target other than `done`, a run-owned refusal can be
+  retried with `--force`; the dashboard asks before retrying. That retry
+  records a normal `forced` event, without the human-crew bypass note.
+  Completion to `done` has a separate guard: even with `--force`, it is
+  refused while a linked run or recorded child has a verified live owner.
+  Stop that owner before completing.
 - `--force` applies `--status` even when the task lifecycle refuses the
   transition (for example reopening a `done` task). It is a human-operator
   override, recorded in task history as `forced`; `orbit.task.update` refuses

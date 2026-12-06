@@ -14,7 +14,7 @@ use crate::runtime::host_resource::accuracy::{AccuracySelection, DrainLimiters, 
 /// their age, compare with its measured minutes, how each drain's shadow
 /// and enforce decisions compare with what it admitted, and what limited
 /// each drain's admission passes.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn forecast_accuracy(rt: &OrbitRuntime) -> Result<ForecastAccuracy, OrbitError> {
     forecast_accuracy_selected(rt, AccuracySelection::latest(), Utc::now())
 }

@@ -17,6 +17,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
+use crate::app::task;
 
 /// Shared inputs of both gate steps.
 pub(super) struct GateContext {
@@ -123,7 +124,7 @@ impl GateContext {
         for task_id in &task_ids {
             // A claimed leaf reads the owner's task through its binding; the
             // claim, checked above, is what ties that task to this run.
-            let task = runtime.get_task(task_id)?;
+            let task = task::get_task(runtime, task_id)?;
             if claim_id.is_none()
                 && (!runtime.task_run_is_local(&task)
                     || (task.job_run_id.as_deref() != Some(run_id.as_str())

@@ -10,6 +10,7 @@ use orbit_types::workflow::handoff::{HandoffValidationLog, TaskHandoff};
 
 use super::{refusal, settlement};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 
 /// The code leading the reason a claim ends with when the owner's own base
@@ -64,10 +65,12 @@ pub(super) fn release_contradicted_known_red(
             owner_busy: false,
             delivery_hold: false,
             os_requirement: None,
+            upgrade_pending: false,
         }),
         ..ClaimEvidence::default()
     };
-    if let Err(error) = rt.mutate_execution_claim(
+    if let Err(error) = task::mutate_execution_claim(
+        rt,
         Some(context),
         &settlement::release_mutation_id(&claim.claim_id),
         &ClaimMutation::Release(evidence),
@@ -116,8 +119,7 @@ pub(super) fn observe_known_red(
         .validation
         .iter()
         .filter_map(|reference| {
-            let artifact = rt
-                .get_task_artifact(&handoff.task_id, &reference.path)
+            let artifact = task::get_task_artifact(rt, &handoff.task_id, &reference.path)
                 .ok()
                 .flatten()
                 .filter(|artifact| sha256_hex(&artifact.content) == reference.sha256)?;

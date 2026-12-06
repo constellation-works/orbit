@@ -52,6 +52,7 @@ pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) legacy_pilot_corpus_mapping: std::collections::BTreeMap<String, String>,
     pub(crate) pilot_notes: orbit_config::PilotNoteSettings,
     pub(crate) review_skip_tags: orbit_config::ReviewSkipSettings,
+    pub(crate) consensus: orbit_config::ConsensusSettings,
     pub(crate) tag_label_requirements: orbit_types::task::TagLabelRequirements,
     pub(crate) activity_timeouts: std::collections::BTreeMap<String, u64>,
     pub(crate) task_types: Vec<orbit_config::TaskTypeDefinition>,
@@ -163,6 +164,9 @@ pub struct OrbitRuntimeSettings {
     /// `[workflow.review_skip_tags]`: mapped tags whose candidates may
     /// skip agent review under their own paths and guard.
     review_skip_tags: orbit_config::ReviewSkipSettings,
+    /// `[consensus]`: the operator's overrides of the resident consensus
+    /// lists.
+    consensus: orbit_config::ConsensusSettings,
     /// Additional host labels required by the workspace's task tags.
     tag_label_requirements: orbit_types::task::TagLabelRequirements,
     /// `workflow.unlocked_context_paths`: declared context that takes no
@@ -257,6 +261,7 @@ impl OrbitRuntimeSettings {
             legacy_pilot_corpus_mapping: workflow.legacy_pilot_corpus_mapping,
             pilot_notes: workflow.pilot_notes,
             review_skip_tags: workflow.review_skip_tags,
+            consensus: workflow.consensus,
             tag_label_requirements: workflow.tag_label_requirements,
             unlocked_context_paths: path_policy.unlocked_context_paths,
             footprint_lock_modes: path_policy.footprint_lock_modes,
@@ -306,6 +311,11 @@ impl OrbitRuntimeSettings {
         self.decision_channel_notice_after
     }
 
+    pub(crate) fn consensus(&self) -> &orbit_config::ConsensusSettings {
+        &self.consensus
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {
         self.machine_labels = labels;
     }
@@ -383,6 +393,7 @@ impl OrbitRuntimeSettings {
         &self.diff_non_reviewable_paths
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_host_shutdown_hold_minutes(&mut self, minutes: u32) {
         self.host_shutdown_hold_minutes = minutes;
     }
@@ -403,6 +414,7 @@ impl OrbitRuntimeSettings {
         self.worktree_parked_reclaim_after_hours
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_worktree_parked_reclaim_after_hours(&mut self, hours: u64) {
         self.worktree_parked_reclaim_after_hours = hours;
     }
@@ -412,6 +424,7 @@ impl OrbitRuntimeSettings {
         self.auto_concurrency_head_guard
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_auto_concurrency_head_guard(&mut self, guard: (u32, u32)) {
         self.auto_concurrency_head_guard = guard;
     }

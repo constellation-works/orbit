@@ -221,12 +221,13 @@ function retireLostRegistrations(model) {
 export function workspacesBadge(hosts) {
   const model = membershipModel(hosts);
   retireLostRegistrations(model);
-  const host = model.hosts[0];
-  const unavailable = model.hosts.length <= 1 && (!host || !answered(model.availability.get(host.machine_id)));
+  const unknown = !model.hosts.length || model.hosts.some(host => !answered(model.availability.get(host.machine_id)));
+  const unavailable = model.rows.length === 0 && unknown;
   return {
     suggestions: model.suggestions.length,
     workspaces: unavailable ? null : model.rows.length,
     unavailable,
+    partial: !unavailable && unknown,
     conflicts: model.conflicts.length,
   };
 }

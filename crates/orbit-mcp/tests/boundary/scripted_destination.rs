@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub(crate) const OWNER_MACHINE: &str = "hm_owner";
+
 pub(crate) const REPLICA_MACHINE: &str = "hm_replica";
 
 type RoutedCall = (String, String, Value);
@@ -44,6 +45,8 @@ pub(crate) struct ScriptedProbe {
     /// Destinations whose `orbit` gives up on its locked store before it
     /// answers a fresh session.
     busy: HashSet<String>,
+    /// `(machine_id, tool, argument)` an older destination's schema omits.
+    undeclared: HashSet<(String, String, String)>,
 }
 
 impl ScriptedProbe {
@@ -53,6 +56,7 @@ impl ScriptedProbe {
             calls: HashMap::new(),
             call_log: Arc::new(Mutex::new(Vec::new())),
             busy: HashSet::new(),
+            undeclared: HashSet::new(),
         }
     }
 
@@ -70,6 +74,17 @@ impl ScriptedProbe {
     /// locked, as the session reports an `orbit` that exited on it.
     pub(crate) fn store_locked(mut self, machine_id: &str) -> Self {
         self.busy.insert(machine_id.to_string());
+        self
+    }
+
+    /// `machine_id` is an older destination whose advertised schema for
+    /// `tool` does not declare `argument`.
+    pub(crate) fn without_argument(mut self, machine_id: &str, tool: &str, argument: &str) -> Self {
+        self.undeclared.insert((
+            machine_id.to_string(),
+            tool.to_string(),
+            argument.to_string(),
+        ));
         self
     }
 
@@ -126,6 +141,12 @@ impl DestinationProbe for ScriptedProbe {
                 machine_id: destination.machine_id.clone(),
                 snapshot: listed.clone(),
                 tools: canonical_advertised_names(),
+                undeclared: self
+                    .undeclared
+                    .iter()
+                    .filter(|(machine, ..)| *machine == destination.machine_id)
+                    .map(|(_, tool, argument)| (tool.clone(), argument.clone()))
+                    .collect(),
                 calls: self
                     .calls
                     .get(&destination.machine_id)
@@ -141,6 +162,7 @@ struct ScriptedRoute {
     machine_id: String,
     snapshot: DestinationSnapshot,
     tools: Vec<String>,
+    undeclared: HashSet<(String, String)>,
     calls: HashMap<String, ScriptedToolResult>,
     log: Arc<Mutex<Vec<RoutedCall>>>,
 }
@@ -155,6 +177,12 @@ impl RoutedSession for ScriptedRoute {
     }
 
     fn supports_tool_argument(&mut self, name: &str, argument: &str) -> Result<bool, OrbitError> {
+        if self
+            .undeclared
+            .contains(&(name.to_string(), argument.to_string()))
+        {
+            return Ok(false);
+        }
         if !self
             .tools
             .iter()

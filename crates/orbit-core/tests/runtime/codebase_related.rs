@@ -5,6 +5,7 @@
 //! Undeclared `rollup` and regression-filter values are not related parameters.
 
 use chrono::{DateTime, Utc};
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use serde_json::json;
 
@@ -94,7 +95,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     ) {
         return;
     }
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::task::{
         DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature,
         SeveritySource, TaskRelation, TaskRelationType, TaskStatus,
@@ -113,8 +114,9 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         .expect("historical nested file");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("runtime");
     let add = |title: &str, status, relations| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 status: Some(status),
                 context_files: vec![
@@ -125,8 +127,9 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
                 ],
                 relations,
                 ..Default::default()
-            })
-            .expect("task")
+            },
+        )
+        .expect("task")
     };
     let base = add("base", TaskStatus::Done, vec![]);
     add(
@@ -149,14 +152,16 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
             }),
         }],
     );
-    let coupled = runtime
-        .add_task(TaskAddParams {
+    let coupled = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "coupled".into(),
             status: Some(TaskStatus::Backlog),
             context_files: vec!["file:src/live.rs".into(), "file:src/nested/child.rs".into()],
             ..Default::default()
-        })
-        .expect("coupled task");
+        },
+    )
+    .expect("coupled task");
     let reserved = orbit_core::app::run::reserve_task_locks(
         &runtime,
         json!({"task_ids": [coupled.id.to_string()], "ttl_seconds": 600}),

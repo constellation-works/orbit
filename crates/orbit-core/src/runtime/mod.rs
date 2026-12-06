@@ -36,6 +36,10 @@ static CAPTURED_ENV: OnceLock<Env> = OnceLock::new();
 #[derive(Clone)]
 pub struct OrbitRuntime {
     kernel: RuntimeKernel,
+    pub(crate) cache_friction_tasks: bool,
+    pub(crate) friction_tasks:
+        std::sync::Arc<std::sync::Mutex<Option<crate::app::friction::TaskSnapshot>>>,
+    pub(crate) delivery_repository: std::sync::Arc<OnceLock<Result<String, String>>>,
 }
 
 impl Deref for OrbitRuntime {
@@ -59,7 +63,12 @@ impl OrbitRuntime {
     /// returned, or a clone of the one a
     /// [`WorkspaceCatalog`](workspace::catalog::WorkspaceCatalog) hook was lent.
     pub fn from_kernel(kernel: RuntimeKernel) -> Self {
-        Self { kernel }
+        Self {
+            kernel,
+            cache_friction_tasks: false,
+            friction_tasks: Default::default(),
+            delivery_repository: Default::default(),
+        }
     }
 
     /// Run the sandbox's Git protection scan on the registered checkout.

@@ -1,9 +1,9 @@
 //! Validation evidence and the bounded cache of validated trees.
 
 use orbit_common::OrbitError;
-use orbit_engine::RunLifecycle;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Runs whose last validated tree one process keeps [ORB-16784].
 const MAX_VALIDATED_TREE_RUNS: usize = 256;
@@ -43,27 +43,27 @@ pub(super) fn attach_task_validation_log(
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
     orbit_types::task::validate_relative_artifact_path(path)?;
-    let task = runtime.get_task(task_id)?;
+    let task = task::get_task(runtime, task_id)?;
     if task.job_run_id.as_deref() != Some(run_id) {
         return Err(OrbitError::PolicyDenied(format!(
             "run '{run_id}' does not own task '{task_id}'; it cannot attach validation evidence"
         )));
     }
-    runtime
-        .update_task_as_system(
-            task_id,
-            crate::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                    path: path.to_string(),
-                    content,
-                    media_type: "application/json".to_string(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            Some(run_id.to_string()),
-        )
-        .map(|_| ())
+    task::update_task_as_system(
+        runtime,
+        task_id,
+        crate::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                path: path.to_string(),
+                content,
+                media_type: "application/json".to_string(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        Some(run_id.to_string()),
+    )
+    .map(|_| ())
 }
 
 pub(super) fn record_flaky_validation(
@@ -72,23 +72,21 @@ pub(super) fn record_flaky_validation(
     record: &orbit_types::workflow::FlakyValidation,
 ) -> Result<(), OrbitError> {
     crate::app::review::flaky::record_frictions(runtime, task_id, record)?;
-    super::EngineHost::new(runtime).apply_task_automation_update(
+    super::task_automation::apply_task_automation_update(
+        runtime,
         task_id,
         orbit_engine::TaskAutomationUpdate {
-            append_history: vec![orbit_types::task::TaskHistoryEntry {
-                at: chrono::Utc::now(),
-                by: "system".into(),
-                event: orbit_types::workflow::FLAKY_VALIDATION_EVENT.into(),
-                note: Some(record.text()),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: Some(orbit_types::task::TaskDecision::FlakyValidation(
-                    record.clone(),
+            append_history: vec![
+                orbit_types::task::TaskHistoryEntry::new(
+                    chrono::Utc::now(),
+                    "system",
+                    orbit_types::workflow::FLAKY_VALIDATION_EVENT,
+                )
+                .with_note(Some(record.text()))
+                .with_decision(Some(
+                    orbit_types::task::TaskDecision::FlakyValidation(record.clone()),
                 )),
-                surface: None,
-                caller: None,
-            }],
+            ],
             ..Default::default()
         },
     )
@@ -135,7 +133,7 @@ pub(super) fn admit_owed_criteria(
     run_id: &str,
     owed: &[orbit_types::workflow::OwedCriterion],
 ) -> Result<(), OrbitError> {
-    OrbitRuntime::admit_owed_criteria(runtime, task_id, run_id, owed)
+    task::admit_owed_criteria(runtime, task_id, run_id, owed)
 }
 
 pub(super) fn outstanding_owed_criteria(
@@ -143,5 +141,5 @@ pub(super) fn outstanding_owed_criteria(
     task_id: &str,
     run_id: Option<&str>,
 ) -> Result<Vec<usize>, OrbitError> {
-    OrbitRuntime::outstanding_owed_criteria(runtime, task_id, run_id)
+    task::outstanding_owed_criteria(runtime, task_id, run_id)
 }

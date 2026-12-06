@@ -1,4 +1,5 @@
 use crate::app::resident;
+use crate::app::task;
 use crate::unit::landing;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -7,7 +8,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
-use orbit_automation::routines::sweep::{TICK_DEADLINE, run_sweep_core};
+use orbit_automation::routines::sweep::run_sweep_core;
+use orbit_clock::TICK_DEADLINE;
 use orbit_common::OrbitError;
 use orbit_common::observability::log_rotation::{self, LogRotationConfig};
 use orbit_store::Store;
@@ -28,6 +30,7 @@ use crate::app::automation::SourceCache;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
+use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// What one sweep pass reads, and the clock and host probe it judges due work
 /// against. Production builds it with [`SweepContext::production`]; a test
@@ -132,11 +135,10 @@ pub fn run_sweep_pass(
     };
     // One pass per host at a time: overlapping invocations from a slow prior
     // pass must not double-fire. flock releases on process death, so a
-    // crashed sweep never wedges the next one. `lock_busy` means a pass that
-    // recorded itself as the holder is in flight — not merely that the OS
-    // refused the lock, which a descriptor inherited by a child this process
-    // forked can also do [ORB-12532].
-    let lock = orbit_store::try_acquire_routine_sweep_lock(&global_root.join("state"))?;
+    // crashed sweep never wedges the next one. `lock_busy` reports a recorded
+    // holder or a refusal that persisted past the unclaimed-lock grace period;
+    // pin cleanup also uses this lock, and a refusal need not identify a holder.
+    let lock = try_acquire_routine_sweep_lock(&global_root.join("state"))?;
     let Some(_lock) = lock else {
         return Ok(SweepOutcome {
             machine_name: local_machine.machine_name,
@@ -356,7 +358,7 @@ fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.external_merge_settlement_failed"),
         |workspace, runtime| {
-            let settled = runtime.settle_externally_merged_tasks()?;
+            let settled = task::settle_externally_merged_tasks(runtime)?;
             report
                 .external_merge_settlements
                 .extend(
@@ -381,7 +383,7 @@ fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.owner_auto_landing_failed"),
         |workspace, runtime| {
-            for landed in runtime.land_completion_authorized_tasks()? {
+            for landed in task::land_completion_authorized_tasks(runtime)? {
                 tracing::info!(
                     target: "orbit_core::application::routines::sweep",
                     workspace = %workspace.name,
@@ -485,7 +487,7 @@ fn run_work_admission(
         source_cache: SourceCache::default(),
     };
 
-    let mut reports = run_sweep_core(store, collection, &dispatch, options, now_utc)?;
+    let mut reports = run_sweep_core(store, collection, &dispatch, options, now_utc, deadline)?;
     skipped_workspaces.extend(
         reports
             .iter()
@@ -661,6 +663,45 @@ fn run_post_scheduling_maintenance(
                 Ok(())
             },
         );
+
+        // Standing resident shift keeper: modelled on the standing-drain
+        // keeper. Off until `resident.keeper.enabled` is set; opens a seat's
+        // next shift on the owner at or after its staggered local start time.
+        workspaces::each_workspace_in_tick(
+            discovered.entries.iter(),
+            deadline,
+            skipped,
+            Some("sweep.resident_shift_keeper_failed"),
+            |workspace, runtime| {
+                match resident::ResidentSeats(runtime).run_keeper_tick(now_utc)? {
+                    Some(resident::ResidentKeeperDecision::Opened {
+                        seat,
+                        task_id,
+                        rights,
+                    }) => {
+                        tracing::info!(
+                            target: "orbit.core.sweep",
+                            workspace = %workspace.name,
+                            seat = %seat,
+                            task_id = %task_id,
+                            rights = rights.len(),
+                            "sweep.resident_shift_keeper_opened"
+                        );
+                    }
+                    Some(resident::ResidentKeeperDecision::Failed { seat, error }) => {
+                        tracing::warn!(
+                            target: "orbit.core.sweep",
+                            workspace = %workspace.name,
+                            seat = %seat,
+                            error = %error,
+                            "sweep.resident_shift_keeper_fill_failed"
+                        );
+                    }
+                    Some(resident::ResidentKeeperDecision::Skipped { .. }) | None => {}
+                }
+                Ok(())
+            },
+        );
     }
 
     // [ORB-14617] A delivery run held because the forge refused its push is
@@ -716,7 +757,7 @@ fn run_post_scheduling_maintenance(
         if !workspaces::tick_allows_workspace(deadline, workspace, skipped) {
             continue;
         }
-        match runtime.run_blocked_task_recovery_tick(now_utc) {
+        match task::run_blocked_task_recovery_tick(runtime, now_utc) {
             Ok(tick) => {
                 if !tick.dispatched.is_empty()
                     || !tick.settled.is_empty()
@@ -788,7 +829,7 @@ fn run_post_scheduling_maintenance(
         skipped,
         Some("sweep.baseline_holds_failed"),
         |workspace, runtime| {
-            let refresh = runtime.run_baseline_hold_tick(deadline)?;
+            let refresh = task::run_baseline_hold_tick(runtime, deadline)?;
             if !refresh.lifted.is_empty()
                 || !refresh.held.is_empty()
                 || refresh.dispatched.is_some()

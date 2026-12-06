@@ -4,15 +4,17 @@ use orbit_store::contract::StoredBacklogForecast;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
 use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::assembly::ARRIVAL_DAYS;
+use super::correction::WINDOW_DAYS;
 use super::options::{DEFAULT_LOOKBACK_DAYS, MIN_HISTORY_TASKS, Options};
 use super::outcomes::TaskEpisodes;
-use super::persistence::SCORED_FORECASTS;
-use super::{outcomes, rework, scoring};
+use super::persistence::{SCORED_FORECASTS, SCORED_WINDOW_FORECASTS};
+use super::{model, outcomes, rework, scoring};
 use crate::OrbitRuntime;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, latest_status_entry_at};
+use crate::app::task;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, latest_status_entry_at};
 
 pub(super) struct LoadedForecastHistory {
     pub(super) tasks: HashMap<String, Task>,
@@ -118,7 +120,7 @@ fn cached_history<'a>(
 ) -> Option<&'a [TaskHistoryEntry]> {
     cache
         .entry(id.to_string())
-        .or_insert_with(|| match runtime.get_task_history(id) {
+        .or_insert_with(|| match task::get_task_history(runtime, id) {
             Ok(history) => Some(history),
             Err(error) => {
                 tracing::warn!(task_id = %id, %error, "backlog forecast: task history unreadable");
@@ -139,27 +141,38 @@ pub(super) fn load_forecast_history(
         .then(|| now - Duration::days(options.lookback_days));
     let min_history = options.history_tasks.unwrap_or(MIN_HISTORY_TASKS);
     let arrival_start = now - Duration::days(ARRIVAL_DAYS);
-    let tasks: HashMap<String, Task> = runtime
-        .list_task_metadata()?
+    let tasks: HashMap<String, Task> = task::list_task_metadata(runtime)?
         .into_iter()
         .map(|task| (task.id.to_string(), task))
         .collect();
-    let (recent, mature) = {
+    let window_start = now - Duration::days(WINDOW_DAYS as i64);
+    let (recent, mature, window) = {
         let workspace_id = runtime.workspace_id()?;
         let store = runtime.sqlite_store()?;
         let snapshot = store.read()?;
         let repo = snapshot.backlog_forecast();
         let recent = repo.list(&workspace_id, SCORED_FORECASTS)?;
-        let mature =
-            repo.list_mature(&workspace_id, now - Duration::days(90), 9, SCORED_FORECASTS)?;
-        (recent, mature)
+        let mature = repo.list_mature(&workspace_id, window_start, 9, SCORED_FORECASTS)?;
+        let window = match recent.last() {
+            Some(oldest_recent)
+                if recent.len() == SCORED_FORECASTS && oldest_recent.forecast_at > window_start =>
+            {
+                repo.list_first_not_started_window(
+                    &workspace_id,
+                    model::MODEL_VERSION,
+                    window_start,
+                    oldest_recent.forecast_at,
+                    SCORED_WINDOW_FORECASTS,
+                )?
+            }
+            _ => Vec::new(),
+        };
+        (recent, mature, window)
     };
+    let mut seen: HashSet<DateTime<Utc>> = recent.iter().map(|row| row.forecast_at).collect();
     let mut stored = recent;
-    for row in mature {
-        if !stored
-            .iter()
-            .any(|existing| existing.forecast_at == row.forecast_at)
-        {
+    for row in mature.into_iter().chain(window) {
+        if seen.insert(row.forecast_at) {
             stored.push(row);
         }
     }
@@ -184,8 +197,7 @@ pub(super) fn load_forecast_history(
         cached_history(runtime, histories, task_id)
             .and_then(|task_history| latest_status_entry_at(task_history, TaskStatus::Done))
     };
-    for row in runtime
-        .task_terminal_transitions(transitions_since)?
+    for row in task::task_terminal_transitions(runtime, transitions_since)?
         .into_iter()
         .filter(|row| row.status == TaskStatus::Done)
     {
@@ -204,8 +216,7 @@ pub(super) fn load_forecast_history(
         .filter(|(at, _)| day_start.is_none_or(|start| *at >= start))
         .count();
     if in_days < min_history {
-        let mut older: Vec<_> = runtime
-            .task_terminal_transitions(None)?
+        let mut older: Vec<_> = task::task_terminal_transitions(runtime, None)?
             .into_iter()
             .filter(|row| {
                 row.status == TaskStatus::Done

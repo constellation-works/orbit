@@ -1,16 +1,16 @@
 //! Live admission re-check at the child-dispatch boundary [ORB-11305].
 
-use std::collections::BTreeSet;
-
 use orbit_common::protocol::tool_input::optional_string_list_alias;
 use orbit_engine::DispatchError;
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::run::PipelineWaitStatus;
+use crate::app::task;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -93,8 +93,7 @@ pub(crate) fn gate_admission_stop(
     // A live claim leaves its task `in-progress`, which workflow admission
     // still accepts, so status alone cannot stop a gate that was queued before
     // the claim landed.
-    let claimed: BTreeSet<String> = runtime
-        .inspect_live_execution_claims()
+    let claimed: BTreeSet<String> = task::inspect_live_execution_claims(runtime)
         .map_err(|err| {
             DispatchError::action_failed(action, format!("read execution claims: {err}"))
         })?
@@ -111,7 +110,7 @@ pub(crate) fn gate_admission_stop(
 
     for task_id in &task_ids {
         if claimed.contains(task_id) {
-            let task = runtime.get_task(task_id).map_err(|err| {
+            let task = task::get_task(runtime, task_id).map_err(|err| {
                 DispatchError::action_failed(action, format!("load task {task_id}: {err}"))
             })?;
             task_statuses.push(serde_json::json!({
@@ -122,7 +121,7 @@ pub(crate) fn gate_admission_stop(
             claimed_statuses.push((task.id, "claimed".to_string()));
             continue;
         }
-        match runtime.ensure_task_can_enter_workflow_as_system(task_id, workflow) {
+        match task::ensure_task_can_enter_workflow_as_system(runtime, task_id, workflow) {
             Ok(task) => {
                 task_statuses.push(serde_json::json!({
                     "task_id": task.id,
@@ -130,7 +129,7 @@ pub(crate) fn gate_admission_stop(
                     "admissible": true,
                 }));
             }
-            Err(error) => match runtime.get_task(task_id) {
+            Err(error) => match task::get_task(runtime, task_id) {
                 Ok(task) => {
                     let status = task.status;
                     task_statuses.push(serde_json::json!({
@@ -140,7 +139,7 @@ pub(crate) fn gate_admission_stop(
                     }));
                     if matches!(status, TaskStatus::Review | TaskStatus::Done) {
                         stale_statuses.push((task_id.clone(), status.to_string()));
-                    } else if OrbitRuntime::workflow_admissible_statuses().contains(&status) {
+                    } else if crate::app::task::workflow_admissible_statuses().contains(&status) {
                         // The status never left the admissible set, so the
                         // refusal is the admission check's own: a pilot hold,
                         // a native-OS wait, a scheduled start or an

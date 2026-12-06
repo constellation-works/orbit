@@ -2,7 +2,7 @@ use orbit_engine::{DispatchError, ResolvedActivityTools};
 use orbit_tools::{ActivityBinding, FsAuditLogger, ReservationOwnerContext, ToolContext};
 use orbit_types::policy::UNRESTRICTED_FS_PROFILE;
 use orbit_types::task::{ReservationOwnerMetadata, Task};
-use orbit_types::tool::{ToolSessionContext, tool_requirement_name};
+use orbit_types::tool::{ToolSessionContext, tool_family_of_operation, tool_requirement_name};
 use orbit_types::workflow::{ActivityToolDenyPolicy, tool_allowed, tools_allowed_by_disallow_list};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -15,6 +15,7 @@ use crate::app::run::{
     DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
     drops_disallowed_requirements, granted_tool_refusal,
 };
+use crate::app::task;
 
 /// Activities whose tool baseline carries the fleet-notice write tools, so
 /// a managed run can warn other agents about a problem outside its task
@@ -65,15 +66,10 @@ pub(super) fn resolve_activity_tools(
 ) -> Result<ResolvedActivityTools, DispatchError> {
     let tasks = load_tasks(runtime, task_ids)?;
     let (requested_tools, omitted_requirement_notes) = admit_required_tools(runtime, &tasks, None)?;
-    let memory_suppressed = crew_memory_suppressions(runtime, &tasks, None)?;
     if requested_tools.is_empty() {
         return Ok(ResolvedActivityTools {
             requested_tools,
-            effective_tools: baseline_tools
-                .iter()
-                .filter(|tool| !memory_suppressed.contains(tool))
-                .cloned()
-                .collect(),
+            effective_tools: baseline_tools.to_vec(),
             omitted_requirement_notes,
             granted_tools: Vec::new(),
             resident_tools: Vec::new(),
@@ -84,7 +80,7 @@ pub(super) fn resolve_activity_tools(
     let mut seen = std::collections::BTreeSet::new();
     let mut effective_tools = Vec::with_capacity(baseline_tools.len() + requested_tools.len());
     for tool in baseline_tools.iter().chain(requested_tools.iter()) {
-        if !memory_suppressed.contains(tool) && seen.insert(tool.clone()) {
+        if seen.insert(tool.clone()) {
             effective_tools.push(tool.clone());
         }
     }
@@ -111,8 +107,11 @@ pub(super) fn resolve_activity_tools(
 ///
 /// For `agent_implement` only, an operator's `granted_tools` lift their exact
 /// disallow entries first, so the callable set is the baseline plus required
-/// plus granted names. A lift is list membership only: the tool still passes
-/// its capability, process, coordination and claimed-mode checks at call time.
+/// plus granted names. A live resident cycle's rights likewise lift the exact
+/// entries naming the actions they reach ([`resident_deny_lifts`]). A lift is
+/// list membership only: the tool still passes its capability, process,
+/// coordination and claimed-mode checks, and a cycle's call its guard, at
+/// call time.
 pub(super) fn resolve_activity_tool_denials(
     runtime: &OrbitRuntime,
     run_id: Option<&str>,
@@ -121,11 +120,17 @@ pub(super) fn resolve_activity_tool_denials(
     disallow_list: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
     let tasks = load_tasks(runtime, task_ids)?;
-    let grants = if activity == IMPLEMENTING_ACTIVITY {
+    let mut grants = if activity == IMPLEMENTING_ACTIVITY {
         resolve_granted_deny_lifts(runtime, &tasks, activity, disallow_list)?
     } else {
         GrantedDenyLifts::default()
     };
+    let resident_tools = run_id.map_or_else(Vec::new, |run_id| {
+        resident::resident_cycle_granted_tools(runtime, run_id, activity)
+    });
+    grants
+        .lifted
+        .extend(resident_deny_lifts(&resident_tools, disallow_list));
     let deny_policy = ActivityToolDenyPolicy {
         activity: activity.to_string(),
         disallow_list: disallow_list
@@ -157,46 +162,35 @@ pub(super) fn resolve_activity_tool_denials(
         registered_tools.iter().map(String::as_str),
     );
     apply_notice_agent_posting_baseline(activity, disallow_list, &mut effective_tools);
-    // Crew memory's agent tools reach only the runs core admits: the
-    // suppression also denies them to the child.
-    let suppressed_tools = crew_memory_suppressions(runtime, &tasks, Some(activity))?;
-    effective_tools.retain(|tool| !suppressed_tools.contains(tool));
     Ok(ResolvedActivityTools {
         requested_tools,
         effective_tools,
         omitted_requirement_notes,
-        // A stored grant of a suppressed tool lifts nothing for this run.
-        granted_tools: grants
-            .lifted
-            .into_iter()
-            .filter(|tool| !suppressed_tools.contains(tool))
-            .collect(),
-        resident_tools: run_id.map_or_else(Vec::new, |run_id| {
-            resident::resident_cycle_granted_tools(runtime, run_id, activity)
-        }),
-        suppressed_tools,
+        granted_tools: grants.lifted.into_iter().collect(),
+        resident_tools,
+        suppressed_tools: Vec::new(),
     })
 }
 
-/// The crew memory agent tools these tasks' run in `activity` must not
-/// list (core decides which runs may reach them).
-fn crew_memory_suppressions(
-    runtime: &OrbitRuntime,
-    tasks: &[Task],
-    activity: Option<&str>,
-) -> Result<Vec<String>, DispatchError> {
-    crate::app::crew_memory::crew_memory_tool_suppressions(runtime, tasks, activity).map_err(
-        |error| {
-            DispatchError::CliInvocationFailed(format!("resolve crew memory tool scope: {error}"))
-        },
-    )
+/// The disallow entries a live resident cycle's rights lift: exactly the
+/// `family:action` entry naming an operation one of its rights reaches, such
+/// as `orbit.auto_task:add` for `orbit.auto_task.add`. A bare family or a
+/// wildcard entry is never lifted, so every other action it covers stays
+/// denied, and a cycle without the right lifts nothing.
+fn resident_deny_lifts(resident_tools: &[String], disallow_list: &[String]) -> Vec<String> {
+    resident_tools
+        .iter()
+        .filter_map(|tool| tool_family_of_operation(tool))
+        .map(|(family, action)| family.qualified_action(action.action))
+        .filter(|entry| disallow_list.contains(entry))
+        .collect()
 }
 
 fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, DispatchError> {
     task_ids
         .iter()
         .map(|task_id| {
-            let task = runtime.get_task(task_id).map_err(|error| {
+            let task = task::get_task(runtime, task_id).map_err(|error| {
                 DispatchError::CliInvocationFailed(format!(
                     "load task `{task_id}` tool requirements: {error}"
                 ))

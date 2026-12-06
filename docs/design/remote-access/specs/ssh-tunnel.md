@@ -18,14 +18,14 @@ It is not used by MCP. MCP remote mode uses direct ssh -T stdio with no -L forwa
 1. Select the local port. An explicit --port must be free. Otherwise prefer 7878 and fall back to an ephemeral port.
 2. Start a probe child with:
 
-       ssh -N -o ExitOnForwardFailure=yes <bind marker options> -L 127.0.0.1:<local>:localhost:<remote> <host>
+       ssh -N -o ExitOnForwardFailure=yes <bind marker options> -L 127.0.0.1:<local>:localhost:<remote> -- <host>
 
 3. Wait until the probe reports that it bound the local forward, or until it exits. OpenSSH binds `-L` only after authentication, so passphrase, password, and 2FA time is not part of the attach budget. An exit before that report is a connection failure, not "nothing is running". There is no separate authentication deadline; Ctrl-C cancels a stuck prompt.
 4. Once the bind is reported, poll HTTP GET /healthz on the local port for up to five seconds. Those five seconds are one deadline for every poll. The socket timeout bounds a single idle read, so a peer that keeps sending status bytes cannot stretch the wait. The status line is at most 8 KiB; a longer line, or a line that never completes, is not healthy. Cancelling during a poll stops it and reaps the SSH child this process owns.
 5. If the response status is 200, retain the probe child as an attached tunnel. No remote command is sent.
 6. If the probe times out while SSH remains alive, stop it and start:
 
-       ssh -tt -o ExitOnForwardFailure=yes <bind marker options> -L 127.0.0.1:<local>:localhost:<remote> <host> "<remote command>"
+       ssh -tt -o ExitOnForwardFailure=yes <bind marker options> -L 127.0.0.1:<local>:localhost:<remote> -- <host> "<remote command>"
 
 7. By default, the remote command is `orbit web serve --no-open --operator --port <remote>`. `--no-operator` omits `--operator`. It may include a POSIX-quoted `--workspace` and the compatibility `--global` flag.
 8. Poll /healthz for up to 30 seconds, consulting it only once this child has reported its bind. The same total deadline and 8 KiB status-line bound apply. Once ready, open the local URL unless local --no-open was requested.

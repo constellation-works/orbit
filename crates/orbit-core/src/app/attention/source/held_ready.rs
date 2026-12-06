@@ -14,6 +14,7 @@ use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::{Value, json};
 
 use super::subject::Subject;
+use crate::app::task;
 use crate::unit::admission::{
     human_crew_exclusion, no_drain_exclusion, scheduled_exclusion_from_history,
 };
@@ -104,7 +105,11 @@ pub(super) fn ready_since(subject: &Subject<'_>, history: &[TaskHistoryEntry]) -
     let dependency_done = task
         .dependencies()
         .iter()
-        .filter_map(|id| subject.runtime.observe_listed_task_row(id).ok().flatten())
+        .filter_map(|id| {
+            task::observe_listed_task_row(subject.runtime, id)
+                .ok()
+                .flatten()
+        })
         .filter_map(|row| {
             row.history
                 .iter()

@@ -704,53 +704,39 @@ fn earlier_repairs_are_not_continued_for_a_mismatched_checkpoint() {
 }
 
 /// The recheck after the provider exits still governs adopted repairs: a
-/// run, task or worktree that no longer owns the recovery, or a revoked
-/// recovery authorization, refuses continuation.
+/// run, task or worktree that no longer owns the recovery refuses
+/// continuation.
 #[cfg(unix)]
-fn earlier_repairs_are_not_continued_once_ownership_or_authorization_changed() {
+fn earlier_repairs_are_not_continued_once_ownership_changed() {
     isolated_in(
         module_path!(),
-        "earlier_repairs_are_not_continued_once_ownership_or_authorization_changed",
+        "earlier_repairs_are_not_continued_once_ownership_changed",
         || {
-            type Change = fn(&LifecycleHost);
-            let cases: [(&str, Change, &str); 2] = [
-                (
-                    "jrun-owner-changed",
-                    |host| {
-                        *host.recovery_owner_refusal.lock().unwrap() =
-                            Some("the task is owned by another run".to_string());
-                    },
-                    "live run/task/worktree ownership changed",
-                ),
-                (
-                    "jrun-revoked",
-                    |host| {
-                        *host.recovery_revocation.lock().unwrap() =
-                            Some("the operator cancelled the run".to_string());
-                    },
-                    "recovery authorization was revoked",
-                ),
-            ];
-            for (run_id, change, refusal) in cases {
-                let prepared = PreparedRebase::new(run_id, "README.md", "README.md");
-                let conflict = stopped_conflict(&prepared);
-                fs::write(
-                    prepared.checkout.path.join("README.md"),
-                    "candidate and target\n",
-                )
-                .unwrap();
-                let host = prepared.host.with_provider(&no_op_provider(&prepared));
-                change(&host);
+            let run_id = "jrun-owner-changed";
+            let prepared = PreparedRebase::new(run_id, "README.md", "README.md");
+            let conflict = stopped_conflict(&prepared);
+            fs::write(
+                prepared.checkout.path.join("README.md"),
+                "candidate and target\n",
+            )
+            .unwrap();
+            let host = prepared.host.with_provider(&no_op_provider(&prepared));
+            *host.recovery_owner_refusal.lock().unwrap() =
+                Some("the task is owned by another run".to_string());
 
-                let error = recover(
-                    &host,
-                    &prepared.run_id,
-                    conflict_recovery_input(&prepared, &conflict),
-                )
-                .expect_err("changed ownership or authorization refuses continuation");
-                assert!(error.to_string().contains(refusal), "{run_id}: {error}");
-                assert_refused_untouched(run_id, &prepared, &host, "candidate and target\n");
-            }
+            let error = recover(
+                &host,
+                &prepared.run_id,
+                conflict_recovery_input(&prepared, &conflict),
+            )
+            .expect_err("changed ownership refuses continuation");
+            assert!(
+                error
+                    .to_string()
+                    .contains("live run/task/worktree ownership changed"),
+                "{run_id}: {error}"
+            );
+            assert_refused_untouched(run_id, &prepared, &host, "candidate and target\n");
         },
     );
 }
@@ -806,8 +792,8 @@ fn adoption_contracts_2() {
             ),
             #[cfg(unix)]
             (
-                "earlier_repairs_are_not_continued_once_ownership_or_authorization_changed",
-                earlier_repairs_are_not_continued_once_ownership_or_authorization_changed,
+                "earlier_repairs_are_not_continued_once_ownership_changed",
+                earlier_repairs_are_not_continued_once_ownership_changed,
             ),
         ]);
     });

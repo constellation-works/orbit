@@ -1,8 +1,8 @@
+use orbit_core::app::task;
+use orbit_core::runtime::task_pr_forge::{LeasePullRequest, PullRequestRefreshOutcome};
 use orbit_engine::RunLifecycle;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-
-use orbit_core::runtime::task_pr_forge::{LeasePullRequest, PullRequestRefreshOutcome};
 
 use super::*;
 
@@ -168,9 +168,8 @@ fn out_of_run_resume_completes_a_green_audited_refresh() {
         .clone()
         .with_task_pr_forge(Arc::new(RefreshForge(fx.forge.clone())));
     // The public refresh operation writes the same audit rows as the resident tool.
-    let refreshed = refresh_runtime
-        .refresh_task_pull_request(&leaf.task, Some("resident"))
-        .unwrap();
+    let refreshed =
+        task::refresh_task_pull_request(&refresh_runtime, &leaf.task, Some("resident")).unwrap();
     assert_eq!(refreshed.previous_head, published);
     assert!(refreshed.checks_started);
     fx.report_required_checks(&leaf, &refreshed.head_sha, "orbit-bot", &["Test"], &[]);
@@ -295,7 +294,7 @@ esac
     );
     assert_eq!(output["completed_task_ids"], json!([leaf.task]));
     assert_eq!(
-        fx.runtime.get_task(&leaf.task).unwrap().status,
+        task::get_task(&fx.runtime, &leaf.task).unwrap().status,
         TaskStatus::Done
     );
     let request = std::fs::read_to_string(bin.join("merge-request")).unwrap();

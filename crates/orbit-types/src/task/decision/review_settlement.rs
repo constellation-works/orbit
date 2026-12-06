@@ -154,6 +154,7 @@ pub fn recorded_review_settlements(
 
 /// The only decoder of legacy settlement prose; absent/malformed optional fields
 /// stay absent, while an unrecognized lead or verdict is not a settlement.
+// compat-until: 2026-12-11 (ebad737674d6)
 fn legacy_review_settlement(message: &str) -> Option<RecordedReviewSettlement> {
     let message = message.trim_start();
     let (gate, rest) =

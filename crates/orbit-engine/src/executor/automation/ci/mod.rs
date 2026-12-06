@@ -47,12 +47,12 @@ use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
 use super::input::input_string_field;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
-pub(in crate::executor::automation) use query::AuthStatus;
-
 /// The queries ran and found no current, non-superseded failure.
 pub(super) const OUTCOME_NO_CURRENT_FAILURE: &str = "no_current_failure";
+
 /// The queries ran and found at least one current failure to file.
 pub(super) const OUTCOME_CURRENT_FAILURES: &str = "current_failures";
+
 /// A discovery or investigation failed. The partial evidence remains visible,
 /// but the pipeline must retry rather than consuming it as clean.
 pub(super) const OUTCOME_RETRYABLE_ERROR: &str = "retryable_error";

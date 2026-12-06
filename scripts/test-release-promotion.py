@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the documented release promotion and hotfix back-port against isolated Git repositories.
+"""Run the documented release preparation, tag, promotion and hotfix back-port against isolated Git repositories.
 
 The fixture origin takes changes to `main` only through a simulated pull request
 merge, as the repository ruleset does, and refuses non-fast-forward updates. Each
-test executes the documented shell block from RELEASING.md and checks history and
+test executes the documented shell block from RELEASING.md or the release runbook and checks history and
 file contents.
 """
 
@@ -20,6 +20,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASING = ROOT / "RELEASING.md"
+RUNBOOK = ROOT / "docs/runbooks/RB-15-release.md"
 ZERO = "0000000000000000000000000000000000000000"
 HOTFIX = "hotfix-payload-9f3c1a\n"
 DEVELOPMENT = "development-payload\n"
@@ -88,6 +89,38 @@ def backport_script(text, slug):
     return fenced_block(
         hotfix_section(text), "git merge --squash origin/main", "hotfix back-port"
     ).replace("<slug>", slug)
+
+
+def tag_script(text, version, release):
+    """Return the runbook's step 7 tag block with the version and landed SHA filled in."""
+    start = text.find("7. **Tag the release commit on `agent-main`.**")
+    end = text.find("8. **Watch", start)
+    if start < 0 or end < 0:
+        raise AssertionError("runbook has no step 7 tag section")
+    block = fenced_block(text[start:end], "git tag -a", "release tag")
+    return block.replace("vX.Y.Z", f"v{version}").replace("<merged-commit-sha>", release)
+
+
+def preparation_script(text, version):
+    """Return the Step 8 commit-push-open block with its placeholders filled in."""
+    body = section(text, "### 8. Commit and open the release PR", 3)
+    block = fenced_block(body, 'git switch -c "$release_branch"', "release preparation")
+    return (
+        block.replace("<agent> <agent-email>", "Release Agent <agent@example.com>")
+        .replace("<agent-email>", "agent@example.com")
+        .replace("<agent>", "Release Agent")
+        .replace("<task-id>", "ORB-0")
+        .replace("<one or two sentences>", "Bump the version.")
+        .replace("<X.Y.Z>", version)
+        .replace("vX.Y.Z", f"v{version}")
+    )
+
+
+def recovery_script(text, version):
+    """Return the Step 8 recovery block with the release version filled in."""
+    body = section(text, "### 8. Commit and open the release PR", 3)
+    block = fenced_block(body, "git ls-remote --heads origin", "release recovery")
+    return block.replace("<X.Y.Z>", version).replace("vX.Y.Z", f"v{version}")
 
 
 class GitFixtureCase(unittest.TestCase):
@@ -175,15 +208,28 @@ class GitFixtureCase(unittest.TestCase):
             return []
         return self.push_log_path.read_text().splitlines()
 
-    def write_hook(self, origin):
+    def write_hook(self, origin, refuse_release_creation=False):
         """Log every ref update; refuse non-fast-forward updates and direct updates to main.
 
         Main accepts updates only while the `allow-main` marker exists, which
         stands for the pull request merge that the release operator performs.
+        With `refuse_release_creation`, origin also declines the first publication
+        of any `release/*` branch, as a server policy can, leaving no ref behind.
         """
         hook = origin / "hooks" / "pre-receive"
         log = shlex.quote(str(self.push_log_path))
         allow = shlex.quote(str(origin / "allow-main"))
+        policy = ""
+        if refuse_release_creation:
+            policy = (
+                "  case \"$ref\" in\n"
+                "    refs/heads/release/*)\n"
+                f"      if [ \"$old\" = {ZERO} ]; then\n"
+                "        echo 'release branch creation declined by policy' >&2\n"
+                "        exit 1\n"
+                "      fi ;;\n"
+                "  esac\n"
+            )
         hook.write_text(
             "#!/bin/sh\n"
             "set -eu\n"
@@ -195,6 +241,7 @@ class GitFixtureCase(unittest.TestCase):
             "    echo 'main takes changes only through pull requests' >&2\n"
             "    exit 1\n"
             "  fi\n"
+            f"{policy}"
             "done\n"
         )
         hook.chmod(0o755)
@@ -351,13 +398,409 @@ class PromotionFixture(GitFixtureCase):
         """The gate's tree test: merging origin/main into `branch` adds nothing `branch` lacks."""
         merged = self.git(self.operator, "merge-tree", "--write-tree", "origin/main", branch, check=False)
         tree = self.git(self.operator, "rev-parse", f"{branch}^{{tree}}").stdout.strip()
-        return merged.stdout.splitlines()[:1] == [tree]
+        return merged.returncode == 0 and merged.stdout.splitlines()[:1] == [tree]
 
     def assert_refused(self, result, branch, main_sha):
         self.assertNotEqual(result.returncode, 0, self.describe(result))
         self.assertEqual(self.rev(self.origin, "main"), main_sha, "remote main must not move")
         self.assertEqual(self.main_updates(), [], "promotion must not push to main")
         self.assertFalse(self.ref_exists(f"refs/heads/{branch}"), f"promotion must not push {branch}")
+
+
+# `gh` stub. `pr list` prints 1 when a pull request exists, else 0. `pr create` opens
+# one unless GH_STUB_MODE is `fail` (refuses, opens nothing) or `created-then-fail`
+# (opens it but exits nonzero, as a lost response would).
+GH_STUB = """#!/bin/sh
+printf '%s\\n' "$*" >> "$GH_STUB_LOG"
+case "$2" in
+  list) if [ -e "$GH_STUB_PR" ]; then echo 1; else echo 0; fi ;;
+  create)
+    case "$GH_STUB_MODE" in
+      fail) exit 1 ;;
+      created-then-fail) : > "$GH_STUB_PR"; exit 1 ;;
+    esac
+    : > "$GH_STUB_PR" ;;
+esac
+"""
+
+
+class ReleasePreparationTests(PromotionFixture):
+    """Step 8: commit the bump on a release branch, push it, open the PR, recover after a failure."""
+
+    def setUp(self):
+        super().setUp()
+        self.build()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        self.gh_log = self.root / "gh.log"
+        stub = bin_dir / "gh"
+        stub.write_text(GH_STUB)
+        stub.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        self.env["GH_STUB_LOG"] = str(self.gh_log)
+        self.env["GH_STUB_PR"] = str(self.root / "pull-request-exists")
+        self.env["GH_STUB_MODE"] = "ok"
+        self.branch = f"release/v{self.VERSION}"
+        # An unrelated local commit that the old block pushed as the release branch.
+        self.commit_file(self.operator, "unrelated.txt", "local\n", "unrelated local commit")
+        self.unrelated = self.rev(self.operator, "HEAD")
+
+    def stage_bump(self):
+        (self.operator / "version.txt").write_text(f"{self.VERSION}\n")
+        self.git(self.operator, "add", "--", "version.txt")
+
+    def prepare(self):
+        script = preparation_script(RELEASING.read_text(encoding="utf-8"), self.VERSION)
+        self.log_before = len(self.push_log())
+        # No `-e`: the documented block must stop itself, not rely on the shell.
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="release preparation",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
+    def recover(self):
+        script = recovery_script(RELEASING.read_text(encoding="utf-8"), self.VERSION)
+        self.log_before = len(self.push_log())
+        # No `-e`: the documented block must stop itself, not rely on the shell.
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="release recovery",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
+    def gh_calls(self):
+        return self.gh_log.read_text().splitlines() if self.gh_log.exists() else []
+
+    def pr_creates(self):
+        return [call for call in self.gh_calls() if call.startswith("pr create")]
+
+    def upstream(self, branch):
+        result = self.git(self.operator, "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}", check=False)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def assert_agent_main_tracks_integration(self):
+        self.assertEqual(self.upstream("agent-main"), "origin/agent-main")
+
+    def test_pushes_the_release_branch_and_opens_its_pull_request(self):
+        self.stage_bump()
+
+        result = self.prepare()
+
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.git(self.operator, "branch", "--show-current").stdout.strip(), self.branch)
+        pushed = self.rev(self.origin, f"refs/heads/{self.branch}")
+        self.assertEqual(pushed, self.rev(self.operator, "HEAD"))
+        self.assertEqual(self.git(self.operator, "log", "-1", "--format=%s", pushed).stdout.strip(),
+                         f"chore: prepare v{self.VERSION} release [ORB-0]")
+        self.assertEqual(self.show(self.operator, f"{pushed}:version.txt"), f"{self.VERSION}\n")
+        self.assertEqual(len(self.pushes_since_promote(f"refs/heads/{self.branch}")), 1)
+        self.assertEqual(self.gh_calls(), [f"pr create --base agent-main --head {self.branch}"])
+        self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
+        self.assert_agent_main_tracks_integration()
+        self.assertEqual(self.rev(self.operator, "agent-main"), self.unrelated)
+
+    def test_failed_commit_pushes_nothing_and_opens_no_pull_request(self):
+        # Empty index: `git commit` has nothing to commit and fails.
+        result = self.prepare()
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.pushes_since_promote(f"refs/heads/{self.branch}"), [])
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"), "release branch must not be pushed")
+        self.assertEqual(self.gh_calls(), [])
+        self.assert_agent_main_tracks_integration()
+
+    def documented_remote_heads(self, version=None):
+        """Run Step 8's remote-branch check as RELEASING.md writes it; return its output."""
+        version = version or self.VERSION
+        text = section(RELEASING.read_text(encoding="utf-8"), "### 8. Commit and open the release PR", 3)
+        command = "git ls-remote --heads origin refs/heads/release/vX.Y.Z"
+        self.assertIn(command, text, "Step 8 must document the remote-branch check")
+        args = command.replace("vX.Y.Z", f"v{version}").split()
+        # `check=True`: a failed command is no answer, so the helper fails the test.
+        return self.git(self.operator, *args[1:]).stdout
+
+    def test_collision_rejection_opens_no_pull_request(self):
+        self.stage_bump()
+        # A same-named branch already on origin with other history: the push is not a fast-forward.
+        self.git(self.other, "checkout", "-b", "stale", "origin/main")
+        self.commit_file(self.other, "stale.txt", "stale\n", "stale release branch")
+        stale = self.rev(self.other, "HEAD")
+        self.git(self.other, "push", "origin", f"HEAD:refs/heads/{self.branch}")
+
+        result = self.prepare()
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertTrue(
+            "(fetch first)" in result.stderr or "(non-fast-forward)" in result.stderr,
+            self.describe(result),
+        )
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), stale)
+        self.assertEqual(self.documented_remote_heads().split()[0], stale, "the documented check must name the collision")
+        self.assertEqual(self.gh_calls(), [])
+        self.assert_agent_main_tracks_integration()
+
+    def test_refused_first_publication_leaves_no_branch_and_opens_no_pull_request(self):
+        self.stage_bump()
+        self.write_hook(self.origin, refuse_release_creation=True)
+
+        result = self.prepare()
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertIn("pre-receive hook declined", result.stderr, self.describe(result))
+        self.assertEqual(len(self.pushes_since_promote(f"refs/heads/{self.branch}")), 1, "the attempt must reach origin")
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"), "a policy refusal must leave the branch absent")
+        self.assertEqual(self.documented_remote_heads(), "", "the documented check must report the branch absent")
+        self.assertEqual(self.gh_calls(), [])
+        self.assert_agent_main_tracks_integration()
+
+    def test_recovery_after_lifted_refusal_publishes_the_same_commit(self):
+        self.stage_bump()
+        self.write_hook(self.origin, refuse_release_creation=True)
+        refused = self.prepare()
+        self.assertNotEqual(refused.returncode, 0, self.describe(refused))
+        commit = self.rev(self.operator, "HEAD")
+        self.write_hook(self.origin)
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), commit)
+        self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"])
+        self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
+
+    def test_recovery_after_failed_push_publishes_the_same_commit(self):
+        self.stage_bump()
+        # The push cannot reach origin, but the commit before it succeeds.
+        self.git(self.operator, "config", "remote.origin.pushurl", str(self.root / "unreachable.git"))
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        commit = self.rev(self.operator, "HEAD")
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"))
+        self.assertEqual(self.gh_calls(), [])
+        self.git(self.operator, "config", "--unset", "remote.origin.pushurl")
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.rev(self.operator, "HEAD^"), self.unrelated)
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), commit)
+        self.assertEqual(len(self.pushes_since_promote(f"refs/heads/{self.branch}")), 1)
+        self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
+        self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"])
+        self.assert_agent_main_tracks_integration()
+
+    def test_recovery_after_failed_pull_request_opens_it_without_a_new_push(self):
+        self.stage_bump()
+        self.env["GH_STUB_MODE"] = "fail"
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        commit = self.rev(self.operator, "HEAD")
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), commit)
+        self.env["GH_STUB_MODE"] = "ok"
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.pushes_since_promote(f"refs/heads/{self.branch}"), [], "origin already has the commit")
+        self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"] * 2)
+
+    def test_recovery_recognizes_a_pull_request_whose_creation_reported_failure(self):
+        self.stage_bump()
+        self.env["GH_STUB_MODE"] = "created-then-fail"
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        commit = self.rev(self.operator, "HEAD")
+        self.env["GH_STUB_MODE"] = "ok"
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.pushes_since_promote(f"refs/heads/{self.branch}"), [])
+        self.assertEqual(len(self.pr_creates()), 1, "the existing pull request must not be opened again")
+
+    def test_recovery_stops_when_origin_holds_other_history(self):
+        self.stage_bump()
+        self.git(self.other, "checkout", "-b", "stale", "origin/main")
+        self.commit_file(self.other, "stale.txt", "stale\n", "stale release branch")
+        stale = self.rev(self.other, "HEAD")
+        self.git(self.other, "push", "origin", f"HEAD:refs/heads/{self.branch}")
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+
+        recovered = self.recover()
+
+        self.assertNotEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), stale, "recovery must not force-push")
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_recovery_refuses_when_no_release_commit_exists(self):
+        # Empty index: the commit fails, so there is no release commit to recover.
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+
+        recovered = self.recover()
+
+        self.assertNotEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"), "recovery must not push without the release commit")
+        self.assertEqual(self.gh_calls(), [])
+
+
+class ReleaseTagTests(PromotionFixture):
+    def land_squash_release(self):
+        """Squash-merge a release branch into agent-main, leave the operator on the PR head.
+
+        Another pull request lands afterwards, so neither the operator's `HEAD` nor
+        its local `agent-main` is the landed release commit.
+        """
+        self.build()
+        self.git(self.operator, "checkout", "-b", "release/prepare")
+        self.commit_file(self.operator, "version.txt", f"{self.VERSION}\n", "bump")
+        self.pr_head = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "release/prepare")
+
+        self.git(self.other, "fetch", "origin")
+        self.git(self.other, "checkout", "agent-main")
+        self.git(self.other, "merge", "--squash", "origin/release/prepare")
+        self.git(self.other, "commit", "-m", "chore: prepare release (#1)")
+        self.landed = self.rev(self.other, "HEAD")
+        self.git(self.other, "push", "origin", "agent-main")
+        self.commit_file(self.other, "later.txt", DEVELOPMENT, "later pull request")
+        self.git(self.other, "push", "origin", "agent-main")
+        self.assertNotEqual(self.landed, self.pr_head)
+
+    def tag(self, release):
+        script = tag_script(RUNBOOK.read_text(encoding="utf-8"), self.VERSION, release)
+        self.log_before = len(self.push_log())
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="release tag",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_tags_the_landed_squash_commit_not_local_head(self):
+        self.land_squash_release()
+        head = self.rev(self.operator, "HEAD")
+        self.assertEqual(head, self.pr_head)
+
+        result = self.tag(self.landed)
+
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        tag = f"v{self.VERSION}"
+        self.assertEqual(self.git(self.operator, "cat-file", "-t", tag).stdout.strip(), "tag")
+        self.assertEqual(self.rev(self.operator, f"{tag}^{{commit}}"), self.landed)
+        self.assertEqual(self.rev(self.origin, f"{tag}^{{commit}}"), self.landed)
+        self.assertEqual(self.rev(self.operator, "HEAD"), head, "tagging must not move HEAD")
+        self.assertTrue(self.is_ancestor(tag, "agent-main"), "tag must be on agent-main")
+
+    def test_stops_before_pushing_a_tag_outside_agent_main(self):
+        self.land_squash_release()
+
+        result = self.tag(self.pr_head)
+
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.pushes_since_promote(f"refs/tags/v{self.VERSION}"), [])
+        self.assertFalse(self.ref_exists(f"refs/tags/v{self.VERSION}"), "tag must not be pushed")
+        self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "", "no local tag either")
+
+
+class ChecklistTagTests(PromotionFixture):
+    def setUp(self):
+        super().setUp()
+        self.build()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "gh"
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$MERGED_SHA"\n')
+        stub.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+
+    def tag_checklist(self, release, hotfix):
+        text = RELEASING.read_text(encoding="utf-8")
+        body = hotfix_section(text) if hotfix else section(text, "### 10. Tag and publish", 3)
+        script = fenced_block(body, "git tag -a", "checklist tag").replace("<X.Y.Z>", self.VERSION)
+        self.env["MERGED_SHA"] = release
+        self.log_before = len(self.push_log())
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="checklist tag", cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+
+    def assert_tagged(self, release):
+        tag = f"v{self.VERSION}"
+        self.assertEqual(self.git(self.operator, "cat-file", "-t", tag).stdout.strip(), "tag")
+        self.assertEqual(self.rev(self.origin, f"{tag}^{{commit}}"), release)
+
+    def assert_no_tag(self):
+        tag = f"v{self.VERSION}"
+        self.assertEqual(self.pushes_since_promote(f"refs/tags/{tag}"), [])
+        self.assertFalse(self.ref_exists(f"refs/tags/{tag}"))
+        self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "")
+
+    def test_hotfix_preparation_opens_pr_against_main(self):
+        self.git(self.operator, "checkout", "-B", "main", "origin/main")
+        (self.operator / "version.txt").write_text(f"{self.VERSION}\n")
+        self.git(self.operator, "add", "version.txt")
+        gh_log = self.root / "gh.log"
+        stub = self.root / "bin" / "gh"
+        stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" > {shlex.quote(str(gh_log))}\n")
+        text = RELEASING.read_text(encoding="utf-8")
+        script = fenced_block(hotfix_section(text), "gh pr create --base main", "hotfix preparation")
+        script = (script.replace("<agent> <agent-email>", "Release Agent <agent@example.com>")
+                  .replace("<agent-email>", "agent@example.com").replace("<agent>", "Release Agent")
+                  .replace("<task-id>", "ORB-0").replace("<X.Y.Z>", self.VERSION)
+                  .replace("vX.Y.Z", f"v{self.VERSION}"))
+        result = self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="hotfix preparation", cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(gh_log.read_text().strip(), f"pr create --base main --head release/v{self.VERSION}")
+        self.assertEqual(self.rev(self.origin, f"release/v{self.VERSION}"), self.rev(self.operator, "HEAD"))
+        self.assertEqual(self.rev(self.origin, "main"), self.base)
+
+    def test_hotfix_tags_main_only_merged_sha(self):
+        self.land_hotfix_pull_request(path="version.txt", content=f"{self.VERSION}\n")
+        release = self.rev(self.origin, "main")
+        self.assertFalse(self.is_ancestor(release, "agent-main"))
+        result = self.tag_checklist(release, hotfix=True)
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_tagged(release)
+
+    def test_hotfix_rejects_sha_outside_main_before_tagging(self):
+        self.commit_file(self.operator, "dev.txt", DEVELOPMENT, "development")
+        outside = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        result = self.tag_checklist(outside, hotfix=True)
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assert_no_tag()
+
+    def test_normal_checklist_rejects_main_only_sha(self):
+        self.land_hotfix_pull_request()
+        result = self.tag_checklist(self.rev(self.origin, "main"), hotfix=False)
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assert_no_tag()
+
+    def test_normal_checklist_tags_integration_sha(self):
+        self.commit_file(self.operator, "version.txt", f"{self.VERSION}\n", "release")
+        release = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        result = self.tag_checklist(release, hotfix=False)
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_tagged(release)
 
 
 class ReleasePromotionTests(PromotionFixture):
@@ -391,10 +834,35 @@ class ReleasePromotionTests(PromotionFixture):
         result = self.promote()
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assertEqual(self.rev(self.origin, self.pr_branch()), self.release)
+        self.assertEqual(
+            self.push_log()[self.log_before:],
+            [f"{ZERO} {self.release} refs/heads/{self.pr_branch()}"],
+        )
         self.merge_pull_request(self.pr_branch())
         check = self.postcheck()
         self.assertEqual(check.returncode, 0, self.describe(check))
         self.assertEqual(self.rev(self.origin, "main^2"), self.release)
+
+    def test_modify_delete_conflict_with_equal_tree_refuses_promotion(self):
+        self.build()
+        self.commit_file(self.operator, "base.txt", "release edit\n", "edit on agent-main")
+        self.tag_release()
+        self.git(self.other, "checkout", "-B", "hotfix", "origin/main")
+        self.git(self.other, "rm", "base.txt")
+        self.git(self.other, "commit", "-m", "delete on main")
+        self.git(self.other, "push", "origin", "HEAD:refs/heads/hotfix/delete")
+        self.merge_pull_request("hotfix/delete")
+        main_before = self.rev(self.origin, "main")
+        self.git(self.operator, "fetch", "origin")
+        merged = self.git(self.operator, "merge-tree", "--write-tree", "origin/main", self.release, check=False)
+        self.assertNotEqual(merged.returncode, 0, self.describe(merged))
+        self.assertIn("CONFLICT (modify/delete)", merged.stdout)
+        self.assertEqual(merged.stdout.splitlines()[0], self.rev(self.operator, f"{self.release}^{{tree}}"))
+
+        result = self.promote()
+
+        self.assert_refused(result, self.pr_branch(), main_before)
+        self.assertEqual(self.push_log()[self.log_before:], [], "conflict must not push any ref")
 
     def test_divergent_main_hotfix_refuses_promotion(self):
         self.build()

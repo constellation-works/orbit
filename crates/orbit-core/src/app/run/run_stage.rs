@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use crate::OrbitRuntime;
 use crate::app::run::JobDrainPort;
 use crate::app::run::run_display_steps;
+use crate::app::task::TaskRow;
+use crate::app::task::job_run_is_locally_navigable;
 use crate::application::contracts::ClaimedLeafStage;
-use crate::application::task::{TaskRow, job_run_is_locally_navigable};
 
 /// `job_run_stage` for one task row: the current stage, step and run
 /// state, and the ordered stage list with past/current/future states.

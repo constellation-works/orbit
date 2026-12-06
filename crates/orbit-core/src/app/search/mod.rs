@@ -1,4 +1,4 @@
-//! The search app: query tasks, friction and docs, and rebuild the task
+//! The search app: query tasks, friction and decisions, and rebuild the task
 //! search index.
 //!
 //! [`Command::Operation`] holds the query verb of the search noun in the operation
@@ -10,6 +10,8 @@
 //! again from inside that entry, and that call runs the flow.
 //!
 //! Reindexing is local maintenance outside the registry.
+//!
+//! Tier: composing. Names: task.
 
 mod candidate;
 
@@ -41,13 +43,12 @@ use serde_json::Value;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
 use merge::merge_round_robin;
-pub(crate) use model::{
-    GlobalSearchHit, GlobalSearchMode, GlobalSearchResponse, whitespace_query_note,
-};
-pub use model::{GlobalSearchKind, GlobalSearchParams};
+
+pub use super::tool_call::Input;
+pub(crate) use model::{GlobalSearchHit, whitespace_query_note};
+pub use model::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
 pub(crate) use request::search_with_profile;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use request::{SearchRequest, SearchRequestProfile};
@@ -70,6 +71,8 @@ pub enum Command {
     /// Rebuild the task search index from the task store. The fields are the
     /// query flags the invocation carried, which name its audit row.
     Reindex(Input),
+    /// Search using the dashboard's HTTP request profile.
+    DashboardSearch(SearchRequest),
 }
 
 /// What a command produced.
@@ -78,6 +81,8 @@ pub enum Outcome {
     Value(Value),
     /// What the rebuilt index holds.
     Reindexed(SearchIndexStats),
+    /// The dashboard's search response.
+    DashboardSearch(GlobalSearchResponse),
 }
 
 impl Outcome {
@@ -87,23 +92,8 @@ impl Outcome {
             Self::Value(value) => Ok(value),
             Self::Reindexed(stats) => serde_json::to_value(stats)
                 .map_err(|error| OrbitError::Execution(error.to_string())),
-        }
-    }
-}
-
-/// Why a search command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
+            Self::DashboardSearch(response) => serde_json::to_value(response)
+                .map_err(|error| OrbitError::Execution(error.to_string())),
         }
     }
 }
@@ -113,7 +103,7 @@ struct SearchApp;
 impl App for SearchApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -124,18 +114,33 @@ impl App for SearchApp {
             Command::Reindex(input) => Operation::of(SearchVerb::Query, &input.fields)
                 .without_tool_row()
                 .subcommand(audit_subcommand("reindex", input)),
+            Command::DashboardSearch(_) => Operation::dashboard_read("search", "search"),
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,
                 verb,
                 input,
-                |runtime, input, _caller| operation::dispatch(runtime, verb, input),
+                |runtime, input, caller| {
+                    operation::dispatch(
+                        runtime,
+                        verb,
+                        input,
+                        crate::unit::friction::tool_hub_granted(runtime, &caller.session),
+                    )
+                },
             )?),
             Command::Reindex(_) => Outcome::Reindexed(runtime::search_reindex(core.runtime())?),
+            Command::DashboardSearch(request) => Outcome::DashboardSearch(search_with_profile(
+                core.runtime(),
+                SearchRequestProfile::Http,
+                request,
+                core.caller().is_dashboard_operator()
+                    && crate::unit::friction::can_widen(core.runtime()),
+            )?),
         })
     }
 }

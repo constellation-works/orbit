@@ -21,7 +21,6 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use super::name_map::{advertise_tool_names, advertise_tool_names_in_schema, build_name_map};
 use super::presentation;
 use super::schema::{
     SelectorAdvertisement, WorkspaceBinding, ensure_workspace_selector, host_owns_plugin_selector,
@@ -30,6 +29,10 @@ use super::schema::{
 use super::structured::mcp_tool_call_result;
 use super::{OrbitToolServer, ToolSurface};
 use crate::error::tool_error_result;
+use crate::name_map::{
+    CallLiterals, advertise_tool_names, advertise_tool_names_in_schema, build_name_map,
+    sanitize_tool_name, string_values,
+};
 
 impl OrbitToolServer {
     /// Load and validate once per immutable or live host surface snapshot.
@@ -54,9 +57,7 @@ impl OrbitToolServer {
         definitions
             .retain(|definition| crate::internal_drain_name(&definition.schema.name).is_none());
         if definitions.iter().any(|definition| {
-            presentation::is_presentation(&super::name_map::sanitize_tool_name(
-                &definition.schema.name,
-            ))
+            presentation::is_presentation(&sanitize_tool_name(&definition.schema.name))
         }) {
             return Err(OrbitError::InvalidInput(
                 "host tool collides with an adapter presentation entrypoint".into(),
@@ -195,11 +196,30 @@ impl OrbitToolServer {
         }
     }
 
+    /// Render `err` for this session: remedies follow what the session can
+    /// call, and every canonical tool name becomes its advertised name.
+    fn surface_error_result(
+        &self,
+        err: &OrbitError,
+        surface: &ToolSurface,
+        name_map: &HashMap<String, String>,
+        call: CallLiterals<'_>,
+    ) -> CallToolResult {
+        // Longest first, so a name is never matched as a prefix of a longer one.
+        let mut names = surface
+            .definitions
+            .iter()
+            .map(|definition| definition.schema.name.as_str())
+            .collect::<Vec<_>>();
+        names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+        crate::error::tool_error_result_for_surface(err, self.error_surface(name_map), &names, call)
+    }
+
     fn tool_error_result_for_session(&self, err: &OrbitError) -> CallToolResult {
         if let Ok(surface) = self.load_tool_surface()
             && let Ok(name_map) = &surface.name_map
         {
-            return crate::error::tool_error_result_for_surface(err, self.error_surface(name_map));
+            return self.surface_error_result(err, &surface, name_map, CallLiterals::default());
         }
         tool_error_result(err)
     }
@@ -411,6 +431,7 @@ impl OrbitToolServer {
                 orbit_types::tool::mcp_advertised_tool_name(&canonical)
             ))));
         }
+        let sent_strings = string_values(&input);
         let host = Arc::clone(&self.host);
         let execution_name = canonical.clone();
         let result = tokio::task::spawn_blocking(move || {
@@ -430,9 +451,14 @@ impl OrbitToolServer {
                 }
                 Ok(mcp_tool_call_result(value))
             }
-            Ok(Err(error)) => Ok(crate::error::tool_error_result_for_surface(
+            Ok(Err(error)) => Ok(self.surface_error_result(
                 &error,
-                self.error_surface(&name_map),
+                &surface,
+                &name_map,
+                CallLiterals {
+                    tool: &canonical,
+                    strings: &sent_strings,
+                },
             )),
             Err(join_error) => {
                 let error = OrbitError::Execution(format!(

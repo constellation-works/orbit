@@ -3,14 +3,15 @@
 //! the owner accepts — and so can land — only a handoff whose before-landing
 //! review settled the exact head handed off [ORB-14849].
 
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, revision};
-use super::*;
+use orbit_core::app::task;
+use orbit_core::application::contracts::ClaimedLeafStage;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{Recovery, RunLifecycle};
-
-use orbit_core::application::contracts::ClaimedLeafStage;
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
 use orbit_types::workflow::{ReviewAdmission, ReviewVerdict};
+
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf, revision};
+use super::*;
 
 /// The current claimed implementation reaches the owner's review manifest
 /// before handoff acceptance, even when owner task state is empty or stale.
@@ -36,18 +37,17 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
             |pair, drain| {
                 // Only an earlier attempt can have written this owner
                 // summary: seed it before the new execution claim exists.
-                pair.wire
-                    .owner
-                    .update_task_with_identity(
-                        &pair.tasks[0],
-                        orbit_core::application::task::TaskUpdateParams {
-                            execution_summary: Some(owner_summary.into()),
-                            ..Default::default()
-                        },
-                        Some("codex".into()),
-                        None,
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &pair.wire.owner,
+                    &pair.tasks[0],
+                    orbit_core::app::task::TaskUpdateParams {
+                        execution_summary: Some(owner_summary.into()),
+                        ..Default::default()
+                    },
+                    Some("codex".into()),
+                    None,
+                )
+                .unwrap();
                 pair.launched_leaf(drain, 1, std::process::id())
             },
         );
@@ -74,10 +74,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
         .unwrap();
         assert_eq!(manifest.implementer_summaries[&leaf.task], expected);
         assert_eq!(
-            leaf.pair
-                .wire
-                .owner
-                .get_task(&leaf.task)
+            task::get_task(&leaf.pair.wire.owner, &leaf.task)
                 .unwrap()
                 .execution_summary,
             owner_summary,

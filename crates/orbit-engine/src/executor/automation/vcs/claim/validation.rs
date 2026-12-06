@@ -4,23 +4,14 @@ use orbit_types::task::{LightDeliveryDecision, SKIP_VALIDATION_TAG};
 use orbit_types::workflow::handoff::{
     HandoffArtifactRef, HandoffCandidate, HandoffDelivery, HandoffKnownRed, HandoffValidationLog,
 };
-use orbit_types::workflow::{
-    BaselineRedFailures, BaselineRedHold, FlakyValidation, KnownRedValidation,
-    TRANSIENT_FAILURE_MARKER,
-};
+use orbit_types::workflow::{BaselineRedFailures, FlakyValidation, KnownRedValidation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::baseline::{
-    baseline_red_failure, candidate_failure, compare_candidate_with_base, run_validation_command,
-};
 use super::super::deferred_sandbox::{claimed_deferred_replays, with_replays};
-use super::super::flaky::rerun_failed_tests;
 use super::super::git::{BaseSyncMode, normalize_base_branch};
 use super::super::light_delivery::light_delivery_decision;
-use super::super::required::command::{RequiredCommandRun, bounded_validation_text};
-use super::super::validation_log::{FailureLog, rerun_log};
 use super::input::{refused, required_workspace};
 use super::observe::{claimed_base_sync, observe, observe_with, require_clean_candidate};
 use super::{already_resolved, no_diff};
@@ -28,6 +19,9 @@ use crate::context::{
     ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::baseline::run_validation_command;
+use crate::executor::automation::vcs::required::command::RequiredCommandRun;
+use crate::executor::automation::vcs::required::judgment::{Evaluation, Lane, validation_decision};
 
 /// The decision a validation step records when the workspace requires no
 /// command, on the owner's delivery path and a claimed leaf alike.
@@ -74,6 +68,14 @@ impl ClaimedResult {
             flaky: None,
         }
     }
+}
+
+/// A claimed command that did not pass: its position, its run and whether it
+/// replays a deferred sandbox gate.
+struct CommandOutcome<'a> {
+    index: usize,
+    run: &'a RequiredCommandRun,
+    replay: bool,
 }
 
 /// Run the owner's required commands on the exact candidate and attach one
@@ -295,7 +297,18 @@ pub(super) fn run_claimed_commands<
         let (known_red, flaky) = if run.passed && run.coverage_failure(commit, replay).is_none() {
             (None, None)
         } else {
-            claim_failure(host, context, input, candidate, index, &run, replay)?
+            claim_failure(
+                host,
+                context,
+                workspace_path,
+                input,
+                candidate,
+                CommandOutcome {
+                    index,
+                    run: &run,
+                    replay,
+                },
+            )?
         };
         require_clean_candidate(&host.process_env(), workspace_path, candidate)?;
         results.push(ClaimedResult {
@@ -533,13 +546,10 @@ fn known_red_records(
 
 /// A pass, with known-red or flaky-test evidence when applicable.
 fn decision(known_red: &[KnownRedValidation], results: &[ClaimedResult]) -> &'static str {
-    if !known_red.is_empty() {
-        "passed_with_known_red"
-    } else if results.iter().any(|result| result.flaky.is_some()) {
-        "passed_with_flaky_tests"
-    } else {
-        "passed"
-    }
+    validation_decision(
+        !known_red.is_empty(),
+        results.iter().any(|result| result.flaky.is_some()),
+    )
 }
 
 /// Judge a claimed command that did not pass. A failure whose failing tests
@@ -549,73 +559,52 @@ fn decision(known_red: &[KnownRedValidation], results: &[ClaimedResult]) -> &'st
 /// Other failures are refused. One that is not a missing tool is rerun on the candidate's base,
 /// and both logs are attached to the owner's task before the step fails; a
 /// failure the base shares is typed `baseline_red`, and one that still could
-/// not reach the network after its retries is typed `transient`.
+/// not reach the network after its retries is typed `transient`
+/// ([`Evaluation`]). Unlike the owner's lane, an attachment failure is logged
+/// and never hides the typed failure.
 fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     context: &ClaimExecutionContext,
+    workspace_path: &Path,
     input: &Value,
     candidate: &HandoffCandidate,
-    index: usize,
-    run: &RequiredCommandRun,
-    replay: bool,
+    command: CommandOutcome<'_>,
 ) -> Result<(Option<HandoffKnownRed>, Option<FlakyValidation>), OrbitError> {
+    let CommandOutcome { index, run, replay } = command;
     let commit = &candidate.candidate.commit;
-    let workspace_path = required_workspace(input)?;
-    let check = (!run.passed && run.missing_tool.is_none() && run.infrastructure_failure.is_none())
-        .then(|| compare_candidate_with_base(host, &workspace_path, &candidate.base.commit, run));
-    let coverage_failure = run.coverage_failure(commit, replay);
-    let known_red = check
-        .as_ref()
-        .filter(|_| coverage_failure.is_none())
-        .and_then(|check| {
-            check.known_red(run).map(|failures| HandoffKnownRed {
-                base_sha: check.base_sha.clone(),
-                selection: run.selection().cloned(),
-                failures: failures.clone(),
-            })
-        });
-    let rerun = if coverage_failure.is_none() && known_red.is_none() {
-        rerun_failed_tests(
-            host,
-            &workspace_path,
-            commit,
-            &context.run_id,
-            run,
-            check.as_ref(),
-        )?
-    } else {
-        None
-    };
-    let red = check.as_ref().is_some_and(|check| check.reproduces(run));
     let log_path = format!("validation/{}/{index}.failed.json", context.claim_id);
     let base_path = format!("validation/{}/{index}.baseline.json", context.claim_id);
-    let log = FailureLog {
-        run,
-        run_id: &context.run_id,
+    let rerun_path = format!("validation/{}/{index}.rerun.json", context.claim_id);
+    let lane = Lane {
+        workspace_path,
         tested_head: commit,
         base_sha: Some(&candidate.base.commit),
-        baseline: check.as_ref(),
-        baseline_path: Some(&base_path),
-        flaky: rerun.as_ref().and_then(|rerun| rerun.flaky.as_ref()),
-        known_red: known_red.is_some(),
-        network_transient: run.network_evidence.is_some(),
-    }
-    .record(json!({
-        "role": "candidate",
-        "workspace_id": context.workspace_id,
-        "task_id": context.task_id,
-        "claim_id": context.claim_id,
-        "machine_id": context.machine_id,
-    }));
+        run_id: &context.run_id,
+        replay,
+        candidate_log: &log_path,
+        baseline_log: &base_path,
+        rerun_log: &rerun_path,
+    };
+    let judged = Evaluation::judge(host, &lane, run)?;
+    let log = judged.failure_log(
+        &lane,
+        run,
+        json!({
+            "role": "candidate",
+            "workspace_id": context.workspace_id,
+            "task_id": context.task_id,
+            "claim_id": context.claim_id,
+            "machine_id": context.machine_id,
+        }),
+    );
     // The logs are evidence for whoever reads the owner's task; failing to
     // deliver them must not hide the typed failure itself.
-    let rerun_path = format!("validation/{}/{index}.rerun.json", context.claim_id);
     let mut logs = vec![(&log_path, log)];
-    if let Some(rerun) = &rerun {
-        logs.push((&rerun_path, rerun_log(rerun, &context.run_id, commit)));
+    if let Some(rerun) = judged.rerun_record(&lane) {
+        logs.push((&rerun_path, rerun));
     }
-    if let Some(check) = &check {
-        logs.push((&base_path, check.log(&context.run_id)));
+    if let Some(baseline) = judged.baseline_record(&lane) {
+        logs.push((&base_path, baseline));
     }
     for (path, content) in logs {
         if let Err(error) = serde_json::to_vec(&content)
@@ -638,55 +627,22 @@ fn claim_failure<H: ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment
             );
         }
     }
-    if let Some(known_red) = known_red {
-        return Ok((Some(known_red), None));
+    if judged.failed(run) {
+        return Err(judged.into_failure(&lane, run, || claimed_base_ref(context, input)));
     }
-    if let Some(record) = rerun.as_ref().and_then(|rerun| rerun.flaky.as_ref()) {
-        require_clean_candidate(&host.process_env(), &workspace_path, candidate)?;
-        return Ok((None, Some(record.clone())));
+    let record = judged.flaky().cloned();
+    if let Some(known) = judged.known_red {
+        return Ok((
+            Some(HandoffKnownRed {
+                base_sha: known.base_sha,
+                selection: run.selection().cloned(),
+                failures: known.failures,
+            }),
+            None,
+        ));
     }
-    let evidence = format!(
-        "Candidate log: `{log_path}`; base log: {}. Candidate rerun log: {}.",
-        check
-            .as_ref()
-            .map_or_else(|| "not run".to_string(), |_| format!("`{base_path}`")),
-        rerun
-            .as_ref()
-            .map_or_else(|| "not run".to_string(), |_| format!("`{rerun_path}`"))
-    );
-    let verdict = check
-        .as_ref()
-        .map_or("not checked", |check| check.decision());
-    if let Some(failure) = run.coverage_failure_with_evidence(commit, replay, verdict, &evidence) {
-        return Err(failure);
-    }
-    if run.missing_tool.is_some() || run.infrastructure_failure.is_some() {
-        return Err(run.failure(commit, verdict, &evidence));
-    }
-    if let Some(check) = check.as_ref().filter(|_| red) {
-        let hold = BaselineRedHold {
-            base_ref: claimed_base_ref(context, input)?,
-            base_sha: check.base_sha.clone(),
-            command: run.command.clone(),
-            run_id: context.run_id.clone(),
-            selection: run.selection().cloned(),
-            failures: check.failures(),
-        };
-        return Err(baseline_red_failure(&hold, run, commit, &evidence));
-    }
-    // Still unable to reach the network after its retries, the command said
-    // nothing about the candidate [ORB-14257].
-    if let Some(network) = &run.network_evidence {
-        let network = orbit_types::workflow::neutralize_control_plane_markers(network);
-        return Err(OrbitError::Execution(format!(
-            "{TRANSIENT_FAILURE_MARKER} {} Could not reach the network after {} retries ({}); \
-             the candidate was not judged.",
-            run.failure_summary(commit, verdict, &evidence),
-            run.network_retries,
-            bounded_validation_text(&network, 1024)
-        )));
-    }
-    Err(candidate_failure(run, commit, check.as_ref(), &evidence))
+    require_clean_candidate(&host.process_env(), workspace_path, candidate)?;
+    Ok((None, record))
 }
 
 /// The base ref this claim synchronized onto, as the owner names it.

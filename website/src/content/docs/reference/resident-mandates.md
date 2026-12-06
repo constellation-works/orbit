@@ -6,8 +6,13 @@ description: "Start a resident under a mandate, grant and narrow its authority, 
 A resident is an orchestrator agent that Orbit wakes in bounded cycles to work
 toward a goal. Its mandate is an assignment task tagged `resident` with a
 `resident/mandate.json` artifact. Its authority, the rights and workspaces it
-may use, is a separate record that starts empty: a human widens it, and anyone
-who can write the assignment task can narrow it.
+may use, is a separate record. A mandate you file by hand starts with an empty
+authority: a human widens it, and anyone who can write the assignment task can
+narrow it. A keeper-opened shift of a [standing seat](#standing-seats) can
+instead inherit [`resident.default_rights`](/reference/config/#settable-keys).
+That key defaults to empty, so a shift opened with that default starts
+observe-only. Changing the key affects future shifts; grant rights on an
+existing mandate to widen it.
 
 ## Start a resident
 
@@ -66,7 +71,8 @@ The crew must be a name from your `[crews]` table in
 | `crew` | Yes | The name of a configured crew. |
 | `cadence.heartbeat_minutes` | Yes | An integer of at least 5 and at least `floor_minutes`: the most minutes between heartbeat checks. |
 | `cadence.floor_minutes` | No | An integer of at least 5: the fewest minutes between two cycles. Defaults to `heartbeat_minutes`. Set it lower only when the mandate must react to a change faster than its heartbeat. |
-| `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline` and the assignment moves to review, whether or not the cycle routine runs. |
+| `cadence.sweep_minutes` | No | An integer of at least `floor_minutes`. When no model cycle has started for this long, the mandate is due with reason `sweep` and a model cycle starts even if nothing changed. It is independent of the heartbeat and of changes, and waits for the floor and for no live cycle like any other wake. A heartbeat due in the same check also starts a model cycle. An unchanged heartbeat check starts no model and does not reset this clock. Unset means no sweep. |
+| `deadline` | No | An RFC 3339 instant. When it passes, the mandate ends with reason `deadline`, whether or not the cycle routine runs. The assignment moves to review, except a routine shift of a standing seat (`resident.seats`): that assignment is archived, and its notes, open requests and planned wake carry into the next shift. Review is still required when a blocking request is open, the last checkpoint is `incomplete`, or an operator stops the mandate. |
 | `watch` | No | `tasks` (task IDs) and `tags` whose changes wake the resident: any change to these tasks counts. Both default to empty. |
 | `continuity` | No | `prefer` (default) resumes the provider conversation when the adapter can. `off` starts every cycle fresh. |
 | `probe` | No | Boolean, default `false`: whether the mandate runs interactively as a probe. |
@@ -98,9 +104,13 @@ operator-only.
 
 Each checkpoint plans the next check in `next_wake.not_before`, clamped between
 the cadence floor and heartbeat after the last cycle started. A cycle that
-ended `incomplete` waits for the heartbeat. An unchanged heartbeat-only check
-writes an `unchanged` checkpoint without starting a model cycle. Changed wake
-items, open requests, deadlines, a mandate reopened after a handoff and other wake reasons still run a cycle.
+ended `incomplete` has its planned next wake ignored, so the heartbeat is its
+planned check. Ignoring that planned wake does not suppress the other wake
+reasons: a change, a sweep, a deadline or a control action still wakes the
+mandate, subject to the floor and to no live cycle. An unchanged heartbeat-only
+check writes an `unchanged` checkpoint without starting a model cycle. Changed
+wake items, open requests, deadlines, a mandate reopened after a handoff, a
+sweep and other wake reasons still run a cycle.
 
 ## Inspect a mandate
 
@@ -108,11 +118,17 @@ items, open requests, deadlines, a mandate reopened after a handoff and other wa
 orbit resident list
 orbit resident list --all
 orbit resident show <task id>
+orbit resident show <seat name>
 ```
 
-`list` prints each mandate's task ID, state, effective rights and workspaces,
-open grant requests and goal. Mandates whose assignment is done, archived or
-rejected appear only with `--all`. `show` reports one mandate in full.
+`list` prints each mandate's task ID, seat when the mandate names one, state,
+effective rights and workspaces, open grant requests and goal. It also prints
+the selected workspace's configured standing seat, if present, even when it is
+empty. Mandates whose assignment is done, archived or rejected appear only
+with `--all`; this filter affects mandate rows only, not the seat row or
+workspace scope. `show` reports
+one mandate in full, or one standing seat. A seat name with a live mandate is
+that mandate. A seat with none is the empty-seat state below.
 
 | State | Meaning |
 |---|---|
@@ -131,8 +147,65 @@ record, unchanged and with no time field, or null. It can be a heartbeat `unchan
 the record belongs to, not the time it was written. `latest_checkpoint_at` is that checkpoint comment's write time,
 a top-level field, and is null when the mandate has no checkpoint.
 `mandate_error` or `authority_error` appears when that record cannot be read.
-`list --json` adds each mandate's deadline, authority revision and `stalled`
-flag.
+`list --json` adds each mandate's `seat` when it has one, deadline, authority
+revision and `stalled` flag, and a `seats` array with zero or one row for the
+selected workspace's configured standing seat. The row is included even when
+that seat has no live mandate. `show <seat name> --json` for a seat with no
+live mandate has null
+`task_id` and null `mandate`. Its `state` is the empty-seat state, and
+`state_reason` says why.
+
+## Standing seats
+
+A standing seat is a workspace name in
+[`resident.seats`](/reference/config/#settable-keys), mapped to the crew that
+works that shift. `orbit resident show` takes that name in place of a mandate
+task id. `orbit resident list` includes the selected workspace's seat, if
+configured, whether or not a mandate is live.
+
+| Empty-seat state | Meaning |
+|---|---|
+| `between_shifts` | No live mandate. The keeper is off, waiting for the next shift, or waiting for its next tick. |
+| `paused` | The seat is paused. The keeper does not open the next shift. |
+| `stopped` | An operator stopped the seat's mandate. The seat stays empty until `resume` names the seat. |
+| `fill_failed` | The keeper could not open the shift, and no mandate is live. Attention reports this as `resident_stalled` with `seat_unfilled`, while `resident.keeper.enabled` is on. |
+
+A seat with a live mandate is not empty. `show` returns that mandate, not the
+empty-seat object, and the seat's `task_id` is the mandate's ID. Its seat status
+is `filled` once the keeper's opening has finished, meaning a keeper success audit
+exists for the mandate. That holds even when the seat record lacks the opening
+marker, which the keeper writes on a later tick.
+
+While the opening is unfinished, the seat is `fill_failed`, not `filled`. This
+covers a shift the keeper attached with no success audit yet, and a shift whose
+last keeper fill attempt recorded an error. `show` returns the mandate with a
+nested `seat_status` whose `status` is `fill_failed`, whose `stalled` is true
+and whose `reason` says why. `list` keeps the task ID on the seat row. With
+`resident.keeper.enabled` off, the seat still reports `fill_failed` with the
+same task ID, but attention does not raise it. A paused seat reports its live
+mandate as `filled` with `seat_status.paused` set, even while the opening is
+unfinished.
+
+`pause` and `resume` are the controls that take a seat name. `stop`, `wake`,
+`takeover` and `release` still need the mandate's task id. Pausing the seat
+stops the keeper from opening the next shift and pauses an active live mandate
+on that seat. Stopping the mandate (`stop` on its task id) leaves the seat
+empty. Resume it with the seat name, not the ended task:
+
+```bash
+orbit resident control <seat name> resume --reason "The next shift can open"
+```
+
+That resume lifts the stop. The keeper may open the next shift. It does not
+reopen the mandate you stopped.
+
+The shift keeper grants a new shift
+[`resident.default_rights`](/reference/config/#settable-keys). The default is
+an empty list, so a keeper-opened shift starts observe-only unless an operator
+has set rights there. Those rights are the shift's starting authority. A
+mandate you file yourself does not inherit them: its authority stays empty
+until a human grants rights on that assignment. You can still narrow or widen
+a keeper-opened shift the same way as any other mandate.
 
 ## Authority
 
@@ -145,10 +218,19 @@ flag.
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
 | `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run, reads the workspace's drain claims and recovers an abandoned claim. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
+| `answer_triage` | Choose the recommended answer to an eligible final-recovery block-triage request with only routine or reversible options. |
+| `jobs` | Invoke a catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel`, in a covered workspace. Resident cycle and drain jobs stay out of reach. |
+| `config` | Set one configuration key in a covered workspace's `config.toml` with `orbit.config.set`: `key` is a plain dotted string, `value` and `old_value` are each JSON text (`old_value` is `null` when the key is unset). Keys under `consensus`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`. |
+| `auto_task` | Authorize `orbit.auto_task.add` to create an auto-task definition or `orbit.auto_task.update` to update one in a covered workspace. The cycle activity's tool policy must also admit the call. Both operations default to leader approval. Approval only records the authorization: the resident must then repeat the same call with the same input while the approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. |
 
 The effective authority is what the resident can act on now: the granted
 rights, in the granted workspaces that the mandate also lists. It is empty for
-an `ended` or `invalid` mandate.
+an `ended` or `invalid` mandate. A mandate filed by hand also starts with no
+rights. A keeper-opened standing-seat shift starts from
+[`resident.default_rights`](/reference/config/#settable-keys), which defaults
+to an empty list. Changes to the key apply to future shifts; grant rights on
+an existing mandate to widen it.
+See [Standing seats](#standing-seats).
 
 With `promote_held`, a cycle can approve bug, refactor and chore proposals.
 The `breaking-change`, `design` and `no-drain` tags exclude a proposal. Each
@@ -225,7 +307,8 @@ decision allows source recovery only when it is a block-triage request raised
 by final recovery, has at least one answer, requires no human action, and both
 the request and every answer have routine or reversible risk. No answer may
 have an archive, reject or land action, even if its risk is reversible.
-Decision answers stay with the operator.
+With `answer_triage`, a cycle may choose the recommended answer to such a
+request; other decision answers stay with the operator.
 
 `recover` also frees a task whose drain claim was abandoned. The cycle reads
 `orbit.drain.claims` for the mandate's own workspace, then calls
@@ -254,6 +337,16 @@ refused as `resident_scope_refused`, and any update carrying `rehome_to` (or
 `move`) is refused as `resident_tool_refused` regardless of granted rights;
 moving friction records between workspaces stays with the operator and the
 curation pass.
+
+With `jobs`, a cycle can invoke a catalog job or cancel a run, but only in a
+covered workspace. `orbit.pipeline.invoke` takes an `input` object, or
+`default_input: true` to run the job with its defaults. `orbit.pipeline.cancel`
+takes the `run_id` with `confirm: true`. A cycle cannot invoke a resident cycle
+or drain job, or cancel a run of one. The default-input form also refuses a
+subroutine, a disabled job, a task-delivery job and a `workspace_`, `epic_` or
+`task_` job other than the task pilot; those need their ordinary route. Under
+the shipped consensus, a `store_gc_pipeline` invocation needs approval first;
+see [Decision channels](/how-to/decision-channels/).
 
 | Caller | Widen | Narrow |
 |---|---|---|
@@ -343,10 +436,11 @@ with operator capability. See [MCP integration](/how-to/mcp-integration/#toolset
 |---|---|
 | `orbit.resident.grant` | `task_id`, `add`, `workspaces` (`--add-workspace`), `remove`, `drop_workspaces`, `deadline`, `quote` |
 | `orbit.resident.relay` | `task_id`, `quote`, `source`, `request_id`, `reverses` |
-| `orbit.resident.control` | `task_id`, `action`, `reason`, `status_request`, `by_session` |
-| `orbit.resident.list` | `include_ended` (`--all`) |
+| `orbit.resident.control` | `task_id` (a mandate task, or a seat name for `pause` and `resume`), `action`, `reason`, `status_request`, `by_session` |
+| `orbit.resident.show` | `task_id` (a mandate task or a configured seat name) |
+| `orbit.resident.list` | Lists mandates and the selected workspace's configured seat, if present, even when empty. `include_ended` (`--all`) includes assignments in done, archived or rejected status without changing workspace scope. |
 
-The toolset also carries `orbit.resident.show`, `orbit.resident.checkpoint`,
+The toolset also carries `orbit.resident.checkpoint`,
 `orbit.resident.metrics`, `orbit.resident.digest`, `orbit.evolution.add`,
 `orbit.evolution.list` and `orbit.evolution.show`.
 
@@ -402,6 +496,8 @@ relay to an ended mandate.
 ```bash
 orbit resident control <task id> pause --reason "Holding while the release is cut"
 orbit resident control <task id> resume --reason "Release is out"
+orbit resident control <seat name> pause --reason "Hold the night shift"
+orbit resident control <seat name> resume --reason "The next shift can open"
 orbit resident control <task id> wake --status-request --reason "Where does slice 3 stand?"
 orbit resident control <task id> takeover --by-session <session> --reason "I'll drive this one"
 orbit resident control <task id> release --reason "Back to you"
@@ -417,12 +513,26 @@ orbit resident control <task id> stop --reason "Goal dropped"
 | `takeover` | `active`, `paused` | `taken_over` | No cycle fires. Records who took over. |
 | `release` | `taken_over` | `active` | Due on the next tick. The cycle reads comments written during the takeover as new. |
 
-`--reason` is required. Any caller that can write the assignment may call
+`--reason` is required. `pause` and `resume` accept a configured seat name in
+place of the task id. `stop`, `wake`, `takeover` and `release` need the
+mandate's task id. Any caller that can write the assignment may call
 `control`, because no action widens authority. An action that does not fit the
 current state is refused. A live cycle is never interrupted: it writes its
-checkpoint and ends at its boundary. Each action appends a `resident_control`
-event to the assignment's history. If `stop` cannot hand the assignment off,
-the reply says why, and you move the assignment yourself.
+checkpoint and ends at its boundary.
+
+On a mandate task id, the action appends a `resident_control` event to that
+assignment's history. The reply is the task id, the action, the state it left,
+when it took effect and who called it. `stop` of a seat's mandate leaves the
+seat empty until `resume` names the seat. If `stop` cannot hand the assignment
+off, the reply says why, and you move the assignment yourself.
+
+On a seat name, pausing stops the keeper from opening the next shift and
+pauses an active live mandate on that seat. When that pause or a resume moves
+a live mandate, the reason is in that mandate's history and the reply includes
+the seat and that task id. When no live mandate is moved, the reason is stored
+on the seat, not in a task history. The reply includes the seat and the live
+mandate task id if one exists, or a null task id if the seat is empty. Resume of a stopped seat is that empty-seat path: it lifts the
+stop so the keeper may open the next shift.
 
 ## Stalled residents
 
@@ -437,6 +547,16 @@ An `active` mandate is stalled when any of these holds:
 `orbit resident show`, `list` and `digest` report the same flag. Next, run
 `orbit resident control <task id> wake --status-request`. With the routine
 disabled, `wake` cannot start a cycle: enable the routine or stop the mandate.
+
+A standing seat the keeper could not fill, including an attached shift whose
+opening is unfinished, is the same attention kind, with `seat_unfilled`, and it
+is not a stalled mandate. Attention raises it only while
+`resident.keeper.enabled` is on. It names the seat, not a task. Inspect it with
+`orbit resident show <seat name>`. To hold it until the configuration is fixed,
+pause the seat:
+`orbit resident control <seat name> pause --reason "..."`. Waking a mandate
+does not fill the seat, and the seat pause is not the action for a stalled
+mandate.
 
 ## Record a checkpoint
 

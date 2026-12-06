@@ -3,8 +3,6 @@
 //! only an operator closes it; no experiment arm may draw it; and crew
 //! analytics leave it out.
 
-use std::path::{Path, PathBuf};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::agent::AgentQuery;
@@ -12,9 +10,9 @@ use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::app::run::TaskPilotSubmitError;
-use orbit_core::application::task::{
-    TaskAddParams, TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskUpdateAuthority, TaskWriteScreen};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::crew::BundleCrews;
 use orbit_core::unit::crew_pool;
@@ -25,6 +23,7 @@ use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::{JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::git_test_support;
@@ -81,8 +80,9 @@ impl HumanCrewFixture {
     }
 
     fn task_in(&self, title: &str, crew: Option<&str>, status: TaskStatus) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Fixture work".into(),
                 acceptance_criteria: vec!["Done".into()],
@@ -91,10 +91,11 @@ impl HumanCrewFixture {
                 crew: crew.map(str::to_string),
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     }
 
     /// The operator surfaces' status write (`orbit task update --status`, the
@@ -104,19 +105,19 @@ impl HumanCrewFixture {
         task: &str,
         status: TaskStatus,
     ) -> Result<Task, orbit_common::OrbitError> {
-        self.runtime
-            .update_task_screened(
-                task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(false),
-                TaskUpdateAuthority::Lifecycle,
-                None,
-                None,
-            )
-            .map(|written| written.task)
+        task::update_task_screened(
+            &self.runtime,
+            task,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(false),
+            TaskUpdateAuthority::Lifecycle,
+            None,
+            None,
+        )
+        .map(|written| written.task)
     }
 
     fn update(&self, input: Value) -> Result<Value, orbit_common::OrbitError> {
@@ -179,13 +180,16 @@ fn an_agent_cannot_close_a_human_crew_task_and_an_operator_can() {
         "{refusal}"
     );
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Review
     );
 
     fx.update(json!({ "id": task, "status": "done" }))
         .expect("the operator closes it");
-    assert_eq!(fx.runtime.get_task(&task).unwrap().status, TaskStatus::Done);
+    assert_eq!(
+        task::get_task(&fx.runtime, &task).unwrap().status,
+        TaskStatus::Done
+    );
 }
 
 /// A human crew's task is operator work done outside any pipeline, so the
@@ -226,7 +230,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
         let refusal = attempt.expect_err("the tool surface keeps the lifecycle");
         assert!(refusal.to_string().contains(expected), "{refusal}");
         assert_eq!(
-            fx.runtime.get_task(&task).unwrap().status,
+            task::get_task(&fx.runtime, &task).unwrap().status,
             TaskStatus::Proposed
         );
     }
@@ -235,7 +239,7 @@ fn an_operator_moves_a_human_crew_task_to_any_status_and_an_agent_cannot() {
         .operator_status(&task, TaskStatus::Done)
         .expect("the operator closes a proposed human-crew task directly");
     assert_eq!(done.status, TaskStatus::Done);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -296,7 +300,11 @@ fn the_task_pilot_never_assesses_a_human_crew_task() {
     };
     assert_eq!(refusal.code(), "task_pilot_human_crew");
     // Nothing was recorded on the task: no assessment, warning or hold.
-    assert!(fx.runtime.get_task_comments(&human).unwrap().is_empty());
+    assert!(
+        task::get_task_comments(&fx.runtime, &human)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// [ORB-23955] A task-pilot run whose task crew is human does not fail at
@@ -354,8 +362,7 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         .expect("the human task is reported as excluded");
     assert_eq!(held["reason"], "human_crew", "{held}");
     assert!(
-        fx.runtime
-            .get_task_history(&human)
+        task::get_task_history(&fx.runtime, &human)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_unresolved"),
@@ -474,7 +481,9 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
         "the agent task is still selected: {prepared:#}"
     );
     assert!(
-        fx.runtime.get_task_comments(&human).unwrap().is_empty(),
+        task::get_task_comments(&fx.runtime, &human)
+            .unwrap()
+            .is_empty(),
         "pilot records nothing on the human-crew task"
     );
 

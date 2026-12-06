@@ -1,13 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_CHECK_REPAIR_MARKER, PrAutoFixAttempt};
 
-use super::super::answers::{CheckState, PullRequestStatus};
-use super::super::merge_state::{BlockedCheckRefusal, blocked_checks};
-
-/// Polls a `BLOCKED` head with no failed and no running check is waited on
-/// before it counts as blocked: a freshly published head can report no
-/// checks until the provider queues them.
-pub(in crate::executor::automation::vcs::pr) const UNSETTLED_BLOCKED_POLLS: u32 = 4;
+use crate::executor::automation::vcs::pr::delivery::UNSETTLED_BLOCKED_POLLS;
+use crate::executor::automation::vcs::pr_answers::answers::{CheckState, PullRequestStatus};
+use crate::executor::automation::vcs::pr_answers::merge_state::{
+    BlockedCheckRefusal, blocked_checks,
+};
 
 /// A gate refusal forbids infrastructure recovery as well as source repair;
 /// unsatisfied checks alone may still allow bounded infrastructure recovery.

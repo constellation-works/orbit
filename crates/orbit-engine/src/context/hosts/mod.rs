@@ -27,9 +27,9 @@ pub use recovery::{
     CompletionObservationAdmission, CompletionOwnerLiveness, FinalRecoveryAdmission,
     FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied,
     PrAutoFixAdmission, PrAutoFixRequest, PublishedCompletionObservation,
-    RebaseRecoveryAttemptScope, STEP_RECOVERY_DECISION_SCHEMA_VERSION, StepRecoveryAdmission,
-    StepRecoveryDecisionRead, StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
-    StepRecoveryVerdict, admit_published_completion_observation,
+    RebaseRecoveryAttemptScope, STEP_RECOVERY_DECISION_SCHEMA_VERSION, StepRecoveryDecisionRead,
+    StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict,
+    admit_published_completion_observation,
 };
 pub use revalidation::{GeneratedPath, UnlockedPathValidation, ValidatedTree};
 pub use review::{

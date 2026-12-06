@@ -10,8 +10,8 @@ use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::resident;
 use crate::app::run::attach_script_files;
+use crate::app::task;
 use crate::app::task::pilot as task_pilot;
-use crate::application::task::{blocked_recovery, escalation_triage_steps};
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
@@ -161,12 +161,6 @@ pub(crate) fn run_deterministic(
                 "slept_seconds": started_at.elapsed().as_secs_f64(),
             }))
         }
-        // The weekly crew memory dreaming mint: a no-op that names its gate
-        // while no memory experiment is running.
-        CoreDeterministicAction::CrewMemoryDream => {
-            crate::app::crew_memory::crew_memory_dream(runtime)
-                .map_err(|error| DispatchError::action_failed(action, error.to_string()))
-        }
         // Publish only this workspace, with an explicit successful skip when unbound.
         CoreDeterministicAction::TaskPublication => runtime
             .run_task_publication()
@@ -261,7 +255,7 @@ pub(crate) fn run_deterministic(
         // Select the held pilot assessments an escalation triage run reads
         // and draw each one's hard-tier triager; the triager records its own
         // decision through `orbit.task.block_triage`.
-        CoreDeterministicAction::PrepareEscalationTriage => escalation_triage_steps::prepare(
+        CoreDeterministicAction::PrepareEscalationTriage => task::prepare_escalation_triage_step(
             runtime,
             action,
             input,
@@ -287,12 +281,18 @@ pub(crate) fn run_deterministic(
         // Re-check one blocked task's episode and open a detached base
         // checkout for final recovery, then apply its decision through the
         // shared final-recovery applier and remove that checkout.
-        CoreDeterministicAction::PrepareBlockedTaskRecovery => {
-            blocked_recovery::steps::prepare(runtime, action, input, recovery_run_id(&tool_context))
-        }
-        CoreDeterministicAction::ApplyBlockedTaskRecovery => {
-            blocked_recovery::steps::apply(runtime, action, input, recovery_run_id(&tool_context))
-        }
+        CoreDeterministicAction::PrepareBlockedTaskRecovery => task::prepare_blocked_recovery_step(
+            runtime,
+            action,
+            input,
+            recovery_run_id(&tool_context),
+        ),
+        CoreDeterministicAction::ApplyBlockedTaskRecovery => task::apply_blocked_recovery_step(
+            runtime,
+            action,
+            input,
+            recovery_run_id(&tool_context),
+        ),
         // Run a held candidate's named Linux CodeQL check at the held commit
         // and attach its log, plus the result when it passed; receipt queues
         // a fresh review.
@@ -308,7 +308,7 @@ pub(crate) fn run_deterministic(
         // required command on a base tip with no recorded result. Only a
         // detached refresh run reaches this; the clock tick never does.
         CoreDeterministicAction::RefreshBaselineHolds => {
-            crate::application::task::refresh_baseline_holds_step(runtime, action)
+            crate::app::task::refresh_baseline_holds_step(runtime, action)
         }
         // [ORB-11333] Reserve a fresh reviewer start for the committed,
         // base-synchronized candidate and hand it a pinned manifest; then

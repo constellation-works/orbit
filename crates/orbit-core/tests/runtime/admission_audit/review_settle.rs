@@ -1,15 +1,15 @@
 //! Settling released attempts, drifted reports, bundle reports, and the
 //! three outcomes of a reviewer that fixes its own findings [ORB-13989].
 
-use std::fs;
-
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_engine::DispatchError;
 use orbit_types::workflow::{
     FindingDisposition, NegativeControl, REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewFinding,
     ReviewGateRefusal, ReviewValidation, ReviewVerdict, ValidationOutcome, ValidationRole,
 };
 use serde_json::json;
+use std::fs;
 
 use super::review_support::{
     BEFORE_PR, counterfactual, gated_bundle_fixture, gated_fixture, git, report, write_report,
@@ -602,10 +602,7 @@ fn a_repaired_target_restores_only_on_the_attempts_own_repair() {
             "{name}: the commit is no repair of this attempt: {error}"
         );
         assert!(
-            gated
-                .fixture
-                .runtime
-                .get_task_artifact(&gated.task_id, REVIEW_GATE_ARTIFACT)
+            task::get_task_artifact(&gated.fixture.runtime, &gated.task_id, REVIEW_GATE_ARTIFACT)
                 .expect("read")
                 .is_none(),
             "{name}: no certificate rests on a repair the host did not record"

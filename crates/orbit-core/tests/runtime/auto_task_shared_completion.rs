@@ -1,10 +1,8 @@
 //! Compatible jobs share a child without sharing their durable obligations.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use chrono::{Duration, Utc};
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::ScriptGrantOptions;
 use orbit_engine::Recovery;
@@ -19,6 +17,8 @@ use orbit_types::workflow::{
     AutoTaskRunCheckpoint, AutoTaskStepRecord, AutoTaskStepStatus, JobRunState, PipelineState,
 };
 use serde_json::json;
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub(super) const TARGET: &str = "full-qa-sweep";
 
@@ -287,32 +287,32 @@ pub(super) fn complete_with_evidence(
         },
         "artifacts": [{"path": "report.json", "sha256": orbit_common::security::release::sha256_hex(report.as_bytes())}],
     });
-    runtime
-        .force_update_task_with_identity(
-            child,
-            TaskUpdateParams {
-                job_run_id: Some(Some(execution.run_id.clone())),
-                upsert_artifacts: vec![
-                    TaskArtifact::from_text("report.json", report),
-                    TaskArtifact::from_text("evidence.json", candidate.to_string()),
-                ],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
-    runtime
-        .force_update_task_with_identity(
-            child,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        runtime,
+        child,
+        TaskUpdateParams {
+            job_run_id: Some(Some(execution.run_id.clone())),
+            upsert_artifacts: vec![
+                TaskArtifact::from_text("report.json", report),
+                TaskArtifact::from_text("evidence.json", candidate.to_string()),
+            ],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    task::force_update_task_with_identity(
+        runtime,
+        child,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     execution.run_id
 }
 
@@ -387,7 +387,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
     ));
     let branch = format!("refs/heads/{}", runtime.workflow_base_branch());
     git(&runtime, &["update-ref", &branch, &revision]);
-    assert_eq!(runtime.list_tasks().unwrap().len(), 1);
+    assert_eq!(task::list_tasks(&runtime).unwrap().len(), 1);
 
     let execution = complete_with_evidence(&runtime, &child, &consumers[0].0, &revision);
     orbit_core::test_support::with_completion_adapter_run(adapter, || {
@@ -437,7 +437,7 @@ fn compatible_jobs_accept_one_child_and_reject_other_inputs() {
         }
     });
     assert_eq!(
-        runtime.list_tasks().unwrap().len(),
+        task::list_tasks(&runtime).unwrap().len(),
         1,
         "acceptance never remints"
     );

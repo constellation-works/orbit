@@ -14,10 +14,11 @@ use orbit_types::workflow::DeliveryRefusal;
 use std::path::Path;
 
 use super::super::remote_probe::{exact_remote_ref_sha, remote_ref_output};
-use super::answers::PullRequestStatus;
-use super::delivery::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 const MAX_STALE_HEAD_REREADS: u32 = 3;
+
 const MAX_STALE_HEAD_WAIT_SECONDS: u64 = 60;
 
 pub(super) struct HeadLag {

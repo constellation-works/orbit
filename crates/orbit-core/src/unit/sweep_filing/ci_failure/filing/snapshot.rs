@@ -14,7 +14,7 @@ use super::super::cancellation::{
 };
 use super::super::cluster::FailureCluster;
 use super::super::evidence::{
-    DeferredFailure, NOT_INVESTIGATED_MESSAGE, audit_summary, deferral_audit,
+    CapturedFailure, DeferredFailure, NOT_INVESTIGATED_MESSAGE, audit_summary, deferral_audit,
     exclude_already_repaired, normalize_retryable_error, partition_retryable_errors,
     repaired_audit, retryable_pipeline_error, run_id_key, single_retryable_error,
     split_deferred_failures,
@@ -27,7 +27,7 @@ use super::{
     OUTCOME_HINT_RATE_LIMITED, SUPPORTED_SCHEMA_VERSION,
 };
 use crate::OrbitRuntime;
-use crate::application::task::TaskAddParams;
+use crate::app::task::TaskAddParams;
 use crate::unit::sweep_filing::bounded_u64;
 use crate::unit::sweep_filing::ci_failure::dependency_fold::{
     IncompleteWaiter, split_waiters_of_deferred_leaves,
@@ -47,7 +47,7 @@ pub(super) struct FilingSnapshot<'a> {
     pub(super) capability: Value,
     pub(super) max_tasks: usize,
     pub(super) audit: Value,
-    pub(super) complete: Vec<Value>,
+    pub(super) complete: Vec<CapturedFailure>,
     pub(super) deferred: Vec<DeferredFailure>,
     pub(super) incomplete_waiters: Vec<IncompleteWaiter>,
     pub(super) evidence_incomplete: Vec<Value>,
@@ -164,6 +164,8 @@ where
             .cloned()
             .unwrap_or_default(),
     );
+    let failures: Vec<CapturedFailure> =
+        failures.into_iter().map(CapturedFailure::decode).collect();
     let audit = audit_summary(evidence, &failures);
     // Version-1 snapshots emitted `query_errors`. Treat them with the repaired
     // contract when an older collect step is still paired with this filer.
@@ -183,10 +185,11 @@ where
     // its own reason; one that already has a recorded cause keeps that cause
     // rather than being restated generically.
     for failure in &failures {
-        if failure.get("investigated").and_then(Value::as_bool) == Some(true) {
+        let row = &failure.row;
+        if row.get("investigated").and_then(Value::as_bool) == Some(true) {
             continue;
         }
-        let run_id = run_id_key(failure);
+        let run_id = run_id_key(row);
         if run_id
             .as_ref()
             .is_some_and(|run_id| run_errors.contains_key(run_id))
@@ -198,8 +201,8 @@ where
             CiErrorOperation::CurrentFailureNotInvestigated,
             NOT_INVESTIGATED_MESSAGE,
         )
-        .with_run_id(failure.get("run_id"))
-        .with_job_id(failure.get("job_id"));
+        .with_run_id(row.get("run_id"))
+        .with_job_id(row.get("job_id"));
         retryable_errors.push(error.clone());
         match run_id {
             Some(run_id) => run_errors.entry(run_id).or_default().push(error),
@@ -282,7 +285,10 @@ where
     // how that mixed state would read as a clean `no_current_failure` instead
     // of the retryable gap it is: surface it as its own deferred entry so the
     // run ID and reason stay visible for a later sweep.
-    let matched_run_ids: BTreeSet<String> = failures.iter().filter_map(run_id_key).collect();
+    let matched_run_ids: BTreeSet<String> = failures
+        .iter()
+        .filter_map(|failure| run_id_key(&failure.row))
+        .collect();
     let evidence_deferred = evidence
         .get("deferred")
         .and_then(Value::as_array)

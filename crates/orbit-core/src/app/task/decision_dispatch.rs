@@ -9,6 +9,7 @@ use super::{
     AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
     DecisionSubmitParams,
 };
+use super::{TaskPluginApplyPort, TaskResidentPort};
 use super::{decision_request_json, raise_plugin_decision};
 use crate::OrbitRuntime;
 use crate::runtime::authorization::resolved_caller_capabilities;
@@ -39,7 +40,7 @@ pub(super) fn dispatch(
             super::list_decision_requests_projected(runtime, &query, DecisionListProfile::Tool)
         }
         DecisionVerb::Show => {
-            super::decision_request_shown(runtime, &input.required_string("id")?)
+            super::decision_request_shown(runtime, &input.required_string("id")?, None)
         }
         DecisionVerb::Raise => {
             let options = input
@@ -66,7 +67,7 @@ pub(super) fn dispatch(
             Ok(value)
         }
         DecisionVerb::PluginRaise => raise_plugin_decision(runtime, input.as_value(), |plugin| {
-            Ok(crate::app::plugin::workspace_plugin_toggles(runtime)?.get(plugin) != Some(&false))
+            crate::app::port::TaskPluginApply(runtime).plugin_enabled_in_workspace(plugin)
         }),
         DecisionVerb::Digest => {
             let caller = submit_caller(runtime, session_context, agent, model)?;
@@ -101,10 +102,8 @@ pub(super) fn dispatch(
             })?;
             Ok(decision_request_json(&request))
         }
-        // Only an authenticated resident cycle's `answer_triage` call gets
-        // here with a ledger key; core then admits only a qualifying
-        // final-recovery triage request and its recommended answer. The tool
-        // entry refuses every other agent call before dispatch.
+        // The authenticated resident broker supplies a ledger key for both
+        // peer answers and qualifying final-recovery triage answers.
         DecisionVerb::Answer => {
             let key = resident_action_key.ok_or_else(|| {
                 OrbitError::PolicyDenied(
@@ -113,6 +112,11 @@ pub(super) fn dispatch(
                         .into(),
                 )
             })?;
+            if let Some(value) = crate::app::port::TaskResident(runtime)
+                .answer_consensus_as_resident(key, input.as_value())?
+            {
+                return Ok(value);
+            }
             let actor = orbit_types::identity::require_canonical_agent_family(agent, model)?
                 .ok_or_else(|| {
                     OrbitError::CapabilityDenied(
@@ -130,7 +134,8 @@ pub(super) fn dispatch(
             Ok(decision_request_json(&request))
         }
         DecisionVerb::Reverse => Err(OrbitError::PolicyDenied(
-            "reversing a precedent or model answer is the operator's: use `orbit decision reverse`".into(),
+            "reversing a decision answer requires the operator: \
+                    use `orbit decision reverse`".into(),
         )),
         DecisionVerb::RuleAuto => Err(OrbitError::PolicyDenied(
             "setting auto on a decision rule is the operator's: use `orbit decision rule-auto`".into(),

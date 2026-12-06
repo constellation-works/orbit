@@ -7,7 +7,8 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
@@ -36,11 +37,12 @@ fn runtime_on(os: HostOs, labels: &[&str]) -> (TempDir, OrbitRuntime) {
 fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> Task {
     let file = format!(
         "fixture-{}.txt",
-        runtime.list_task_metadata().unwrap().len()
+        task::list_task_metadata(runtime).unwrap().len()
     );
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -51,8 +53,9 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], labels: &[&str]) -> 
             context_files: vec![format!("file:{file}")],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
@@ -226,7 +229,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         "{combined}"
     );
     assert!(
-        runtime.list_tasks().unwrap().is_empty(),
+        task::list_tasks(&runtime).unwrap().is_empty(),
         "nothing was created"
     );
 
@@ -243,8 +246,7 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
         "{update}"
     );
     assert!(
-        runtime
-            .get_task(&valid.id)
+        task::get_task(&runtime, &valid.id)
             .unwrap()
             .requires_labels
             .is_empty()
@@ -261,7 +263,10 @@ fn an_unservable_label_requirement_is_refused_on_add_and_update() {
                     "workspace": workspace}),
             )
             .expect("a servable requirement is stored");
-        assert_eq!(runtime.get_task(&valid.id).unwrap().requires_labels, stored);
+        assert_eq!(
+            task::get_task(&runtime, &valid.id).unwrap().requires_labels,
+            stored
+        );
     }
 }
 
@@ -288,7 +293,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
             if message.contains("no single host carries all of them together")),
         "{retagged}"
     );
-    let stored = runtime.get_task(&labelled.id).unwrap();
+    let stored = task::get_task(&runtime, &labelled.id).unwrap();
     assert_eq!(stored.tags, vec!["os:linux".to_string()]);
     assert_eq!(stored.requires_labels, vec!["gpu".to_string()]);
 
@@ -307,7 +312,9 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
         )
         .expect("a combined edit that stays servable is stored");
     assert_eq!(
-        runtime.get_task(&labelled.id).unwrap().requires_labels,
+        task::get_task(&runtime, &labelled.id)
+            .unwrap()
+            .requires_labels,
         vec!["gpu".to_string()]
     );
 
@@ -326,7 +333,7 @@ fn a_tags_only_update_rechecks_the_stored_label_requirement() {
                 "model": "codex", "workspace": workspace}),
         )
         .expect("clearing the requirement with the retag is stored");
-    let cleared = runtime.get_task(&labelled.id).unwrap();
+    let cleared = task::get_task(&runtime, &labelled.id).unwrap();
     assert!(cleared.requires_labels.is_empty());
     assert_eq!(cleared.tags, vec!["os:macos".to_string()]);
 }

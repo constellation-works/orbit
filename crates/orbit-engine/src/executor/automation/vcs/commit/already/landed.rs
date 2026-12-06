@@ -4,12 +4,19 @@
 //!
 //! `covering_task_id` names this task (same-task retry) or a sibling whose
 //! covering commit already landed the required change on the pinned HEAD.
+//!
+//! When this run's resumed candidate is already that covering commit's
+//! content, an empty declaration is widened from the candidate's own paths
+//! before the covering-scope check. The empty-scope refusal stays when no
+//! such candidate is absorbed.
 
 mod covering_hunk;
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, overlaps};
-use orbit_types::task::Task;
+use orbit_types::task::{
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task,
+};
 use orbit_types::workflow::handoff::{
     AlreadyLandedEvidence as Evidence, already_landed_scope as scope, already_landed_scope_matches,
 };
@@ -26,6 +33,7 @@ use super::super::checkpoint::pinned_object_id;
 use super::super::clean_tree::{Specification, Verifier};
 use super::super::no_diff;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::commit::scope::{self as commit_scope, WideningProvenance};
 use crate::executor::automation::vcs::git;
 
 pub(in crate::executor::automation::vcs::commit) const ARTIFACT: &str = "already-landed.json";
@@ -167,9 +175,15 @@ impl AlreadyLanded {
             ));
         }
         let comments = host.get_task_comments(&task.id)?;
-        let expected_scope = scope(task, &comments);
-        if !already_landed_scope_matches(&evidence.scope, task, &comments, supplied_regression_from)
-        {
+        if let Some(comparable) = scope_mismatch_after_run_widening(
+            host,
+            &evidence.scope,
+            task,
+            &comments,
+            supplied_regression_from,
+            run_id,
+        )? {
+            let expected_scope = scope(&comparable, &comments);
             let refused = Self::refused(scope_changed(&evidence.scope, &expected_scope));
             return Err(match (scope_change, refused) {
                 (ScopeChange::StaleEvidence, OrbitError::Execution(message)) => {
@@ -192,8 +206,11 @@ impl AlreadyLanded {
             return Err(Self::refused("tested HEAD is not the owner-observed base"));
         }
 
+        // One env serves both ancestry reads. A further `.process_env()` here
+        // would raise the architecture ratchet, which admits no new call.
+        let process_env = host.process_env();
         git::git_success(
-            &host.process_env(),
+            &process_env,
             workspace,
             &[
                 "--no-replace-objects",
@@ -209,7 +226,7 @@ impl AlreadyLanded {
             ))
         })?;
         let message = git::git_output(
-            &host.process_env(),
+            &process_env,
             workspace,
             &[
                 "--no-replace-objects",
@@ -224,8 +241,20 @@ impl AlreadyLanded {
                 "covering commit has no matching task delivery marker",
             ));
         }
-        verify_covering_scope(&host.process_env(), task, workspace, &covering, &head)?;
+        // Verify against local anchors from this run's absorbed candidate
+        // when the declaration is empty. A declaration that is already
+        // present stays as the task recorded it. Nothing is persisted until
+        // every check has passed, so a refusal leaves the task untouched.
+        let absorbed = task_with_absorbed_anchors(host, task, workspace, run_id, &head, &covering)?;
+        verify_covering_scope(
+            &host.process_env(),
+            &absorbed.task,
+            workspace,
+            &covering,
+            &head,
+        )?;
         let validation_provenance = verify_checks(host, &evidence, task)?;
+        absorbed.record(host, task, workspace, run_id);
 
         Ok(json!({
             "phase": "commit",
@@ -239,6 +268,193 @@ impl AlreadyLanded {
             "validation_provenance": validation_provenance,
         }))
     }
+}
+
+/// The task `verify_covering_scope` should see, and the candidate paths to
+/// record on the owner's task once the evidence is fully verified.
+struct AbsorbedAnchors {
+    task: Task,
+    paths: BTreeSet<String>,
+}
+
+impl AbsorbedAnchors {
+    fn unchanged(task: &Task) -> Self {
+        Self {
+            task: task.clone(),
+            paths: BTreeSet::new(),
+        }
+    }
+
+    /// Persists the anchors through the delivery commit's governed widening.
+    /// A claim host that persists nothing keeps verifying against the local
+    /// anchors alone.
+    fn record<H: RunLifecycle + ?Sized>(
+        &self,
+        host: &H,
+        task: &Task,
+        workspace: &Path,
+        run_id: &str,
+    ) {
+        if self.paths.is_empty() {
+            return;
+        }
+        commit_scope::attribute_candidate_paths(
+            host,
+            WideningProvenance {
+                run_id,
+                step: ContextWideningStep::Implement,
+                activity: "git_commit",
+            },
+            &self.paths,
+            workspace,
+            std::slice::from_ref(task),
+            true,
+        );
+    }
+}
+
+/// `None` when the reported scope matches the task, or matches it once the
+/// selectors this run's `git_commit` widening appended are removed. `Some`
+/// is the task those selectors were removed from, for the scope diagnostic.
+///
+/// Exact equality is tried first, so a declaration whose evidence already
+/// names its files is unchanged. The evidence artifact itself is not rewritten.
+fn scope_mismatch_after_run_widening<H: RunLifecycle + ?Sized>(
+    host: &H,
+    reported: &Value,
+    task: &Task,
+    comments: &[orbit_types::task::TaskComment],
+    supplied_regression_from: &[String],
+    run_id: &str,
+) -> Result<Option<Task>, OrbitError> {
+    if already_landed_scope_matches(reported, task, comments, supplied_regression_from) {
+        return Ok(None);
+    }
+    let restored = task_without_run_widening(host, task, run_id)?;
+    if already_landed_scope_matches(reported, &restored, comments, supplied_regression_from) {
+        return Ok(None);
+    }
+    Ok(Some(restored))
+}
+
+/// The task with this run's `git_commit` widening selectors removed.
+fn task_without_run_widening<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task: &Task,
+    run_id: &str,
+) -> Result<Task, OrbitError> {
+    let widened = run_widened_selectors(host, &task.id, run_id)?;
+    let mut restored = task.clone();
+    if !widened.is_empty() {
+        restored
+            .context_files
+            .retain(|selector| !widened.contains(selector));
+    }
+    Ok(restored)
+}
+
+/// Selectors this run appended while committing, from its widening history.
+fn run_widened_selectors<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    run_id: &str,
+) -> Result<BTreeSet<String>, OrbitError> {
+    let history = host.get_task_history(task_id)?;
+    let mut selectors = BTreeSet::new();
+    for entry in history {
+        if entry.event != CONTEXT_FILES_WIDENED_EVENT {
+            continue;
+        }
+        let Some(widening) = ContextFilesWidening::from_entry(&entry) else {
+            continue;
+        };
+        if widening.run_id != run_id || widening.activity != "git_commit" {
+            continue;
+        }
+        selectors.extend(widening.selectors);
+    }
+    Ok(selectors)
+}
+
+/// Anchors for an empty declaration whose resumed candidate is absorbed by
+/// `covering`. The task carries them in memory only; any declaration that
+/// already has selectors is left unchanged, so a mixed or stale scope keeps
+/// today's refusal.
+fn task_with_absorbed_anchors<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
+    host: &H,
+    task: &Task,
+    workspace: &Path,
+    run_id: &str,
+    tested_head: &str,
+    covering: &str,
+) -> Result<AbsorbedAnchors, OrbitError> {
+    let Some(candidate) = resumed_absorbed_candidate(host, run_id, tested_head)? else {
+        return Ok(AbsorbedAnchors::unchanged(task));
+    };
+    let Some(paths) = commit_scope::absorbed_candidate_anchors(
+        &host.process_env(),
+        workspace,
+        &candidate,
+        covering,
+    )?
+    else {
+        return Ok(AbsorbedAnchors::unchanged(task));
+    };
+    if !task.context_files.is_empty() {
+        return Ok(AbsorbedAnchors::unchanged(task));
+    }
+    let mut anchored = task.clone();
+    anchored.context_files = anchor_selectors(&paths).into_iter().collect();
+    Ok(AbsorbedAnchors {
+        task: anchored,
+        paths: paths.into_iter().collect(),
+    })
+}
+
+/// Sorted `file:` selectors for repository-relative candidate paths.
+fn anchor_selectors(paths: &[String]) -> BTreeSet<String> {
+    let mut selectors = BTreeSet::new();
+    for path in paths {
+        let relative = path.strip_prefix("./").unwrap_or(path.as_str());
+        if relative.is_empty() {
+            continue;
+        }
+        selectors.insert(format!("file:{relative}"));
+    }
+    selectors
+}
+
+/// This run's resumed candidate when resumption found it already on the
+/// tested head. Any other resume, including a note in task history, is not
+/// a candidate.
+fn resumed_absorbed_candidate<H: RunLifecycle + ?Sized>(
+    host: &H,
+    run_id: &str,
+    tested_head: &str,
+) -> Result<Option<String>, OrbitError> {
+    let Some(state) = host.read_run_state(run_id)? else {
+        return Ok(None);
+    };
+    if state.run_id != run_id {
+        return Ok(None);
+    }
+    let Some(resume) = state
+        .pipeline
+        .get("resume_candidate")
+        .filter(|value| value.is_object())
+    else {
+        return Ok(None);
+    };
+    if resume.get("reason_code").and_then(Value::as_str) != Some("already_on_base") {
+        return Ok(None);
+    }
+    if resume.get("base_sha").and_then(Value::as_str) != Some(tested_head) {
+        return Ok(None);
+    }
+    let Some(source_sha) = resume.get("source_sha").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    Ok(pinned_object_id(source_sha).ok())
 }
 
 /// Refusal for a report whose `scope` is not the task's current scope. It
@@ -321,17 +537,24 @@ fn verify_covering_scope(
     let canonical_workspace = workspace
         .canonicalize()
         .map_err(|_| AlreadyLanded::refused("workspace is unavailable"))?;
+    // An anchor absent from the filesystem is held until the covering
+    // commit's own diff is read: a regular file that commit deleted is
+    // legitimately absent.
+    let mut absent_anchors = Vec::new();
     for selector in &task.context_files {
         let anchor =
             anchor_path(selector).map_err(|error| AlreadyLanded::refused(error.to_string()))?;
-        let resolved = canonical_workspace
-            .join(&anchor)
-            .canonicalize()
-            .map_err(|error| unavailable_anchor_refused(selector, &anchor, error))?;
-        if !resolved.starts_with(&canonical_workspace) {
-            return Err(AlreadyLanded::refused(
-                "scope anchor is outside the tested workspace",
-            ));
+        match canonical_workspace.join(&anchor).canonicalize() {
+            Ok(resolved) if resolved.starts_with(&canonical_workspace) => {}
+            Ok(_) => {
+                return Err(AlreadyLanded::refused(
+                    "scope anchor is outside the tested workspace",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                absent_anchors.push((selector, anchor, error));
+            }
+            Err(error) => return Err(unavailable_anchor_refused(selector, &anchor, error)),
         }
     }
     if task.context_files.is_empty() {
@@ -382,6 +605,19 @@ fn verify_covering_scope(
     {
         return Err(covering_path_refused(path, "Git path is not UTF-8"));
     }
+    for (selector, anchor, error) in absent_anchors {
+        if !deleted_by_covering(
+            process_env,
+            workspace,
+            &canonical_workspace,
+            &anchor,
+            covering,
+            head,
+            &delivered.paths,
+        )? {
+            return Err(unavailable_anchor_refused(selector, &anchor, error));
+        }
+    }
     let in_scope = |path: &str| {
         task.context_files
             .iter()
@@ -428,6 +664,160 @@ fn verify_covering_scope(
         }
     }
     Ok(())
+}
+
+/// Whether an anchor missing from the workspace is a regular file the
+/// covering commit deleted and neither the covering tree nor `head` has.
+///
+/// The anchor must be a relative, lexically contained path whose nearest
+/// existing ancestor resolves inside the workspace, and it must be named
+/// exactly by the covering commit's own delivered paths. A moved file, a
+/// directory or an anchor the covering commit never touched is not evidence.
+/// A path the covering commit renamed away is a move, which stays refused, and
+/// so is an incomplete rename check (Git skipped detection past its limit).
+fn deleted_by_covering(
+    process_env: &orbit_common::Env,
+    workspace: &Path,
+    canonical_workspace: &Path,
+    anchor: &Path,
+    covering: &str,
+    head: &str,
+    delivered: &[String],
+) -> Result<bool, OrbitError> {
+    let contained = anchor.is_relative()
+        && anchor
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+    let Some(path) = anchor.to_str().filter(|_| contained) else {
+        return Ok(false);
+    };
+    if !delivered.iter().any(|delivered| delivered == path) {
+        return Ok(false);
+    }
+    let existing_ancestor = canonical_workspace
+        .join(anchor)
+        .ancestors()
+        .skip(1)
+        .find_map(|ancestor| ancestor.canonicalize().ok());
+    if !existing_ancestor.is_some_and(|ancestor| ancestor.starts_with(canonical_workspace)) {
+        return Ok(false);
+    }
+    if !commit_scope::regular_preimage(process_env, workspace, covering, path)? {
+        return Ok(false);
+    }
+    // Delete-and-add is how Git reports a move once renames are off, so a
+    // rename source is a move, not a deletion. With `--name-status -z`, Git
+    // emits status, source, destination records; parse the status separately
+    // so a filename such as `R100` cannot be mistaken for a status field.
+    let rename_args = [
+        "--no-replace-objects",
+        "diff-tree",
+        "--root",
+        "--no-commit-id",
+        "--name-status",
+        "--find-renames",
+        "--diff-filter=R",
+        "--no-relative",
+        "--ignore-submodules=none",
+        "-r",
+        "--first-parent",
+        "-m",
+        "-z",
+        covering,
+    ];
+    let renames = git::git_run_bytes(process_env, workspace, &rename_args, None)?;
+    if renames.timed_out {
+        return Err(git::git_timeout_error(
+            workspace,
+            &rename_args,
+            renames.timeout_ms,
+            &renames.stderr,
+        ));
+    }
+    if !renames.success {
+        return Err(git::git_failure_error(
+            workspace,
+            &rename_args,
+            renames.exit_code,
+            &renames.stderr,
+        ));
+    }
+    // Past `diff.renameLimit` Git exits zero with partial or empty stdout and
+    // only warns on stderr, so an empty answer would read as "no rename".
+    // The runner pins `LC_ALL=C`, which keeps the warning text stable.
+    if rename_detection_skipped(&renames.stderr) {
+        return Ok(false);
+    }
+    let renames = renames.stdout;
+    if rename_output_contains_path(&renames, path.as_bytes()) != Some(false) {
+        return Ok(false);
+    }
+    for revision in [covering, head] {
+        let entry = git::git_output(
+            process_env,
+            workspace,
+            &[
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                "ls-tree",
+                revision,
+                "--",
+                path,
+            ],
+        )?;
+        if !entry.trim().is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether Git's stderr says it skipped exhaustive rename detection, which
+/// leaves the rename answer incomplete.
+fn rename_detection_skipped(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    stderr.contains("rename detection was skipped") || stderr.contains("diff.renamelimit")
+}
+
+/// Whether a NUL-delimited `diff-tree --name-status -z --diff-filter=R`
+/// response names `path` as either side of a rename. Malformed records are
+/// ambiguous and return `None`, which keeps deletion proof conservative. A
+/// non-empty response must end with Git's terminating NUL; a destination
+/// present without that terminator is truncated and returns `None`.
+fn rename_output_contains_path(output: &[u8], path: &[u8]) -> Option<bool> {
+    if output.is_empty() {
+        return Some(false);
+    }
+    if !output.ends_with(&[0]) {
+        return None;
+    }
+
+    let mut fields = output.split(|byte| *byte == 0).peekable();
+    let mut saw_record = false;
+    let mut found = false;
+    while let Some(status) = fields.next() {
+        if status.is_empty() {
+            return (saw_record && fields.next().is_none()).then_some(found);
+        }
+        saw_record = true;
+
+        let score = status.strip_prefix(b"R")?;
+        if score.is_empty() || score.len() > 3 || !score.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        let score = std::str::from_utf8(score).ok()?.parse::<u8>().ok()?;
+        if score > 100 {
+            return None;
+        }
+
+        let source = fields.next()?;
+        let destination = fields.next()?;
+        if source.is_empty() || destination.is_empty() {
+            return None;
+        }
+        found |= source == path || destination == path;
+    }
+    Some(found)
 }
 
 fn covering_path_refused(path: &str, reason: impl std::fmt::Display) -> OrbitError {

@@ -39,25 +39,6 @@ pub struct FileStore<L> {
     layout: Arc<L>,
 }
 
-impl<L> Clone for FileStore<L> {
-    fn clone(&self) -> Self {
-        Self {
-            layout: Arc::clone(&self.layout),
-        }
-    }
-}
-
-impl<L> std::fmt::Debug for FileStore<L>
-where
-    L: std::fmt::Debug,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FileStore")
-            .field("layout", &self.layout)
-            .finish()
-    }
-}
-
 impl<L> FileStore<L> {
     /// Wrap a directory layout from `driver/file/`.
     pub fn new(layout: L) -> Self {
@@ -86,6 +67,65 @@ impl<L> FileStore<L> {
         op(&FileTx {
             layout: &self.layout,
         })
+    }
+}
+
+impl FileStore<ExecutorDefDir> {
+    /// The executor definitions under `root` (the global `executors/` directory).
+    pub fn global_executor_def_store(root: PathBuf) -> FileStore<ExecutorDefDir> {
+        FileStore::new(ExecutorDefDir::new(root))
+    }
+}
+
+impl FileStore<SessionLogDir> {
+    /// The session log of the workspace whose `.orbit` directory is `orbit_dir`.
+    pub fn workspace_session_log_store(orbit_dir: PathBuf) -> FileStore<SessionLogDir> {
+        FileStore::new(SessionLogDir::new(orbit_dir))
+    }
+}
+
+impl FileStore<PolicyDefDirs> {
+    /// The policy definitions under the global `policies/` directory `root`.
+    pub fn global_policy_def_store(root: PathBuf) -> FileStore<PolicyDefDirs> {
+        FileStore::new(PolicyDefDirs::single(root))
+    }
+
+    /// The policy definitions under a workspace's `policies/` directory `root`
+    /// alone.
+    pub fn workspace_policy_def_store(root: PathBuf) -> FileStore<PolicyDefDirs> {
+        FileStore::new(PolicyDefDirs::single(root))
+    }
+
+    /// The policy definitions of `workspace`, layered over those of `global`;
+    /// writes go to the workspace directory. Each side contributes its own
+    /// (primary) directory.
+    pub fn layered_policy_def_store(
+        workspace: FileStore<PolicyDefDirs>,
+        global: FileStore<PolicyDefDirs>,
+    ) -> FileStore<PolicyDefDirs> {
+        FileStore::new(PolicyDefDirs::layered(
+            workspace.layout().primary.clone(),
+            global.layout().primary.clone(),
+        ))
+    }
+}
+
+impl<L> Clone for FileStore<L> {
+    fn clone(&self) -> Self {
+        Self {
+            layout: Arc::clone(&self.layout),
+        }
+    }
+}
+
+impl<L> std::fmt::Debug for FileStore<L>
+where
+    L: std::fmt::Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileStore")
+            .field("layout", &self.layout)
+            .finish()
     }
 }
 
@@ -180,6 +220,11 @@ pub struct AutoTaskStore {
 }
 
 impl AutoTaskStore {
+    /// Bind a cursor store to its workspace state file.
+    pub fn cursor_store(path: &Path) -> AutoTaskStore {
+        AutoTaskStore::new(path.to_path_buf())
+    }
+
     pub(crate) fn new(path: PathBuf) -> Self {
         Self { path }
     }

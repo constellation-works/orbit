@@ -43,7 +43,7 @@
 //! no entry inside the window.
 
 use axum::extract::{Query, State};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::Response;
 use chrono::{DateTime, Utc};
 use orbit_core::Core;
 use orbit_core::app::audit::V2AuditEventFilter;
@@ -53,12 +53,12 @@ use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAuto
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
 
-use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
-use super::trend::{TrendWindow, comma_list, parse_complexities, trend_range};
-use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use super::trend::{
+    TrendWindow, comma_list, memoized_trend_response, parse_complexities, sorted_counts,
+};
+use crate::api::map_runtime_error;
 use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
@@ -326,54 +326,42 @@ pub(in crate::api) async fn diagnostics_delivery_friction(
             return map_runtime_error(orbit_common::OrbitError::InvalidInput(message));
         }
     };
-    let range = match trend_range(&DiagnosticsQuery {
-        outcome: None,
-        since: q.since,
-        month: q.month,
-        limit: None,
-    }) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
     // Normalized key over every parameter that changes the result: the trend
     // window plus the parsed families and complexity/crew filters (each in
     // sorted order). Invalid families, complexities, months and windows
     // return above and are never cached.
-    let families_key = filters
-        .families
-        .iter()
-        .copied()
-        .map(Family::key)
-        .collect::<Vec<_>>()
-        .join(",");
-    let complexity_key = filters
-        .complexities
-        .as_ref()
-        .map(|set| set.iter().copied().collect::<Vec<_>>().join(","))
-        .unwrap_or_default();
-    let crew_key = filters
-        .crews
-        .as_ref()
-        .map(|set| set.iter().cloned().collect::<Vec<_>>().join(","))
-        .unwrap_or_default();
-    let key = (
-        "delivery_friction".to_string(),
-        format!(
-            "range={}|families={}|complexity={}|crew={}",
-            range.key, families_key, complexity_key, crew_key,
-        ),
-    );
-    let compute_runtime = Arc::clone(&runtime);
-    match state
-        .metrics_trends_memo()
-        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            delivery_friction_trend(&compute_runtime, &range, &filters)
-        })
-        .await
-    {
-        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
-        Err(error) => map_runtime_error(error),
-    }
+    memoized_trend_response(
+        &state,
+        runtime,
+        "delivery_friction",
+        (q.since, q.month),
+        filters,
+        |range, filters| {
+            let families_key = filters
+                .families
+                .iter()
+                .copied()
+                .map(Family::key)
+                .collect::<Vec<_>>()
+                .join(",");
+            let complexity_key = filters
+                .complexities
+                .as_ref()
+                .map(|set| set.iter().copied().collect::<Vec<_>>().join(","))
+                .unwrap_or_default();
+            let crew_key = filters
+                .crews
+                .as_ref()
+                .map(|set| set.iter().cloned().collect::<Vec<_>>().join(","))
+                .unwrap_or_default();
+            Ok(format!(
+                "range={}|families={}|complexity={}|crew={}",
+                range.key, families_key, complexity_key, crew_key,
+            ))
+        },
+        delivery_friction_trend,
+    )
+    .await
 }
 
 /// USD to four decimals; events and tokens are whole.
@@ -599,8 +587,7 @@ fn delivery_friction_trend(
                 .or_default() += 1;
         }
     }
-    let mut crews: Vec<(&str, u64)> = crews.into_iter().collect();
-    crews.sort_by(|(left, left_n), (right, right_n)| right_n.cmp(left_n).then(left.cmp(right)));
+    let crews = sorted_counts(crews);
     let mut complexities: Vec<(&str, u64)> = complexities.into_iter().collect();
     complexities.sort_by_key(|(complexity, _)| complexity_bucket_ord(complexity));
 

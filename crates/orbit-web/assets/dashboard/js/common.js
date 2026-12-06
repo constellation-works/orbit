@@ -1522,7 +1522,7 @@ export function listItems(payload) {
 // whose unprefixed path must not be rewritten for a later host selection.
 // Expired visits cannot begin another request. An independent card may also
 // provide writeRefusal for its captured host instead of the rail's host.
-export function requestJson(path, method, body, visit) {
+export function requestJson(path, method, body, visit, { ignoreSuccessBody = false } = {}) {
   if (visit && !visit.isCurrent()) {
     const error = new Error("The host or workspace changed before the request began");
     error.code = "stale_workspace_visit";
@@ -1546,6 +1546,9 @@ export function requestJson(path, method, body, visit) {
     return Promise.reject(error);
   }
   return fetch(target, opts).then(async (res) => {
+    // Some writes need only the status: once accepted, a broken response body
+    // must not turn a committed mutation into an apparent failure.
+    if (res.ok && ignoreSuccessBody) return {};
     const text = await res.text();
     let body = {};
     if (text) {
@@ -1572,8 +1575,8 @@ export function requestJson(path, method, body, visit) {
   });
 }
 
-export function postJson(path, body) {
-  return requestJson(path, "POST", body);
+export function postJson(path, body, options) {
+  return requestJson(path, "POST", body, undefined, options);
 }
 
 // A run's captured review layer before landing and what decided it: `run-option`
@@ -1622,92 +1625,76 @@ export function forceOverrideGuardText(body) {
   return "A guard refused this change and forcing would override it.";
 }
 
-let forceDialogSequence = 0;
+let modalDialogSequence = 0;
 
-// Keyboard-accessible Force/Cancel confirmation for a force-overridable
-// refusal. Resolves true only on Force; Cancel, Escape and dismissal
-// resolve false. Focus moves into the dialog on open and back to the
-// previously focused control on close.
-export function confirmForceOverride({ heading, guard, effect }) {
-  const fallback = () =>
-    typeof window.confirm === "function"
-      ? window.confirm(`${heading}\n\n${guard}\n\n${effect}`)
-      : false;
-  if (typeof document === "undefined" || typeof document.createElement !== "function") {
-    return Promise.resolve(fallback());
-  }
+// Wrap keyboard focus inside an open dialog, including from a focused status line.
+export function trapDialogFocus(dialog, event) {
+  if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+  const controls = [...dialog.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+    .filter(node => node.tabIndex >= 0 && !node.matches(":disabled") && !node.closest('[hidden]') && node.getClientRects().length);
+  if (!controls.length) return;
+  const active = document.activeElement;
+  const atStart = active === controls[0] || !controls.some(node => node.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
+  if (event.shiftKey ? !atStart : active !== controls[controls.length - 1]) return;
+  event.preventDefault();
+  (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
+}
+
+// The builder receives a settle function and returns body, actions and initialFocus.
+export function openModalDialog({ title, className = "", label = "Cancel (Esc)", fallback = () => null, build }) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return Promise.resolve(fallback());
   const dialog = document.createElement("dialog");
-  if (!dialog || typeof dialog.showModal !== "function") {
-    return Promise.resolve(fallback());
-  }
-  return new Promise((resolve) => {
-    forceDialogSequence += 1;
-    const headingId = `force-override-heading-${forceDialogSequence}`;
-    const bodyId = `force-override-body-${forceDialogSequence}`;
-    dialog.className = "force-override-dialog dialog-surface";
-    dialog.setAttribute("aria-labelledby", headingId);
-    dialog.setAttribute("aria-describedby", bodyId);
-    const title = el("h3", { text: heading });
-    title.id = headingId;
-    const copy = el("div", { class: "dialog-body" }, [
-      el("p", { text: guard }),
-      el("p", { text: effect }),
-    ]);
-    copy.id = bodyId;
-    const forceButton = el("button", { class: "action force", text: "Force", type: "button" });
-    const cancelButton = el("button", { class: "action cancel", text: "Cancel", type: "button" });
-    const actions = el("div", { class: "force-override-actions dialog-actions" }, [forceButton, cancelButton]);
-    const closeButton = escCloseButton("Cancel (Esc)", { onClick: () => settle(false) });
-    dialog.append(el("header", { class: "dialog-header" }, [title, closeButton]), copy, actions);
-    const previouslyFocused = document.activeElement;
+  if (!dialog || typeof dialog.showModal !== "function") return Promise.resolve(fallback());
+  return new Promise(resolve => {
+    const id = `modal-heading-${++modalDialogSequence}`;
+    const previous = document.activeElement;
     let settled = false;
-    // Escape cancels even when focus has left the dialog (a viewport
-    // resize can drop it to the page), where the dialog's own keydown
-    // and native cancel would never see the key.
-    const onDocumentEscape = (event) => {
+    const onEscape = event => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      settle(false);
+      settle(null);
     };
-    const settle = (value) => {
+    const settle = value => {
       if (settled) return;
       settled = true;
-      document.removeEventListener("keydown", onDocumentEscape, true);
+      document.removeEventListener("keydown", onEscape, true);
       if (dialog.open) dialog.close();
       dialog.remove();
-      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
-        previouslyFocused.focus();
-      }
+      if (previous && typeof previous.focus === "function") previous.focus();
       resolve(value);
     };
-    forceButton.addEventListener("click", () => settle(true));
-    cancelButton.addEventListener("click", () => settle(false));
-    // Escape fires `cancel` then `close` natively; both mean Cancel.
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      settle(false);
-    });
-    dialog.addEventListener("close", () => settle(false));
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        settle(false);
-        return;
-      }
-      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-      const controls = [closeButton, forceButton, cancelButton].filter((node) => !node.disabled);
-      if (!controls.length) return;
-      const active = document.activeElement;
-      if (event.shiftKey ? active === controls[0] : active === controls[controls.length - 1]) {
-        event.preventDefault();
-        (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
-      }
-    });
-    document.addEventListener("keydown", onDocumentEscape, true);
+    const { body, actions, initialFocus } = build(settle);
+    const heading = el("h3", { id, text: title });
+    dialog.className = `${className} dialog-surface`.trim();
+    dialog.setAttribute("aria-labelledby", id);
+    if (body) {
+      body.id = `modal-body-${modalDialogSequence}`;
+      dialog.setAttribute("aria-describedby", body.id);
+    }
+    dialog.append(el("header", { class: "dialog-header" }, [heading, escCloseButton(label, { onClick: () => settle(null) })]));
+    if (body) dialog.append(body);
+    if (actions) dialog.append(actions);
+    dialog.addEventListener("cancel", event => { event.preventDefault(); settle(null); });
+    dialog.addEventListener("close", () => settle(null));
+    dialog.addEventListener("keydown", event => trapDialogFocus(dialog, event));
+    dialog.addEventListener("click", event => { if (event.target === dialog) settle(null); });
+    document.addEventListener("keydown", onEscape, true);
     document.body.appendChild(dialog);
     dialog.showModal();
-    cancelButton.focus();
+    initialFocus?.focus();
   });
+}
+
+export function confirmForceOverride({ heading, guard, effect }) {
+  const fallback = () => typeof window.confirm === "function" ? window.confirm(`${heading}\n\n${guard}\n\n${effect}`) : false;
+  return openModalDialog({ title: heading, className: "force-override-dialog", fallback, build: settle => {
+    const body = el("div", { class: "dialog-body" }, [el("p", { text: guard }), el("p", { text: effect })]);
+    const force = el("button", { class: "action force", text: "Force", type: "button" });
+    const cancel = el("button", { class: "action cancel", text: "Cancel", type: "button" });
+    force.addEventListener("click", () => settle(true));
+    cancel.addEventListener("click", () => settle(false));
+    return { body, actions: el("div", { class: "force-override-actions dialog-actions" }, [force, cancel]), initialFocus: cancel };
+  } }).then(Boolean);
 }
 
 // A control keeps its first class through state changes (`config-chip` gains
@@ -1925,6 +1912,14 @@ export function truncate(text, max) {
   if (text == null) return "";
   if (text.length <= max) return text;
   return text.slice(0, max) + "\u2026";
+}
+
+/// A count for a narrow badge: plain below 10,000, then thousands to one
+/// decimal (`12.3k`). A missing value is `-`.
+export function formatBigInt(n) {
+  if (n == null) return "-";
+  if (n >= 10000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
 }
 
 // ---------------------------------------------------------------------------

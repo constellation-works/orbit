@@ -16,34 +16,64 @@ pub struct PluginTemplateVars {
     pub config: BTreeMap<String, String>,
 }
 
+/// One piece of text split on the `{{…}}` reference syntax.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TemplateSegment<'a> {
+    /// Text outside any reference; never empty.
+    Literal(&'a str),
+    /// A closed reference: `span` is the original `{{…}}` text and `name` the
+    /// trimmed text between the delimiters.
+    Reference { span: &'a str, name: &'a str },
+    /// A `{{` with no matching `}}`, with everything after it. Always the last
+    /// segment.
+    Unclosed(&'a str),
+}
+
+/// Split `text` into literal runs, closed references and an unclosed tail, in
+/// order. Callers choose how to render each and what an unknown name or an
+/// unclosed tail means.
+pub(super) fn scan_template(text: &str) -> impl Iterator<Item = TemplateSegment<'_>> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let Some(start) = rest.find("{{") else {
+            return Some(TemplateSegment::Literal(std::mem::take(&mut rest)));
+        };
+        if start > 0 {
+            let (literal, tail) = rest.split_at(start);
+            rest = tail;
+            return Some(TemplateSegment::Literal(literal));
+        }
+        let after = &rest[2..];
+        let Some(end) = after.find("}}") else {
+            return Some(TemplateSegment::Unclosed(std::mem::take(&mut rest)));
+        };
+        let (span, tail) = rest.split_at(end + 4);
+        rest = tail;
+        Some(TemplateSegment::Reference {
+            span,
+            name: after[..end].trim(),
+        })
+    })
+}
+
 /// Whether `text` contains a `{{` with no matching `}}`. `render_template`
 /// would otherwise splice the literal, unclosed tail into its output — a
 /// typo'd `{{workspace` becomes a real path component instead of a refusal.
 fn has_unterminated_reference(text: &str) -> bool {
-    let mut rest = text;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        match after.find("}}") {
-            Some(end) => rest = &after[end + 2..],
-            None => return true,
-        }
-    }
-    false
+    scan_template(text).any(|segment| matches!(segment, TemplateSegment::Unclosed(_)))
 }
 
 /// Every `{{…}}` reference in `text`, in order.
 pub fn template_references(text: &str) -> Vec<String> {
-    let mut references = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            break;
-        };
-        references.push(after[..end].trim().to_string());
-        rest = &after[end + 2..];
-    }
-    references
+    scan_template(text)
+        .filter_map(|segment| match segment {
+            TemplateSegment::Reference { name, .. } => Some(name.to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether `reference` is one of the four allowed forms.
@@ -91,40 +121,45 @@ pub fn render_template(
 ) -> Result<String, PluginManifestError> {
     validate_template(text, field)?;
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str(&rest[start..]);
-            return Ok(out);
-        };
-        let reference = after[..end].trim();
-        let value = match reference {
-            "workspace" => vars.workspace.clone().ok_or_else(|| {
+    for segment in scan_template(text) {
+        match segment {
+            TemplateSegment::Literal(literal) | TemplateSegment::Unclosed(literal) => {
+                out.push_str(literal);
+            }
+            TemplateSegment::Reference { name, .. } => {
+                out.push_str(&resolve_reference(name, text, vars, field)?);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn resolve_reference(
+    reference: &str,
+    text: &str,
+    vars: &PluginTemplateVars,
+    field: &str,
+) -> Result<String, PluginManifestError> {
+    Ok(match reference {
+        "workspace" => vars.workspace.clone().ok_or_else(|| {
+            PluginManifestError::new(
+                field,
+                format!("'{text}' needs {{{{workspace}}}}, but this call has no workspace"),
+            )
+        })?,
+        "plugin_root" => vars.plugin_root.clone(),
+        "plugin_state" => vars.plugin_state.clone(),
+        other => {
+            let key = other.strip_prefix("config.").unwrap_or(other);
+            vars.config.get(key).cloned().ok_or_else(|| {
                 PluginManifestError::new(
                     field,
-                    format!("'{text}' needs {{{{workspace}}}}, but this call has no workspace"),
+                    format!(
+                        "'{text}' references {{{{config.{key}}}}}, but the plugin declares \
+                         no default for config key '{key}'"
+                    ),
                 )
-            })?,
-            "plugin_root" => vars.plugin_root.clone(),
-            "plugin_state" => vars.plugin_state.clone(),
-            other => {
-                let key = other.strip_prefix("config.").unwrap_or(other);
-                vars.config.get(key).cloned().ok_or_else(|| {
-                    PluginManifestError::new(
-                        field,
-                        format!(
-                            "'{text}' references {{{{config.{key}}}}}, but the plugin declares \
-                             no default for config key '{key}'"
-                        ),
-                    )
-                })?
-            }
-        };
-        out.push_str(&value);
-        rest = &after[end + 2..];
-    }
-    out.push_str(rest);
-    Ok(out)
+            })?
+        }
+    })
 }

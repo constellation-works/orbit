@@ -24,14 +24,22 @@ use toml_edit::{Array, DocumentMut, value};
 use crate::{fixture_crew, git_repo};
 
 const UNSET: &str = "FIXTURE_WORKER_TOKEN_UNSET";
+
 const SET: &str = "FIXTURE_WORKER_TOKEN_SET";
+
 const MACOS_TEMPLATE_VAR: &str = "__CF_USER_TEXT_ENCODING";
+
 const SECRET: &str = "secret-value-that-must-never-be-printed";
+
 #[cfg(unix)]
 const AMBIENT_SECRET: &str = "ambient-secret-that-must-never-be-printed";
+
 const NOT_PASSED: &str = "FIXTURE_NOT_PASS_LISTED";
+
 const EMPTY: &str = "FIXTURE_EMPTY_TOKEN";
+
 const JOB: &str = "env_pass_fixture";
+
 const CREW_SOURCE: &str = "FIXTURE_CREW_ENV_SOURCE";
 
 struct Fixture {

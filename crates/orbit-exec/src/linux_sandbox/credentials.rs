@@ -17,9 +17,12 @@
 //! (a bind mount alias), or one that would hide a path the plan grants the
 //! child, refuses the plan rather than starting with an incomplete mask.
 
-use super::mask::{host_alias, parse_mountinfo, plan_alias};
-use super::*;
-use crate::credential_paths::credential_read_denies;
+use orbit_common::OrbitError;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use super::mask::{MountEntry, host_alias, plan_alias};
+use crate::credential_paths::{CredentialReadDeny, credential_read_denies};
 
 /// Mandatory locations to mask, resolved from this process's `HOME`,
 /// `CARGO_HOME`, UID and `XDG_RUNTIME_DIR`. Empty off Linux, where a plan is
@@ -138,16 +141,6 @@ pub(super) fn append_credential_masks(
         }
     }
     Ok(())
-}
-
-/// Read the host mount table the recursive `--ro-bind / /` hands the child.
-pub(super) fn host_mounts() -> Result<Vec<MountEntry>, OrbitError> {
-    let text = std::fs::read_to_string("/proc/self/mountinfo").map_err(|error| {
-        OrbitError::Execution(format!(
-            "read /proc/self/mountinfo to check credential locations for aliases: {error}"
-        ))
-    })?;
-    Ok(parse_mountinfo(&text))
 }
 
 /// A path the plan binds onto itself (a writable or read-only grant) that lies

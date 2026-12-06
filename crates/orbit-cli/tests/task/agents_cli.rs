@@ -487,6 +487,86 @@ fn agents_show_ambiguous_crew_names_each_selector_and_its_candidate_models() {
     assert_eq!(by_model["row"]["model"], MODELS[0], "{by_model}");
 }
 
+/// Replaces a `<name>` placeholder in a help example with its value; other
+/// tokens pass through unchanged.
+fn fill_placeholder(token: &str, values: &[(&str, &str)]) -> String {
+    match token
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+    {
+        None => token.to_string(),
+        Some(name) => values
+            .iter()
+            .find(|(key, _)| *key == name)
+            .unwrap_or_else(|| panic!("the help example has an unfilled placeholder {token}"))
+            .1
+            .to_string(),
+    }
+}
+
+/// Each `orbit agents show` example the scorecard help prints, in its short
+/// and long forms, opens one row. The crew here runs two models, so an example
+/// that names only the crew is refused.
+#[test]
+fn scorecard_help_detail_examples_select_one_row() {
+    if crate::isolated_test::run_in_child(
+        "agents_cli::scorecard_help_detail_examples_select_one_row",
+    ) {
+        return;
+    }
+
+    const MODELS: [&str; 2] = ["claude-haiku-5-5", "claude-sonnet-5-5"];
+    let agents = AgentsFixture::new();
+    let fixture = &agents.fixture;
+    for (index, model) in MODELS.iter().enumerate() {
+        let run_id = format!("jrun-help-{index}");
+        agents.seed_ok(format!("help example {index}"), None, "sol", model, &run_id);
+    }
+
+    // `unknown` is the effort of a run that recorded no dispatch identity.
+    let values = [
+        ("role", "implementers"),
+        ("crew", "sol"),
+        ("model", MODELS[1]),
+        ("effort", "unknown"),
+        ("window", "30d"),
+    ];
+    for flag in ["-h", "--help"] {
+        let help = fixture
+            .command(&["agents", "scorecard", flag])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let help = String::from_utf8_lossy(&help);
+        let examples: Vec<&str> = help
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|code| code.starts_with("orbit agents show "))
+            .collect();
+        assert!(
+            !examples.is_empty(),
+            "{flag} prints no detail example:\n{help}"
+        );
+        for example in examples {
+            let mut args: Vec<String> = example
+                .split_whitespace()
+                .skip(1)
+                .map(|token| fill_placeholder(token, &values))
+                .collect();
+            args.push("--json".to_string());
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let payload = fixture.json(&args);
+            assert_eq!(
+                payload["row"]["model"], MODELS[1],
+                "{flag}: {example}\n{payload}"
+            );
+        }
+    }
+}
+
 /// Rank JSON and its human notice explain that CI causes are classified even
 /// though the CI measure does not yet contribute to the ranking.
 #[test]

@@ -419,8 +419,20 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 .audit-summary-card .card-title-controls > span {
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* The counts line and each prose line below it share one gap. Stacked in a plain
+   block, the note sat flush against the description and read as one paragraph. */
 .audit-summary-card.lifecycle-failure-card .card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
   padding: var(--space-10) var(--space-12);
+}
+/* A partial-coverage note after a flush card's table: its 12px side inset matches
+   the table text and the note in the card above. Its 6px top padding plus the
+   table's 6px row padding gives the 12px gap that card uses; the 12px bottom
+   padding matches the card's bottom inset. */
+.audit-summary-card > .audit-card-note {
+  padding: var(--space-6) var(--space-12) var(--space-12);
 }
 /* Auto layout: the count columns size to their figures and the name columns take the
    rest. A fixed layout gave each column an even share, so a tool name was cut to an
@@ -465,33 +477,6 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
 #audit-summary-body .summary-table th,
 #audit-summary-body .summary-table td { padding-inline: var(--space-12); }
 #audit-summary-body .summary-table td[data-column="tool"] { overflow-wrap: normal; }
-
-@media (min-width: 1184px) {
-  /* This is the completion-by-complexity card, rendered first in this panel.
-     Keep its five status columns inside the card instead of inheriting the
-     wider implement-one table's content sizing. */
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table {
-    table-layout: fixed;
-  }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th,
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table td {
-    padding-inline: var(--space-4);
-    font-size: var(--text-2xs);
-  }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th {
-    white-space: nowrap;
-    overflow-wrap: normal;
-    word-break: keep-all;
-  }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th:first-child { width: 32%; }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th:nth-child(2) { width: 8%; }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table th:nth-child(n + 3) { width: 20%; }
-  #diag-implement-one-body > .audit-summary-card:first-child .summary-table td:not(.num) {
-    min-width: 0;
-    white-space: nowrap;
-    overflow-wrap: normal;
-  }
-}
 
 .summary-narrow-only,
 .summary-narrow-model,
@@ -569,7 +554,7 @@ td.codebase-empty { padding: var(--space-16) var(--space-14); }
   border-bottom: 1px solid var(--border);
 }
 .lifecycle-failure-counts {
-  font: var(--text-sm) var(--font-mono); color: var(--fg); overflow-wrap: anywhere; margin-bottom: var(--space-6);
+  font: var(--text-sm) var(--font-mono); color: var(--fg); overflow-wrap: anywhere;
 }
 
 .audit-more {

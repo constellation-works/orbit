@@ -4,7 +4,21 @@ use orbit_common::OrbitError;
 use orbit_store::workspace_id_for_orbit_dir;
 use orbit_types::workflow::{ShipMode, resolved_ship_mode};
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceCheckoutRole};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Job-run partition used when an explicit `--root` data directory is opened
+/// without a selected checkout. Never written to `config.yaml` and never
+/// inserted as a `workspace_checkout_bindings` row.
+///
+/// Public because it is the one partition id no registry ever claims: host
+/// maintenance that decides whether a task-store partition is orphaned must
+/// recognize it rather than delete the tasks every `--root` write lands in
+/// [ORB-12119].
+///
+/// A write-free read from an unregistered checkout has no partition and is
+/// refused: it must not observe this shared id, which an unrelated explicit
+/// `--root` data directory writes to [ORB-19676].
+pub const UNBOUND_DATA_DIR_PARTITION_ID: &str = "ws_unbound-data-dir";
 
 /// Registry-neutral metadata supplied by a higher-level workspace catalog.
 ///
@@ -52,4 +66,30 @@ pub fn workspace_runtime_binding(
         ship_mode: resolved_ship_mode(workspace),
         base_branch: Some(workspace.base_branch.clone()),
     })
+}
+
+/// A shared explicit root's compatibility config names only its first
+/// workspace. The selected logical binding is authoritative there; ordinary
+/// checkout roots retain their persisted partition identity.
+pub(crate) fn selected_explicit_root_workspace_id<'a>(
+    global_root: &Path,
+    orbit_dir: &Path,
+    binding: Option<&'a WorkspaceRuntimeBinding>,
+) -> Option<&'a str> {
+    binding
+        .filter(|_| is_explicit_data_dir(global_root, orbit_dir))
+        .map(|binding| binding.logical_workspace_id.as_str())
+}
+
+pub(crate) fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
+    if global_root == orbit_dir {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(global_root),
+        std::fs::canonicalize(orbit_dir),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
 }

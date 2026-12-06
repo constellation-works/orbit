@@ -5,6 +5,7 @@ use orbit_types::task::{CiFailureSource, HostOs};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+use super::evidence::CapturedFailure;
 use super::fields::{truncate_bytes, value_string};
 use super::filing::{
     CI_FAILURE_KEY_TAG_PREFIX, CI_FAILURE_SWEEP_TITLE_PREFIX, DESCRIPTION_LOG_BYTES,
@@ -17,8 +18,8 @@ use super::log_signature::{
     render_failed_step_excerpt, specific_command_from_log, specific_error_anchors,
 };
 use super::runner_os::{RunnerOsEvidence, RunnerOsSource};
+use crate::app::task::{CiSweepFilingEvidence, CiSweepFilingSource};
 use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::{CiSweepFilingEvidence, CiSweepFilingSource};
 use crate::unit::sweep_filing::duplicate_tasks::{
     CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateMatchKind,
     DuplicateTaskLookup, DuplicateTaskMatch, find_covering_task,
@@ -63,7 +64,7 @@ pub(super) struct FailureCluster {
     /// the whole job's log, not just its failed steps, and the description says
     /// so rather than presenting it as a failed-step quote.
     pub(super) log_source_job: Option<String>,
-    pub(super) runs: Vec<Value>,
+    pub(super) runs: Vec<CapturedFailure>,
     pub(super) sources: Vec<CiFailureSource>,
 }
 
@@ -255,8 +256,9 @@ impl FailureCluster {
             ("normalized_error_signature", self.signature.clone())
         };
         for run in &self.runs {
-            let run_id = value_string(run, "run_id");
-            let job_id = value_string(run, "job_id");
+            let row = &run.row;
+            let run_id = value_string(row, "run_id");
+            let job_id = value_string(row, "job_id");
             // A run can contain several independent failing jobs (and one job
             // can have several causes). Its ID alone never proves coverage.
             if !run_id.is_empty()
@@ -279,9 +281,9 @@ impl FailureCluster {
             // the generated workflow / failing-job labels keeps the match to
             // tasks that actually describe this failure on this commit.
             for sha in [
-                value_string(run, "event_reported_head_sha"),
-                value_string(run, "current_ref_head_sha"),
-                tested_commit(run),
+                value_string(row, "event_reported_head_sha"),
+                value_string(row, "current_ref_head_sha"),
+                tested_commit(row),
             ] {
                 if !sha.is_empty() && seen.insert(("head_sha", sha.clone())) {
                     fingerprints.push(CoverageFingerprint::new(
@@ -312,7 +314,7 @@ impl FailureCluster {
     pub(super) fn run_urls(&self) -> Vec<String> {
         self.runs
             .iter()
-            .filter_map(|run| run.get("url").and_then(Value::as_str))
+            .filter_map(|run| run.row.get("url").and_then(Value::as_str))
             .map(ToOwned::to_owned)
             .collect()
     }
@@ -320,7 +322,7 @@ impl FailureCluster {
     pub(super) fn run_ids(&self) -> Vec<Value> {
         self.runs
             .iter()
-            .filter_map(|run| run.get("run_id").cloned())
+            .filter_map(|run| run.row.get("run_id").cloned())
             .collect()
     }
 
@@ -337,7 +339,7 @@ impl FailureCluster {
             sources: self
                 .runs
                 .iter()
-                .map(CiSweepFilingSource::decode_legacy)
+                .map(|run| CiSweepFilingSource::decode_legacy(&run.row))
                 .collect(),
             run_ids: self.run_ids(),
             run_urls: self.run_urls(),
@@ -349,7 +351,7 @@ impl FailureCluster {
     fn distinct_run_strings(&self, field: &str) -> Vec<String> {
         self.runs
             .iter()
-            .filter_map(|run| run.get(field).and_then(Value::as_str))
+            .filter_map(|run| run.row.get(field).and_then(Value::as_str))
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
@@ -411,7 +413,7 @@ impl FailureCluster {
     pub(super) fn runner_os(&self, repo_root: &std::path::Path) -> Vec<RunnerOsEvidence> {
         self.runs
             .iter()
-            .map(|run| super::runner_os::failure_runner_os(run, repo_root))
+            .map(|run| super::runner_os::failure_runner_os(&run.row, repo_root))
             .collect()
     }
 }
@@ -502,7 +504,7 @@ impl FailureCluster {
              actually checked out. A pull-request merge SHA is not a pull-request head SHA.\n\n",
         );
         for run in self.runs.iter().take(MAX_LISTED_RUNS) {
-            out.push_str(&render_run(run));
+            out.push_str(&render_run(&run.row));
         }
         if self.runs.len() > MAX_LISTED_RUNS {
             out.push_str(&format!(
@@ -517,7 +519,8 @@ impl FailureCluster {
                 "_No log excerpt was captured for this cluster. Reproduce the failing job's \
                  command locally instead of guessing from the step name._\n",
             );
-            let relevant = relevant_log_query_errors(evidence, &self.runs);
+            let run_rows: Vec<Value> = self.runs.iter().map(|run| run.row.clone()).collect();
+            let relevant = relevant_log_query_errors(evidence, &run_rows);
             if !relevant.is_empty() {
                 out.push('\n');
                 for error in relevant {

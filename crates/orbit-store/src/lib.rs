@@ -13,15 +13,15 @@
 )]
 
 mod boundary;
-pub mod compose;
+mod claim;
 pub mod contract;
 mod driver;
 mod file_store;
-mod fs;
 pub(crate) mod json_schema;
 pub mod migrate;
 mod repository;
 mod store;
+mod task;
 /// Operator-only SQLite and coordination-registry access. Ordinary consumers
 /// should depend on [`contract`] and obtain implementations from composition.
 pub mod maintenance {
@@ -34,12 +34,21 @@ pub mod maintenance {
         pub use crate::repository::task_index::*;
     }
 
-    pub use crate::driver::sqlite::host::schema as migration;
+    pub use crate::driver::sqlite::host::ledger as migration;
 }
 pub mod skill_store {
     pub use crate::driver::file::skill_store::*;
     pub use crate::repository::skill::SkillRepository;
 }
+
+/// Live friction submission and identity backfill.
+pub mod friction_submission {
+    pub use crate::repository::friction::{
+        add, add_or_reuse, add_or_reuse_with_key, backfill_friction_identities,
+        next_friction_sequence, submit,
+    };
+}
+
 /// Workspace configuration for friction tags.
 pub mod friction_taxonomy {
     pub use crate::repository::friction::taxonomy::{
@@ -58,24 +67,29 @@ pub mod recovery_authority {
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    pub use crate::boundary::coordination::fallback_hook::with_repair_owner_fallback_elapsed;
-    pub use crate::boundary::coordination::lock_timeout_hook::with_task_commit_lock_timeout;
-    pub use crate::boundary::coordination::task_write_hold_hook::with_task_commit_write_hold;
+    pub use crate::boundary::task_write_hold_hook::with_task_commit_write_hold;
+    pub use crate::claim::fallback_hook::with_repair_owner_fallback_elapsed;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
+    pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
+
+    /// Target path used to lock a task bundle directory.
+    pub fn bundle_lock_target(bundle_dir: &std::path::Path) -> std::path::PathBuf {
+        crate::driver::file::task_bundle::bundle_lock_target(bundle_dir)
+    }
 
     /// Canonical (artifact-hashing) task-bundle reads on this thread.
     pub fn canonical_bundle_reads() -> u64 {
-        crate::boundary::v2_bundle::CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)
+        crate::repository::task_bundle::CANONICAL_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Lightweight task-bundle reads on this thread, listing or by id.
     pub fn lightweight_bundle_reads() -> u64 {
-        crate::boundary::v2_bundle::LIGHTWEIGHT_BUNDLE_READS.with(std::cell::Cell::get)
+        crate::repository::task_bundle::LIGHTWEIGHT_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Listing-path task-bundle reads on this thread.
     pub fn listing_bundle_reads() -> u64 {
-        crate::boundary::v2_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
+        crate::repository::task_bundle::LISTING_BUNDLE_READS.with(std::cell::Cell::get)
     }
 
     /// Full job-run step hydrations (`read_steps` / `read_steps_for_runs`) on
@@ -88,12 +102,54 @@ pub mod test_support {
     pub fn job_run_rows_hydrated() -> u64 {
         crate::repository::job_run::job_run_rows_hydrated()
     }
+
+    /// Arm the next JSONL append targeting `path` to fail right after
+    /// `repair_jsonl_tail`, optionally writing `partial_bytes` of the
+    /// uncommitted replacement row first.
+    pub fn fail_next_jsonl_append_after_repair(path: std::path::PathBuf, partial_bytes: usize) {
+        crate::driver::file::task_bundle::bundle_io::jsonl_append_fault::set(path, partial_bytes);
+    }
+
+    /// Arm the next `PendingWriteGuard` drop on `bundle_dir` to skip abort
+    /// recovery, simulating a process crash that leaves `.pending-write.yaml`
+    /// on disk.
+    pub fn abandon_next_pending_write(bundle_dir: std::path::PathBuf) {
+        crate::driver::file::task_bundle::bundle_io::pending_drop_fault::set_abandon(bundle_dir);
+    }
+
+    /// Arm the next `PendingWriteGuard::finish` on `bundle_dir` to run `hook`.
+    ///
+    /// `finish` marks the guard committed, runs the hook, then removes
+    /// `.pending-write.yaml`. The hook therefore always sees the journal on disk.
+    ///
+    /// The arm is thread-local: only a `finish` on the calling thread can take
+    /// it. The supplied `bundle_dir` is canonicalized when arming, falling back
+    /// to its original path if canonicalization fails. The finishing guard's
+    /// bundle directory is canonicalized independently, with the same fallback
+    /// to its original path on failure. A finish matches when the resulting
+    /// paths are equal; a finish for any other bundle leaves the arm in place.
+    /// The first match takes the hook and runs it once. Arming again on the same
+    /// thread replaces an arm that has not fired, dropping that hook unrun.
+    ///
+    /// A matching finish does not guarantee an envelope rewrite. `finish` also
+    /// runs while `task.yaml` still holds its pre-image: when the expected-status
+    /// check fails in `write_task_history`, and on the no-publish branches of
+    /// `write_task_history` and `update_task_document`. A hook that must observe
+    /// the post-rename state has to check the envelope bytes itself.
+    pub fn pause_next_pending_write_finish(
+        bundle_dir: std::path::PathBuf,
+        hook: impl FnOnce() + 'static,
+    ) {
+        crate::driver::file::task_bundle::bundle_io::pending_finish_checkpoint::set(
+            bundle_dir, hook,
+        );
+    }
 }
 
 use chrono::{DateTime, Utc};
 
-pub use boundary::TaskV2Store;
-pub use boundary::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
+pub use boundary::TaskCommitBoundary;
+pub use claim::{AdmissionCall, TaskCoordination, admission_refusal};
 pub use contract::incident::{
     CauseBasis, DOCTOR_FINDINGS_MESSAGE_PREFIX, FailureClass, FailureIncident,
     FailureIncidentQuery, FailureIncidentReport, IncidentCause, IncidentEventRef,
@@ -121,6 +177,7 @@ pub use contract::{
     TaskTerminalTransition, ToolInvocationMetrics, V2AuditEventFilter, V2AuditEventInsertParams,
     V2AuditEventRow,
 };
+pub use driver::file::auto_task::cursor_state_path;
 pub use driver::file::executor_def_store::ExecutorDefDir;
 pub use driver::file::policy_def_store::PolicyDefDirs;
 pub use driver::file::session_log_store::SessionLogDir;
@@ -128,21 +185,21 @@ pub use driver::file::task_bundle::bundle_io::is_unpublished_stub;
 pub use driver::file::workspace_binding::workspace_id_for_orbit_dir;
 pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
-pub use file_store::{FileSnapshot, FileStore, FileTx};
-pub use fs::lock::read_lock_holder;
-pub use fs::routine_sweep_lock::try_acquire_routine_sweep_lock;
+pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};
 pub use repository::admission_load::AdmissionLoadRepository;
 pub use repository::application_consent::ApplicationConsentRepository;
 pub use repository::audit::{AuditEventRepository, V2AuditRepository};
+pub use repository::auto_task::AutoTaskWriteRepository;
 pub use repository::automation::AutomationRepository;
 pub use repository::backlog_forecast::BacklogForecastRepository;
 pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 pub use repository::condition::ConditionRepository;
-pub use repository::crew_memory::CrewMemoryRepository;
+pub use repository::consensus_lease::ConsensusLease;
 pub use repository::drain_intent::DrainIntentRepository;
 pub use repository::evolution::EvolutionRepository;
-pub use repository::executor_def::ExecutorDefRepository;
+pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
+pub use repository::friction::FrictionRepository;
 pub use repository::incident::IncidentRepository;
 pub use repository::invocation::InvocationRepository;
 pub use repository::job_run::JobRunRepository;
@@ -161,15 +218,12 @@ pub use repository::script_grant::ScriptGrantRepository;
 pub use repository::session_log::SessionLogRepository;
 pub use repository::skill::SkillRepository;
 pub use repository::tool::ToolRepository;
-pub use repository::{
-    TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository,
-    TaskReservationRepository,
-};
 pub use store::{Snapshot, Tx};
-
-#[cfg(test)]
-#[path = "../tests/store/support/git.rs"]
-mod git_test_support;
+pub use task::TaskV2Store;
+pub use task::{
+    CoordinatedWorkspaceBackends, TaskArtifactRepository, TaskDocumentRepository,
+    TaskHistoryRepository, TaskReservationRepository, WorkspaceTaskBackends,
+};
 
 pub(crate) fn parse_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
     let parsed = DateTime::parse_from_rfc3339(raw)
@@ -177,6 +231,19 @@ pub(crate) fn parse_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
     Ok(parsed.with_timezone(&Utc))
 }
 
+pub(crate) fn parse_timestamp_column(raw: &str, index: usize) -> rusqlite::Result<DateTime<Utc>> {
+    parse_timestamp(raw).map_err(|error| match error {
+        rusqlite::Error::ToSqlConversionFailure(source) => {
+            rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, source)
+        }
+        other => other,
+    })
+}
+
 pub(crate) fn now_string() -> String {
     Utc::now().to_rfc3339()
 }
+
+#[cfg(test)]
+#[path = "../tests/store/support/git.rs"]
+mod git_test_support;

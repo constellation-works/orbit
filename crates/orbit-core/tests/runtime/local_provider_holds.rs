@@ -7,7 +7,8 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::run::ReliabilityWindow;
 use orbit_core::app::run::{JobRunListParams, job_run_to_json};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -17,9 +18,8 @@ use orbit_types::resource::ExecutorResource;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState,
-    MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess, PipelineState, ProviderFailureClass,
-    TASK_LOCAL_PIPELINE_JOB,
+    ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY,
+    MuseModelAccess, PipelineState, ProviderFailureClass, TASK_LOCAL_PIPELINE_JOB,
 };
 use serde_json::json;
 
@@ -88,12 +88,7 @@ model = "muse-spark-1.3"
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs = fx.runtime.global_root().join("resources/jobs");
@@ -201,9 +196,14 @@ model = "muse-spark-1.3"
         .unwrap();
     assert!(message.contains(reason), "{message}");
     assert!(!message.contains("muse login"), "{message}");
-    fx.runtime
-        .requeue_blocked_task_as(&task.id, "retry", false, Some("human:test"))
-        .unwrap();
+    task::requeue_task_as_operator(
+        &fx.runtime,
+        &task.id,
+        "retry",
+        task::OperatorRequeueDisposition::Resume,
+        Some("human:test"),
+    )
+    .unwrap();
 
     let hold = fx.exclusion(&task.id, &[]);
     assert_eq!(hold["reason"], "provider_model_access_hold", "{hold}");
@@ -260,16 +260,16 @@ model = "muse-spark-1.3"
     );
 
     // A deliberate task pin can verify access on the original account.
-    fx.runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                crew: Some(Some("wonder@high".into())),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task.id,
+        TaskUpdateParams {
+            crew: Some(Some("wonder@high".into())),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     std::fs::write(&recovered, "").unwrap();
     let replay = orbit_core::app::run::replay_job_run(&fx.runtime, &run.run_id).unwrap();
     assert!(replay.success, "{replay:?}");
@@ -277,16 +277,16 @@ model = "muse-spark-1.3"
         std::fs::read_to_string(launches).unwrap(),
         "muse-wonder-full-1.0\nmuse-spark-1.3\nmuse-spark-1.3\nmuse-wonder-full-1.0\n",
     );
-    fx.runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                crew: Some(None),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task.id,
+        TaskUpdateParams {
+            crew: Some(None),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     assert!(
         fx.admitted(&task.id, &[]),
         "the newer same-model success clears the hold"
@@ -392,12 +392,7 @@ model = "muse-spark-1.3"
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs = fx.runtime.global_root().join("resources/jobs");
@@ -427,8 +422,9 @@ model = "muse-spark-1.3"
 
     std::fs::write(fx.repo.join("feature.txt"), "feature\n").unwrap();
     let add_task = |title: &str, complexity: TaskComplexity, crew: Option<&str>| {
-        fx.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fx.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: "Shared Muse model-access fixture.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -439,8 +435,9 @@ model = "muse-spark-1.3"
                 status: Some(TaskStatus::Backlog),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let run_worker = |run_id: &str| {
         let mut worker = std::process::Command::new(std::env::current_exe().unwrap());
@@ -688,9 +685,9 @@ model = "muse-spark-1.3"
             .finalize_job_run(&run.run_id, JobRunState::Failed, at, None)
             .unwrap();
     };
-    let fresh_hard = expiry_fx
-        .runtime
-        .add_task(TaskAddParams {
+    let fresh_hard = task::add_task(
+        &expiry_fx.runtime,
+        TaskAddParams {
             title: "Expiry check task".to_string(),
             description: "Checks 12h expiry.".to_string(),
             acceptance_criteria: vec!["Delivered.".to_string()],
@@ -700,8 +697,9 @@ model = "muse-spark-1.3"
             task_type: Some(TaskType::Bug),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     seed_refusal_at("ORB-99001", Duration::hours(13));
     assert!(
         expiry_fx.admitted(&fresh_hard.id, &[]),
@@ -738,12 +736,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
     // This fixture exercises finalization; OS confinement is covered separately.
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let jobs_dir = fx.runtime.global_root().join("resources/jobs");
@@ -830,12 +823,12 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         .map(|incident| incident.class)
         .collect::<Vec<_>>();
         assert_eq!(deferred, [orbit_store::contract::FailureClass::Deferred]);
-        let replay_count = fx.runtime.get_task_history(&task).unwrap().len();
+        let replay_count = task::get_task_history(&fx.runtime, &task).unwrap().len();
         orbit_core::test_support::EngineHost::new(&fx.runtime)
             .finalize_job_run(&run.run_id, JobRunState::Held, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(
-            fx.runtime.get_task_history(&task).unwrap().len(),
+            task::get_task_history(&fx.runtime, &task).unwrap().len(),
             replay_count,
             "held cleanup is idempotent"
         );
@@ -895,14 +888,15 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         job_run_to_json(&stored, Some(&state))["state"],
         expected.to_string()
     );
-    let reliability = fx
-        .runtime
-        .pipeline_reliability(&ReliabilityWindow::ending_at(
+    let reliability = orbit_core::app::run::pipeline_reliability(
+        &fx.runtime,
+        &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),
             Duration::minutes(10),
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     assert_eq!(
         reliability.job_runs.overall.held,
         u64::from(class.is_some())
@@ -987,12 +981,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let jobs = fx.runtime.global_root().join("resources/jobs");
     std::fs::create_dir_all(&jobs).unwrap();
@@ -1029,7 +1018,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert!(
         history
             .last()
@@ -1159,12 +1148,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     executor.spec.command = Some(cli.path.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     fx.runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let resources = fx.runtime.global_root().join("resources");
@@ -1291,7 +1275,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
         Some("task_blocked_by_agent")
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert!(
         history.iter().any(|entry| matches!(
             &entry.decision,
@@ -1338,9 +1322,7 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
             "{expected} missing: {recovery}"
         );
     }
-    let comment = fx
-        .runtime
-        .get_task_comments(&task)
+    let comment = task::get_task_comments(&fx.runtime, &task)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -1356,16 +1338,16 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     let runs_before = orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default())
         .unwrap()
         .len();
-    fx.runtime
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
     let Err(refusal) = orbit_core::app::run::submit_resume_run(
         &fx.runtime,
         &stored.run_id,
@@ -1423,20 +1405,23 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
     // running, so the requeue is refused and the task stays blocked with the
     // candidate in place. The owner is the per-run worker, which exits once
     // the run stops, so the requeue succeeds after that.
-    fx.runtime
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                ..Default::default()
-            },
-            "human:test".into(),
-        )
-        .unwrap();
-    let Err(error) =
-        fx.runtime
-            .requeue_blocked_task(&task, "blocker cleared; candidate saved", false)
-    else {
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        "human:test".into(),
+    )
+    .unwrap();
+    let Err(error) = task::requeue_task_as_operator(
+        &fx.runtime,
+        &task,
+        "blocker cleared; candidate saved",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    ) else {
         panic!("requeue must wait while the held run's owner is still running");
     };
     let refusal = error.to_string();

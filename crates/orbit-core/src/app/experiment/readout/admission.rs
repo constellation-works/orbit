@@ -1,6 +1,7 @@
 //! Whether the latest admitted delivery actually received its enrolled arm.
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInspection, JobRunQuery};
@@ -10,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct ClaimTreatment {
     pub(super) at: DateTime<Utc>,
     delivered: Option<bool>,
-    pub(super) captured_memory: Option<super::model::TaskMemoryDelivery>,
 }
 
 /// Owner-issued captures of each of `tasks`' latest claim, joined to the
@@ -26,7 +26,7 @@ pub(super) fn latest_claim_experiment_treatments(
     tasks: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, ClaimTreatment>, OrbitError> {
     let mut claims: BTreeMap<String, (DateTime<Utc>, ClaimInspection)> = BTreeMap::new();
-    for inspection in rt.inspect_execution_claims()? {
+    for inspection in task::inspect_execution_claims(rt)? {
         if !tasks.contains(&inspection.claim.task_id) {
             continue;
         }
@@ -46,7 +46,7 @@ pub(super) fn latest_claim_experiment_treatments(
     }
     // An unreadable receipt leaves the claim's treatment unknown, as it
     // did when each receipt opened its own boundary.
-    let boundary = crate::unit::distributed::admission_boundary(rt).ok();
+    let boundary = crate::unit::distributed::admission_claims(rt).ok();
     let mut latest: BTreeMap<String, ClaimTreatment> = BTreeMap::new();
     for (task, (at, inspection)) in claims {
         let capture = boundary
@@ -61,22 +61,6 @@ pub(super) fn latest_claim_experiment_treatments(
                 .iter()
                 .find(|entry| entry.experiment == experiment)
         });
-        let captured_memory = entry
-            .and_then(|entry| entry.memory.as_ref())
-            .filter(|memory| memory.enabled)
-            .and_then(|memory| memory.deliveries.first())
-            .map(|delivery| super::model::TaskMemoryDelivery {
-                week: delivery
-                    .revised_at
-                    .as_deref()
-                    .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                    .map(|at| at.format("%G-W%V").to_string()),
-                digest: delivery.digest.clone(),
-                model: delivery.model.clone(),
-                model_revision: delivery.block.revision.model,
-                global_revision: delivery.block.revision.global,
-                renderer_version: delivery.renderer_version,
-            });
         let delivered = match entry {
             Some(entry) if !entry.live => Some(false),
             Some(entry) => {
@@ -99,14 +83,7 @@ pub(super) fn latest_claim_experiment_treatments(
             }
             None => None,
         };
-        latest.insert(
-            task,
-            ClaimTreatment {
-                at,
-                delivered,
-                captured_memory,
-            },
-        );
+        latest.insert(task, ClaimTreatment { at, delivered });
     }
     Ok(latest)
 }

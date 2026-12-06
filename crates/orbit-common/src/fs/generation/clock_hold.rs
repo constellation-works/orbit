@@ -15,10 +15,12 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::paths::{CLOCK_HOLD, validated_generation_record_path, validated_generation_root};
+use crate::text::floor_char_boundary;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 /// The record never exceeds this many bytes; a longer reason is cut short.
 const CLOCK_HOLD_MAX_BYTES: u64 = 1024;
+
 const REFUSAL_MAX_BYTES: usize = 640;
 
 /// Consecutive clock ticks refused by upgrade admission.
@@ -155,10 +157,7 @@ pub fn clock_generation_hold(root: &Path) -> Result<Option<ClockGenerationHold>,
 /// Cut `reason` to [`REFUSAL_MAX_BYTES`] on a character boundary.
 fn bounded(mut reason: String) -> String {
     if reason.len() > REFUSAL_MAX_BYTES {
-        let mut end = REFUSAL_MAX_BYTES;
-        while !reason.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = floor_char_boundary(&reason, REFUSAL_MAX_BYTES);
         reason.truncate(end);
         reason.push('…');
     }
@@ -192,12 +191,9 @@ fn with_clock_hold<T>(
     change: impl FnOnce(&mut Option<ClockGenerationHold>) -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
     let path = validated_generation_root(root)?.join(CLOCK_HOLD);
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    let mut file = crate::fs::io::open_private_file(&path, &mut options)
         .map_err(|error| OrbitError::Io(format!("open clock hold record: {error}")))?;
     FileExt::lock_exclusive(&file)
         .map_err(|error| OrbitError::Io(format!("lock clock hold record: {error}")))?;

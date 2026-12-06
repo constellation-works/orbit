@@ -13,7 +13,7 @@ use super::report::MetricsReportKind;
 use super::{report, window};
 use crate::OrbitRuntime;
 use crate::app::resident::control::RESIDENT_CONTROL_EVENT;
-use crate::app::resident::due::started_cycles;
+use crate::app::resident::due;
 use crate::app::task;
 
 /// How one referenced task resolved for the metrics read.
@@ -76,19 +76,14 @@ pub fn resident_metrics(
     let explicit_mandate = mandate.map(str::trim).filter(|value| !value.is_empty());
     let mut mandate_ids: Vec<String> = Vec::new();
     if let Some(task_id) = explicit_mandate {
-        let task = rt.get_task(task_id)?;
-        if rt
-            .get_task_artifact(&task.id, RESIDENT_MANDATE_ARTIFACT)?
-            .is_some()
-        {
+        let task = task::get_task(rt, task_id)?;
+        if task::get_task_artifact(rt, &task.id, RESIDENT_MANDATE_ARTIFACT)?.is_some() {
             mandate_ids.push(task.id.to_string());
         }
     } else if baseline.is_none() {
-        for task in rt.list_task_metadata()? {
+        for task in task::list_task_metadata(rt)? {
             if task.tags.iter().any(|tag| tag == RESIDENT_TAG)
-                && rt
-                    .get_task_artifact(&task.id, RESIDENT_MANDATE_ARTIFACT)?
-                    .is_some()
+                && task::get_task_artifact(rt, &task.id, RESIDENT_MANDATE_ARTIFACT)?.is_some()
             {
                 mandate_ids.push(task.id.to_string());
             }
@@ -116,16 +111,14 @@ pub fn resident_metrics(
     };
     let mut mandate_days = 0.0f64;
     for task_id in &mandate_ids {
-        let task = rt.get_task(task_id)?;
-        let history = rt.get_task_history(task_id)?;
-        let comments = rt.get_task_comments(task_id)?;
-        let manifest_created_at = rt
-            .get_task_artifact_manifest(task_id)?
+        let task = task::get_task(rt, task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
+        let comments = task::get_task_comments(rt, task_id)?;
+        let manifest_created_at = task::get_task_artifact_manifest(rt, task_id)?
             .into_iter()
             .find(|file| file.path == RESIDENT_MANDATE_ARTIFACT)
             .map(|file| file.created_at);
-        let parsed_mandate = rt
-            .get_task_artifact(task_id, RESIDENT_MANDATE_ARTIFACT)?
+        let parsed_mandate = task::get_task_artifact(rt, task_id, RESIDENT_MANDATE_ARTIFACT)?
             .and_then(|artifact| ResidentMandate::parse(&artifact.content).ok());
         let activated_at =
             window::mandate_activated_at(&task, &history, &comments, manifest_created_at);
@@ -172,8 +165,8 @@ pub fn resident_metrics(
         value["totals"] = report::totals_json(window_days, mandate_days, &totals);
     }
     if let Some(baseline_id) = baseline.map(str::trim).filter(|value| !value.is_empty()) {
-        let task = rt.get_task(baseline_id)?;
-        let history = rt.get_task_history(&task.id)?;
+        let task = task::get_task(rt, baseline_id)?;
+        let history = task::get_task_history(rt, &task.id)?;
         let active_start = task.created_at.max(start);
         let active_end =
             window::assignment_closed_at(&task, &history).map_or(now, |end| end.min(now));
@@ -195,7 +188,7 @@ pub fn resident_metrics(
 /// route), else unreachable. Only a not-found or malformed id degrades
 /// to unreachable; any other read failure still fails the report.
 fn metrics_reference(rt: &OrbitRuntime, id: &str) -> Result<MetricsReference, OrbitError> {
-    match rt.get_task(id) {
+    match task::get_task(rt, id) {
         Ok(_) => return Ok(MetricsReference::Local),
         Err(OrbitError::NotFound {
             kind: NotFoundKind::Task,
@@ -208,7 +201,7 @@ fn metrics_reference(rt: &OrbitRuntime, id: &str) -> Result<MetricsReference, Or
         }
         Err(error) => return Err(error),
     }
-    let task = match rt.resolve_dependency_task(id)? {
+    let task = match task::resolve_dependency_task(rt, id)? {
         RegisteredTaskResolution::Resolved(task) => task,
         RegisteredTaskResolution::Missing => {
             return Ok(MetricsReference::Unreachable { reason: "missing" });
@@ -219,8 +212,8 @@ fn metrics_reference(rt: &OrbitRuntime, id: &str) -> Result<MetricsReference, Or
             });
         }
     };
-    let history = rt.get_dependency_history(id)?.unwrap_or_default();
-    let workspace = rt.registered_task_workspace(id)?;
+    let history = task::get_dependency_history(rt, id)?.unwrap_or_default();
+    let workspace = task::registered_task_workspace(rt, id)?;
     Ok(MetricsReference::Foreign {
         task,
         history,
@@ -237,9 +230,9 @@ fn measure_task(
     span_end: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<MeasureInputs, OrbitError> {
-    let task = rt.get_task(task_id)?;
-    let history = rt.get_task_history(task_id)?;
-    let comments = rt.get_task_comments(task_id)?;
+    let task = task::get_task(rt, task_id)?;
+    let history = task::get_task_history(rt, task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let timed_checkpoints = timed_checkpoints(task_id, &comments);
     let watched = metrics_watched_tasks(rt, task_id, &task, &history, &timed_checkpoints)?;
     let mut references = metrics_references(rt, task_id, &watched)?;
@@ -308,16 +301,8 @@ fn metrics_watched_tasks(
         && let Ok(mandate) = &view.mandate
     {
         watched.extend(mandate.watch.tasks.iter().cloned());
-        if !mandate.watch.tags.is_empty() {
-            for other in rt.list_task_metadata()? {
-                if other
-                    .tags
-                    .iter()
-                    .any(|tag| mandate.watch.tags.contains(tag))
-                {
-                    watched.insert(other.id.to_string());
-                }
-            }
+        for other in due::resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)? {
+            watched.insert(other.id.to_string());
         }
     }
     for (_, checkpoint) in timed_checkpoints {
@@ -380,7 +365,7 @@ fn measure_interventions(
         };
         let local = watched_history.is_none();
         let comments_read = if local {
-            rt.get_task_comments(watched_id)?
+            task::get_task_comments(rt, watched_id)?
         } else {
             Vec::new()
         };
@@ -417,7 +402,7 @@ fn measure_interventions(
         }
         let history_read = match watched_history {
             Some(history) => history,
-            None => rt.get_task_history(watched_id)?,
+            None => task::get_task_history(rt, watched_id)?,
         };
         for entry in history_read {
             if !window::is_human_writer(&entry.by)
@@ -503,7 +488,7 @@ fn measure_escalations(
     // Escalation tasks: tasks related to the assignment, plus every task
     // a checkpoint or request record names.
     let mut escalation_task_ids: BTreeSet<String> = watched.clone();
-    for other in rt.list_task_metadata()? {
+    for other in task::list_task_metadata(rt)? {
         if other
             .relations
             .iter()
@@ -582,7 +567,7 @@ fn measure_reversals(
                     Some(MetricsReference::Foreign { history, .. }) => history.clone(),
                     Some(MetricsReference::Unreachable { .. }) => Vec::new(),
                     None | Some(MetricsReference::Local) => {
-                        rt.get_task_history(&action.subject).unwrap_or_default()
+                        task::get_task_history(rt, &action.subject).unwrap_or_default()
                     }
                 };
                 slot.insert(history);
@@ -662,7 +647,7 @@ fn measure_recovery(
     span_end: DateTime<Utc>,
 ) -> (usize, Vec<f64>, f64, usize, usize) {
     // --- Recovery cost --------------------------------------------
-    let cycles = started_cycles(history);
+    let cycles = due::started_cycles(history);
     let cycle_start: BTreeMap<String, DateTime<Utc>> = cycles
         .iter()
         .map(|cycle| (cycle.live.cycle.clone(), cycle.at))

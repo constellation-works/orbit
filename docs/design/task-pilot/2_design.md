@@ -2,7 +2,7 @@
 title: Task Pilot — Design
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-11-28
+updated_date: 2026-12-04
 status: Draft
 feature: task-pilot
 doc_role: design
@@ -16,6 +16,24 @@ tags: [task-pilot]
 This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which states the problem and the goal.
 
 ## Shape
+
+### Stable-tier breaking changes hold promotion
+
+`ARCHITECTURE.md` requires owner sign-off for breaking changes to stable-tier
+crates. The pilot enforces that before implementation by returning a
+`utility_warnings` finding with `holds_promotion: true` when a task carries the
+`stable-tier-breaking` tag or its description explicitly declares a breaking
+change to the stable tier, even when its acceptance criteria omit sign-off.
+The finding cites the tag or description and names the stable-tier sign-off
+rule. A clear additive change and a change to an experimental or internal crate
+do not trigger this hold; the word "stable" alone is insufficient.
+
+An existing operator-authored task comment that explicitly approves the
+specific change or grants its owner sign-off satisfies the requirement. The
+comment's `by` label must identify an operator or human author (for example,
+`operator`, `human` or `human:<name>`). Agent, system and pilot comments do not
+count. This hold supplements the criterion-based owner sign-off rule and
+leaves operator promotion and the resident's `promote_held` guard unchanged.
 
 ### Assessment persistence
 

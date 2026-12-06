@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 
 use super::exclusions::clears_complexity_gate;
 use crate::OrbitRuntime;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
 /// The history event recording which readiness gates and lock conflicts an
@@ -133,22 +133,14 @@ pub(in crate::unit::admission) fn record_readiness_override(
         task_id,
         TaskRecordUpdateParams {
             actor: actor.to_string(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: actor.to_string(),
-                event: READINESS_OVERRIDDEN_EVENT.to_string(),
-                note: Some(format!(
-                    "operator `{actor}` shipped it explicitly, overriding the drain's \
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), actor.to_string(), READINESS_OVERRIDDEN_EVENT)
+                    .with_note(Some(format!(
+                        "operator `{actor}` shipped it explicitly, overriding the drain's \
                      readiness gates: {}",
-                    gates.join(", ")
-                )),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+                        gates.join(", ")
+                    ))),
+            ],
             ..Default::default()
         },
     )?;

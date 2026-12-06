@@ -14,6 +14,7 @@ use super::review_modes::ReviewEvidenceGap;
 use super::usage::ForecastRun;
 use super::{dependencies, model, outcomes, resource_fit, rework, usage};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::admission::{forecast_admission, no_drain_exclusion};
 use crate::unit::crew_pool;
 
@@ -317,7 +318,7 @@ pub(super) fn assemble_forecast_simulation(
                 });
         }
     }
-    let status_by_id = runtime.dependency_status_index(queued.iter().copied())?;
+    let status_by_id = task::dependency_status_index(runtime, queued.iter().copied())?;
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
     // Held work and blocked tasks without supported return evidence have no
     // drain start.

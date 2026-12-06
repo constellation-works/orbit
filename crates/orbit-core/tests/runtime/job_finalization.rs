@@ -2,14 +2,13 @@
 //! entrypoint. SQLite faults target final summaries, leaving execution and the
 //! required terminal-state write available [ORB-14361].
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 struct Fixture {

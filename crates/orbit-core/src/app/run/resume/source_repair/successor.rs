@@ -3,7 +3,9 @@
 use orbit_types::workflow::SourceRepairSuccessor;
 
 use super::*;
-use crate::application::task::{FinalRecoveryOutcome, RetainedCandidate};
+use crate::app::task;
+use crate::app::task::FinalRecoveryOutcome;
+use crate::app::task::RetainedCandidate;
 
 /// The newest runs carrying the task read to find every binding between the
 /// source and the current one. A source older than this window is refused.
@@ -26,7 +28,7 @@ pub(super) fn repairable_published_source(
             )
                 || (source.state == JobRunState::Failed
                     && matches!(
-                        rt.recorded_final_recovery(task, &source.run_id)?,
+                        task::recorded_final_recovery(rt, task, &source.run_id)?,
                         Some(
                             FinalRecoveryOutcome::Requeued | FinalRecoveryOutcome::Escalated { .. }
                         )
@@ -55,6 +57,7 @@ pub(super) fn observe_source_successor(
     rt: &OrbitRuntime,
     source: &JobRun,
     task: &Task,
+    admitted: Option<&str>,
 ) -> Result<SourceRepairSuccessor, OrbitError> {
     if !rt.task_run_is_local(task) {
         return Err(refuse("newer task binding belongs to another machine"));
@@ -66,7 +69,7 @@ pub(super) fn observe_source_successor(
     let current = crate::app::run::get_job_run_backend(rt, id)?
         .ok_or_else(|| refuse("newer execution missing"))?;
     let mut members = vec![observe_successor_member(rt, source, task, &current)?];
-    for older in successor_chain(rt, source, task, &current)? {
+    for older in successor_chain(rt, source, task, &current, admitted)? {
         members.push(observe_successor_member(rt, source, task, &older)?);
     }
     members.reverse();
@@ -81,6 +84,74 @@ pub(super) fn observe_source_successor(
     })
 }
 
+/// Refuse if any delivery leaf run for `task_id` (other than `exclude`) is
+/// still active or not conclusively stopped.
+pub(super) fn refuse_active_task_deliveries(
+    jobs: &orbit_runtime::JobRuns,
+    task_id: &str,
+    exclude: Option<&str>,
+) -> Result<(), OrbitError> {
+    let runs = jobs.list_job_runs_filtered(&JobRunQuery {
+        task_id: Some(task_id.into()),
+        limit: Some(SUCCESSOR_CHAIN_WINDOW),
+        include_steps: false,
+        ..Default::default()
+    })?;
+    for run in runs {
+        if Some(run.run_id.as_str()) == exclude
+            || !orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&run.job_id)
+        {
+            continue;
+        }
+        if !run.state.is_terminal()
+            || run.finished_at.is_none()
+            || run_owner_liveness(&run) != RunOwnerLiveness::Stopped
+        {
+            return Err(refuse(format!(
+                "active or unstopped delivery run '{}' exists for this task",
+                run.run_id
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Refuse if any delivery leaf run for `task_id` (other than `admitted`) was
+/// recorded newer than `source` without being acknowledged by a successor or
+/// retry lineage.
+pub(super) fn refuse_unacknowledged_newer_deliveries(
+    jobs: &orbit_runtime::JobRuns,
+    source: &JobRun,
+    task_id: &str,
+    admitted: Option<&str>,
+) -> Result<(), OrbitError> {
+    let runs = jobs
+        .list_job_runs_filtered(&JobRunQuery {
+            task_id: Some(task_id.into()),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
+            include_steps: false,
+            ..Default::default()
+        })?
+        .into_iter()
+        .filter(|run| Some(run.run_id.as_str()) != admitted)
+        .take(SUCCESSOR_CHAIN_WINDOW)
+        .collect::<Vec<_>>();
+    let Some(source_at) = runs.iter().position(|run| run.run_id == source.run_id) else {
+        return Err(refuse(
+            "newer executions exceed the bounded inspection window",
+        ));
+    };
+    if runs[..source_at]
+        .iter()
+        .any(|run| orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&run.job_id))
+    {
+        return Err(refuse(
+            "newer execution makes publication association ambiguous",
+        ));
+    }
+    Ok(())
+}
+
 /// The bindings strictly between `source` and `current`, newest first,
 /// from the task's bounded run history.
 fn successor_chain(
@@ -88,13 +159,21 @@ fn successor_chain(
     source: &JobRun,
     task: &Task,
     current: &JobRun,
+    admitted: Option<&str>,
 ) -> Result<Vec<JobRun>, OrbitError> {
-    let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-        task_id: Some(task.id.clone()),
-        limit: Some(SUCCESSOR_CHAIN_WINDOW),
-        include_steps: false,
-        ..Default::default()
-    })?;
+    let runs = rt
+        .stores()
+        .jobs()
+        .list_job_runs_filtered(&JobRunQuery {
+            task_id: Some(task.id.clone()),
+            limit: Some(SUCCESSOR_CHAIN_WINDOW + 1),
+            include_steps: false,
+            ..Default::default()
+        })?
+        .into_iter()
+        .filter(|run| Some(run.run_id.as_str()) != admitted)
+        .take(SUCCESSOR_CHAIN_WINDOW)
+        .collect::<Vec<_>>();
     let Some(source_at) = runs.iter().position(|run| run.run_id == source.run_id) else {
         return Err(refuse(
             "newer executions exceed the bounded inspection window",
@@ -105,7 +184,11 @@ fn successor_chain(
             "newer execution makes publication association ambiguous",
         ));
     };
-    if current_at >= source_at {
+    if current_at >= source_at
+        || runs[..current_at]
+            .iter()
+            .any(|run| orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&run.job_id))
+    {
         return Err(refuse(
             "newer execution makes publication association ambiguous",
         ));
@@ -139,7 +222,7 @@ pub(super) fn observe_successor_member(
     if successor.created_at <= source.created_at
         || !matches!(
             successor.state,
-            JobRunState::Cancelled | JobRunState::Failed
+            JobRunState::Cancelled | JobRunState::Failed | JobRunState::Held
         )
         || successor.finished_at.is_none()
         || run_owner_liveness(successor) != RunOwnerLiveness::Stopped
@@ -151,14 +234,19 @@ pub(super) fn observe_successor_member(
         || rt.stores().jobs().local_pull_for_run(id)?.is_some()
     {
         return Err(refuse(
-            "newer binding must be a conclusively stopped cancelled or failed owner-local replacement",
+            "newer binding must be a conclusively stopped cancelled, failed or held owner-local replacement",
         ));
     }
     let failed = successor.state == JobRunState::Failed;
-    // A failed run's outcome is settled only by its final recovery.
+    let held = successor.state == JobRunState::Held;
+    let pre_adoption = failed || held;
+    let kind = if held { "held" } else { "failed" };
+    // A failed run's outcome is settled only by its final recovery. A held
+    // successor skips final recovery by design and is authenticated solely by
+    // proving it stopped at or before candidate adoption without writing source.
     if failed
         && !matches!(
-            rt.recorded_final_recovery(&task.id, id)?,
+            task::recorded_final_recovery(rt, &task.id, id)?,
             Some(FinalRecoveryOutcome::Requeued | FinalRecoveryOutcome::Escalated { .. })
         )
     {
@@ -181,7 +269,7 @@ pub(super) fn observe_successor_member(
                 .any(|s| PUBLICATION_KEYS.contains(&s.target_id.as_str()))
             // A failure handoff commits and publishes whatever the run left;
             // only its recorded no-candidate outcome published nothing.
-            || (failed
+            || (pre_adoption
                 && state
                     .failure_activity_checkpoint
                     .as_ref()
@@ -211,9 +299,9 @@ pub(super) fn observe_successor_member(
             "newer execution reached a candidate/publication action",
         ));
     }
-    // A failed run is set aside only when it stopped at or before
-    // candidate adoption: anything later may have produced source.
-    let before_adoption = if failed {
+    // A failed or held replacement is set aside only when it stopped at or
+    // before candidate adoption: anything later may have produced source.
+    let before_adoption = if pre_adoption {
         let adoption = definition
             .steps
             .iter()
@@ -221,7 +309,7 @@ pub(super) fn observe_successor_member(
                 matches!(&step.body, JobV2StepBody::Target(t) if matches!(&t.spec,
                         ActivityV2Spec::Deterministic(s) if s.action == "candidate_resume"))
             })
-            .ok_or_else(|| refuse("newer failed execution has no adoption boundary"))?;
+            .ok_or_else(|| refuse(format!("newer {kind} execution has no adoption boundary")))?;
         let adoption_id = definition.steps[adoption].id.as_str();
         // Step rows are keyed by step id; a worker's job-level diagnostic
         // row names the job instead.
@@ -234,14 +322,18 @@ pub(super) fn observe_successor_member(
             .keys()
             .any(|index| *index as usize > adoption)
             || state.step_states.get(&(adoption as u32)) == Some(&JobRunState::Success)
+            || state
+                .pipeline
+                .get(adoption_id)
+                .is_some_and(|v| !v.is_null())
             || successor.steps.iter().any(|s| {
                 later.contains(s.target_id.as_str())
                     || (s.target_id.as_str() == adoption_id && s.state == JobRunState::Success)
             })
         {
-            return Err(refuse(
-                "newer failed execution passed candidate adoption; resume or discard its candidate explicitly",
-            ));
+            return Err(refuse(format!(
+                "newer {kind} execution passed candidate adoption; resume or discard its candidate explicitly"
+            )));
         }
         Some(
             definition.steps[..=adoption]
@@ -284,24 +376,24 @@ pub(super) fn observe_successor_member(
                 .as_ref()
                 .is_some_and(|steps| !steps.contains(step_id.as_str()))
             {
-                return Err(refuse(
-                    "newer failed execution may have started implementation before checkpointing; resume or discard its candidate explicitly",
-                ));
+                return Err(refuse(format!(
+                    "newer {kind} execution may have started implementation before checkpointing; resume or discard its candidate explicitly"
+                )));
             }
         }
     }
-    // Work a failed run left uncommitted is a resume candidate.
-    if failed {
-        match rt.retained_candidate(task, Some(id), Some(successor)) {
+    // Work a failed or held run left uncommitted is a resume candidate.
+    if pre_adoption {
+        match task::retained_candidate(rt, task, Some(id), Some(successor)) {
             RetainedCandidate::Present {
                 changed_paths: Ok(paths),
                 ..
             } if paths.is_empty() => {}
             RetainedCandidate::Absent { .. } => {}
             RetainedCandidate::Present { .. } => {
-                return Err(refuse(
-                    "newer failed execution left uncommitted work; resume or discard its candidate explicitly",
-                ));
+                return Err(refuse(format!(
+                    "newer {kind} execution left uncommitted work; resume or discard its candidate explicitly"
+                )));
             }
         }
     }
@@ -318,7 +410,7 @@ pub(super) fn source_successor_unchanged(
     };
     let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let mut task = rt.get_task(&binding.task_id)?;
+    let mut task = task::get_task(rt, &binding.task_id)?;
     task.job_run_id = Some(expected.run_id.clone());
     let state = crate::app::run::read_run_state(rt, &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
@@ -331,5 +423,5 @@ pub(super) fn source_successor_unchanged(
             binding.retained_patch.is_some(),
         )? == *expected);
     }
-    Ok(observe_source_successor(rt, &source, &task)? == *expected)
+    Ok(observe_source_successor(rt, &source, &task, Some(admitted_run_id))? == *expected)
 }

@@ -3,17 +3,17 @@
 //! pilot" with no sign that the pilot will never come. Drain start, each
 //! admission pass, run show and readiness carry the same sentence.
 
-use std::path::Path;
-
 use orbit_core::app::routine::{pause_routine, resume_routine};
 use orbit_core::app::run::SubmissionKind;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::ExecutionLocation;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::{as_operator, classify, running_run, runtime};
 
 const MACHINE: &str = "fixture-machine";
+
 const ROUTINE: &str = "task-pilot-repo";
 
 /// The workspace's state-triggered task pilot, as `orbit init` seeds it.

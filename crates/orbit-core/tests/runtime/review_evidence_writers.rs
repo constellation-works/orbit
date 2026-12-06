@@ -3,6 +3,7 @@
 //! never reaches the reviewer as satisfied, never settles a review, and never
 //! releases an evidence hold; an operator's result and log still do.
 
+use orbit_core::app::task;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     EvidenceHostOs, JobRunState, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
@@ -16,7 +17,9 @@ use super::review_continuation::{
 use super::review_gate_audit::Fixture;
 
 const COMMAND: &str = "scripts/codeql-rust-local.sh";
+
 const RESULT: &str = "evidence/codeql-rust-linux.json";
+
 const LOG: &str = "evidence/codeql-rust-linux.log.json";
 
 /// An `orbit.task.artifact` call input for its `put` action.
@@ -38,9 +41,7 @@ fn git(fixture: &Fixture, args: &[&str]) -> String {
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> T {
     serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, path)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, path)
             .unwrap()
             .unwrap()
             .content,
@@ -49,13 +50,13 @@ fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> T 
 }
 
 fn status(fixture: &Fixture) -> TaskStatus {
-    fixture.runtime.get_task(&fixture.task_id).unwrap().status
+    task::get_task(&fixture.runtime, &fixture.task_id)
+        .unwrap()
+        .status
 }
 
 fn last_event(fixture: &Fixture) -> String {
-    fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .last()
         .unwrap()
@@ -85,11 +86,13 @@ fn refused_agent_hold_does_not_fail_later_artifact_writes_or_review_admission() 
         )
         .expect_err("an agent cannot write the system's evidence hold");
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .is_none()
+        task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT
+        )
+        .unwrap()
+        .is_none()
     );
 
     let later_artifact = fixture.repo.join(".orbit/tmp/later-evidence.json");
@@ -107,9 +110,7 @@ fn refused_agent_hold_does_not_fail_later_artifact_writes_or_review_admission() 
         )
         .expect("a refused hold must not make a later artifact write fail");
     assert_eq!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, "evidence/later.json")
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "evidence/later.json")
             .unwrap()
             .unwrap()
             .content,
@@ -224,9 +225,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
             forged["operator_decision_authority"] = json!(true);
             forged["writer"] = json!("operator");
             forged["created_by"] = json!("human:operator");
-            let before = runtime
-                .get_task_artifact_manifest(&fixture.task_id)
-                .unwrap();
+            let before = task::get_task_artifact_manifest(&runtime, &fixture.task_id).unwrap();
             runtime
                 .execute_tool_command_with_session_context(
                     "orbit.task.artifact",
@@ -237,9 +236,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
                 )
                 .expect_err("input fields cannot manufacture writer authority");
             assert_eq!(
-                runtime
-                    .get_task_artifact_manifest(&fixture.task_id)
-                    .unwrap(),
+                task::get_task_artifact_manifest(&runtime, &fixture.task_id).unwrap(),
                 before
             );
             runtime
@@ -251,9 +248,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
                     session,
                 )
                 .unwrap();
-            let stored = runtime
-                .get_task_artifact_manifest(&fixture.task_id)
-                .unwrap();
+            let stored = task::get_task_artifact_manifest(&runtime, &fixture.task_id).unwrap();
             assert_eq!(
                 stored.iter().find(|file| file.path == path).unwrap().writer,
                 None,
@@ -275,8 +270,7 @@ fn mcp_agent_artifact_put_never_inherits_the_hosts_human_operator_identity() {
             },
         ).unwrap();
         assert_eq!(
-            runtime
-                .get_task_artifact_manifest(&fixture.task_id)
+            task::get_task_artifact_manifest(&runtime, &fixture.task_id)
                 .unwrap()
                 .iter()
                 .find(|file| file.path == "evidence/override.json")
@@ -659,11 +653,13 @@ fn an_unreached_bubblewrap_deferral_is_not_owed_as_host_evidence() {
             "named={named}: {certificate:?}"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .is_none(),
+            task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT
+            )
+            .unwrap()
+            .is_none(),
             "named={named}: no evidence hold"
         );
         let broad = certificate
@@ -770,11 +766,13 @@ fn a_failed_named_bubblewrap_run_still_blocks() {
     let certificate: ReviewCertificate = artifact(&fixture, REVIEW_GATE_ARTIFACT);
     assert!(!certificate.verdict.passed(), "{certificate:?}");
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .is_none(),
+        task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT
+        )
+        .unwrap()
+        .is_none(),
         "failed test evidence blocks, without an evidence hold"
     );
     let failed = certificate

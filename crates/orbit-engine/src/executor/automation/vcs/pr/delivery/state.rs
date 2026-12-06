@@ -3,12 +3,25 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::answers::{CheckState, PullRequestStatus, RequiredChecks};
-use super::super::auto_fix::UNSETTLED_BLOCKED_POLLS;
-use super::super::merge_state::{BlockedCheckRefusal, blocked_checks, has_failed_pr_check};
-use super::{PrMergeState, classify_pr_state};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, PullRequestStatus, RequiredChecks, StatusCheck,
+};
+use crate::executor::automation::vcs::pr_answers::current_gate::{
+    CurrentGatesError, PolicyGates, read_current_gates,
+};
+use crate::executor::automation::vcs::pr_answers::merge_state::{
+    BlockedCheckRefusal, blocked_checks, has_failed_pr_check,
+};
+use crate::executor::automation::vcs::pr_answers::{
+    diagnostics, {PrMergeState, classify_pr_state},
+};
+
+/// Polls a `BLOCKED` head with no failed and no running check is waited on
+/// before it counts as blocked: a freshly published head can report no
+/// checks until the provider queues them.
+pub(in crate::executor::automation::vcs::pr) const UNSETTLED_BLOCKED_POLLS: u32 = 4;
 
 /// Which consumer may refine a failed rollup into a bounded required-check wait.
 #[derive(Clone, Copy)]
@@ -214,28 +227,6 @@ impl std::fmt::Display for CheckWaitRefusal {
     }
 }
 
-/// What current branch policy still owes on the observed head, from the
-/// same authenticated current-gates read a base update is held to.
-struct PolicyRequiredAssessment {
-    failed_workflow_runs: Vec<orbit_types::workflow::PrInfrastructureEvidence>,
-    /// Policy-required checks the head has not reported at all.
-    missing: Vec<String>,
-    /// Policy-required checks the head reported still running, with no
-    /// failed report. The required-checks GraphQL read can settle before
-    /// such a check is reported as required (or name it differently), while
-    /// branch policy and the check-runs read already agree it is required
-    /// and running [ORB-21458]: that is a wait, not an unsatisfied refusal.
-    pending: Vec<String>,
-    /// Policy-required checks the head reported failed. A failed gate
-    /// keeps its existing recovery or stop, never a merge-state wait.
-    failed: Vec<String>,
-    /// Policy requires at least one check, and the head reported none of
-    /// them in any state [ORB-23812].
-    every_required_missing: bool,
-    /// The forge adapter reported a workflow run for this head [ORB-24457].
-    head_workflow_present: bool,
-}
-
 /// [ORB-15677] Where the owner-owed hosted checks stand on a pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum OwedHostedChecks {
@@ -429,15 +420,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
         }
     }
     pending |= checks.iter().any(|check| {
-        check.state == Some(CheckState::Pending)
-            && owed.iter().any(|name| {
-                check.name.as_deref() == Some(name.as_str())
-                    || check
-                        .workflow_name
-                        .as_ref()
-                        .zip(check.name.as_ref())
-                        .is_some_and(|(workflow, own)| name == &format!("{workflow} / {own}"))
-            })
+        check.state == Some(CheckState::Pending) && owed.iter().any(|name| check.matches_name(name))
     });
     if pending {
         return Ok(PrMergeState::Pending);
@@ -469,10 +452,12 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     }
     unreported.policy_observation = match &missing {
         Ok(assessment) => json!({"state":"collected", "missing_checks":
-            super::super::diagnostics::collection(&assessment.missing, |name| super::super::diagnostics::text(name)),
+            diagnostics::collection(&assessment.missing, |name| diagnostics::text(name)),
             "pending_checks":
-            super::super::diagnostics::collection(&assessment.pending, |name| super::super::diagnostics::text(name))}),
-        Err(why) => json!({"state":"unreadable", "reason":super::super::diagnostics::text(why)}),
+            diagnostics::collection(&assessment.pending, |name| diagnostics::text(name))}),
+        Err(why) => {
+            json!({"state":"unreadable", "reason":diagnostics::text(&why.to_string())})
+        }
     };
     match missing {
         Ok(assessment) if assessment.missing.is_empty() && assessment.pending.is_empty() => {
@@ -490,15 +475,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
                 let running: Vec<String> = checks
                     .iter()
                     .filter(|check| check.state == Some(CheckState::Pending))
-                    .map(|check| {
-                        let name = check.name.as_deref().unwrap_or_default();
-                        check
-                            .workflow_name
-                            .as_deref()
-                            .filter(|workflow| !workflow.is_empty())
-                            .map(|workflow| format!("{workflow} / {name}"))
-                            .unwrap_or_else(|| name.to_string())
-                    })
+                    .map(StatusCheck::display_name)
                     .collect();
                 unreported.last = UnreportedWait::RollupPending(running);
                 return Ok(PrMergeState::Pending);
@@ -551,7 +528,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
                 if unreported.unsettled_polls < UNSETTLED_BLOCKED_POLLS =>
             {
                 unreported.unsettled_polls += 1;
-                unreported.last = UnreportedWait::Unsettled(why);
+                unreported.last = UnreportedWait::Unsettled(why.to_string());
                 Ok(PrMergeState::Pending)
             }
             _ => Ok(state),
@@ -569,153 +546,23 @@ fn unreported_required_checks<H: HostEnvironment + ?Sized>(
     pr: &str,
     status: &PullRequestStatus,
     deadline_ms: Option<u64>,
-) -> Result<PolicyRequiredAssessment, String> {
-    let deadline_ms =
-        deadline_ms.ok_or("no completion wait budget remains for required-check policy")?;
+) -> Result<PolicyGates, CurrentGatesError> {
+    let deadline_ms = deadline_ms.ok_or(CurrentGatesError::NoWaitBudget)?;
     let (Some(head), Some(branch), Some(base)) = (
         status.head_sha.as_deref(),
         status.head_branch.as_deref(),
         status.base_branch.as_deref(),
     ) else {
-        return Err("the pull request did not report its head and base".into());
+        return Err(CurrentGatesError::NoHeadAndBase);
     };
-    let gates = host
-        .run_private_vcs_operation(
-            operations::CI_CURRENT_GATES,
-            json!({
-                "workspace_path":workspace.to_string_lossy(),"pr":pr,"head_sha":head,
-                "head_branch":branch,"base_branch":base,"deadline_ms":deadline_ms,
-            }),
-        )
-        .map_err(|error| error.to_string())?;
-    let missing: Vec<String> = gates["missing"]
-        .as_array()
-        .ok_or_else(|| "the current-gates answer named no missing checks".to_string())?
-        .iter()
-        .map(|gate| {
-            gate["context"]
-                .as_str()
-                .filter(|context| !context.is_empty())
-                .map(ToOwned::to_owned)
-                .ok_or_else(|| "the current-gates answer named an unreadable check".to_string())
-        })
-        .collect::<Result<_, _>>()?;
-    let (pending, failed) = pending_policy_required_checks(&gates, &missing);
-    let required: Vec<&str> = gates["required"]
-        .as_array()
-        .map(|gates| {
-            gates
-                .iter()
-                .filter_map(|gate| gate["context"].as_str())
-                .filter(|context| !context.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let every_required_missing = !required.is_empty()
-        && required
-            .iter()
-            .all(|context| missing.iter().any(|name| name == context));
-    // A missing field is "no run": scripted hosts that omit it keep the
-    // dropped-event path. The engine does not read provider status strings.
-    let head_workflow_present = gates
-        .pointer("/head_workflow_run/present")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    Ok(PolicyRequiredAssessment {
-        failed_workflow_runs: gates
-            .get("failed_workflow_runs")
-            .map(|value| {
-                serde_json::from_value(value.clone())
-                    .map_err(|error| format!("unreadable failed workflow evidence: {error}"))
-            })
-            .transpose()?
-            .unwrap_or_default(),
-        missing,
-        pending,
-        failed,
-        every_required_missing,
-        head_workflow_present,
-    })
-}
-
-/// Policy-required gates the head reported still running, and those it
-/// reported failed, in the same current-gates answer. A gate that also
-/// reported a failure is failed, never pending: a failed gate keeps its
-/// existing recovery or stop, never a wait.
-fn pending_policy_required_checks(gates: &Value, missing: &[String]) -> (Vec<String>, Vec<String>) {
-    // The current-gates answer carries the provider's raw list objects:
-    // `checks` holds a `check_runs` list and `statuses` a `statuses` list.
-    let checks = gates["checks"]
-        .as_array()
-        .or_else(|| gates["checks"]["check_runs"].as_array());
-    let (Some(required), Some(checks)) = (gates["required"].as_array(), checks) else {
-        return (Vec::new(), Vec::new());
-    };
-    let statuses = gates["statuses"]
-        .as_array()
-        .or_else(|| gates["statuses"]["statuses"].as_array());
-    let mut pending = Vec::new();
-    let mut failed = Vec::new();
-    for gate in required {
-        let Some(context) = gate["context"]
-            .as_str()
-            .filter(|context| !context.is_empty())
-        else {
-            continue;
-        };
-        if missing.iter().any(|name| name == context)
-            || pending.iter().any(|name| name == context)
-            || failed.iter().any(|name| name == context)
-        {
-            continue;
-        }
-        let app_id = gate["app_id"].as_u64();
-        let mut present = false;
-        let mut running = false;
-        let mut gate_failed = false;
-        for check in checks {
-            if check["name"].as_str() != Some(context)
-                || app_id.is_some_and(|app| check["app"]["id"].as_u64() != Some(app))
-            {
-                continue;
-            }
-            present = true;
-            match check["status"].as_str() {
-                Some("completed") => {
-                    if let Some(
-                        "failure" | "cancelled" | "timed_out" | "action_required"
-                        | "startup_failure" | "stale",
-                    ) = check["conclusion"].as_str()
-                    {
-                        gate_failed = true;
-                    }
-                }
-                Some(_) => running = true,
-                None => {}
-            }
-        }
-        if app_id.is_none()
-            && let Some(statuses) = statuses
-        {
-            for status in statuses {
-                if status["context"].as_str() != Some(context) {
-                    continue;
-                }
-                present = true;
-                match status["state"].as_str() {
-                    Some("pending" | "expected") => running = true,
-                    Some("failure" | "error") => gate_failed = true,
-                    _ => {}
-                }
-            }
-        }
-        if present && gate_failed {
-            failed.push(context.to_string());
-        } else if present && running {
-            pending.push(context.to_string());
-        }
-    }
-    (pending, failed)
+    read_current_gates(
+        host,
+        json!({
+            "workspace_path":workspace.to_string_lossy(),"pr":pr,"head_sha":head,
+            "head_branch":branch,"base_branch":base,"deadline_ms":deadline_ms,
+        }),
+    )?
+    .into_policy()
 }
 
 /// Judge the hosted checks `names` against the pull request's status rollup.
@@ -740,12 +587,7 @@ pub(in crate::executor::automation::vcs) fn owed_hosted_checks(
         let mut answered = false;
         let mut pending = false;
         for check in checks {
-            let own = check.name.as_deref().unwrap_or_default();
-            let qualified = check
-                .workflow_name
-                .as_deref()
-                .map(|workflow| format!("{workflow} / {own}"));
-            if own != name && qualified.as_deref() != Some(name.as_str()) {
+            if !check.matches_name(name) {
                 continue;
             }
             answered = true;

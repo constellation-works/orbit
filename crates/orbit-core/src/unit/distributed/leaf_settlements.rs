@@ -19,6 +19,7 @@ use orbit_types::workflow::{
 use serde::Serialize;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
 /// Events a failure or release settlement leaves as the claim's last event
@@ -30,6 +31,8 @@ const SETTLEMENT_EVENTS: &[&str] = &[
     "claim_release_budget_exhausted",
     ReviewGateHistoryEvent::AwaitingEvidence.as_str(),
     BASELINE_RED_HOLD_EVENT,
+    orbit_types::workflow::UPGRADE_PENDING_REQUEUED_EVENT,
+    orbit_types::workflow::UPGRADE_READMISSION_EXHAUSTED_EVENT,
 ];
 
 /// One claimed leaf's failure or release settlement as this owner recorded it.
@@ -103,8 +106,8 @@ pub enum SettlementOutcome {
     DeliveryHold,
     /// A provider usage limit released the claim for a later admission.
     ProviderLimitHold,
-    /// A required check failed on the base as well. It keeps its existing
-    /// accounting: it counts as a failure.
+    /// A required check failed on the base as well. The claim is released
+    /// and the task waits on the base: a separately counted hold.
     BaselineRed,
     /// Settled before the owner recorded settlements, with no typed class
     /// to read. Counted as a failure; the evidence is unknown.
@@ -128,9 +131,7 @@ impl SettlementAccounting {
     const fn of(outcome: SettlementOutcome, reason: &'static str) -> Self {
         let counts_as_failure = matches!(
             outcome,
-            SettlementOutcome::Failure
-                | SettlementOutcome::BaselineRed
-                | SettlementOutcome::Unrecorded
+            SettlementOutcome::Failure | SettlementOutcome::Unrecorded
         );
         Self {
             outcome,
@@ -168,7 +169,17 @@ impl SettlementAccounting {
             "evidence_hold" if settlement.kind != Some(ClaimSettlementKind::Fail) => {
                 Self::of(Outcome::EvidenceHold, "evidence_hold")
             }
-            "baseline_red" => Self::of(Outcome::BaselineRed, "baseline_red"),
+            // An authenticated red-base release is a designed wait: the
+            // claim is released with the typed hold and keeps its
+            // baseline-red class. Any other red-base evidence (a failure,
+            // a missing or mismatched kind or class, or an unproven claim)
+            // stays a failure.
+            "baseline_red"
+                if settlement.kind == Some(ClaimSettlementKind::Release)
+                    && class == Some(ClaimFailureClass::BaselineRed) =>
+            {
+                Self::of(Outcome::BaselineRed, "baseline_red")
+            }
             "unrecorded" => Self::of(Outcome::Unrecorded, "unrecorded"),
             // A recorded provider limit is a designed wait only on a provider
             // release. Other provider failures and absent root evidence count.
@@ -430,9 +441,9 @@ pub(crate) fn settled_leaves(
     reconcile: bool,
 ) -> Result<Vec<LeafSettlement>, OrbitError> {
     let claims = if reconcile {
-        rt.resolve_execution_claims()?
+        task::resolve_execution_claims(rt)?
     } else {
-        rt.inspect_execution_claims()?
+        task::inspect_execution_claims(rt)?
     };
     Ok(claims.into_iter().filter_map(LeafSettlement::of).collect())
 }
@@ -445,7 +456,7 @@ pub(crate) fn settled_leaves(
 pub(crate) fn scorecard_claims(
     rt: &OrbitRuntime,
 ) -> Result<(Vec<LeafSettlement>, Vec<LateClaimAttribution>), OrbitError> {
-    let claims = rt.inspect_execution_claims()?;
+    let claims = task::inspect_execution_claims(rt)?;
     let late = claims
         .iter()
         .filter(|claim| {

@@ -42,6 +42,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, PullAdmissionFit, PullUnfitWork};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::host_resource::forecast::{
     AdmissionReservationRequest, ForecastDecision, ForecastGap, ForecastPoints, HostLoadForecast,
     pending_pull_reservation_id,
@@ -142,7 +143,7 @@ pub(crate) fn pull_work_fit(
                 settings.admit_cpu_percent,
                 orbit_config::AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT,
             )
-            .and_then(|gap| work_fit(forecast, &gap, &workspace, enforce, &settings.mode));
+            .and_then(|gap| work_fit(forecast, &gap, &workspace, enforce, settings.mode.as_str()));
         let admitted = outcome
             .as_ref()
             .filter(|_| enforce)
@@ -168,7 +169,7 @@ pub(crate) fn prepare_pull_capacity(
     request: &AdmissionRequest,
 ) -> Result<bool, OrbitError> {
     let settings = rt.auto_concurrency_settings();
-    if settings.mode != ENFORCE {
+    if settings.mode.as_str() != ENFORCE {
         return Ok(true);
     }
     let Some(fit) = request.admissible.as_ref() else {
@@ -268,7 +269,7 @@ pub(crate) fn reconcile_pull_capacity(
         Utc::now(),
         &[(&workspace, &pending), (&workspace, &task)],
         |forecast| {
-            let fits = settings.mode != ENFORCE
+            let fits = settings.mode.as_str() != ENFORCE
                 || forecast
                     .profiles
                     .lookup(&request.lookup)
@@ -309,7 +310,7 @@ fn pulled_claim_reservation(
     let Some(task) = receipt.task.as_ref().filter(|_| receipt.claim.is_some()) else {
         return Ok(None);
     };
-    let local = rt.get_task(&task.id).ok();
+    let local = task::get_task(rt, &task.id).ok();
     let tags = local
         .as_ref()
         .map_or(&[][..], |local| local.tags.as_slice());

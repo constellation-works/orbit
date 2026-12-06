@@ -4,6 +4,7 @@ use crate::OrbitRuntime;
 use crate::app::automation::source::{
     BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
 };
+use crate::app::task;
 use crate::application::contracts::PilotFingerprints;
 use orbit_automation::members::preparation::{self, MaterialEvidence};
 use orbit_automation::routines::loader::declared_routine_names;
@@ -666,7 +667,7 @@ fn dependency_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Vec<Value>
                 DeferredReason::DependencyScanBudget,
             ));
         }
-        match runtime.resolve_dependency_task(id)? {
+        match task::resolve_dependency_task(runtime, id)? {
             RegisteredTaskResolution::Resolved(dependency) => resolved.push(dependency),
             // Another host's authority. This machine cannot read the body and
             // must not invent one, so the reference is recorded as explicitly
@@ -696,7 +697,7 @@ fn dependency_evidence(runtime: &OrbitRuntime, task: &Task) -> Result<Vec<Value>
         .iter()
         .map(|dependency| (dependency.id.clone(), dependency.status))
         .collect::<BTreeMap<_, _>>();
-    runtime.satisfy_completed_archived_dependencies(&mut status_by_id, [task]);
+    task::satisfy_completed_archived_dependencies(runtime, &mut status_by_id, [task]);
     // The serialized shape of a resolved dependency is unchanged, so following
     // ownership changes which prerequisites can be read, not the fingerprint
     // of any task that already prepared.

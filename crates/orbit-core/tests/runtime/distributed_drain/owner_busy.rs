@@ -6,6 +6,7 @@
 //! how often.
 
 use chrono::{Duration, SubsecRound};
+use orbit_core::app::task;
 use orbit_types::workflow::ClaimFailureClass;
 
 use super::*;
@@ -56,7 +57,7 @@ fn locked_owner_failure(pair: &Pair, leaf: &str) -> String {
         .unwrap();
     let error = orbit_core::test_support::with_owner_read_retry_wait(
         |_| {},
-        || bound.get_task(&claim.task_id),
+        || task::get_task(&bound, &claim.task_id),
     )
     .expect_err("the owner's store stays locked");
     assert!(error.is_lock_busy(), "{error:?}");
@@ -259,6 +260,7 @@ fn the_owner_honours_the_busy_owner_mark_only_on_a_transient_release() {
                 owner_busy: true,
                 delivery_hold: false,
                 os_requirement: None,
+                upgrade_pending: false,
             }),
             ..ClaimEvidence::default()
         });

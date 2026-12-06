@@ -44,10 +44,22 @@ fn continuation_word_text() -> crate::output::config::ConfigShow {
     text
 }
 
+/// A key row whose description is made of double-width glyphs, so a line that
+/// fits by scalar count can still overflow the terminal.
+fn wide_glyph_text() -> crate::output::config::ConfigShow {
+    let mut text = crate::output::config::ConfigShow::default();
+    text.push_str(&format!("  {:<10}  {:<8}  ", "label", "value"));
+    text.mark_trailing_column();
+    text.push_str(&"字字字字字 ".repeat(6));
+    text.push_str("\n");
+    text
+}
+
 /// The text the child renders, chosen by `ORBIT_CONFIG_SHOW_RENDER_TEXT`.
 fn child_text() -> crate::output::config::ConfigShow {
     match std::env::var("ORBIT_CONFIG_SHOW_RENDER_TEXT").as_deref() {
         Ok("continuation") => continuation_word_text(),
+        Ok("wide") => wide_glyph_text(),
         _ => sample_text(),
     }
 }
@@ -182,6 +194,40 @@ fn config_show_moves_word_that_fits_continuation_whole() {
         Some("alpha-beta-gamma-delta"),
         "word split across lines:\n{body}"
     );
+}
+
+/// Wrapping measures terminal display width, so double-width glyphs never push
+/// a line past the terminal.
+#[test]
+fn config_show_wraps_by_display_width() {
+    use unicode_width::UnicodeWidthStr as _;
+
+    let body = render_fixture_text("40", "wide");
+    for line in body.lines() {
+        assert!(line.width() <= 40, "line exceeds terminal: {line:?}");
+    }
+    assert!(
+        body.lines().count() >= 3,
+        "description was not wrapped:\n{body}"
+    );
+}
+
+/// A one-column terminal splits each double-width glyph onto its own line. The
+/// last glyph must not leave a trailing blank line behind it.
+#[test]
+fn config_show_wide_glyphs_at_width_one_leave_no_blank_line() {
+    let body = render_fixture_text("1", "wide");
+    assert_eq!(
+        body.chars().filter(|ch| *ch == '字').count(),
+        30,
+        "wide glyph lost:\n{body:?}"
+    );
+    for line in body.lines() {
+        assert!(
+            !line.trim().is_empty(),
+            "blank or whitespace-only line:\n{body:?}"
+        );
+    }
 }
 
 /// Multi-word cells must not be mistaken for extra columns in terminal output.

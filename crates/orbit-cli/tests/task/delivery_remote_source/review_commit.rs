@@ -5,7 +5,8 @@
 //! derives one from evidence the automation would accept for the frozen
 //! batch, and from nothing else.
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, TaskComplexity};
 use orbit_types::workflow::automation::CoverageEvidence;
@@ -64,8 +65,7 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     let (runtime, attempt, run_id) = admitted_action(&fixture, 0, REVIEW_CONSUMER);
     let action_id = attempt.action_id.clone().expect("admitted action");
     assert!(
-        runtime
-            .get_task(&action_id)
+        task::get_task(&runtime, &action_id)
             .unwrap()
             .tags
             .iter()
@@ -106,20 +106,24 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
         put_coverage(&fixture, &runtime, &action_id, &run_id, &evidence);
         refused(git_commit(&runtime, &run_id, &worktree), case);
         assert_eq!(
-            runtime.get_task(&action_id).unwrap().execution_summary,
+            task::get_task(&runtime, &action_id)
+                .unwrap()
+                .execution_summary,
             "",
             "{case}: refused evidence must persist no summary"
         );
     }
 
     // An ordinary task in the same workspace has no coverage to stand on.
-    let plain = runtime
-        .add_task(TaskAddParams {
+    let plain = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Ordinary implementation".into(),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let plain_run = RunLifecycle::insert_job_run(
         &orbit_core::test_support::EngineHost::new(&runtime),
         "task-pr-pipeline",
@@ -152,7 +156,9 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
     assert_eq!(output["decision"], "skipped_no_diff_expected", "{output}");
     assert_eq!(output["committed"], false, "{output}");
 
-    let summary = runtime.get_task(&action_id).unwrap().execution_summary;
+    let summary = task::get_task(&runtime, &action_id)
+        .unwrap()
+        .execution_summary;
     let range = format!(
         "{}..{}",
         attempt.batch.from_exclusive.commit, attempt.batch.through_inclusive.commit
@@ -189,7 +195,9 @@ fn a_derived_summary_leaves_the_batch_owed() {
     );
     let worktree = clean_worktree(&fixture, "review");
     git_commit(&runtime, &run_id, &worktree).expect("derived summary commits");
-    let summary = runtime.get_task(&action_id).unwrap().execution_summary;
+    let summary = task::get_task(&runtime, &action_id)
+        .unwrap()
+        .execution_summary;
     assert!(
         summary.contains("Delivery verdicts (1):"),
         "the derived summary describes the evidence: {summary}"
@@ -261,8 +269,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
     let worktree = clean_worktree(&fixture, "review");
     git_commit(&runtime, &run_id, &worktree).expect("derived summary commits");
     assert!(
-        runtime
-            .get_task(&action_id)
+        task::get_task(&runtime, &action_id)
             .unwrap()
             .execution_summary
             .starts_with(orbit_types::task::DERIVED_EXECUTION_SUMMARY_PREFIX),
@@ -299,8 +306,7 @@ fn an_agent_replacement_of_a_derived_summary_settles_the_batch() {
         .unwrap();
     assert_eq!(receipts.len(), 1, "{receipts:#?}");
     assert!(
-        runtime
-            .get_task_history(&action_id)
+        task::get_task_history(&runtime, &action_id)
             .unwrap()
             .iter()
             .any(|entry| entry.event == orbit_types::task::EXECUTION_SUMMARY_DERIVED_EVENT),

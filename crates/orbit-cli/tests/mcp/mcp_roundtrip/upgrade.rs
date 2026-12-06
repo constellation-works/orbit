@@ -1,4 +1,5 @@
 //! Real process coverage through installed binaries and persisted generation state.
+
 use orbit_common::fs::generation::executable_generation;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use orbit_common::fs::generation::{

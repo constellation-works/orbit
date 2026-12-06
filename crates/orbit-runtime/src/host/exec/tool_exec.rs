@@ -3,9 +3,9 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
-use orbit_common::governance::authorization::TASK_GRANT_TOOLS_OPERATION_ID;
+use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
 use orbit_tools::ToolContext;
-use orbit_types::task::GRANTED_TOOLS_FIELD;
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -114,46 +114,46 @@ impl RuntimeKernel {
                 capability_enforcement,
             )?;
         }
-        // Input-dependent floors. Keep them in step with
-        // `INPUT_DEPENDENT_OPERATION_FLOORS`, which application consent reads
-        // to refuse such inputs outright.
-        if (name == "orbit.pipeline.invoke"
-            && input.get("default_input") == Some(&Value::Bool(true)))
-            || (name == "orbit.auto_task.update" && input.get("expected_enabled").is_some())
-            || (name == "orbit.auto_task.mint" && input.get("acknowledge_unconditional").is_some())
-        {
-            self.authorize_tool_operation(
-                "orbit.routine.control",
-                &tool_context.session_context,
-                capability_enforcement,
-            )?;
-        }
-        // [granted-tools §1] A grant lifts an activity's deny list, so writing
-        // one is operator authority, refused (never stripped) for anyone else.
-        // Keyed on presence: an empty list clears a grant, which is a change.
-        // An auto-task definition's grant is copied to every task it mints.
-        if matches!(
+        self.authorize_input_floors(
             name,
-            "orbit.task.add"
-                | "orbit.task.update"
-                | "orbit.auto_task.add"
-                | "orbit.auto_task.update"
-        ) && input.get(GRANTED_TOOLS_FIELD).is_some()
+            input,
+            &tool_context.session_context,
+            capability_enforcement,
+        )
+    }
+
+    /// Input-dependent floors, refused (never stripped) for a caller without
+    /// the operation. A route that runs a tool without the registry's
+    /// admission, such as a resident cycle's brokered host-side action, still
+    /// applies them.
+    pub fn authorize_input_floors(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError> {
+        for floor in INPUT_DEPENDENT_OPERATION_FLOORS
+            .iter()
+            .filter(|floor| floor.applies(name, input))
         {
-            self.authorize_tool_operation(
-                TASK_GRANT_TOOLS_OPERATION_ID,
-                &tool_context.session_context,
+            let authorize = if floor.handler_records {
+                Self::refuse_tool_operation
+            } else {
+                Self::authorize_tool_operation
+            };
+            authorize(
+                self,
+                floor.operation,
+                session_context,
                 capability_enforcement,
-            )?;
-        }
-        if name == "orbit.auto_task.list"
-            && input.get("view").and_then(Value::as_str) == Some("bounded")
-        {
-            self.authorize_tool_operation(
-                "orbit.workflow.run.show",
-                &tool_context.session_context,
-                capability_enforcement,
-            )?;
+            )
+            .map_err(|error| match (error, floor.remedy) {
+                (OrbitError::CapabilityDenied(message), Some(remedy)) => {
+                    OrbitError::CapabilityDenied(format!("{message} {remedy}"))
+                }
+                (other, _) => other,
+            })?;
         }
         Ok(())
     }
@@ -186,15 +186,24 @@ impl RuntimeKernel {
     }
 }
 
-/// Memoised positively verified checkout roots, keyed by `(canonical cwd,
-/// canonical repo root)`. A verified root does not change for the life of a
-/// process, so a long-lived MCP server pays any git fallback once per cwd
-/// instead of on every tool call. A `None` result is never memoised: the
-/// git probes collapse a timeout or execution failure into `None`, so a
-/// cached `None` would poison the pair for the process lifetime after one
-/// transient outage. Re-probing an unrecognised checkout costs git spawns
-/// but always falls back to the registered root, as before.
-type ActiveCheckoutRootCache = HashMap<(PathBuf, PathBuf), PathBuf>;
+/// Memoised definitively resolved checkout roots, keyed by `(canonical cwd,
+/// canonical repo root)`. Verified ownership (whether owned or unowned) does
+/// not change for the life of a process, so a long-lived server running from
+/// another checkout pays any git fallback once per `(cwd, repo_root)` pair
+/// instead of on every tool call. Transient probe failures (timeouts, spawn
+/// errors) are never memoised, so one transient outage cannot poison the pair.
+type ActiveCheckoutRootCache = HashMap<(PathBuf, PathBuf), Option<PathBuf>>;
+
+enum GitfileResolution {
+    Owned(PathBuf),
+    NoGitAncestor,
+    NeedsGitProbe,
+}
+
+enum CheckoutProbe<T> {
+    Definite(T),
+    Transient,
+}
 
 fn resident_cycle_run_id(tool_context: &ToolContext) -> Option<String> {
     tool_context
@@ -379,20 +388,25 @@ pub(crate) fn active_git_checkout_root(
     let cwd = tool_context.cwd.as_deref()?;
     let cwd = Path::new(cwd);
     let canonical_cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let cacheable = !crate::base::path::paths::git_location_override_set(&tool_context.env);
     let key = (canonical_cwd.clone(), canonical_repo_root.to_path_buf());
-    if let Some(cached) = active_checkout_root_cache().get(&key) {
-        return Some(cached.clone());
+    if cacheable && let Some(cached) = active_checkout_root_cache().get(&key) {
+        return cached.clone();
     }
-    let resolved = active_git_checkout_root_uncached(
+    match active_git_checkout_root_uncached(
         &tool_context.env,
         canonical_repo_root,
         cwd,
         &canonical_cwd,
-    );
-    if let Some(root) = &resolved {
-        active_checkout_root_cache().insert(key, root.clone());
+    ) {
+        CheckoutProbe::Definite(resolved) => {
+            if cacheable {
+                active_checkout_root_cache().insert(key, resolved.clone());
+            }
+            resolved
+        }
+        CheckoutProbe::Transient => None,
     }
-    resolved
 }
 
 fn active_git_checkout_root_uncached(
@@ -400,7 +414,7 @@ fn active_git_checkout_root_uncached(
     canonical_repo_root: &Path,
     cwd: &Path,
     canonical_cwd: &Path,
-) -> Option<PathBuf> {
+) -> CheckoutProbe<Option<PathBuf>> {
     // An ordinary path in the runtime checkout needs no git probes. A nested
     // checkout has its own .git marker, even when it is inside this path.
     if canonical_cwd.starts_with(canonical_repo_root) {
@@ -409,105 +423,215 @@ fn active_git_checkout_root_uncached(
             .take_while(|ancestor| *ancestor != canonical_repo_root)
             .any(|ancestor| ancestor.join(".git").exists());
         if !nested_checkout {
-            return Some(canonical_repo_root.to_path_buf());
+            return CheckoutProbe::Definite(Some(canonical_repo_root.to_path_buf()));
         }
     }
 
-    if let Some(checkout_root) =
-        linked_worktree_root_from_gitfile(env, canonical_cwd, canonical_repo_root)
-    {
-        return Some(checkout_root);
+    match linked_worktree_root_from_gitfile(env, canonical_cwd, canonical_repo_root) {
+        GitfileResolution::Owned(checkout_root) => {
+            return CheckoutProbe::Definite(Some(checkout_root));
+        }
+        // Outside any git repository (e.g. a dashboard daemon with `cwd=$HOME`),
+        // there is no checkout to discover and no need to spawn `git`. Leave
+        // uncached (`Transient`) so a directory later initialized with `git init`
+        // is observed without staleness; the ancestor stat walk itself is cheap.
+        GitfileResolution::NoGitAncestor => return CheckoutProbe::Transient,
+        GitfileResolution::NeedsGitProbe => {}
     }
 
-    let checkout_root = git_checkout_root(env, cwd)?;
-    let repo_common_dir = canonical_git_common_dir(env, canonical_repo_root)?;
+    let checkout_root = match git_checkout_root(env, cwd) {
+        CheckoutProbe::Definite(root) => root,
+        CheckoutProbe::Transient => return CheckoutProbe::Transient,
+    };
+    let repo_common_dir = match canonical_git_common_dir(env, canonical_repo_root) {
+        CheckoutProbe::Definite(dir) => dir,
+        // The registered root is not a git repository at all, so no checkout can
+        // share its common directory or be its inspection slot: definitively
+        // unowned. A failed probe in a repository stays retryable.
+        CheckoutProbe::Transient if !has_git_entry(canonical_repo_root) => {
+            return CheckoutProbe::Definite(None);
+        }
+        CheckoutProbe::Transient => return CheckoutProbe::Transient,
+    };
     // A linked worktree shares the runtime repository's common directory. A
     // source-inspection slot is a standalone repository the CLI runner
     // materialized for this repository, so it is recognized by its owned
     // layout instead; without it, a pilot's subprocesses would run in the
     // primary rather than at the pinned revision [ORB-13800].
-    let owned_checkout = canonical_git_common_dir(env, &checkout_root)
-        .is_some_and(|checkout_common_dir| checkout_common_dir == repo_common_dir)
+    let checkout_common_dir = match canonical_git_common_dir(env, &checkout_root) {
+        CheckoutProbe::Definite(dir) => dir,
+        CheckoutProbe::Transient => return CheckoutProbe::Transient,
+    };
+    let owned_checkout = checkout_common_dir == repo_common_dir
         || orbit_engine::activity_job::cli_runner::is_source_inspection_checkout(
             env,
             &repo_common_dir,
             &checkout_root,
         );
-    owned_checkout.then_some(checkout_root)
+    CheckoutProbe::Definite(owned_checkout.then_some(checkout_root))
 }
 
-/// Answer the standard linked-worktree case from files, without git.
+/// Whether `path` or an ancestor carries a `.git` entry (file or directory).
+/// An unreadable entry counts as present, so the answer errs toward probing.
+fn has_git_entry(path: &Path) -> bool {
+    path.ancestors().any(|ancestor| {
+        !matches!(
+            ancestor.join(".git").symlink_metadata(),
+            Err(error) if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            )
+        )
+    })
+}
+
+/// Answer the standard linked-worktree and non-repository cases from files,
+/// without spawning git.
 ///
 /// The nearest ancestor carrying a `.git` entry decides: only a `.git`
 /// *file* whose `gitdir:`/`commondir` resolve to the main checkout rooted
 /// at `canonical_repo_root` (see
 /// [`crate::base::path::paths::resolve_main_repo_from_worktree_gitfile`]) proves the
-/// ancestor is an owned linked worktree. Every other shape — a `.git`
-/// directory, a submodule gitfile, a worktree of another repository, or a
-/// registered checkout that is itself linked (whose main root differs
-/// from `canonical_repo_root`) — is inconclusive and returns `None`, so
-/// the caller falls back to the git probes and stays identical to them.
-/// Git location overrides can relocate git's own answer, so with one set
-/// only git can say.
+/// ancestor is an owned linked worktree. When no ancestor holds a `.git` entry
+/// at all (and no git location override is set), the directory is outside any
+/// Git repository. The walk stops below a `GIT_CEILING_DIRECTORIES` entry, as
+/// Git's discovery does. Every other shape — a `.git` directory, a submodule gitfile,
+/// a worktree of another repository, or a registered checkout that is itself
+/// linked (whose main root differs from `canonical_repo_root`) — falls back to
+/// the git probes and stays identical to them.
 fn linked_worktree_root_from_gitfile(
     env: &orbit_common::Env,
     canonical_cwd: &Path,
     canonical_repo_root: &Path,
-) -> Option<PathBuf> {
+) -> GitfileResolution {
     if crate::base::path::paths::git_location_override_set(env) {
-        return None;
+        return GitfileResolution::NeedsGitProbe;
     }
+    let ceilings = git_ceiling_directories(env);
     for ancestor in canonical_cwd.ancestors() {
+        // Like Git, never examine a ceiling directory or anything above it.
+        // The starting directory is always examined.
+        if ancestor != canonical_cwd
+            && ceilings
+                .iter()
+                .any(|ceiling| ceiling_names(ceiling, ancestor))
+        {
+            break;
+        }
         let git_path = ancestor.join(".git");
-        if git_path.symlink_metadata().is_err() {
-            continue;
+        match git_path.symlink_metadata() {
+            Ok(meta) => {
+                if !meta.is_file() {
+                    return GitfileResolution::NeedsGitProbe;
+                }
+                let Some(main_root) =
+                    crate::base::path::paths::resolve_main_repo_from_worktree_gitfile(&git_path)
+                else {
+                    return GitfileResolution::NeedsGitProbe;
+                };
+                let registered = canonical_repo_root
+                    .canonicalize()
+                    .unwrap_or_else(|_| canonical_repo_root.to_path_buf());
+                return if main_root == registered {
+                    GitfileResolution::Owned(ancestor.to_path_buf())
+                } else {
+                    GitfileResolution::NeedsGitProbe
+                };
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return GitfileResolution::NeedsGitProbe,
         }
-        if !git_path.is_file() {
-            return None;
-        }
-        let main_root =
-            crate::base::path::paths::resolve_main_repo_from_worktree_gitfile(&git_path)?;
-        let registered = canonical_repo_root
-            .canonicalize()
-            .unwrap_or_else(|_| canonical_repo_root.to_path_buf());
-        return (main_root == registered).then(|| ancestor.to_path_buf());
     }
-    None
+    GitfileResolution::NoGitAncestor
 }
 
-/// The checkout `path` sits in, or `None` when Git cannot say. A Git that
-/// could not run or timed out (logged) resolves like no checkout: the caller
-/// falls back to the registered root, never to an owned checkout.
-fn git_checkout_root(env: &orbit_common::Env, path: &Path) -> Option<PathBuf> {
-    let output = run_git(env, path, &["rev-parse", "--show-toplevel"])
-        .inspect_err(|error| {
+/// Whether `ceiling` names `ancestor` the way Git matches it: as native path
+/// bytes, so a verbatim entry holding a `.`, `..` or doubled-separator
+/// component never matches, while trailing separators are ignored. Lossy text
+/// would treat a non-UTF-8 path and a distinct replacement-character spelling
+/// as the same directory. `Path` equality would fold the verbatim spellings.
+fn ceiling_names(ceiling: &Path, ancestor: &Path) -> bool {
+    fn trimmed(path: &Path) -> &[u8] {
+        let mut bytes = path.as_os_str().as_encoded_bytes();
+        while let Some(stripped) = bytes.strip_suffix(b"/") {
+            bytes = stripped;
+        }
+        if bytes.is_empty() { b"/" } else { bytes }
+    }
+    trimmed(ceiling) == trimmed(ancestor)
+}
+
+/// The absolute entries of `GIT_CEILING_DIRECTORIES`, resolved as Git does:
+/// relative entries are ignored, and entries before the first empty entry are
+/// symlink-resolved (an unresolvable one is dropped) while later ones are
+/// taken as written.
+fn git_ceiling_directories(env: &orbit_common::Env) -> Vec<PathBuf> {
+    let Some(raw) = env.var("GIT_CEILING_DIRECTORIES") else {
+        return Vec::new();
+    };
+    let mut seen_empty = false;
+    let mut ceilings = Vec::new();
+    for entry in std::env::split_paths(raw) {
+        if entry.as_os_str().is_empty() {
+            seen_empty = true;
+        } else if entry.is_absolute() {
+            if seen_empty {
+                ceilings.push(entry);
+            } else if let Ok(resolved) = entry.canonicalize() {
+                ceilings.push(resolved);
+            }
+        }
+    }
+    ceilings
+}
+
+/// The checkout `path` sits in; a git failure, timeout (logged) or malformed
+/// answer is inconclusive and stays retryable.
+fn git_checkout_root(env: &orbit_common::Env, path: &Path) -> CheckoutProbe<PathBuf> {
+    let output = match run_git(env, path, &["rev-parse", "--show-toplevel"]) {
+        Ok(output) => output,
+        Err(error) => {
             if matches!(error, OrbitError::ProcessTimeout { .. }) {
                 tracing::warn!("cannot resolve the Git checkout root: {error}");
             }
-        })
-        .ok()?;
+            return CheckoutProbe::Transient;
+        }
+    };
+    // A failed or malformed answer is inconclusive: the ancestor walk already
+    // ruled out "no repository", so a non-zero exit is a git failure, not proof
+    // of non-ownership, and must stay retryable.
     if !output.success {
-        return None;
+        return CheckoutProbe::Transient;
     }
-    let raw_path = output.stdout.lines().next()?.trim();
+    let Some(raw_path) = output.stdout.lines().next().map(str::trim) else {
+        return CheckoutProbe::Transient;
+    };
     if raw_path.is_empty() {
-        return None;
+        return CheckoutProbe::Transient;
     }
     let path = PathBuf::from(raw_path);
-    Some(path.canonicalize().unwrap_or(path))
+    CheckoutProbe::Definite(path.canonicalize().unwrap_or(path))
 }
 
-/// `None` outside Git, and when Git timed out (logged): no common dir then
-/// matches, so the caller falls back to the registered root.
-fn canonical_git_common_dir(env: &orbit_common::Env, path: &Path) -> Option<PathBuf> {
-    let common = git_common_dir(env, path)
-        .inspect_err(|error| {
+/// Canonical common Git directory for `path`; any git failure or timeout
+/// (logged for timeouts) is inconclusive and stays retryable.
+fn canonical_git_common_dir(env: &orbit_common::Env, path: &Path) -> CheckoutProbe<PathBuf> {
+    match git_common_dir(env, path) {
+        Ok(common) => CheckoutProbe::Definite(common.canonicalize().unwrap_or(common)),
+        Err(error) => {
             if matches!(error, OrbitError::ProcessTimeout { .. }) {
                 tracing::warn!("cannot resolve the Git common dir: {error}");
             }
-        })
-        .ok()?;
-    Some(common.canonicalize().unwrap_or(common))
+            CheckoutProbe::Transient
+        }
+    }
 }
 
 fn read_activity_fs_profile_from_env(env: &orbit_common::Env) -> Option<String> {

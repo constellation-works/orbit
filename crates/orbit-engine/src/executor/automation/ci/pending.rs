@@ -19,6 +19,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::security::redaction::redact_all;
+use orbit_types::workflow::BoundCiDiagnosticUnit;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -410,8 +411,7 @@ fn job_signature<Q: CiQueries + ?Sized>(
     }
     let text = diagnostic
         .as_ref()
-        .and_then(|unit| unit.get("text"))
-        .and_then(Value::as_str)
+        .map(BoundCiDiagnosticUnit::text)
         .unwrap_or(&log.text);
     Some(Some(error_signature(text, step)))
 }

@@ -203,25 +203,6 @@ fn retired_record_sites_loads_with_a_warning_and_refuses_edits() {
     );
 }
 
-/// `workflow.auto_ship` was retired with the ship sweep it opted into: a
-/// config that still sets it loads with a deprecation warning, and edits are
-/// refused with the retirement note.
-#[test]
-fn retired_auto_ship_loads_with_a_warning_and_refuses_edits() {
-    let (_config, logs) = load_workspace("[workflow]\nauto_ship = true\n");
-    assert!(
-        warned_deprecated(&logs, "workflow.auto_ship"),
-        "auto_ship ignored with a deprecation warning: {logs}"
-    );
-    let error = admit_settable_config_key("workflow.auto_ship").expect_err("retired key refused");
-    assert!(
-        error
-            .to_string()
-            .contains("ship sweep it opted into was removed"),
-        "the refusal says the ship sweep was removed: {error}"
-    );
-}
-
 #[test]
 fn weekly_evolution_pass_warning_distinguishes_baseline_and_decline_override() {
     let (_config, logs) = load_workspace("[resident.evolution]\nmin_occurrences = 5\n");
@@ -458,7 +439,7 @@ fn historical_review_timing_spellings_resolve_identically() {
         for alias in aliases {
             let (config, _) = load_workspace(&format!("[review]\ntiming = {alias:?}\n"));
             assert_eq!(config.operation, expected.operation, "{alias}");
-            assert_eq!(config.snapshot.review_timing, canonical, "{alias}");
+            assert_eq!(config.snapshot.review_timing.as_str(), canonical, "{alias}");
             assert_eq!(
                 (
                     config.operation.review_before_pr.value,

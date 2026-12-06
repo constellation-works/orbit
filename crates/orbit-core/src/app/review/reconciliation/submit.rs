@@ -19,11 +19,12 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::observe::{contract, observe};
-use super::{RECONCILIATION_AUDIT, next_step};
+use super::{Change, RECONCILIATION_AUDIT, next_step, update_reconciliation};
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
+use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 use crate::application::contracts::{EngineHostPort, RetryKey};
-use crate::application::task::TaskUpdateParams;
 
 /// Governed tool name; operator-only.
 pub(crate) const RECONCILE_REVIEW_OPERATION_ID: &str = "orbit.task.reconcile_review";
@@ -327,45 +328,25 @@ pub(super) fn bind_attempt_run(
     attempt: u32,
     run_id: &str,
 ) -> Result<ReviewReconciliation, OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
-    let store = runtime.sqlite_store()?;
-    let mut last_error = None;
-    for _ in 0..5 {
-        let mut record = store
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .reconciliation(&workspace_id, reconciliation_id)
-            })?
-            .ok_or_else(|| {
-                OrbitError::InvalidInput(format!("reconciliation {reconciliation_id} not found"))
-            })?;
-        let current = record.attempts.last_mut().filter(|a| a.attempt == attempt);
-        let Some(current) = current else {
+    update_reconciliation(runtime, reconciliation_id, |record| {
+        let Some(current) = record.attempts.last_mut().filter(|a| a.attempt == attempt) else {
             return Err(OrbitError::InvalidInput(format!(
                 "attempt {attempt} is not the current attempt of reconciliation \
                  {reconciliation_id}"
             )));
         };
         match &current.run_id {
-            Some(bound) if bound == run_id => return Ok(record),
-            Some(bound) => {
-                return Err(OrbitError::InvalidInput(format!(
-                    "attempt {attempt} of reconciliation {reconciliation_id} already runs as \
-                     {bound}"
-                )));
+            Some(bound) if bound == run_id => Ok(Change::Unchanged),
+            Some(bound) => Err(OrbitError::InvalidInput(format!(
+                "attempt {attempt} of reconciliation {reconciliation_id} already runs as \
+                 {bound}"
+            ))),
+            None => {
+                current.run_id = Some(run_id.to_string());
+                Ok(Change::Changed)
             }
-            None => current.run_id = Some(run_id.to_string()),
         }
-        match store.write(|tx| {
-            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
-        }) {
-            Ok(updated) => return Ok(updated),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| OrbitError::Store("reconciliation update failed".into())))
+    })
 }
 
 /// The current attempt's run while it has not stopped.
@@ -583,7 +564,8 @@ fn accept_baseline(
     let record = store.write(|tx| {
         crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
     })?;
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         task_id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -664,7 +646,7 @@ fn run_remediation_command(
         &key[..16],
         std::process::id()
     );
-    let checkout = runtime.create_recovery_checkout(&checkout_id, remediation_commit)?;
+    let checkout = task::create_recovery_checkout(runtime, &checkout_id, remediation_commit)?;
     // Leased like every recovery checkout's host validation target.
     let run = (!runtime.validation_env_policy().build_output_env.is_empty())
         .then(|| {
@@ -678,7 +660,7 @@ fn run_remediation_command(
         .and_then(|_lease| {
             review_gate::run_required_validation(&runtime.engine_host(), &checkout, command)
         });
-    let cleanup = runtime.remove_recovery_checkout(&checkout_id);
+    let cleanup = task::remove_recovery_checkout(runtime, &checkout_id);
     let run: RequiredValidationRun = run?;
     cleanup?;
     let mut value = json!({
@@ -704,7 +686,8 @@ fn run_remediation_command(
         path: path.clone(),
         sha256: sha256_hex(&content),
     };
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         &record.binding.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -768,7 +751,7 @@ fn record_remediation_check(
 }
 
 fn records(runtime: &OrbitRuntime, task_id: &str) -> Result<Vec<ReviewReconciliation>, OrbitError> {
-    runtime.get_task(task_id)?;
+    task::get_task(runtime, task_id)?;
     runtime.sqlite_store()?.read().and_then(|snapshot| {
         snapshot
             .review()

@@ -1,8 +1,9 @@
 use super::fixture::{PluginFixture, PluginSpecFixture, enter_isolated_child};
 use crate::OrbitRuntime;
 use crate::app::plugin::{PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin};
+use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::TaskAddParams;
 use orbit_engine::Recovery;
 
 #[test]
@@ -33,13 +34,15 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
         OrbitRuntime::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
             .expect("reload registry");
     assert!(
-        unconsented
-            .add_task(TaskAddParams {
+        task::add_task(
+            &unconsented,
+            TaskAddParams {
                 title: "Missing consent".into(),
                 required_tools: vec!["demo.propose".into()],
                 ..Default::default()
-            })
-            .is_err()
+            }
+        )
+        .is_err()
     );
     enable_plugin(
         &fixture.runtime,
@@ -53,18 +56,21 @@ fn filing_requires_plugin_tools_an_agent_can_call() {
     let runtime = OrbitRuntime::from_roots(&fixture.global_root, &fixture.repo_root.join(".orbit"))
         .expect("reload registry");
     let file = |name: &str| {
-        runtime.add_task(TaskAddParams {
-            title: format!("Require {name}"),
-            required_tools: vec![name.into()],
-            ..Default::default()
-        })
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: format!("Require {name}"),
+                required_tools: vec![name.into()],
+                ..Default::default()
+            },
+        )
     };
     let error = file("demo.operator").expect_err("operator-only plugin cannot be required");
     assert!(
         error.to_string().contains("operator or runner capability"),
         "{error}"
     );
-    assert!(runtime.list_tasks().expect("tasks").is_empty());
+    assert!(task::list_tasks(&runtime).expect("tasks").is_empty());
     for name in ["demo.hello", "demo.propose"] {
         let task = file(name).expect("agent-callable plugin requirement is accepted");
         assert_eq!(task.required_tools, [name]);

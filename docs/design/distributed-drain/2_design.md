@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 last_validated: 2026-11-16
 status: Draft
 feature: distributed-drain
@@ -67,10 +67,17 @@ serialization boundary. Pre-checking outside the transaction is insufficient.
 
 **Substrate (live, [ORB-12528]).** `orbit-store`'s task/reservation commit boundary publishes a
 task transition, its history, a reservation and dependent coordination rows as one durable
-decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Every runtime
-constructor uses `compose::workspace_coordinated_backends`. The internal owner admission API builds
-immutable receipts and claim lock surfaces on that journal and shares its ordering with readiness
-reporting; a host admission lock serializes cross-workspace dependency checks.
+decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Normal runtime
+construction uses `CoordinatedWorkspaceBackends::workspace_coordinated_backends`. Write-free opens
+(`RuntimeKernel::build_from_resolved_config_write_free`), read-only opens whose partition is
+absent, and the supported storage-access fallback (`is_readonly_or_access_failure`) use
+`CoordinatedWorkspaceBackends::workspace_observational_backends` instead. Both compose the same
+task and reservation backends over the shared boundary; the observational route opens it with
+`TaskCommitBoundary::for_observation`, so opening initializes nothing on a settled partition.
+The internal owner
+admission API builds immutable receipts and claim lock surfaces on that journal and shares
+its ordering with readiness reporting; a host admission lock serializes cross-workspace
+dependency checks.
 
 **Request identity.** A caller durably allocates a `request_id` before each pull, scoped to the
 owner workspace and runtime execution-machine namespace. A retry with the same input returns the
@@ -204,7 +211,7 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   protects it through execution and review, including after reservation expiry; only owner-validated
   widening at handoff may add selectors, and checkout contents cannot shrink it.
 - Previously pruned declarations are restored from task history where possible
-  (`application/task/context_repair.rs`, via `orbit task lint --restore-pruned`) or reported for
+  (`app/task/context_repair.rs`, via `orbit task lint --restore-pruned`) or reported for
   operator repair, never guessed.
 
 **Preparation holds.** A successful prepare checkpoint of a pending, running, or
@@ -844,7 +851,7 @@ owns delivery:
   as `Fail` and blocks the task [ORB-14274]), `provider` (the
   `provider_unavailable` case above), `baseline_red` (the `[baseline_red]` failure with its hold,
   from `claim_validate`), `transient` (`[transient_failure]`, which `claim_validate` raises for a
-  required command still network-inconclusive after its reruns on a base that is not red, which
+  required command still network-inconclusive after its reruns on a base that is neither red nor supervisor-stopped (a stopped base classes as `environment`), which
   the worker route stamps on an owner call that lost only to the owner's lock-wait deadline
   (`lock_busy`) [ORB-15088], or a leaf whose worker died and was reconciled `interrupted`) and
   `base_conflict` (a committed
@@ -1142,15 +1149,22 @@ and landing branch, execution summary and validation artifact references.
   checkpoint while the owner's copy of the task keeps the tag ([ORB-15764]). A verified clean
   tree, an already-landed proof and every candidate with a diff still carry the owner's list.
 
-**Acceptance** (`app::review`, `TaskCommitBoundary`). `TaskHandoff` binds workspace, task,
-claim, execution machine/run, repository, delivery variant, branches and candidate/base
-commit/tree identities. Owner observations and required validation commands are trusted runtime
-context, never deserialized from worker input. Each validation reference pins the digest of an
-owner task artifact holding the exact identity, command, zero exit code and captured output;
-acceptance, approval and merge-intent publication each re-read it. The summary-only handoff shape
-stays readable but refuses new writes. Handoff, `review` transition, claim closure, reservation
-release, and any grant-backed authorization and pending landing-start record commit together; the
-task's review lock keeps protecting the footprint. A lost response replays the same result.
+**Acceptance** (`app::review`, `TaskCoordination`; journal commits use `TaskCommitBoundary`).
+`TaskHandoff` binds workspace, task, claim, execution machine/run, repository, delivery variant,
+branches and candidate/base commit/tree identities. Owner observations and required validation
+commands are trusted runtime context, never deserialized from worker input. Each validation
+reference pins the digest of an owner task artifact holding the exact identity, command, exit
+status and captured output. A log passes with exit status 0; a nonzero log is accepted only as
+known red when it carries the leaf's known-red report for the handed-off base. For a matching
+or unknown host OS, the comparable owner base evidence must contain every reported failing test
+and may contain additional failures. For a different recorded OS, the owner confirms captured
+base-branch ancestry without rerunning the validation command. Acceptance, approval and
+merge-intent publication each re-read the pinned logs; the later rechecks carry no fresh owner
+observations and recheck what acceptance already judged. The
+summary-only handoff shape stays readable but refuses new writes. Handoff, `review` transition,
+claim closure, reservation release, and any grant-backed authorization and pending landing-start
+record commit together; the task's review lock keeps protecting the footprint. A lost response
+replays the same result.
 
 **Completion authority.** Completion defaults to `review`; pull eligibility or `agent` access
 never authorizes a merge. `completion: done` requires durable, explicitly granted task/workspace
@@ -1231,6 +1245,10 @@ ceiling. Other stops and stops after the automatic retry budget is exhausted use
 failures that exhaust all three landing passes on a pull request likewise record a resumable
 `delivery_forge_observation_unavailable` hold with the `forge_observation_unavailable` waiting gate,
 so the owner sweep re-observes the forge and opens the next attempt automatically once it answers.
+Exhausted GitHub quota records the same hold and gate: a rate-limited landing read, or a merge the
+host's quota guard refused before dispatch, whose intent resolves as unmerged first. The gate stays
+closed while the host's quota record shows `core` or `graphql` exhausted. A merge that may have
+reached GitHub keeps its intent open for the next attempt to reconcile before any write.
 An operator-revoked refusal requires a
 recorded revoked authority.
 When no failed-job log can be read, including a collector timeout, landing retries the read
@@ -1322,6 +1340,9 @@ prerequisite recovery keeps its separate read-only workflow and full-log require
 The generic `orbit-dependency-evidence:` v1 producer record is emitted only for an actual
 `dependency_failed` result. It binds repository, workflow execution revision/ref, producer source
 revision, run/attempt, waiter job and failed step, and exact dependency identities/conclusions.
+Filing, recovery look-ahead and adapter authentication decode this payload through the shared
+`CiDependencyEvidenceRecord` contract in `orbit-types`. Each reader applies its own field
+requirements. The authenticated result renders the original JSON object, including extra fields.
 The adapter independently binds the record to complete provider logs/steps, the current required
 integration/policy, PR/head/branch, and trusted source. The workflow and producer file must have
 identical blobs at accepted base, event base, PR head and execution revision. The execution merge
@@ -1737,7 +1758,7 @@ seeded `ship_sweep` routine, `workspace_ship_pipeline`, the registry-driven `orb
 ship-sweep` CLI and its `workflow.auto_ship` opt-in have since been removed. Owner dispatch is an
 `orbit run auto` drain or an explicit `orbit run ship`; follower dispatch is a pull drain. A
 workspace that still holds the routine loads it as retired and never fires it, and a config that
-still sets `workflow.auto_ship` loads with a deprecation warning. Landing never depended on a
+still sets `workflow.auto_ship` loads with the ordinary unknown-key warning. Landing never depended on a
 sweep.
 
 [ORB-12500] put every entry point behind one decision, `unit::distributed::drain_entry_admission`,

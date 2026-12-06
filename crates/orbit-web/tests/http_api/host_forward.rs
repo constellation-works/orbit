@@ -8,7 +8,9 @@ use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
 use orbit_core::app::plugin;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::test_support::fixture_store::{AuditEventFilter, Store};
 use orbit_types::plugin::{MAX_PAGE_FILES, MAX_PAGE_NAME_BYTES};
 use orbit_types::task::TaskArtifact;
 use orbit_types::task::TaskStatus;
@@ -23,7 +25,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -105,8 +107,8 @@ impl Drop for StubSsh {
 
 /// Whether the process logged in `call` is still that process, including as
 /// a zombie. The pid and the kernel start key must both match: a pid alone
-/// can be reaped and reused. A call without a start key (no `/proc`) never
-/// matches, so teardown signals nothing and the stub's own watchdog ends it.
+/// can be reaped and reused. A call without a usable start key never matches,
+/// so teardown signals nothing and the stub's own watchdog ends it.
 fn alive(call: &Value) -> bool {
     let (Some(pid), Some(starttime)) = (call["pid"].as_u64(), call["starttime"].as_u64()) else {
         return false;
@@ -248,32 +250,32 @@ fn forwarded_port(call: &Value) -> u16 {
 
 /// B's task with an HTML artifact, which the dashboard serves as a sandboxed download.
 fn seed_task(fixture: &Fixture) -> String {
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Remote task".into(),
             description: "Lives on B.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: "reports/page.html".into(),
-                    media_type: "text/html; charset=utf-8".into(),
-                    content: b"<p>remote artifact</p>".to_vec(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some(TEST_CODEX_MODEL.into()),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &task.id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: "reports/page.html".into(),
+                media_type: "text/html; charset=utf-8".into(),
+                content: b"<p>remote artifact</p>".to_vec(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some(TEST_CODEX_MODEL.into()),
+    )
+    .unwrap();
     task.id
 }
 
@@ -345,8 +347,8 @@ fn proposed_creation_forward_preserves_frozen_owner_target_and_receipt() {
                     .status()
                     .is_success()
             );
-            assert!(local.runtime.list_tasks().unwrap().is_empty());
-            assert_eq!(owner.runtime.list_tasks().unwrap().len(), 1);
+            assert!(task::list_tasks(&local.runtime).unwrap().is_empty());
+            assert_eq!(task::list_tasks(&owner.runtime).unwrap().len(), 1);
         },
     );
 }
@@ -568,16 +570,16 @@ fn reads_through_the_forward_match_the_remote_dashboard() {
             assert!(events.headers().get("content-encoding").is_none());
             let mut events = BufReader::new(events);
             await_event(&mut events, r#""kind":"drain""#);
-            b.runtime
-                .update_task_as_human(
-                    &task,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::InProgress),
-                        ..Default::default()
-                    },
-                    "test operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &b.runtime,
+                &task,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::InProgress),
+                    ..Default::default()
+                },
+                "test operator".into(),
+            )
+            .unwrap();
             await_event(&mut events, &format!(r#""id":"{task}""#));
             drop(events);
 
@@ -755,6 +757,393 @@ fn forwarded_writes_need_the_operator_session() {
             assert_eq!(allowed["forward_writes"]["authorized"], true, "{allowed}");
             json_ok(operator.send("POST", &comment, body));
             assert_eq!(comments(&b_server, &task), 1, "the comment lands on B");
+        },
+    );
+}
+
+/// A reused forward must refuse a write when its identity can no longer be verified.
+#[test]
+fn reused_tunnel_refuses_write_when_identity_loses_machine_id() {
+    isolated(
+        "host_forward::reused_tunnel_refuses_write_when_identity_loses_machine_id",
+        || {
+            let a = Fixture::new();
+            let b = Fixture::host("hostb", "HB");
+            let machine_id = b.machine_id();
+            let invalid = Arc::new(AtomicBool::new(false));
+            let mutations = Arc::new(AtomicUsize::new(0));
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let remote_port = listener.local_addr().unwrap().port();
+            let flag = Arc::clone(&invalid);
+            let writes = Arc::clone(&mutations);
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let request = &buf[..n];
+                    let body = if request.starts_with(b"GET /api/hosts?probe=false ") {
+                        if flag.load(Ordering::SeqCst) {
+                            json!({"hosts": [{"local": true}]})
+                        } else {
+                            json!({"hosts": [{"local": true, "machine_id": machine_id}]})
+                        }
+                    } else {
+                        if request.starts_with(b"POST ") {
+                            writes.fetch_add(1, Ordering::SeqCst);
+                        }
+                        json!({})
+                    };
+                    let body = body.to_string();
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port}}));
+            let server = a.server_with_path(true, stub.bin());
+            json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
+            assert_eq!(stub.calls().len(), 1);
+            invalid.store(true, Ordering::SeqCst);
+            let response = error_code(
+                server.send(
+                    "POST",
+                    &format!("/api/on/hostb/tasks/anything/comments{WS}"),
+                    json!({"message": "refused"}),
+                ),
+                502,
+                "unreachable_destination",
+            );
+            let message = response["error"].as_str().unwrap();
+            assert!(message.contains("did not close the tunnel"), "{message}");
+            assert_eq!(mutations.load(Ordering::SeqCst), 0);
+            assert_eq!(stub.calls().len(), 1, "no second transport was started");
+            json_ok(server.get(&format!("/api/on/hostb/tasks{WS}")));
+            assert_eq!(stub.calls().len(), 1, "the existing tunnel was reused");
+            assert!(alive(&stub.calls()[0]));
+        },
+    );
+}
+
+/// Models a rolling upgrade while preserving the attached TCP endpoint.
+#[test]
+fn attached_tunnel_refreshes_write_capability_before_each_mutation() {
+    isolated(
+        "host_forward::attached_tunnel_refreshes_write_capability_before_each_mutation",
+        || {
+            let a = Fixture::new();
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(true);
+            let a_task = seed_task(&a);
+            let b_task = seed_task(&b);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false"));
+            let mut old_identity = identity.clone();
+            let local = old_identity["hosts"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["local"] == true)
+                .unwrap();
+            local.as_object_mut().unwrap().remove("write_socket");
+            let advertised = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&advertised);
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let proxy_port = listener.local_addr().unwrap().port();
+            let destination = port(&b_server);
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let flag = Arc::clone(&flag);
+                    let old_identity = old_identity.clone();
+                    let identity = identity.clone();
+                    thread::spawn(move || {
+                        let mut first = Vec::new();
+                        let mut byte = [0];
+                        while stream.read_exact(&mut byte).is_ok() {
+                            first.push(byte[0]);
+                            if byte[0] == b'\n' || first.len() > 4096 {
+                                break;
+                            }
+                        }
+                        if first.starts_with(b"GET /api/hosts?probe=false ") {
+                            let mut headers = Vec::new();
+                            while stream.read_exact(&mut byte).is_ok() {
+                                headers.push(byte[0]);
+                                if headers.ends_with(b"\r\n\r\n") || headers.len() > 8192 {
+                                    break;
+                                }
+                            }
+                            let body = if flag.load(Ordering::SeqCst) {
+                                identity.to_string()
+                            } else {
+                                old_identity.to_string()
+                            };
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                        } else if let Ok(mut upstream) =
+                            TcpStream::connect((Ipv4Addr::LOCALHOST, destination))
+                        {
+                            if upstream.write_all(&first).is_err() {
+                                return;
+                            }
+                            let Ok(mut input) = stream.try_clone() else {
+                                return;
+                            };
+                            let Ok(mut output) = upstream.try_clone() else {
+                                return;
+                            };
+                            thread::spawn(move || {
+                                let _ = std::io::copy(&mut input, &mut output);
+                                let _ = output.shutdown(std::net::Shutdown::Write);
+                            });
+                            let _ = std::io::copy(&mut upstream, &mut stream);
+                        }
+                    });
+                }
+            });
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": proxy_port}}));
+            let a_server = a.server_with_path(true, stub.bin());
+            let body = json!({"message": "rolling upgrade"});
+            let local_path = format!("/api/tasks/{a_task}/comments{WS}");
+            let remote_path = format!("/api/tasks/{b_task}/comments{WS}");
+            let forwarded = format!("/api/on/hostb/tasks/{b_task}/comments{WS}");
+            let callers = |fixture: &Fixture, task: &str| {
+                orbit_core::app::audit::list_audit_events(
+                    &fixture.runtime,
+                    None,
+                    Some("task.mutation".into()),
+                    None,
+                    None,
+                    20,
+                )
+                .unwrap()
+                .into_iter()
+                .filter(|row| {
+                    row.target_id.as_deref() == Some(task)
+                        && row.subcommand.as_deref() == Some("comment")
+                })
+                .map(|row| row.origin_session_id.unwrap())
+                .collect::<Vec<_>>()
+            };
+            json_ok(a_server.send("POST", &local_path, body.clone()));
+            let a_session = callers(&a, &a_task).pop().unwrap();
+            json_ok(b_server.send("POST", &remote_path, body.clone()));
+            let b_session = callers(&b, &b_task).pop().unwrap();
+            json_ok(a_server.get(&format!("/api/on/hostb/tasks{WS}")));
+            assert_eq!(
+                stub.calls().len(),
+                1,
+                "the attached TCP tunnel is established"
+            );
+            json_ok(a_server.send("POST", &forwarded, body.clone()));
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 2]);
+            advertised.store(true, Ordering::SeqCst);
+            json_ok(a_server.send("POST", &forwarded, body));
+            let mut actual = callers(&b, &b_task);
+            actual.sort();
+            let mut expected = vec![b_session.clone(), b_session, a_session];
+            expected.sort();
+            assert_eq!(
+                actual, expected,
+                "each comment has exactly one audit event from its transport's session"
+            );
+            assert_eq!(comments(&b_server, &b_task), 3);
+            assert_eq!(
+                stub.calls()
+                    .iter()
+                    .filter(|call| call["argv"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|arg| arg.as_str().is_some_and(|s| s.starts_with("127.0.0.1:"))))
+                    .count(),
+                1,
+                "the original TCP tunnel stays attached"
+            );
+        },
+    );
+}
+
+#[test]
+fn forwarded_task_audit_follows_the_private_transport() {
+    isolated(
+        "host_forward::forwarded_task_audit_follows_the_private_transport",
+        || {
+            let a = Fixture::new();
+            let b = Fixture::host("hostb", "HB");
+            let mut b_server = b.server(true);
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server)}}));
+            let mut a_server = a.server_with_path(true, stub.bin());
+            let a_task = seed_task(&a);
+            let b_task = seed_task(&b);
+            let body = json!({"message": "Attribution check"});
+
+            let write = |server: &Server, path: &str| {
+                json_ok(
+                    server
+                        .request("POST", path)
+                        .header("origin", &server.origin)
+                        .header("x-orbit-forwarded-session", "web-operator-1-2-3")
+                        .header("x-orbit-web-caller", "legacy-test-metadata")
+                        .json(&body)
+                        .send()
+                        .unwrap(),
+                );
+            };
+            let callers = |fixture: &Fixture, task: &str| {
+                orbit_core::app::audit::list_audit_events(
+                    &fixture.runtime,
+                    None,
+                    Some("task.mutation".into()),
+                    None,
+                    None,
+                    20,
+                )
+                .unwrap()
+                .into_iter()
+                .filter(|row| {
+                    row.target_id.as_deref() == Some(task)
+                        && row.subcommand.as_deref() == Some("comment")
+                })
+                .map(|row| {
+                    let caller = row.origin_session_id.expect("operator session in audit");
+                    let args: Value = serde_json::from_str(&row.arguments_json.unwrap()).unwrap();
+                    assert_eq!(args["caller"], caller);
+                    caller
+                })
+                .collect::<Vec<_>>()
+            };
+
+            json_ok(a_server.send(
+                "POST",
+                &format!("/api/tasks/{a_task}/comments{WS}"),
+                body.clone(),
+            ));
+            let a_session = callers(&a, &a_task).pop().unwrap();
+            write(
+                &a_server,
+                &format!("/api/on-id/{}/tasks/{a_task}/comments{WS}", a.machine_id()),
+            );
+            assert_eq!(callers(&a, &a_task), vec![a_session.clone(); 2]);
+
+            json_ok(b_server.send(
+                "POST",
+                &format!("/api/tasks/{b_task}/comments{WS}"),
+                body.clone(),
+            ));
+            let b_session = callers(&b, &b_task).pop().unwrap();
+            write(&b_server, &format!("/api/tasks/{b_task}/comments{WS}"));
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 2]);
+
+            let hosts = json_ok(b_server.get("/api/hosts?probe=false"));
+            let socket = hosts["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["local"] == true)
+                .unwrap()["write_socket"]
+                .as_str()
+                .unwrap();
+            let private_client = reqwest::blocking::Client::builder()
+                .unix_socket(Path::new(socket))
+                .timeout(SLOW_REQUEST)
+                .build()
+                .unwrap();
+            for metadata in [None, Some("web-operator-")] {
+                let mut request = private_client
+                    .post(format!(
+                        "{}/api/tasks/{b_task}/comments{WS}",
+                        b_server.origin
+                    ))
+                    .header("origin", &b_server.origin)
+                    .json(&body);
+                if let Some(metadata) = metadata {
+                    request = request.header("x-orbit-forwarded-session", metadata);
+                }
+                json_ok(request.send().unwrap());
+            }
+            assert_eq!(callers(&b, &b_task), vec![b_session.clone(); 4]);
+
+            let forwarded = format!("/api/on/hostb/tasks/{b_task}/comments{WS}");
+            write(&a_server, &forwarded);
+            let mut recorded = callers(&b, &b_task);
+            recorded.sort();
+            let mut expected = vec![b_session.clone(); 4];
+            expected.push(a_session.clone());
+            expected.sort();
+            assert_eq!(recorded, expected);
+            assert!(
+                stub.calls()
+                    .iter()
+                    .any(|call| call["argv"].as_array().unwrap().iter().any(|arg| {
+                        arg.as_str().is_some_and(|arg| {
+                            arg.starts_with("/tmp/orbit-web-forward-")
+                                && arg.contains(":/tmp/orbit-web-forward-")
+                        })
+                    }))
+            );
+
+            // Keep the workspace registry untouched by auditing only a refused
+            // registration against a path that does not exist in the fixture.
+            let registration = json!({
+                "root": b.work.join("missing-replica"),
+                "owner": a.machine_id(),
+                "workspace": {
+                    "id": "ws_preview",
+                    "name": "preview",
+                    "base_branch": "main",
+                    "ship_mode": "pr",
+                    "git_remote": "https://example.invalid/preview.git"
+                },
+                "dry_run": true,
+            });
+            for (server, path) in [
+                (&b_server, "/api/workspaces"),
+                (&a_server, "/api/on/hostb/workspaces"),
+            ] {
+                error_code(
+                    server.send("POST", path, registration.clone()),
+                    422,
+                    "root_missing",
+                );
+            }
+            let audit_path = orbit_config::resolved_audit_db_path(
+                &orbit_common::Env::capture(),
+                &orbit_config::ConfigRoots::global_only(&b.global),
+            )
+            .unwrap();
+            let audit = Store::open_read_only(&audit_path).unwrap();
+            let mut registration_callers: Vec<_> = audit
+                .read()
+                .unwrap()
+                .audit_event()
+                .list(&AuditEventFilter {
+                    target_type: Some("workspace.register".into()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .into_iter()
+                .map(|row| {
+                    let args: Value = serde_json::from_str(&row.arguments_json.unwrap()).unwrap();
+                    args["caller"].as_str().unwrap().to_owned()
+                })
+                .collect();
+            registration_callers.sort();
+            let mut expected = vec![a_session, b_session];
+            expected.sort();
+            assert_eq!(registration_callers, expected);
+
+            assert!(a_server.terminate().success());
+            assert!(b_server.terminate().success());
         },
     );
 }
@@ -2014,7 +2403,7 @@ fn install_many_style_page(fixture: &Fixture, namespace: &str) {
         namespace,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
-            force: false,
+            ..Default::default()
         },
     )
     .unwrap();

@@ -3,7 +3,8 @@
 
 use chrono::Utc;
 use isolated_cli_fixture::Fixture;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -28,8 +29,9 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
         .unwrap()
         .with_actor(ActorIdentity::human("rescue-close-fixture"));
     let add = |title: &str, status| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
                 acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -38,9 +40,10 @@ fn operator_closes_rescued_blocked_task_without_force_while_another_run_claims_i
                 complexity: TaskComplexity::Low,
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
     let holder = add("claim holder", TaskStatus::InProgress);
     let claim = json!({

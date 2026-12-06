@@ -14,6 +14,7 @@ use super::review_support::{
 };
 
 const GOLDENS: &str = "make goldens";
+
 const LINT: &str = "make ci-lint";
 
 /// `BEFORE_PR` with `make goldens` a baseline command and `make ci-lint` a

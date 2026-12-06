@@ -1,17 +1,12 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::storage::timestamp::parse_stored_timestamp;
-use orbit_store::compose::auto_task::AutoTaskWriteRepository;
-use orbit_types::workflow::{
-    AutoTaskCursor, AutoTaskDefinition, AutoTaskPendingClaim, DedupePolicy,
-};
+use orbit_store::AutoTaskWriteRepository;
+use orbit_types::workflow::{AutoTaskCursor, AutoTaskDefinition, AutoTaskPendingClaim};
 
 use super::dispatch::AutoTaskDispatch;
 use super::faults::{SchedulerFault, fail_if_injected};
-use super::fire::guard_hold;
-use super::preconditions::{Precondition, preconditions};
 use super::report::{AutoTaskFireReport, action, pending_claim_report, skip_reason, skipped};
-use crate::auto_tasks::schedule::{AutoTaskDueDecision, decide_due};
+use super::slot_decision::{SlotDecision, evaluate_slot};
 
 pub(super) fn fire_locked(
     host: &dyn AutoTaskDispatch,
@@ -23,98 +18,83 @@ pub(super) fn fire_locked(
         return Ok(report);
     }
 
-    if !definition.enabled {
-        return Ok(skipped(definition, "disabled"));
-    }
-
-    let Some(cursor) = session.state.definitions.get(&definition.name).cloned() else {
-        session.state.definitions.insert(
-            definition.name.clone(),
-            AutoTaskCursor {
-                baseline_at: now.to_rfc3339(),
-                last_slot: None,
-                last_fired_at: None,
-                last_task_id: None,
-                pending: None,
-                last_skip: None,
-            },
-        );
-        session.put()?;
-        return Ok(action(definition, "baselined"));
-    };
-
-    let baseline = parse_stored_timestamp(&cursor.baseline_at)?;
-    let last_slot = cursor
-        .last_slot
-        .as_deref()
-        .map(parse_stored_timestamp)
-        .transpose()?;
-
-    match decide_due(&definition.schedule, baseline, last_slot, now)? {
-        AutoTaskDueDecision::NotDue => Ok(skipped(definition, "not_due")),
-        AutoTaskDueDecision::Fire { slot } => {
-            if definition.dedupe == DedupePolicy::SkipIfOpen
-                && let Some(blocking_task_id) = host.has_open_instance(definition)?
+    let cursor = session.state.definitions.get(&definition.name).cloned();
+    match evaluate_slot(host, definition, cursor.as_ref(), now)? {
+        SlotDecision::Disabled => Ok(skipped(definition, "disabled")),
+        SlotDecision::Baseline => {
+            session.state.definitions.insert(
+                definition.name.clone(),
+                AutoTaskCursor {
+                    baseline_at: now.to_rfc3339(),
+                    last_slot: None,
+                    last_fired_at: None,
+                    last_task_id: None,
+                    pending: None,
+                    last_skip: None,
+                },
+            );
+            session.put()?;
+            Ok(action(definition, "baselined"))
+        }
+        SlotDecision::NotDue => Ok(skipped(definition, "not_due")),
+        SlotDecision::Open { slot, task_id } => Ok(AutoTaskFireReport {
+            slot: Some(slot),
+            blocking_task_id: Some(task_id),
+            ..skipped(definition, "dedupe_open")
+        }),
+        SlotDecision::Guard {
+            slot,
+            record,
+            consume,
+        } => {
+            let reason = skip_reason(&record);
+            let Some(mut cursor) = cursor else {
+                return Err(OrbitError::Io("slot decision missing cursor".to_string()));
+            };
+            if consume {
+                cursor.last_slot = Some(slot.clone());
+            }
+            cursor.last_skip = Some(record);
+            session
+                .state
+                .definitions
+                .insert(definition.name.clone(), cursor);
+            session.put()?;
+            Ok(AutoTaskFireReport {
+                slot: Some(slot),
+                ..skipped(definition, &reason)
+            })
+        }
+        SlotDecision::PreconditionSkip { slot, record } => {
+            let reason = skip_reason(&record);
+            let Some(mut cursor) = cursor else {
+                return Err(OrbitError::Io("slot decision missing cursor".to_string()));
+            };
+            cursor.last_skip = Some(record);
+            session
+                .state
+                .definitions
+                .insert(definition.name.clone(), cursor);
+            session.put()?;
+            Ok(AutoTaskFireReport {
+                slot: Some(slot),
+                ..skipped(definition, &reason)
+            })
+        }
+        SlotDecision::Fire { slot, inconclusive } => {
+            // A fire decision is possible only after the evaluator found a cursor.
+            let Some(cursor) = cursor else {
+                return Err(OrbitError::Io("slot decision missing cursor".to_string()));
+            };
+            let mut report = fire_slot(host, definition, session, cursor, slot, now)?;
+            if report.reason.is_none()
+                && let Some((token, reason)) = inconclusive
             {
-                return Ok(AutoTaskFireReport {
-                    slot: Some(slot),
-                    blocking_task_id: Some(blocking_task_id),
-                    ..skipped(definition, "dedupe_open")
-                });
+                report.reason = Some(format!(
+                    "{token} precondition inconclusive; minted: {reason}"
+                ));
             }
-            if let Some((record, consume)) = guard_hold(host, definition, &slot, now) {
-                let reason = skip_reason(&record);
-                session.state.definitions.insert(
-                    definition.name.clone(),
-                    AutoTaskCursor {
-                        last_slot: if consume {
-                            Some(slot.clone())
-                        } else {
-                            cursor.last_slot.clone()
-                        },
-                        last_skip: Some(record),
-                        ..cursor
-                    },
-                );
-                session.put()?;
-                return Ok(AutoTaskFireReport {
-                    slot: Some(slot),
-                    ..skipped(definition, &reason)
-                });
-            }
-            match preconditions(host, definition, &slot, now) {
-                Precondition::Skip(record) => {
-                    let reason = skip_reason(&record);
-                    // The slot is deliberately left unconsumed: the next
-                    // commit past the cursor, or the next qualifying block,
-                    // fires the pending occurrence immediately, exactly as
-                    // `dedupe_open` does.
-                    session.state.definitions.insert(
-                        definition.name.clone(),
-                        AutoTaskCursor {
-                            last_skip: Some(record),
-                            ..cursor
-                        },
-                    );
-                    session.put()?;
-                    Ok(AutoTaskFireReport {
-                        slot: Some(slot),
-                        ..skipped(definition, &reason)
-                    })
-                }
-                Precondition::Proceed => fire_slot(host, definition, session, cursor, slot, now),
-                // Fail open, and say why: an unanswerable precondition must
-                // never be the reason a sweep stops running.
-                Precondition::Inconclusive { token, reason } => {
-                    let mut report = fire_slot(host, definition, session, cursor, slot, now)?;
-                    if report.reason.is_none() {
-                        report.reason = Some(format!(
-                            "{token} precondition inconclusive; minted: {reason}"
-                        ));
-                    }
-                    Ok(report)
-                }
-            }
+            Ok(report)
         }
     }
 }

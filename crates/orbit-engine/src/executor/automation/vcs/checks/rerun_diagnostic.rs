@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::super::operations::{CiCommitJobEvidence, CiCommitJobIdentity};
 use super::super::pr_answers::PullRequestStatus;
+use super::log::DeferredLogRead;
 use crate::context::{ReviewGate, RunLifecycle};
 
 const MAX_OBSERVATIONS: usize = 16;
@@ -91,7 +92,7 @@ impl CiRerunDiagnostic {
         self.jobs = identities;
     }
 
-    pub(super) fn bind_prerequisite(&mut self, deferred: &super::DeferredLogRead) {
+    pub(super) fn bind_prerequisite(&mut self, deferred: &DeferredLogRead) {
         self.stage = CiRerunStage::Log;
         self.run_id = Some(deferred.run_id);
         self.job_id = Some(deferred.job_id);
@@ -112,7 +113,7 @@ impl CiRerunDiagnostic {
     pub(in crate::executor::automation::vcs) fn throttled_log_read(
         &self,
         error: &OrbitError,
-    ) -> Option<super::DeferredLogRead> {
+    ) -> Option<DeferredLogRead> {
         let throttle = error.private_vcs_failure()?.read_throttle.clone()?;
         if self.stage != CiRerunStage::Log {
             return None;
@@ -127,7 +128,7 @@ impl CiRerunDiagnostic {
                     .iter()
                     .find(|job| job.run_id == Some(run_id) && job.job_id == Some(job_id))
             })?;
-        Some(super::DeferredLogRead {
+        Some(DeferredLogRead {
             reason: format!("the log of run {run_id} job {job_id} could not be read: {error}"),
             head: self.head_sha.clone()?,
             repository: self.prerequisite_repository.clone(),
@@ -365,7 +366,9 @@ fn private_vcs_diagnostic_kind(failure: &orbit_common::PrivateVcsFailure) -> CiR
         PrivateVcsFailureClass::CompletionObservationUnavailable => {
             CiRerunDiagnosticKind::CompletionObservationUnavailable
         }
-        PrivateVcsFailureClass::Other | PrivateVcsFailureClass::LocalMergeQuotaRefused => {
+        PrivateVcsFailureClass::Other
+        | PrivateVcsFailureClass::LocalMergeQuotaRefused
+        | PrivateVcsFailureClass::LocalGraphqlPrListQuotaRefused => {
             CiRerunDiagnosticKind::ProviderRefusal
         }
     }

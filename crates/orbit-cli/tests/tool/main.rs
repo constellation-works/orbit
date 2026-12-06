@@ -24,13 +24,17 @@ mod isolated_cli_fixture;
 #[path = "../support/isolated_test.rs"]
 mod isolated_test;
 /// The CLI's short UTC time form, so expected human text follows the clock.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this binary uses only some of the shared timestamp helpers"
+)]
 #[path = "../../src/output/common/timestamp.rs"]
 mod short_time;
 #[path = "../support/tool_input_hints.rs"]
 mod tool_input_hint_cases;
 
 mod artifact_source_cwd;
+mod claimed_recovery_launch_sandbox;
 mod claimed_review_bridge_sandbox;
 mod decision_channel_sandbox;
 mod github_broker_sandbox;

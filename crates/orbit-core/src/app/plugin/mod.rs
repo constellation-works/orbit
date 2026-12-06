@@ -14,6 +14,8 @@
 //! Everything a plugin contributes is refused as a unit: a manifest whose
 //! definitions break the §4.5 rules registers no tools either, because half a
 //! plugin is not a state an operator can reason about.
+//!
+//! Tier: composing. Names: skill, task.
 
 mod build;
 
@@ -47,11 +49,15 @@ mod skill;
 
 mod visibility;
 
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::DASHBOARD_PLUGIN_PAGE_ACTION;
 use orbit_tools::ToolContext;
+use orbit_tools::plugin::{LoadedPlugin, resolve_declared_programs};
+use orbit_types::plugin::{PluginGrantSet, PluginProvenance};
 use serde_json::Value;
 
 use super::exec::{self, App, DashboardRow, Operation};
@@ -77,10 +83,8 @@ pub(crate) use mcp_surface::{
     FileIdentity, FileStamp, global_only_config, global_only_config_with_env,
 };
 pub(crate) use panel::{plugin_panel_refresh_ms, read_plugin_panel};
-pub(crate) use runtime::{
-    ensure_plugin_state_visible, plugin_installed_changed, stale_plugin_callback_session_count,
-};
-pub(crate) use seed::plugin_seeded_definitions;
+pub(crate) use runtime::{ensure_plugin_state_visible, stale_plugin_callback_session_count};
+pub(crate) use seed::{DEFAULT_AUTO_TASK_FILES, plugin_seeded_definitions};
 pub(crate) use visibility::{InactivePlugin, PluginActivity, inactive_plugin, is_listed};
 
 // The operations integration fixtures drive directly, public only under the
@@ -241,6 +245,8 @@ pub enum Command<'a> {
     InvokeTool(Box<ToolCall<'a>>),
     /// Check whether a plugin namespace is enabled in the bound workspace.
     WorkspaceEnabled(String),
+    /// Whether the host's installed plugin rows changed since the workspace opened.
+    InstalledChanged,
 }
 
 /// Tool arguments and a context assembled by the audited tool entry.
@@ -292,21 +298,7 @@ pub enum Outcome {
     PageAction(Box<PageAction>),
     ToolOutput(Value),
     WorkspaceEnabled(bool),
-}
-
-/// Why a plugin command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
+    InstalledChanged(bool),
 }
 
 struct PluginApp<'a>(std::marker::PhantomData<&'a ()>);
@@ -314,7 +306,7 @@ struct PluginApp<'a>(std::marker::PhantomData<&'a ()>);
 impl<'a> App for PluginApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let (verb, target) = match command {
@@ -348,6 +340,9 @@ impl<'a> App for PluginApp<'a> {
             Command::WorkspaceEnabled(_) => {
                 return Operation::dashboard_read("plugin", "workspace-enabled");
             }
+            Command::InstalledChanged => {
+                return Operation::dashboard_read("plugin", "plugin-installed-changed");
+            }
             Command::DashboardToggle(toggle) => return toggle.operation(),
         };
         Operation::command("plugin", verb)
@@ -355,7 +350,7 @@ impl<'a> App for PluginApp<'a> {
             .audit_role("admin")
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         let outcome = match command {
             Command::Add { source, options } => {
@@ -375,7 +370,12 @@ impl<'a> App for PluginApp<'a> {
                     return Err(OrbitError::InvalidInput(
                             "--grant is only valid with host scope; workspace scope never records grants"
                                 .into(),
-                        ).into());
+                        ));
+                }
+                if !options.follow.is_empty() {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "--follow requires host scope. Use `orbit plugin enable {name} --follow <program>`."
+                    )));
                 }
                 enable_plugin_in_workspace(runtime, &name, options.force)?
             } else {
@@ -394,8 +394,7 @@ impl<'a> App for PluginApp<'a> {
                 if !confirmed {
                     return Err(OrbitError::InvalidInput(format!(
                         "removing plugin '{name}' is irreversible; pass --confirm to proceed"
-                    ))
-                    .into());
+                    )));
                 }
                 let state_dir = runtime.global_root().join("state/plugins").join(&name);
                 remove_plugin(runtime, &name, &options)?;
@@ -431,7 +430,7 @@ impl<'a> App for PluginApp<'a> {
                         "a secret value is never taken from the command line, where other processes and \
                          shell history can read it; pipe it on stdin (`orbit plugin secret set {plugin} {name} < \
                          file`) or run the command in a terminal to be prompted"
-                    )).into());
+                    )));
                 }
                 ensure_plugin_state_visible(runtime)?;
                 Outcome::SecretSet(set_plugin_secret(runtime, &plugin, &name, &read()?)?)
@@ -507,8 +506,7 @@ impl<'a> App for PluginApp<'a> {
                 if core.caller() != Caller::Tool {
                     return Err(OrbitError::PolicyDenied(
                         "plugin tools must use the tool entry".into(),
-                    )
-                    .into());
+                    ));
                 }
                 Outcome::ToolOutput(runtime.run_tool_with_enforcement(
                     call.name,
@@ -522,6 +520,9 @@ impl<'a> App for PluginApp<'a> {
                     .ensure_plugin_enabled_in_workspace(&namespace)
                     .is_ok(),
             ),
+            Command::InstalledChanged => {
+                Outcome::InstalledChanged(runtime::plugin_installed_changed(runtime)?)
+            }
             Command::DashboardToggle(toggle) => {
                 Outcome::DashboardToggled(dashboard::toggle(core, toggle)?)
             }
@@ -549,6 +550,25 @@ impl<'a> App for PluginApp<'a> {
 /// Authorize, audit and run one plugin command.
 pub fn exec(core: &Core, command: Command<'_>) -> Result<Outcome, crate::Error> {
     exec::run::<PluginApp<'_>>(core, command)
+}
+
+/// Describe the declared backend from a manifest, before any operator consent.
+/// Unresolved declared programs are dropped as they are in both preview paths;
+/// installed plugins instead use their recorded grants and program paths.
+fn manifest_preview_backend_inputs(
+    plugin: &LoadedPlugin,
+    search_path: Option<&OsStr>,
+) -> (PluginProvenance, PluginGrantSet, BTreeMap<String, PathBuf>) {
+    let grants = PluginGrantSet::from_grants(plugin.manifest.required_grants());
+    let provenance = PluginProvenance {
+        name: plugin.namespace().to_string(),
+        version: plugin.manifest.metadata.version.clone(),
+        manifest_digest: plugin.manifest_digest.clone(),
+        grants: grants.to_recorded(),
+    };
+    let (program_paths, _) =
+        resolve_declared_programs(&plugin.manifest.spec.requires.programs, search_path);
+    (provenance, grants, program_paths)
 }
 
 #[cfg(test)]

@@ -217,12 +217,6 @@
   margin-top: var(--space-12);
 }
 
-/* The router still appends #tab-indicator / #subtab-indicator to .tabs
-   and #diag-subtabs. In the rail the active entry is marked by its own
-   background, so the sliding underline is suppressed here rather than
-   removed from the router. */
-:is(.rail, .phone-more) .tab-indicator { display: none !important; }
-
 .rail-group { display: flex; flex-direction: column; gap: 1px; }
 
 .rail-group-label {
@@ -605,14 +599,6 @@
   background: var(--bg-chrome);
 }
 
-.topbar .crumb {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  flex: 0 0 auto;
-}
-
 .topbar-spacer { flex: 1 1 0; min-width: 0; }
 .topbar .refresh-btn { flex: 0 0 auto; white-space: nowrap; }
 
@@ -647,10 +633,6 @@
   cursor: default;
   --meter: var(--status-done);
 }
-/* Room for `load 12.3× cores` and `mem 100%` beside the bar; a longer reading
-   widens its chip. */
-.host-resource[data-resource="cpu"] { min-width: 11.75rem; }
-.host-resource[data-resource="memory"], .host-resource[data-resource="disk"], .host-resource[data-resource="io"] { min-width: 7.75rem; }
 .host-resource .v { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
 .host-resource .unit { font-weight: 400; }
 .host-resource-bar { flex: none; width: 36px; height: 4px; margin-left: auto; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
@@ -766,8 +748,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 @media (max-width: 1599px) {
   .host-resource { gap: var(--space-6); }
   .host-resource-bar { width: 20px; }
-  .host-resource[data-resource="cpu"] { min-width: 10.25rem; }
-  .host-resource[data-resource="memory"], .host-resource[data-resource="disk"], .host-resource[data-resource="io"] { min-width: 6.75rem; }
 }
 /* While the chips still share the bar's one row, the narrowest widths drop
    the meters (the tint still carries severity), so four host chips, the
@@ -775,8 +755,6 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
    their room. Below 1024px the chips get their own row and keep the meters. */
 @media (min-width: 1024px) and (max-width: 1419px) {
   .host-resource-bar { display: none; }
-  .host-resource[data-resource="cpu"] { min-width: 7.75rem; }
-  .host-resource[data-resource="memory"], .host-resource[data-resource="disk"], .host-resource[data-resource="io"] { min-width: 5.25rem; }
 }
 
 /* Below 1240px (or whenever scope pickers live in the header) the bar uses
@@ -923,13 +901,57 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .topbar .notify-btn[hidden] { display: none; }
 
 #dashboard-theme {
+  display: inline-flex;
   flex: none;
-  height: 34px;
-  padding-inline: var(--space-8);
-  border-color: var(--border-strong);
-  background: var(--bg-control);
+  align-items: center;
 }
-#dashboard-theme:hover { border-color: var(--accent); }
+#dashboard-theme label {
+  display: grid;
+  position: relative;
+  place-items: center;
+  width: 32px;
+  height: 34px;
+  color: var(--fg-dim);
+  border-radius: var(--radius-2xs);
+  cursor: pointer;
+}
+#dashboard-theme input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+#dashboard-theme svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+#dashboard-theme label:hover { color: var(--accent); }
+#dashboard-theme label:has(:checked) {
+  color: var(--accent);
+  background-color: var(--bg-control);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+#dashboard-theme label:has(:focus-visible) { outline: 2px solid var(--accent); }
+/* Forced colors drop the inset shadow and flatten every label to one color, so
+   the checked choice is filled with the system selection pair instead. */
+@media (forced-colors: active) {
+  #dashboard-theme label { forced-color-adjust: none; color: ButtonText; }
+  #dashboard-theme label:hover { color: Highlight; }
+  #dashboard-theme label:has(:checked) {
+    color: HighlightText;
+    background-color: Highlight;
+  }
+  #dashboard-theme label:has(:focus-visible) { outline-color: CanvasText; }
+}
 
 .phone-scope, .phone-nav, .phone-more,
 .topbar .phone-search-open, .topbar .phone-search-close, .rail-count-compact { display: none; }
@@ -943,8 +965,8 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     grid-template-areas: "top" "main" "bottom";
   }
   .shell > .rail { display: none; }
-  /* Header controls draw 34px inside a 44px touch target (STD-07 R6, R40):
-     the band is the transparent overhang above and below the drawn frame. */
+  /* Header actions and theme controls draw 34px inside a 44px touch target
+     (STD-07 R6, R40); the scope selects keep their compact 30px frame. */
   .topbar {
     --phone-control: 34px;
     --phone-band: calc((44px - var(--phone-control)) / 2);
@@ -960,34 +982,18 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-scope :is(.rail-host, .rail-workspace) { flex: 0 1 auto; min-width: 0; margin: 0; }
   .phone-scope .rail-workspace.single-workspace { display: flex; }
   .phone-scope .rail-scope-label, .phone-scope .host-picker-control > .badge { display: none; }
-  /* A select cannot take a pseudo-element, so its 44px box is the touch target
-     and its top and bottom band is transparent; the frame is an inset shadow
-     on the 34px inner edge. The text is the scale's 16px (--text-lg): Chrome
-     draws the option list at the select's size, and iOS Safari zooms a focused
-     field below 16px (STD-07 R8). */
+  /* Keep both scope selects at the compact 30px topbar size on phones. This
+     brings back iOS Safari's focus zoom below 16px; the operator chose the
+     consistent compact sizing. */
   .phone-scope .workspace-select,
   .phone-scope .host-picker-control .host-select {
-    box-sizing: border-box;
     width: auto;
     max-width: 100%;
-    height: 44px;
-    font-size: var(--text-lg);
-    border-width: var(--phone-band) 0;
-    border-color: transparent;
-    border-radius: var(--radius-2xs) / calc(var(--radius-2xs) + var(--phone-band));
-    background-clip: padding-box;
-    box-shadow: inset 0 0 0 1px var(--border);
+    height: 30px;
+    padding: 0 var(--space-8);
     text-overflow: ellipsis;
   }
   .phone-scope .host-picker-control .host-select { flex: 0 1 auto; }
-  .phone-scope .workspace-select:hover,
-  .phone-scope .workspace-select:focus { border-color: transparent; box-shadow: inset 0 0 0 1px var(--accent); }
-  .phone-scope .workspace-select:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
-  .phone-scope .workspace-select.scope-ignored:not(:focus-visible) {
-    box-shadow: none;
-    outline: 1px dashed var(--border);
-    outline-offset: calc(-1 * var(--phone-band));
-  }
   .phone-scope .workspace-scope-note.is-inactive { display: none; }
   .phone-scope .workspace-scope-note:not(.is-inactive) {
     position: absolute;
@@ -999,19 +1005,24 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   }
 
   .topbar .topbar-task-actions { flex: none; gap: var(--space-6); }
-  #dashboard-theme {
+  /* A label cannot take a pseudo-element across its input, so its 44px box is
+     the touch target and its top and bottom band is a transparent border. The
+     checked fill and frame stop at the 34px padding edge, level with Search and
+     New task, and the focus ring hugs that frame (STD-07 R6, R40). */
+  #dashboard-theme label {
+    box-sizing: border-box;
+    width: 44px;
     height: 44px;
-    padding-inline: var(--space-4);
-    font-size: var(--text-lg);
     border-width: var(--phone-band) 0;
+    border-style: solid;
     border-color: transparent;
     background-clip: padding-box;
-    box-shadow: inset 0 0 0 1px var(--border-strong);
   }
-  #dashboard-theme:hover { border-color: transparent; }
-  #dashboard-theme:focus-visible {
-    outline-offset: calc(-1 * var(--phone-band));
+  #dashboard-theme input {
+    inset: calc(-1 * var(--phone-band)) 0;
+    height: auto;
   }
+  #dashboard-theme label:has(:focus-visible) { outline-offset: calc(-1 * (var(--phone-band) + 2px)); }
   .topbar .phone-search-open { display: inline-flex; }
   .topbar :is(.phone-search-open, #task-create-open) svg { width: 18px; height: 18px; }
   .topbar :is(.phone-search-open, #task-create-open) {
@@ -1028,6 +1039,13 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     content: "";
     position: absolute;
     inset: calc(-1 * var(--phone-band)) -3px;
+  }
+  /* Search open/close keep their 1px frame, so their padding box is 2px
+     shorter than the 34px frame; one extra bleed pixel per side restores the
+     same 44px hitbox the borderless controls get from the band alone. The
+     :is() keeps the IDs so this outranks the shared rule above. */
+  .topbar :is(#phone-search-open, #phone-search-close)::before {
+    inset: calc(-1 * var(--phone-band) - 1px) -3px;
   }
   .topbar #task-create-open > span { display: none; }
   .topbar :is(button, a):focus-visible { outline-offset: -2px; }
@@ -1165,6 +1183,18 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-more > header .esc-close { height: 44px; }
   #phone-more-entries { overflow: auto; padding: var(--space-4) var(--space-8) var(--space-8); overscroll-behavior: contain; }
   .phone-more .tab { min-height: 44px; }
+  .phone-more-theme {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12);
+    border-top: 1px solid var(--hair);
+    color: var(--fg-soft);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    text-align: right;
+    background: var(--bg);
+  }
   .phone-health-heading { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-10); }
   .phone-more .rail-subtabs {
     display: flex;
@@ -1183,11 +1213,9 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   }
   .phone-more .rail-subtabs.dimmed .subtab.active { background: transparent; color: var(--fg-soft); font-weight: 400; }
 
-  /* Tighter readings keep all three in view at 375px. */
+  /* The resource chips in the rail keep compact spacing on phones. */
   .host-resource { gap: var(--space-6); padding: 0 var(--space-4); }
   .host-resource-bar { width: 20px; }
-  .host-resource[data-resource="cpu"] { min-width: 9.75rem; }
-  .host-resource[data-resource="memory"], .host-resource[data-resource="disk"], .host-resource[data-resource="io"] { min-width: 6.5rem; }
 }
 
 /* ORB-00030 multi-workspace: header selector + per-task workspace badge */
@@ -1275,11 +1303,6 @@ main {
 }
 
 @media (max-width: 720px) {
-  header .meta {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    max-width: min(100%, 420px);
-  }
   .workspace-select {
     max-width: 140px;
   }
@@ -1301,16 +1324,6 @@ main {
   .workspace-scope-note {
     white-space: normal;
   }
-}
-
-.tab-indicator {
-  position: absolute;
-  bottom: -1px;
-  height: 2px;
-  background: var(--accent);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
-  pointer-events: none;
 }
 
 .tab-pane { display: none; animation: fadeIn 0.3s ease; }
@@ -1355,16 +1368,6 @@ main {
 }
 .view-tabs[hidden] { display: none; }
 .view-tabs:not([hidden]) ~ main { padding-top: var(--space-12); }
-
-footer {
-  padding: var(--space-24);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--fg-dim);
-  text-align: right;
-  border-top: 1px solid var(--border);
-  background: var(--bg);
-}
 
 /* ORB-14680: host switcher. The picker's label names what it scopes; the
    select itself shares the workspace picker's styling and focus ring. */

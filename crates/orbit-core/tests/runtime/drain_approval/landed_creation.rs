@@ -1,7 +1,9 @@
 //! Landed creation work retains its grant and waits for operator reconciliation.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_types::task::TaskOrigin;
+
+use super::*;
 
 fn landed_creation_is_held_without_losing_authority_or_redispatching() {
     let workspace = Workspace::new();
@@ -22,7 +24,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
             ..Default::default()
         },
     );
-    let history = workspace.runtime.get_task_history(&operator.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &operator.id).unwrap();
     let prepared = workspace
         .action(
             "prepare_task_pilot",
@@ -40,25 +42,24 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
         "creation delivered",
     );
     let outstanding = workspace.task("outstanding", &[], &["file:README.md"], TaskComplexity::Low);
-    let pending = workspace
-        .runtime
-        .add_task_screened(
-            TaskAddParams {
-                title: "unfulfilled creation".into(),
-                description: "Create the pending module and update README.md.".into(),
-                acceptance_criteria: vec!["The pending module is implemented.".into()],
-                plan: "Implement src/pending.rs.".into(),
-                status: Some(TaskStatus::Proposed),
-                context_files: vec!["file:README.md".into(), "file:src/pending.rs".into()],
-                complexity: TaskComplexity::Low,
-                ..Default::default()
-            },
-            &TaskWriteScreen::unbound(true),
-            None,
-            None,
-        )
-        .unwrap()
-        .task;
+    let pending = task::add_task_screened(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "unfulfilled creation".into(),
+            description: "Create the pending module and update README.md.".into(),
+            acceptance_criteria: vec!["The pending module is implemented.".into()],
+            plan: "Implement src/pending.rs.".into(),
+            status: Some(TaskStatus::Proposed),
+            context_files: vec!["file:README.md".into(), "file:src/pending.rs".into()],
+            complexity: TaskComplexity::Low,
+            ..Default::default()
+        },
+        &TaskWriteScreen::unbound(true),
+        None,
+        None,
+    )
+    .unwrap()
+    .task;
     let drain = workspace.running("workspace_auto_pipeline", json!({"approve_proposed": true}));
     let selected = workspace.select(&drain);
     let pilot = workspace.pilot_child(&drain, &selected["task_ids"]);
@@ -97,7 +98,9 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
             true
         );
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().context_files,
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .context_files,
             task.context_files
         );
         assert_eq!(workspace.status(task), TaskStatus::Proposed);
@@ -105,14 +108,12 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
     assert_eq!(workspace.status(&outstanding), TaskStatus::Backlog);
     assert_eq!(workspace.status(&pending), TaskStatus::Backlog);
     assert_eq!(
-        workspace
-            .runtime
-            .get_task(&pending.id)
+        task::get_task(&workspace.runtime, &pending.id)
             .unwrap()
             .context_files,
         pending.context_files
     );
-    let after_history = workspace.runtime.get_task_history(&operator.id).unwrap();
+    let after_history = task::get_task_history(&workspace.runtime, &operator.id).unwrap();
     assert_eq!(
         serde_json::to_value(&after_history[..history.len()]).unwrap(),
         serde_json::to_value(history).unwrap()
@@ -150,7 +151,7 @@ fn landed_creation_is_held_without_losing_authority_or_redispatching() {
         Some("already_landed"),
         "{readiness}"
     );
-    let comments = workspace.runtime.get_task_comments(&operator.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &operator.id).unwrap();
     assert!(
         comments
             .iter()

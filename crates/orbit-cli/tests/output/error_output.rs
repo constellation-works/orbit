@@ -14,6 +14,7 @@ use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 const MISSING_TASK: &str = "ORB-99999999";
+
 const MISSING_FRICTION: &str = "F2099-01-001";
 
 struct Fixture {

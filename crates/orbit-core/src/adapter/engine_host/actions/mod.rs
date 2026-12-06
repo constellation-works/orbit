@@ -4,7 +4,7 @@
 //! sweep filing, task-pilot, blocked-task recovery, backlog admission,
 //! workspace auto-drain, pull drain and pipeline actions call
 //! `unit::sweep_filing`, `app::task::pilot`,
-//! `application::task::blocked_recovery::steps`, `unit::admission`,
+//! `app::task`, `unit::admission`,
 //! `unit::workspace_auto`, `unit::pull_drain` and
 //! `app::run::pipeline_action`. What stays here is engine transport:
 //! `pipeline_actions` dispatches child Jobs and waits on them through

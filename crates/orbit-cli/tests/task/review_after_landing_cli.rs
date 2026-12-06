@@ -17,6 +17,7 @@ use crate::auto_task_lifecycle_cli::{git, operator_json};
 use crate::isolated_cli_fixture::Fixture;
 
 const CONSUMER: &str = "delivery-code-review";
+
 const REVIEW_CREW: &str = "sonnet";
 
 struct DoctorOutput {
@@ -1255,7 +1256,7 @@ fn historical_timing_spellings_keep_task_commands_and_config_writes_usable() {
 /// spelling and write a file the previous release can still read.
 #[test]
 fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
-    use orbit_core::app::doctor::DoctorCommands;
+    use orbit_core::app::doctor::remove_retired_config_keys;
     use orbit_core::runtime::OrbitRuntime;
     const TEST: &str = "review_after_landing_cli::doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability";
     if !in_isolated_child(TEST) {
@@ -1284,7 +1285,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
         let before = runtime.operation_policy().clone();
-        let repaired = runtime.remove_retired_config_keys().unwrap();
+        let repaired = remove_retired_config_keys(&runtime).unwrap();
         assert!(
             repaired
                 .removed
@@ -1298,8 +1299,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         assert_eq!(reloaded.operation_policy(), &before, "{alias}");
         let saved = std::fs::read(&path).unwrap();
         assert!(
-            reloaded
-                .remove_retired_config_keys()
+            remove_retired_config_keys(&reloaded)
                 .unwrap()
                 .removed
                 .is_empty()

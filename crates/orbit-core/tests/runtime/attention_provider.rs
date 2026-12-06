@@ -1,10 +1,13 @@
 //! `ci_red` and `friction_untriaged` at the public `orbit.attention` boundary.
 
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
+use crate::attention_wait::wait_with_grant;
 
 fn session() -> ToolSessionContext {
     ToolSessionContext {
@@ -48,6 +51,7 @@ fn add_open_friction(runtime: &OrbitRuntime) -> String {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap()
@@ -219,9 +223,9 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
     let fixture = Fixture::new(true);
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
-    let task = fixture
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
             acceptance_criteria: vec!["CI green.".into()],
@@ -242,8 +246,9 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
                 },
             )),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let workspace_id = fixture.runtime.workspace_id().unwrap();
     {
         let connection =
@@ -266,8 +271,8 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
         journal_state(&fixture.runtime, "attention-ci-pending-1").as_deref(),
         Some("prepared")
     );
-    let before = fixture.runtime.observe_task_metadata().unwrap();
-    assert!(fixture.runtime.inspect_execution_claims().is_err());
+    let before = task::observe_task_metadata(&fixture.runtime).unwrap();
+    assert!(task::inspect_execution_claims(&fixture.runtime).is_err());
 
     // Fresh and cached provider reads alike: the CI evidence is reported,
     // the repair-task association degrades explicitly, and neither the
@@ -301,9 +306,12 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
             Some("prepared"),
             "{attempt}: attention must not abort or replay the pending commit"
         );
-        assert_eq!(fixture.runtime.observe_task_metadata().unwrap(), before);
+        assert_eq!(
+            task::observe_task_metadata(&fixture.runtime).unwrap(),
+            before
+        );
         assert!(
-            fixture.runtime.inspect_execution_claims().is_err(),
+            task::inspect_execution_claims(&fixture.runtime).is_err(),
             "{attempt}: attention left the pending commit for an ordinary read"
         );
         if attempt == "cached" {
@@ -317,7 +325,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
 
     // Ordinary operational history reads retain recovery semantics, and
     // once settled the repair-task link works again.
-    fixture.runtime.get_task_history(&task.id).unwrap();
+    task::get_task_history(&fixture.runtime, &task.id).unwrap();
     assert_eq!(
         journal_state(&fixture.runtime, "attention-ci-pending-1").as_deref(),
         Some("aborted"),
@@ -488,9 +496,9 @@ fn ci_red_folds_into_existing_repair_task() {
     let fixture = Fixture::new(true);
     let now = chrono::Utc::now().to_rfc3339();
     fixture.set_runs(json!([fixture.run(42, "failure", &now, &fixture.head)]));
-    let task = fixture
-        .runtime
-        .add_task(orbit_core::application::task::TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        orbit_core::app::task::TaskAddParams {
             title: "Repair CI".into(),
             description: "Repair.".into(),
             acceptance_criteria: vec!["CI green.".into()],
@@ -511,8 +519,9 @@ fn ci_red_folds_into_existing_repair_task() {
                 },
             )),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let response = call(&fixture.runtime, json!({"kind": "ci_red"}));
     let items = response["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{response}");
@@ -542,6 +551,7 @@ fn friction_untriaged_lists_only_open() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -553,6 +563,7 @@ fn friction_untriaged_lists_only_open() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Triaged,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -782,6 +793,103 @@ fn ci_red_degrades_when_full_page_omits_pending_workflow_history() {
                         .is_some_and(|message| message.contains("CI"))
             }),
         "missing CI history must be reported: {response}"
+    );
+}
+
+fn ci_red_recovers_filtered_workflow_history() {
+    let fixture = Fixture::new(true);
+    let older = fixture.head.clone();
+    let head = fixture.advance_remote_head();
+    let now = chrono::Utc::now().to_rfc3339();
+    let mut pending = fixture.run(101, "", &now, &head);
+    pending["status"] = json!("queued");
+    pending["workflowDatabaseId"] = json!(7);
+    let mut runs = vec![pending];
+    for id in 1..100 {
+        let mut run = fixture.run(id, "success", &now, &head);
+        run["workflowDatabaseId"] = json!(8);
+        runs.push(run);
+    }
+    fixture.set_runs(json!(runs));
+    let gh = fixture.repo.parent().unwrap().join("bin/gh");
+    let script = format!(
+        "#!/bin/sh\nstate='{}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  'auth status') exit 0 ;;\n  'run list') case \"$*\" in\n    *--workflow*) case \"$*\" in *'--branch main --workflow 7 --status completed'*) cat \"$state/history.json\" ;; *) exit 2 ;; esac ;;\n    *) cat \"$state/runs.json\" ;; esac ;;\n  *) exit 2 ;;\nesac\n",
+        fixture.state.display()
+    );
+    std::fs::write(gh, script).unwrap();
+    for (index, conclusion) in ["success", "failure", "timed_out", "unavailable"]
+        .iter()
+        .enumerate()
+    {
+        let current = if index == 0 {
+            head.clone()
+        } else {
+            let output = std::process::Command::new("git")
+                .args([
+                    "commit-tree",
+                    "HEAD^{tree}",
+                    "-p",
+                    &older,
+                    "-m",
+                    &format!("head {index}"),
+                ])
+                .current_dir(&fixture.repo)
+                .output()
+                .unwrap()
+                .stdout
+                .iter()
+                .map(|b| *b as char)
+                .collect::<String>()
+                .trim()
+                .to_owned();
+            git(
+                &fixture.repo,
+                &["update-ref", "refs/remotes/origin/main", &output],
+            );
+            output
+        };
+        let mut listing = runs.clone();
+        listing[0]["headSha"] = json!(current);
+        fixture.set_runs(json!(listing));
+        let mut historic = fixture.run(777, conclusion, &now, &older);
+        historic["workflowDatabaseId"] = json!(if *conclusion == "unavailable" { 9 } else { 7 });
+        std::fs::write(
+            fixture.state.join("history.json"),
+            json!([historic]).to_string(),
+        )
+        .unwrap();
+        let response = call(&fixture.runtime, json!({"kind": "ci_red"}));
+        let items = response["items"].as_array().unwrap();
+        let degraded = response["degraded"].as_array().unwrap();
+        if *conclusion == "unavailable" {
+            assert!(
+                degraded.iter().any(|e| e["subject"] == "id:7"),
+                "{response}"
+            );
+        } else {
+            assert!(degraded.is_empty(), "{response}");
+            if *conclusion == "success" {
+                assert!(items.is_empty(), "{response}");
+            } else {
+                assert_eq!(items[0]["refs"]["run_id"], "777", "{response}");
+            }
+        }
+    }
+    let calls = fixture.calls();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains("--workflow 7 --status completed"))
+            .count(),
+        4,
+        "{calls}"
+    );
+    let before = calls.lines().count();
+    call(&fixture.runtime, json!({"kind": "ci_red"}));
+    assert_eq!(
+        fixture.calls().lines().count(),
+        before,
+        "cached reads must not call provider"
     );
 }
 
@@ -1083,21 +1191,20 @@ fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
     // following poll reads a refreshed full listing.
     let gh = fixture.repo.parent().unwrap().join("bin/gh");
     let script = format!(
-        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) echo '[]'; exit 0 ;; esac; cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
         state = fixture.state.display(),
         repo = fixture.repo.display()
     );
     std::fs::write(&gh, script).unwrap();
 
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "20s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "20s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::DegradedChanged,
@@ -1118,15 +1225,14 @@ fn ci_red_wait_wakes_when_degraded_workflow_membership_changes() {
 
     // The same membership and no new item keeps waiting to the deadline.
     let cursor = response["cursor"]["next"].as_str().unwrap().to_owned();
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "6s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "6s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut);
 }
 
@@ -1157,15 +1263,14 @@ fn ci_red_wait_keeps_polling_when_provider_diagnostic_changes() {
     );
     std::fs::write(&gh, script).unwrap();
 
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "6s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "6s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::TimedOut,
@@ -1268,21 +1373,20 @@ fn ci_red_wait_wakes_when_same_named_degraded_workflows_swap() {
 
     let gh = fixture.repo.parent().unwrap().join("bin/gh");
     let script = format!(
-        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
+        "#!/bin/sh\nstate='{state}'\nprintf '%s\\n' \"$*\" >> \"$state/calls\"\ncase \"$1 ${{2:-}}\" in\n  \"auth status\") exit 0 ;;\n  \"run list\") case \"$*\" in *--workflow*) echo '[]'; exit 0 ;; esac; cat \"$state/runs.json\"\n    if [ -f \"$state/next-runs.json\" ]; then\n      mv \"$state/next-runs.json\" \"$state/runs.json\"\n      git -C '{repo}' update-ref refs/remotes/origin/main \"$(cat \"$state/next-head\")\"\n    fi ;;\n  *) echo \"fake gh: unsupported: $*\" >&2; exit 2 ;;\nesac\n",
         state = fixture.state.display(),
         repo = fixture.repo.display()
     );
     std::fs::write(&gh, script).unwrap();
 
-    let outcome = fixture
-        .runtime
-        .attention_wait(
-            &token,
-            json!({"since": cursor, "kind": "ci_red"}),
-            "20s",
-            Some("5s"),
-        )
-        .unwrap();
+    let outcome = wait_with_grant(
+        &fixture.runtime,
+        &token,
+        json!({"since": cursor, "kind": "ci_red"}),
+        "20s",
+        Some("5s"),
+    )
+    .unwrap();
     assert_eq!(
         outcome.status,
         AttentionWaitStatus::DegradedChanged,
@@ -1316,6 +1420,7 @@ crate::scenario_table!(
     ci_red_unavailable_base_head_degrades,
     ci_red_survives_a_pending_run_on_a_newer_base_head,
     ci_red_degrades_when_full_page_omits_pending_workflow_history,
+    ci_red_recovers_filtered_workflow_history,
     ci_red_uses_workflow_run_order_when_created_at_ties,
     ci_red_keeps_same_named_workflows_apart,
     ci_red_keeps_id_workflow_apart_from_name_spelling_its_key,

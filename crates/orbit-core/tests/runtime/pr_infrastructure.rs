@@ -1,6 +1,7 @@
 //! Durable owner admission at the public host/store boundary.
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
@@ -18,12 +19,14 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let owner = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = owner
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &owner,
+        TaskAddParams {
             title: "Workflow prerequisite recovery".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let evidence: PrInfrastructureEvidence = serde_json::from_value(json!({
         "repository":"orbit/test","repository_id":500,"pr_number":"42","head_sha":"a".repeat(40),"head_branch":"candidate","base_branch":"agent-main","base_sha":"b".repeat(40),
         "required":[{"context":"protected","app_id":900}],"missing":{"context":"protected","app_id":900},"app_id":900,"workflow_id":600,"workflow_path":".github/workflows/ci.yml","workflow_source":"jobs: {}","workflow_blob":"c".repeat(40),"workflow_job":"protected","prerequisite":"state","prerequisite_job_id":1000,"run_id":700,"run_attempt":1,"event":"pull_request","policy":{"effective_rules":[]},"provider":{},"run":{"id":700},"jobs":{"total_count":1},"log":"gh: Service Unavailable (HTTP 503)"
@@ -74,7 +77,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         .unwrap(),
         PrInfrastructureAdmission::Observe(_)
     ));
-    let history = reopened.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&reopened, &task.id).unwrap();
     let reservations = pr_infrastructure_reservations(&history).unwrap();
     assert_eq!(reservations.len(), 1);
     assert_eq!(
@@ -106,7 +109,7 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         PrInfrastructureAdmission::Refused(_)
     ));
     assert_eq!(
-        reopened.get_task_history(&task.id).unwrap(),
+        task::get_task_history(&reopened, &task.id).unwrap(),
         history,
         "observation/refusal never resets or consumes another attempt"
     );
@@ -156,12 +159,14 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let owner = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = owner
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &owner,
+        TaskAddParams {
             title: "Recover absent workflow emission".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let request = PrBaseUpdateReservation {
         execution: "first-run".into(),
         repository: "owner/repo".into(),
@@ -243,7 +248,7 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
         );
     }
     assert_eq!(
-        pr_base_update_reservations(&reopened.get_task_history(&task.id).unwrap()).unwrap(),
+        pr_base_update_reservations(&task::get_task_history(&reopened, &task.id).unwrap()).unwrap(),
         vec![request]
     );
     RunLifecycle::apply_task_automation_update(

@@ -54,8 +54,14 @@ pub(crate) const TOOL_NAME_MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl"
 /// pass completed for that root.
 const TOOL_NAME_MIGRATION_MARKER: &str = "tool-family-names-v1.migrated";
 
-/// Revisit plugin pairs the old pass could incorrectly mark complete.
-const PLUGIN_TOOL_NAME_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
+/// Revisit plugin pairs earlier passes could incorrectly mark complete,
+/// including a v2 or v3 marker published after a scan that skipped a
+/// pre-receipt rewrite it could not yet reconstruct. An earlier marker proves
+/// nothing about the current scan.
+const PLUGIN_TOOL_NAME_MIGRATION_MARKER: &str = "plugin-tool-family-names-v4.migrated";
+
+/// Revisit auto-task provenance pairs the old pass could mark complete.
+const AUTO_TASK_TOOL_NAME_MIGRATION_MARKER: &str = "auto-task-tool-family-names-v2.migrated";
 
 /// How many task envelopes the upgrade pass reads at a time.
 const TASK_ENVELOPE_BATCH: usize = 256;

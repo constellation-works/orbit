@@ -5,12 +5,14 @@
 //! the test ends it. Only the pilot's agent output is fixture data.
 
 use orbit_core::app::run::DrainAdmissionsStopRequest;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use std::time::{Duration, Instant};
 
 use super::*;
 
 pub(super) const PILOT_JOB: &str = "task_pilot_pipeline";
+
 pub(super) const LEAF_JOB: &str = "task_auto_pipeline";
 
 impl Workspace {
@@ -91,8 +93,9 @@ impl Workspace {
     pub(super) fn backlog_task(&self, title: &str) -> Task {
         let file = format!("{title}.md");
         self.commit_file(&file, "fixture\n", title);
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Ship {title}."),
                 acceptance_criteria: vec!["The change is in place.".into()],
@@ -101,8 +104,9 @@ impl Workspace {
                 context_files: vec![format!("file:{file}")],
                 complexity: TaskComplexity::Low,
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     /// The children of `drain` running `job`, oldest first.

@@ -3,6 +3,7 @@
 mod error;
 mod publication;
 mod registry;
+mod worktree;
 pub use error::WorkspaceError;
 pub use publication::{
     DEFAULT_PUBLICATION_BRANCH, WorkspacePublicationBinding, canonicalize_publication_branch,
@@ -15,3 +16,4 @@ pub use registry::{
     DEFAULT_BASE_BRANCH, WORKSPACE_REGISTRY_SCHEMA_VERSION, Workspace, WorkspaceCheckout,
     WorkspaceCheckoutRole, WorkspacePaths, WorkspaceRegistry, WorkspaceStatus,
 };
+pub use worktree::DEFAULT_WORKTREE_RECLAIM_PATTERNS;

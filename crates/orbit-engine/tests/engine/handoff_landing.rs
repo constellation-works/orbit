@@ -58,32 +58,48 @@ macro_rules! scenario_family {
 }
 
 const TASK_ID: &str = "T1";
+
 const RUN_ID: &str = "jrun-landing-test";
+
 const STOP: HandoffLandingStep = Stop { repairable: false };
+
 const NO_RERUN_UPDATE_OR_MERGE: &[&str] = &["ci.rerun_failed", "pr.update_branch", "pr.merge"];
+
 const NO_RERUN_OR_UPDATE: &[&str] = &["ci.rerun_failed", "pr.update_branch"];
+
 const NO_MERGE_OR_UPDATE: &[&str] = &["pr.merge", "pr.update_branch"];
 
 const CLIPPY_DEAD_CODE: &str = "Run cargo clippy --workspace -- -D warnings\n\
      error: function `stale_helper` is never used\n\
      --> crates/orbit-engine/src/lib.rs:10:4\n\
      ##[error]Process completed with exit code 101.";
+
 const CANDIDATE_ERROR: &str = "Run cargo clippy --workspace -- -D warnings\n\
      error[E0425]: cannot find value `delivered` in this scope\n\
      ##[error]Process completed with exit code 101.";
+
 const NETWORK_FLAKE: &str = "Run cargo fetch\n\
      error: failed to download from `https://index.crates.io/config.json`\n\
      curl: (28) Operation timed out after 30000 milliseconds\n\
      ##[error]Process completed with exit code 101.";
+
 const UNTOUCHED_TEST_FAILURE: &str = "error: shutdown test timed out\n --> README.md:1:1\n";
+
 const RETRY_UNREADABLE: &str =
     "workflow prerequisite evidence is unavailable (retry requires a completed failed attempt)";
+
+type RecordError = (fn(&HandoffLandingStep) -> bool, OrbitError);
 
 struct LandingHost {
     repo: PathBuf,
     context: HandoffLandingContext,
     steps: Mutex<Vec<HandoffLandingStep>>,
     intents: Mutex<Vec<(DirectLandingRequest, String)>>,
+    /// Errors the owner's journal returns, in order, for the next recorded
+    /// step each predicate matches; the step is not recorded.
+    record_errors: Mutex<VecDeque<RecordError>>,
+    /// Errors the owner returns, in order, for the next context reads.
+    context_errors: Mutex<VecDeque<OrbitError>>,
 }
 
 impl LandingHost {
@@ -124,10 +140,18 @@ impl_test_host! {
 impl_test_host! {
     impl ReviewGate for LandingHost {
         fn handoff_landing_context(&self, _: &str) -> Result<HandoffLandingContext, OrbitError> {
+            if let Some(error) = self.context_errors.lock().unwrap().pop_front() {
+                return Err(error);
+            }
             Ok(self.context.clone())
         }
 
         fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Result<(), OrbitError> {
+            let mut injected = self.record_errors.lock().unwrap();
+            if injected.front().is_some_and(|(hit, _)| hit(&update.step)) {
+                return Err(injected.pop_front().unwrap().1);
+            }
+            drop(injected);
             self.steps.lock().unwrap().push(update.step.clone());
             Ok(())
         }
@@ -255,9 +279,11 @@ impl OpenPullRequestHost {
     fn steps(&self) -> Vec<HandoffLandingStep> {
         self.steps.lock().unwrap().clone()
     }
+
     fn sent_ops(&self) -> Vec<String> {
         self.sent.lock().unwrap().clone()
     }
+
     fn new(merge_state: &'static str, rollup: Value) -> Self {
         let sandbox = tempdir().unwrap();
         let context = pr_context(sandbox.path());
@@ -441,12 +467,15 @@ impl FakeForge {
     fn with_state<R>(&self, f: impl FnOnce(&mut ForgeState) -> R) -> R {
         f(&mut self.state.lock().unwrap())
     }
+
     fn set_after_rerun(&self, job: FakeJob) {
         self.with_state(|s| s.after_rerun = Some(job));
     }
+
     fn set_after_update(&self, job: FakeJob) {
         self.with_state(|s| s.after_update = Some(job));
     }
+
     fn publish(&mut self, remote: &Path) {
         let (repo, origin) = (
             self.repo.to_string_lossy().into_owned(),
@@ -457,11 +486,13 @@ impl FakeForge {
         git(&self.repo, &["fetch", "-q", "origin"]);
         self.remote = Some(remote.to_path_buf());
     }
+
     fn job(&self, commit: &str, job: FakeJob) {
         self.with_state(|s| {
             s.jobs.insert(commit.to_string(), job);
         });
     }
+
     fn sent(&self, op: &str) -> Vec<Value> {
         self.ops
             .lock()
@@ -471,6 +502,7 @@ impl FakeForge {
             .map(|(_, v)| v.clone())
             .collect()
     }
+
     fn steps(&self) -> Vec<HandoffLandingStep> {
         self.updates
             .lock()
@@ -479,6 +511,7 @@ impl FakeForge {
             .map(|u| u.step.clone())
             .collect()
     }
+
     fn last_evidence(&self) -> String {
         self.updates
             .lock()
@@ -488,12 +521,14 @@ impl FakeForge {
             .evidence
             .clone()
     }
+
     fn stop_reason(&self) -> String {
         evidence_of(self)["reason"]["value"]
             .as_str()
             .unwrap()
             .to_owned()
     }
+
     fn history_count(&self, event: &str) -> usize {
         self.history
             .lock()
@@ -502,6 +537,7 @@ impl FakeForge {
             .filter(|r| r.event == event)
             .count()
     }
+
     fn history_notes(&self, event: &str) -> Vec<Value> {
         let hist = self.history.lock().unwrap();
         hist.iter()
@@ -509,18 +545,23 @@ impl FakeForge {
             .map(|r| serde_json::from_str(r.note.as_deref().unwrap()).unwrap())
             .collect()
     }
+
     fn push_history(&self, row: TaskHistoryEntry) {
         self.history.lock().unwrap().push(row);
     }
+
     fn assert_sent(&self, op: &str, expected: usize, label: &str) {
         assert_eq!(self.sent(op).len(), expected, "{label}: {op}");
     }
+
     fn assert_none(&self, ops: &[&str], label: &str) {
         assert_not_sent(self, ops, label);
     }
+
     fn assert_step(&self, step: HandoffLandingStep, label: &str) {
         assert_steps(&self.steps(), &[step], label);
     }
+
     fn assert_reason(&self, label: &str, parts: &[&str]) {
         assert_contains(&self.stop_reason(), parts, label);
     }
@@ -1080,6 +1121,8 @@ fn owner_checkout(repo: &Path) -> LandingHost {
         },
         steps: Mutex::default(),
         intents: Mutex::default(),
+        record_errors: Mutex::default(),
+        context_errors: Mutex::default(),
     }
 }
 
@@ -1300,15 +1343,19 @@ fn head_of(forge: &FakeForge) -> String {
 fn policy_commit(p: &mut Value) -> &mut Value {
     &mut p["pull_request"]["commits"]["nodes"][0]["commit"]
 }
+
 fn policy_contexts(p: &mut Value) -> &mut Value {
     &mut policy_commit(p)["statusCheckRollup"]["contexts"]
 }
+
 fn policy_nodes(p: &mut Value) -> &mut Value {
     &mut policy_contexts(p)["nodes"]
 }
+
 fn policy_first(p: &mut Value) -> &mut Value {
     &mut policy_nodes(p)[0]
 }
+
 fn rm_key(v: &mut Value, k: &str) {
     v.as_object_mut().unwrap().remove(k);
 }
@@ -1375,6 +1422,218 @@ fn owner_local_landing_refuses_and_preserves_cache_shaped_work() {
     assert_eq!(git_rev(&host.repo, "main"), base);
     assert_eq!(git(&host.repo, &status_args), status);
     assert!(host.intents.lock().unwrap().is_empty());
+}
+
+fn task_boundary_busy() -> OrbitError {
+    OrbitError::StorageLockBusy {
+        layer: orbit_common::StorageLayer::Store,
+        message: "timed out after 30000ms acquiring task commit boundary".into(),
+    }
+}
+
+fn is_publish(step: &HandoffLandingStep) -> bool {
+    matches!(step, PublishIntent { .. })
+}
+
+fn is_stop(step: &HandoffLandingStep) -> bool {
+    matches!(step, Stop { .. })
+}
+
+fn is_resolve(step: &HandoffLandingStep) -> bool {
+    matches!(step, ResolveIntent { .. })
+}
+
+fn a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once() {
+    let (_sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    let candidate = host.context.candidate.candidate.commit.clone();
+    host.record_errors
+        .lock()
+        .unwrap()
+        .push_back((is_publish, task_boundary_busy()));
+
+    let held = land(&host).expect_err("the busy boundary stops the first attempt");
+
+    assert!(
+        matches!(
+            &held,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+            } if message.contains("stays in review")
+                && message.contains("acquiring task commit boundary")
+        ),
+        "held, not failed: {held}"
+    );
+    assert_eq!(
+        *host.steps.lock().unwrap(),
+        vec![STOP],
+        "one stop, no intent"
+    );
+    assert_eq!(git_rev(&host.repo, "main"), base, "nothing landed");
+
+    land(&host).expect("the retry lands once the boundary is free");
+
+    assert_eq!(git_rev(&host.repo, "main"), candidate);
+    let steps = host.steps.lock().unwrap().clone();
+    assert_eq!(
+        steps
+            .iter()
+            .filter(|s| matches!(s, PublishIntent { .. }))
+            .count(),
+        1,
+        "{steps:?}"
+    );
+    assert_eq!(steps.last(), Some(&Complete));
+}
+
+fn an_unrelated_record_error_still_fails_the_landing() {
+    let (_sb, host) = owner_fixture();
+    host.record_errors.lock().unwrap().push_back((
+        is_publish,
+        OrbitError::Store("journal rejected the handoff".into()),
+    ));
+
+    let failed = land(&host).expect_err("a permanent store error fails the run");
+
+    assert!(
+        matches!(&failed, OrbitError::Execution(m) if m.contains("the landing run failed")),
+        "{failed}"
+    );
+    assert_eq!(host.last_step(), Some(STOP));
+}
+
+/// A held landing records no intent and moves nothing; the retry then lands once.
+fn assert_held_then_retry_lands_once(host: &LandingHost, held: &OrbitError, base: &str) {
+    assert!(
+        matches!(
+            held,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+            } if message.contains("stays in review")
+        ),
+        "held, not failed: {held}"
+    );
+    assert_eq!(git_rev(&host.repo, "main"), base, "nothing landed");
+    assert!(
+        !host.steps.lock().unwrap().iter().any(is_publish),
+        "no intent published"
+    );
+
+    land(host).expect("the retry lands once the boundary is free");
+
+    let candidate = host.context.candidate.candidate.commit.clone();
+    assert_eq!(git_rev(&host.repo, "main"), candidate);
+    let steps = host.steps.lock().unwrap().clone();
+    assert_eq!(
+        steps.iter().filter(|s| is_publish(s)).count(),
+        1,
+        "{steps:?}"
+    );
+    assert_eq!(steps.last(), Some(&Complete));
+}
+
+fn a_task_boundary_timeout_while_loading_the_context_holds_the_landing() {
+    let (_sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    host.context_errors
+        .lock()
+        .unwrap()
+        .push_back(task_boundary_busy());
+
+    let held = land(&host).expect_err("the busy boundary stops the context read");
+
+    assert!(
+        matches!(&held, OrbitError::DeliveryRefused { message, .. }
+            if message.contains("acquiring task commit boundary")),
+        "{held}"
+    );
+    assert!(host.steps.lock().unwrap().is_empty(), "no stop to record");
+    assert!(host.intents.lock().unwrap().is_empty(), "no mutation");
+    assert_held_then_retry_lands_once(&host, &held, &base);
+}
+
+fn a_task_boundary_that_stays_busy_through_the_stop_still_holds_the_landing() {
+    let (_sb, host) = owner_fixture();
+    let base = git_rev(&host.repo, "main");
+    {
+        let mut injected = host.record_errors.lock().unwrap();
+        injected.push_back((is_publish, task_boundary_busy()));
+        injected.push_back((is_stop, task_boundary_busy()));
+    }
+
+    let held = land(&host).expect_err("the busy boundary stops the attempt and its stop");
+
+    assert!(
+        host.record_errors.lock().unwrap().is_empty(),
+        "both injected errors were consumed"
+    );
+    let message = held.to_string();
+    assert!(
+        message.contains("no stop or waiting gate was recorded")
+            && message.contains("`orbit task retry-handoff`"),
+        "the hold names the recovery that exists without a stop: {message}"
+    );
+    assert!(
+        host.steps.lock().unwrap().is_empty(),
+        "no stop was recorded"
+    );
+    assert_held_then_retry_lands_once(&host, &held, &base);
+}
+
+fn a_permanent_context_error_still_fails_the_landing() {
+    let (_sb, host) = owner_fixture();
+    host.context_errors
+        .lock()
+        .unwrap()
+        .push_back(OrbitError::Store("handoff record is corrupt".into()));
+
+    let failed = land(&host).expect_err("a permanent store error fails the run");
+
+    assert!(matches!(&failed, OrbitError::Store(_)), "{failed}");
+}
+
+fn a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutation() {
+    let (_sb, host) = owner_fixture();
+    let candidate = host.context.candidate.candidate.commit.clone();
+    host.record_errors
+        .lock()
+        .unwrap()
+        .push_back((is_resolve, task_boundary_busy()));
+
+    let error = land(&host).expect_err("the fast-forward ran but its resolution was not recorded");
+
+    assert!(error.is_lock_busy(), "kept as the failure it is: {error}");
+    assert_eq!(git_rev(&host.repo, "main"), candidate, "the write happened");
+    assert!(
+        matches!(
+            host.steps.lock().unwrap().as_slice(),
+            [PublishIntent { .. }]
+        ),
+        "no stop past an open intent"
+    );
+
+    let mut context = host.context.clone();
+    context.unresolved_merge_intent = Some("handoff-1:local".into());
+    let next = LandingHost {
+        repo: host.repo.clone(),
+        context,
+        steps: Mutex::default(),
+        intents: Mutex::default(),
+        record_errors: Mutex::default(),
+        context_errors: Mutex::default(),
+    };
+    land(&next).expect("the next attempt reconciles the landed candidate");
+
+    assert!(
+        next.intents.lock().unwrap().is_empty(),
+        "no further mutation"
+    );
+    assert!(matches!(
+        next.steps.lock().unwrap().as_slice(),
+        [ResolveIntent { merged: true, .. }, Complete]
+    ));
 }
 
 fn a_candidate_that_cannot_fast_forward_records_no_landing_intent() {
@@ -3177,12 +3436,20 @@ scenario_family! {
         an_already_landed_landing_holds_when_its_evidence_went_stale,
         handoff_fake_refuses_unscoped_automation_updates,
 }
+
 scenario_family! {
     handoff_landing_contracts_2:
         landing_refusals_keep_typed_holds_and_candidate_red_stays_failed,
+        a_task_boundary_timeout_before_any_write_holds_the_landing_and_retries_once,
+        an_unrelated_record_error_still_fails_the_landing,
+        a_task_boundary_timeout_after_a_write_reconciles_the_intent_before_any_mutation,
+        a_task_boundary_timeout_while_loading_the_context_holds_the_landing,
+        a_task_boundary_that_stays_busy_through_the_stop_still_holds_the_landing,
+        a_permanent_context_error_still_fails_the_landing,
         only_a_conflicting_or_stale_base_stops_a_pull_request_for_repair,
         an_owed_hosted_check_must_pass_before_the_owner_merges,
 }
+
 scenario_family! {
     handoff_landing_contracts_3:
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
@@ -3191,6 +3458,7 @@ scenario_family! {
         owner_landing_pending_evidence_never_extends_refusal_or_merge_authority,
         landing_poll_uses_the_completion_clock_for_elapsed_provider_time,
 }
+
 scenario_family! {
     handoff_landing_contracts_4:
         a_cached_branch_update_requires_a_fresh_landing_base,
@@ -3200,6 +3468,7 @@ scenario_family! {
         externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref,
         handoff_merge_in_progress_contracts,
 }
+
 #[cfg(unix)]
 scenario_family! {
     handoff_landing_contracts_5:
@@ -3207,6 +3476,7 @@ scenario_family! {
         adopted_provider_head_accepts_authentic_legacy_success,
         adopted_provider_head_refuses_unavailable_or_unsatisfied_policy,
 }
+
 scenario_family! {
     handoff_landing_contracts_6:
         untouched_failure_reruns_once_after_fresh_base_pass,
@@ -3218,6 +3488,7 @@ scenario_family! {
         untouched_failure_on_a_moved_tip_follows_the_fresh_base_check,
         a_candidate_caused_check_failure_requeues_the_candidate,
 }
+
 scenario_family! {
     handoff_landing_contracts_7:
         a_check_failure_inherited_from_the_base_updates_the_branch_and_lands,
@@ -3226,6 +3497,7 @@ scenario_family! {
         an_inherited_failure_that_survives_the_branch_update_gets_one_repair,
         a_branch_update_is_verified_against_the_base_it_merged,
 }
+
 scenario_family! {
     handoff_landing_contracts_8:
         untouched_failure_with_a_passing_base_repairs_when_its_retry_is_unreadable,
@@ -3235,6 +3507,7 @@ scenario_family! {
         a_check_failure_whose_evidence_cannot_be_read_spends_nothing,
         a_required_aggregate_failure_is_classified_from_its_source_annotations,
 }
+
 #[cfg(unix)]
 scenario_family! {
     handoff_landing_contracts_9:
@@ -3246,10 +3519,12 @@ scenario_family! {
 fn adopted_provider_head_accepts_readable_empty_policy() {
     crate::pr_landing::adopted_policy_cases(&["empty", "no-rule"]);
 }
+
 #[cfg(unix)]
 fn adopted_provider_head_accepts_authentic_legacy_success() {
     crate::pr_landing::adopted_policy_cases(&["success"]);
 }
+
 #[cfg(unix)]
 fn adopted_provider_head_refuses_unavailable_or_unsatisfied_policy() {
     const CASES: &str = "unavailable pending failed wrong-head foreign wrong-row foreign-row foreign-host shadow-pending app-bound";

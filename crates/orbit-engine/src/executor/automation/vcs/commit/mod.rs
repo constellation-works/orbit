@@ -5,6 +5,7 @@ mod checkpoint;
 mod clean_tree;
 mod detached;
 mod diagnostics;
+mod diff_capture;
 mod finding_invalid;
 mod git_ops;
 mod implementer;
@@ -25,14 +26,16 @@ pub(super) use checkpoint::{
     claimed_clean_base_checkpoint, verified_clean_tree_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,
 };
-pub(super) use detached::{commit_claimed_partial, commit_worktree_detached};
+pub(super) use detached::{
+    commit_claimed_partial, commit_snapshot_detached, commit_worktree_detached,
+};
+pub(super) use diff_capture::capture_uncommitted_diff;
+pub(crate) use diff_capture::persist_uncommitted_diff_artifact;
 pub(crate) use implementer::require_implementer_no_diff_artifacts;
 pub use message::reviewer_repair_message;
 pub(super) use message::{is_partial_repair_message, partial_repair_message};
-pub(super) use recovery::capture_uncommitted_diff;
 pub(crate) use recovery::{
     RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
-    persist_uncommitted_diff_artifact,
 };
 pub(super) use repair::{
     commit_reviewer_repairs_in, reviewer_repair_identities, stage_everything, staged_paths,

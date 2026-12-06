@@ -19,22 +19,33 @@ pub(super) fn friction_branch(
     query: Option<&str>,
     tag_filter: &[String],
     limit: usize,
+    scope: Option<(&crate::unit::friction::ReadScope, usize)>,
 ) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
     let listing = params.is_friction_listing();
     let status = status_filters
         .friction
         .or((!params.all && !listing).then_some(orbit_types::record::FrictionStatus::Open));
-    let store = crate::runtime::stored::friction::store_for(rt)?;
     let mut filter = FrictionListFilter {
         statuses: status.into_iter().collect(),
         q: query.map(str::to_string),
         limit: Some(limit + 1),
         ..FrictionListFilter::default()
     };
+    if let Some((scope, offset)) = scope {
+        filter.offset = offset;
+        return shared_hits(rt, scope, filter, tag_filter, listing, limit);
+    }
+    let store = crate::runtime::stored::friction::store_for(rt)?;
     let mut hits = Vec::new();
+    let mut names = None;
     loop {
         let records = store.list(&filter)?;
         let page_len = records.len();
+        let ids = records
+            .iter()
+            .map(|stored| stored.record.id.as_str())
+            .collect::<Vec<_>>();
+        let mut canonical = store.canonical_ids(&ids)?;
         for stored in records {
             if !tag_filter.iter().all(|needle| {
                 stored
@@ -49,6 +60,7 @@ pub(super) fn friction_branch(
                 return Ok((hits, true));
             }
             let record = stored.record;
+            let canonical_id = canonical.remove(&record.id);
             let title = orbit_common::governance::friction::effective_title(
                 record.title.as_deref(),
                 &record.body,
@@ -59,6 +71,16 @@ pub(super) fn friction_branch(
                     OrbitError::Store(format!("serialize friction record: {error}"))
                 })?;
                 value["title"] = serde_json::json!(title);
+                value["canonical_id"] = serde_json::json!(canonical_id);
+                if !stored.applicable_workspace_ids.is_empty() {
+                    let names =
+                        names.get_or_insert_with(|| crate::unit::friction::workspace_names(rt));
+                    crate::unit::friction::render_applicability(
+                        &mut value,
+                        &stored.applicable_workspace_ids,
+                        names,
+                    );
+                }
                 Some(value)
             } else {
                 None
@@ -67,14 +89,11 @@ pub(super) fn friction_branch(
                 kind: "friction".to_string(),
                 source: "lexical".to_string(),
                 id: Some(record.id.clone()),
-                path: None,
+                canonical_id,
                 title: Some(title),
                 summary: None,
                 status: Some(record.status.as_str().to_string()),
-                best_field: None,
                 snippet: Some(record.body),
-                score: None,
-                score_breakdown: None,
                 matched_by: None,
                 workspace: None,
                 record: full,
@@ -85,4 +104,75 @@ pub(super) fn friction_branch(
         }
         filter.offset += page_len;
     }
+}
+
+fn shared_hits(
+    rt: &crate::runtime::RuntimeKernel,
+    scope: &crate::unit::friction::ReadScope,
+    page: FrictionListFilter,
+    tags: &[String],
+    listing: bool,
+    limit: usize,
+) -> Result<(Vec<GlobalSearchHit>, bool), OrbitError> {
+    use super::model::HitWorkspace;
+    use crate::unit::friction::{shared_record_json, workspace_names};
+    let rows = rt.sqlite_store()?.read()?.friction().list_visible(
+        &scope.partitions(),
+        &orbit_store::contract::FrictionReadFilter {
+            page,
+            applicable_workspace_id: scope.applies_to.clone(),
+            tags: tags.to_vec(),
+        },
+    )?;
+    let truncated = rows.len() > limit;
+    let names = if listing {
+        workspace_names(rt)
+    } else {
+        Default::default()
+    };
+    let hits = rows
+        .into_iter()
+        .take(limit)
+        .map(|row| {
+            let origin = scope
+                .origins
+                .get(&row.workspace_id)
+                .and_then(Option::as_ref);
+            let workspace = HitWorkspace {
+                workspace_id: row.workspace_id.clone(),
+                name: origin
+                    .map(|target| target.name.clone())
+                    .unwrap_or_else(|| rt.workspace_label()),
+                repo_root: origin
+                    .map(|target| target.repo_root.as_path())
+                    .unwrap_or(&rt.paths().repo_root)
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            let source = &row.stored.record;
+            let title = orbit_common::governance::friction::effective_title(
+                source.title.as_deref(),
+                &source.body,
+                &source.id,
+            );
+            let mut hit = GlobalSearchHit {
+                kind: "friction".to_string(),
+                source: "lexical".to_string(),
+                id: Some(source.id.clone()),
+                canonical_id: row.canonical_id.clone(),
+                title: Some(title),
+                summary: None,
+                status: Some(source.status.as_str().to_string()),
+                snippet: Some(source.body.clone()),
+                matched_by: None,
+                workspace: Some(workspace),
+                record: None,
+            };
+            if listing {
+                hit.record = Some(shared_record_json(row, &scope.origins, &names)?);
+            }
+            Ok(hit)
+        })
+        .collect::<Result<Vec<_>, OrbitError>>()?;
+    Ok((hits, truncated))
 }

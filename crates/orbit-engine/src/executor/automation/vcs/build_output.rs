@@ -91,9 +91,8 @@ fn host_validation_target(primary: PathBuf, source: &Path) -> Result<PathBuf, Or
 /// A bound directory is keyed by the checkout and is rebuilt once per
 /// candidate, so an incremental cache there is write-only. Required
 /// validation, host evidence, baseline reruns, flaky replays and recovery
-/// all bind through here. Unless
-/// [`ValidationEnvironment::cargo_incremental`] is set, the child receives
-/// `CARGO_INCREMENTAL=0`, replacing any inherited value.
+/// all bind through here. The child receives `CARGO_INCREMENTAL=0`, replacing
+/// any inherited value.
 pub(super) fn bind_host_output(
     process_env: &orbit_common::Env,
     environment: &mut ValidationEnvironment,
@@ -113,14 +112,12 @@ pub(super) fn bind_host_output(
     for name in &environment.build_output_env {
         environment.env.push((name.clone(), value.clone()));
     }
-    if !environment.cargo_incremental {
-        environment
-            .env
-            .retain(|(name, _)| name != CARGO_INCREMENTAL);
-        environment
-            .env
-            .push((CARGO_INCREMENTAL.to_string(), "0".to_string()));
-    }
+    environment
+        .env
+        .retain(|(name, _)| name != CARGO_INCREMENTAL);
+    environment
+        .env
+        .push((CARGO_INCREMENTAL.to_string(), "0".to_string()));
     environment.build_output_source = Some(source);
     environment.build_output_dir = Some(directory);
     Ok(())

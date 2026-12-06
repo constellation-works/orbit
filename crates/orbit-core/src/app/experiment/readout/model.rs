@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
+use orbit_types::workflow::TagInstructionRole;
 use serde::Serialize;
 
 use crate::app::experiment::readout::stats::Interval;
-use orbit_types::workflow::TagInstructionRole;
 
 /// The readout shape's version; bump it on any breaking change.
-pub(crate) const EXPERIMENT_READOUT_SCHEMA_VERSION: u32 = 1;
+pub(crate) const EXPERIMENT_READOUT_SCHEMA_VERSION: u32 = 2;
 /// Below this sample-ratio p-value the assignment is suspect.
 pub(super) const SAMPLE_RATIO_ALPHA: f64 = 0.001;
 
@@ -120,83 +120,8 @@ pub struct ReadoutArm {
     /// and for an arm whose overlay changes no dispatch (crew or config
     /// only).
     pub delivery: Option<ArmDelivery>,
-    /// A memory arm's tasks by the week of the crew memory revision their
-    /// first dispatch received. A memory arm's notes change weekly by
-    /// design, so a revision change is a stratum here, never drift; only a
-    /// renderer change (part of every run digest) drifts the arm.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub memory_strata: Vec<MemoryRevisionStratum>,
-    /// A memory arm's crew memory dreaming cost (design §6.4), already
-    /// added to its tasks' `cost_usd`; absent for every other arm.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dreaming_overhead: Option<DreamingOverhead>,
     /// Analysed task ids enrolled in this arm, in assignment order by id.
     pub task_ids: Vec<String>,
-    /// Shadow-mode memory captures per task: what the owner captured for
-    /// the task, not what any dispatch delivered. Empty in live mode,
-    /// where `memory_strata` reports deliveries instead.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub memory_captures: Vec<MemoryTaskCapture>,
-    /// A shadow memory arm's captured tasks by revision week, with the
-    /// distinct captured digests in each week. Captured, not delivered.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub memory_capture_strata: Vec<MemoryRevisionStratum>,
-}
-
-/// One memory-arm task's captured crew memory in a shadow experiment:
-/// the delivery the owner resolved and recorded in the run's
-/// `experiment_capture` (or the admission receipt), labelled captured
-/// because a shadow assignment applies no overlay and delivers nothing.
-#[derive(Debug, Clone, Serialize)]
-pub struct MemoryTaskCapture {
-    pub task_id: String,
-    /// The captured delivery's content digest.
-    pub digest: String,
-    /// The memory key (model) the capture was rendered for.
-    pub model: String,
-    /// Model revision the block was rendered from; `None` when that
-    /// space had no revision yet.
-    pub model_revision: Option<u32>,
-    /// Global revision the block was rendered from; `None` when no
-    /// global revision was included.
-    pub global_revision: Option<u32>,
-    /// Crew memory renderer version covered by the digest.
-    pub renderer_version: u32,
-    /// ISO week of the captured revision, or `None` for an empty block.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub week: Option<String>,
-}
-
-/// The crew memory dreaming cost a memory arm carries: every dreaming task
-/// created while the experiment ran, spread evenly over the memory arms'
-/// tasks with a measured `cost_usd`, so the arm's mean includes memory's
-/// overhead instead of hiding it in the control.
-#[derive(Debug, Clone, Serialize)]
-pub struct DreamingOverhead {
-    /// Dreaming tasks counted.
-    pub dreaming_tasks: usize,
-    /// Of those, tasks with an unpriced invocation; their cost is not
-    /// counted, so `cost_usd` is a lower bound while this is nonzero.
-    pub unpriced_tasks: usize,
-    /// The total dreaming cost counted.
-    pub cost_usd: f64,
-    /// This arm's tasks the cost was spread over.
-    pub spread_over: usize,
-    /// What each of those tasks' `cost_usd` was raised by; `None` while no
-    /// memory-arm task has a measured cost.
-    pub per_task_usd: Option<f64>,
-}
-
-/// The memory-arm tasks whose first delivered crew memory revision was
-/// written in one ISO week.
-#[derive(Debug, Clone, Serialize)]
-pub struct MemoryRevisionStratum {
-    /// ISO week of the delivered revision (`2026-W45`), or `empty` for tasks
-    /// that received an empty block because their model had no revision.
-    pub week: String,
-    pub tasks: usize,
-    /// Distinct memory content digests the stratum's tasks received.
-    pub digests: Vec<String>,
 }
 
 /// How many of an arm's analysed tasks received its treatment, measured
@@ -470,29 +395,12 @@ pub(super) struct TaskOutcome {
     /// run audit trail (`experiment_overlay_applied` joined to the same
     /// run's `step_finished`).
     pub(super) delivered_roles: BTreeSet<TagInstructionRole>,
-    /// The crew memory the task's first memory-bearing dispatch received.
-    pub(super) memory: Option<TaskMemoryDelivery>,
-    /// The crew memory captured for this task (shadow arms), from its
-    /// run's `experiment_capture` or admission receipt; never a delivery.
-    pub(super) captured_memory: Option<TaskMemoryDelivery>,
     /// Present only for settled tasks with complete invocation cost coverage.
     pub(super) cost_source: Option<CostSource>,
     /// Reviewable lines recorded for this task. Per-line metrics read this
     /// instead of a per-task ratio in `values`.
     pub(super) reviewable: ReviewableDenominator,
     pub(super) values: BTreeMap<&'static str, Outcome>,
-}
-
-/// The crew memory one task received (delivered) or had captured for it.
-#[derive(Clone)]
-pub(super) struct TaskMemoryDelivery {
-    /// ISO week of the revision, or `None` for an empty block.
-    pub(super) week: Option<String>,
-    pub(super) digest: String,
-    pub(super) model: String,
-    pub(super) model_revision: Option<u32>,
-    pub(super) global_revision: Option<u32>,
-    pub(super) renderer_version: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

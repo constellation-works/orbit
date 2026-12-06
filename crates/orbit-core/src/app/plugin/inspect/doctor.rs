@@ -183,16 +183,21 @@ fn ungranted_program_rows(summaries: &[PluginSummary]) -> Vec<PluginDoctorResult
         .flat_map(|summary| {
             summary.programs.iter().filter_map(|program| {
                 let problem = program.problem.as_deref()?;
-                Some(PluginDoctorResult {
-                    plugin: summary.name.clone(),
-                    status: summary.status,
-                    message: format!(
+                let message = if program.follow_link.is_some() {
+                    problem.to_string()
+                } else {
+                    format!(
                         "plugin '{}' declares program `{}` in `requires.programs`, but {problem}; \
                          its sandboxed backend cannot execute it. Make it resolve on PATH (or \
                          declare its absolute path), then re-run `orbit plugin enable {}` to \
                          record it",
                         summary.name, program.name, summary.name,
-                    ),
+                    )
+                };
+                Some(PluginDoctorResult {
+                    plugin: summary.name.clone(),
+                    status: summary.status,
+                    message,
                     intentional: false,
                 })
             })

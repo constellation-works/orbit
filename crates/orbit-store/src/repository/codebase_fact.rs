@@ -18,217 +18,180 @@ use std::marker::PhantomData;
 use crate::contract::{AgentTaskFactsRow, CodebaseTaskFactsRow};
 use crate::store::{Snapshot, Tx};
 
+macro_rules! fact_row {
+    ($row:ty) => {
+        impl FactRow for $row {
+            fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+                Ok(Self {
+                    task_id: row.get(0)?,
+                    format_version: row.get(1)?,
+                    source: row.get(2)?,
+                    facts_json: row.get(3)?,
+                })
+            }
+            fn fields(&self) -> (&str, u32, &str, &str) {
+                (
+                    &self.task_id,
+                    self.format_version,
+                    &self.source,
+                    &self.facts_json,
+                )
+            }
+        }
+    };
+}
+
+macro_rules! fact_repository {
+    ($repo:ident, $row:ty, $table:expr, $doc:literal) => {
+        #[doc = $doc]
+        pub struct $repo<'a, Access> {
+            conn: &'a Connection,
+            _access: PhantomData<&'a Access>,
+        }
+        impl<'a, 's> $repo<'a, Snapshot<'s>> {
+            pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
+                Self {
+                    conn: snapshot.connection(),
+                    _access: PhantomData,
+                }
+            }
+        }
+        impl<'a, 'tx> $repo<'a, Tx<'tx>> {
+            pub(crate) fn for_tx(tx: &'a Tx<'tx>) -> Self {
+                Self {
+                    conn: tx.connection(),
+                    _access: PhantomData,
+                }
+            }
+            /// Upsert rows for the workspace.
+            pub fn put_many(&self, workspace_id: &str, rows: &[$row]) -> Result<(), OrbitError> {
+                put_many(self.conn, $table, workspace_id, rows)
+            }
+            /// Delete stored facts for the given task IDs.
+            pub fn delete_many(
+                &self,
+                workspace_id: &str,
+                task_ids: &[String],
+            ) -> Result<(), OrbitError> {
+                delete_many(self.conn, $table, workspace_id, task_ids)
+            }
+        }
+        impl<Access> $repo<'_, Access> {
+            /// List the workspace's stored facts.
+            pub fn list(&self, workspace_id: &str) -> Result<Vec<$row>, OrbitError> {
+                list(self.conn, $table, workspace_id)
+            }
+        }
+    };
+}
+
 const CODEBASE_TABLE: &str = "codebase_task_facts";
 const AGENT_TABLE: &str = "agent_task_facts";
 
-/// Concrete codebase-facts repository scoped to a [`Snapshot`] (read-only) or a
-/// [`Tx`] (read-write).
-pub struct CodebaseFactRepository<'a, Access> {
-    conn: &'a Connection,
-    _access: PhantomData<&'a Access>,
+#[derive(Clone, Copy)]
+enum FactTable {
+    Codebase,
+    Agent,
 }
 
-impl<'a, 's> CodebaseFactRepository<'a, Snapshot<'s>> {
-    pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
-        Self {
-            conn: snapshot.connection(),
-            _access: PhantomData,
+impl FactTable {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Codebase => CODEBASE_TABLE,
+            Self::Agent => AGENT_TABLE,
         }
-    }
-}
-
-impl<'a, 'tx> CodebaseFactRepository<'a, Tx<'tx>> {
-    pub(crate) fn for_tx(tx: &'a Tx<'tx>) -> Self {
-        Self {
-            conn: tx.connection(),
-            _access: PhantomData,
-        }
-    }
-
-    /// Upsert `rows` for `workspace_id`.
-    pub fn put_many(
-        &self,
-        workspace_id: &str,
-        rows: &[CodebaseTaskFactsRow],
-    ) -> Result<(), OrbitError> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        ensure_cache_table_if_dropped(self.conn, CODEBASE_TABLE)?;
-        let mut upsert = self
-            .conn
-            .prepare(
-                "INSERT INTO codebase_task_facts
-                     (workspace_id, task_id, format_version, source, facts_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (workspace_id, task_id) DO UPDATE SET
-                     format_version = excluded.format_version,
-                     source = excluded.source,
-                     facts_json = excluded.facts_json",
-            )
-            .map_err(sqlite_store_error)?;
-        for row in rows {
-            upsert
-                .execute(params![
-                    workspace_id,
-                    row.task_id,
-                    row.format_version,
-                    row.source,
-                    row.facts_json
-                ])
-                .map_err(sqlite_store_error)?;
-        }
-        Ok(())
-    }
-
-    /// Delete stored facts for `task_ids` in `workspace_id`.
-    pub fn delete_many(&self, workspace_id: &str, task_ids: &[String]) -> Result<(), OrbitError> {
-        if task_ids.is_empty() || !table_exists(self.conn, CODEBASE_TABLE)? {
-            return Ok(());
-        }
-        let mut delete = self
-            .conn
-            .prepare("DELETE FROM codebase_task_facts WHERE workspace_id = ?1 AND task_id = ?2")
-            .map_err(sqlite_store_error)?;
-        for task_id in task_ids {
-            delete
-                .execute(params![workspace_id, task_id])
-                .map_err(sqlite_store_error)?;
-        }
-        Ok(())
     }
 }
 
-impl<Access> CodebaseFactRepository<'_, Access> {
-    /// Every stored codebase task-fact row for `workspace_id`.
-    pub fn list(&self, workspace_id: &str) -> Result<Vec<CodebaseTaskFactsRow>, OrbitError> {
-        if !table_exists(self.conn, CODEBASE_TABLE)? {
-            return Ok(Vec::new());
-        }
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT task_id, format_version, source, facts_json FROM codebase_task_facts
-                 WHERE workspace_id = ?1",
-            )
+trait FactRow: Sized {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self>;
+    fn fields(&self) -> (&str, u32, &str, &str);
+}
+
+fact_row!(CodebaseTaskFactsRow);
+
+fact_row!(AgentTaskFactsRow);
+
+fact_repository!(
+    CodebaseFactRepository,
+    CodebaseTaskFactsRow,
+    FactTable::Codebase,
+    "Codebase facts scoped to a snapshot or transaction."
+);
+
+fact_repository!(
+    AgentFactRepository,
+    AgentTaskFactsRow,
+    FactTable::Agent,
+    "Agent facts scoped to a snapshot or transaction."
+);
+
+fn put_many<R: FactRow>(
+    conn: &Connection,
+    table: FactTable,
+    workspace_id: &str,
+    rows: &[R],
+) -> Result<(), OrbitError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let table = table.name();
+    ensure_cache_table_if_dropped(conn, table)?;
+    let mut stmt = conn
+        .prepare(&format!(
+            "INSERT INTO {table} (workspace_id, task_id, format_version, source, facts_json) \
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (workspace_id, task_id) DO UPDATE SET \
+         format_version = excluded.format_version, source = excluded.source, \
+         facts_json = excluded.facts_json"
+        ))
+        .map_err(sqlite_store_error)?;
+    for row in rows {
+        let (task_id, version, source, json) = row.fields();
+        stmt.execute(params![workspace_id, task_id, version, source, json])
             .map_err(sqlite_store_error)?;
-        stmt.query_map([workspace_id], |row| {
-            Ok(CodebaseTaskFactsRow {
-                task_id: row.get(0)?,
-                format_version: row.get(1)?,
-                source: row.get(2)?,
-                facts_json: row.get(3)?,
-            })
-        })
-        .map_err(sqlite_store_error)?
-        .collect::<Result<Vec<_>, _>>()
+    }
+    Ok(())
+}
+
+fn delete_many(
+    conn: &Connection,
+    table: FactTable,
+    workspace_id: &str,
+    task_ids: &[String],
+) -> Result<(), OrbitError> {
+    let table = table.name();
+    if task_ids.is_empty() || !table_exists(conn, table)? {
+        return Ok(());
+    }
+    let mut stmt = conn
+        .prepare(&format!(
+            "DELETE FROM {table} WHERE workspace_id = ?1 AND task_id = ?2"
+        ))
+        .map_err(sqlite_store_error)?;
+    for id in task_ids {
+        stmt.execute(params![workspace_id, id])
+            .map_err(sqlite_store_error)?;
+    }
+    Ok(())
+}
+
+fn list<R: FactRow>(
+    conn: &Connection,
+    table: FactTable,
+    workspace_id: &str,
+) -> Result<Vec<R>, OrbitError> {
+    let table = table.name();
+    if !table_exists(conn, table)? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(&format!(
+        "SELECT task_id, format_version, source, facts_json FROM {table} WHERE workspace_id = ?1"
+    )).map_err(sqlite_store_error)?;
+    let rows = stmt
+        .query_map([workspace_id], R::from_row)
+        .map_err(sqlite_store_error)?;
+    rows.collect::<Result<Vec<_>, _>>()
         .map_err(sqlite_store_error)
-    }
-}
-
-/// Concrete agent-facts repository scoped to a [`Snapshot`] (read-only) or a
-/// [`Tx`] (read-write).
-pub struct AgentFactRepository<'a, Access> {
-    conn: &'a Connection,
-    _access: PhantomData<&'a Access>,
-}
-
-impl<'a, 's> AgentFactRepository<'a, Snapshot<'s>> {
-    pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
-        Self {
-            conn: snapshot.connection(),
-            _access: PhantomData,
-        }
-    }
-}
-
-impl<'a, 'tx> AgentFactRepository<'a, Tx<'tx>> {
-    pub(crate) fn for_tx(tx: &'a Tx<'tx>) -> Self {
-        Self {
-            conn: tx.connection(),
-            _access: PhantomData,
-        }
-    }
-
-    /// Upsert `rows` for `workspace_id`.
-    pub fn put_many(
-        &self,
-        workspace_id: &str,
-        rows: &[AgentTaskFactsRow],
-    ) -> Result<(), OrbitError> {
-        if rows.is_empty() {
-            return Ok(());
-        }
-        ensure_cache_table_if_dropped(self.conn, AGENT_TABLE)?;
-        let mut upsert = self
-            .conn
-            .prepare(
-                "INSERT INTO agent_task_facts
-                     (workspace_id, task_id, format_version, source, facts_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (workspace_id, task_id) DO UPDATE SET
-                     format_version = excluded.format_version,
-                     source = excluded.source,
-                     facts_json = excluded.facts_json",
-            )
-            .map_err(sqlite_store_error)?;
-        for row in rows {
-            upsert
-                .execute(params![
-                    workspace_id,
-                    row.task_id,
-                    row.format_version,
-                    row.source,
-                    row.facts_json
-                ])
-                .map_err(sqlite_store_error)?;
-        }
-        Ok(())
-    }
-
-    /// Delete stored facts for `task_ids` in `workspace_id`.
-    pub fn delete_many(&self, workspace_id: &str, task_ids: &[String]) -> Result<(), OrbitError> {
-        if task_ids.is_empty() || !table_exists(self.conn, AGENT_TABLE)? {
-            return Ok(());
-        }
-        let mut delete = self
-            .conn
-            .prepare("DELETE FROM agent_task_facts WHERE workspace_id = ?1 AND task_id = ?2")
-            .map_err(sqlite_store_error)?;
-        for task_id in task_ids {
-            delete
-                .execute(params![workspace_id, task_id])
-                .map_err(sqlite_store_error)?;
-        }
-        Ok(())
-    }
-}
-
-impl<Access> AgentFactRepository<'_, Access> {
-    /// Every stored agent task-fact row for `workspace_id`.
-    pub fn list(&self, workspace_id: &str) -> Result<Vec<AgentTaskFactsRow>, OrbitError> {
-        if !table_exists(self.conn, AGENT_TABLE)? {
-            return Ok(Vec::new());
-        }
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT task_id, format_version, source, facts_json FROM agent_task_facts
-                 WHERE workspace_id = ?1",
-            )
-            .map_err(sqlite_store_error)?;
-        stmt.query_map([workspace_id], |row| {
-            Ok(AgentTaskFactsRow {
-                task_id: row.get(0)?,
-                format_version: row.get(1)?,
-                source: row.get(2)?,
-                facts_json: row.get(3)?,
-            })
-        })
-        .map_err(sqlite_store_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(sqlite_store_error)
-    }
 }
 
 fn table_exists(conn: &Connection, table: &str) -> Result<bool, OrbitError> {

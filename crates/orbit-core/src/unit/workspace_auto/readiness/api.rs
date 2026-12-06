@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail};
 use super::{drain_progress, hosts};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::workspace_auto::drains::workspace_drains;
 
 /// Host-wide facts one fleet read fetches once and hands to every workspace's
@@ -24,10 +25,33 @@ pub fn workspace_auto_readiness(
     limit: usize,
     allowed_crews: &[String],
 ) -> Result<Value, OrbitError> {
-    let mut payload =
-        explain_workspace_auto_readiness(rt, task_ids, max_active_leaf_runs, limit, allowed_crews)?;
+    workspace_auto_readiness_with_statuses(rt, task_ids, max_active_leaf_runs, limit, allowed_crews)
+        .map(|(payload, _)| payload)
+}
+
+/// Read-only projection of the current auto-drain admission snapshot, together
+/// with the global task-status projection it already read.
+///
+/// Explains the same snapshot that auto-drain uses without performing its
+/// stale-run reconciliation: it neither reserves work nor creates a pipeline
+/// run, and its answer can go stale immediately after the stores are read.
+pub(crate) fn workspace_auto_readiness_with_statuses(
+    rt: &OrbitRuntime,
+    task_ids: &[String],
+    max_active_leaf_runs: Option<u32>,
+    limit: usize,
+    allowed_crews: &[String],
+) -> Result<(Value, BTreeMap<String, TaskStatus>), OrbitError> {
+    let (mut payload, statuses) = snapshot::readiness_snapshot(
+        rt,
+        task_ids,
+        max_active_leaf_runs,
+        limit,
+        allowed_crews,
+        ReadinessDepth::Full,
+    )?;
     attach_readiness_runtime_fields(rt, &mut payload);
-    Ok(payload)
+    Ok((payload, statuses))
 }
 
 /// [`workspace_auto_readiness`] plus one task's entry under
@@ -49,7 +73,7 @@ pub(crate) fn workspace_auto_readiness_with_detail(
         return workspace_auto_readiness(rt, task_ids, max_active_leaf_runs, limit, allowed_crews);
     };
     let detail_ids = vec![detail_task_id.to_string()];
-    let (mut payload, detail) = snapshot::readiness_snapshot_with_detail(
+    let (mut payload, detail, _) = snapshot::readiness_snapshot_with_detail(
         rt,
         task_ids,
         &detail_ids,
@@ -83,7 +107,7 @@ pub fn fleet_readiness_facts(rt: &OrbitRuntime) -> FleetReadinessFacts {
         .stored()
         .task()
         .reads_visible()
-        .then(|| rt.task_status_index().ok())
+        .then(|| task::task_status_index(rt).ok())
         .flatten();
     FleetReadinessFacts { status_index }
 }
@@ -105,6 +129,7 @@ pub fn workspace_fleet_readiness(
         &[],
         ReadinessDepth::FleetRow(facts),
     )
+    .map(|(payload, _)| payload)
 }
 
 /// The workspace's drain phase as readiness reports it (`draining`,
@@ -152,25 +177,4 @@ fn attach_readiness_runtime_fields(runtime: &OrbitRuntime, payload: &mut Value) 
         Ok(view) => view.to_json(),
         Err(error) => json!({ "error": error.to_string() }),
     };
-}
-
-/// Explain the same snapshot that auto-drain uses without performing its
-/// stale-run reconciliation. This is deliberately an observation API: it
-/// neither reserves work nor creates a pipeline run, and its answer can go
-/// stale immediately after the stores are read.
-fn explain_workspace_auto_readiness(
-    runtime: &OrbitRuntime,
-    task_ids: &[String],
-    max_active_leaf_runs: Option<u32>,
-    limit: usize,
-    allowed_crews: &[String],
-) -> Result<Value, OrbitError> {
-    snapshot::readiness_snapshot(
-        runtime,
-        task_ids,
-        max_active_leaf_runs,
-        limit,
-        allowed_crews,
-        ReadinessDepth::Full,
-    )
 }

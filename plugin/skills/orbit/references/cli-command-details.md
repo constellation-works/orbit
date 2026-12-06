@@ -1,0 +1,166 @@
+# CLI command details
+Details for the corresponding Orbit CLI commands.
+
+## Lock reservations
+
+Examples:
+  orbit task locks reserve --task <TASK_ID>
+  orbit task locks reserve --file dir:src --ttl 2h
+  orbit task locks reserve --file file:README.md --json
+
+Reserving is how work outside the task pipeline takes the same locks the
+pipeline takes: an editor session, a manual migration, a long refactor. The
+claim is atomic and either grants the whole surface or grants nothing and
+reports who holds the overlap.
+
+`--task` reserves that task's declared context surface, pruned and expanded
+exactly as conflict admission expands it. `--file` reserves selectors
+directly. Exactly one of the two — they are mutually exclusive forms.
+
+Reservations expire on their own, so the TTL is the safety net for a session
+that dies holding one. Release early with `orbit task locks release <id>
+--confirm`; a denied reservation exits 3.
+
+Reserving requires the `operator` or `runner` capability, same as releasing:
+a caller that can lock a surface out from under everyone else must be the same
+caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.
+
+## Automation explain
+
+Explain reads the task store, the drain's eligibility view, open runs and the
+condition's stored state, and writes nothing. A task-scope condition is matched against
+an aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per
+explain. `--subject` separately evaluates the requested task's clause tree; that task
+may be outside the aggregate sample or the prefilter. Tracking shows arm states and
+holds, any stall, recent fires with their upstream chain, and `self`.
+job:<name> shows a job's auto-task steps as checked at load, with each named auto-task
+resolved; it evaluates no wait.
+
+Examples:
+  orbit automation explain release-prep
+  orbit automation explain routine:release-on-prep-done --subject <task-id> --json
+  orbit automation explain job:release-readiness
+
+## Agent scorecards
+
+The table shows each row's units, score and term counts; --json carries every rate per 100
+units and the term definitions. Follow a row to its tasks with
+`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`,
+taking the row's model and effort and this scorecard's window. `--effort` also takes
+`provider_default` for a null effort and `unknown` for work with no recorded effort.
+
+`--per-task` (implementers only) exports one row per implemented task for offline analysis;
+use --json for the machine-readable export.
+
+## CI failures
+
+Classes: code (the failure cites a file the head changed, or the same head failed the
+same check again on a rerun), flaky (the same head later passed the same check),
+infrastructure (a declared infrastructure signature, the runner or network, or a base
+that fails the same check) and unknown. --json carries each record's evidence and
+its audited class changes.
+
+## Codebase analytics
+
+"Touched" means a task's declared footprint, not the landed diff. Regressions count
+against the paths their links record as sites, not the whole footprint.
+Follow a ranked path to its tasks with `orbit codebase show <path>`.
+Files absent from the checkout are marked; use --rollup dir for directory history.
+
+## Lock contention
+
+Examples:
+  orbit task locks contention
+  orbit task locks contention --limit 25
+  orbit task locks contention --json
+
+TASKS counts pending tasks whose lock surface overlaps that selector; a
+selector claimed by one task constrains nothing and is not listed.
+
+GROUPS counts clusters of pending tasks linked by overlapping surfaces.
+Tasks in different groups can never block each other, so the group count
+is a floor on how many dispatch can admit at once — not a ceiling, since
+two tasks inside one group are often compatible and merely linked through
+a third.
+
+Surfaces are the ones conflict admission reserves: declared selectors,
+including valid ones whose target no longer exists. A task declaring
+nothing locks nothing and is counted apart.
+
+## Task flow
+
+Examples:
+  orbit task flow
+  orbit task flow --tag code-review
+  orbit task flow --tag security-review --window 14d --buckets 4
+  orbit task flow --type bug --json
+
+FILED counts tasks created in the window. REOPENED counts terminal tasks that
+re-entered the backlog. CLOSED counts tasks that reached `done`; DROPPED counts
+`rejected` and `archived`, which clear the backlog without fixing anything — a drain driven by DROPPED is not the same result
+as one driven by CLOSED. NET is FILED plus REOPENED minus both outflows.
+OPEN AT END is how much of the population was still open when that window
+closed.
+
+The verdict compares total inflow against total outflow across every
+window: draining, flat, or growing.
+
+Status transitions come from task history, so reopened tasks retain their prior
+CLOSED or DROPPED events while their re-entry is counted as fresh inflow.
+
+## Run job
+
+Examples:
+  orbit run job task_auto_pipeline
+  orbit run job task_auto_pipeline --input mode=local
+  orbit run job task_pilot_pipeline --wait
+  orbit run job task_pilot_pipeline --input crew=luna --json
+
+There is no `--crew` flag: crew selection is a run input, `--input crew=<name>`.
+That picks this run's resolved crew; an activity with an explicit `crew` or
+`crew_config_key` pool still routes there instead. Check `activity_provenance` in
+`orbit run show <RUN_ID> --json` for what actually dispatched.
+
+By default the run is submitted to a detached worker, and the command returns as soon as it is
+durable. `--wait` blocks until the run reaches a terminal outcome or the wait deadline
+(`--timeout-seconds`, 3600 seconds by default).
+Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.
+
+## Run ship
+
+Examples:
+  orbit run ship
+  orbit run ship T123
+  orbit run ship T123 T456 --mode local
+  orbit run ship T123 --base main
+  orbit run ship T123 --allow-crew sol
+  orbit run ship T123 --complete
+  orbit run ship T123 --ignore-dependency-delivery
+  orbit run ship T123 --review before-landing
+
+Named tasks ship even when a drain would wait on them (a pending
+scheduled start, unassessed complexity, no context files, or
+context locks another in-flight task holds); task history
+records which readiness gates and lock holders it overrode.
+Shipment is asynchronous: prints the run ID and returns before
+the work completes. Follow it with `orbit run show <RUN_ID>`.
+Details: the orbit-orchestrate skill, references/orchestration-dispatch.md.
+
+## Plugins
+
+Examples:
+  orbit plugin scaffold demo
+  orbit plugin validate ./demo --render
+  orbit plugin test ./demo --case status_reports_ready
+  orbit plugin test ./demo --update-goldens
+  orbit plugin add ./demo --enable
+  orbit plugin secret set demo api_token < token.txt
+  orbit plugin list
+
+A plugin source keeps its plugin in a `.orbit-plugin/` directory holding
+`plugin.yaml`; that directory is the plugin root and the only tree installed.
+Plugins install once per machine under the Orbit global root. A checkout only
+pins them in `.orbit/plugins.yaml`, per-checkout state that git ignores with the
+rest of `.orbit/`; a plugin tree is never vendored into a checkout.
+Golden input and output strings may use {{workspace}} and {{plugin_root}};
+expect.error.code matches a backend's structured error code.

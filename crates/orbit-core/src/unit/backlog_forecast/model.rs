@@ -70,7 +70,12 @@ use crate::unit::admission::BacklogTaskExclusion;
 /// (`return_tail_unsupported`) and remaining work is reported in
 /// `schedulable_subset` instead of drawing unsupported `Follow::Censored`
 /// mass as horizon censoring [ORB-28343].
-pub(super) const MODEL_VERSION: u32 = 24;
+/// 25: scoring and the residual correction load each task's first
+/// not-started current-model forecast across the full 90-day observation
+/// window (up to `SCORED_WINDOW_FORECASTS` distinct rows before the newest
+/// `SCORED_FORECASTS`), instead of dropping current-model evidence older
+/// than 60 hourly rows [ORB-31383].
+pub(super) const MODEL_VERSION: u32 = 25;
 /// The revision of each backlog-forecast-v2 factor this model applies;
 /// `None` for one not yet modelled.
 pub(super) const ADMISSION_FACTORS: [(&str, Option<u32>); 5] = [

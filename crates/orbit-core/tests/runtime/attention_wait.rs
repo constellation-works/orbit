@@ -4,6 +4,8 @@
 use orbit_common::OrbitError;
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::app::attention::AttentionWaitStatus;
+use orbit_core::app::attention::wait_with_grant as wait_with_core;
+use orbit_core::composition::core_for_command;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
@@ -35,6 +37,23 @@ fn attention(
         .map(|outcome| outcome.value)
 }
 
+/// A shell wait for `token`, run the way the command line runs it.
+pub(crate) fn wait_with_grant(
+    runtime: &OrbitRuntime,
+    token: &str,
+    input: Value,
+    timeout: &str,
+    interval: Option<&str>,
+) -> Result<orbit_core::app::attention::AttentionWaitOutcome, OrbitError> {
+    wait_with_core(
+        &core_for_command(runtime.clone()),
+        token,
+        input,
+        timeout,
+        interval,
+    )
+}
+
 fn runtime() -> (tempfile::TempDir, OrbitRuntime) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
@@ -54,14 +73,22 @@ fn shell_without_a_session_grant_is_refused() {
     let (_root, runtime) = runtime();
     let since = "atc1.unused";
     let input = || json!({"since": since});
-    assert!(is_denied(runtime.attention_wait("", input(), "1s", None)));
-    assert!(is_denied(runtime.attention_wait(
+    assert!(is_denied(wait_with_grant(
+        &runtime,
+        "",
+        input(),
+        "1s",
+        None
+    )));
+    assert!(is_denied(wait_with_grant(
+        &runtime,
         "oatw_00",
         input(),
         "1s",
         None
     )));
-    assert!(is_denied(runtime.attention_wait(
+    assert!(is_denied(wait_with_grant(
+        &runtime,
         &format!("oatw_{}", "0".repeat(64)),
         input(),
         "1s",
@@ -94,9 +121,7 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
     let cursor = minted["cursor"]["next"].as_str().unwrap().to_owned();
 
     // Nothing changed: the wait times out, and says what it could not read.
-    let outcome = runtime
-        .attention_wait(&token, json!({"since": cursor}), "1s", None)
-        .unwrap();
+    let outcome = wait_with_grant(&runtime, &token, json!({"since": cursor}), "1s", None).unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut);
     let response = outcome.response.unwrap();
     assert!(
@@ -118,12 +143,11 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
             tags: vec!["other".into()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         })
         .unwrap();
-    let outcome = runtime
-        .attention_wait(&token, json!({"since": cursor}), "30s", None)
-        .unwrap();
+    let outcome = wait_with_grant(&runtime, &token, json!({"since": cursor}), "30s", None).unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::Changed);
     assert_eq!(
         outcome.response.unwrap()["items"][0]["kind"],
@@ -138,7 +162,13 @@ fn minted_grant_waits_for_a_delta_and_stays_inside_its_scope() {
         json!({"since": "x", "wait_grant": true}),
     ] {
         assert!(
-            is_denied(runtime.attention_wait(&token, widening.clone(), "1s", None)),
+            is_denied(wait_with_grant(
+                &runtime,
+                &token,
+                widening.clone(),
+                "1s",
+                None
+            )),
             "{widening} must be refused"
         );
     }
@@ -279,14 +309,19 @@ fn expired_grants_are_still_pruned_and_refused() {
         "an expired grant record is pruned on mint"
     );
     assert!(
-        is_denied(runtime.attention_wait(&token, json!({"since": "atc1.unused"}), "1s", None)),
+        is_denied(wait_with_grant(
+            &runtime,
+            &token,
+            json!({"since": "atc1.unused"}),
+            "1s",
+            None
+        )),
         "an expired token is refused with capability_denied"
     );
 
     // The fresh grant still redeems: it times out, it is not denied.
-    let outcome = runtime
-        .attention_wait(&fresh_token, json!({"since": cursor}), "1s", None)
-        .unwrap();
+    let outcome =
+        wait_with_grant(&runtime, &fresh_token, json!({"since": cursor}), "1s", None).unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut);
 }
 
@@ -340,9 +375,8 @@ fn concurrent_mints_all_succeed() {
         .as_str()
         .unwrap()
         .to_owned();
-    let outcome = runtime
-        .attention_wait(&tokens[0], json!({"since": cursor}), "1s", None)
-        .unwrap();
+    let outcome =
+        wait_with_grant(&runtime, &tokens[0], json!({"since": cursor}), "1s", None).unwrap();
     assert_eq!(outcome.status, AttentionWaitStatus::TimedOut);
 }
 

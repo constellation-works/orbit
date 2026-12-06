@@ -17,12 +17,23 @@ const RERUN_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_RERUN_CHILD";
 const RERUN_TEST: &str =
     "github_log_cache::a_rerun_between_metadata_and_download_never_crosses_attempt_keys";
 
+const STALLED_LOCK_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_STALLED_LOCK_CHILD";
+
+const STALLED_LOCK_TEST: &str =
+    "github_log_cache::a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read";
+
 const GH_STUB: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
 printf '%s\n' "$*" >> "$dir/calls"
 case "$*" in
   *actions/jobs/9*) printf '{"id":9,"run_id":123,"status":"completed","url":"https://api.github.com/repos/acme/orbit/actions/jobs/9"}\n'; exit 0 ;;
-  *"run view"*) /bin/cat "$dir/log"; exit 0 ;;
+  *"run view"*)
+    if [ -f "$dir/gate" ]; then
+      printf 'ready\n' > "$dir/ready"
+      read -r signal < "$dir/proceed"
+      exit 1
+    fi
+    /bin/cat "$dir/log"; exit 0 ;;
 esac
 exit 1
 "#;
@@ -300,6 +311,130 @@ fn a_rerun_between_metadata_and_download_never_crosses_attempt_keys() {
     assert_eq!(calls_124.len(), 2, "{calls_124:?}");
     assert!(calls_124[0].contains("--attempt 1"), "{calls_124:?}");
     assert!(calls_124[1].contains("--attempt 2"), "{calls_124:?}");
+}
+
+#[test]
+fn a_stalled_cache_lock_skips_the_store_instead_of_hanging_the_read() {
+    if std::env::var_os(STALLED_LOCK_MARKER).is_none() {
+        run_isolated(STALLED_LOCK_MARKER, STALLED_LOCK_TEST, GH_STUB);
+        return;
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let root = home.join("orbit-root");
+    let log: String = (1..=40)
+        .map(|line| format!("build\tTest\t2026-11-20T02:00:00.0000000Z line {line}\n"))
+        .collect();
+    std::fs::write(home.join("bin/log"), &log).unwrap();
+
+    // Prime a matching entry and expire it before another holder takes the lock.
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    let read = || {
+        registry.execute(
+            "github.run.logs",
+            &ToolContext {
+                env: orbit_common::Env::capture(),
+                ..ToolContext::default()
+            },
+            json!({"run": "123", "job": "9", "scope": "all", "repo": "acme/orbit"}),
+        )
+    };
+    read().unwrap();
+    let cache = root.join(orbit_tools::GITHUB_RUN_LOG_CACHE_DIR);
+    let entry = std::fs::read_dir(&cache)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::File::options()
+        .write(true)
+        .open(&entry)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(std::time::SystemTime::UNIX_EPOCH))
+        .unwrap();
+
+    // Another holder owns the cache's publish/remove lock throughout refresh.
+    let lock = root.join("state/github-run-logs.lock");
+    let _stalled = orbit_common::fs::io::acquire_exclusive_file_lock(
+        &lock,
+        "stalled holder",
+        orbit_common::fs::io::FileLockOptions::default(),
+    )
+    .unwrap();
+
+    let started = std::time::Instant::now();
+    let output = read().unwrap();
+
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(3500),
+        "the read waited on the stalled cache lock for {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        output["total_bytes"].as_u64().unwrap(),
+        log.len() as u64,
+        "the read still returns the log it downloaded"
+    );
+    assert_eq!(
+        cache_entry_count(&cache),
+        1,
+        "a contended refresh leaves the expired entry untouched"
+    );
+    let calls = std::fs::read_to_string(home.join("bin/calls")).unwrap();
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|line| line.contains("run view"))
+            .count(),
+        2
+    );
+
+    // Pause a download after the expired lookup, publish a replacement while
+    // holding the lock, and make the download fail before the next warm read.
+    let bin = home.join("bin");
+    for name in ["ready", "proceed"] {
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(bin.join(name))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    std::fs::write(bin.join("gate"), "").unwrap();
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(read);
+        let mut signal = String::new();
+        std::io::Read::read_to_string(
+            &mut std::fs::File::open(bin.join("ready")).unwrap(),
+            &mut signal,
+        )
+        .unwrap();
+        assert_eq!(signal, "ready\n");
+        let replacement = cache.join("replacement");
+        std::fs::write(&replacement, &log).unwrap();
+        std::fs::rename(replacement, &entry).unwrap();
+        std::fs::write(bin.join("proceed"), "continue\n").unwrap();
+        let _ = reader.join().unwrap();
+    });
+    std::fs::remove_file(bin.join("gate")).unwrap();
+    drop(_stalled);
+    let calls_before = std::fs::read_to_string(bin.join("calls")).unwrap();
+    let fresh = read().unwrap();
+    assert_eq!(fresh["total_bytes"].as_u64().unwrap(), log.len() as u64);
+    let calls_after = std::fs::read_to_string(bin.join("calls")).unwrap();
+    assert_eq!(
+        calls_before
+            .lines()
+            .filter(|line| line.contains("run view"))
+            .count(),
+        calls_after
+            .lines()
+            .filter(|line| line.contains("run view"))
+            .count(),
+        "the refreshed entry survives and is reused"
+    );
 }
 
 fn run_isolated(marker: &str, test_name: &str, gh_stub: &str) {

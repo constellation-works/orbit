@@ -5,6 +5,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 //! PR landing, merge gating and required validation through the engine's deterministic actions.
 //! The shared fixture runs a substitute `gh` over a real bare remote.
+
 mod absent_check_runs;
 mod absent_context;
 #[path = "pr_landing/auto_fix/scenarios.rs"]
@@ -115,6 +116,7 @@ macro_rules! container_groups {
         }
     )+ };
 }
+
 macro_rules! test_groups {
     ($($name:ident => [$($s:ident),+ $(,)?]),+ $(,)?) => { $(
         #[test]
@@ -125,6 +127,7 @@ macro_rules! test_groups {
         }
     )+ };
 }
+
 macro_rules! row_groups {
     ($runner:ident; $($name:ident => [$($row:literal),+]),+ $(,)?) => { $(
         fn $name(_sandbox: &Path) { $runner(stringify!($name), &[$($row),+]); }
@@ -136,18 +139,23 @@ macro_rules! row_groups {
 }
 
 const BASE: &str = "agent-main";
+
 const BRANCH: &str = "orbit/landing-candidate";
+
 const RUN_ID: &str = "jrun-landing";
 
 const TASK_ID: &str = "T-LANDING";
+
 const PR_NUMBER: &str = "42";
 
 // Synchronous merge refused by a concurrent base landing [ORB-14205]
 const MERGE_CALL: &str = "api repos/{owner}/{repo}/pulls/42/merge";
+
 const BASE_MODIFIED: &str =
     "gh: Base branch was modified. Review and try the merge again. (HTTP 405)";
 
 const MINIMAL_PATH: &str = "/usr/bin:/bin";
+
 const PROFILE_TOOL: &str = "orbit-profile-lint-13987";
 
 const GATE_SUMMARY: &str = ".orbit/tmp/gate-summary.json";
@@ -159,6 +167,7 @@ const RED_TESTS: &str = "make ci-test";
 
 // Reuse the existing runner and suite identities for the observed six-vs-one shape and mixed failures. Both delivery routes must make the same decision.
 const BOTH_RED: &[&str] = &["suite::broken", "suite::flaky"];
+
 const SIX_RED: &[&str] = &[
     "orbit-core suite::broken",
     "orbit-core suite::flaky",
@@ -167,6 +176,7 @@ const SIX_RED: &[&str] = &[
     "orbit-engine suite::flaky",
     "orbit-engine suite::added",
 ];
+
 const KNOWN_RED_CASES: &[KnownRedCase<'_>] = &rows_by_name! {
     "equal" => (BOTH_RED, None, Some(BOTH_RED));
     "subset" => (BOTH_RED, Some(&["suite::flaky"]), Some(&["suite::flaky"]));
@@ -179,6 +189,7 @@ const KNOWN_RED_CASES: &[KnownRedCase<'_>] = &rows_by_name! {
 
 // A base that advances after completion's conflict recovery [ORB-14393]
 const COMPLETE_STEP: &str = "complete_pr";
+
 const FEATURE: &str = "src/feature.txt";
 
 const WORKTREE_FAILURE: &str = "could not resolve host: github.com while fetching the base";
@@ -202,6 +213,7 @@ fn assert_held_without_pr(fx: &Fixture, handoff: &Value, remote_before: &str, ca
     assert_eq!(fx.forge_state("pr-head"), None, "{case}: no PR is opened");
     assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
 }
+
 /// A held handoff that committed what the agent left and carried it to its durable ref, leaving the task status for run finalization.
 fn assert_committed_held(
     fx: &Fixture,
@@ -217,21 +229,26 @@ fn assert_committed_held(
     assert_eq!(fx.durable_candidate(handoff), fx.head(), "{case}");
     assert_eq!(host.status(TASK_ID), TaskStatus::InProgress, "{case}");
 }
+
 fn sha256_hex(bytes: &[u8]) -> String {
     orbit_common::security::release::sha256_hex(bytes)
 }
+
 fn baseline_red(message: &str) -> bool {
     is_baseline_red_failure(None, Some(message))
 }
+
 fn env_failure(message: &str) -> bool {
     is_validation_environment_failure(None, Some(message))
 }
+
 /// `old` for `old_reads` reads, then `new`.
 fn scripted_heads(old: &str, new: &str, old_reads: usize) -> Vec<String> {
     let mut heads = vec![old.to_string(); old_reads];
     heads.push(new.to_string());
     heads
 }
+
 /// The clean-refusal invariants: no merge was requested, the remote base did not move, the PR was not merged, no landing was recorded, and the task status is unchanged.
 fn assert_nothing_landed(fx: &Fixture, host: &DeliveryHost, status: TaskStatus, case: &str) {
     assert!(fx.merge_requests().is_empty(), "{case}: no merge request");
@@ -240,14 +257,17 @@ fn assert_nothing_landed(fx: &Fixture, host: &DeliveryHost, status: TaskStatus, 
     assert!(host.landings().is_empty(), "{case}: no landing recorded");
     assert_eq!(host.status(TASK_ID), status, "{case}: status unchanged");
 }
+
 fn assert_no_merge_or_landing(fx: &Fixture, host: &DeliveryHost, status: TaskStatus, case: &str) {
     assert!(fx.merge_requests().is_empty(), "{case}: no merge request");
     assert!(host.landings().is_empty(), "{case}: no landing recorded");
     assert_eq!(host.status(TASK_ID), status, "{case}: status unchanged");
 }
+
 fn squash(head: &str) -> Vec<String> {
     vec![format!("sha={head} merge_method=squash")]
 }
+
 fn assert_landed_exactly(fx: &Fixture, host: &DeliveryHost, head: &str, case: &str) {
     assert_eq!(fx.merge_requests(), squash(head), "{case}");
     // [ORB-25009] The squash carries Orbit's composed message, never the
@@ -298,6 +318,7 @@ fn previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins(san
         }
     }
 }
+
 #[test]
 fn previous_published_head_metadata_lag_refuses_unverified_or_persistent_heads() {
     isolated(
@@ -309,6 +330,7 @@ fn previous_published_head_metadata_lag_refuses_unverified_or_persistent_heads()
         },
     );
 }
+
 /// Regression for ORB-14663: after a verified lease-push, `refs/pull/<N>/head` may briefly name the previous head too.
 fn previous_published_head_pull_ref_lag_settles_with_exact_merge_pin(sandbox: &Path) {
     // Reads that still report the previous head: (metadata, pull ref).
@@ -336,6 +358,7 @@ fn previous_published_head_pull_ref_lag_settles_with_exact_merge_pin(sandbox: &P
         assert_landed_exactly(&fx, &host, &candidate, "candidate");
     }
 }
+
 /// Regression for ORB-23811: right after Orbit's own replacement push, `refs/pull/<N>/head` can be momentarily absent while the task branch already names the candidate. That absence is lag, so completion polls until the ref settles on the candidate.
 fn previous_published_head_absent_pull_ref_settles_with_exact_merge_pin(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -352,6 +375,7 @@ fn previous_published_head_absent_pull_ref_settles_with_exact_merge_pin(sandbox:
     assert_eq!(fx.status_reads() - before, 3);
     assert_landed_exactly(&fx, &host, &candidate, "candidate");
 }
+
 /// Both lag observers are fail-closed: only the known previous head may be
 /// retried, while the task branch is still at the candidate and within bounds.
 #[allow(
@@ -559,6 +583,7 @@ fn assert_previous_head_refusal(sandbox: &Path, case: &str, pull: bool) {
     assert_eq!(fx.status_reads() - before, expected_reads, "{case}");
     assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
 }
+
 fn pull_ref_refusal_rows(test: &str, selected: &[&str]) {
     isolated(test, |sandbox| {
         for case in selected {
@@ -566,6 +591,7 @@ fn pull_ref_refusal_rows(test: &str, selected: &[&str]) {
         }
     });
 }
+
 fn previous_published_head_metadata_lag_after_in_run_conflict_repair(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     open_review(&fx, &host);
@@ -588,6 +614,7 @@ fn previous_published_head_metadata_lag_after_in_run_conflict_repair(sandbox: &P
     );
     assert_landed_exactly(&fx, &host, &repaired, "repaired");
 }
+
 fn pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr(sandbox: &Path) {
     for (outcome, expected_calls, reused) in rows_by_name! {
         "gateway" => (vec!["pr list", "pr create", "pr list", "pr create", "pr view"], false);
@@ -606,6 +633,7 @@ fn pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr(sand
         assert!(host.comments(TASK_ID).is_empty());
     }
 }
+
 fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
     for (case, live_base, omit_base) in rows_by_name! {
         "retargeted" => (Some("other-base"), false);
@@ -657,6 +685,7 @@ fn pr_open_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
     assert_eq!(opened["base"], BASE);
     assert!(fx.forge_lines("created-prs").is_empty());
 }
+
 fn a_failure_handoff_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     fx.write_forge("pr-head", format!("{BRANCH}\n"));
@@ -678,6 +707,7 @@ fn a_failure_handoff_refuses_a_reused_pr_targeting_another_base(sandbox: &Path) 
     assert!(message.contains("other-base"), "{message}");
     assert!(fx.forge_lines("created-prs").is_empty(), "no duplicate PR");
 }
+
 fn blocked_completion_reports_only_measured_ancestry_without_stale_ci_provenance(sandbox: &Path) {
     // Behind candidate: ancestry is measured, stale-merge is not asserted.
     let (fx, host) = fx_host(sandbox);
@@ -711,6 +741,7 @@ fn blocked_completion_reports_only_measured_ancestry_without_stale_ci_provenance
     );
     assert_nothing_landed(&fx, &host, TaskStatus::Review, "current");
 }
+
 fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     fx.script_pr_views(&["HTTP 499: 499 (https://api.github.com/graphql)", "success"]);
@@ -747,6 +778,7 @@ fn pr_open_retries_http_499_pr_views_and_stops_at_the_existing_attempt_ceiling(s
     );
     assert_eq!(fx.pr_view_reads(), 3, "the existing three-attempt bound");
 }
+
 fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let input = json!({"pr": "42", "workspace_path": path_str(&fx.repo)});
@@ -807,6 +839,7 @@ fn pr_lookup_retry_classification_preserves_refusals_and_nonmatching_tokens(sand
         1
     );
 }
+
 fn pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     fx.script_creates(&["gateway"]);
@@ -819,6 +852,7 @@ fn pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase(s
     assert!(fx.forge_lines("created-prs").is_empty());
     assert_create_failure(&host, &error, "HTTP 502: 502 Bad Gateway");
 }
+
 fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path) {
     for (outcome, diagnostic) in rows_by_name! {
         "auth" => ("Resource not accessible by integration (HTTP 403)");
@@ -933,6 +967,7 @@ fn conflict_handoff_keeps_structured_conflict_details(sandbox: &Path) {
     assert_failure_comment(&comment);
     assert!(comment.contains("merge conflict"));
 }
+
 fn assert_create_failure(host: &DeliveryHost, error: &OrbitError, diagnostic: &str) {
     let expected = format!("private automation VCS PR create failed: {diagnostic}");
     assert_eq!(error.to_string(), format!("execution failed: {expected}"));
@@ -941,6 +976,7 @@ fn assert_create_failure(host: &DeliveryHost, error: &OrbitError, diagnostic: &s
     assert_failure_comment(&comments[0].message);
     assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
 }
+
 fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     fx.script_checks(&["pending", "success"]);
@@ -1007,6 +1043,7 @@ fn passing_checks_merge_the_reviewed_candidate_and_record_its_delivery(sandbox: 
         notes[0]
     );
 }
+
 /// [ORB-14849] A before-landing review runs on the open PR.
 fn a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merges(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -1056,6 +1093,7 @@ fn a_before_landing_fix_lands_under_its_lease_and_an_unreviewed_head_never_merge
     assert!(refused.to_string().contains(&fx.candidate));
     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "unreviewed");
 }
+
 fn assert_lease_lost(fx: &Fixture, host: &DeliveryHost, pipeline: &str, started: TaskStatus) {
     let error = run_shipped_landing_push(fx, host, pipeline).unwrap_err();
     assert!(error.contains("push_lease_lost"), "{pipeline}: {error}");
@@ -1066,6 +1104,7 @@ fn assert_lease_lost(fx: &Fixture, host: &DeliveryHost, pipeline: &str, started:
     assert!(remote_ref(fx, &format!("refs/heads/orbit-evidence/{BRANCH}")).is_none());
     assert_eq!(host.status(TASK_ID), started);
 }
+
 fn a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease(sandbox: &Path) {
     for pipeline in ["task_pr_pipeline.yaml", "task_claimed_pr_pipeline.yaml"] {
         for (method, delete_branch) in [
@@ -1125,6 +1164,7 @@ fn a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease
         assert_lease_lost(&fx, &host, pipeline, started);
     }
 }
+
 fn landing_host(fx: &Fixture, pipeline: &str) -> DeliveryHost {
     let status = if pipeline.contains("claimed") {
         TaskStatus::InProgress
@@ -1135,9 +1175,11 @@ fn landing_host(fx: &Fixture, pipeline: &str) -> DeliveryHost {
     host.publish_pr(TASK_ID);
     host
 }
+
 fn asset_text(dir: &str, file: &str) -> String {
     fs::read_to_string(workspace_root().join(dir).join(file)).unwrap()
 }
+
 fn activity_catalog(names: &[&str]) -> V2ActivityCatalog {
     let mut catalog = V2ActivityCatalog::new();
     for name in names {
@@ -1150,13 +1192,16 @@ fn activity_catalog(names: &[&str]) -> V2ActivityCatalog {
     }
     catalog
 }
+
 fn shipped_job(pipeline: &str) -> JobV2 {
     let text = asset_text("crates/orbit-core/assets/jobs", pipeline);
     load_job_asset(&text).unwrap().spec
 }
+
 fn stub_step(id: &str) -> Value {
     json!({"id": id, "spec": {"type": "deterministic", "action": format!("test_stub_{id}"), "config": {}}})
 }
+
 fn run_job(host: &DeliveryHost, job: &JobV2) -> Result<(), String> {
     let audit = tempfile::tempdir().unwrap();
     let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
@@ -1173,6 +1218,7 @@ fn run_job(host: &DeliveryHost, job: &JobV2) -> Result<(), String> {
         Err(error) => Err(error.to_string()),
     }
 }
+
 /// The shipped pipeline's real `landing_push` step, with the stubs its templates read, and that pipeline's real failure activity.
 fn run_shipped_landing_push(
     fx: &Fixture,
@@ -1206,6 +1252,7 @@ fn run_shipped_landing_push(
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     run_job(host, &job)
 }
+
 fn pr_open_preserves_provider_number_representations(sandbox: &Path) {
     for reuse in [false, true] {
         for (number, expected) in [
@@ -1234,6 +1281,7 @@ fn pr_open_preserves_provider_number_representations(sandbox: &Path) {
         }
     }
 }
+
 /// [ORB-16342] A draft pull request stops completion before any merge request, even when GitHub reports `BLOCKED` or `UNKNOWN` instead of `DRAFT`.
 #[test]
 #[allow(clippy::print_stderr)] // Name the draft or ready case in isolated child failure output.
@@ -1243,6 +1291,7 @@ fn a_draft_pull_request_stops_completion_before_any_merge_request() {
         a_draft_pull_request_stops_completion_before_any_merge_request_scenario,
     );
 }
+
 #[allow(clippy::print_stderr)]
 fn a_draft_pull_request_stops_completion_before_any_merge_request_scenario(sandbox: &Path) {
     for merge_state in ["BLOCKED", "UNKNOWN"] {
@@ -1277,6 +1326,7 @@ fn a_draft_pull_request_stops_completion_before_any_merge_request_scenario(sandb
     assert_eq!(completed["merge"]["merged"], true);
     assert_landed_exactly(&fx, &host, &fx.candidate, "ready");
 }
+
 fn a_failed_or_blocked_check_never_merges_and_the_task_stays_in_review(sandbox: &Path) {
     for (case, checks, refusal) in rows_by_name! {
         "failed required check" => (&["failure"][..], "status check 'test' failed");
@@ -1299,6 +1349,7 @@ fn a_failed_or_blocked_check_never_merges_and_the_task_stays_in_review(sandbox: 
         assert!(host.completion_notes().is_empty(), "{case}");
     }
 }
+
 /// [ORB-16339] Completion without auto-fix reads a freshly pushed head as BLOCKED before the provider has queued any check.
 fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandbox: &Path) {
     for (case, checks, policy, max_wait, reads, refusal) in rows_by_name! {
@@ -1349,6 +1400,7 @@ fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandb
         }
     }
 }
+
 /// [ORB-22486] A BLOCKED head whose only running check is not required by
 /// readable policy stops at once; the rollup-only wait is owner landing only
 /// and never arms auto-merge, pinned or not.
@@ -1380,6 +1432,7 @@ fn a_running_non_required_check_stops_blocked_completion_without_auto_merge(sand
         assert_nothing_landed(&fx, &host, TaskStatus::Review, case);
     }
 }
+
 // Batch merge of the checked head [ORB-15701]
 fn batch_merge_input(fx: &Fixture) -> Value {
     json!({
@@ -1389,6 +1442,7 @@ fn batch_merge_input(fx: &Fixture) -> Value {
         "workspace_path": fx.repo,
     })
 }
+
 /// Open the candidate's pull request, promote it into review, and approve it, as the pipeline leaves a batch before `git_merge` runs.
 fn approve_batch(fx: &Fixture, host: &DeliveryHost) {
     let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
@@ -1398,6 +1452,7 @@ fn approve_batch(fx: &Fixture, host: &DeliveryHost) {
     action_ok(host, "pr_promote", &input);
     locked(&host.tasks).get_mut(TASK_ID).unwrap().pr_status = Some("APPROVED".into());
 }
+
 fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     approve_batch(&fx, &host);
@@ -1407,6 +1462,7 @@ fn a_pr_merge_batch_lands_the_checked_head_at_its_pin(sandbox: &Path) {
     assert_ne!(fx.remote_tip(BASE), fx.base_sha, "the remote base advanced");
     assert_eq!(host.status(TASK_ID), TaskStatus::Done);
 }
+
 fn a_pr_merge_batch_refuses_a_head_that_moved_after_its_freshness_check(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     approve_batch(&fx, &host);
@@ -1426,6 +1482,7 @@ fn open_for_completion(fx: &Fixture, host: &DeliveryHost) -> usize {
     host.set_status(TASK_ID, TaskStatus::Review);
     fx.forge_calls().len()
 }
+
 fn complete_with_logical_clock(host: &DeliveryHost, input: &Value) -> Res<Value> {
     with_completion_clock(|| action(host, "pr_complete", input))
 }
@@ -1453,6 +1510,7 @@ fn with_completion_clock<T>(run: impl FnOnce() -> T) -> T {
         },
     )
 }
+
 fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sandbox: &Path) {
     for (case, reviewed, checks) in rows_by_name! {
         "reviewed" => (true, &["success"][..]);
@@ -1527,6 +1585,7 @@ fn a_base_modified_merge_refusal_retries_the_same_candidate_on_fresh_evidence(sa
         }
     }
 }
+
 fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
     for (outcome, diagnostic) in rows_by_name! {
         "policy" => ("Merge commits are not allowed on this repository. (HTTP 405)");
@@ -1578,6 +1637,7 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
     ambiguous_reconciliation_refuses(sandbox, "decode", "unexpected end of JSON input");
     ambiguous_reconciliation_refuses(sandbox, "decode_truncated", "unexpected end of JSON input");
 }
+
 /// Each uncertain merge outcome, with its original diagnostic, runs the same
 /// evidence matrix: an unmerged, mismatched or unreadable reconciliation read
 /// keeps the failure, with one merge request and at most one further read.
@@ -1706,6 +1766,7 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
         ));
     }
 }
+
 /// Shared by the two refresh-refusal tests: after one base-modification refusal, the fresh read in each case must refuse without a second merge request, leaving the checkout, landings and task untouched.
 fn assert_refresh_refuses(sandbox: &Path, cases: &[(&str, bool, &str, &str, &str)]) {
     for &(case, reviewed, outcome, checks, refusal) in cases {
@@ -1730,6 +1791,7 @@ fn assert_refresh_refuses(sandbox: &Path, cases: &[(&str, bool, &str, &str, &str
         assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
     }
 }
+
 fn a_base_race_refresh_refuses_a_changed_candidate_without_another_merge(sandbox: &Path) {
     assert_refresh_refuses(
         sandbox,
@@ -1744,6 +1806,7 @@ fn a_base_race_refresh_refuses_a_changed_candidate_without_another_merge(sandbox
         },
     );
 }
+
 fn a_base_race_refresh_refuses_unmet_gates_without_another_merge(sandbox: &Path) {
     assert_refresh_refuses(
         sandbox,
@@ -1755,6 +1818,7 @@ fn a_base_race_refresh_refuses_unmet_gates_without_another_merge(sandbox: &Path)
         },
     );
 }
+
 fn an_already_merged_refresh_reconciles_without_another_merge_request(sandbox: &Path) {
     for (outcome, reviewed) in [
         ("server_error+merged", true),
@@ -1819,6 +1883,7 @@ fn an_already_merged_refresh_reconciles_without_another_merge_request(sandbox: &
         test_env::record_scenario_pass(&format!("reconciled-{outcome}-reviewed-{reviewed}"));
     }
 }
+
 fn repeated_base_races_stop_at_the_attempt_ceiling_within_the_wait_budget(sandbox: &Path) {
     for (case, max_wait_seconds, requests, refusal) in rows_by_name! {
         "attempt ceiling" => (30, 3, "attempt 3 of 3");
@@ -1846,6 +1911,7 @@ fn repeated_base_races_stop_at_the_attempt_ceiling_within_the_wait_budget(sandbo
         assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{case}");
     }
 }
+
 // Reviewed-candidate binding at publication
 fn pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -1863,6 +1929,7 @@ fn pr_open_accepts_a_fresh_stacked_base_at_the_landing_tip(sandbox: &Path) {
     assert_eq!(host.status(TASK_ID), TaskStatus::Review);
     assert!(host.comments(TASK_ID).is_empty());
 }
+
 fn pr_promote_records_the_pull_request_page_with_its_number(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
@@ -1889,6 +1956,7 @@ fn pr_promote_records_the_pull_request_page_with_its_number(sandbox: &Path) {
     assert_eq!(refs[0].id, PR_NUMBER);
     assert_eq!(refs[0].url, None, "only an https page is recorded");
 }
+
 fn pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch(sandbox: &Path) {
     let mut fx = Fixture::new(sandbox);
     fx.git(&["branch", "main", &fx.base_sha]);
@@ -1916,6 +1984,7 @@ fn pr_open_refuses_a_stacked_base_already_merged_into_the_landing_branch(sandbox
         assert_failure_comment(&comment.message);
     }
 }
+
 fn pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote(sandbox: &Path) {
     const ORIGINAL: &str = "feat: original [ORB-21284]";
     const REPAIR: &str = "fix: first repair [ORB-21300]";
@@ -1964,6 +2033,7 @@ fn pr_open_judges_a_stacked_repair_by_its_own_marker_not_its_fixes_quote(sandbox
         }
     }
 }
+
 fn pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate(sandbox: &Path) {
     for case in ["unreviewed commit on the head", "rebased onto another base"] {
         let (fx, host) = fx_host(sandbox);
@@ -2001,6 +2071,7 @@ fn pr_open_refuses_a_head_or_base_other_than_the_reviewed_candidate(sandbox: &Pa
         assert_eq!(fx.forge_state("pr-base").as_deref(), Some(BASE));
     }
 }
+
 /// [ORB-13989] The settled review's "Review fixes" section is published with the PR it explains: appended to a body the run supplied, and to the body Orbit generates when none was supplied.
 fn pr_open_appends_the_review_fixes_section_to_the_published_body(sandbox: &Path) {
     let section = "## Review fixes\n\n- `F1` [high] Missing guard — added the guard";
@@ -2022,6 +2093,7 @@ fn pr_open_appends_the_review_fixes_section_to_the_published_body(sandbox: &Path
         }
     }
 }
+
 // Required validation before publication
 fn required_validation_refuses_a_failing_candidate_until_a_committed_repair_passes(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -2118,6 +2190,7 @@ fn required_validation_refuses_a_failing_candidate_until_a_committed_repair_pass
     );
     assert_eq!(host.validation_log(TASK_ID, &archive), failed);
 }
+
 fn required_validation_cleans_its_python_cache_with_readonly_trash(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let home = sandbox.join("home");
@@ -2892,6 +2965,7 @@ fn required_validation_bounds_diagnostics_and_retains_candidate_and_base_logs(sa
         assert!(!baseline_red(&message), "{message}");
     }
 }
+
 /// Identity-less tool failures match only after generic diagnostic normalization.
 fn identityless_diagnostics_hold_only_for_matching_completed_runs(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -2935,6 +3009,7 @@ fn identityless_diagnostics_hold_only_for_matching_completed_runs(sandbox: &Path
         }
     }
 }
+
 /// A missing validation tool is refused with the full searched PATH, both in the action error and the durable command log [ORB-13963], even when the resolved PATH differs from the launcher or exceeds 1024 bytes.
 fn missing_required_validation_tool_reports_its_search_path(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
@@ -2990,6 +3065,7 @@ fn validation_from_a_minimal_launcher_path_uses_the_login_shell_toolchain(sandbo
     assert!(path.starts_with(&format!("{}:", tools.display())) && path.ends_with(MINIMAL_PATH));
     assert_eq!(log["failure_kind"], Value::Null);
 }
+
 fn a_missing_validation_tool_is_an_environment_failure(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let (launcher, _shell, _tools) = login_shell_toolchain(sandbox);
@@ -3022,6 +3098,7 @@ fn a_missing_validation_tool_is_an_environment_failure(sandbox: &Path) {
     assert_failure_comment(&comments.last().unwrap().message);
     assert!(comments.last().unwrap().message.contains("missing"));
 }
+
 /// The owner validates outside any agent sandbox, so a required command that exits zero after printing a `DEFERRED:` notice never ran its sandbox-confined path before delivery [ORB-15287].
 fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -3064,6 +3141,7 @@ fn a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure(sandbo
     let validated = validate_ok(&fx, &host);
     assert_eq!(validated["decision"], "passed");
 }
+
 // Deferred sandbox handoff [ORB-15287]
 /// An implementer whose affected-test gate passed with only Bubblewrap deferrals hands the gate off instead of failing [ORB-15287].
 fn a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery(sandbox: &Path) {
@@ -3119,6 +3197,7 @@ fn a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery(san
         Value::Null
     );
 }
+
 /// Every handoff whose derivation is not the sanctioned case, only notices of sandboxes whose probe the lane refuses (Bubblewrap [ORB-15287], Seatbelt [ORB-15409], or both [ORB-15692]), fails the implement step before commit: nothing is validated, replayed or kept, and the failure names what is wrong [ORB-15516].
 fn a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
@@ -3231,11 +3310,13 @@ fn a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step(sandbox: 
     );
     assert_eq!(gate.runs(), 0, "no refused handoff reaches a replay");
 }
+
 fn claim_deferral_input(fx: &Fixture, record: Value) -> Value {
     let mut input = fx.claim_input();
     input["implementation"] = json!({"deferred_sandbox_validation": record});
     input
 }
+
 /// Replay the deferred gate before publication and pin the native pass: the pending validation replays exactly the gate once, the pin runs nothing, and the pin fields are removed from `input` afterwards.
 fn claim_replay_pinned(host: &DeliveryHost, input: &mut Value, gate: &Gate, case: &str) -> Value {
     let before = gate.runs();
@@ -3252,6 +3333,7 @@ fn claim_replay_pinned(host: &DeliveryHost, input: &mut Value, gate: &Gate, case
     fields.remove("prevalidated");
     pending
 }
+
 fn attach_deferred(host: &DeliveryHost, record: &Value) {
     ReviewGate::attach_task_validation_log(
         host,
@@ -3263,6 +3345,7 @@ fn attach_deferred(host: &DeliveryHost, record: &Value) {
     )
     .unwrap();
 }
+
 /// A claimed leaf always runs its implementer, so its validation replays the gate from this attempt's output before publication, and the pin expects the replay among the results [ORB-15287].
 fn a_claimed_leaf_replays_its_implementers_deferral_before_publication(sandbox: &Path) {
     let (fx, host, gate) = fx_host_gate(sandbox);
@@ -3281,6 +3364,7 @@ fn a_claimed_leaf_replays_its_implementers_deferral_before_publication(sandbox: 
         "[ORB-15622] the refusal names the gates it checked and their source: {refused}"
     );
 }
+
 /// A macOS implementer whose gate passed with only the Seatbelt guard's skips hands it off like a Bubblewrap deferral [ORB-15409].
 fn a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication(sandbox: &Path) {
     let (fx, host, gate) = fx_host_gate(sandbox);
@@ -3310,6 +3394,7 @@ fn a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication(sa
     let failed = action_err(&host, "claim_validate", &input).to_string();
     assert!(failed.contains(&gate.command()));
 }
+
 /// A macOS claimed leaf whose agent sandbox refuses to exec `ps` hands off the tests that compare against it like a nested-Seatbelt skip [ORB-15587].
 fn a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication(sandbox: &Path) {
     let (fx, host, gate) = fx_host_gate(sandbox);
@@ -3351,6 +3436,7 @@ fn a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication(sandb
     );
     assert_eq!(gate.runs(), runs, "a refused handoff reaches no replay");
 }
+
 /// A macOS claimed leaf's broad gate prints Seatbelt skips and ps-denied deferrals together, and one record defers both once Orbit's probe of each refuses in the lane [ORB-15692].
 fn a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs(sandbox: &Path) {
     let (fx, host, gate) = fx_host_gate(sandbox);
@@ -3417,9 +3503,11 @@ fn handoff_for(fx: &Fixture, record: &Value) -> Value {
     }
     json!({ "summary": GATE_SUMMARY })
 }
+
 fn probe(command: &str, exit_code: i64, output: &str) -> Value {
     json!({"command": command, "exit_code": exit_code, "output": output})
 }
+
 fn deferral_with(
     fx: &Fixture,
     command: &str,
@@ -3429,6 +3517,7 @@ fn deferral_with(
 ) -> Value {
     json!({"command": command, "exit_code": 0, "tests_run": tests_run, "base": fx.base_sha, "notices": notices, "probe": probe})
 }
+
 /// The accepted macOS record for this run's gate and base [ORB-15409].
 fn seatbelt_deferral(fx: &Fixture, command: &str) -> Value {
     deferral_with(
@@ -3443,6 +3532,7 @@ fn seatbelt_deferral(fx: &Fixture, command: &str) -> Value {
         ),
     )
 }
+
 /// The accepted macOS claimed-leaf record for ps-denied tests [ORB-15587].
 fn ps_deferral(fx: &Fixture, command: &str) -> Value {
     deferral_with(
@@ -3457,6 +3547,7 @@ fn ps_deferral(fx: &Fixture, command: &str) -> Value {
         ),
     )
 }
+
 /// The accepted broad-gate record printing both sandboxes' notices [ORB-15692].
 fn mixed_deferral(fx: &Fixture, command: &str) -> Value {
     let mut record = seatbelt_deferral(fx, command);
@@ -3464,6 +3555,7 @@ fn mixed_deferral(fx: &Fixture, command: &str) -> Value {
     record["other_probes"] = json!([ps_deferral(fx, command)["probe"].clone()]);
     record
 }
+
 fn deferral(fx: &Fixture, command: &str) -> Value {
     deferral_with(
         fx,
@@ -3477,6 +3569,7 @@ fn deferral(fx: &Fixture, command: &str) -> Value {
         ),
     )
 }
+
 /// Run the shipped PR pipeline's `implement_bundle` and `validate` steps once, between scripted worktree, resume, commit and base-sync steps.
 fn run_implementation(
     fx: &Fixture,
@@ -3485,6 +3578,7 @@ fn run_implementation(
 ) -> Result<(), String> {
     run_shipped_implementation(fx, host, implementation, false)
 }
+
 /// [`run_implementation`] through the claimed PR pipeline, whose implementer runs in claimed mode and whose `validate` is the engine's own `claim_validate`, on this claim host before publication [ORB-15587].
 fn run_claimed_implementation(
     fx: &Fixture,
@@ -3493,6 +3587,7 @@ fn run_claimed_implementation(
 ) -> Result<(), String> {
     run_shipped_implementation(fx, host, Some(implementation), true)
 }
+
 fn run_shipped_implementation(
     fx: &Fixture,
     host: &DeliveryHost,
@@ -3563,6 +3658,7 @@ fn run_shipped_implementation(
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     run_job(host, &job)
 }
+
 fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let head_before = fx.head();
@@ -3621,6 +3717,7 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
     assert_failure_comment(&comments.last().unwrap().message);
     assert!(comments.last().unwrap().message.contains("blocker"));
 }
+
 /// Unjudged dirty candidates are committed to a durable ref without publishing
 /// a PR or changing task status. Classification remains specific to each row.
 fn implementation_handoff_contracts(sandbox: &Path) {
@@ -3741,6 +3838,7 @@ fn printed_supervisor_notes_remain_candidate_failures_on_both_streams(sandbox: &
     }
     assert_eq!(fx.head(), fx.candidate);
 }
+
 fn supervisor_stops_are_environment_failures_and_never_poison_the_base_cache(sandbox: &Path) {
     // The supervisor restores and re-raises an incoming SIGTERM after cleanup. A harmless prior handler keeps this isolated fixture alive to inspect the returned classification; exec resets the caught disposition in the actual shell child.
     extern "C" fn retain_fixture_process(_signal: libc::c_int) {}
@@ -3815,6 +3913,7 @@ fn supervisor_stops_are_environment_failures_and_never_poison_the_base_cache(san
         }
     }
 }
+
 fn a_required_command_red_on_the_base_holds_the_task_without_a_pr(sandbox: &Path) {
     let runs = sandbox.join("lint-runs");
     let fx = Fixture::with_red_lint(sandbox, &runs);
@@ -3914,6 +4013,7 @@ fn named_tests(tests: &[&str]) -> Vec<String> {
         .into_iter()
         .collect()
 }
+
 /// Both validation routes retain the same candidate/base failure identities and
 /// reproduction decision; the claimed route keeps them under its claim namespace.
 fn assert_known_red_refusal(
@@ -3953,6 +4053,7 @@ fn assert_known_red_refusal(
     };
     assert_eq!(log["baseline"]["log"], baseline_path, "{route}/{case}");
 }
+
 /// [ORB-15375] A candidate whose failing tests all fail on a red base — the same tests, or some of them — introduced none of them: validation passes as `passed_with_known_red`, and the run's output, the log, the task's history and the pull request name the known-red tests.
 fn a_candidate_failing_only_known_red_tests_proceeds_and_records_them(sandbox: &Path) {
     let mut legacy_history = false;
@@ -4046,6 +4147,7 @@ fn a_candidate_failing_only_known_red_tests_proceeds_and_records_them(sandbox: &
         }
     }
 }
+
 /// [ORB-15548] Shared failed tests do not waive unexecuted host coverage.
 fn known_red_coverage_rows(test: &str, selected: &[&str]) {
     isolated(test, |sandbox| {
@@ -4208,6 +4310,7 @@ fn known_red_coverage_rows(test: &str, selected: &[&str]) {
         }
     });
 }
+
 /// [ORB-15427] A claimed leaf applies the owner's known-red rule.
 fn claimed_known_red_rows(test: &str, selected: &[&str]) {
     isolated(test, |sandbox| {
@@ -4347,6 +4450,7 @@ fn claimed_known_red_rows(test: &str, selected: &[&str]) {
         }
     });
 }
+
 /// [ORB-15375] Captured output keeps only a head and a tail, so a failure in the middle of a long run never reaches the log.
 fn a_failure_only_the_truncated_middle_names_still_requires_candidate_repair(sandbox: &Path) {
     let base = ["suite::broken", "suite::flaky"];
@@ -4419,6 +4523,7 @@ fn a_failure_only_the_truncated_middle_names_still_requires_candidate_repair(san
             .all(|entry| entry.event != KNOWN_RED_VALIDATION_EVENT)
     );
 }
+
 fn a_red_base_during_pr_revalidation_holds_the_task(sandbox: &Path) {
     let runs = sandbox.join("lint-runs");
     let fx = Fixture::with_red_lint(sandbox, &runs);
@@ -4464,6 +4569,7 @@ fn a_red_base_during_pr_revalidation_holds_the_task(sandbox: &Path) {
         BaselineHoldStatus::Lifted(_)
     ));
 }
+
 fn a_network_flake_is_rerun_before_the_candidate_is_judged(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let attempts = sandbox.join("attempts");
@@ -4489,11 +4595,100 @@ fn a_network_flake_is_rerun_before_the_candidate_is_judged(sandbox: &Path) {
     host.require_commands(&[&down]);
     let message = validate_err(&fx, &host);
     assert!(!baseline_red(&message), "{message}");
+    assert!(message.contains("[transient_failure]"), "{message}");
     assert_eq!(fs::read_to_string(&offline).unwrap().lines().count(), 3);
     let log = host.run_log("0.json");
     assert_eq!(log["network_retries"], 2);
+    assert_eq!(log["failure_kind"], "transient");
     assert_eq!(log["baseline"]["decision"], "passed");
 }
+
+fn network_inconclusive_candidate_with_stopped_base_reports_environment(sandbox: &Path) {
+    let (fx, host) = fx_host(sandbox);
+    let stopped_base = "if test -e src/feature.txt; then \
+         echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; \
+         else kill -KILL $$; fi";
+    host.require_commands(&[stopped_base]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            is_validation_environment_failure(None, Some(&message)),
+            "{route}: {message}"
+        );
+        assert_eq!(
+            ClaimFailureClass::of_step_failure(None, Some(&message)),
+            Some(ClaimFailureClass::Environment),
+            "{route}: {message}"
+        );
+        assert!(
+            !message.contains("[transient_failure]") && !baseline_red(&message),
+            "{route}: {message}"
+        );
+        assert!(
+            message.contains("was stopped")
+                && message.contains("process terminated with")
+                && message.contains("Could not reach the network after 2 retries")
+                && message.contains("curl: (6) Could not resolve host: forge.invalid"),
+            "{route}: step diagnostic must identify both observations: {message}"
+        );
+        let (log, base) = failed_validation_logs(&host, route);
+        assert_eq!(log["failure_kind"], "environment", "{route}: {log}");
+        assert_eq!(log["network_retries"], 2, "{route}: {log}");
+        assert_eq!(
+            log["network_evidence"], "curl: (6) Could not resolve host: forge.invalid",
+            "{route}: {log}"
+        );
+        assert_eq!(
+            log["baseline"]["decision"], "inconclusive",
+            "{route}: {log}"
+        );
+        assert_eq!(log["baseline"]["cached"], false, "{route}: {log}");
+        assert!(
+            log["baseline"]["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("[validation_environment]")
+                    && reason.contains("was stopped")),
+            "{route}: {log}"
+        );
+        assert!(
+            base["inconclusive"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("[validation_environment]")),
+            "{route}: {base}"
+        );
+    }
+
+    let healthy_base = "if test -e src/feature.txt; then \
+         echo 'curl: (6) Could not resolve host: forge.invalid' >&2; exit 6; \
+         else exit 0; fi";
+    host.require_commands(&[healthy_base]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert_eq!(
+            ClaimFailureClass::of_step_failure(None, Some(&message)),
+            Some(ClaimFailureClass::Transient),
+            "{route}: {message}"
+        );
+        assert!(
+            !is_validation_environment_failure(None, Some(&message)) && !baseline_red(&message),
+            "{route}: {message}"
+        );
+        assert!(
+            message.contains("Could not reach the network after 2 retries")
+                && message.contains("curl: (6) Could not resolve host: forge.invalid"),
+            "{route}: {message}"
+        );
+        let (log, _base) = failed_validation_logs(&host, route);
+        assert_eq!(log["failure_kind"], "transient", "{route}: {log}");
+        assert_eq!(log["network_retries"], 2, "{route}: {log}");
+        assert_eq!(
+            log["network_evidence"], "curl: (6) Could not resolve host: forge.invalid",
+            "{route}: {log}"
+        );
+        assert_eq!(log["baseline"]["decision"], "passed", "{route}: {log}");
+    }
+}
+
 fn a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs(sandbox: &Path) {
     let fx = Fixture::with_red_lint(sandbox, &sandbox.join("lint-runs"));
     let host = DeliveryHost::new(&fx.repo, TaskStatus::InProgress);
@@ -4514,6 +4709,7 @@ fn a_claimed_candidate_on_a_red_base_fails_typed_with_both_logs(sandbox: &Path) 
     );
     assert!(host.handoffs().is_empty());
 }
+
 /// [ORB-14257] A claimed leaf's required command that still cannot reach the network after its reruns, on a base that passes, says nothing about the candidate: it fails typed `transient`, so the leaf releases its claim instead of blocking the task, and the owner is still sent both logs.
 fn a_claimed_candidate_that_cannot_reach_the_network_fails_transient(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -4538,6 +4734,7 @@ fn a_claimed_candidate_that_cannot_reach_the_network_fails_transient(sandbox: &P
     );
     assert!(host.handoffs().is_empty());
 }
+
 fn a_pr_claim_validates_before_publication_and_pins_after_it(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     host.ship_pr();
@@ -4574,6 +4771,7 @@ fn a_pr_claim_validates_before_publication_and_pins_after_it(sandbox: &Path) {
     action_ok(&host, "claim_handoff", &handoff);
     assert_eq!(locked(&host.handoffs).len(), 1);
 }
+
 /// A launcher environment with only [`MINIMAL_PATH`], plus a substitute login shell whose profile prints a banner and prepends a toolchain directory holding [`PROFILE_TOOL`].
 fn login_shell_toolchain(sandbox: &Path) -> (Vec<(String, String)>, PathBuf, PathBuf) {
     let home = sandbox.join("owner-home");
@@ -4600,6 +4798,7 @@ fn login_shell_toolchain(sandbox: &Path) -> (Vec<(String, String)>, PathBuf, Pat
     ];
     (launcher, shell, tools)
 }
+
 // Conflicting reviewed head at completion [ORB-13890]
 fn a_conflicting_reviewed_pr_is_rebased_for_re_review_then_completes(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -4695,6 +4894,7 @@ fn a_recovered_completion_rebase_follows_a_clean_base_advance_and_lands(sandbox:
     assert_eq!(chased["chased_from"], recovered);
     assert_eq!(chased["recovery_attempt"], 2);
 }
+
 fn conflicting_base_advances_after_recovery_are_chased_until_the_bound(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     open_for_completion(&fx, &host);
@@ -4774,6 +4974,7 @@ fn conflicting_base_advances_after_recovery_are_chased_until_the_bound(sandbox: 
         1
     );
 }
+
 /// Copy the certified source checkpoint and authenticate the same-job retry
 /// ancestry, as the owner's checkpoint resume does.
 fn completion_retry_input(host: &DeliveryHost, input: &Value, source: &str, retry: &str) -> Value {
@@ -4801,12 +5002,14 @@ fn completion_with_step(fx: &Fixture) -> Value {
     input["step_id"] = json!(COMPLETE_STEP);
     input
 }
+
 fn completion_conflict(outcome: Res<Value>) -> RecoverableVcsConflict {
     match outcome {
         Err(OrbitError::RecoverableVcsConflict(conflict)) => *conflict,
         other => panic!("expected a recoverable completion conflict, got {other:?}"),
     }
 }
+
 /// Resolve completion's stopped rebase with `resolution` and certify it the way conflict recovery's host continuation does, returning the recovered HEAD.
 fn recover_completion(
     fx: &Fixture,
@@ -4863,6 +5066,7 @@ fn recover_completion_in_run(
     .unwrap();
     head
 }
+
 /// A file of the checkout's stopped rebase.
 fn rebase_state(checkout: &Path, name: &str) -> String {
     let path = git(
@@ -4874,6 +5078,7 @@ fn rebase_state(checkout: &Path, name: &str) -> String {
         .trim()
         .to_string()
 }
+
 fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
     crate::git_test_support::command()
         .args(["merge-base", "--is-ancestor", ancestor, descendant])
@@ -4882,6 +5087,7 @@ fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> bool {
         .unwrap()
         .success()
 }
+
 fn required_validation_without_commands_is_a_no_op(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     fx.write_repo("untracked.txt", "left behind\n");
@@ -4890,6 +5096,7 @@ fn required_validation_without_commands_is_a_no_op(sandbox: &Path) {
     assert_eq!(validated["validation"], json!([]));
     assert!(locked(&host.artifacts).is_empty());
 }
+
 fn claimed_validation_without_commands_is_a_recorded_no_op(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let input = fx.claim_input();
@@ -4920,6 +5127,7 @@ fn claimed_validation_without_commands_is_a_recorded_no_op(sandbox: &Path) {
         handoffs[0].execution_summary
     );
 }
+
 /// A leaf that ran the before-PR gate hands its review off as typed evidence for the exact candidate, and a leaf without it reports `not_required` rather than inventing a review [ORB-13895].
 fn claimed_handoff_carries_before_pr_evidence_only_for_its_candidate(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -4959,6 +5167,7 @@ fn claimed_handoff_carries_before_pr_evidence_only_for_its_candidate(sandbox: &P
         HandoffReviewDisposition::NotRequired
     );
 }
+
 fn claimed_handoff_without_logs_is_refused_when_commands_are_required(sandbox: &Path) {
     let (fx, host) = fx_host_requiring(sandbox, &["true"]);
     let mut input = fx.claim_input();
@@ -4971,6 +5180,7 @@ fn claimed_handoff_without_logs_is_refused_when_commands_are_required(sandbox: &
     assert!(matches!(refused, OrbitError::PolicyDenied(_)), "{refused}");
     assert!(host.handoffs().is_empty());
 }
+
 /// A recorded admitted review gate's output for attempt `attempt_id` in lineage `lineage`, reviewed by `codex / review-model`.
 fn admitted_review(attempt_id: &str, lineage: &str) -> Value {
     serde_json::to_value(ReviewGateAdmissionOutput::Admitted(Box::new(
@@ -5013,6 +5223,7 @@ fn admitted_review(attempt_id: &str, lineage: &str) -> Value {
     )))
     .unwrap()
 }
+
 fn a_failure_handoff_releases_the_run_s_review_attempts_even_for_a_bundle(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
@@ -5064,6 +5275,7 @@ fn run_shipped_worktree_failure(host: &DeliveryHost) -> Result<(), String> {
     resolve_job_catalog_refs_for_execution(&mut job, &catalog).unwrap();
     run_job(host, &job)
 }
+
 /// [ORB-17710] A `worktree` step that fails before its checkpoint leaves the run without a checkout.
 fn a_worktree_step_failure_ends_the_failure_hook_as_no_candidate(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -5083,6 +5295,7 @@ fn a_worktree_step_failure_ends_the_failure_hook_as_no_candidate(sandbox: &Path)
     assert_eq!(fx.remote_tip(BRANCH), remote_before, "nothing was pushed");
     assert_eq!(host.status(TASK_ID), TaskStatus::InProgress);
 }
+
 /// [ORB-17710] The no-op closes the run's admitted review attempts first and touches nothing else.
 fn a_failure_before_the_worktree_checkpoint_releases_reviews_and_a_later_gap_is_refused(
     sandbox: &Path,
@@ -5247,6 +5460,7 @@ fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Pat
         "the admitted attempt is closed"
     );
 }
+
 fn a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     let handoff = action_ok(
@@ -5259,6 +5473,7 @@ fn a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking(sand
     assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
     assert_eq!(fx.forge_state("pr-head"), None);
 }
+
 /// Seed the persisted evidence hold; provenance stays optional so the forged
 /// agent-written artifact is still exercised independently of a system hold.
 fn seed_evidence_hold(fx: &Fixture, host: &DeliveryHost, attempt: &str, system: bool) -> Value {
@@ -5280,6 +5495,7 @@ fn seed_evidence_hold(fx: &Fixture, host: &DeliveryHost, attempt: &str, system: 
     }
     hold
 }
+
 fn an_external_evidence_handoff_holds_while_a_substantive_rejection_blocks(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
     seed_evidence_hold(&fx, &host, "rvw-held", true);
@@ -5312,6 +5528,7 @@ fn an_external_evidence_handoff_holds_while_a_substantive_rejection_blocks(sandb
     assert_eq!(forged["decision"], "blocked_review_gate");
     assert_eq!(forged_host.status(TASK_ID), TaskStatus::Blocked);
 }
+
 /// ORB-14651: a requeued evidence-held task is admitted again by a later run.
 fn an_admission_refusal_for_held_evidence_stays_held_not_escalated(sandbox: &Path) {
     const RERUN_ID: &str = "jrun-landing-rerun";
@@ -5356,6 +5573,7 @@ fn an_admission_refusal_for_held_evidence_stays_held_not_escalated(sandbox: &Pat
     assert_eq!(substantive["decision"], "blocked_review_gate");
     assert_eq!(host.status(TASK_ID), TaskStatus::Blocked);
 }
+
 // Fixtures
 fn fixture_push_refuses_non_file_transports_without_network(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -5398,6 +5616,7 @@ fn fixture_push_refuses_non_file_transports_without_network(sandbox: &Path) {
         std::io::ErrorKind::WouldBlock
     );
 }
+
 fn fixture_push_guard_checks_all_effective_push_urls(sandbox: &Path) {
     let fx = Fixture::new(sandbox);
     let remote = fx.forge.join("remote.git");
@@ -5432,6 +5651,7 @@ fn fixture_push_guard_checks_all_effective_push_urls(sandbox: &Path) {
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
     }
 }
+
 /// The tip of `branch` in the bare repository at `bare`, when it has one.
 fn bare_tip(bare: &Path, branch: &str) -> Option<String> {
     let output = crate::git_test_support::command()
@@ -5450,6 +5670,7 @@ fn bare_tip(bare: &Path, branch: &str) -> Option<String> {
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
+
 /// A lease and publication must follow the effective destination, including a
 /// composed rewrite whose decoy already holds the candidate [ORB-17686].
 #[allow(
@@ -5534,9 +5755,11 @@ fn assert_effective_push_destination(sandbox: &Path, case: &str) {
     let reused = action_ok(&host, "git_push", &fx.push_input());
     assert_eq!(reused["decision"], "reused_current", "{case}: {reused}");
 }
+
 fn git_push_probes_composed_rewrite_destination_not_its_rewrite(sandbox: &Path) {
     assert_effective_push_destination(sandbox, "composed");
 }
+
 /// The fetch remote holding a candidate does not publish it to an empty push
 /// destination [ORB-17671]. Each row owns a separate repository and forge.
 fn git_push_publishes_to_effective_push_destination_not_fetch_remote(sandbox: &Path) {
@@ -5561,6 +5784,7 @@ fn git_push_publishes_to_effective_push_destination_not_fetch_remote(sandbox: &P
     assert_eq!(bare_tip(&first, BRANCH), None);
     assert_eq!(bare_tip(&second, BRANCH), None);
 }
+
 /// ORB-17671: a self-pointing effective push URL is refused even when the fetch URL names a real remote, including from a linked worktree that shares the primary checkout's Git common directory.
 fn git_push_refuses_self_pointing_effective_push_url(sandbox: &Path) {
     for case in ["direct", "linked_worktree"] {
@@ -5588,6 +5812,7 @@ fn git_push_refuses_self_pointing_effective_push_url(sandbox: &Path) {
         );
     }
 }
+
 /// ORB-14717: a silent origin must not turn reviewed work into a candidate failure. Only a cached ref sharing ancestry can complete the handoff.
 fn claimed_handoff_fetch_timeout_uses_only_a_related_cached_base(sandbox: &Path) {
     for cache in ["related", "missing", "unrelated"] {
@@ -5635,6 +5860,7 @@ fn claimed_handoff_fetch_timeout_uses_only_a_related_cached_base(sandbox: &Path)
         assert_eq!(fx.head(), fx.candidate, "the candidate stays intact");
     }
 }
+
 /// ORB-14717: a deleted remote base must refuse even with a usable cached ref. It says something different from an unavailable network.
 fn claimed_handoff_missing_remote_ref_never_uses_the_cached_base(sandbox: &Path) {
     let (fx, host) = fx_host(sandbox);
@@ -5710,6 +5936,7 @@ container_groups! {
     empty_validation_and_handoff_contracts => [required_validation_without_commands_is_a_no_op, claimed_validation_without_commands_is_a_recorded_no_op, claimed_handoff_carries_before_pr_evidence_only_for_its_candidate, claimed_handoff_without_logs_is_refused_when_commands_are_required],
     failure_handoff_contracts => [a_failure_handoff_releases_the_run_s_review_attempts_even_for_a_bundle, a_reviewer_timeout_preserves_its_candidate_and_requeues_without_blocking, an_external_evidence_handoff_holds_while_a_substantive_rejection_blocks, an_admission_refusal_for_held_evidence_stays_held_not_escalated, a_worktree_step_failure_ends_the_failure_hook_as_no_candidate, a_failure_before_the_worktree_checkpoint_releases_reviews_and_a_later_gap_is_refused],
 }
+
 test_groups! {
     pr_body_and_promotion_contracts => [pr_promote_records_the_pull_request_page_with_its_number, pr_open_appends_the_review_fixes_section_to_the_published_body],
     metadata_lag_pins_and_repair => [previous_published_head_metadata_lag_keeps_exact_delivery_and_review_pins, previous_published_head_metadata_lag_after_in_run_conflict_repair],
@@ -5738,6 +5965,7 @@ test_groups! {
     supervisor_and_truncated_failures => [supervisor_stops_are_environment_failures_and_never_poison_the_base_cache, a_failure_only_the_truncated_middle_names_still_requires_candidate_repair],
     network_retry_and_cached_base => [
         a_network_flake_is_rerun_before_the_candidate_is_judged,
+        network_inconclusive_candidate_with_stopped_base_reports_environment,
         remote_base_transport_retries_preserve_access_refusals,
         claimed_handoff_fetch_timeout_uses_only_a_related_cached_base,
         claimed_handoff_missing_remote_ref_never_uses_the_cached_base,
@@ -5745,20 +5973,25 @@ test_groups! {
     linux_deferral_contracts => [a_claimed_leaf_replays_its_implementers_deferral_before_publication, a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step, a_documented_bubblewrap_deferral_is_accepted_and_replayed_before_delivery],
     macos_deferral_contracts => [a_documented_seatbelt_deferral_is_accepted_and_replayed_before_publication, a_macos_claimed_leafs_ps_denied_deferral_is_replayed_before_publication, a_seatbelt_and_ps_denied_deferral_is_replayed_like_a_single_sandboxs, a_required_pass_that_deferred_a_sandbox_path_is_an_environment_failure],
 }
+
 row_groups! { pull_ref_refusal_rows;
     pull_ref_identity_refusals => ["pull_ref_third", "pull_ref_third_after_old", "branch_missing", "branch_at_previous", "previous_unknown", "previous_empty"],
 }
+
 row_groups! { claimed_known_red_rows;
     claimed_known_red_equal_and_subset => ["equal", "subset"],
 }
+
 row_groups! { test known_red_coverage_rows;
     known_red_sandbox_notices => ["bubblewrap", "seatbelt", "deferred", "skip", "skipping-colon"],
     known_red_dropped_notices => ["skipping-space", "raw-refusal", "dropped-deferral", "dropped-skip"],
     known_red_replay_coverage => ["replay-with-notice", "replay-zero-tests", "replay-missing-count", "replay-missing-tool", "replay-executed"],
 }
+
 row_groups! { test pull_ref_refusal_rows;
     pull_ref_wait_and_review_refusals => ["previous_is_candidate", "persistent", "persistent_after_metadata", "time_cap", "review_mismatch", "ls_remote_fails"],
 }
+
 row_groups! { test claimed_known_red_rows;
     claimed_known_red_superset_and_disjoint => ["shared-plus-new", "disjoint-six-vs-one"],
 }
@@ -5789,6 +6022,7 @@ fn validation_and_empty_handoffs() {
         empty_validation_and_handoff_contracts(sandbox);
     });
 }
+
 #[test]
 fn failure_and_implementation_handoffs() {
     isolated("failure_and_implementation_handoffs", |sandbox| {
@@ -5796,6 +6030,7 @@ fn failure_and_implementation_handoffs() {
         implementation_handoff_contracts(sandbox);
     });
 }
+
 #[test]
 fn pull_ref_pins_and_identity() {
     isolated("pull_ref_pins_and_identity", |sandbox| {
@@ -5809,6 +6044,7 @@ fn pull_ref_pins_and_identity() {
         pull_ref_identity_refusals(sandbox);
     });
 }
+
 #[test]
 fn known_red_validation_and_subset() {
     isolated("known_red_validation_and_subset", |sandbox| {

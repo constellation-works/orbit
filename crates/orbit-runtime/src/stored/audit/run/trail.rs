@@ -11,8 +11,9 @@ use super::body::{RunTrailBody, RunTrailRow};
 use super::outcome::AuditStepOutcome;
 use super::projection::{
     audit_step_attempts_from_events, audit_steps_from_events, cli_invocation_record,
-    latest_timestamp_from_envelope_rows, provider_processes_from_events,
-    recovery_attempts_from_partitioned_rows, run_audit_event, step_index_by_id,
+    latest_audit_step_from_events, latest_timestamp_from_envelope_rows,
+    provider_processes_from_events, recovery_attempts_from_partitioned_rows, run_audit_event,
+    step_index_by_id,
 };
 use crate::RuntimeKernel;
 
@@ -85,6 +86,7 @@ pub struct RunAuditStep {
     /// Structured detail recorded independently of the readable error.
     pub error_diagnostic: Option<Value>,
 }
+
 impl RunAuditStep {
     /// Display state derived from [`Self::outcome`].
     ///
@@ -296,6 +298,7 @@ impl RunStoppedDescendant {
         })
     }
 }
+
 impl RunProviderProcess {
     /// The stopped descendant an open, live child is blocked on: one the
     /// supervisor found stopped past its threshold that is still stopped now.
@@ -347,6 +350,7 @@ impl RunProviderProcess {
         })
     }
 }
+
 /// [ORB-11752] What a run is doing *right now*: the activity step that is open
 /// and the provider children it spawned, each with a liveness verdict.
 ///
@@ -566,6 +570,18 @@ impl RuntimeKernel {
 
     pub fn collect_run_audit_steps(&self, run_id: &str) -> Result<Vec<RunAuditStep>, OrbitError> {
         Ok(audit_steps_from_events(
+            &self.collect_step_lifecycle_events(run_id)?,
+        ))
+    }
+
+    /// Reconstruct the current in-flight or latest finished step from a run's
+    /// step-lifecycle audit trail, preferring an active started step over
+    /// closed ones.
+    pub fn collect_latest_audit_step(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<RunAuditStep>, OrbitError> {
+        Ok(latest_audit_step_from_events(
             &self.collect_step_lifecycle_events(run_id)?,
         ))
     }

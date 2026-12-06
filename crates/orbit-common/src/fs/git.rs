@@ -65,6 +65,7 @@ const _: () = assert!(
     GIT_REMOTE_TIMEOUT.as_millis() <= GIT_FETCH_LOCK_HOLD_LIMIT.as_millis(),
     "a single-fetch holder must fit within the fetch-lock hold limit"
 );
+
 const _: () = assert!(
     GIT_FETCH_LOCK_HOLD_LIMIT.as_millis() < super::file_lock::DEFAULT_FILE_LOCK_TIMEOUT.as_millis(),
     "the fetch-lock hold limit must stay below the wait of every fetch-lock waiter"
@@ -104,6 +105,7 @@ const ADMITTED_SUBCOMMANDS: &[&str] = &[
     "ls-tree",
     "ls-remote",
     "merge-base",
+    "merge-tree",
     "remote",
     "rev-parse",
     "status",

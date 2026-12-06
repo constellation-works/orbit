@@ -7,13 +7,7 @@
 //! base for a claimed leaf; `false` leaves Orbit's shipped default
 //! instructions out. An arm's tool delta is applied after the activity's
 //! tool grant. Skill files are read at the same base and carried to the
-//! provider's invocation-local discovery root. A memory arm's crew memory is
-//! resolved for the dispatch's own model: from the admission capture when it
-//! holds that model's delivery, otherwise (on the owner only) from the
-//! store. A claimed leaf delivers only its receipt's bytes, and only while
-//! the owner still reports crew memory enabled. It asks the owner at
-//! dispatch, never reads its own memory tables or config, and delivers
-//! nothing when that observation is missing. The receipt is left unchanged.
+//! provider's invocation-local discovery root.
 //! A shadow experiment applies nothing.
 
 use orbit_common::OrbitError;
@@ -21,17 +15,16 @@ use orbit_store::contract::AdmissionShipContract;
 use orbit_types::task::Task;
 use orbit_types::tool::{AGENT_CONTRACT_TOOLS, is_exact_canonical_tool_name};
 use orbit_types::workflow::{
-    CapturedExperiment, CapturedExperimentInstruction, CapturedExperiments, CrewMemoryDelivery,
-    ExperimentActivityOverlay, TagInstruction, TagInstructionError, TagInstructionRole,
-    TagInstructionSource,
+    CapturedExperimentInstruction, CapturedExperiments, ExperimentActivityOverlay, TagInstruction,
+    TagInstructionError, TagInstructionRole, TagInstructionSource,
 };
 use serde_json::Value;
 
-use super::capture::{validate_claimed_experiment_capture, validate_experiment_capture};
+use super::capture::validate_experiment_capture;
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
 use crate::OrbitRuntime;
-use crate::app::crew_memory::memory_key;
 use crate::app::run::granted_tool_refusal;
+use crate::app::task;
 use crate::application::tag_instructions::{LazyRevision, TagInstructionFailure, read_blob_at};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -47,26 +40,20 @@ enum ArmInstruction {
     Text(TagInstruction),
 }
 
-/// What an arm resolved for one dispatch: its instruction, skills and crew
-/// memory.
 struct ArmTreatment {
     instruction: ArmInstruction,
     skills: Vec<orbit_types::workflow::ExperimentSkillBundle>,
-    memory: Option<CrewMemoryDelivery>,
 }
 
 /// The live arms `activity_name` of `run_id` applies for the task `input`
 /// names, in assignment order. A claimed leaf answers only from its
 /// receipt's capture and refuses without one; every other run reads the
-/// admitted capture and reads arm files at the run's base. `model` is
-/// the dispatch's own model, the key of any crew memory it receives;
-/// without one no memory is delivered.
+/// admitted capture and reads arm files at the run's base.
 pub(crate) fn experiment_overlays_for_activity(
     rt: &OrbitRuntime,
     run_id: &str,
     activity_name: &str,
     input: &Value,
-    model: Option<&str>,
 ) -> Result<Vec<ExperimentActivityOverlay>, TagInstructionFailure> {
     let Some(role) = TagInstructionRole::for_activity(activity_name) else {
         return Ok(Vec::new());
@@ -75,7 +62,7 @@ pub(crate) fn experiment_overlays_for_activity(
         return Ok(Vec::new());
     };
     if rt.role().is_worker() {
-        return claimed_experiment_overlays(rt, task_id, role, model);
+        return claimed_experiment_overlays(rt, task_id, role);
     }
     // A run's admitted capture remains authoritative after lifecycle or
     // operator changes. Legacy invocations without a run capture use the
@@ -98,7 +85,7 @@ pub(crate) fn experiment_overlays_for_activity(
         .unwrap_or_else(|| super::capture::existing_task_experiment_capture(rt, task_id))
         .map_err(TagInstructionFailure::Store)?;
     validate_experiment_capture(Some(&capture), task_id).map_err(TagInstructionFailure::Store)?;
-    let mut revision = LazyRevision::new(|| rt.run_base_revision(run_id));
+    let mut revision = LazyRevision::new(|| task::run_base_revision(rt, run_id));
     let mut overlays = Vec::new();
     for assignment in capture.assignments.into_iter().filter(|entry| entry.live) {
         let arm = assignment.arm.clone();
@@ -120,8 +107,6 @@ pub(crate) fn experiment_overlays_for_activity(
             .transpose()
             .map_err(TagInstructionFailure::Store)?
             .unwrap_or_default();
-        let memory = owner_memory_delivery(rt, &assignment, &overlay, role, model)
-            .map_err(TagInstructionFailure::Store)?;
         overlays.extend(activity_overlay(
             &assignment.experiment,
             &arm,
@@ -131,111 +116,10 @@ pub(crate) fn experiment_overlays_for_activity(
             ArmTreatment {
                 instruction,
                 skills,
-                memory,
             },
         ));
     }
     Ok(overlays)
-}
-
-/// The crew memory an owner dispatch in `role` running `model` receives
-/// from a live memory arm: the admission capture's delivery for that
-/// role and model, else a fresh rendering (a reviewer or recovery crew
-/// the admission did not draw). Nothing unless a running experiment has
-/// a memory arm, or when the dispatch records no model.
-fn owner_memory_delivery(
-    rt: &OrbitRuntime,
-    assignment: &CapturedExperiment,
-    overlay: &ExperimentOverlay,
-    role: TagInstructionRole,
-    model: Option<&str>,
-) -> Result<Option<CrewMemoryDelivery>, OrbitError> {
-    let Some(surface) = overlay.memory_for_role(overlay_role(role)) else {
-        return Ok(None);
-    };
-    let Some(key) = memory_key(model) else {
-        return Ok(None);
-    };
-    if !super::memory_arm::crew_memory_experiment_running(rt) {
-        return Ok(None);
-    }
-    if let Some(captured) = captured_memory_delivery(assignment, role, key.as_str()) {
-        return Ok(Some(captured.clone()));
-    }
-    crate::app::crew_memory::render_crew_memory_delivery(rt, role, &key, surface.global).map(Some)
-}
-
-/// Crew memory a claimed dispatch receives from one live memory arm.
-///
-/// The receipt's captured delivery is the only block this leaf may
-/// send. Whether it sends that block follows whether the owner still has
-/// a running memory experiment, observed once through the host-owned
-/// worker channel. `observed` caches that answer for the rest of this
-/// resolution. An owner with none, or one that cannot be observed,
-/// delivers nothing and leaves the receipt unchanged.
-fn claimed_memory_delivery(
-    rt: &OrbitRuntime,
-    entry: &CapturedExperiment,
-    overlay: &ExperimentOverlay,
-    role: TagInstructionRole,
-    model: Option<&str>,
-    observed: &mut Option<Option<bool>>,
-) -> Option<CrewMemoryDelivery> {
-    overlay.memory_for_role(overlay_role(role))?;
-    let Some(key) = memory_key(model) else {
-        warn_claimed_memory_absent(entry, role, model);
-        return None;
-    };
-    let Some(captured) = captured_memory_delivery(entry, role, key.as_str()) else {
-        warn_claimed_memory_absent(entry, role, model);
-        return None;
-    };
-    let enabled = *observed.get_or_insert_with(|| observe_owner_crew_memory_enabled(rt));
-    match enabled {
-        Some(true) => Some(captured.clone()),
-        Some(false) => {
-            tracing::warn!(
-                experiment = %entry.experiment,
-                arm = %entry.arm,
-                role = role.as_str(),
-                model = key.as_str(),
-                "claimed leaf receives no crew memory: the owner has no running memory experiment"
-            );
-            None
-        }
-        None => {
-            tracing::warn!(
-                experiment = %entry.experiment,
-                arm = %entry.arm,
-                role = role.as_str(),
-                model = key.as_str(),
-                "claimed leaf receives no crew memory: the owner's current crew memory policy was not observed"
-            );
-            None
-        }
-    }
-}
-
-/// Whether the owner has a running memory experiment now, or `None` when
-/// this leaf cannot observe it. This is never the follower's own store.
-fn observe_owner_crew_memory_enabled(rt: &OrbitRuntime) -> Option<bool> {
-    #[derive(serde::Deserialize)]
-    struct OwnerCrewMemoryPolicy {
-        enabled: bool,
-    }
-    match rt.read_owner_tool_request::<OwnerCrewMemoryPolicy>(
-        "orbit.task.show",
-        serde_json::json!({ "_worker_read": "crew_memory_policy" }),
-    ) {
-        Ok(policy) => Some(policy.enabled),
-        Err(error) => {
-            tracing::warn!(
-                error = %error,
-                "claimed leaf could not observe the owner's crew memory policy"
-            );
-            None
-        }
-    }
 }
 
 /// The live arms a claimed leaf applies, from the owner's capture alone.
@@ -243,7 +127,6 @@ fn claimed_experiment_overlays(
     rt: &OrbitRuntime,
     task_id: &str,
     role: TagInstructionRole,
-    model: Option<&str>,
 ) -> Result<Vec<ExperimentActivityOverlay>, TagInstructionFailure> {
     let refused = |detail: String| {
         TagInstructionFailure::Refused(TagInstructionError::Capture(format!(
@@ -255,12 +138,9 @@ fn claimed_experiment_overlays(
         .admission
         .receipt
         .and_then(|receipt| receipt.experiments);
-    validate_claimed_experiment_capture(capture.as_ref(), task_id)
+    validate_experiment_capture(capture.as_ref(), task_id)
         .map_err(|error| refused(error.to_string()))?;
     let mut overlays = Vec::new();
-    // One observation covers every arm of this resolution. A later
-    // dispatch asks again, so a disable between prompts takes effect.
-    let mut owner_memory_enabled = None;
     for entry in capture
         .iter()
         .flat_map(|capture| &capture.assignments)
@@ -317,13 +197,6 @@ fn claimed_experiment_overlays(
                 skills.push(bundle.clone());
             }
         }
-        // The owner resolved memory for the crew it drew. A dispatch
-        // running another model (a follower redraw, or a reviewer crew
-        // the owner did not draw) has no delivery and receives none.
-        // The owner's current kill switch still applies to a matching
-        // captured delivery.
-        let memory =
-            claimed_memory_delivery(rt, entry, &overlay, role, model, &mut owner_memory_enabled);
         overlays.extend(activity_overlay(
             &entry.experiment,
             &entry.arm,
@@ -333,7 +206,6 @@ fn claimed_experiment_overlays(
             ArmTreatment {
                 instruction,
                 skills,
-                memory,
             },
         ));
     }
@@ -351,13 +223,6 @@ pub(super) fn capture_claimed_task_experiments(
 ) -> Result<CapturedExperiments, OrbitError> {
     let mut capture = super::capture::capture_task_experiments(rt, task)?;
     let mut revision = LazyRevision::new(|| rt.claim_base_revision(ship));
-    // Crew memory follows the crew this claim runs as, resolved on the
-    // owner: the follower holds no memory tables. A crew that does not
-    // resolve here records no model and receives no memory.
-    let claim_model = rt
-        .resolve_crew_for_task(None, task.crew.as_deref())
-        .ok()
-        .map(|crew| crew.assignment.model);
     for entry in &mut capture.assignments {
         let overlay = ExperimentOverlay::parse(
             &entry.arm,
@@ -365,8 +230,6 @@ pub(super) fn capture_claimed_task_experiments(
                 OrbitError::Store(format!("invalid experiment overlay: {error}"))
             })?,
         )?;
-        entry.memory =
-            super::capture::experiment_memory_capture(rt, &overlay, claim_model.as_deref())?;
         if !entry.live {
             continue;
         }
@@ -497,7 +360,7 @@ fn experiment_instruction(
 /// The workspace's current base: its base branch as last fetched from
 /// `origin`, else the local branch, else this checkout's `HEAD`.
 fn current_base_revision(rt: &OrbitRuntime) -> Result<String, String> {
-    rt.workspace_base_revision()
+    task::workspace_base_revision(rt)
 }
 
 /// What `overlay` gives a dispatch in `role`, or `None` when it changes
@@ -513,7 +376,6 @@ fn activity_overlay(
     let ArmTreatment {
         instruction,
         skills,
-        memory,
     } = treatment;
     let tools = overlay
         .tools
@@ -528,7 +390,6 @@ fn activity_overlay(
         && !suppress_default_instructions
         && tools.is_none()
         && skills.is_empty()
-        && memory.is_none()
     {
         return None;
     }
@@ -542,38 +403,7 @@ fn activity_overlay(
         tools_add: tools.map(|tools| tools.add.clone()).unwrap_or_default(),
         tools_remove: tools.map(|tools| tools.remove.clone()).unwrap_or_default(),
         skills,
-        memory,
     })
-}
-
-fn warn_claimed_memory_absent(
-    entry: &CapturedExperiment,
-    role: TagInstructionRole,
-    model: Option<&str>,
-) {
-    if let Some(model) = model {
-        tracing::warn!(
-            experiment = %entry.experiment,
-            arm = %entry.arm,
-            role = role.as_str(),
-            model,
-            "claimed leaf receives no crew memory: the owner capture holds no delivery for this role and model"
-        );
-    }
-}
-
-/// The captured crew memory delivery for `role` and memory key `model`.
-fn captured_memory_delivery<'a>(
-    entry: &'a CapturedExperiment,
-    role: TagInstructionRole,
-    model: &str,
-) -> Option<&'a CrewMemoryDelivery> {
-    entry
-        .memory
-        .iter()
-        .filter(|memory| memory.enabled)
-        .flat_map(|memory| &memory.deliveries)
-        .find(|delivery| delivery.role == role && delivery.model == model)
 }
 
 fn parse_overlay(arm: &str, json: &str) -> Result<ExperimentOverlay, TagInstructionFailure> {

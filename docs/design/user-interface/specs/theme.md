@@ -16,9 +16,10 @@ As Orbit matures, the extreme constraints of the "Trading Terminal" aesthetic (p
 ## Design Tokens
 
 The dashboard defaults to Dark. The header's Theme picker also offers Light
-and System. Only an explicit choice is stored in the browser. System follows
-the device's appearance live. The active palette sets `color-scheme` for native
-form controls and scrollbars.
+and System; on a phone it sits at the foot of the More sheet, so the header's
+width goes to the host and workspace names. Only an explicit choice is stored
+in the browser. System follows the device's appearance live. The active
+palette sets `color-scheme` for native form controls and scrollbars.
 
 ### Background & Elevation
 Both palettes layer cool blue-grey surfaces. In Light, the canvas is
@@ -57,7 +58,7 @@ The design rule is that every `font-size` declaration in the dashboard uses one 
 | `--text-md` | `13px` | Section titles (`.section-title`), primary list/row titles, nav and dock tabs, panel body prose and empty states (snaps `12.5px` readable prose and `13.5px` tabs/row titles). |
 | `--text-base` | `14px` | Body baseline (`html, body`), `.panel > header` titles, primary prose and markdown headings (snaps `13.5px` body prose and `14.5px`). |
 | `--text-lg` | `16px` | Detail and dialog subheadings (`h2`/`h3`), medium card figures (covers `15px`–`17px`). |
-| `--text-xl` | `18px` | View and pane titles (`.topbar .crumb`, `.task-pane-title`), medium stat-tile figures. |
+| `--text-xl` | `18px` | View and pane titles, medium stat-tile figures. |
 | `--text-2xl` | `20px` | Stat-tile KPI numbers and file-view headings (covers `20px`–`22px`). |
 | `--text-3xl` | `24px` | Large callout figures and empty-state icons. |
 | `--text-4xl` | `28px` | Hero KPI numbers (covers `28px`–`30px`). |

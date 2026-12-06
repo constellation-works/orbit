@@ -11,6 +11,16 @@ pub(super) mod filesystem {
 
     use super::{OrbitError, TmpGcReport, TmpGcResult};
 
+    /// How [`open_scratch_dir`] handles a missing `tmp` directory beneath an
+    /// existing `.orbit` directory.
+    #[derive(Clone, Copy)]
+    pub(in crate::app::gc) enum MissingTmp {
+        /// Treat a missing `tmp` directory as an empty sweep.
+        Skip,
+        /// Create `tmp` inside `.orbit` with mode `0700` and open it.
+        Create,
+    }
+
     /// What one no-follow walk of an entry saw.
     #[derive(Clone, Copy, Default)]
     pub(in crate::app::gc) struct Tally {
@@ -53,32 +63,13 @@ pub(super) mod filesystem {
         check_runs: impl FnOnce() -> Result<(), OrbitError>,
         mut after_listing: impl FnMut(),
     ) -> Result<(), OrbitError> {
-        // Pin each directory separately. Neither `.orbit`, `tmp`, nor any
-        // descendant can redirect a traversal through a symlink after a check.
-        let root_name = CString::new(checkout.as_os_str().as_bytes())
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-        let root = open_directory(libc::AT_FDCWD, &root_name)?;
-        let orbit = match open_directory(root.as_raw_fd(), c".orbit") {
-            Ok(orbit) => orbit,
-            // No `.orbit` means no scratch to measure or remove, in either
-            // mode. Confirm must not create it as a side effect of GC.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
+        let missing_tmp = if result.dry_run {
+            MissingTmp::Skip
+        } else {
+            MissingTmp::Create
         };
-        let tmp = match open_directory(orbit.as_raw_fd(), c"tmp") {
-            Ok(tmp) => tmp,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if result.dry_run {
-                    return Ok(());
-                }
-                // SAFETY: orbit is an owned directory descriptor; name is a
-                // single NUL-terminated component. No path traversal occurs.
-                if unsafe { libc::mkdirat(orbit.as_raw_fd(), c"tmp".as_ptr(), 0o700) } < 0 {
-                    return Err(io::Error::last_os_error().into());
-                }
-                open_directory(orbit.as_raw_fd(), c"tmp")?
-            }
-            Err(error) => return Err(error.into()),
+        let Some(tmp) = open_scratch_dir(checkout, missing_tmp)? else {
+            return Ok(());
         };
         let mut names = names(&tmp)?;
         names.sort();
@@ -118,6 +109,43 @@ pub(super) mod filesystem {
             }
         }
         Ok(())
+    }
+
+    /// Open `checkout/.orbit/tmp` component by component without following
+    /// symlinks. Returns `Ok(None)` when `.orbit` is missing, or when `tmp` is
+    /// missing under [`MissingTmp::Skip`].
+    pub(in crate::app::gc) fn open_scratch_dir(
+        checkout: &Path,
+        missing_tmp: MissingTmp,
+    ) -> Result<Option<OwnedFd>, OrbitError> {
+        // Pin each directory separately. Neither `.orbit`, `tmp`, nor any
+        // descendant can redirect a traversal through a symlink after a check.
+        let root_name = CString::new(checkout.as_os_str().as_bytes())
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        let root = open_directory(libc::AT_FDCWD, &root_name)?;
+        let orbit = match open_directory(root.as_raw_fd(), c".orbit") {
+            Ok(orbit) => orbit,
+            // No `.orbit` means no scratch to measure or remove, in any mode.
+            // Confirm must not create it as a side effect of GC.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let tmp = match open_directory(orbit.as_raw_fd(), c"tmp") {
+            Ok(tmp) => tmp,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => match missing_tmp {
+                MissingTmp::Skip => return Ok(None),
+                MissingTmp::Create => {
+                    // SAFETY: orbit is an owned directory descriptor; name is a
+                    // single NUL-terminated component. No path traversal occurs.
+                    if unsafe { libc::mkdirat(orbit.as_raw_fd(), c"tmp".as_ptr(), 0o700) } < 0 {
+                        return Err(io::Error::last_os_error().into());
+                    }
+                    open_directory(orbit.as_raw_fd(), c"tmp")?
+                }
+            },
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Some(tmp))
     }
 
     pub(in crate::app::gc) fn open_directory(
@@ -294,8 +322,9 @@ pub(super) mod filesystem {
 use std::path::PathBuf;
 
 use orbit_common::fs::path::orbit_scratch_dir;
+use orbit_runtime::JobRuns;
 use orbit_store::contract::JobRunQuery;
-use orbit_types::workflow::JobRunState;
+use orbit_types::workflow::{JobRun, JobRunState};
 use serde::Serialize;
 
 use crate::{OrbitError, OrbitRuntime};
@@ -348,7 +377,22 @@ pub fn gc_tmp(rt: &OrbitRuntime, delete: bool) -> Result<TmpGcResult, OrbitError
 }
 
 fn refuse_active_tmp_gc(rt: &OrbitRuntime) -> Result<(), OrbitError> {
-    let jobs = rt.stores().jobs();
+    let mut run_ids: Vec<_> = active_scratch_runs(rt.stores().jobs())?
+        .into_iter()
+        .map(|run| run.run_id)
+        .collect();
+    run_ids.sort();
+    if run_ids.is_empty() {
+        Ok(())
+    } else {
+        Err(OrbitError::TmpGcActiveRuns { run_ids })
+    }
+}
+
+/// Query runs whose scratch paths are still in use (`pending`, `running`, or
+/// `retrying`), excluding steps. Observed without reconciling so a stale owner
+/// still counts as active.
+pub(super) fn active_scratch_runs(jobs: &JobRuns) -> Result<Vec<JobRun>, OrbitError> {
     let mut runs = jobs.list_job_runs_filtered(&JobRunQuery {
         active_only: true,
         include_steps: false,
@@ -361,13 +405,7 @@ fn refuse_active_tmp_gc(rt: &OrbitRuntime) -> Result<(), OrbitError> {
         include_steps: false,
         ..JobRunQuery::default()
     })?);
-    let mut run_ids: Vec<_> = runs.into_iter().map(|run| run.run_id).collect();
-    run_ids.sort();
-    if run_ids.is_empty() {
-        Ok(())
-    } else {
-        Err(OrbitError::TmpGcActiveRuns { run_ids })
-    }
+    Ok(runs)
 }
 
 // Reports use the same lossy display as human output, while traversal retains

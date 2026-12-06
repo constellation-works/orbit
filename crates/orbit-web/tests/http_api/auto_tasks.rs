@@ -2,7 +2,8 @@ use chrono::{Duration, Utc};
 use orbit_common::test_env::FixtureProgress;
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::Task;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::telemetry::AuditEventStatus;
@@ -53,9 +54,9 @@ pub(super) fn seed_auto_task_with_schedule(
 }
 
 fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Instance fixture".into(),
             description: "Task body not needed by the instance projection".repeat(50),
             tags,
@@ -65,14 +66,12 @@ fn instance(fixture: &Fixture, tags: Vec<String>, status: TaskStatus) -> Task {
                 status
             }),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     if status == TaskStatus::Archived {
-        fixture
-            .runtime
-            .archive_task_as_operator(&task.id, false)
-            .unwrap();
-        fixture.runtime.get_task(&task.id).unwrap()
+        task::archive_task_as_operator(&fixture.runtime, &task.id, false).unwrap();
+        task::get_task(&fixture.runtime, &task.id).unwrap()
     } else {
         task
     }

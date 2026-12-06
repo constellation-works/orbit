@@ -1,5 +1,6 @@
 //! Admission receipt maintenance through the owner's public runtime API.
 
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
 use orbit_core::unit::landing;
 use orbit_engine::ReviewGate;
@@ -61,34 +62,39 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
     let claim_id = claim["claim_id"].as_str().unwrap();
     let head = "0123456789abcdef0123456789abcdef01234567";
     let branch = format!("orbit/{task}-01234567");
-    owner
-        .mutate_execution_claim(
-            Some(&ClaimInvocation::trusted_worker(
-                task.into(),
-                claim_id.into(),
-                FOLLOWER.into(),
-                None,
-            )),
-            "fail-with-kept-pr",
-            &ClaimMutation::Fail(ClaimEvidence {
-                summary: Some("The leaf failed after publishing its candidate PR.".into()),
-                failure: Some(
-                    serde_json::from_value(json!({
-                        "class": "candidate", "reason": "The owner refused the handoff",
-                        "candidate": {
-                            "branch": branch, "head_sha": head,
-                            "pull_request": "42", "published": true
-                        }
-                    }))
-                    .unwrap(),
-                ),
-                ..Default::default()
-            }),
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&ClaimInvocation::trusted_worker(
+            task.into(),
+            claim_id.into(),
+            FOLLOWER.into(),
+            None,
+        )),
+        "fail-with-kept-pr",
+        &ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("The leaf failed after publishing its candidate PR.".into()),
+            failure: Some(
+                serde_json::from_value(json!({
+                    "class": "candidate", "reason": "The owner refused the handoff",
+                    "candidate": {
+                        "branch": branch, "head_sha": head,
+                        "pull_request": "42", "published": true
+                    }
+                }))
+                .unwrap(),
+            ),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
     assert_eq!(pair.owner_status(task), "blocked");
     assert!(orbit_core::app::review::accepted_task_handoff(owner, claim_id).is_err());
-    assert!(owner.get_task(task).unwrap().external_refs.is_empty());
+    assert!(
+        task::get_task(owner, task)
+            .unwrap()
+            .external_refs
+            .is_empty()
+    );
     assert_eq!(
         pair.owner_claim(claim_id)["preserved_candidate"]["candidate"]["pull_request"],
         "42"
@@ -109,8 +115,7 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         merge_commit: head.into(),
         merged_at: chrono::Utc::now(),
     });
-    let settlement = owner
-        .settle_externally_merged_task(task)
+    let settlement = task::settle_externally_merged_task(owner, task)
         .expect("the failed claim's kept PR still authorizes settlement after compaction");
     assert_eq!(settlement.pr_number, 42);
     assert_eq!(pair.owner_status(task), "done");
@@ -158,21 +163,21 @@ fn operational_receipt_compaction_preserves_request_identity_and_live_claims() {
     assert_eq!(pull(live_request.clone()).unwrap(), live);
 
     let claim = &settled["receipt"]["claim"];
-    owner
-        .mutate_execution_claim(
-            Some(&ClaimInvocation::trusted_worker(
-                claim["task_id"].as_str().unwrap().into(),
-                claim["claim_id"].as_str().unwrap().into(),
-                FOLLOWER.into(),
-                None,
-            )),
-            "settle-for-retention",
-            &ClaimMutation::Fail(ClaimEvidence {
-                summary: Some("Fixture failure ends this claim.".into()),
-                ..Default::default()
-            }),
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&ClaimInvocation::trusted_worker(
+            claim["task_id"].as_str().unwrap().into(),
+            claim["claim_id"].as_str().unwrap().into(),
+            FOLLOWER.into(),
+            None,
+        )),
+        "settle-for-retention",
+        &ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("Fixture failure ends this claim.".into()),
+            ..Default::default()
+        }),
+    )
+    .unwrap();
     let mutations = orbit_core::unit::distributed::inspect_admission_receipt_storage(owner)
         .unwrap()
         .claim_mutation_receipts;
@@ -254,7 +259,7 @@ fn landed_no_diff_completion_replays_after_admission_receipt_compaction() {
     assert_eq!(compacted.compacted_receipts, 1);
     assert_eq!(compacted.storage.full_receipts.count, 0);
     assert_eq!(compacted.storage.tombstones.count, 1);
-    let history = owner.get_task_history(&fixture.task).unwrap();
+    let history = task::get_task_history(owner, &fixture.task).unwrap();
     let attempts = landing::landing_attempts(owner).unwrap();
     let update = orbit_engine::HandoffLandingUpdate {
         handoff_id: fixture.accepted(&handoff).handoff_id,
@@ -273,7 +278,10 @@ fn landed_no_diff_completion_replays_after_admission_receipt_compaction() {
     .expect_err("changed completion input must not reuse the receipt");
     assert!(error.to_string().contains("mutation_mismatch"), "{error}");
     fixture.assert_status("done");
-    assert_eq!(owner.get_task_history(&fixture.task).unwrap(), history);
+    assert_eq!(
+        task::get_task_history(owner, &fixture.task).unwrap(),
+        history
+    );
     assert_eq!(landing::landing_attempts(owner).unwrap(), attempts);
     assert_eq!(
         orbit_core::unit::distributed::inspect_admission_receipt_storage(owner).unwrap(),

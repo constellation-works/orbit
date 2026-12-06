@@ -260,6 +260,7 @@ pub fn review_fix_validation_failure_times(
 }
 
 /// Sole compatibility decoder of the historical escalation prose.
+// compat-until: 2026-12-13 (29594ba26029)
 fn legacy_review_fix_validation_failure(comment: &TaskComment) -> bool {
     comment.message.contains("## Review gate escalation")
         && comment.message.contains("Verdict: `reject`")

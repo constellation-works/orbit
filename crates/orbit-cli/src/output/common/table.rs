@@ -22,8 +22,10 @@ use crate::output::common::sink::{OutputMode, OutputSink};
 
 /// Spaces between two rendered columns.
 const GUTTER: usize = 2;
+
 /// Narrowest a flexible column may be squeezed before it is dropped instead.
 const FLEXIBLE_FLOOR: usize = 8;
+
 /// Marks a value that did not fit its column.
 const ELLIPSIS: &str = "…";
 
@@ -86,7 +88,11 @@ impl Column {
     }
 
     /// Allow this column to be hidden under terminal width pressure.
-    #[allow(dead_code)] // Available for commands that opt into optional columns.
+    #[cfg(test)]
+    #[allow(
+        dead_code,
+        reason = "Used by output integration tests, but compiled by binary unit tests too"
+    )]
     #[must_use]
     pub fn optional(mut self) -> Self {
         self.optional = true;

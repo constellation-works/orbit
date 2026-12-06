@@ -220,7 +220,7 @@ impl Fixture {
             )
             .unwrap();
         }
-        orbit_registry::ensure_machine_identity(&global, || {
+        orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
             Ok(orbit_registry::NewMachineIdentity {
                 name: machine_name.into(),
                 task_prefix: task_prefix.into(),
@@ -795,8 +795,12 @@ pub(super) fn serve_fixture() {
                 path,
                 &[
                     "orbit.store.task_query",
+                    "orbit.store.friction_import_check",
+                    "orbit.store.friction_taxonomy_load",
                     "orbit.core.codebase",
                     "orbit.core.friction_stats",
+                    "orbit.core.friction_store_open",
+                    "orbit.core.friction_task_metadata",
                 ][..],
             )
         })
@@ -1009,11 +1013,12 @@ pub(super) fn error_code(response: Response, status: u16, code: &str) -> Value {
 
 /// Restore the pre-retention-analytics store shape so the public open path
 /// must backfill existing rows, rewinding the later executor census, crew
-/// account readings, handoff write guards, task-run ownership and worker
-/// resource evidence and agent execution identities with it. The fixture records
-/// invocations with the current binary before the upgrade, so its nullable
-/// `invocations.account` and `invocations.agent_execution_id` columns stay.
-/// Fixture-only; every caller runs in a child.
+/// account readings, handoff write guards, task-run ownership, worker
+/// resource evidence, agent execution identities and friction reporting schema
+/// with it. The fixture records invocations with the current binary before
+/// the upgrade, so its nullable `invocations.account` and
+/// `invocations.agent_execution_id` columns stay. Fixture-only; every caller
+/// runs in a child.
 pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
     fixture
         .runtime
@@ -1030,6 +1035,15 @@ pub(super) fn rewind_retention_analytics(fixture: &Fixture) {
              DROP TABLE IF EXISTS assistance_work;
              DROP TABLE IF EXISTS automation_condition_audit;
              DROP TABLE IF EXISTS automation_condition_states;
+             DROP TABLE IF EXISTS consensus_lease;
+             DROP TRIGGER IF EXISTS friction_identity_on_insert;
+             DROP TRIGGER IF EXISTS friction_identity_on_update;
+             DROP TABLE IF EXISTS friction_identity;
+             DROP TRIGGER IF EXISTS friction_revision_insert;
+             DROP TRIGGER IF EXISTS friction_revision_update;
+             DROP TRIGGER IF EXISTS friction_revision_delete;
+             DROP TABLE IF EXISTS friction_revision;
+             ALTER TABLE friction_records DROP COLUMN applicable_workspace_ids;
              DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0054';
              DROP TABLE landed_diff_stats;
              DROP TRIGGER job_run_tasks_insert;
@@ -1412,7 +1426,7 @@ pub(super) fn bind_task_run_to_host(fixture: &Fixture, task_id: &str, run_id: &s
     use fixture_store::contract::TaskDocumentUpdateParams;
     use fixture_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 
-    let documents = fixture_store::compose::workspace_coordinated_backends(
+    let documents = fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap(),
         ws_id(fixture),
         store(fixture),

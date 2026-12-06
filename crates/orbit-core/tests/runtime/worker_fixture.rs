@@ -6,10 +6,15 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const WAIT_TEST: &str = "worker_fixture::wait_for_release";
+
 const PATH_ENV: &str = "ORBIT_TEST_WORKER_WAIT_PATH";
+
 const MODE_ENV: &str = "ORBIT_TEST_WORKER_WAIT_MODE";
+
 const CONTROL_ENV: &str = "ORBIT_TEST_WORKER_WAIT_CONTROL";
+
 const RUN_ENV: &str = "ORBIT_TEST_WORKER_WAIT_RUN";
+
 const IDENTITY_GATE_ENV: &str = "ORBIT_TEST_WORKER_IDENTITY_GATE";
 
 pub(super) fn install(path: &Path, mode: &str) {

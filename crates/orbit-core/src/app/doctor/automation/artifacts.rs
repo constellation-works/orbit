@@ -24,48 +24,75 @@ pub(in crate::app::doctor) fn doctor_check_task_relations(
             );
         }
     };
-    match runtime.audit_dangling_relations(Some(&workspace_id)) {
-        Err(error) => actionable_check(
-            "task-relations",
-            WorkspaceDoctorStatus::Warning,
-            format!("cannot audit task relations: {error}"),
-            "Resolve the reported audit error, then rerun `orbit doctor`.".to_string(),
-        ),
-        Ok(dangling) if dangling.is_empty() => check(
+    let audit = match runtime.audit_dangling_relations(Some(&workspace_id)) {
+        Ok(audit) => audit,
+        Err(error) => {
+            return actionable_check(
+                "task-relations",
+                WorkspaceDoctorStatus::Warning,
+                format!("cannot audit task relations: {error}"),
+                "Resolve the reported audit error, then rerun `orbit doctor`.".to_string(),
+            );
+        }
+    };
+    // A bundle a live writer holds is not audited, so an empty `dangling` is
+    // not proof the workspace is clean; say so rather than report `ok`.
+    let incomplete = if audit.is_complete() {
+        String::new()
+    } else {
+        format!(
+            "; audit incomplete: {} task bundle(s) held by a concurrent writer were not checked ({})",
+            audit.skipped.len(),
+            audit.skipped.join(", ")
+        )
+    };
+    if audit.dangling.is_empty() {
+        if !audit.is_complete() {
+            return actionable_check(
+                "task-relations",
+                WorkspaceDoctorStatus::Warning,
+                format!("no unresolved relation/dependency targets found{incomplete}"),
+                "Rerun `orbit doctor` once the writer settles; the audit never settles it."
+                    .to_string(),
+            );
+        }
+        return check(
             "task-relations",
             WorkspaceDoctorStatus::Ok,
             "no unresolved relation/dependency targets".to_string(),
-        ),
-        Ok(dangling) => {
-            let detail = dangling
-                .iter()
-                .map(|target| {
-                    format!(
-                        "{} ({}) -> {}{}",
-                        target.source_task_id,
-                        target.relation_type,
-                        target.target_task_id,
-                        if target.indexed {
-                            ""
-                        } else {
-                            " [missing from generated index]"
-                        }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            actionable_check(
-                "task-relations",
-                WorkspaceDoctorStatus::Warning,
-                format!(
-                    "{} unresolved relation/dependency target(s) block task-index rebuild, so \
-                     task reads fall back to a bundle scan until fixed or removed: {detail}",
-                    dangling.len()
-                ),
-                "Inspect each named source with `orbit task show <task-id>`, then drop the unresolved edge from its `relations` through `orbit.task.update` or restore the target task; reads repair the index automatically once either lands.".to_string(),
-            )
-        }
+        );
     }
+    let dangling = audit.dangling;
+    let detail = dangling
+        .iter()
+        .map(|target| {
+            format!(
+                "{} ({}) -> {}{}",
+                target.source_task_id,
+                target.relation_type,
+                target.target_task_id,
+                if target.indexed {
+                    ""
+                } else {
+                    " [missing from generated index]"
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    actionable_check(
+        "task-relations",
+        WorkspaceDoctorStatus::Warning,
+        format!(
+            "{} unresolved relation/dependency target(s) block task-index rebuild, so \
+             task reads fall back to a bundle scan until fixed or removed: {detail}{incomplete}",
+            dangling.len()
+        ),
+        "Inspect each named source with `orbit task show <task-id>`, then drop the unresolved \
+         edge from its `relations` through `orbit.task.update` or restore the target task; \
+         reads repair the index automatically once either lands."
+            .to_string(),
+    )
 }
 
 /// Definition-artifact health — one row per artifact kind (skills, jobs,

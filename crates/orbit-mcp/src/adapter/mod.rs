@@ -1,7 +1,8 @@
-//! MCP tool dispatch, name translation, structured results, and input schemas.
+//! MCP tool dispatch, structured results, and input schemas.
+//! Imports `error`, `internal_drain`, `name_map`, `presentation_definition`,
+//! `orbit-common`, `orbit-types`, `rmcp`, and `serde_json`.
 
 mod dispatch;
-mod name_map;
 mod presentation;
 pub(crate) mod schema;
 mod structured;
@@ -22,6 +23,7 @@ use self::schema::SelectorAdvertisement;
 use crate::McpHost;
 
 type CachedNameMap = Result<Arc<HashMap<String, String>>, rmcp::ErrorData>;
+
 type ListToolsCache = HashMap<(SelectorAdvertisement, Option<String>), Arc<ListToolsResult>>;
 
 /// Keep derived caches with the snapshot they were built from, so an older

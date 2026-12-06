@@ -1,10 +1,22 @@
-use orbit_common::Env;
+use orbit_common::fs::physical::lexical_normalize;
+use orbit_common::{Env, OrbitError};
+use orbit_core::app::workspace::Opening;
+use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
+use orbit_runtime::{OrbitRuntimeRoots, WorkspaceRootHint};
 use orbit_types::identity::{MACHINE_ID_PREFIX, WORKSPACE_ID_PREFIX};
 use orbit_types::tool::WorkerInvocation;
+use orbit_types::workspace::{
+    Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry,
+};
+use serde_json::Value;
 use std::cell::OnceCell;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use super::*;
+use super::ResolvedWorkspaceSelection;
+use crate::workspace_catalog::attach as attach_workspace_catalog;
 
 pub(super) enum CliWorkspaceTarget<'a> {
     CurrentRuntime,
@@ -348,7 +360,7 @@ pub(super) fn find_checkout_for_raw_path<'a>(
     registry: &'a WorkspaceRegistry,
     candidate: &Path,
 ) -> Option<&'a WorkspaceCheckout> {
-    let normalized = normalize_path(candidate);
+    let normalized = lexical_normalize(candidate);
     find_checkout_for_canonical_path(registry, &normalized)
         .or_else(|| workspace_registry::find_checkout_by_path(registry, &normalized))
 }
@@ -499,21 +511,6 @@ pub(super) fn set_input_workspace(input: &mut Value, repo_root: &Path) -> Result
     Ok(())
 }
 
-pub(super) fn normalize_path(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 pub(super) fn unsupported_cli_workspace(selector: &str) -> OrbitError {
     OrbitError::unknown_workspace_selector(selector)
 }
@@ -582,8 +579,11 @@ pub(super) fn replica_owner_for_binding(
         .flatten()
 }
 
-pub(super) fn workspace_root_hint(cwd: &Path) -> Option<WorkspaceRootHint> {
-    let registry = workspace_registry::load_registry().ok()?;
+pub(super) fn workspace_root_hint(
+    env: &orbit_common::Env,
+    cwd: &Path,
+) -> Option<WorkspaceRootHint> {
+    let registry = workspace_registry::load_registry(env).ok()?;
     checkout_root_hint(&registry, cwd)
 }
 
@@ -606,8 +606,11 @@ pub(super) fn checkout_root_hint(
 /// checkout must not capture a new child repository before Core's Git-bounded
 /// walk-up gets a chance to select `<child>/.orbit`. An explicit path override
 /// rooted inside the child repository remains authoritative.
-pub(super) fn bootstrap_workspace_root_hint(cwd: &Path) -> Option<WorkspaceRootHint> {
-    let registry = workspace_registry::load_registry().ok()?;
+pub(super) fn bootstrap_workspace_root_hint(
+    env: &orbit_common::Env,
+    cwd: &Path,
+) -> Option<WorkspaceRootHint> {
+    let registry = workspace_registry::load_registry(env).ok()?;
     let checkout = workspace_registry::find_checkout_by_path(&registry, cwd)?;
     if checkout_crosses_nested_git_boundary(checkout, cwd) {
         return None;
@@ -621,18 +624,18 @@ pub(super) fn checkout_crosses_nested_git_boundary(
     checkout: &WorkspaceCheckout,
     cwd: &Path,
 ) -> bool {
-    let cwd = canonical_or_original(cwd);
+    let cwd = canonical_path(cwd);
     let Some(git_root) = cwd.ancestors().find(|ancestor| {
         let git_marker = ancestor.join(".git");
         git_marker.is_dir() || git_marker.is_file()
     }) else {
         return false;
     };
-    let git_root = canonical_or_original(git_root);
+    let git_root = canonical_path(git_root);
 
     !std::iter::once(&checkout.repo_root)
         .chain(&checkout.path_overrides)
-        .map(|root| canonical_or_original(root))
+        .map(|root| canonical_path(root))
         .any(|root| cwd.starts_with(&root) && root.starts_with(&git_root))
 }
 
@@ -647,10 +650,10 @@ pub(crate) fn select_workspace_for_cwd_and_roots(
     roots: &OrbitRuntimeRoots,
     registry: &WorkspaceRegistry,
 ) -> Result<Option<ResolvedWorkspaceSelection>, OrbitError> {
-    let shared = canonical_or_original(&roots.shared_root);
+    let shared = canonical_path(&roots.shared_root);
 
     if let Some(checkout) = workspace_registry::find_checkout_by_path(registry, cwd)
-        && canonical_or_original(&checkout.orbit_dir) == shared
+        && canonical_path(&checkout.orbit_dir) == shared
         && let Some(workspace) =
             workspace_registry::find_workspace_by_id(registry, &checkout.workspace_id)
     {
@@ -664,7 +667,7 @@ pub(crate) fn select_workspace_for_cwd_and_roots(
     // An explicit --root pins global_root to shared_root. In that mode an
     // orbit-dir-only fallback would silently select the first unrelated
     // checkout registered under the shared data directory.
-    if canonical_or_original(&roots.global_root) == shared {
+    if canonical_path(&roots.global_root) == shared {
         return Ok(None);
     }
 
@@ -679,10 +682,6 @@ pub(crate) fn select_workspace_for_cwd_and_roots(
     )
 }
 
-pub(super) fn canonical_or_original(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
 /// The registered checkout whose `.orbit` is the canonical `shared`, with its
 /// logical workspace. One canonicalization per checkout serves both the
 /// runtime binding and the replica-owner lookup of an open.
@@ -691,7 +690,7 @@ pub(super) fn registered_checkout_for_shared_root<'a>(
     shared: &Path,
 ) -> Option<(&'a Workspace, &'a WorkspaceCheckout)> {
     workspace_registry::local_workspaces(registry)
-        .find(|(_, checkout)| canonical_or_original(&checkout.orbit_dir) == shared)
+        .find(|(_, checkout)| canonical_path(&checkout.orbit_dir) == shared)
 }
 
 /// Assemble registry-derived facts at the existing runtime composition

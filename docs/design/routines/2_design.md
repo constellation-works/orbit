@@ -430,10 +430,7 @@ The others ship `enabled: false`.
 enabled hourly; [ORB-22804] retired it (template under `routines/retired/`, its
 `crew_performance_refresh_pipeline` job in `RETIRED_ROUTINE_JOBS`) with crew-performance
 weighting.
-[ORB-23115] added `crew_memory_dream.yaml`, seeded enabled: Monday 02:00 host-local,
-`missed_run: skip`, `overlap: forbid`, targeting `job:crew_memory_dream_pipeline`; [ORB-27813] retired it
-as a shipped default (template under `routines/retired/`, its `crew_memory_dream_pipeline` job still ships).
-Its action is its own gate and mints nothing while no memory experiment runs ([crew memory](../crew-memory/2_design.md) §6.1).
+The retired `crew_memory_dream` routine targeted the retired `crew_memory_dream_pipeline` job.
 [ORB-18378] added the disabled publication default: Sunday 04:47 host-local,
 `missed_run: skip`, `overlap: forbid`, owner-only, and a successful
 `publication_unbound` skip when no publication target is configured.
@@ -811,7 +808,8 @@ with the owner or every task's authoritative store reports it settled. A missing
 task or an unreachable owner leaves the worktree in place.
 
 A `config.toml` written before [ORB-12236] may still carry `[routines] role = "source"`;
-it loads with a warning for one release and selects nothing.
+it loads with an unknown-table warning and selects nothing. `orbit doctor` lists the
+table, and `orbit doctor --fix-retired-config-keys` removes it.
 
 Host identity is the one genuinely host-local datum: the `[machine]` table of the global
 `~/.orbit/config.toml` carries the generated `id` (the machine ID), the operator-chosen
@@ -1150,7 +1148,8 @@ manifest — narrows it: a definition the sync would leave exactly where it is c
 *delete or retarget* instead [DANI-10502]. The advice named on any surface is
 therefore always one that changes something.
 
-Legacy `[routines] role` and routine `hosts:` fields warn during their compatibility
+A legacy `[routines] role` table is an unknown table: it warns, selects nothing and is
+removed by the doctor repair. Routine `hosts:` fields warn during their compatibility
 window but no longer affect eligibility. Every registered owner checkout with an
 enabled host clock evaluates against its own store. Cron schedules are independent
 on each owner; delivery/state admission still requires the consumer's owner machine.
@@ -1245,7 +1244,7 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-25827] routed routine breaker reset and bypass through the shared routine-edit selection across CLI and dashboard.
 - [ORB-26124] served routine breaker `trial_phase` and `trial_expected_at` from the status payload instead of deriving them in the dashboard.
 - [ORB-26939] recorded `landed_commit` on local fast-forward merges so relation-only findings can verify covering commits.
-- [ORB-27813] retired `crew_memory_dream` as a shipped default; its job and activity still ship.
+- [ORB-27813] retired `crew_memory_dream` as a shipped default. Its job and activity were subsequently retired.
 - [ORB-27817] computed `orbit_default` from seeded filenames on `GET /api/routines` and `owner_only` rows and marked default routines on the dashboard.
 - [ORB-27908] kept Residents routine rows in sync with host-wide routine name collisions.
 - [ORB-28162] rejected host routine name collisions during workspace-scoped clock ticks.

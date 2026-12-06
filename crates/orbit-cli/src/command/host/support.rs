@@ -12,7 +12,7 @@ pub(super) const UNKNOWN: &str = "unknown";
 
 /// Run one host command and render what it produced.
 pub(super) fn run(command: Command) -> CommandOut {
-    match host::run(orbit_cmd::hosts::ports(), command).map_err(OrbitError::from)? {
+    match host::run(orbit_cmd::hosts::ports(), command)? {
         Outcome::Listed(list) => list_payload(list),
         Outcome::Shown(detail) => show_payload(*detail),
         Outcome::Changed(change) => change_payload(*change),

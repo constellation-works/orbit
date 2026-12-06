@@ -45,6 +45,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::run::AutoDrainRequest;
+use crate::app::task;
 use crate::application::workflow::CompletionPolicy;
 
 /// The keeper's identity: the routine name its drains' trigger records and
@@ -271,8 +272,7 @@ fn standing_drain_keeper_skip(
 
 /// Whether a `backlog` or `proposed` task is waiting.
 pub(crate) fn standing_drain_work_waiting(rt: &OrbitRuntime) -> Result<bool, OrbitError> {
-    Ok(rt
-        .list_task_metadata()?
+    Ok(task::list_task_metadata(rt)?
         .iter()
         .any(|task| matches!(task.status, TaskStatus::Backlog | TaskStatus::Proposed)))
 }

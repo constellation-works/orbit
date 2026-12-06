@@ -21,7 +21,7 @@ use super::fact::{Problem, Record, RegressionLink, Review, TaskFacts, filing_att
 use super::record::{Cause, label};
 use super::role::pilots::{Graded, costly_charge_detail, wait_charge_detail};
 use super::{AgentFacts, AgentRole, WindowBounds};
-use crate::application::task::FindingVerdict;
+use crate::app::task::FindingVerdict;
 
 /// What a problem counts against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

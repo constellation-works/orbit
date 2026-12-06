@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-auth: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-04
 tags: [architecture, orbit-auth]
 ---
 
@@ -30,7 +30,7 @@ Design intent: [docs/design/policy-sandbox/](../../docs/design/policy-sandbox/) 
 
 ## Ownership by module
 
-- `client_address`: The listener's client-address rule, the only reader of forwarding headers; imports `orbit-common` only.
+- `client_address`: The listener's client-address rule, the only reader of forwarding headers on the lease listener; imports `orbit-common` only.
 - `environment`: The execution-environment check every listener-user command and the listener run first; imports `orbit-common` only.
 - `limiter`: The bounded keyed request limiter and coalesced rejection audits; imports `std` and `chrono` only.
 - `scope`: Principals, classes, verbs, workspace scope, priority ceilings, `hard` permission, and the allow-or-deny decision with typed refusals; imports `chrono`, `orbit-common`, `orbit-types`, and `serde` only.

@@ -13,6 +13,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{FindingDisposition, REVIEW_REPORT_ARTIFACT, ReviewReport};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Words the offer uses when answering the option discards the candidate.
 const CANDIDATE_DISCARDED_PHRASE: &str = "candidate is discarded";
@@ -26,7 +27,6 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
     comments: &[TaskComment],
     manifest: Option<&[ArtifactManifestFileV2]>,
     requests: &mut [DecisionRequest],
-    observational: bool,
 ) -> Result<(), OrbitError> {
     for request in requests {
         if request.gate != DecisionGate::BlockTriage || request.state != DecisionRequestState::Open
@@ -41,12 +41,13 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
             else {
                 continue;
             };
-            if rt.rewrite_strands_candidate_with(
+            if task::rewrite_strands_candidate_with(
+                rt,
                 task,
                 Some(history),
                 rewrite.description.as_deref(),
                 rewrite.acceptance_criteria.as_deref(),
-                observational,
+                false,
             )? {
                 disclose_discard(answer);
             }
@@ -58,7 +59,7 @@ pub(in crate::app::task) fn add_candidate_disposition_answers_with(
         {
             continue;
         }
-        if !accept_findings_resumable_with(rt, task, history, comments, manifest, observational)? {
+        if !accept_findings_resumable_with(rt, task, history, comments, manifest)? {
             continue;
         }
         request.answers.push(accept_findings_answer());
@@ -72,9 +73,9 @@ pub(in crate::app::task) fn open_review_finding_lines(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Vec<String>, OrbitError> {
-    let history = rt.get_task_history(&task.id)?;
-    let comments = rt.get_task_comments(&task.id)?;
-    open_review_finding_lines_with(rt, task, &history, &comments, None, false)
+    let history = task::get_task_history(rt, &task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
+    open_review_finding_lines_with(rt, task, &history, &comments, None)
 }
 
 fn open_review_finding_lines_with(
@@ -83,7 +84,6 @@ fn open_review_finding_lines_with(
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
     manifest: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
 ) -> Result<Vec<String>, OrbitError> {
     let settlements = orbit_types::task::recorded_review_settlements(history, comments);
     if let Some((_, latest)) = settlements.last()
@@ -96,7 +96,7 @@ fn open_review_finding_lines_with(
             .map(|finding| finding.line.clone())
             .collect());
     }
-    review_report_open_lines_with(rt, &task.id, manifest, observational)
+    review_report_open_lines_with(rt, &task.id, manifest)
 }
 
 /// Whether accepting the open findings can resume `task`'s candidate.
@@ -107,19 +107,16 @@ fn accept_findings_resumable_with(
     history: &[TaskHistoryEntry],
     comments: &[TaskComment],
     manifest: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
 ) -> Result<bool, OrbitError> {
-    if rt.unsettled_run_with(task, observational)?.is_some()
-        || !rt.preserved_candidate_bound_with(task, Some(history), observational)?
+    if task::unsettled_run_with(rt, task, false)?.is_some()
+        || !task::preserved_candidate_bound_with(rt, task, Some(history), false)?
     {
         return Ok(false);
     }
-    if open_review_finding_lines_with(rt, task, history, comments, manifest, observational)?
-        .is_empty()
-    {
+    if open_review_finding_lines_with(rt, task, history, comments, manifest)?.is_empty() {
         return Ok(false);
     }
-    match rt.authenticate_published_backlog_return_with(task, Some(history), observational) {
+    match task::authenticate_published_backlog_return_with(rt, task, Some(history), false) {
         Ok(_) => Ok(true),
         Err(OrbitError::InvalidInput(_)) => Ok(false),
         Err(error) => Err(error),
@@ -130,17 +127,11 @@ fn review_report_open_lines_with(
     rt: &OrbitRuntime,
     task_id: &str,
     manifest: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
 ) -> Result<Vec<String>, OrbitError> {
     if manifest.is_some_and(|files| !files.iter().any(|file| file.path == REVIEW_REPORT_ARTIFACT)) {
         return Ok(Vec::new());
     }
-    let artifact = if observational {
-        rt.observe_task_artifact(task_id, REVIEW_REPORT_ARTIFACT)?
-    } else {
-        rt.get_task_artifact(task_id, REVIEW_REPORT_ARTIFACT)?
-    };
-    let Some(artifact) = artifact else {
+    let Some(artifact) = task::get_task_artifact(rt, task_id, REVIEW_REPORT_ARTIFACT)? else {
         return Ok(Vec::new());
     };
     let Ok(report) = ReviewReport::parse(&artifact.content) else {

@@ -81,6 +81,7 @@ mod settlement;
 mod settlement_review;
 mod single_pass;
 mod unavailable_hold;
+mod upgrade_readmission;
 mod usage_pressure;
 mod waiting;
 mod window_extension;
@@ -88,17 +89,13 @@ mod window_extension;
 mod worker_exit_settlement;
 mod worktree_gc;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_core::app::routine::{
     DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
 };
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -122,11 +119,18 @@ use orbit_types::workflow::{
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tempfile::TempDir;
 
 const OWNER: &str = "hm_owner";
+
 const FOLLOWER: &str = "hm_follower";
+
 const LEAF_JOB: &str = "task_claimed_pr_pipeline";
+
 const LOCAL_LEAF_JOB: &str = "task_claimed_local_pipeline";
 
 /// These fixtures exercise landing evidence, not elapsed subprocess budgets.
@@ -297,7 +301,8 @@ impl Wire {
                     sha256: sha256_hex(&artifact.content),
                 })
                 .collect();
-            self.owner.mutate_execution_claim(
+            task::mutate_execution_claim(
+                &self.owner,
                 Some(&context),
                 "validation-logs",
                 &ClaimMutation::Evidence(ClaimEvidence {
@@ -415,10 +420,12 @@ impl DrainOwnerTransport for Wire {
             && !*self.observe_handoffs.lock().unwrap()
             && let Some(handoff) = input["settlement"].get("AcceptHandoff")
             && handoff["candidate"]["delivery"]["kind"] != "no_diff"
-            && self.owner.inspect_execution_claims()?.iter().any(|state| {
-                state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
-                    && state.claim.phase.is_unsettled()
-            })
+            && task::inspect_execution_claims(&self.owner)?
+                .iter()
+                .any(|state| {
+                    state.claim.claim_id == input["claim_id"].as_str().unwrap_or_default()
+                        && state.claim.phase.is_unsettled()
+                })
         {
             self.accept(serde_json::from_value(handoff.clone()).unwrap())?;
             return Ok(json!({"phase": "handed_off"}));
@@ -630,16 +637,16 @@ fn backlog_task_with_input(
             json!({"id": id, "plan": "1. Change it.", "model": "codex"}),
         )
         .expect("plan");
-    owner
-        .update_task_as_human(
-            &id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("human approval");
+    task::update_task_as_human(
+        owner,
+        &id,
+        orbit_core::app::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("human approval");
     id
 }
 

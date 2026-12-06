@@ -76,8 +76,7 @@ allowed_internal_deps() {
       echo "orbit-agent orbit-common orbit-engine orbit-exec orbit-store orbit-tools orbit-types"
       ;;
     orbit-automation)
-      # The sweep pass re-exports the clock's tick budget [ORB-22688].
-      echo "orbit-clock orbit-common orbit-store orbit-types"
+      echo "orbit-common orbit-store orbit-types"
       ;;
     orbit-runtime)
       # The runtime kernel sits below Core's use cases. It reaches them only
@@ -275,6 +274,15 @@ def check_group(manifest, section, dependencies):
             failed = True
 
 
+def is_rusqlite(name, declaration):
+    package = declaration.get("package", name) if isinstance(declaration, dict) else name
+    if isinstance(declaration, dict) and declaration.get("workspace") is True:
+        inherited = workspace_deps.get(name)
+        if isinstance(inherited, dict):
+            package = inherited.get("package", package)
+    return package == "rusqlite"
+
+
 for raw_path in sys.argv[2:]:
     path = pathlib.Path(raw_path)
     manifest = path.relative_to(workspace_manifest.parent)
@@ -289,7 +297,7 @@ for raw_path in sys.argv[2:]:
     # (`[dependencies]` / `[build-dependencies]`).
     if crate_name not in ("orbit-store", "orbit-search", "orbit-auth", "orbit-common"):
         for section in ("dependencies", "build-dependencies"):
-            if "rusqlite" in data.get(section, {}):
+            if any(is_rusqlite(name, value) for name, value in data.get(section, {}).items()):
                 print(
                     f"{manifest}: {section}.rusqlite is forbidden outside "
                     "orbit-store, orbit-search, orbit-auth and orbit-common"
@@ -297,7 +305,7 @@ for raw_path in sys.argv[2:]:
                 failed = True
         for target, groups in data.get("target", {}).items():
             for section in ("dependencies", "build-dependencies"):
-                if "rusqlite" in groups.get(section, {}):
+                if any(is_rusqlite(name, value) for name, value in groups.get(section, {}).items()):
                     print(
                         f"{manifest}: target.{target}.{section}.rusqlite is forbidden outside "
                         "orbit-store, orbit-search, orbit-auth and orbit-common"
@@ -362,11 +370,11 @@ contracts_higher="${app_modules/|pull_drain/}"
 # inside `mod nested` in `application/probe.rs` land on `application`, so
 # they do not match `crate::adapter`. The same chain at file depth, or one
 # more `super` inside that module, does. Likewise `super::super::tag_instructions` inside
-# `mod nested` in `application/task/probe.rs` stays within `application::task`, a
+# `mod nested` in `application/task_bundle/probe.rs` stays within `application::task_bundle`, a
 # local path, while one more `super` there names `application::tag_instructions`.
 # With `$5` set to `include-tests`, also scan sibling test modules.
 super_chains_into() {
-  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" <<'PY'
+  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}" <<'PY'
 import pathlib
 import re
 import sys
@@ -375,6 +383,7 @@ app = pathlib.Path(sys.argv[1])
 module = sys.argv[2]
 upper = set(sys.argv[3].split("|"))
 crate_root = sys.argv[4] == "crate-root"
+module_value_collisions = set(sys.argv[7].split("|")) - {""}
 climb_target = [] if crate_root else [app.name]
 path_starts = ("super", "crate")
 token = re.compile(
@@ -385,6 +394,20 @@ token = re.compile(
     r"|::|[^\W\d]\w*|\S"
 )
 block_delimiter = re.compile(r"/\*|\*/")
+identifier = re.compile(r"[^\W\d]\w*")
+
+
+def name_at(tokens, index):
+    """Return the name at `index` and the index after it.
+
+    `r#name` stays split into `r`, `#` and `name` here, as `inline_module_suffixes`
+    expects. It names the same item as `name`, so the raw spelling joins back
+    [ORB-32630], as `module_paths_into` reads it [ORB-26107].
+    """
+    if (tokens[index][0] == "r" and index + 2 < len(tokens)
+            and tokens[index + 1][0] == "#" and identifier.fullmatch(tokens[index + 2][0])):
+        return tokens[index + 2][0], index + 3
+    return tokens[index][0], index + 1
 
 
 def code_tokens(source):
@@ -419,9 +442,12 @@ def use_tree(tokens, index, prefix=(), aliases=None):
     parent's name; a glob binds nothing).
     """
     paths = []
-    while index + 1 < len(tokens) and tokens[index + 1][0] == "::":
-        prefix += (tokens[index][0],)
-        index += 2
+    while index + 1 < len(tokens):
+        name, after = name_at(tokens, index)
+        if after >= len(tokens) or tokens[after][0] != "::":
+            break
+        prefix += (name,)
+        index = after + 1
     if index < len(tokens) and tokens[index][0] == "{":
         index += 1
         while index < len(tokens) and tokens[index][0] != "}":
@@ -434,12 +460,14 @@ def use_tree(tokens, index, prefix=(), aliases=None):
         if index < len(tokens) and tokens[index][0] == "}":
             index += 1
     elif index < len(tokens):
-        paths.append(prefix + (tokens[index][0],))
-        index += 1
+        name, index = name_at(tokens, index)
+        paths.append(prefix + (name,))
         if index < len(tokens) and tokens[index][0] == "as":
-            if aliases is not None and index + 1 < len(tokens):
-                aliases.append((paths[-1], tokens[index + 1][0]))
-            index += 2
+            index += 1
+            if index < len(tokens):
+                alias, index = name_at(tokens, index)
+                if aliases is not None:
+                    aliases.append((paths[-1], alias))
         elif aliases is not None:
             bound = paths[-1][-2:-1] if paths[-1][-1] == "self" else paths[-1][-1:]
             if bound and bound[0] != "*":
@@ -1213,6 +1241,20 @@ for path in paths:
         parts.pop()
     source = path.read_text()
     tokens = list(code_tokens(source))
+    if sys.argv[4] == "accessors":
+        for index, (name, start) in enumerate(tokens):
+            raw_identifier = (index >= 3 and tokens[index - 2][0] == "r"
+                              and tokens[index - 1][0] == "#")
+            receiver_index = index - 3 if raw_identifier else index - 1
+            if (name not in upper or index < 2 or index + 2 >= len(tokens)
+                    or receiver_index < 0 or tokens[receiver_index][0] != "."
+                    or tokens[index + 1][0] != "("
+                    or tokens[index + 2][0] != ")"):
+                continue
+            number = source.count("\n", 0, start) + 1
+            print(f"{path}:{number}:{source.splitlines()[number - 1]}")
+            failed = True
+        continue
     if sys.argv[4] == "named-path":
         prefixes = [tuple(name.split("::")) for name in upper]
         module_parts = crate_module_parts(path)
@@ -1282,7 +1324,16 @@ for path in paths:
 
         def matches(segments, at):
             def hit(candidate):
-                return any(candidate[:len(prefix)] == prefix for prefix in visible_prefixes(at))
+                # A crate-root glob `crate::*` names every root item, so it
+                # reaches a guarded prefix directly below the root:
+                # `pub use crate::*;` exposes `crate::TaskCoordination` and
+                # `crate::claim` [ORB-33167]. Nested globs such as
+                # `use crate::app::*;` stay governed by the named-path rules
+                # and the app-order guard.
+                root_glob = candidate[-1:] == ("*",) and candidate[:-1] == ("crate",)
+                return any(candidate[:len(prefix)] == prefix
+                           or (root_glob and len(prefix) == 2 and prefix[0] == "crate")
+                           for prefix in visible_prefixes(at))
             if hit(segments):
                 return True
             here = None if module_parts is None else [*module_parts, *suffixes[at]]
@@ -1338,6 +1389,15 @@ for path in paths:
                          and resolved[:depth] == climb_target
                          and len(resolved) > depth
                          and resolved[depth] in upper)
+            if named and crate_root:
+                # A further path segment resolves in the type namespace, where
+                # the declared module wins over a same-named value alias. A
+                # turbofish `<` applies to the value alias itself, so only a
+                # further identifier (or glob) traverses the module [ORB-32839].
+                root_path = absolute if segments[0] == "crate" else resolved
+                if (len(root_path) > 1 and root_path[0] in module_value_collisions
+                        and (root_path[1] == "*" or identifier.fullmatch(root_path[1]))):
+                    named = False
             if named:
                 number = source.count("\n", 0, start) + 1
                 print(f"{path}:{number}:{source.splitlines()[number - 1]}")
@@ -1397,6 +1457,15 @@ for module in alias.rs operation; do
     fail=1
   fi
 done
+# Layering builds ResolvedConfig through its admission constructors, so the
+# resolved view stays below it: `ResolvedConfig::load` is defined beside the
+# layered loader, and no production resolved module names layering, directly,
+# in a grouped `use`, under an alias, or through a crate-root re-export.
+config_layering_names='layering|ConfigFallback|ConfigValueSource|ConfigValueSourceKind|ConfigValueState|EffectiveConfig|EffectiveConfigValue|ShadowReason|ShadowedConfigValue|load_effective_config|load_layered_resolved|LoadedResolvedConfig'
+if ! super_chains_into "$config_src" resolved "$config_layering_names" crate-root; then
+  echo "orbit-config resolved must not name layering; define layered entry points in layering"
+  fail=1
+fi
 # [ORB-22707] The leaf also owns the typed path read, so it may use serde and
 # orbit-common's error and redaction, but never a sibling module.
 if dependency_matches -n '\b(crate|super|self)::|^[[:space:]]*extern crate[[:space:]]' "$config_src/document/paths.rs"; then
@@ -1682,7 +1751,42 @@ if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|com
   fail=1
 fi
 
-task_flows=(app/task/pilot app/task/decision app/task/decision_channel)
+# Every entry of `app/task` is a task flow, held to the lower-module rules
+# below, except the app's surface: its `mod.rs`, the command dispatch and read
+# models that may name higher apps, and its tests.
+task_surface=' audit.rs decision_dispatch.rs lifecycle.rs listing.rs mod.rs operation.rs projection.rs publication.rs read.rs show.rs surface.rs tests web.rs why_stuck.rs write.rs '
+if [[ ! -d "$core_src/app/task" ]]; then
+  echo "dependency scan path missing: $core_src/app/task" >&2
+  exit 1
+fi
+task_flows=()
+for task_entry in "$core_src"/app/task/*; do
+  [[ -e "$task_entry" ]] || continue
+  [[ "$task_surface" == *" ${task_entry##*/} "* ]] && continue
+  task_flows+=("app/task/${task_entry##*/}")
+done
+
+# [ORB-31629] The host and doctor apps name the browser kit through `orbit-exec`.
+# `crate::bootstrap::browser_kit` is a `test-support` fixture alias, so a production
+# path through it is the reversed `application -> bootstrap` edge. Only that path is
+# checked here: their other `crate::bootstrap` and `crate::composition` imports are
+# outside this change.
+for kit_app in host doctor; do
+  if [[ ! -d "$core_src/app/$kit_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$kit_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$kit_app" 'crate::bootstrap::browser_kit' named-path; then
+    echo "orbit-core app::${kit_app} must name the browser kit through orbit_exec, not crate::bootstrap::browser_kit"
+    fail=1
+  fi
+done
+
+# Skill owns discovery flows; bootstrap may call the skill app, never the reverse.
+if ! super_chains_into "$core_src" "app/skill" 'crate::bootstrap' named-path; then
+  echo "orbit-core app::skill must not depend on bootstrap"
+  fail=1
+fi
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
@@ -1700,12 +1804,7 @@ done
 # `app::automation`, which implements the port on `TaskPort` bound in
 # `app::port`; a path naming `app::automation` is the reintroduced edge. A call
 # to an inherent `OrbitRuntime` method that automation defines is the same
-# edge by name [ORB-22035].
-if ! super_chains_into "$app_src" task 'crate::app::automation' named-path ||
-  ! inherent_calls_into "$app_src" task app/automation '' '' "$core_src"; then
-  echo "orbit-core task must reach automation through task::TaskAutomationPort and must not call its inherent methods"
-  fail=1
-fi
+# edge by name [ORB-22035]. The task flow loop below checks both.
 
 # [ORB-17936] `task` is the lowest of the ten modules above contracts. It
 # reaches `job`, `app::review`, `unit::distributed`,
@@ -1739,42 +1838,15 @@ fi
 # only through `TaskExperimentPort`, bound in `app::port`. `app::agent` reads
 # task data for agent reporting, so task cannot call it directly.
 # The moved job flows are functions in `app::run`;
-# a `crate::app::run` path from task is the same upward edge.
-task_upper_modules='tag_instructions'
-# Same-named methods on other types are not upper inherent methods; only
-# the store read through `stores().tasks()` is allowed.
-task_upper_store_allowed='^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_start_requests\(\)'
-task_upper_paths="$(dependency_matches -n "crate::application::(${task_upper_modules})\\b" \
-  "$app_src/task" -g '*.rs' -g '!**/tests/**' || true)"
-if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
-  dependency_matches -n -U "crate::application::\\{[^}]*\\b(${task_upper_modules})\\b" \
-    "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" task "$task_upper_modules" \
-    "$task_upper_store_allowed" '' ||
-  ! inherent_calls_into "$app_src" task app/review \
-    "$task_upper_store_allowed" '' "$core_src" ||
-  ! super_chains_into "$app_src" task 'crate::app::run' named-path ||
-  ! super_chains_into "$app_src" task "$task_upper_modules"; then
-  echo "orbit-core task must reach job, review, distributed, pull_drain, sweep_filing and workspace_auto through its task ports, and must not name tag_instructions"
-  fail=1
-fi
+# a `crate::app::run` path from task is the same upward edge. The task flow
+# loop below checks each of these edges.
 
-if ! super_chains_into "$app_src" task 'crate::app::agent|crate::app::codebase' named-path; then
-  echo "orbit-core task must not reach app::agent and must reach app::codebase through task::TaskCodebasePort bound in app::port"
-  fail=1
-fi
-
-if ! super_chains_into "$app_src" task 'crate::app::resident|app::resident' named-path; then
-  echo "orbit-core task must reach app::resident only through task::TaskResidentPort bound in app::port"
-  fail=1
-fi
-
-# [ORB-28427] `notice`, `search`, `evolution` and `crew_memory` live in `app/`,
+# [ORB-28427] `notice`, `search` and `evolution` live in `app/`,
 # above `task`. `task` reaches `notice` and `evolution` only through
 # `TaskNoticePort` and `TaskEvolutionPort`, bound in `app/port.rs`, and must
-# never name any of those four apps directly. Like `resident`, those apps
+# never name any of those three apps directly. Like `resident`, those apps
 # must not import `adapter` or `bootstrap`.
-for moved_app in notice search evolution crew_memory resident; do
+for moved_app in notice search evolution resident; do
   if [[ ! -d "$core_src/app/$moved_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$moved_app" >&2
     exit 1
@@ -1784,21 +1856,68 @@ for moved_app in notice search evolution crew_memory resident; do
     fail=1
   fi
 done
-if ! super_chains_into "$app_src" task \
-  'crate::app::notice|crate::app::search|crate::app::evolution|crate::app::crew_memory|app::notice|app::search|app::evolution|app::crew_memory' \
-  named-path; then
-  echo "orbit-core task must reach app::notice and app::evolution through app::port, and must not name app::notice, app::search, app::evolution or app::crew_memory"
-  fail=1
-fi
 
-# Task flows retain the same lower-module rules after moving into the app.
-# The adjacent surface dispatch files may name higher apps.
-task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|crate::app::crew_memory|app::notice|app::search|app::evolution|app::crew_memory'
+# [ORB-31663] `task`, `auto_task`, `workspace` and `attention` once reached up
+# into the adapter for the tool host's task parsers and JSON projections, the
+# hub registry executor and the shell attention wait. Those now live in `app/`
+# (`app/task/{input,json}.rs`, `app/workspace/register/hub_registry.rs`,
+# `app/attention/wait.rs`), so none of the four may import `adapter` or call an
+# inherent `OrbitRuntime` method the adapter defines.
+for adapter_free_app in task auto_task workspace attention; do
+  if [[ ! -d "$core_src/app/$adapter_free_app" ]]; then
+    echo "dependency scan path missing: $core_src/app/$adapter_free_app" >&2
+    exit 1
+  fi
+  if ! super_chains_into "$core_src/app" "$adapter_free_app" 'crate::adapter' named-path ||
+    ! inherent_calls_into "$core_src/app" "$adapter_free_app" 'adapter' '' '' "$core_src"; then
+    echo "orbit-core app::${adapter_free_app} must not import adapter or call its inherent OrbitRuntime methods"
+    fail=1
+  fi
+done
+
+# Task flows keep the lower-module rules: none names a module above task,
+# whether `tag_instructions`, `app::automation`, `app::run`, `app::agent`,
+# `app::codebase`, `app::resident`, `app::notice`, `app::search`,
+# or `app::evolution`, or calls an inherent method that
+# `tag_instructions`, `app::automation` or `app::review` defines. The adjacent
+# surface dispatch files may name higher apps.
+task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|app::notice|app::search|app::evolution'
 for task_flow in "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path ||
     ! inherent_calls_into "$core_src" "$task_flow" \
       'application/tag_instructions|app/automation|app/review' '' '' "$core_src"; then
     echo "orbit-core ${task_flow//\//::} must reach the apps above task through task's ports bound in app::port, must not name tag_instructions, and must not call their inherent methods"
+    fail=1
+  fi
+done
+
+# Final recovery's sibling modules form a DAG [STD-02 §R39]: the shared
+# requeue count (`requeue_count`) and the unresumable-publication escalation
+# (`publication`) are leaves; the mechanical planners (`mechanical`) read only
+# them; `planning` calls the mechanical planners and the leaves; `apply` calls
+# `planning`. A `super::` chain, path or grouped tree that names a module above
+# or beside a unit is a reintroduced edge.
+# Bash 3.2 (macOS /bin/bash) has no associative arrays, so each unit's forbidden
+# peers come from a case table, as `allowed_internal_deps` does. An unknown unit
+# returns nonzero, which `set -e` turns into a failed guard.
+final_recovery_path='crate::app::task::final_recovery'
+final_recovery_forbidden_peers() {
+  case "$1" in
+    requeue_count) echo "apply|planning|mechanical|publication" ;;
+    publication) echo "apply|planning|mechanical|requeue_count" ;;
+    mechanical) echo "apply|planning" ;;
+    planning) echo "apply" ;;
+    *) return 1 ;;
+  esac
+}
+for unit in requeue_count publication mechanical planning; do
+  forbidden=""
+  peers="$(final_recovery_forbidden_peers "$unit")"
+  for peer in ${peers//|/ }; do
+    forbidden+="|${final_recovery_path}::${peer}"
+  done
+  if ! super_chains_into "$core_src" "app/task/final_recovery/${unit}.rs" "${forbidden#|}" named-path; then
+    echo "orbit-core final_recovery ${unit} must depend only on lower sibling modules: requeue_count and publication < mechanical < planning < apply"
     fail=1
   fi
 done
@@ -1837,7 +1956,7 @@ done
 # Lower application modules reach `app::review` only through the ports they
 # own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
 # `app::review` implements on adapters bound in app::port.
-for lower_module in application/contracts application/task "${task_flows[@]}" unit/crew_pool app/run; do
+for lower_module in application/contracts "${task_flows[@]}" unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::app::review' named-path; then
     echo "orbit-core ${lower_module//\//::} must not name app::review; use lower-owned ports bound in app::port"
     fail=1
@@ -1882,10 +2001,10 @@ guard_upper_layer() {
   fi
 }
 guard_upper_layer app/automation '' \
-  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary' \
+  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_claims' \
   "$core_src"
 guard_upper_layer app/review '' \
-  'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
+  'admission_claims|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
   "$core_src"
 
 # The moved pull drain still reaches the adapter through PullTransportPort and
@@ -1908,7 +2027,7 @@ fi
 # Existing run commands query or dispatch the higher drain units directly.
 # The app root also re-exports the distributed command types for surfaces.
 run_drain_commands='app/run/dashboard.rs|app/run/dashboard_drain.rs|app/run/drain.rs|app/run/inspection.rs|app/run/mod.rs|app/run/read.rs|app/run/show.rs|app/run/submission.rs'
-for lower_module in application/contracts application/task "${task_flows[@]}" unit/crew_pool app/run; do
+for lower_module in application/contracts "${task_flows[@]}" unit/crew_pool app/run; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path '' "$run_drain_commands"; then
     echo "orbit-core ${lower_module//\//::} must reach higher units through ports the lower module owns"
     fail=1
@@ -1923,7 +2042,7 @@ fi
 
 # Crew pools sit between task and run. Task still reaches crew selection
 # through TaskJobPort, whose job adapter delegates to unit::crew_pool.
-for lower_module in application/contracts application/task "${task_flows[@]}"; do
+for lower_module in application/contracts "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::crew_pool' named-path; then
     echo "orbit-core ${lower_module//\//::} must not name unit::crew_pool; task uses TaskJobPort"
     fail=1
@@ -2001,7 +2120,7 @@ if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstr
 fi
 
 experiment_path='crate::app::experiment'
-for experiment_consumer in application/task "${task_flows[@]}" application/tag_instructions.rs unit/crew_pool unit/distributed app/run; do
+for experiment_consumer in "${task_flows[@]}" application/tag_instructions.rs unit/crew_pool unit/distributed app/run; do
   if ! super_chains_into "$core_src" "$experiment_consumer" "$experiment_path" named-path '' app/run/dashboard.rs; then
     echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
@@ -2027,7 +2146,7 @@ for review_entry in "$core_src"/app/review/*; do
   [[ -e "$review_entry" && "${review_entry##*/}" != dashboard.rs ]] || continue
   review_landing_scan+=("app/review/${review_entry##*/}")
 done
-for lower_module in application/task "${task_flows[@]}" unit/crew_pool app/run ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
+for lower_module in "${task_flows[@]}" unit/crew_pool app/run ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::landing' named-path; then
     echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1
@@ -2061,6 +2180,20 @@ if ! super_chains_into "$core_src/app" auto_task 'crate::app::routine' named-pat
 fi
 if ! super_chains_into "$core_src/app" resident 'crate::app::routine' named-path; then
   echo "orbit-core app::resident must not name app::routine; use resident::ResidentRoutineStatusPort"
+  fail=1
+fi
+
+# [ORB-31022] The declared app order (docs/architecture/orbit-core.md, App
+# order) lists the apps each app and frame module names. Production code names
+# only those, and a row lists none it no longer names; a missing page, section
+# or app directory fails closed. A listed edge that points up the order stays
+# allowed and is counted by check-architecture-ratchet.py; the targeted
+# prohibitions above still apply.
+app_order_status=0
+app_order_output="$(python3 "$repo_root/scripts/app_order.py" check-names --root "$repo_root")" ||
+  app_order_status=$?
+if [[ "$app_order_status" -ne 0 ]]; then
+  printf '%s\n' "${app_order_output:-app order: check-names exited $app_order_status}"
   fail=1
 fi
 
@@ -2123,41 +2256,98 @@ if dependency_matches -n 'ResolvedConfig::load|ConfigRoots::' \
 fi
 
 # orbit-store is intentionally one crate, but its internal persistence graph
-# is directional: contract and shared fs mechanics are leaves; each driver is
-# isolated; task writes across drivers belong to the commit boundary.
+# is directional: contract is a leaf; each driver is
+# isolated; task writes across drivers belong to the commit boundary; the claim
+# rules sit above the boundary, the task store above both, and repositories
+# below all three.
 store_src="$repo_root/crates/orbit-store/src"
-if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
+# The claim unit's crate-root re-exports (`pub use claim::{…}` in lib.rs) are the
+# same edge as `crate::claim`, in every layer below the claim rules [ORB-33166].
+store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|crate::admission_refusal'
+# Claim snapshots use Store::read, so the lower Store facade must not point
+# back to claim-owned types through either the module or its crate-root exports.
+if ! super_chains_into "$store_src" store.rs "$store_claim_names" named-path; then
+  echo "orbit-store Store facade must not name claim rules"
+  fail=1
+fi
+
+# [ORB-33053] lib.rs also re-exports the task store and the commit boundary at
+# the crate root, so each ban names the root spelling as well as the owning
+# module.
+store_task_names='crate::task|crate::TaskV2Store|crate::CoordinatedWorkspaceBackends|crate::TaskArtifactRepository|crate::TaskDocumentRepository|crate::TaskHistoryRepository|crate::TaskReservationRepository|crate::WorkspaceTaskBackends'
+store_boundary_names='crate::boundary|crate::TaskCommitBoundary'
+
+# [ORB-33084] Contract, both drivers and the repositories sit below the claim
+# rules, so none of them may name `crate::claim` or its crate-root exports.
+if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path ||
   dependency_matches -n '\brusqlite\b' \
     "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
-  echo "orbit-store contract must not import persistence implementations"
+  echo "orbit-store contract must not import persistence implementations, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|crate::Store|crate::StoreTx' named-path; then
-  echo "orbit-store file driver must not import SQLite, repositories, migrations, or the task boundary"
+if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::Store|crate::StoreTx" named-path; then
+  echo "orbit-store file driver must not import SQLite, repositories, migrations, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::migrate|crate::boundary' named-path; then
-  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, or the task boundary"
+if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|${store_boundary_names}|${store_claim_names}|${store_task_names}" named-path; then
+  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path; then
-  echo "orbit-store filesystem primitives must not import drivers or orchestration"
+if ! super_chains_into "$store_src" repository "${store_boundary_names}|${store_claim_names}|${store_task_names}|crate::migrate" named-path include-tests; then
+  echo "orbit-store repository must not import the task boundary, claim rules, the task store or migrations"
+  fail=1
+fi
+
+if ! super_chains_into "$store_src" boundary "${store_claim_names}|${store_task_names}|crate::migrate" named-path include-tests; then
+  echo "orbit-store boundary must not import claim rules, the task store or migrations"
+  fail=1
+fi
+
+if ! super_chains_into "$store_src" claim "${store_task_names}|crate::migrate" named-path include-tests; then
+  echo "orbit-store claim rules must not import the task store or migrations"
+  fail=1
+fi
+
+if ! super_chains_into "$store_src" repository/task_bundle "${store_boundary_names}|crate::migrate|crate::claim" named-path include-tests; then
+  echo "orbit-store task bundle repository must not import the task boundary or migrations"
   fail=1
 fi
 
 for retired_path in \
+  "$store_src/boundary/journal" \
+  "$store_src/boundary/v2_bundle.rs" \
+  "$store_src/boundary/import.rs" \
+  "$store_src/boundary/restore.rs" \
+  "$store_src/boundary/reindex.rs" \
+  "$store_src/boundary/v2" \
+  "$store_src/boundary/operations.rs" \
+  "$store_src/boundary/coordination" \
   "$store_src/backend" \
   "$store_src/contracts" \
+  "$store_src/compose" \
   "$store_src/file" \
+  "$store_src/fs" \
   "$store_src/sqlite" \
   "$store_src/state_io" \
   "$store_src/task_migration" \
   "$store_src/workflow"; do
   if [[ -e "$retired_path" ]]; then
     echo "retired orbit-store ownership path still exists: $retired_path"
+    fail=1
+  fi
+done
+
+# A `schema/` directory holds only schema: `mod.rs` is the ordered step list
+# and defines no function, struct or enum. The code that opens a database, runs
+# or reads its ledger or reports compatibility sits in the driver directory
+# beside `schema/`.
+for schema_mod in "$store_src"/driver/sqlite/*/schema/mod.rs; do
+  [[ -f "$schema_mod" ]] || continue
+  if grep -nE '^(pub(\([^)]*\))? )?(const )?(fn|struct|enum) ' "$schema_mod"; then
+    echo "orbit-store schema/mod.rs must define no fn, struct or enum; move it beside schema/: $schema_mod"
     fail=1
   fi
 done
@@ -2373,6 +2563,45 @@ for consumer in checks base push.rs claim/published.rs candidate_resume; do
   fi
 done
 
+# Keep the shared check dependencies directed toward lower modules. The
+# matching order is documented in docs/architecture/orbit-engine.md.
+check_module_order() {
+  local root="$1" prefix="$2" higher="" tier unit peer forbidden
+  shift 2
+  for tier in "$@"; do
+    for unit in $tier; do
+      if [[ -f "$root/$unit.rs" && ! -s "$root/$unit.rs" ]]; then
+        continue
+      fi
+      forbidden="$higher"
+      for peer in $tier; do
+        if [[ "$peer" != "$unit" ]]; then
+          forbidden+="|${prefix}::${peer}"
+        fi
+      done
+      if [[ -n "$forbidden" ]] &&
+        ! super_chains_into "$root" "$unit" "${forbidden#|}" named-path; then
+        echo "orbit-engine checks ${unit} must depend on lower modules in ${root##*/}"
+        fail=1
+      fi
+    done
+    for unit in $tier; do
+      higher+="|${prefix}::${unit}"
+    done
+  done
+}
+
+checks_path='crate::executor::automation::vcs::checks'
+check_module_order "$vcs_src/checks" "$checks_path" \
+  'recovery' 'head inherited rerun review_watch' \
+  'annotations base_tip classify dependency_excerpt rerun_diagnostic' \
+  'log suspect failure_ledger' 'jobs' \
+  'base_update changed_path failure history log_cache read_wait rerun_request'
+check_module_order "$vcs_src/checks/rerun" "$checks_path::rerun" \
+  'classification plan' 'unreadable_log' 'send' 'conclusion step'
+check_module_order "$vcs_src/checks/recovery" "$checks_path::recovery" \
+  'act' 'classify' 'dependency state'
+
 # The RuntimeHost port owns its dispatch contracts below activity execution.
 # Include test-support and test fixtures; paths into orbit-types' workflow
 # modules remain legal. The contract leaf must name no engine module at all.
@@ -2525,6 +2754,17 @@ for module in mcp plugin; do
   fi
 done
 
+# [ORB-31886] `mcp` imports `mcp_result` (the result mapping and manifest
+# check), and `McpExpectedTool` lives in `mcp_result` because both units need
+# it. The lower unit must not name `mcp`, or the pair forms an import cycle
+# (STD-02 R39). The `McpBackend` check covers the `pub use mcp::McpBackend`
+# re-export in `plugin/mod.rs`: a `super::McpBackend` edge resolves to `mcp`
+# without spelling it [ORB-32023].
+if ! module_paths_into "$tools_src/plugin" mcp_result.rs mcp McpBackend; then
+  echo "orbit-tools plugin mcp_result.rs must not name mcp or McpBackend; shared items belong in mcp_result.rs"
+  fail=1
+fi
+
 # [ORB-28388, ORB-28389] orbit-runtime layers: `base` names none of `stored`,
 # `host` or `run` (or their crate-root re-exports); `stored` names only `base`
 # among the four layers; `host` names only `base` and `stored` and never `run`.
@@ -2545,6 +2785,533 @@ if ! super_chains_into "$runtime_src" stored \
 fi
 if ! super_chains_into "$runtime_src" host "$runtime_run_names" crate-root; then
   echo "orbit-runtime host must not name run"
+  fail=1
+fi
+
+# The builder is composition-only: a lower layer must not name it, nor an item
+# it owns that `lib.rs` re-exports at the crate root (`crate::Name` resolves to
+# `builder::Name`). An alias of the builder module itself (`pub use
+# crate::builder as Name;`) is one of those names too [ORB-32629]. The names
+# are derived from `lib.rs`, including chains through root aliases, so a new
+# builder export is covered without being listed. A re-export of an item
+# another layer owns, such as `base::binding`, stays legal. A glob re-export
+# of the builder cannot be enumerated and fails the guard.
+if [[ -f "$runtime_src/lib.rs" ]]; then
+  runtime_builder_info="$(python3 - "$runtime_src/lib.rs" <<'PY'
+import pathlib, re, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+# Expand each use tree with its prefix, preserving the bound name of aliases.
+# Ignore comments and string literals so examples do not become exports.
+token = re.compile(
+    r"(?P<line>//[^\n]*)|(?P<block>/\*)"
+    r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
+    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*"'
+    r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^'\\\n])')"
+    r"|::|r\#[^\W\d]\w*|[^\W\d]\w*|\S"
+)
+tokens = []
+index = 0
+while match := token.search(source, index):
+    index = match.end()
+    if match.lastgroup in ("line", "literal"):
+        continue
+    if match.group("block") is not None:
+        depth = 1
+        while depth and (delimiter := re.search(r"/\*|\*/", source[index:])):
+            depth += 1 if delimiter.group() == "/*" else -1
+            index += delimiter.end()
+        if depth:
+            break
+    elif match.group("raw") is not None:
+        end = source.find('"' + match.group("hashes"), index)
+        if end == -1:
+            break
+        index = end + 1 + len(match.group("hashes"))
+    else:
+        tokens.append(match.group())
+
+
+def use_tree(index, prefix=()):
+    while index + 1 < len(tokens) and tokens[index + 1] == "::":
+        prefix += (tokens[index].removeprefix("r#"),)
+        index += 2
+    if index < len(tokens) and tokens[index] == "{":
+        index += 1
+        while index < len(tokens) and tokens[index] != "}":
+            index = use_tree(index, prefix)
+            if index < len(tokens) and tokens[index] == ",":
+                index += 1
+            else:
+                break
+        return index + 1
+    if index >= len(tokens):
+        return index
+    path = prefix + (tokens[index].removeprefix("r#"),)
+    index += 1
+    bound = path[-2] if path[-1] == "self" and len(path) > 1 else path[-1]
+    if index + 1 < len(tokens) and tokens[index] == "as":
+        bound = tokens[index + 1].removeprefix("r#")
+        index += 2
+    # In `lib.rs`, `crate::`, `self::` and a bare path all name the crate root.
+    relative = path
+    while relative[:1] in (("crate",), ("self",)) and len(relative) > 1:
+        relative = relative[1:]
+    bindings.append((relative, bound))
+    return index
+
+
+bindings = []
+root_modules = set()
+
+
+def strip_raw_identifier(token):
+    # Raw identifiers (`r#any`, `r#cfg`) name the same item as the plain
+    # spelling, so cfg classifiers must compare the stripped form [ORB-33176].
+    return token[2:] if token.startswith("r#") else token
+
+
+def cfg_attribute_gates(attribute):
+    # `attribute` holds the tokens between `[` and `]`. Returns True when the
+    # attribute can make its item absent from some configuration.
+    # A predicate list may end in a comma at any nesting depth, so drop each
+    # comma that directly precedes a closing parenthesis before comparing.
+    # Raw identifiers name the same attribute or operator as the plain
+    # spelling, so compare the stripped form.
+    attribute = [strip_raw_identifier(token) for token in attribute]
+    attribute = [
+        token for at, token in enumerate(attribute)
+        if not (token == "," and attribute[at + 1:at + 2] == [")"])]
+    always_present = (
+        ["cfg", "(", "all", "(", ")", ")"],
+        ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
+    )
+    if attribute[:2] == ["cfg", "("]:
+        return attribute not in always_present
+    # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the predicate
+    # holds, so an item with any non-trivial inner cfg is absent from some
+    # configuration, even beside a literal always-present cfg.
+    return attribute[:2] == ["cfg_attr", "("] and any(
+        attribute[at:at + 2] == ["cfg", "("]
+        and not any(
+            attribute[at:at + len(gate)] == gate for gate in always_present
+        )
+        for at in range(2, len(attribute)))
+
+
+def cfg_gates_module(index):
+    # A cfg attribute makes the declaration conditional: it is absent from at
+    # least one configuration, such as `cfg(any())` everywhere or `cfg(test)`
+    # in production. Rust then resolves the same name through an active `use`
+    # alias in that configuration, so a conditional module must not hide the
+    # alias from the fixed-point builder alias resolver below. `cfg(all())`
+    # and `cfg(not(any()))` hold in every configuration, so the module is always
+    # declared and keeps
+    # the type namespace of a same-named value alias [ORB-33008].
+    return any(cfg_attribute_gates(attribute) for attribute in item_attributes(index))
+
+
+def cfg_predicate_value(attribute, at=0):
+    # Constant-fold the cfg predicate that starts at `attribute[at]`. Returns
+    # `(value, next)`: True or False when every configuration agrees (`all()`,
+    # `any()`, `not(..)`, `true`, `false` and trailing commas fold), None when
+    # it depends on the build (`test`, `feature = ".."`) or cannot be parsed.
+    stack = []
+    while True:
+        has_value = True
+        if at >= len(attribute):
+            return None, at
+        name = strip_raw_identifier(attribute[at])
+        at += 1
+        if attribute[at:at + 1] == ["="]:
+            # The string literal after `=` was dropped by the tokenizer.
+            value, at = None, at + 1
+        elif attribute[at:at + 1] == ["("]:
+            stack.append((name, []))
+            at += 1
+            if attribute[at:at + 1] != [")"]:
+                continue
+            value = None  # The empty list is folded below.
+            has_value = False
+        else:
+            value = {"true": True, "false": False}.get(name)
+
+        while stack:
+            name, values = stack[-1]
+            if has_value:
+                values.append(value)
+                if attribute[at:at + 1] == [","]:
+                    at += 1
+                elif attribute[at:at + 1] != [")"]:
+                    return None, len(attribute)
+            if attribute[at:at + 1] != [")"]:
+                break
+            at += 1
+            stack.pop()
+            if name == "any":
+                value = (True if True in values
+                         else False if all(entry is False for entry in values) else None)
+            elif name == "all":
+                value = (False if False in values
+                         else True if all(entry is True for entry in values) else None)
+            elif name == "not" and len(values) == 1 and values[0] is not None:
+                value = not values[0]
+            else:
+                value = None
+            has_value = True
+        else:
+            return value, at
+
+
+def applied_cfg_values(attribute):
+    # Yield the folded value of every `cfg(..)` the attribute always applies:
+    # itself, or the ones inside a `cfg_attr(<always true>, ..)`.
+    # Raw identifiers name the same attribute as the plain spelling.
+    head = [strip_raw_identifier(token) for token in attribute[:2]]
+    if head == ["cfg", "("] and attribute[-1:] == [")"]:
+        yield cfg_predicate_value(attribute[2:-1])[0]
+    elif head == ["cfg_attr", "("] and attribute[-1:] == [")"]:
+        inner = attribute[2:-1]
+        condition, at = cfg_predicate_value(inner)
+        if condition is not True or inner[at:at + 1] != [","]:
+            return
+        depth = 0
+        start = at + 1
+        for cursor in range(start, len(inner) + 1):
+            if cursor < len(inner) and inner[cursor] in ("(", "[", "{"):
+                depth += 1
+            elif cursor < len(inner) and inner[cursor] in (")", "]", "}"):
+                depth -= 1
+            elif depth == 0 and (cursor == len(inner) or inner[cursor] == ","):
+                if cursor > start:
+                    yield from applied_cfg_values(inner[start:cursor])
+                start = cursor + 1
+
+
+def attributes_remove_item(attributes):
+    # An item whose attributes always apply a cfg that is false in every
+    # configuration never exists, nor does anything inside it. This covers
+    # `cfg(any())`, `cfg(not(all()))`, trailing commas, `cfg(false)` and an
+    # always-applied `cfg_attr(all(), cfg(any()))`.
+    return any(value is False
+               for attribute in attributes
+               for value in applied_cfg_values(attribute))
+
+
+def cfg_removes_item(index):
+    return attributes_remove_item(item_attributes(index))
+
+
+def item_attributes(index):
+    # Yield the token lists of the attributes directly preceding the item whose
+    # keyword is at `index`, nearest first, skipping a `pub`/`pub(...)` prefix.
+    item_start = index
+    if item_start and tokens[item_start - 1] == ")":
+        depth = 0
+        for cursor in range(item_start - 1, -1, -1):
+            if tokens[cursor] == ")":
+                depth += 1
+            elif tokens[cursor] == "(":
+                depth -= 1
+                if depth == 0:
+                    if cursor and tokens[cursor - 1] == "pub":
+                        item_start = cursor - 1
+                    break
+    elif item_start and tokens[item_start - 1] == "pub":
+        item_start -= 1
+
+    while item_start and tokens[item_start - 1] == "]":
+        end = item_start - 1
+        depth = 0
+        opening = None
+        for cursor in range(end, -1, -1):
+            if tokens[cursor] == "]":
+                depth += 1
+            elif tokens[cursor] == "[":
+                depth -= 1
+                if depth == 0:
+                    opening = cursor
+                    break
+        if opening is None or opening == 0 or tokens[opening - 1] != "#":
+            return
+        yield tokens[opening + 1:end]
+        item_start = opening - 1
+
+
+def inner_attributes(opening):
+    # Yield the token lists of the inner attributes at the start of the body
+    # that opens at `opening`. An unterminated attribute ends the walk with
+    # None so callers can treat the body as unparseable.
+    cursor = opening + 1
+    while tokens[cursor:cursor + 3] == ["#", "!", "["]:
+        depth = 0
+        end = None
+        for position in range(cursor + 2, len(tokens)):
+            if tokens[position] == "[":
+                depth += 1
+            elif tokens[position] == "]":
+                depth -= 1
+                if depth == 0:
+                    end = position
+                    break
+        if end is None:
+            yield None
+            return
+        yield tokens[cursor + 3:end]
+        cursor = end + 1
+
+
+def inner_cfg_gates_body(opening):
+    # Inner attributes at the start of a module body configure the module
+    # itself, so `mod name { #![cfg(any())] ... }` is absent from some
+    # configuration just as an outer cfg on the declaration would be.
+    return any(attribute is not None and cfg_attribute_gates(attribute)
+               for attribute in inner_attributes(opening))
+
+
+def inner_cfg_removes_body(opening):
+    # The same inner attributes remove the module from every configuration.
+    return attributes_remove_item(
+        attribute for attribute in inner_attributes(opening) if attribute is not None)
+
+
+# Recognize the simple item-forwarding macro form without treating arbitrary
+# macro arguments as exports. In particular, `stringify!` does not emit items.
+def forwarder_name(cursor):
+    head = tokens[cursor:cursor + 7]
+    if head[:2] != ["macro_rules", "!"] or head[3:6] != ["{", "(", "$"]:
+        return None
+    variable = head[6]
+    # The `;` after the transcriber is optional before the closing brace.
+    if tokens[cursor + 7:cursor + 16] == [
+        ":", "item", ")", "=", ">", "{", "$", variable, "}",
+    ] and (tokens[cursor + 16:cursor + 17] == ["}"]
+           or tokens[cursor + 16:cursor + 18] == [";", "}"]):
+        return head[2]
+    return None
+
+
+def has_macro_export(cursor):
+    # True when `#[macro_export]` (with or without arguments) is among the
+    # attributes directly preceding the item that starts at `cursor`.
+    while cursor and tokens[cursor - 1] == "]":
+        depth = 0
+        for position in range(cursor - 1, -1, -1):
+            if tokens[position] == "]":
+                depth += 1
+            elif tokens[position] == "[":
+                depth -= 1
+                if depth == 0:
+                    if position == 0 or tokens[position - 1] != "#":
+                        return False
+                    if tokens[position + 1:position + 2] == ["macro_export"]:
+                        return True
+                    cursor = position - 1
+                    break
+        else:
+            return False
+    return False
+
+
+def is_macro_use_module(opening):
+    # `#[macro_use] mod name {` keeps the module's macro_rules in textual scope
+    # after the module, so they behave like crate-root definitions.
+    if opening < 2 or tokens[opening - 2] != "mod":
+        return False
+    item_start = opening - 2
+    if item_start and tokens[item_start - 1] == ")":
+        depth = 0
+        for cursor in range(item_start - 1, -1, -1):
+            if tokens[cursor] == ")":
+                depth += 1
+            elif tokens[cursor] == "(":
+                depth -= 1
+                if depth == 0:
+                    if cursor and tokens[cursor - 1] == "pub":
+                        item_start = cursor - 1
+                    break
+    elif item_start and tokens[item_start - 1] == "pub":
+        item_start -= 1
+    while item_start and tokens[item_start - 1] == "]":
+        end = item_start - 1
+        depth = 0
+        for cursor in range(end, -1, -1):
+            if tokens[cursor] == "]":
+                depth += 1
+            elif tokens[cursor] == "[":
+                depth -= 1
+                if depth == 0:
+                    if cursor == 0 or tokens[cursor - 1] != "#":
+                        return False
+                    if tokens[cursor + 1:cursor + 2] == ["macro_use"]:
+                        return True
+                    item_start = cursor - 1
+                    break
+        else:
+            return False
+    return False
+
+# Only `use` items at the crate root bind crate-root names. A `use` inside an
+# inline module (or any brace block) binds its names there, so it must not
+# widen the crate-root builder set, and neither does a `use` token inside a
+# macro invocation such as `stringify!(pub use crate::builder as Name;)`.
+# Braces inside a collected crate-root `use` tree are skipped with the tree;
+# other braces, parentheses and brackets track nesting depth.
+# Item forwarders follow Rust's textual `macro_rules!` scope: only a definition
+# at the crate root (or in a `#[macro_use]` module chain) before the call is
+# visible there, and a later same-named definition shadows an earlier one.
+# A same-spelled macro private to another module is not the root forwarder.
+# A `#[macro_export]` forwarder, wherever it is defined, also binds its name in
+# the crate-root path namespace, so a qualified `crate::name!` or `self::name!`
+# call resolves to it regardless of textual scope or order.
+# Only a definition the compiler sees installs that binding: tokens under
+# `stringify!` are a string, and a module (or macro) whose cfg is false in every
+# configuration, by an outer or leading inner attribute, never exists, so
+# neither registers an export.
+exported_macros = set()
+inert_scopes = []
+for position, value in enumerate(tokens):
+    if value in ("{", "(", "["):
+        inert_scopes.append(
+            (position >= 2 and tokens[position - 1] == "!"
+             and tokens[position - 2] == "stringify")
+            or (value == "{" and position >= 2 and tokens[position - 2] == "mod"
+                and (cfg_removes_item(position - 2)
+                     or inner_cfg_removes_body(position))))
+    elif value in ("}", ")", "]"):
+        if inert_scopes:
+            inert_scopes.pop()
+    elif (value == "macro_rules" and not any(inert_scopes)
+            and has_macro_export(position) and not cfg_removes_item(position)):
+        name = forwarder_name(position)
+        if name is not None:
+            exported_macros.add(name)
+# A `#[cfg(...)]` definition may be absent from some configuration, such as
+# `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
+# non-forwarder definition does not shadow it. The same holds for a definition
+# inside a `#[macro_use]` module whose declaration or body is gated, by an outer
+# attribute or a leading inner `#![cfg]`: the whole module may be absent, so its
+# non-forwarder macros never shadow, however they are gated themselves.
+item_macros = set()
+visible_scopes = []
+gated_scopes = []
+depth = 0
+index = 0
+forwarded_end = None
+while index < len(tokens):
+    value = tokens[index]
+    if (value == "macro_rules" and all(visible_scopes)
+            and not cfg_removes_item(index)):
+        name = forwarder_name(index)
+        if name is not None:
+            item_macros.add(name)
+        elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
+                and not any(gated_scopes) and not cfg_gates_module(index)):
+            item_macros.discard(tokens[index + 2])
+    qualified = (index >= 2 and tokens[index - 1] == "::"
+                 and tokens[index - 2] in ("crate", "self")
+                 and (index < 3 or tokens[index - 3] != "::"))
+    unqualified = index == 0 or tokens[index - 1] != "::"
+    if (depth == 0 and index + 2 < len(tokens)
+            and ((unqualified and value in item_macros)
+                 or (qualified and value in exported_macros))
+            and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
+        opening = tokens[index + 2]
+        closing = {"(": ")", "[": "]", "{": "}"}[opening]
+        nesting = 1
+        end = index + 3
+        while end < len(tokens) and nesting:
+            nesting += (tokens[end] == opening) - (tokens[end] == closing)
+            end += 1
+        if nesting == 0:
+            forwarded_end = end - 1
+            index += 3
+            continue
+    if index == forwarded_end:
+        forwarded_end = None
+        index += 1
+        continue
+    # An inline root module whose body opens with a gating inner cfg, such as
+    # `#![cfg(test)]` beside an always-true outer cfg, is absent from some
+    # configuration too, so it is not an always-declared root module [ORB-33172].
+    if (value == "mod" and depth == 0 and index + 1 < len(tokens)
+            and not cfg_gates_module(index)
+            and not (tokens[index + 2:index + 3] == ["{"] and inner_cfg_gates_body(index + 2))):
+        root_modules.add(tokens[index + 1].removeprefix("r#"))
+    if value == "use" and depth == 0:
+        end = use_tree(index + 1)
+        index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
+        continue
+    if value in ("{", "(", "["):
+        depth += 1
+        visible_scopes.append(
+            value == "{" and is_macro_use_module(index)
+            and not cfg_removes_item(index - 2) and not inner_cfg_removes_body(index))
+        gated_scopes.append(visible_scopes[-1] and (
+            cfg_gates_module(index - 2) or inner_cfg_gates_body(index)))
+    elif value in ("}", ")", "]"):
+        depth = max(0, depth - 1)
+        if visible_scopes:
+            visible_scopes.pop()
+            gated_scopes.pop()
+    index += 1
+# Resolve all root bindings to a fixed point: a later binding can provide an
+# alias used by an earlier one, and any number of aliases can form a chain.
+# A declared root module occupies the type namespace. A builder function can
+# share its spelling in the value namespace, but cannot make paths through that
+# module builder-owned. The builder module itself is the initial exception.
+names = {"builder"}
+while True:
+    previous = len(names)
+    for relative, bound in bindings:
+        if (relative and relative[0] in names
+                and (relative[0] == "builder" or relative[0] not in root_modules)):
+            if relative[-1] == "*":
+                print("builder glob re-export", file=sys.stderr)
+                sys.exit(1)
+            if bound != "_":
+                names.add(bound)
+    if len(names) == previous:
+        break
+print("|".join(sorted(names)) + ":" + "|".join(sorted((names & root_modules) - {"builder"})))
+PY
+)" || {
+    echo "orbit-runtime lib.rs must not glob re-export builder: name each item so lower layers cannot reach it"
+    fail=1
+    runtime_builder_info=builder:
+  }
+else
+  runtime_builder_info=builder:
+fi
+runtime_builder_names="${runtime_builder_info%%:*}"
+runtime_builder_module_collisions="${runtime_builder_info#*:}"
+
+# Inherent methods can hide upward edges from module-path scans. Check
+# accessor dispatch as well as the composition-only builder module.
+for layer in base stored host; do
+  case "$layer" in
+    base) forbidden_accessors='stored|stored_mut|host|host_mut|run|run_mut' ;;
+    stored) forbidden_accessors='host|host_mut|run|run_mut|task_pr_forge' ;;
+    host) forbidden_accessors='run|run_mut' ;;
+  esac
+  if ! super_chains_into "$runtime_src" "$layer" "$runtime_builder_names" crate-root include-tests "" "$runtime_builder_module_collisions"; then
+    echo "orbit-runtime ${layer} must not name builder or its crate-root re-exports"
+    fail=1
+  fi
+  if ! super_chains_into "$runtime_src" "$layer" "$forbidden_accessors" accessors include-tests; then
+    echo "orbit-runtime ${layer} must not call upward layer accessors"
+    fail=1
+  fi
+done
+
+# orbit-mcp keeps tool-name translation below both the adapter and error
+# renderer. Neither shared leaf may reach back into its consumers.
+mcp_src="$repo_root/crates/orbit-mcp/src"
+if ! module_paths_into "$mcp_src" error.rs adapter; then
+  echo "orbit-mcp error must not import adapter"
+  fail=1
+fi
+if ! module_paths_into "$mcp_src" name_map.rs 'adapter|error'; then
+  echo "orbit-mcp name_map must not import adapter or error"
   fail=1
 fi
 

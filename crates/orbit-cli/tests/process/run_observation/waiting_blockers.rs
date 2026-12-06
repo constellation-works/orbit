@@ -1,6 +1,7 @@
 //! Waiting-task diagnostics name the blockers without changing JSON records.
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
 use serde_json::json;
@@ -43,8 +44,9 @@ fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {
                       files: &[&str],
                       dependencies: Vec<orbit_types::identity::OrbitId>,
                       tags: &[&str]| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Waiting task observation fixture".into(),
                 acceptance_criteria: vec!["Blocker is observable".into()],
@@ -56,9 +58,10 @@ fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {
                 dependencies,
                 tags: tags.iter().map(ToString::to_string).collect(),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
     let add = |title: &str, status, files: &[&str], dependencies| {
         add_tagged(title, status, files, dependencies, &[])

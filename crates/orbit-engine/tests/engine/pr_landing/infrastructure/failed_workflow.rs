@@ -1,4 +1,5 @@
 //! A malformed candidate workflow fails before the forge creates checks.
+
 use super::*;
 
 #[test]
@@ -137,14 +138,12 @@ fn failed_zero_job_workflow_routes_by_candidate_ownership() {
                             )
                             .unwrap();
                         let schema =
-                            jsonschema::JSONSchema::compile(&activity.spec.input_schema_json)
-                                .unwrap();
-                        if let Err(errors) = schema.validate(&packet) {
-                            panic!(
-                                "recovery packet: {:?}",
-                                errors.map(|error| error.to_string()).collect::<Vec<_>>()
-                            );
-                        }
+                            jsonschema::draft7::new(&activity.spec.input_schema_json).unwrap();
+                        let errors = schema
+                            .iter_errors(&packet)
+                            .map(|error| error.to_string())
+                            .collect::<Vec<_>>();
+                        assert!(errors.is_empty(), "recovery packet: {errors:?}");
                         packet["error_message"].as_str().unwrap().to_string()
                     } else {
                         complete_with_logical_clock(&host, &input)

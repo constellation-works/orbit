@@ -15,12 +15,31 @@ use orbit_types::resource::{
     ResourceMetadata,
 };
 use orbit_types::workflow::ExecutorDef;
+use std::ffi::OsString;
 use std::fs;
 use std::marker::PhantomData;
+use std::time::SystemTime;
 
 use crate::driver::file::executor_def_store::ExecutorDefDir;
+use crate::driver::file::yaml::{parse_yaml_with, write_yaml_atomic_with};
 use crate::file_store::{FileSnapshot, FileTx};
-use crate::fs::yaml::{parse_yaml_with, write_yaml_atomic_with};
+
+/// Freshness stamp for the executor definition directory (`*.yaml` metadata).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecutorDefDirStamp {
+    entries: Vec<ExecutorDefFileStamp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ExecutorDefFileStamp {
+    name: OsString,
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
 
 /// Concrete executor definition repository scoped to a [`FileSnapshot`]
 /// (read-only) or a [`FileTx`] (read-write).
@@ -91,8 +110,44 @@ impl<'a, 'tx> ExecutorDefRepository<'a, FileTx<'tx, ExecutorDefDir>> {
 }
 
 impl<Access> ExecutorDefRepository<'_, Access> {
+    /// Freshness stamp covering every `*.yaml` file in the executor directory.
+    /// Returns `None` when any file's metadata cannot be inspected so callers
+    /// fall back to reading the directory directly.
+    pub fn stamp(&self) -> Result<Option<ExecutorDefDirStamp>, OrbitError> {
+        let mut entries = Vec::new();
+        for path in self.dir.yaml_files()? {
+            let Some(name) = path.file_name().map(OsString::from) else {
+                return Ok(None);
+            };
+            let Ok(meta) = fs::metadata(&path) else {
+                return Ok(None);
+            };
+            #[cfg(unix)]
+            let (dev, ino) = {
+                use std::os::unix::fs::MetadataExt;
+                (meta.dev(), meta.ino())
+            };
+            entries.push(ExecutorDefFileStamp {
+                name,
+                len: meta.len(),
+                modified: meta.modified().ok(),
+                #[cfg(unix)]
+                dev,
+                #[cfg(unix)]
+                ino,
+            });
+        }
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(Some(ExecutorDefDirStamp { entries }))
+    }
+
     /// Every executor definition, ordered by name.
     pub fn list(&self) -> Result<Vec<ExecutorDef>, OrbitError> {
+        let _span = orbit_common::tracing::trace_span!(
+            target: "orbit.store.executor_def",
+            "executor_def_list",
+        )
+        .entered();
         let mut defs = Vec::new();
         for path in self.dir.yaml_files()? {
             let content = fs::read_to_string(&path).map_err(|e| OrbitError::Io(e.to_string()))?;
@@ -131,10 +186,5 @@ fn parse_executor_def(content: &str, label: String) -> Result<ExecutorDef, Orbit
         )));
     }
     doc.metadata.validate_name()?;
-    Ok(ExecutorDef::from_resource_spec(
-        doc.metadata.name,
-        doc.spec,
-        None,
-        None,
-    ))
+    Ok(doc.spec.into_executor_def(doc.metadata.name))
 }

@@ -12,6 +12,7 @@ use super::{DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS};
 
 /// Identity of the commits Orbit writes to an evidence ref.
 const EVIDENCE_AUTHOR_NAME: &str = "Orbit";
+
 const EVIDENCE_AUTHOR_EMAIL: &str = "orbit-evidence@noreply.invalid";
 
 /// Make `tree_sha` the tree of `target_ref`'s tip on `origin`, and return

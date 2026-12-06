@@ -1,7 +1,7 @@
 // Orbit dashboard decision cards: the open human decision request on a task as
 // a summary, one button per option beside its consequence, and a note field.
 
-import { captureWorkspaceVisit, el, fetchJson, formatDateTime, postJson } from './common.js';
+import { captureWorkspaceVisit, el, fetchJson, formatDateTime, onWorkspaceChange, postJson } from './common.js';
 import * as taskShared from './task-shared.js';
 import { forgetTaskDetailLoad } from './task-data.js';
 
@@ -11,6 +11,132 @@ const DECISION_ANSWER_REFUSAL_MS = 180_000;
 
 function openDecisions(task) {
   return Array.isArray(task.open_decisions) ? task.open_decisions : [];
+}
+
+// Board rows and the task panel carry decision summaries: `options_state:
+// "deferred"` says the answers are not on the row. They come from the
+// request's own read when the operator opens the card, so a board read never
+// waits on candidate, review or forge evidence. A summary without the marker
+// comes from an older server and carries its options inline.
+function optionsDeferred(request) {
+  return request?.options_state === "deferred";
+}
+
+// One explicit answer read per mounted request: `loading`, `loaded` (the
+// request as the owner reads it now) or `error`. Keyed by workspace, task and
+// request, so another host's or workspace's card never shows these answers.
+// A load another load replaced, a workspace switch or a closed request
+// retires its entry, and a response for a retired entry is dropped.
+const decisionDetailLoads = new Map();
+onWorkspaceChange(() => decisionDetailLoads.clear());
+
+function decisionDetailKey(task, requestId) {
+  return `${taskShared.taskDispatchIdentity(task)}:${requestId}`;
+}
+
+function forgetDecisionDetail(task, requestId) {
+  decisionDetailLoads.delete(decisionDetailKey(task, requestId));
+}
+
+// Opening the card is the trigger. A second open while one read is in flight
+// joins it; Retry and a refreshed answer start a new read.
+function loadDecisionDetail(task, requestId, context) {
+  const key = decisionDetailKey(task, requestId);
+  if (decisionDetailLoads.get(key)?.state === "loading") return;
+  const visit = captureWorkspaceVisit();
+  const entry = { state: "loading" };
+  decisionDetailLoads.set(key, entry);
+  taskShared.rerender(context);
+  const path = visit.path(taskShared.taskWorkspacePath(
+    task,
+    `/api/decisions/${encodeURIComponent(requestId)}?task_id=${encodeURIComponent(task.id)}`,
+  ));
+  fetchJson(path).then((request) => {
+    if (!visit.isCurrent() || decisionDetailLoads.get(key) !== entry) return;
+    if (!request || request.id !== requestId || request.task_id !== task.id) {
+      throw new Error("The decision read answered for another request.");
+    }
+    decisionDetailLoads.set(key, { state: "loaded", request });
+  }).catch((error) => {
+    if (!visit.isCurrent() || decisionDetailLoads.get(key) !== entry) return;
+    decisionDetailLoads.set(key, { state: "error", message: error?.message || String(error) });
+  }).finally(() => {
+    if (visit.isCurrent()) taskShared.rerender(context);
+  });
+}
+
+// The card's options from the full request read: each answer's id, label,
+// consequence and risk tier, the recommended one marked.
+function detailOptions(request) {
+  const answers = Array.isArray(request.answers) ? request.answers : [];
+  return answers.map((answer) => ({
+    id: answer.id,
+    label: answer.label,
+    consequence: answer.consequence,
+    risk_tier: answer.risk_tier,
+    recommended: request.recommended === answer.id,
+  }));
+}
+
+// What a deferred card shows below its prompt before options are listed: the
+// open control, a read in flight, a failure with Retry, or the request's
+// current state when it closed since the board read it. Null once loaded and open.
+function deferredOptionsState(task, request, context) {
+  const load = decisionDetailLoads.get(decisionDetailKey(task, request.id));
+  if (load?.state === "loaded") {
+    const unverified = load.request.derived_answers?.state === "unavailable";
+    if (load.request.state === "open" && !unverified) return { options: detailOptions(load.request) };
+    if (load.request.state === "open") {
+      // The owner could not read the evidence some answers depend on: the
+      // stored answers stay answerable, the rest wait for Retry.
+      const retry = el("button", { class: "action decision-open", type: "button", text: "Retry" });
+      retry.addEventListener("click", (event) => {
+        event.stopPropagation();
+        loadDecisionDetail(task, request.id, context);
+      });
+      return {
+        options: detailOptions(load.request),
+        notice: el("div", { class: "decision-pending" }, [
+          el("p", { class: "action-error", role: "alert", text: `Some answers could not be checked: ${load.request.derived_answers.reason || "evidence unavailable"}` }),
+          retry,
+        ]),
+      };
+    }
+    return { node: el("div", { class: "decision-pending", role: "status", text: `This decision is ${load.request.state}.` }) };
+  }
+  if (load?.state === "loading") {
+    return { node: el("div", { class: "decision-pending", role: "status", text: "Loading answers…" }) };
+  }
+  const open = el("button", {
+    class: "action decision-open",
+    type: "button",
+    text: load?.state === "error" ? "Retry" : "Show answers",
+    "aria-description": `Load the answers for ${request.id}`,
+  });
+  open.addEventListener("click", (event) => {
+    event.stopPropagation();
+    loadDecisionDetail(task, request.id, context);
+  });
+  if (load?.state !== "error") return { node: open };
+  return {
+    node: el("div", { class: "decision-pending" }, [
+      el("p", { class: "action-error", role: "alert", text: `Answers unavailable: ${load.message}` }),
+      open,
+    ]),
+  };
+}
+
+// The answer-read state of a task's cards, for the detail hash: a finished or
+// failed read repaints the card.
+function decisionDetailSignature(task) {
+  const prefix = `${taskShared.taskDispatchIdentity(task)}:`;
+  const parts = [];
+  for (const [key, load] of decisionDetailLoads) {
+    if (!key.startsWith(prefix)) continue;
+    parts.push(`${key.slice(prefix.length)}=${load.state}:${load.request ? JSON.stringify(load.request) : load.message || ""}`);
+  }
+  parts.sort();
+  return parts.join("\n");
 }
 
 // Open revision-bound requests already reflect supersession on the server.
@@ -41,7 +167,8 @@ export function disclosedDecisions(task) {
 
 // One decision as a card: the short summary, the exact human action when only
 // a person outside Orbit can resolve it, a note field, and one button per
-// option beside its consequence, the recommended option marked. Answering
+// option beside its consequence, the recommended option marked. A deferred
+// summary lists its options only once the operator opens them (Show answers). Answering
 // posts to the decisions API, which applies the option in core as the human
 // writer — the same apply step as `orbit decision answer` — and the detail
 // then re-reads the task, whose request now reads answered and drops out of
@@ -59,8 +186,22 @@ export function buildDecisionCard(task, request, detail, context) {
       el("span", { text: request.human_action }),
     ]));
   }
+  const refusalKey = decisionRefusalKey(task, request.id);
+  let listed = request.options;
+  if (optionsDeferred(request)) {
+    const deferred = deferredOptionsState(task, request, context);
+    if (deferred.node) {
+      card.dataset.decisionRefusalHost = request.id;
+      const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
+      if (refusal) card.appendChild(decisionRefusalNode(refusalKey, refusal, context));
+      card.appendChild(deferred.node);
+      return card;
+    }
+    listed = deferred.options;
+    if (deferred.notice) card.appendChild(deferred.notice);
+  }
   // Recommended first, stable for the rest (server order otherwise).
-  const options = (Array.isArray(request.options) ? [...request.options] : [])
+  const options = (Array.isArray(listed) ? [...listed] : [])
     .sort((a, b) => Number(Boolean(b.recommended)) - Number(Boolean(a.recommended)));
   if (!options.length) {
     if (!request.human_action) {
@@ -77,7 +218,6 @@ export function buildDecisionCard(task, request, detail, context) {
   note.placeholder = "note / evidence (optional)";
   card.appendChild(note);
   card.dataset.decisionRefusalHost = request.id;
-  const refusalKey = decisionRefusalKey(task, request.id);
   const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
   if (refusal) card.appendChild(decisionRefusalNode(refusalKey, refusal, context));
   const list = el("div", { class: "decision-answers" });
@@ -132,6 +272,10 @@ export function retainDecisionNotes(container) {
 // retire their answer controls and notes inside that retained node.
 export function retireClosedDecisionCards(container, task) {
   const open = new Set(openDecisions(task).map(request => request.id));
+  const prefix = `${taskShared.taskDispatchIdentity(task)}:`;
+  for (const key of [...decisionDetailLoads.keys()]) {
+    if (key.startsWith(prefix) && !open.has(key.slice(prefix.length))) decisionDetailLoads.delete(key);
+  }
   for (const card of container.querySelectorAll(".decision-fields")) {
     if (!open.has(card.dataset.requestId)) card.remove();
   }
@@ -246,7 +390,7 @@ export function decisionAnswerSignature(task) {
     parts.push(`${key.slice(prefix.length)}=${message}`);
   }
   parts.sort();
-  return parts.join("\n");
+  return `${parts.join("\n")}\n${decisionDetailSignature(task)}`;
 }
 
 function dismissDecisionRefusal(key, context) {
@@ -356,6 +500,9 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
       : baseMessage;
     taskShared.taskState.decisionAnswerRefusals.set(flightKey, message);
     taskShared.taskState.decisionAnswerFocus = flightKey;
+    // The owner judged the answer on fresh evidence; the answers this card
+    // listed may no longer hold, so the next open reads them again.
+    forgetDecisionDetail(task, requestId);
     taskShared.rerender(context);
     scheduleDecisionAnswerRefusalExpiry(flightKey, message, context);
     return;
@@ -363,6 +510,7 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
   decisionAnswersInFlight.delete(flightKey);
   if (!visit.isCurrent()) return;
   taskShared.taskState.decisionAnswerRefusals.delete(flightKey);
+  forgetDecisionDetail(task, requestId);
   taskShared.taskState.taskActionNotice = `${task.id}: decision ${requestId} answered (${answer})`;
   forgetTaskDetailLoad(task);
   taskShared.notifyDecisionAnswered();

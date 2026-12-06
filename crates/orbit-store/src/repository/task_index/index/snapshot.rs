@@ -7,8 +7,6 @@
 //! registered envelope and reports strict read failures as before.
 
 use orbit_common::OrbitError;
-use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
 
 use super::super::store::TaskRegistryStore;
@@ -31,15 +29,10 @@ pub(crate) struct TaskIndexProofRow {
 
 type CachedSnapshot = (String, i64, Arc<TaskIndexSnapshot>);
 
-struct SnapshotReader {
-    connection: Connection,
-    cached: Option<CachedSnapshot>,
-}
-
 /// One retained partition snapshot per registry handle, shared by its clones.
 #[derive(Default)]
 pub(in crate::repository::task_index) struct TaskIndexSnapshots {
-    reader: Mutex<Option<SnapshotReader>>,
+    reader: crate::repository::task_index::VersionedReader<TaskIndexSnapshot>,
     /// Cache for read-only handles, keyed by `PRAGMA data_version` on the
     /// handle's own connection so immutable mounts open no second connection.
     read_only: Mutex<Option<CachedSnapshot>>,
@@ -79,34 +72,13 @@ impl TaskIndexSnapshots {
         registry: &TaskRegistryStore,
         partition_id: &str,
     ) -> Result<Arc<TaskIndexSnapshot>, OrbitError> {
-        let mut reader = orbit_common::fs::lock_wait::mutex(&self.reader)
-            .map_err(|error| OrbitError::Store(format!("task snapshot mutex poisoned: {error}")))?;
-        if reader.is_none() {
-            let connection = registry.db.open_reader()?;
-            *reader = Some(SnapshotReader {
-                connection,
-                cached: None,
-            });
-        }
-        let Some(reader) = reader.as_mut() else {
-            unreachable!("snapshot reader initialized above");
-        };
-        // Sample BEFORE loading rows. A commit during the load leaves this
-        // cache labelled with the old version, forcing a refresh next time.
-        // Never label older rows with a version sampled after their read.
-        let version = reader
-            .connection
-            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
-            .map_err(sqlite_store_error)?;
-        if let Some((partition, cached_version, snapshot)) = &reader.cached
-            && partition == partition_id
-            && *cached_version == version
-        {
-            return Ok(Arc::clone(snapshot));
-        }
-        let snapshot = load_task_index_snapshot(registry, partition_id)?;
-        reader.cached = Some((partition_id.to_string(), version, Arc::clone(&snapshot)));
-        Ok(snapshot)
+        self.reader.get(
+            &registry.db,
+            partition_id,
+            "task snapshot",
+            |_| load_task_index_snapshot(registry, partition_id),
+            || {},
+        )
     }
 }
 

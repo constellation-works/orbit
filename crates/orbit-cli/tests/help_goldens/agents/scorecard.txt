@@ -1,4 +1,14 @@
-Show one role's scorecard rows by model and recorded effort
+Show one role's scorecard rows by model and recorded effort.
+
+The table shows each row's units, score and term counts; --json carries every rate per 100
+units and the term definitions. Follow a row to its tasks with
+`orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`,
+using the row's model and effort and this scorecard's window.
+
+`--per-task` (implementers only) exports one row per implemented task for offline analysis;
+use --json for the machine-readable export.
+
+Details: the installed orbit skill reference `cli-command-details.md`.
 
 Usage: orbit agents scorecard [OPTIONS] --role <ROLE>
 
@@ -44,9 +54,4 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-The table shows each row's units, score and term counts; --json carries every rate per 100
-units and the term definitions. Follow a row to its tasks with
-`orbit agents show --role <role> --crew <crew>`.
-
-`--per-task` (implementers only) exports one row per implemented task for offline analysis;
-use --json for the machine-readable export.
+Follow a row with `orbit agents show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`.

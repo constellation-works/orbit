@@ -155,6 +155,8 @@ assert_status_env() {
   done
 }
 cp "$FAKE_SCCACHE_ENV" "$wrapper_env"
+ORBIT_COMPILER_CACHE=0 "$ROOT/scripts/compiler-cache.sh" status >"$TMP/status-disabled.log"
+grep -Fq 'disabled by ORBIT_COMPILER_CACHE=0' "$TMP/status-disabled.log" || fail "status must identify the opt-out"
 "$ROOT/scripts/compiler-cache.sh" status >"$TMP/status-default.log"
 assert_eq "$(cat "$FAKE_SCCACHE_LOG")" '--show-stats' "status must query sccache stats"
 assert_status_env
@@ -950,6 +952,11 @@ chmod +x "$ns_diagnostic_bin/git"
 ns_bench="$ns_fixture_root/ns-benchmark"
 mkdir -p "$ns_bench/tree" "$ns_bench/work"
 printf 'fixture\n' > "$ns_bench/tree/README.md"
+# The pinned archive must carry the Cargo config and compiler wrapper that the
+# benchmark reads from it, as a real archive of HEAD does.
+mkdir -p "$ns_bench/tree/.cargo" "$ns_bench/tree/scripts"
+cp "$ROOT/.cargo/config.toml" "$ns_bench/tree/.cargo/config.toml"
+cp "$ROOT/scripts/rustc-compiler-cache.sh" "$ns_bench/tree/scripts/rustc-compiler-cache.sh"
 env -i HOME="$ns_home" PATH="$ns_diagnostic_bin:/usr/bin:/bin" \
   NS_REAL_CARGO="$NS_REAL_CARGO" NS_REAL_HOME="$NS_REAL_HOME" NS_BENCH_TREE="$ns_bench/tree" \
   ORBIT_COMPILER_CACHE_BIN="$ns_sccache" ORBIT_COMPILER_CACHE_REQUIRE_NS=1 \

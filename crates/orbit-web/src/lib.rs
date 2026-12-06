@@ -24,6 +24,8 @@ mod api;
 mod assets;
 mod connect;
 mod doctor_report;
+#[cfg(unix)]
+mod forward_socket;
 mod health;
 mod heap;
 mod host_tunnels;

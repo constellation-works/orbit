@@ -5,8 +5,6 @@
 //! naming it, and nothing runs.
 #![cfg(unix)]
 
-use std::path::{Path, PathBuf};
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::ScriptStepEnd;
@@ -16,6 +14,7 @@ use orbit_types::workflow::activity_job::{
     ScriptExecutionRecord, script_refusal, script_sha256_hex,
 };
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 struct Fixture {
     _root: tempfile::TempDir,

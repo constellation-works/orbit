@@ -2,18 +2,18 @@
 //! that keep an agent's proposal from overriding the base branch, the requeue
 //! bound, or a human.
 
-use std::path::Path;
-
-use crate::git_test_support::run as run_git;
+use orbit_core::app::task;
+use orbit_core::app::task::{
+    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
+};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::task_support::test_runtime;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
-    TaskAddParams, TaskUpdateParams,
-};
-use orbit_core::runtime::OrbitRuntime;
+use crate::git_test_support::run as run_git;
 
 const RUN_ID: &str = "jrun-20261004-1200-t1";
 
@@ -135,26 +135,28 @@ fn fixture_git(path: &Path, args: &[&str]) -> String {
 
 /// An in-progress task, as a failed run leaves it.
 fn failed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Exercise the final-recovery applier.".to_string(),
             acceptance_criteria: vec!["The decision is applied exactly once.".to_string()],
             plan: "1) implement 2) validate".to_string(),
             ..Default::default()
-        })
-        .expect("add task");
-    runtime
-        .force_update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("start task")
+        },
+    )
+    .expect("add task");
+    task::force_update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("start task")
 }
 
 fn request(
@@ -166,7 +168,7 @@ fn request(
     FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: RUN_ID.to_string(),
-        observed: runtime.final_recovery_revision(task).expect("observe task"),
+        observed: task::final_recovery_revision(runtime, task).expect("observe task"),
         repo_root: repo.to_path_buf(),
         base_ref: "main".to_string(),
         completion,
@@ -179,15 +181,12 @@ fn apply(
     request: &FinalRecoveryRequest,
     output: Value,
 ) -> FinalRecoveryOutcome {
-    runtime
-        .apply_final_recovery(request, Some(&output))
-        .expect("apply decision")
+    task::apply_final_recovery(runtime, request, Some(&output)).expect("apply decision")
 }
 
 /// The one comment the applier wrote for this run's decision.
 fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
-    let comments = runtime
-        .get_task_comments(task_id)
+    let comments = task::get_task_comments(runtime, task_id)
         .expect("read comments")
         .into_iter()
         .filter(|comment| comment.message.contains(&format!("run_id={RUN_ID}")))
@@ -197,7 +196,7 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
 }
 
 fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
-    runtime.get_task(task_id).expect("read task").status
+    task::get_task(runtime, task_id).expect("read task").status
 }
 
 fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
@@ -218,7 +217,7 @@ fn complete_no_diff_completes_only_on_a_commit_reachable_from_base() {
             evidence_commit: on_main.clone(),
         }
     );
-    let completed = runtime.get_task(&done.id).expect("read task");
+    let completed = task::get_task(&runtime, &done.id).expect("read task");
     assert_eq!(completed.status, TaskStatus::Done);
     assert!(
         !completed.execution_summary.trim().is_empty(),
@@ -382,25 +381,25 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     let bound = FinalRecoveryRequeueBound::default().max_requeues;
     for attempt in 1..=bound {
-        let current = runtime.get_task(&task.id).expect("read task");
+        let current = task::get_task(&runtime, &task.id).expect("read task");
         let outcome = apply(&runtime, &run(attempt, &current), requeue.clone());
         assert_eq!(outcome, FinalRecoveryOutcome::Requeued, "requeue {attempt}");
         assert_eq!(status(&runtime, &task.id), TaskStatus::Backlog);
         // The next run takes the task again and fails again.
-        runtime
-            .force_update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::InProgress),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect("restart task");
+        task::force_update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("restart task");
     }
 
-    let current = runtime.get_task(&task.id).expect("read task");
+    let current = task::get_task(&runtime, &task.id).expect("read task");
     let outcome = apply(&runtime, &run(bound + 1, &current), requeue);
     let FinalRecoveryOutcome::Escalated {
         reason: Some(reason),
@@ -416,17 +415,17 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
     let (root, runtime) = test_runtime();
     let task = failed_task(&runtime, "Operator stepped in");
     let observed = request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done);
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("Withdrawn: do not retry this.".to_string()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("operator comments after the failure");
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("Withdrawn: do not retry this.".to_string()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("operator comments after the failure");
 
     let outcome = apply(
         &runtime,
@@ -441,18 +440,18 @@ fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
     assert!(decision_comment(&runtime, &task.id).contains("outcome=refused"));
 
     let settled = failed_task(&runtime, "Already archived");
-    runtime
-        .force_update_task_with_identity(
-            &settled.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Archived),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("archive task");
-    let archived = runtime.get_task(&settled.id).expect("read task");
+    task::force_update_task_with_identity(
+        &runtime,
+        &settled.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Archived),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("archive task");
+    let archived = task::get_task(&runtime, &settled.id).expect("read task");
     let outcome = apply(
         &runtime,
         &request(
@@ -495,12 +494,12 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
         ("no result", None),
     ] {
         let task = failed_task(&runtime, label);
-        let outcome = runtime
-            .apply_final_recovery(
-                &request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done),
-                output.as_ref(),
-            )
-            .expect("apply malformed output");
+        let outcome = task::apply_final_recovery(
+            &runtime,
+            &request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done),
+            output.as_ref(),
+        )
+        .expect("apply malformed output");
         assert_eq!(
             outcome,
             FinalRecoveryOutcome::Escalated { reason: None },
@@ -526,12 +525,12 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
         }
     );
     assert_eq!(
-        runtime
-            .final_recovery_revision(&runtime.get_task(&task.id).expect("read task"))
-            .expect("read revision"),
-        runtime
-            .final_recovery_revision(&task)
-            .expect("read revision"),
+        task::final_recovery_revision(
+            &runtime,
+            &task::get_task(&runtime, &task.id).expect("read task")
+        )
+        .expect("read revision"),
+        task::final_recovery_revision(&runtime, &task).expect("read revision"),
         "resume is the engine's to apply; the applier writes nothing"
     );
 }

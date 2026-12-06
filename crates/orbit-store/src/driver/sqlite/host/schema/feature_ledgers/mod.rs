@@ -17,10 +17,10 @@ mod review;
 use orbit_common::OrbitError;
 use rusqlite::Connection;
 
-use super::feature_schema_meta::{FeatureMigration, apply_feature_registry};
+use crate::driver::sqlite::host::ledger::feature::{FeatureMigration, apply_feature_registry};
 
 /// Every frozen feature registry, by its `feature_schema_meta` name.
-pub(super) const FEATURE_REGISTRIES: &[(&str, &[FeatureMigration])] = &[
+pub(crate) const FEATURE_REGISTRIES: &[(&str, &[FeatureMigration])] = &[
     (automation::FEATURE, automation::MIGRATIONS),
     (review::FEATURE, review::MIGRATIONS),
     (local_pull::FEATURE, local_pull::MIGRATIONS),

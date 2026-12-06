@@ -22,12 +22,13 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::RECONCILIATION_AUDIT;
 use super::observe::observe;
 use super::submit::bind_attempt_run;
+use super::{Change, RECONCILIATION_AUDIT, update_reconciliation};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
 use crate::application::contracts::{EngineHostPort, RECONCILIATION_FOLLOW_UP_TAG_PREFIX};
-use crate::application::task::{TaskAddParams, TaskListFilter, TaskUpdateParams};
 
 /// An authenticated step of one admitted attempt.
 struct Admitted {
@@ -237,10 +238,11 @@ pub(crate) fn validate(
             .map(|command| command.command.clone())
             .collect::<Vec<_>>(),
     });
-    update(runtime, &admitted.record.reconciliation_id, |record| {
+    update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
         if record.validation.is_none() {
             record.validation = Some(validation.clone());
         }
+        Ok(Change::Changed)
     })?;
     Ok(summary)
 }
@@ -253,7 +255,7 @@ fn run_commands(
     commands: &[String],
 ) -> Result<Vec<RequiredValidationRun>, OrbitError> {
     let checkout_id = format!("{run_id}-{side}");
-    let checkout = runtime.create_recovery_checkout(&checkout_id, commit)?;
+    let checkout = task::create_recovery_checkout(runtime, &checkout_id, commit)?;
     // The lease records what built the checkout's host validation target, so
     // worktree GC can reclaim it once the checkout is gone, never while held.
     let runs = (!runtime.validation_env_policy().build_output_env.is_empty())
@@ -274,7 +276,7 @@ fn run_commands(
                 .collect::<Result<Vec<_>, _>>()
         });
     // The checkout is this run's own scratch; remove it whatever happened.
-    let cleanup = runtime.remove_recovery_checkout(&checkout_id);
+    let cleanup = task::remove_recovery_checkout(runtime, &checkout_id);
     let runs = runs?;
     cleanup?;
     Ok(runs)
@@ -320,7 +322,8 @@ fn write_artifact(
     let content = serde_json::to_vec_pretty(value)
         .map_err(|error| OrbitError::Execution(format!("encode {path}: {error}")))?;
     let sha256 = sha256_hex(&content);
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         &admitted.record.binding.task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {
@@ -376,10 +379,11 @@ pub(crate) fn settle(
                     recorded_at: Utc::now(),
                 };
                 let recorded = review.clone();
-                update(runtime, &admitted.record.reconciliation_id, |record| {
+                update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
                     if record.review.is_none() {
                         record.review = Some(recorded.clone());
                     }
+                    Ok(Change::Changed)
                 })?;
                 review
             }
@@ -421,11 +425,12 @@ pub(crate) fn settle(
         )?)
     };
     let outcome = decision.outcome;
-    let record = update(runtime, &admitted.record.reconciliation_id, |record| {
+    let record = update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
         if record.outcome.is_none() {
             record.outcome = Some(outcome.clone());
             record.follow_up_task_id = follow_up.clone();
         }
+        Ok(Change::Changed)
     })?;
     conclude(runtime, &record, &admitted.run_id)?;
     Ok(outcome_view(&record))
@@ -599,7 +604,8 @@ fn file_follow_up(
         "{RECONCILIATION_FOLLOW_UP_TAG_PREFIX}{}",
         record.reconciliation_id
     );
-    let found = runtime.task_candidates(
+    let found = task::task_candidates(
+        runtime,
         &TaskListFilter {
             tags: vec![tag.clone()],
             ..Default::default()
@@ -609,38 +615,41 @@ fn file_follow_up(
     if let Some(task) = found.items.first() {
         return Ok(task.id.clone());
     }
-    let original = runtime.get_task(&record.binding.task_id)?;
+    let original = task::get_task(runtime, &record.binding.task_id)?;
     let pull_request = &record.binding.pull_request;
-    let task = runtime.add_task(TaskAddParams {
-        title: format!("Repair the merged head of: {}", original.title.trim()),
-        description: format!(
-            "Review reconciliation {} of pull request {} (merged head {}) found problems the \
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!("Repair the merged head of: {}", original.title.trim()),
+            description: format!(
+                "Review reconciliation {} of pull request {} (merged head {}) found problems the \
              merged change carries. The merged pull request is not rewritten; land the repair \
              as new work.\n\n{}",
-            record.reconciliation_id,
-            pull_request.url,
-            pull_request.merged_head.commit,
-            items
+                record.reconciliation_id,
+                pull_request.url,
+                pull_request.merged_head.commit,
+                items
+                    .iter()
+                    .map(|item| format!("- {item}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+            acceptance_criteria: items
                 .iter()
-                .map(|item| format!("- {item}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ),
-        acceptance_criteria: items
-            .iter()
-            .map(|item| format!("Resolved on {}: {item}", pull_request.landing_branch))
-            .collect(),
-        relations: vec![TaskRelation {
-            relation_type: TaskRelationType::SpawnedFrom,
-            target: original.id.clone(),
-            regression: None,
-        }],
-        tags: vec![tag],
-        complexity: TaskComplexity::Unassessed,
-        task_type: Some(TaskType::Bug),
-        system_created: true,
-        ..TaskAddParams::default()
-    })?;
+                .map(|item| format!("Resolved on {}: {item}", pull_request.landing_branch))
+                .collect(),
+            relations: vec![TaskRelation {
+                relation_type: TaskRelationType::SpawnedFrom,
+                target: original.id.clone(),
+                regression: None,
+            }],
+            tags: vec![tag],
+            complexity: TaskComplexity::Unassessed,
+            task_type: Some(TaskType::Bug),
+            system_created: true,
+            ..TaskAddParams::default()
+        },
+    )?;
     Ok(task.id)
 }
 
@@ -654,10 +663,11 @@ fn refuse(
         reason: reason.to_string(),
         next_step: next_step.to_string(),
     };
-    let record = update(runtime, &admitted.record.reconciliation_id, |record| {
+    let record = update_reconciliation(runtime, &admitted.record.reconciliation_id, |record| {
         if record.outcome.is_none() {
             record.outcome = Some(outcome.clone());
         }
+        Ok(Change::Changed)
     })?;
     conclude(runtime, &record, &admitted.run_id)?;
     Ok(record)
@@ -689,7 +699,8 @@ fn conclude(
         |review| format!("{} by crew {}", review.verdict.as_str(), review.crew),
     );
     let next = super::next_step(record, &record.binding.task_id);
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         &record.binding.task_id,
         TaskUpdateParams {
             comment: Some(format!(
@@ -725,34 +736,6 @@ fn conclude(
         }),
         None,
     )
-}
-
-fn update(
-    runtime: &OrbitRuntime,
-    reconciliation_id: &str,
-    change: impl Fn(&mut ReviewReconciliation),
-) -> Result<ReviewReconciliation, OrbitError> {
-    let workspace_id = runtime.workspace_id()?;
-    let store = runtime.sqlite_store()?;
-    let mut last_error = None;
-    for _ in 0..5 {
-        let mut record = store
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .reconciliation(&workspace_id, reconciliation_id)
-            })?
-            .ok_or_else(|| refused(format!("reconciliation {reconciliation_id} not found")))?;
-        change(&mut record);
-        match store.write(|tx| {
-            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
-        }) {
-            Ok(updated) => return Ok(updated),
-            Err(error) => last_error = Some(error),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| OrbitError::Store("reconciliation update failed".into())))
 }
 
 fn outcome_view(record: &ReviewReconciliation) -> Value {

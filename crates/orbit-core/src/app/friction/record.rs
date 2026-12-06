@@ -3,20 +3,56 @@
 use std::str::FromStr;
 
 use orbit_common::OrbitError;
-use orbit_common::governance::friction::effective_title;
 use orbit_store::contract::{FrictionRehomeOutcome, StoredFrictionRecord};
-use orbit_types::record::{FrictionRecord, FrictionStatus};
+use orbit_types::record::FrictionStatus;
 use serde_json::{Value, json};
+
+use crate::runtime::RuntimeKernel;
+use crate::unit::friction::{identify, record_to_json, render_applicability, workspace_names};
 
 /// The resolved source record, with the owning workspace's copy as
 /// `rehomed_as` and any tags the target taxonomy lacks as `dropped_tags`.
+/// Both ends carry their own canonical ID and origin workspace, so each stays
+/// addressable after the move.
 pub(super) fn rehome_to_json(
+    runtime: &RuntimeKernel,
     outcome: FrictionRehomeOutcome,
     substitutions: Vec<(String, String)>,
 ) -> Result<Value, OrbitError> {
-    let mut value = record_to_json_with_tag_normalizations(outcome.source, substitutions)?;
+    let source_workspace = runtime.workspace_id()?;
+    let source_id = outcome.source.record.id.clone();
+    let target_id = outcome.target.record.id.clone();
+    let records = runtime.sqlite_store()?;
+    let snapshot = records.read()?;
+    let canonical = |workspace_id: &str, id: &str| {
+        snapshot
+            .friction()
+            .canonical_ids(workspace_id, &[id])
+            .map(|mut found| found.remove(id))
+    };
+    let source_targets = outcome.source.applicable_workspace_ids.clone();
+    let target_targets = outcome.target.applicable_workspace_ids.clone();
+    let names = if source_targets.is_empty() && target_targets.is_empty() {
+        Default::default()
+    } else {
+        workspace_names(runtime)
+    };
+    let source_canonical = canonical(&source_workspace, &source_id)?;
+    let target_canonical = canonical(&outcome.target_workspace_id, &target_id)?;
+    let mut value = identify(
+        record_to_json_with_tag_normalizations(outcome.source, substitutions)?,
+        &source_workspace,
+        source_canonical.as_deref(),
+    );
+    render_applicability(&mut value, &source_targets, &names);
+    let mut rehomed = identify(
+        record_to_json(outcome.target)?,
+        &outcome.target_workspace_id,
+        target_canonical.as_deref(),
+    );
+    render_applicability(&mut rehomed, &target_targets, &names);
     if let Some(object) = value.as_object_mut() {
-        object.insert("rehomed_as".to_string(), record_to_json(outcome.target)?);
+        object.insert("rehomed_as".to_string(), rehomed);
         if !outcome.dropped_tags.is_empty() {
             object.insert("dropped_tags".to_string(), json!(outcome.dropped_tags));
         }
@@ -27,27 +63,6 @@ pub(super) fn rehome_to_json(
 pub(super) fn parse_status(raw: &str) -> Result<FrictionStatus, OrbitError> {
     FrictionStatus::from_str(raw)
         .map_err(|error| OrbitError::InvalidInput(format!("`status` {error}")))
-}
-
-pub(super) fn record_to_json(stored: StoredFrictionRecord) -> Result<Value, OrbitError> {
-    let mut value = serde_json::to_value(&stored.record)
-        .map_err(|error| OrbitError::Store(format!("serialize friction record: {error}")))?;
-    if let Some(object) = value.as_object_mut() {
-        // ADR-0345: `path` stays on the wire, but it now reports the legacy
-        // evidence file an imported record came from and `null` for anything
-        // written after the SQLite cutover — never a fabricated location.
-        object.insert(
-            "path".to_string(),
-            match &stored.path {
-                Some(path) => json!(path.to_string_lossy()),
-                None => Value::Null,
-            },
-        );
-        // `title` is always present on the wire: a record written before the
-        // field existed derives one here rather than reaching consumers blank.
-        object.insert("title".to_string(), json!(record_title(&stored.record)));
-    }
-    Ok(value)
 }
 
 pub(crate) fn record_to_json_with_tag_normalizations(
@@ -69,8 +84,4 @@ pub(crate) fn record_to_json_with_tag_normalizations(
         );
     }
     Ok(value)
-}
-
-fn record_title(record: &FrictionRecord) -> String {
-    effective_title(record.title.as_deref(), &record.body, &record.id)
 }

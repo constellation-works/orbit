@@ -30,9 +30,10 @@ use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
 use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::task;
+use crate::app::task::{HandoffLandingReview, TaskReviewPort};
 #[cfg(feature = "test-support")]
 use crate::application::contracts::review_layer_json_for_run;
-use crate::application::task::TaskReviewPort;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
@@ -94,6 +95,16 @@ impl ReviewAdmissionHook for JobPort<'_> {
     }
 }
 
+/// How a head that differs from the reviewed commit is judged.
+pub(super) enum HeadRefresh<'a> {
+    /// Fetch the base branch when `origin` exists, and the head when it is
+    /// missing locally. The caller must not hold the task write lock.
+    Remote,
+    /// No remote read. Accept only when `review` already accepted this
+    /// receipt head, certificate identity and digest.
+    Bound(&'a HandoffLandingReview),
+}
+
 #[cfg(feature = "test-support")]
 /// A run's captured review layer as `{"timing", "source"}` (plus
 /// `"scope": "supervisor_local"` on pull supervisors), or null when it
@@ -129,7 +140,7 @@ pub(crate) fn delivery_requires_security_state_review<'a>(
     task_ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<bool, OrbitError> {
     for id in task_ids {
-        if requires_security_state_review(&rt.get_task(id)?.tags) {
+        if requires_security_state_review(&task::get_task(rt, id)?.tags) {
             return Ok(true);
         }
     }
@@ -141,8 +152,8 @@ pub(super) fn handoff_landing_review_ready_with(
     task: &Task,
     head: Option<&str>,
     manifest: Option<&[ArtifactManifestFileV2]>,
-    observational: bool,
     require_certificate: bool,
+    refresh: HeadRefresh<'_>,
 ) -> Result<bool, OrbitError> {
     use crate::app::run::ReviewAdmissionHook;
     use orbit_types::task::ArtifactWriter;
@@ -161,12 +172,7 @@ pub(super) fn handoff_landing_review_ready_with(
     let policy = rt.operation_policy();
     let mut security_review = requires_security_state_review(&task.tags);
     if !security_review && let Some(run_id) = &task.job_run_id {
-        let run_tasks = if observational {
-            rt.observe_run_tasks(run_id)?
-        } else {
-            rt.list_run_tasks(run_id)?
-        };
-        security_review = run_tasks
+        security_review = task::list_run_tasks(rt, run_id)?
             .iter()
             .any(|member| requires_security_state_review(&member.tags));
     }
@@ -183,7 +189,7 @@ pub(super) fn handoff_landing_review_ready_with(
     let manifest = match manifest {
         Some(manifest) => manifest,
         None => {
-            loaded_manifest = rt.get_task_artifact_manifest(&task.id)?;
+            loaded_manifest = task::get_task_artifact_manifest(rt, &task.id)?;
             &loaded_manifest
         }
     };
@@ -198,16 +204,14 @@ pub(super) fn handoff_landing_review_ready_with(
     else {
         return Ok(false);
     };
-    let artifact = if observational {
-        rt.observe_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
-    } else if use_snapshot {
+    let artifact = if use_snapshot {
         Some(
             rt.stores()
                 .task_artifacts()
                 .read_manifest_artifact(&task.id, file)?,
         )
     } else {
-        rt.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
+        task::get_task_artifact(rt, &task.id, REVIEW_GATE_ARTIFACT)?
     };
     let Some(artifact) = artifact else {
         return Ok(false);
@@ -227,26 +231,38 @@ pub(super) fn handoff_landing_review_ready_with(
         if security_review {
             return Ok(false);
         }
-        let base_branch = rt.delivery_target_branch(task);
-        let pr_number = task
-            .external_refs
-            .iter()
-            .rev()
-            .filter(|reference| {
-                reference.system == orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM
-            })
-            .find_map(|reference| reference.id.parse::<u64>().ok());
-        if orbit_engine::verify_refreshed_head_from_base(
-            rt.env(),
-            &rt.paths().repo_root,
-            &certificate.final_candidate.commit,
-            head,
-            &base_branch,
-            None,
-            pr_number,
-        )
-        .is_err()
-        {
+        // Remote may fetch. Bound compares the receipt head, certificate
+        // identity and digest already judged, and does not.
+        let refreshed = match refresh {
+            HeadRefresh::Remote => {
+                let base_branch = crate::app::task::delivery_target_branch(rt, task);
+                let pr_number = task
+                    .external_refs
+                    .iter()
+                    .rev()
+                    .filter(|reference| {
+                        reference.system == orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM
+                    })
+                    .find_map(|reference| reference.id.parse::<u64>().ok());
+                orbit_engine::verify_refreshed_head_from_base(
+                    rt.env(),
+                    &rt.paths().repo_root,
+                    &certificate.final_candidate.commit,
+                    head,
+                    &base_branch,
+                    None,
+                    pr_number,
+                )
+                .is_ok()
+            }
+            HeadRefresh::Bound(review) => {
+                review.accepted
+                    && review.receipt_head == head
+                    && review.certificate_identity == certificate_identity(&certificate)
+                    && review.digest == certificate.task_meaning_digest
+            }
+        };
+        if !refreshed {
             return Ok(false);
         }
     }
@@ -258,11 +274,7 @@ pub(super) fn handoff_landing_review_ready_with(
             let covered_task = if id == &task.id {
                 task
             } else {
-                loaded_task = if observational {
-                    rt.observe_task(id)?
-                } else {
-                    rt.get_task(id)?
-                };
+                loaded_task = task::get_task(rt, id)?;
                 &loaded_task
             };
             let digest = orbit_automation::review::task_meaning_digest(covered_task)
@@ -287,6 +299,16 @@ pub(super) fn handoff_landing_review_ready_with(
         })?
         .as_ref()
         == Some(&certificate))
+}
+
+/// Attempt id and final commit, the certificate identity a locked re-check compares.
+pub(super) fn certificate_identity(
+    certificate: &orbit_types::workflow::ReviewCertificate,
+) -> String {
+    format!(
+        "{}\n{}",
+        certificate.attempt_id, certificate.final_candidate.commit
+    )
 }
 
 /// Whether caller-shaped run input names the reserved review key.

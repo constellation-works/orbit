@@ -5,6 +5,7 @@ use orbit_types::workflow::ShipMode;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::stored::locks::parse_task_ids;
 
 /// Translate the gate's `{task_ids, mode}` into the resolved delivery route.
@@ -30,7 +31,7 @@ pub(crate) fn resolve_delivery_job(
     let tasks = task_ids
         .iter()
         .map(|task_id| {
-            runtime.get_task(task_id).map_err(|error| {
+            task::get_task(runtime, task_id).map_err(|error| {
                 DispatchError::action_failed(action, format!("load task {task_id}: {error}"))
             })
         })

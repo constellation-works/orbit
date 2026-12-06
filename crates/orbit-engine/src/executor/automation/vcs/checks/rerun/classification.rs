@@ -1,7 +1,7 @@
 //! The unchanged-head classification rerun and the no-edit repair rerun.
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRefusal, CiRerunRoot};
+use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRoot};
 use std::{collections::BTreeSet, path::Path};
 
 use super::super::super::pr_answers::PullRequestStatus;
@@ -10,11 +10,12 @@ use super::super::{
     log::job_log,
 };
 use super::conclusion::conclusion_root;
-use super::send::send_reserved_rerun;
-use super::{
-    CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
-};
+use super::send::{RerunPurpose, admit_rerun, send_reserved_rerun};
+use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::checks::rerun_request::{
+    PlanError, RerunPlanRequest, authenticated_plan,
+};
 
 /// The landing identity an unchanged-head rerun is planned for: the owner
 /// tasks, the pull status, the accepted base and its branch, and the
@@ -41,7 +42,7 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     host: &H,
     target: RerunLanding<'_>,
     handoff: Option<&str>,
-    failed: &[super::super::recovery::FailedJob],
+    failed: &[crate::executor::automation::vcs::checks::failure::FailedJob],
 ) -> Result<Option<Box<CiRerunPlan>>, OrbitError> {
     let RerunLanding {
         workspace,
@@ -87,8 +88,8 @@ pub(in crate::executor::automation::vcs::checks) fn request_classification_rerun
     };
     let plan = match authenticated_plan(host, &request) {
         Ok(Ok(plan)) => plan,
-        Ok(Err(PlanMismatch)) => return Ok(None),
-        Err(error) => return Err(error),
+        Ok(Err(PlanError::Mismatch)) => return Ok(None),
+        Ok(Err(PlanError::Unreadable(error))) | Err(error) => return Err(error),
     };
     match host.admit_ci_rerun(
         tasks,
@@ -211,15 +212,13 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
     };
     let plan = match authenticated_plan(host, &request) {
         Ok(Ok(plan)) => plan,
-        Ok(Err(PlanMismatch)) => {
+        Ok(Err(PlanError::Mismatch)) => {
             return Ok(CiRerunStep::Wait(
                 "CI retry plan differs from the exact classified request".into(),
             ));
         }
+        Ok(Err(PlanError::Unreadable(error))) => return Err(error),
         Err(error) => {
-            if is_no_authenticated_plan_error(&error) {
-                return Err(error);
-            }
             if error
                 .private_vcs_failure()
                 .is_some_and(|failure| failure.read_throttle.is_some())
@@ -248,68 +247,25 @@ pub(in crate::executor::automation::vcs) fn request_no_edit_repair_rerun<
             CiRerunStep::NotEligible
         });
     }
-    match host.admit_ci_rerun(
+    admit_rerun(
+        host,
         tasks,
         None,
-        &plan,
-        super::super::super::completion_deadline::now_ms()?,
-    )? {
-        CiRerunAdmission::Reserved => {
-            if send_reserved_rerun(host, workspace, tasks, None, pr, &plan, deadline_ms)? {
-                Ok(CiRerunStep::Acted(Box::new(plan)))
-            } else {
-                Ok(CiRerunStep::Wait(
-                    "CI retry reservation or current owner authority changed before send".into(),
-                ))
-            }
-        }
-        CiRerunAdmission::Observe(previous) => {
-            // The authenticated plan is built from the current completed
-            // failed jobs. Only a later attempt than the reserved rerun's
-            // original attempt on that same workflow run is that rerun's
-            // result; the original attempt, an ambiguous send with no later
-            // attempt yet, or a distinct workflow run on the same head keeps
-            // observing without a second send.
-            if previous.run_id == plan.run_id && plan.run_attempt > previous.run_attempt {
-                Ok(CiRerunStep::NoEditRerunFailed(no_edit_rerun_failed_reason(
-                    host,
-                    workspace,
-                    &plan.head_sha,
-                    run_id,
-                    failed,
-                    &run_failed_jobs,
-                    deadline_ms,
-                )))
-            } else {
-                Ok(CiRerunStep::Wait(format!(
-                    "CI retry was reserved for run {} attempt {} on head {}; observing without resending, including after an unknown reply",
-                    previous.run_id, previous.run_attempt, previous.head_sha
-                )))
-            }
-        }
-        CiRerunAdmission::Backoff { not_before_ms } => Ok(CiRerunStep::Backoff(format!(
-            "infrastructure CI retry backs off until {not_before_ms} ms"
-        ))),
-        CiRerunAdmission::InfrastructureExhausted { attempts } => {
-            Ok(CiRerunStep::BudgetSpent(format!(
-                "ci_infrastructure_retry_exhausted: classification=transient attempts={attempts}; the candidate stays in review"
-            )))
-        }
-        CiRerunAdmission::Refused(reason @ CiRerunRefusal::SharedBudgetSpent) => Ok(
-            CiRerunStep::BudgetSpent(format!("the no-edit repair rerun is spent: {reason}")),
-        ),
-        CiRerunAdmission::Refused(
-            reason @ (CiRerunRefusal::InvalidAuthorization
-            | CiRerunRefusal::UnreadableReservation
-            | CiRerunRefusal::UnsupportedVersion
-            | CiRerunRefusal::ConflictingReservations
-            | CiRerunRefusal::UnreadableLegacyHistory
-            | CiRerunRefusal::MissingLegacyActionIdentity
-            | CiRerunRefusal::RequiresOwningHost
-            | CiRerunRefusal::OwningTaskTerminal
-            | CiRerunRefusal::LedgerAbsent),
-        ) => Ok(CiRerunStep::Wait(format!("CI retry holds: {reason}"))),
-    }
+        pr,
+        &request,
+        plan,
+        RerunPurpose::NoEditRepair(&|plan| {
+            no_edit_rerun_failed_reason(
+                host,
+                workspace,
+                &plan.head_sha,
+                run_id,
+                failed,
+                &run_failed_jobs,
+                deadline_ms,
+            )
+        }),
+    )
 }
 
 /// The attempts of `plan`'s workflow run whose no-edit repair rerun on the

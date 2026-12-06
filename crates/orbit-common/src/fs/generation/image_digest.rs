@@ -47,11 +47,14 @@ pub use crate::env_vars::ORBIT_TEST_SHARED_IMAGE_DIGESTS as SHARED_TEST_DIGESTS_
 
 /// An image younger than this is hashed every time and never cached.
 const SETTLE: Duration = Duration::from_secs(2);
+
 /// Distinct images remembered (installed binary, staged candidate, checkout
 /// builds); the oldest entries fall off.
 const MAX_ENTRIES: usize = 8;
+
 /// The record is small JSON; anything larger is not ours.
 const MAX_CACHE_BYTES: u64 = 16 * 1024;
+
 const VERSION: u32 = 1;
 
 /// The kernel's identity for one version of one file's bytes.
@@ -113,10 +116,6 @@ fn key_of(file: &File) -> Option<ImageKey> {
 #[cfg(not(unix))]
 fn key_of(_file: &File) -> Option<ImageKey> {
     None
-}
-
-fn is_sha256_hex(digest: &str) -> bool {
-    digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn load(path: &Path) -> Option<Cache> {
@@ -188,7 +187,7 @@ pub(super) fn digest_with_cache(
         cache
             .entries
             .into_iter()
-            .find(|entry| entry.key == key && is_sha256_hex(&entry.sha256))
+            .find(|entry| entry.key == key && orbit_types::identity::is_sha256_hex(&entry.sha256))
     }) {
         return Ok((entry.sha256, None));
     }

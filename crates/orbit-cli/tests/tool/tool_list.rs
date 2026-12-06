@@ -19,7 +19,6 @@ const INACTIVE_TOOL_NAMES: &[&str] = &[
     "orbit.task.locks",
     "orbit.task.locks.release",
     "orbit.task.locks.reserve",
-    "orbit.friction.stats",
 ];
 
 /// An `orbit` invocation pinned to the fixture's own home, with no inherited
@@ -211,6 +210,61 @@ fn tool_list_json_hides_inactive_tools_by_default() {
 }
 
 #[test]
+fn abandon_tool_description_scopes_effect_to_selected_experiment() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).expect("create home");
+    git_repo::init(&work);
+
+    let json = orbit_at_home(&work, &home)
+        .args(["tool", "list", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let tools: Vec<Value> = serde_json::from_slice(&json).expect("tool list JSON");
+    let abandon = tools
+        .iter()
+        .find(|tool| tool["name"] == "orbit.experiment.abandon")
+        .expect("abandon tool");
+    let description = abandon["description"]
+        .as_str()
+        .expect("abandon description");
+
+    assert!(
+        description.contains("Fresh admissions get no overlay from this experiment;"),
+        "fresh-admission scope must stay experiment-specific: {description}"
+    );
+    assert!(
+        description.contains("other running experiments can still apply their overlays."),
+        "other running experiments must retain their overlays: {description}"
+    );
+    assert!(
+        description.contains("historical crew-memory captures stay stored, not delivered."),
+        "historical crew-memory behavior must remain clear: {description}"
+    );
+    assert!(
+        description.chars().count() <= 300,
+        "abandon description exceeds the 300-character budget: {description}"
+    );
+
+    let plain = orbit_at_home(&work, &home)
+        .args(["tool", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8_lossy(&plain);
+    assert!(
+        plain.contains(description),
+        "plain and JSON tool lists should expose the same abandon description: {plain}"
+    );
+}
+
+#[test]
 fn retired_docs_tools_are_absent_and_unknown_to_tool_run() {
     let temp = tempdir().expect("tempdir");
     let home = temp.path().join("home");
@@ -274,6 +328,16 @@ fn tool_list_json_all_includes_inactive_tools_with_status() {
         .find(|tool| tool["name"] == "orbit.auto_task")
         .expect("auto-task tool, whose actions include mint");
     assert_eq!(mint["status"], "active");
+    let friction = tools
+        .iter()
+        .find(|tool| tool["name"] == "orbit.friction")
+        .expect("friction tool");
+    assert_eq!(friction["status"], "active");
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| tool["name"] == "orbit.friction.stats")
+    );
     let reserve = tools
         .iter()
         .find(|tool| tool["name"] == "orbit.task.locks.reserve")
@@ -297,6 +361,7 @@ fn tool_list_json_all_includes_inactive_tools_with_status() {
             && param["required"] == false
     }));
 }
+
 /// Regression (ORB-21414): array parameters of structured entries advertise
 /// object items, not a bare array an agent can fill with strings.
 #[test]

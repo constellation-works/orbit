@@ -130,6 +130,16 @@ main.tasks-layout > .controls {
 
 #tasks-body > .group-header { margin-top: var(--space-16); }
 #tasks-body > :first-child { margin-top: 0; }
+/* A cold load leaves the list empty and writes its loading note only to the
+   live region (common.js), so the list says it is loading until rows or an
+   error replace it. A refresh keeps its rows, so the body is never empty then. */
+#tasks-body[aria-busy="true"]:empty::before {
+  content: "Loading…";
+  display: block;
+  padding: var(--space-12) var(--space-16);
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+}
 
 /* The card head: status dot, title and count, the hint on the right. */
 .group-header {
@@ -258,7 +268,7 @@ main.tasks-layout > .controls {
    so Tab goes title → crew → action; the grid draws it second. */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--task-crew-width, 120px) var(--task-action-width, 72px);
+  grid-template-columns: minmax(0, 1fr) 120px var(--task-action-width, 72px);
   grid-template-rows: auto auto;
   column-gap: var(--space-12);
   row-gap: var(--space-2);
@@ -764,11 +774,11 @@ main.tasks-layout > .controls {
      row padding. */
   #tasks-body { --task-action-width: 73px; }
   #tasks-body[data-quick-actions="none"] .row {
-    grid-template-columns: minmax(0, 1fr) var(--task-crew-width, 120px);
+    grid-template-columns: minmax(0, 1fr) 120px;
   }
   #tasks-body[data-quick-actions="none"] .row .task-quick-cell { display: none; }
   /* A card with no action in any row (Blocked) does the same for itself. */
-  #tasks-body > .row.no-quick { grid-template-columns: minmax(0, 1fr) var(--task-crew-width, 120px); }
+  #tasks-body > .row.no-quick { grid-template-columns: minmax(0, 1fr) 120px; }
   #tasks-body > .row.no-quick .task-quick-cell { display: none; }
 }
 
@@ -1073,8 +1083,10 @@ main.tasks-layout.task-pane-open #tasks-notices > * { pointer-events: auto; box-
 /* The task pane: the list, a resizer, then the selected task's detail at the
    operator's remembered share of the width (`--task-pane-width`, set from
    task-pane.js), kept at or above the measured list and pane minimums.
-   Important because shell.css stacks every `main` grid below 1000px. */
-main.tasks-layout.task-pane-open:not(.task-pane-covered) {
+   Important because shell.css stacks every `main` grid below 1000px. The task
+   page (`task-page-mode`) is not a side pane: it keeps its one-track grid
+   below, so this rule stands aside there. */
+main.tasks-layout.task-pane-open:not(.task-pane-covered):not(.task-page-mode) {
   grid-template-columns:
     minmax(var(--task-list-min), 1fr) var(--task-pane-gap)
     clamp(var(--task-pane-min), var(--task-pane-width, 42%), max(var(--task-pane-min), calc(100% - var(--task-list-min) - var(--task-pane-gap)))) !important;
@@ -1261,7 +1273,13 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
 
 /* Task creation is a modal <dialog>: the top layer takes it out of the board's
    and dock's layout, so opening, validating and dismissing it moves neither.
-   It scrolls internally when the viewport is short; closed it stays display:none. */
+   Like the other dialogs it has no padding of its own: the header and the action
+   footer span its width. The dialog itself scrolls when the viewport is short,
+   with the sticky header and footer held in view, so a classic scrollbar
+   narrows the header, fields and footer alike and their right edges stay
+   aligned (STD-07 §P3). The scroll padding is a little taller than each sticky
+   bar (about 64px header, 62px footer), so Tab and Shift+Tab scroll a focused
+   field clear of both instead of under one. Closed it stays display:none. */
 .task-create {
   box-sizing: border-box;
   width: min(560px, calc(100vw - 32px));
@@ -1269,7 +1287,7 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
   max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
   margin: auto;
-  padding: var(--space-16);
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-elev);
@@ -1277,7 +1295,12 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 72px;
 }
+
+/* gap is 0 so an empty status line adds no row; the intro and a message set their own 12px. */
+.task-create .dialog-body { gap: 0; }
+.task-create .dialog-body > p { margin: 0; }
 .task-create::backdrop { background: var(--scrim); }
 .task-create h3 { margin: 0; }
 .task-create fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-6); min-width: 0; }
@@ -1285,7 +1308,6 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
 .task-create input, .task-create textarea, .task-create select { width: 100%; min-width: 0; box-sizing: border-box; padding: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: inherit; }
 .task-create :disabled { opacity: 0.7; }
 .task-create .action { min-height: 36px; }
-.task-create-actions .esc-close { height: 36px; min-height: 36px; }
 /* The head's primary action: New task, in the accent. */
 #task-create-open {
   align-items: center;
@@ -1302,11 +1324,10 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
 #task-create-open:hover:not(:disabled) { background: var(--accent-hover); }
 #task-create-open[aria-expanded="true"] { background: var(--accent-hover); }
 .task-create textarea { resize: vertical; }
-/* The actions stay in reach while a short viewport scrolls the fields. */
-.task-create-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-12); padding: var(--space-8) 0 0; position: sticky; bottom: -16px; background: var(--bg-elev); }
 .task-create [aria-invalid="true"] { border-color: var(--state-error); }
-#task-create-intro { color: var(--fg-soft); }
+#task-create-intro { color: var(--fg-soft); margin-bottom: var(--space-12); }
 #task-create-feedback { overflow-wrap: anywhere; }
+#task-create-feedback:not(:empty) { margin-top: var(--space-12); }
 
 /* Force-override and hold-status confirmations: a modal <dialog> in the top
    layer, like task creation, so it moves no board layout. */

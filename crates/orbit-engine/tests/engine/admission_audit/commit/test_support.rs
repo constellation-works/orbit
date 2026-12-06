@@ -53,17 +53,36 @@ impl CommitTestHost {
     /// Record that `task_id` was settled to `done` from its pull request merged
     /// outside Orbit or by owner decision, with settlement note `note`.
     pub fn with_external_merge_settlement(self, task_id: &str, note: &str) -> Self {
+        self.with_settlement_history_entry(
+            task_id,
+            EXTERNAL_MERGE_SETTLED_EVENT,
+            Some(note),
+            Some(TaskStatus::Done),
+            None,
+        )
+    }
+
+    /// Append one custom settlement history entry for `task_id` (for testing
+    /// typed decisions, legacy notes, malformed decisions, and unrelated events).
+    pub fn with_settlement_history_entry(
+        self,
+        task_id: &str,
+        event: &str,
+        note: Option<&str>,
+        to_status: Option<TaskStatus>,
+        decision: Option<TaskDecision>,
+    ) -> Self {
         self.history.lock().unwrap().push((
             task_id.to_string(),
             TaskHistoryEntry {
                 at: Utc::now(),
                 by: "system".to_string(),
-                event: EXTERNAL_MERGE_SETTLED_EVENT.to_string(),
-                note: Some(note.to_string()),
+                event: event.to_string(),
+                note: note.map(str::to_string),
                 from_status: None,
-                to_status: Some(TaskStatus::Done),
+                to_status,
                 operation_id: None,
-                decision: None,
+                decision,
                 surface: None,
                 caller: None,
             },

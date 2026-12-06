@@ -6,17 +6,19 @@ use serde_json::{Value, json};
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::freshness::{
-    branch_freshness_against_ref, commit_sha, rebase_pr_branch, remote_branch_sha,
+    branch_freshness_against_ref, rebase_pr_branch, remote_branch_sha,
 };
-use super::super::super::git::{base_sync_mode_from_input, resolve_worktree_start_point};
 use super::super::super::push::push_batch_changes;
-use super::super::answers::PullRequestStatus;
 use super::super::auto_fix::{AutoFix, admit, stopped};
 use super::mutation::record_completion_mutation;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 pub(super) fn re_review_on_conflict(input: &Value) -> bool {
     input
@@ -159,11 +161,14 @@ where
 
     let observed_remote_sha = remote_branch_sha(&host.process_env(), workspace, &head)?;
     if observed_remote_sha.as_deref() != Some(published_head_sha.as_str()) {
-        return Err(OrbitError::Execution(format!(
-            "pr_complete: published branch 'origin/{head}' moved away from completion checkpoint \
-             '{published_head_sha}'; refusing to replace stale or concurrently updated candidate \
-             while pull request #{pr_number} stays in review"
-        )));
+        return Err(OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::HeadChanged,
+            message: format!(
+                "pr_complete: published branch 'origin/{head}' moved away from completion checkpoint \
+                 '{published_head_sha}'; refusing to replace stale or concurrently updated candidate \
+                 while pull request #{pr_number} stays in review"
+            ),
+        });
     }
 
     let base_ref = resolve_worktree_start_point(

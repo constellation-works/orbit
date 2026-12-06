@@ -25,6 +25,7 @@ const FILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// 50 ms after every release, and a convoy of queued sections paid that gap
 /// once per holder (ORB-15797).
 const CONTENDED_RETRY_FIRST: Duration = Duration::from_millis(1);
+
 const CONTENDED_RETRY_LONGEST: Duration = Duration::from_millis(10);
 
 /// How long a single-shot acquisition waits out a refusal that no holder
@@ -192,12 +193,12 @@ pub fn acquire_exclusive_file_lock_with_report_scope(
     })
 }
 
-/// Attempt one exclusive acquisition at the exact `lock_path` without queueing
-/// behind a live holder. `Ok(None)` means someone else owns the lock and the
-/// caller should give up rather than wait.
+/// Attempt exclusive acquisition at the exact `lock_path` without queueing
+/// behind a recorded holder. `Ok(None)` means a holder was recorded or an
+/// unclaimed refusal persisted past the grace period; the caller should retry later.
 ///
-/// Contention is decided from the holder record an owner writes under the
-/// lock, not from the raw `flock` refusal alone, because in a process that
+/// The holder record an owner writes under the lock helps distinguish a live
+/// holder from a transient `flock` refusal, because in a process that
 /// spawns children the two are not the same thing. A `flock` lock belongs to
 /// the *open file description*, and `fork` duplicates the whole descriptor
 /// table: a child forked by any thread while this lock was held goes on
@@ -207,9 +208,9 @@ pub fn acquire_exclusive_file_lock_with_report_scope(
 /// immediately re-acquires it is then refused by a descriptor that belongs to
 /// no holder at all (ORB-12532).
 ///
-/// A refusal carrying no holder record is exactly that case: the previous
-/// owner cleared its record when it dropped its guard, and a new owner writes
-/// one as soon as it acquires. Such a refusal is waited out for
+/// A refusal carrying no holder record can have that cause: the previous
+/// owner clears its record when it drops its guard, and a new owner writes
+/// one after it acquires. Such a refusal is waited out for
 /// `UNCLAIMED_LOCK_GRACE` and reported as contention only if it outlives it.
 /// A refusal a holder does claim returns `Ok(None)` immediately, so a caller
 /// whose correct response to real contention is "exit" never queues behind a

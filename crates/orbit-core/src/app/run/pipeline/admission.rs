@@ -1,8 +1,10 @@
 use super::*;
-use crate::app::gc;
+use crate::app::port::JobGc;
+use crate::app::run::JobGcPort;
 use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
+use crate::app::task;
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -16,40 +18,76 @@ enum PipelineCrewAdmission {
     Resolved(ChildSubmission),
 }
 
-/// Record the `pipeline.invoke` audit for a direct-path submission, which
-/// does not route through [`submit_pipeline_run`]. Audit failures
-/// are logged without replacing the submission outcome.
+/// Submission outcome and parent attribution passed to [`record_submission_audit`].
+pub(super) enum SubmissionAuditOutcome<'a> {
+    /// Direct, automation-keyed, or catalog pipeline submission.
+    Pipeline(&'a Result<PipelineInvokeResult, OrbitError>),
+    /// Parent-authorized child pipeline submission.
+    Child {
+        admission: &'a ChildPipelineAdmission,
+        result: &'a Result<ChildSubmission, OrbitError>,
+    },
+}
+
+/// Record the `pipeline.invoke` audit for a pipeline submission. Audit
+/// failures are logged without replacing the submission outcome.
 pub(super) fn record_submission_audit(
     rt: &OrbitRuntime,
     job_name: &str,
     input: &Value,
+    priority: Option<&str>,
     actor: Option<&str>,
-    result: &Result<PipelineInvokeResult, OrbitError>,
+    outcome: SubmissionAuditOutcome<'_>,
 ) {
+    let (operation, run_id, error, child_fields) = match outcome {
+        SubmissionAuditOutcome::Pipeline(result) => (
+            "record pipeline submission audit",
+            result.as_ref().ok().map(|value| value.run_id.as_str()),
+            result.as_ref().err(),
+            None,
+        ),
+        SubmissionAuditOutcome::Child { admission, result } => {
+            let child_outcome = match result {
+                Ok(ChildSubmission::Submitted(_) | ChildSubmission::Resolved(_)) | Err(_) => {
+                    "submitted"
+                }
+                Ok(ChildSubmission::Skipped(reason)) => reason.as_str(),
+            };
+            (
+                "record child submission audit",
+                result.as_ref().ok().and_then(ChildSubmission::run_id),
+                result.as_ref().err(),
+                Some((admission.parent_run_id.as_str(), child_outcome)),
+            )
+        }
+    };
+    let status = if error.is_some() {
+        AuditEventStatus::Failure
+    } else {
+        AuditEventStatus::Success
+    };
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("actor".to_string(), json!(actor));
+    arguments.insert("job_name".to_string(), json!(job_name));
+    arguments.insert("priority".to_string(), json!(priority));
+    if let Some((parent_run_id, child_outcome)) = child_fields {
+        arguments.insert("parent_run_id".to_string(), json!(parent_run_id));
+        arguments.insert("outcome".to_string(), json!(child_outcome));
+    }
+    arguments.insert("run_id".to_string(), json!(run_id));
+    arguments.insert("input_hash".to_string(), json!(input_hash(input)));
+
     log_best_effort(
-        "record pipeline submission audit",
-        result
-            .as_ref()
-            .ok()
-            .map(|value| value.run_id.as_str())
-            .unwrap_or_default(),
+        operation,
+        run_id.unwrap_or_default(),
         crate::app::run::record_pipeline_audit(
             rt,
             "pipeline.invoke",
-            result.as_ref().ok().map(|value| value.run_id.as_str()),
+            run_id,
             actor,
-            match result {
-                Ok(_) => AuditEventStatus::Success,
-                Err(_) => AuditEventStatus::Failure,
-            },
-            json!({
-                "actor": actor,
-                "job_name": job_name,
-                "priority": Option::<&str>::None,
-                "run_id": result.as_ref().ok().map(|value| value.run_id.clone()),
-                "input_hash": input_hash(input),
-            }),
-            result.as_ref().err().map(|error| error.to_string()),
+            status,
+            Value::Object(arguments),
+            error.map(ToString::to_string),
         ),
     );
 }
@@ -159,7 +197,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         &mut input,
         reuse_admission || replay_source_run_id.is_some(),
     )?;
-    gc::reclaim_worktrees_on_admission(rt);
+    JobGc(rt).reclaim_worktrees_on_admission();
     // [ORB-11333] The review admission follows the same discipline: a
     // child inherits its parent's snapshot, an ordinary delivery
     // submission captures the effective policy once, and ordinary input
@@ -559,11 +597,11 @@ fn freeze_auto_task_submission(
 /// longer admits it. A task that does not resolve is left to the
 /// submission's own checks to report.
 fn refuse_step_bound_start(rt: &OrbitRuntime, task_id: &str) -> Result<(), OrbitError> {
-    let Ok(task) = rt.get_task(task_id) else {
+    let Ok(task) = task::get_task(rt, task_id) else {
         return Ok(());
     };
     match crate::app::port::JobAutoTask(rt)
-        .step_bound_start_hold(&task, &|| rt.get_task_history(task_id))
+        .step_bound_start_hold(&task, &|| task::get_task_history(rt, task_id))
     {
         Some(hold) => Err(OrbitError::InvalidInput(format!(
             "{task_id} is held: {hold}; nothing was submitted"
@@ -684,7 +722,7 @@ pub(crate) fn pipeline_run_queue_position(
         .filter(|position| *position > 0)
 }
 
-pub(crate) fn input_hash(input: &Value) -> String {
+fn input_hash(input: &Value) -> String {
     let mut identity = input.clone();
     identity.sort_all_objects();
     let encoded = serde_json::to_vec(&identity).unwrap_or_default();

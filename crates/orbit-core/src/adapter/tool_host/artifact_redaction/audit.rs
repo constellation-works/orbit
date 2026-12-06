@@ -1,10 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
-use orbit_common::governance::drain::DrainVerb;
-use orbit_common::governance::friction::FrictionVerb;
-use orbit_common::governance::operation::OperationVerb;
+use orbit_common::governance::operation::{OperationVerb, Redaction};
 use orbit_common::governance::task::TaskVerb;
-use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use orbit_tools::OrbitBuiltinAction;
 use orbit_types::identity::normalize_optional_attribution_label;
 use orbit_types::telemetry::AuditEventStatus;
@@ -23,17 +20,24 @@ pub(super) struct ArtifactTarget<'a> {
     task_id: Option<&'a str>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum AuditTarget {
+    Task,
+    Friction,
+    AutoTask,
+}
+
 pub(super) fn emit_audit_events(
     runtime: &OrbitRuntime,
-    action: OrbitBuiltinAction,
+    action_target: (OrbitBuiltinAction, AuditTarget),
     response: &Value,
     report: &ArtifactRedactionReport,
     persisted_task_id: Option<&str>,
     agent: Option<&str>,
     model: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let tool_name = tool_name(action);
-    let artifact = artifact_target(action, response, persisted_task_id)?;
+    let tool_name = action_target.0.tool_name();
+    let artifact = artifact_target(action_target.1, response, persisted_task_id)?;
     let actor = normalize_optional_attribution_label(model.or(agent), model)
         .unwrap_or_else(|| runtime.actor_label().to_string());
 
@@ -74,11 +78,8 @@ pub(super) fn emit_audit_events(
     Ok(())
 }
 
-fn artifact_target<'a>(
-    action: OrbitBuiltinAction,
-    response: &'a Value,
-    persisted_task_id: Option<&'a str>,
-) -> Result<ArtifactTarget<'a>, OrbitError> {
+/// Classify coverage and target together, with an explicit decision for every action.
+pub(super) fn classify_action(action: OrbitBuiltinAction) -> Option<AuditTarget> {
     match action {
         OrbitBuiltinAction::Task(verb) => match verb {
             TaskVerb::Add
@@ -93,16 +94,7 @@ fn artifact_target<'a>(
             | TaskVerb::RetryHandoff
             | TaskVerb::RecoverClaim
             | TaskVerb::RevokeHandoff
-            | TaskVerb::Reject => {
-                let id = persisted_task_id.ok_or_else(|| {
-                    OrbitError::Execution("redaction audit missing persisted task id".to_string())
-                })?;
-                Ok(ArtifactTarget {
-                    artifact_type: "task",
-                    artifact_id: id,
-                    task_id: Some(id),
-                })
-            }
+            | TaskVerb::Reject => Some(AuditTarget::Task),
             TaskVerb::List
             | TaskVerb::Eligible
             | TaskVerb::Show
@@ -111,32 +103,15 @@ fn artifact_target<'a>(
             | TaskVerb::LocksList
             | TaskVerb::LocksReserve
             | TaskVerb::LocksRelease
-            | TaskVerb::Delete => Err(OrbitError::Execution(format!(
-                "unsupported redaction audit action: {action:?}"
-            ))),
+            | TaskVerb::Delete => None,
         },
-        // Every friction verb that redacts writes the record its response
-        // names.
-        OrbitBuiltinAction::Friction(
-            FrictionVerb::Add
-            | FrictionVerb::List
-            | FrictionVerb::Show
-            | FrictionVerb::Stats
-            | FrictionVerb::Tags
-            | FrictionVerb::Update
-            | FrictionVerb::Resolve
-            | FrictionVerb::Rehome,
-        ) => Ok(ArtifactTarget {
-            artifact_type: "friction",
-            artifact_id: response_string(response, "id")?,
-            task_id: None,
-        }),
+        OrbitBuiltinAction::Friction(verb) => verb
+            .spec()
+            .params()
+            .any(|param| param.redact != Redaction::None)
+            .then_some(AuditTarget::Friction),
         OrbitBuiltinAction::AutoTask(verb) => match verb {
-            AutoTaskVerb::Add | AutoTaskVerb::Update => Ok(ArtifactTarget {
-                artifact_type: "auto_task",
-                artifact_id: response_string(response, "name")?,
-                task_id: None,
-            }),
+            AutoTaskVerb::Add | AutoTaskVerb::Update => Some(AuditTarget::AutoTask),
             AutoTaskVerb::List
             | AutoTaskVerb::Show
             | AutoTaskVerb::Toggle
@@ -144,31 +119,59 @@ fn artifact_target<'a>(
             | AutoTaskVerb::Restore
             | AutoTaskVerb::Mint
             | AutoTaskVerb::Recover
-            | AutoTaskVerb::Reset => Err(OrbitError::Execution(format!(
-                "unsupported redaction audit action: {action:?}"
-            ))),
+            | AutoTaskVerb::Reset => None,
         },
-        OrbitBuiltinAction::Drain(verb) => match verb {
-            DrainVerb::Probe
-            | DrainVerb::ReceiptLookup
-            | DrainVerb::Pull
-            | DrainVerb::ClaimBind
-            | DrainVerb::ClaimSettle
-            | DrainVerb::ClaimEffort
-            | DrainVerb::Claims => Err(OrbitError::Execution(format!(
-                "unsupported redaction audit action: {action:?}"
-            ))),
-        },
-        OrbitBuiltinAction::WorkspaceClaim(verb) => match verb {
-            WorkspaceClaimVerb::Acquire
-            | WorkspaceClaimVerb::Release
-            | WorkspaceClaimVerb::Show => Err(OrbitError::Execution(format!(
-                "unsupported redaction audit action: {action:?}"
-            ))),
-        },
-        _ => Err(OrbitError::Execution(format!(
-            "unsupported redaction audit action: {action:?}"
-        ))),
+        OrbitBuiltinAction::Agents(_)
+        | OrbitBuiltinAction::Automation(_)
+        | OrbitBuiltinAction::Codebase(_)
+        | OrbitBuiltinAction::Attention(_)
+        | OrbitBuiltinAction::CommandExec
+        | OrbitBuiltinAction::Decision(_)
+        | OrbitBuiltinAction::DesktopRead
+        | OrbitBuiltinAction::DesktopAutomation
+        | OrbitBuiltinAction::DesktopTaskSnapshot
+        | OrbitBuiltinAction::DesktopTaskWrite
+        | OrbitBuiltinAction::Drain(_)
+        | OrbitBuiltinAction::Experiment(_)
+        | OrbitBuiltinAction::ConfigSet
+        | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
+        | OrbitBuiltinAction::PipelineWait
+        | OrbitBuiltinAction::Search(_)
+        | OrbitBuiltinAction::Workflow(_)
+        | OrbitBuiltinAction::WorkspaceClaim(_)
+        | OrbitBuiltinAction::Notice(_)
+        | OrbitBuiltinAction::Resident(_)
+        | OrbitBuiltinAction::Evolution(_) => None,
+    }
+}
+
+fn artifact_target<'a>(
+    target: AuditTarget,
+    response: &'a Value,
+    persisted_task_id: Option<&'a str>,
+) -> Result<ArtifactTarget<'a>, OrbitError> {
+    match target {
+        AuditTarget::Task => {
+            let id = persisted_task_id.ok_or_else(|| {
+                OrbitError::Execution("redaction audit missing persisted task id".to_string())
+            })?;
+            Ok(ArtifactTarget {
+                artifact_type: "task",
+                artifact_id: id,
+                task_id: Some(id),
+            })
+        }
+        AuditTarget::Friction => Ok(ArtifactTarget {
+            artifact_type: "friction",
+            artifact_id: response_string(response, "id")?,
+            task_id: None,
+        }),
+        AuditTarget::AutoTask => Ok(ArtifactTarget {
+            artifact_type: "auto_task",
+            artifact_id: response_string(response, "name")?,
+            task_id: None,
+        }),
     }
 }
 
@@ -176,29 +179,4 @@ fn response_string<'a>(response: &'a Value, field: &str) -> Result<&'a str, Orbi
     response.get(field).and_then(Value::as_str).ok_or_else(|| {
         OrbitError::Execution(format!("redaction audit response missing string `{field}`"))
     })
-}
-
-fn tool_name(action: OrbitBuiltinAction) -> &'static str {
-    match action {
-        OrbitBuiltinAction::Task(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Decision(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Experiment(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Friction(verb) => verb.tool_name(),
-        OrbitBuiltinAction::AutoTask(verb) => verb.tool_name(),
-        OrbitBuiltinAction::Drain(verb) => match verb {
-            DrainVerb::Probe
-            | DrainVerb::ReceiptLookup
-            | DrainVerb::Pull
-            | DrainVerb::ClaimBind
-            | DrainVerb::ClaimSettle
-            | DrainVerb::ClaimEffort
-            | DrainVerb::Claims => verb.tool_name(),
-        },
-        OrbitBuiltinAction::WorkspaceClaim(verb) => match verb {
-            WorkspaceClaimVerb::Acquire
-            | WorkspaceClaimVerb::Release
-            | WorkspaceClaimVerb::Show => verb.tool_name(),
-        },
-        _ => "orbit.unknown",
-    }
 }

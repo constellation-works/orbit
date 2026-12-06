@@ -108,7 +108,6 @@ impl FinishedHoldReport {
 ///
 /// The closure and held-path helpers [`crate::fs::io::with_exclusive_file_lock`],
 /// [`crate::fs::io::with_exclusive_file_lock_options`],
-/// [`crate::fs::io::with_exclusive_file_lock_named_options`],
 /// [`crate::fs::io::with_shared_file_lock`],
 /// [`crate::fs::io::with_shared_file_lock_options`] and
 /// [`crate::fs::io::hold_exclusive_file_lock_options`] enter a scope through

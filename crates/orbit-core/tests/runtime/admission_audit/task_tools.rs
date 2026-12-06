@@ -112,6 +112,7 @@ mod artifact_get {
     }
 }
 
+use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
@@ -219,9 +220,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         )
         .expect("ssh mcp artifact put");
 
-    let manifest = runtime
-        .get_task_artifact_manifest(&task.id)
-        .expect("artifact manifest");
+    let manifest = task::get_task_artifact_manifest(&runtime, &task.id).expect("artifact manifest");
 
     let proc_art = manifest
         .iter()
@@ -343,8 +342,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
             );
         }
         assert!(
-            runtime
-                .get_task_artifact(&task.id, "automation-coverage.json")
+            task::get_task_artifact(&runtime, &task.id, "automation-coverage.json")
                 .expect("read artifact")
                 .is_none(),
             "invalid coverage must be refused before attachment: {field}"
@@ -356,8 +354,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
     for malformed in [unknown.to_string(), format!("{evidence} {{}}"), "{".into()] {
         put(&malformed).expect_err("strict JSON evidence parsing");
         assert!(
-            runtime
-                .get_task_artifact(&task.id, "automation-coverage.json")
+            task::get_task_artifact(&runtime, &task.id, "automation-coverage.json")
                 .expect("read artifact")
                 .is_none()
         );
@@ -365,8 +362,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
     let content = evidence.to_string();
     put(&content).expect("well-formed completed evidence is stored");
     assert_eq!(
-        runtime
-            .get_task_artifact(&task.id, "automation-coverage.json")
+        task::get_task_artifact(&runtime, &task.id, "automation-coverage.json")
             .expect("read artifact")
             .expect("accepted coverage")
             .content,
@@ -569,8 +565,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         "refusal must name the task's Orbit run and `orbit run ship <task-id>`: {external_msg}"
     );
     assert!(
-        runtime
-            .get_task_artifact(&task.id, COVERAGE_ARTIFACT)
+        task::get_task_artifact(&runtime, &task.id, COVERAGE_ARTIFACT)
             .expect("read artifact")
             .is_none()
     );
@@ -604,8 +599,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         "refusal must name the task's Orbit run and `orbit run ship <task-id>`: {other_msg}"
     );
     assert!(
-        runtime
-            .get_task_artifact(&task.id, COVERAGE_ARTIFACT)
+        task::get_task_artifact(&runtime, &task.id, COVERAGE_ARTIFACT)
             .expect("read artifact")
             .is_none()
     );
@@ -630,14 +624,12 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         .expect("task's own run can write coverage");
     std::fs::remove_file(&source).ok();
     assert!(
-        runtime
-            .get_task_artifact(&task.id, COVERAGE_ARTIFACT)
+        task::get_task_artifact(&runtime, &task.id, COVERAGE_ARTIFACT)
             .expect("read coverage")
             .is_some()
     );
     assert!(
-        runtime
-            .get_task_artifact(&task.id, EVIDENCE_AUTHORITY_ARTIFACT)
+        task::get_task_artifact(&runtime, &task.id, EVIDENCE_AUTHORITY_ARTIFACT)
             .expect("read authority")
             .is_some()
     );
@@ -667,7 +659,9 @@ fn moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns() {
     .expect("moving delivery-coverage task to in-progress outside Orbit run succeeds");
     assert_eq!(updated["status"], "in-progress");
     assert_eq!(
-        runtime.get_task(&review_task.id).expect("task").status,
+        task::get_task(&runtime, &review_task.id)
+            .expect("task")
+            .status,
         TaskStatus::InProgress
     );
     let warnings = updated["warnings"]
@@ -731,7 +725,7 @@ fn missing_file_context_records_creation_intent() {
             .any(|w| w.as_str().is_some_and(|w| w.contains("file:src/new.rs")))
     );
     let id = created["id"].as_str().expect("task id");
-    let history = runtime.get_task_history(id).expect("history");
+    let history = task::get_task_history(&runtime, id).expect("history");
     assert!(history.iter().any(|h| {
         h.event == "context_creation_authorized"
             && h.note
@@ -861,7 +855,7 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
         let task = file(selector, false).unwrap_or_else(|e| panic!("`{selector}`: {e}"));
         assert_eq!(task["context_files"], json!([selector]));
         let id = task["id"].as_str().expect("task id");
-        let history = runtime.get_task_history(id).expect("history");
+        let history = task::get_task_history(&runtime, id).expect("history");
         assert!(
             history
                 .iter()
@@ -914,14 +908,13 @@ fn selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags() {
     }
     let id = task["id"].as_str().expect("task id");
     assert!(
-        runtime
-            .get_task_history(id)
+        task::get_task_history(&runtime, id)
             .expect("history")
             .iter()
             .all(|h| { h.event != "context_creation_authorized" })
     );
     assert_eq!(
-        runtime.get_task(id).expect("task").context_files,
+        task::get_task(&runtime, id).expect("task").context_files,
         ["dir:crates/new"]
     );
 

@@ -2,8 +2,8 @@ use clap::Args;
 use orbit_cmd::registry_routines::routine_statuses;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{
-    FireField, OwnerOnlyRoutine, RetiredRoutine, RoutineField, RoutineStatusReport, project_fire,
-    recent_fires, routine_breaker_events,
+    FireField, OwnerOnlyRoutine, RetiredRoutine, RoutineField, RoutineStatusReport,
+    merge_recent_fires, project_fire, recent_fires, routine_breaker_events,
 };
 use orbit_types::workflow::automation::members::BatchMember;
 use serde_json::{Map, Value, json};
@@ -13,6 +13,7 @@ use crate::command::{CommandOut, Payload};
 use crate::output::common::timestamp::short_utc_str;
 
 const RECENT_FIRE_LIMIT: usize = 10;
+
 const BREAKER_EVENT_LIMIT: usize = 10;
 
 const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
@@ -81,7 +82,8 @@ impl RoutineShowArgs {
             )));
         };
         let opener = orbit_core::app::workspace::store_opener();
-        let fires = recent_fires(opener, global_root, &self.name, RECENT_FIRE_LIMIT)?;
+        let cron_fires = recent_fires(opener, global_root, &self.name, RECENT_FIRE_LIMIT)?;
+        let fires = merge_recent_fires(cron_fires, &status.recent_fires, RECENT_FIRE_LIMIT);
         let breaker_events =
             routine_breaker_events(opener, global_root, &self.name, BREAKER_EVENT_LIMIT)?;
         let definition = &status.routine.definition;
@@ -90,8 +92,8 @@ impl RoutineShowArgs {
         doc.insert("machine_name".into(), json!(report.machine_name));
         doc.insert("machine_id".into(), json!(report.machine_id));
         doc.extend(status.project(ROUTINE_COLUMNS));
-        // The fire store's attempts, retries included, rather than the
-        // status's distinct fires.
+        // Combine cron fire attempts (retries included) with automation-admitted
+        // runs from `status.recent_fires`.
         doc.insert(
             "recent_fires".into(),
             json!(

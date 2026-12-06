@@ -1,6 +1,8 @@
 //! An unfinished claimed implementation survives on origin without changing
 //! the leaf checkout, and another host resumes that partial work.
 
+use orbit_core::app::task;
+
 use super::candidate_carry::{
     bare, claim_candidate, engine_action, has_commit, host_checkout, owner_published,
     settled_candidate,
@@ -8,6 +10,7 @@ use super::candidate_carry::{
 use super::*;
 
 const BRANCH: &str = "orbit/partial-implementation";
+
 const CONTENT: &str = "fn work() { unfinished(); }\n";
 
 /// Fail the implementer after it has written files, run the terminal failure
@@ -121,9 +124,7 @@ fn an_uncommitted_claimed_candidate_is_carried_and_resumed_on_another_host() {
     assert_eq!(kept["head_sha"], head, "{kept}");
     assert_eq!(kept["failed_step_id"], "implement_bundle", "{kept}");
     assert!(
-        pair.wire
-            .owner
-            .get_task_history(&task)
+        task::get_task_history(&pair.wire.owner, &task)
             .unwrap()
             .iter()
             .any(|entry| {

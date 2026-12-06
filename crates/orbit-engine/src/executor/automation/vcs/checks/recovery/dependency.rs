@@ -1,12 +1,13 @@
 //! Dependency waiters: failed jobs whose only diagnostic is an authenticated
 //! dependency record take the class of the jobs they name.
 
+use orbit_types::workflow::CiDependencyEvidenceRecord;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::super::operations;
-use super::{CheckFailureClass, FailedJob};
 use crate::context::{HandoffLandingContext, HostEnvironment};
+use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
 
 /// What authenticating a waiter's dependency record reads through the
 /// provider adapter: the landing's host, checkout, candidate, PR, head and
@@ -30,18 +31,16 @@ fn dependency_ids_in_log(log: &str) -> Vec<u64> {
     let Some(record) = body
         .lines()
         .next()
-        .and_then(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .and_then(|line| CiDependencyEvidenceRecord::parse(line.trim()).ok())
     else {
         return Vec::new();
     };
-    record["dependencies"]
-        .as_array()
-        .map(|deps| {
-            deps.iter()
-                .filter_map(|dep| dep["job_id"].as_u64())
-                .collect()
-        })
-        .unwrap_or_default()
+    record
+        .dependencies
+        .into_iter()
+        .flatten()
+        .filter_map(|dependency| dependency.job_id)
+        .collect()
 }
 
 /// Fold authenticated dependency waiters into the jobs they name: a waiter
@@ -186,7 +185,7 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
     if roots.is_empty() {
         return None;
     }
-    let request = super::super::rerun::RerunPlanRequest {
+    let request = crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest {
         workspace,
         pr: pr.to_string(),
         head,
@@ -210,21 +209,4 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         .filter_map(Value::as_u64)
         .collect();
     (!ids.is_empty()).then_some(ids)
-}
-
-/// The unclassified reason for logs that could not be read, one job at a time.
-pub(in crate::executor::automation::vcs::checks) fn unreadable_job_text(
-    jobs: &[FailedJob],
-) -> String {
-    let text = jobs
-        .iter()
-        .filter(|job| job.class == CheckFailureClass::Unknown)
-        .map(|job| format!("the log of '{}' could not be read: {}", job.label, job.why))
-        .collect::<Vec<_>>()
-        .join("; ");
-    if text.is_empty() {
-        "no readable failed-job log decided the classification".to_string()
-    } else {
-        text
-    }
 }

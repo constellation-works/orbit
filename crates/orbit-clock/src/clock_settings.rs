@@ -13,13 +13,11 @@ use std::path::{Path, PathBuf};
 
 const CLOCK_SETTINGS_FILE: &str = "clock.toml";
 
-/// launchd agent label (macOS).
-pub const LAUNCHD_LABEL: &str = "com.orbit.sweep";
-/// systemd unit base name (Linux).
-pub const SYSTEMD_UNIT: &str = "orbit-sweep";
 /// Default interval between sweep ticks, in seconds.
 pub const DEFAULT_CLOCK_CADENCE_SECONDS: u64 = 60;
+
 const MIN_CLOCK_CADENCE_SECONDS: u64 = 60;
+
 const MAX_CLOCK_CADENCE_SECONDS: u64 = 3_600;
 
 /// Host-local settings for the OS clock. This deliberately lives beside the

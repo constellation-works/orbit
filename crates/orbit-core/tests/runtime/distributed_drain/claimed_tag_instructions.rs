@@ -3,14 +3,24 @@
 //! `.orbit/` configuration is untracked and drifts, so the replica's mapping
 //! could otherwise add or drop instructions the owner's runs would not.
 
+use orbit_core::app::experiment::{
+    self, AssignmentMode, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
+};
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
+use orbit_engine::DispatchError;
+use orbit_store::contract::ExperimentAssignment;
 use orbit_types::tool::WorkerInvocation;
-use orbit_types::workflow::{ShipMode, TagInstructionRole, TagInstructionSource};
+use orbit_types::workflow::{
+    MAX_TAG_INSTRUCTION_FILE_BYTES, MAX_TAG_INSTRUCTION_PROMPT_BYTES, ShipMode, TagInstructionRole,
+    TagInstructionSource,
+};
 
 use super::claimed_review::{ReviewedLeaf, revision};
 use super::*;
 
 const OWNER: &str = "[workflow.tag_instructions.no-diff-expected]\nimplement = false\n";
+
 /// A mapping the replica cannot read: consulting it would refuse the task.
 const REPLICA: &str = "[workflow.tag_instructions.no-diff-expected]\nimplement = \"missing.md\"\n";
 
@@ -30,17 +40,16 @@ fn implement_tags(host: &OrbitRuntime, task: &str) -> Vec<String> {
 fn a_claimed_leaf_applies_the_owners_captured_tag_instructions() {
     // A claimed task's tags are frozen, so tag it before the leaf claims it.
     let leaf = ReviewedLeaf::admit_launched(OWNER, REPLICA, |pair, drain| {
-        pair.wire
-            .owner
-            .update_task_as_human(
-                &pair.tasks[0],
-                orbit_core::application::task::TaskUpdateParams {
-                    tags: Some(vec!["no-diff-expected".into()]),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            &pair.tasks[0],
+            orbit_core::app::task::TaskUpdateParams {
+                tags: Some(vec!["no-diff-expected".into()]),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
         pair.launched_leaf(drain, 1, std::process::id())
     });
     let captured = leaf
@@ -167,21 +176,20 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
         // HEAD is deliberately neither base, so it cannot mask a bad lookup.
         std::fs::write(repo.join("changed.md"), "Unrelated HEAD.\n").unwrap();
         git(repo, &["commit", "-q", "-am", "Unrelated HEAD"]);
-        pair.wire
-            .owner
-            .update_task_as_human(
-                &pair.tasks[0],
-                orbit_core::application::task::TaskUpdateParams {
-                    tags: Some(if mode == ShipMode::Local {
-                        vec!["changed".into()]
-                    } else {
-                        vec!["changed".into(), "added".into()]
-                    }),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &pair.wire.owner,
+            &pair.tasks[0],
+            orbit_core::app::task::TaskUpdateParams {
+                tags: Some(if mode == ShipMode::Local {
+                    vec!["changed".into()]
+                } else {
+                    vec!["changed".into(), "added".into()]
+                }),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
         let drain = pair.run_drain();
         let leaf = pair.launched_leaf(&drain, 1, std::process::id());
         let record = pair.admission(&leaf);
@@ -289,7 +297,234 @@ fn a_pull_captures_the_shipping_modes_authoritative_tag_instructions() {
     }
 }
 
+fn a_claimed_leaf_applies_experiment_suppression_before_prompt_budget() {
+    let owner_config = "[experiments]\nenabled = true\n\
+                        [workflow.tag_instructions.alpha]\nimplement = \"alpha.md\"\n\
+                        [workflow.tag_instructions.beta]\nimplement = \"beta.md\"\n\
+                        [workflow.tag_instructions.extra]\nimplement = \"extra.md\"\n\
+                        [workflow.tag_instructions.oversized]\nimplement = \"oversized.md\"\n";
+    let pair = Pair::with_owner_host(
+        owner_config,
+        "[experiments]\nenabled = false\n",
+        &[None, None, None, None],
+        |owner| {
+            let repo = owner.paths().repo_root.clone();
+            calm_host(
+                OrbitRuntime::from_roots_with_binding(
+                    &owner.global_root(),
+                    &repo.join(".orbit"),
+                    orbit_core::runtime::WorkspaceRuntimeBinding {
+                        logical_workspace_id: owner.workspace_id().unwrap(),
+                        task_partition_id: owner.workspace_id().unwrap(),
+                        owner_machine_id: Some(super::OWNER.into()),
+                        checkout_role: None,
+                        repo_root: repo,
+                        ship_mode: ShipMode::Pr,
+                        base_branch: Some("main".into()),
+                    },
+                )
+                .unwrap()
+                .with_automation_machine_identity(Some(super::OWNER.into())),
+            )
+        },
+    );
+    let repo = &pair.owner_repo;
+    std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
+    std::fs::write(
+        repo.join("alpha.md"),
+        "a".repeat(MAX_TAG_INSTRUCTION_FILE_BYTES),
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("beta.md"),
+        "b".repeat(MAX_TAG_INSTRUCTION_FILE_BYTES),
+    )
+    .unwrap();
+    std::fs::write(repo.join("extra.md"), "x").unwrap();
+    std::fs::write(
+        repo.join("oversized.md"),
+        "z".repeat(MAX_TAG_INSTRUCTION_FILE_BYTES + 1),
+    )
+    .unwrap();
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "Tag instructions"]);
+    let head = revision(repo, "HEAD").commit;
+    git(repo, &["update-ref", "refs/remotes/origin/main", &head]);
+
+    let actor = ExperimentActor {
+        actor: "fixture operator".into(),
+        reason: None,
+    };
+    let created = experiment::create_experiment(
+        &pair.wire.owner,
+        "claimed-suppress-default",
+        ExperimentDefinitionInput {
+            mode: Some("live".into()),
+            primary_metric: Some("total_tokens".into()),
+            arms: Some(json!([
+                {"name": "control", "control": true},
+                {"name": "suppress", "overlay": {"instructions": {"implement": false}}}
+            ])),
+            ..Default::default()
+        },
+        actor.clone(),
+    )
+    .unwrap();
+    experiment::change_experiment(
+        &pair.wire.owner,
+        &created.id,
+        ExperimentChange::Start,
+        actor,
+    )
+    .unwrap();
+
+    let cases = [
+        ("suppress", vec!["alpha", "beta", "no-diff-expected"]),
+        ("control", vec!["alpha", "beta", "no-diff-expected"]),
+        (
+            "suppress",
+            vec!["alpha", "beta", "extra", "no-diff-expected"],
+        ),
+        ("suppress", vec!["alpha", "oversized", "no-diff-expected"]),
+    ];
+    for (task_id, (arm_name, tags)) in pair.tasks.iter().zip(cases) {
+        task::update_task_as_human(
+            &pair.wire.owner,
+            task_id,
+            orbit_core::app::task::TaskUpdateParams {
+                tags: Some(tags.into_iter().map(str::to_string).collect()),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
+        pair.wire
+            .owner
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| {
+                experiment::assign_experiments(
+                    tx,
+                    &pair.wire.owner.workspace_id().unwrap(),
+                    task_id,
+                    AssignmentMode::AdmitEnabled,
+                    &|records, _, _| {
+                        let record = records
+                            .iter()
+                            .find(|record| record.experiment.id == created.id)
+                            .unwrap();
+                        let arm = record.arms.iter().find(|arm| arm.name == arm_name).unwrap();
+                        Ok(vec![ExperimentAssignment {
+                            experiment: created.id.clone(),
+                            task_id: task_id.clone(),
+                            arm: Some(arm.name.clone()),
+                            segment: Some(record.experiment.segment),
+                            digest: Some(arm.overlay_digest.clone()),
+                            assigned_at: Utc::now(),
+                            forced: false,
+                            exclusion_reason: None,
+                        }])
+                    },
+                )
+            })
+            .unwrap();
+    }
+
+    let mut by_task = std::collections::BTreeMap::new();
+    for _ in 0..pair.tasks.len() {
+        let drain = pair.run_drain();
+        let leaf = pair.launched_leaf(&drain, 4, std::process::id());
+        let record = pair.admission(&leaf);
+        let claim = record.receipt.unwrap().claim.unwrap();
+        let bound = pair
+            .follower
+            .clone()
+            .with_worker_invocation(
+                WorkerInvocation {
+                    owner_machine_id: super::OWNER.into(),
+                    owner_workspace_id: record.destination.owner_workspace_id,
+                    owner_destination: record.destination.selector,
+                    task_id: claim.task_id.clone(),
+                    claim_id: claim.claim_id,
+                    execution: claim.executed_on,
+                    bound_run_id: leaf.clone(),
+                },
+                Arc::new(CaptureOwner(pair.wire.owner.clone())),
+            )
+            .unwrap();
+        by_task.insert(claim.task_id, (leaf, bound));
+    }
+
+    // 1. Suppressing arm at the exact 16 KiB limit succeeds.
+    let (leaf, bound) = by_task.remove(&pair.tasks[0]).unwrap();
+    let received = Dispatch::tag_instructions_for_activity(
+        &orbit_core::test_support::EngineHost::new(&bound),
+        &leaf,
+        "agent_implement",
+        &json!({"task_id": pair.tasks[0]}),
+    )
+    .expect("claimed leaf applies suppression before checking 16 KiB prompt budget");
+    let tags: Vec<&str> = received.iter().map(|i| i.tag.as_str()).collect();
+    assert_eq!(tags, vec!["alpha", "beta"]);
+    assert_eq!(
+        received.iter().map(|i| i.text.len()).sum::<usize>(),
+        MAX_TAG_INSTRUCTION_PROMPT_BYTES
+    );
+
+    // 2. Unsuppressed control arm fails the 16 KiB prompt budget.
+    let (leaf, bound) = by_task.remove(&pair.tasks[1]).unwrap();
+    let err = Dispatch::tag_instructions_for_activity(
+        &orbit_core::test_support::EngineHost::new(&bound),
+        &leaf,
+        "agent_implement",
+        &json!({"task_id": pair.tasks[1]}),
+    )
+    .expect_err("unsuppressed control arm exceeds 16 KiB");
+    assert!(
+        matches!(
+            &err,
+            DispatchError::CliInvocationPermanent(msg)
+                if msg.starts_with("tag_instructions_too_large:")
+        ),
+        "{err}"
+    );
+
+    // 3. Suppressing arm with one extra byte still fails the 16 KiB prompt budget.
+    let (leaf, bound) = by_task.remove(&pair.tasks[2]).unwrap();
+    let err = Dispatch::tag_instructions_for_activity(
+        &orbit_core::test_support::EngineHost::new(&bound),
+        &leaf,
+        "agent_implement",
+        &json!({"task_id": pair.tasks[2]}),
+    )
+    .expect_err("final prompt over 16 KiB is still refused on claimed leaf");
+    assert!(
+        matches!(
+            &err,
+            DispatchError::CliInvocationPermanent(msg)
+                if msg.starts_with("tag_instructions_too_large:")
+        ),
+        "{err}"
+    );
+
+    // 4. Captured invalid-file refusal still refuses the claimed leaf.
+    let (leaf, bound) = by_task.remove(&pair.tasks[3]).unwrap();
+    let err = Dispatch::tag_instructions_for_activity(
+        &orbit_core::test_support::EngineHost::new(&bound),
+        &leaf,
+        "agent_implement",
+        &json!({"task_id": pair.tasks[3]}),
+    )
+    .expect_err("captured invalid-file refusal still refuses claimed leaf");
+    assert!(
+        matches!(&err, DispatchError::CliInvocationPermanent(msg) if msg.contains("oversized.md")),
+        "{err}"
+    );
+}
+
 crate::scenario_table!(
     authoritative_claimed_tag_instructions_scenarios,
     a_pull_captures_the_shipping_modes_authoritative_tag_instructions,
+    a_claimed_leaf_applies_experiment_suppression_before_prompt_budget,
 );

@@ -3,7 +3,7 @@
 
 The restructure (docs/design/architecture-restructure/2_design.md §10) moves
 about a thousand operations over many weeks while unrelated work lands daily,
-so the old shape can regrow. This check holds eight counts of that shape at
+so the old shape can regrow. This check holds nine counts of that shape at
 or below scripts/architecture-ratchet-baseline.json, the pattern of
 scripts/check-dashboard-css-literals.py:
 
@@ -14,7 +14,7 @@ scripts/check-dashboard-css-literals.py:
 A count above its baseline fails and names the count. A count below its
 baseline also fails until the baseline is lowered in the same change, so the
 baseline always states the truth. --write-baseline refuses to raise any count.
-The script reports only: it changes no source, and no count is gated at zero.
+The script reports only: it changes no source. Counts at zero cannot increase.
 
 Scope: every non-test Rust source under crates/*/src. A file is test code when
 a path component is `tests`, or its name is `tests.rs` or ends in `_tests.rs`.
@@ -31,6 +31,9 @@ import re
 import sys
 from collections import namedtuple
 from pathlib import Path
+
+import app_order
+from rust_source import closing, is_test_name, mask_source, strip_test_items, top_delimiter
 
 SCHEMA_VERSION = 1
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
@@ -58,18 +61,12 @@ DEFINITIONS = {
         "calls that read the worker invocation or the coordination owner",
     "runtime_top_level_modules_outside_layers":
         "top-level modules of orbit-runtime/src outside base, stored, host and run",
+    "app_wrong_direction_places":
+        "places where an app or frame module of orbit-core names an app or unit above it "
+        "in the declared order (docs/architecture/orbit-core.md, App order), "
+        "or a leaf app names any app",
 }
 
-# Mechanics. Rust source is masked first: comments and literals become spaces
-# (newlines kept), so every later pattern and bracket match sees code only.
-TOKEN = re.compile(r"//|/\*|(?<!\w)[bc]?r(#*)\"|\"|'")
-CHAR_LITERAL = re.compile(r"'(?:\\(?:u\{[^}\n]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
-STRING_CLOSE = re.compile(r"\\[\s\S]|\"")
-BLOCK_DELIMITER = re.compile(r"/\*|\*/")
-CFG_TEST = re.compile(r"#\[cfg\(test\)\]")
-ITEM_DELIMITER = re.compile(r"[;{(\[]")
-BRACKET = {"{": re.compile(r"[{}]"), "(": re.compile(r"[()]"), "[": re.compile(r"[\[\]]")}
-CLOSER = {"{": "}", "(": ")", "[": "]"}
 FN_NAME = re.compile(r"\bfn\s+([A-Za-z_]\w*)")
 FN_TOKEN = re.compile(r"->|[<>(;{]")
 FN_BEFORE = re.compile(r"\bfn\s+$")
@@ -92,109 +89,6 @@ ENV_GLOBAL_ACCESSOR = re.compile(r"\b(composition_env|captured_env|process_env)\
 ENV_METHOD = re.compile(r"\.\s*process_env\s*\(")
 
 
-def blank(text):
-    return re.sub(r"[^\n]", " ", text)
-
-
-def _block_comment_end(text, start):
-    depth = 0
-    for match in BLOCK_DELIMITER.finditer(text, start):
-        depth += 1 if match.group() == "/*" else -1
-        if depth == 0:
-            return match.end()
-    return len(text)
-
-
-def _string_end(text, start):
-    for match in STRING_CLOSE.finditer(text, start):
-        if match.group() == '"':
-            return match.end()
-    return len(text)
-
-
-def mask_source(text):
-    """Blank comments and literals, keeping every offset and newline."""
-    pieces = []
-    pos = 0
-    while True:
-        match = TOKEN.search(text, pos)
-        if match is None:
-            break
-        pieces.append(text[pos:match.start()])
-        token = match.group(0)
-        if token == "//":
-            end = text.find("\n", match.end())
-            end = len(text) if end == -1 else end
-        elif token == "/*":
-            end = _block_comment_end(text, match.start())
-        elif match.group(1) is not None:
-            terminator = '"' + match.group(1)
-            close = text.find(terminator, match.end())
-            end = len(text) if close == -1 else close + len(terminator)
-        elif token == '"':
-            end = _string_end(text, match.end())
-        else:
-            char = CHAR_LITERAL.match(text, match.start())
-            if char is None:  # a lifetime or a label: keep the quote
-                pieces.append("'")
-                pos = match.end()
-                continue
-            end = char.end()
-        pieces.append(blank(text[match.start():end]))
-        pos = end
-    pieces.append(text[pos:])
-    return "".join(pieces)
-
-
-def _closing(text, open_index, stop=None):
-    """Offset of the bracket closing the one at open_index (stop - 1 when unclosed)."""
-    stop = len(text) if stop is None else stop
-    opener = text[open_index]
-    depth = 0
-    for match in BRACKET[opener].finditer(text, open_index, stop):
-        depth += 1 if match.group() == opener else -1
-        if depth == 0:
-            return match.start()
-    return stop - 1
-
-
-def _top_delimiter(text, start, stop):
-    """Offset of the first `;` or `{` outside parentheses and brackets, or -1."""
-    index = start
-    while True:
-        match = ITEM_DELIMITER.search(text, index, stop)
-        if match is None:
-            return -1
-        if match.group() in ";{":
-            return match.start()
-        index = _closing(text, match.start(), stop) + 1
-
-
-def strip_test_items(masked):
-    """Blank every item gated by #[cfg(test)]; only production code is counted."""
-    spans = []
-    for match in CFG_TEST.finditer(masked):
-        delimiter = _top_delimiter(masked, match.end(), len(masked))
-        if delimiter == -1:
-            end = len(masked)
-        elif masked[delimiter] == ";":
-            end = delimiter + 1
-        else:
-            end = _closing(masked, delimiter) + 1
-        spans.append((match.start(), end))
-    pieces = []
-    pos = 0
-    for start, end in sorted(spans):
-        if end <= pos:
-            continue
-        start = max(start, pos)
-        pieces.append(masked[pos:start])
-        pieces.append(blank(masked[start:end]))
-        pos = end
-    pieces.append(masked[pos:])
-    return "".join(pieces)
-
-
 def fn_decls(masked, start=0, stop=None):
     """Each fn declaration in masked[start:stop], with its parameter list and body delimiter.
 
@@ -215,14 +109,14 @@ def fn_decls(masked, start=0, stop=None):
             elif text == ">":
                 depth = max(depth - 1, 0)
             elif depth == 0 and text == "(":
-                params = (token.start(), _closing(masked, token.start(), stop))
+                params = (token.start(), closing(masked, token.start(), stop))
                 break
             elif depth == 0 and text in (";", "{"):
                 break
             index = token.end()
         if params is None:
             continue
-        delimiter = _top_delimiter(masked, params[1] + 1, stop)
+        delimiter = top_delimiter(masked, params[1] + 1, stop)
         body = masked[delimiter] if delimiter != -1 else ""
         yield FnDecl(name.group(1), name.start(), masked[params[0]:params[1] + 1], body)
 
@@ -231,10 +125,10 @@ def _trait_body(masked, trait):
     match = re.search(rf"\btrait\s+{re.escape(trait)}\b", masked)
     if match is None:
         raise ValueError(f"trait {trait} is missing")
-    open_index = _top_delimiter(masked, match.end(), len(masked))
+    open_index = top_delimiter(masked, match.end(), len(masked))
     if open_index == -1 or masked[open_index] != "{":
         raise ValueError(f"trait {trait} has no body")
-    return open_index + 1, _closing(masked, open_index)
+    return open_index + 1, closing(masked, open_index)
 
 
 def preceded_by_fn(masked, start):
@@ -258,10 +152,6 @@ class Source:
     def location(self, offset, detail=""):
         line = bisect.bisect_right(self._newlines, offset) + 1
         return f"{self.path}:{line}" + (f" {detail}" if detail else "")
-
-
-def is_test_name(name):
-    return name in ("tests", "tests.rs") or name.endswith("_tests.rs")
 
 
 def rust_sources(root):
@@ -338,6 +228,9 @@ def measure(root):
         for source in sources for match in OWNER_READ.finditer(source.masked)
         if not preceded_by_fn(source.masked, match.start())]
     counts["runtime_top_level_modules_outside_layers"] = runtime_top_level_modules(root)
+    counts["app_wrong_direction_places"] = [
+        f"{place.path}:{place.line} {place.source} -> {place.target}"
+        for place in app_order.wrong_direction(app_order.read_order(root), app_order.scan(root))]
     return counts
 
 

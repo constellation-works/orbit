@@ -2,13 +2,13 @@
 
 use chrono::{Duration, Utc};
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
+use orbit_core::app::task;
 use orbit_engine::DispatchError;
 use orbit_store::contract::ReviewReserveRequest;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{ReviewBudget, ReviewReservation, ReviewVerdict};
 
 use super::review_support::lineage_key;
-
 use super::review_support::{BEFORE_PR, gated_fixture, git, report, write_report};
 
 #[test]
@@ -21,11 +21,7 @@ fn the_minutes_limit_refuses_new_starts_but_not_an_admitted_reviewer() {
     }
 
     let gated = gated_fixture(&format!("{BEFORE_PR}minutes = 1\n"));
-    let task = gated
-        .fixture
-        .runtime
-        .get_task(&gated.task_id)
-        .expect("task");
+    let task = task::get_task(&gated.fixture.runtime, &gated.task_id).expect("task");
     let digest = task_meaning_digest(&task).expect("digest");
     let combined =
         combined_task_meaning_digest(&[(task.id.to_string(), digest)]).expect("combined");

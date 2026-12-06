@@ -26,8 +26,6 @@
 //! - [`ExecutionResult`] — captured stdout/stderr, exit code, and duration
 //! - [`Sandbox`] / [`NoSandbox`] — sandbox strategy trait and strategy that
 //!   adds no additional Orbit sandbox
-//! - [`spawn_under_linux_landlock`] — retained Linux read-confinement primitive;
-//!   activity-scoped `proc.spawn` now inherits its enclosing worker sandbox
 //! - [`spawn_under_linux_landlock_boundary`] — Linux read + write + TCP
 //!   confinement to explicit granted roots, used by plugin backends
 //! - [`InheritedFd`] — an open descriptor handed to the child at a fixed
@@ -41,9 +39,6 @@
 //!   owner-side repository tooling (required validation, `local_shell`) runs in
 //! - [`browser_kit`] — the host's headless browser kit: its layout, state
 //!   and the variables a worker receives once it is verified
-//! - [`physical_with_missing_tail`] — the one resolution a granted path
-//!   gets, shared by the layer that validates it and the layer that compiles
-//!   the rule for it
 //!
 //! # Dependency direction
 //! `orbit-types` → `orbit-exec` → orbit-tools
@@ -87,8 +82,7 @@ pub use build_sandbox::{
 pub use credential_paths::default_credential_read_denies;
 pub use linux_landlock::{
     LandlockBoundary, LandlockPathGrant, NETWORK_LANDLOCK_ABI, WRITE_LANDLOCK_ABI, grants_read,
-    linux_landlock_boundary_grants, linux_landlock_read_boundary, probe_landlock,
-    spawn_under_linux_landlock, spawn_under_linux_landlock_boundary,
+    linux_landlock_boundary_grants, probe_landlock, spawn_under_linux_landlock_boundary,
 };
 #[cfg(target_os = "linux")]
 pub use linux_sandbox::probe_bwrap_fresh_for_user;
@@ -98,20 +92,20 @@ pub use linux_sandbox::{
     LinuxBwrapMountAuthority, LinuxBwrapPlan, LinuxBwrapPostRunGuard, LinuxBwrapScratchRemoval,
     LinuxBwrapSpawnRequest, UnsatisfiedWriteGrant, WriteAnchorKind, bwrap_deferral_notice,
     bwrap_path, bwrap_program_for_audit, compile_linux_bwrap_argv,
-    compile_linux_bwrap_argv_with_authority, existing_glob_matches,
-    linux_bwrap_write_grant_diagnostic, linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
-    probe_bwrap, probe_bwrap_fresh, report_bwrap_deferral, spawn_under_linux_bwrap,
+    compile_linux_bwrap_argv_with_authority, compile_linux_bwrap_scoped_argv,
+    existing_glob_matches, linux_bwrap_write_grant_diagnostic, linux_bwrap_write_grants,
+    prepare_linux_bwrap_write_grants, probe_bwrap, probe_bwrap_fresh, report_bwrap_deferral,
+    spawn_under_linux_bwrap,
 };
 pub use macos_sandbox::{
     MacosLoginKeychainAccess, MacosNetworkAccess, MacosSandboxSpawnRequest, SandboxExecApplyProbe,
     append_macos_file_mask, append_macos_network_access, append_macos_read_boundary,
     append_macos_subpath_mask, claude_state_dir_from_env, compile_macos_sandbox_profile,
-    macos_login_keychain_access, macos_sandbox_test_guard, probe_sandbox_exec_apply,
+    compile_macos_scoped_sandbox_profile, macos_login_keychain_access,
+    macos_plugin_implicit_write_paths, macos_sandbox_test_guard, probe_sandbox_exec_apply,
     sandbox_exec_available, sandbox_exec_path, sandbox_exec_program_for_audit,
     sandbox_exec_unavailable_message, seatbelt_deferral_notice, spawn_under_macos_sandbox,
 };
-// Compatibility paths; the definitions live in `orbit_common::fs::physical`.
-pub use orbit_common::fs::physical::{lexical_normalize, physical_with_missing_tail};
 pub use process::{InheritedFd, spawn_with_inherited_fds};
 pub use result::ExecutionResult;
 pub use runner::{
@@ -126,9 +120,8 @@ pub use supervision::{
 };
 pub use validation_env::{
     LOGIN_SHELL_CACHE_TTL, LOGIN_SHELL_TIMEOUT, LOGIN_SHELL_TOOLCHAIN_VARS, LoginShell,
-    LoginShellEnv, LoginShellMode, VALIDATION_CARGO_INCREMENTAL, VALIDATION_INTERACTIVE_PROBE,
-    VALIDATION_LOGIN_SHELL, VALIDATION_PATH_MODE, ValidationEnvPolicy, ValidationEnvSource,
-    ValidationEnvironment, ValidationPathMode, program_on_path,
+    LoginShellEnv, LoginShellMode, ValidationEnvPolicy, ValidationEnvSource, ValidationEnvironment,
+    program_on_path,
 };
 
 #[cfg(feature = "test-support")]

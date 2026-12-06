@@ -6,13 +6,7 @@ use super::*;
 /// with the migration note instead of a did-you-mean, so the operator learns
 /// the key is gone rather than misspelled. Delete an entry together with its
 /// load warning once the release window has passed.
-// compat-until: 2026-11-17 (dbfbcc5b1550)
-pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[(
-    "plugin.legacy_callback_identity",
-    "plugin callbacks require the host-issued session descriptor; the environment token and \
-         process ancestry no longer authorize callbacks. Delete this key and keep file descriptor \
-         3 open across backend wrappers, exec and setsid",
-)];
+pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[];
 
 /// Keys retired from the registry that still load: loading translates each
 /// into its replacement ([`crate::alias`]) or, where its note says so,
@@ -28,7 +22,7 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
     (
         // compat-until: 2026-12-21 (3919b9564, ORB-26501)
         "crew_memory.enabled",
-        "ignored: crew memory has no switch of its own; it runs only while an experiment with a memory arm is running. Remove this key",
+        "ignored: crew memory has been retired. Remove this key",
     ),
     (
         // compat-until: 2026-12-07 (1bd67f79b9b9)
@@ -55,15 +49,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         // compat-until: 2026-12-07 (1bd67f79b9b9)
         "workflow.purpose_crews.explorer",
         "ignored: explorer delegation was removed; remove this key",
-    ),
-    // compat-until: 2026-12-01 (4716319b4216)
-    (
-        "commit.planned_by_trailer",
-        "ignored: Planned-By is no longer written; read the implementer from Co-authored-by or task attribution",
-    ),
-    (
-        "commit.implemented_by_trailer",
-        "ignored: Implemented-By is no longer written; read the implementer from Co-authored-by or task attribution",
     ),
     (
         // compat-until: 2026-11-03 (499c63001662)
@@ -123,12 +108,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         // compat-until: 2026-11-26 (82ca814c42c4)
         "workflow.regression_risk.record_sites",
         "ignored: regression.sites on regression_from links are always recorded; delete the key",
-    ),
-    (
-        // compat-until: 2026-11-26 (b455a59fbce6)
-        "workflow.auto_ship",
-        "ignored: the ship sweep it opted into was removed; dispatch with `orbit run auto` \
-     drains or `orbit run ship`, and delete the key",
     ),
     // compat-until: 2026-12-07 (a044751e2336)
     // [ORB-22803] The crew ladder was removed on 2026-11-07. Each key loads,
@@ -833,10 +812,11 @@ pub fn admit_config_key(key: &str) -> Result<(), OrbitError> {
     }
     match parse_crew_field_key(key)? {
         Some(_) => Ok(()),
-        None => Err(OrbitError::invalid_input_with_suggestions(
-            format!("unknown config key '{key}'"),
-            nearby_config_key_names(key),
-        )),
+        None => Err(OrbitError::InvalidInputDiagnostic {
+            message: format!("unknown config key '{key}'"),
+            did_you_mean: nearby_config_key_names(key),
+            unknown_config_key: true,
+        }),
     }
 }
 

@@ -1,37 +1,49 @@
 //! Preparing, validating and publishing a green-base merge during PR completion.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::PrAutoFixBlocker;
+use orbit_types::workflow::handoff::HandoffCandidate;
 use serde_json::{Value, json};
 use std::path::Path;
 
 use super::mutation::record_completion_mutation;
+use super::poll_state::{DriveScope, WaitBudget};
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
 use crate::executor::automation::vcs::candidate_validate::candidate_validate;
+use crate::executor::automation::vcs::checks::BaseTipOutcome;
 use crate::executor::automation::vcs::claim::{
     SKIPPED_NO_REQUIRED_COMMANDS, require_clean_checkout,
 };
-use crate::executor::automation::vcs::freshness::{commit_sha, remote_branch_sha};
-use crate::executor::automation::vcs::git::{git_output, git_run, git_success, is_ancestor};
-use crate::executor::automation::vcs::pr::answers::{read_pr_status, read_pr_status_before};
-use crate::executor::automation::vcs::pr::auto_fix::stopped;
+use crate::executor::automation::vcs::freshness::remote_branch_sha;
+use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, git_output, git_run, git_success, is_ancestor,
+    resolve_worktree_start_point,
+};
+use crate::executor::automation::vcs::pr::auto_fix::{
+    AutoFix, record_landed_repair, record_published_repair, reserve_base_refresh, stopped,
+};
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::pr_answers::answers::{
+    PullRequestStatus, read_pr_status, read_pr_status_before,
+};
 use crate::executor::automation::vcs::push::push_batch_changes;
 
 /// The pinned identities and refs for one base refresh.
-pub(super) struct RefreshContext<'a> {
-    pub(super) workspace_path: &'a str,
-    pub(super) pr_number: &'a str,
-    pub(super) source_branch: &'a str,
-    pub(super) base_branch: &'a str,
-    pub(super) base_ref: &'a str,
-    pub(super) previous_head: &'a str,
-    pub(super) base_head: &'a str,
+struct RefreshContext<'a> {
+    workspace_path: &'a str,
+    pr_number: &'a str,
+    source_branch: &'a str,
+    base_branch: &'a str,
+    base_ref: &'a str,
+    previous_head: &'a str,
+    base_head: &'a str,
 }
 
 impl RefreshContext<'_> {
-    pub(super) fn review_checkpoint(&self, head: &str) -> Value {
+    fn review_checkpoint(&self, head: &str) -> Value {
         json!({
             "head": self.source_branch,
             "head_sha": head,
@@ -46,10 +58,22 @@ impl RefreshContext<'_> {
     }
 }
 
-pub(super) enum BaseRefresh {
+enum BaseRefresh {
     AlreadyUpToDate,
     Conflicting,
     Validated(String),
+}
+
+/// How a landed check repair's base refresh ended.
+pub(super) enum LandedRefresh {
+    /// Merging the base conflicts; the conflict path takes the head.
+    Conflicting,
+    /// The head already carries the base; repair the failed checks instead.
+    AlreadyUpToDate,
+    /// A reviewed candidate's validated merge, to review before publishing.
+    ForReview(Value),
+    /// The validated merge was published as this head.
+    Published(String),
 }
 
 /// Confirm the prepared head has exactly the two parents and tree we checked.
@@ -142,7 +166,7 @@ where
 }
 
 /// Prepare and validate the merge locally. Conflicts go to ordinary recovery.
-pub(super) fn merge_refreshed_candidate<H>(
+fn merge_refreshed_candidate<H>(
     host: &H,
     env: &orbit_common::Env,
     input: &Value,
@@ -220,7 +244,7 @@ where
 }
 
 /// Publish the exact validated merge after rechecking the PR and its base.
-pub(super) fn publish_refreshed_candidate<H>(
+fn publish_refreshed_candidate<H>(
     host: &H,
     env: &orbit_common::Env,
     input: &Value,
@@ -271,4 +295,95 @@ where
         }),
     )?;
     Ok(())
+}
+
+/// Refresh a failed head onto the base tip whose checks passed: reserve
+/// and record the repair, confirm the base has not moved past `evidence`,
+/// merge and validate it locally, and publish it unless the candidate is
+/// bound to a review.
+pub(super) fn refresh_landed_base<H>(
+    scope: &DriveScope<'_, H>,
+    auto_fix: &AutoFix,
+    status: &PullRequestStatus,
+    candidate: Option<&HandoffCandidate>,
+    evidence: &BaseTipOutcome,
+    budget: &WaitBudget,
+) -> Result<LandedRefresh, OrbitError>
+where
+    H: RunLifecycle
+        + ReviewGate
+        + HostEnvironment
+        + Recovery
+        + RuntimeHostProcessEnvironment
+        + ?Sized,
+{
+    let (host, input, pr_number) = (scope.host, scope.input, scope.pr_number);
+    let from = status
+        .head_sha
+        .as_deref()
+        .ok_or_else(|| stopped(pr_number, "missing failed head"))?;
+    let candidate = candidate.ok_or_else(|| {
+        stopped(
+            pr_number,
+            "the base refresh lacks an owned candidate identity",
+        )
+    })?;
+    let record = evidence.to_json();
+    reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, &record)?;
+    record_landed_repair(host, auto_fix, pr_number, &record)?;
+    let expected_base = evidence.tip();
+    let base_branch = evidence.branch();
+    let workspace = scope.workspace();
+    let env = host.process_env();
+    let base_ref = resolve_worktree_start_point(
+        &env,
+        workspace,
+        base_branch,
+        base_sync_mode_from_input(input)?,
+    )?;
+    let observed_base = git_output(
+        &env,
+        workspace,
+        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+    )?;
+    if observed_base != expected_base {
+        return Err(stopped(
+            pr_number,
+            "the base advanced after the diagnosed green checks; retry on its current head",
+        ));
+    }
+    let refresh = RefreshContext {
+        workspace_path: scope.workspace_path,
+        pr_number,
+        source_branch: &candidate.source_branch,
+        base_branch,
+        base_ref: &base_ref,
+        previous_head: from,
+        base_head: expected_base,
+    };
+    let to = match merge_refreshed_candidate(host, &env, input, &refresh)? {
+        BaseRefresh::Validated(head) => head,
+        BaseRefresh::Conflicting => return Ok(LandedRefresh::Conflicting),
+        BaseRefresh::AlreadyUpToDate => return Ok(LandedRefresh::AlreadyUpToDate),
+    };
+    if scope.reviewed_head_sha.is_some() {
+        return Ok(LandedRefresh::ForReview(refresh.review_checkpoint(&to)));
+    }
+    publish_refreshed_candidate(
+        host,
+        &env,
+        input,
+        &refresh,
+        &to,
+        budget.observation_budget(),
+    )?;
+    record_published_repair(
+        host,
+        auto_fix,
+        pr_number,
+        from,
+        &to,
+        PrAutoFixBlocker::FailedChecks,
+    )?;
+    Ok(LandedRefresh::Published(to))
 }

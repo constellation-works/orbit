@@ -12,6 +12,8 @@
 //! The ranking, its calibration and the vision probe are hand-written
 //! commands outside the registry. The scan and the facts the dashboard slices
 //! from it are read models: their [`Outcome`] is the model.
+//!
+//! Tier: composing. Names: task, codebase.
 
 mod api;
 
@@ -31,8 +33,6 @@ mod fact;
 
 mod hand;
 
-mod memory_evidence;
-
 mod operation;
 
 mod query;
@@ -44,6 +44,8 @@ mod record;
 mod role;
 
 mod score;
+
+mod task_port;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -73,8 +75,6 @@ pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
 // Crate-internal re-exports for sibling apps, units and adapters.
-#[cfg(not(feature = "test-support"))]
-pub(crate) use api::agent_scan;
 pub(crate) use effort::leaf_reported_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use effort_backfill::backfill_claimed_leaf_effort;
@@ -82,12 +82,7 @@ pub(crate) use effort_backfill::backfill_dispatch_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fact::ExecutionMode;
 pub(crate) use fact::{review_gate_verdicts, task_execution_modes};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use hand::task_handled_by;
-pub(crate) use hand::task_recorded_crews;
-pub(crate) use memory_evidence::{
-    EvidenceSection, ModelEvidence, implementer_units_by_model, model_evidence,
-};
+pub(crate) use task_port::TaskPort;
 
 // Integration-fixture re-exports behind the dev-only `test-support` feature.
 #[cfg(feature = "test-support")]
@@ -144,19 +139,29 @@ const WINDOWS: &[(&str, &str, i64)] = &[
 /// An agent role, each with its own scorecard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AgentRole {
+    /// The implementation runs that did a task's work, credited to their
+    /// crew and model.
     Implementers,
+    /// The review gate attempts and the review jobs that file findings,
+    /// credited to their crew and model.
     Reviewers,
+    /// The task-pilot run behind each task's newest assessment, credited to
+    /// its crew and model.
     Pilots,
 }
 
 impl AgentRole {
+    /// Every role, in the fixed role order: implementers, reviewers, then
+    /// pilots. The derived `Ord` follows declaration order, which matches
+    /// this order, so keep the two in step when a role is added.
     pub const ALL: [AgentRole; 3] = [
         AgentRole::Implementers,
         AgentRole::Reviewers,
         AgentRole::Pilots,
     ];
 
-    /// A role by its wire name.
+    /// Parses a canonical wire name, ignoring surrounding whitespace. Any
+    /// other input, including another case, is an `InvalidInput` error.
     pub fn parse(name: &str) -> Result<Self, OrbitError> {
         Self::ALL
             .into_iter()
@@ -168,6 +173,8 @@ impl AgentRole {
             })
     }
 
+    /// The canonical wire name: the lowercase plural that responses report
+    /// for the role and that `parse` accepts. Each role has exactly one name.
     pub fn as_str(self) -> &'static str {
         match self {
             AgentRole::Implementers => "implementers",
@@ -309,29 +316,12 @@ impl Outcome {
     }
 }
 
-/// Why an agent command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct AgentApp;
 
 impl App for AgentApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -359,7 +349,7 @@ impl App for AgentApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
@@ -393,17 +383,6 @@ impl App for AgentApp {
 /// Run one agent command: authorize it, audit it and return its outcome.
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<AgentApp>(core, command)
-}
-
-/// Every role scorecard's term keys and labels, in role order. The crew
-/// memory score-blind lint refuses a note that quotes them, so a model's
-/// memory describes its work rather than how the work is measured.
-pub(crate) fn scorecard_term_vocabulary() -> Vec<&'static str> {
-    AgentRole::ALL
-        .into_iter()
-        .flat_map(|role| role::spec(role).terms.iter())
-        .flat_map(|term| [term.key, term.label])
-        .collect()
 }
 
 #[cfg(test)]

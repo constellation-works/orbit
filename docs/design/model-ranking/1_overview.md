@@ -2,7 +2,7 @@
 title: Model Ranking — Overview
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-11
+updated_date: 2026-11-30
 last_validated: 2026-11-11
 status: Accepted
 stage: building
@@ -12,7 +12,7 @@ doc_role: overview
 type: design
 summary: "Per-model ranking of implementer models, built through R3: quality and reliability measured against the fleet's expectation for the same task mix, noise-scaled, with 95% tie bands ordered by score. Cost breaks exact score ties. CI and recovery measures are not yet scored."
 tags: [model-ranking, agent-scorecards]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**"]
+paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**"]
 related_features: [agent-scorecards, task-pilot, granted-tools]
 related_artifacts: [ORB-23297, ORB-23066, ORB-23277, ORB-21789]
 ---
@@ -74,8 +74,9 @@ final recovery ([ORB-23300], [ORB-23301]). R2 computes the ranking, `orbit agent
 `GET /api/agents/rank` ([ORB-23302]), and the Analytics › Agents Rank tab shows it
 ([ORB-23303]). R3's replay recommended a wider band threshold, adopted at 95%
 ([ORB-23304], [ORB-23839]). CI failures, final recoveries and tool-call errors are not yet
-scored. The four-week shadow run (R4) has no open task: [ORB-23305] was rejected on
-2026-11-09.
+scored: cause-classified CI failure records exist but Rank does not integrate them
+([ORB-29852]), and no task-level audit feed exists for tool-call errors ([ORB-23914]).
+The four-week shadow run (R4) has no open task: [ORB-23305] was rejected on 2026-11-09.
 
 The ranking reads the scorecard's attribution and expectation machinery. It adds two
 recorded facts that Orbit didn't keep before R1: which CI failures the implementer caused, and
@@ -95,5 +96,7 @@ whose fault each final recovery was. See [2_design.md](2_design.md) and the reas
 - [ORB-23304] — R3: season-0 calibration and the component replay
 - [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09
 - [ORB-23839] — adopts the 95% tie-band threshold
+- [ORB-29852] — states in Rank that CI failure records exist but the CI measure is not integrated
+- [ORB-23914] — records why tool-call errors stay unmeasured: no task-level audit feed exists
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

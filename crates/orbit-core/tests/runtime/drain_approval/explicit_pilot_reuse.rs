@@ -7,6 +7,7 @@
 //! settled by the test.
 
 use orbit_core::app::run::DrainAdmissionsStopRequest;
+use orbit_core::app::task;
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
@@ -89,12 +90,7 @@ sys.stdout.write(json.dumps({{
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
 
@@ -232,9 +228,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     let leaf = workspace.wait_for(&drain, "the reused task's leaf", || {
         workspace.leaf_for(&drain, &task)
     });
-    let approval = workspace
-        .runtime
-        .get_task_history(&task.id)
+    let approval = task::get_task_history(&workspace.runtime, &task.id)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "proposal_approved")
@@ -327,8 +321,8 @@ fn certified_explicit_assessment_with_done_foreign_prerequisite_is_reused() {
     let unfinished_foreign =
         workspace.foreign_task("unfinished foreign prerequisite", TaskStatus::Backlog);
     // The foreign tasks are registered, not local to this workspace.
-    assert!(workspace.runtime.get_task(&done_foreign.id).is_err());
-    assert!(workspace.runtime.get_task(&unfinished_foreign.id).is_err());
+    assert!(task::get_task(&workspace.runtime, &done_foreign.id).is_err());
+    assert!(task::get_task(&workspace.runtime, &unfinished_foreign.id).is_err());
 
     let done_task = workspace.task(
         "done foreign dependent",
@@ -351,9 +345,7 @@ fn certified_explicit_assessment_with_done_foreign_prerequisite_is_reused() {
     // No stored dependency edges: the prerequisites exist only in pilot prose.
     for task in [&done_task, &unfinished_task, &missing_task] {
         assert!(
-            workspace
-                .runtime
-                .get_task(&task.id)
+            task::get_task(&workspace.runtime, &task.id)
                 .unwrap()
                 .dependencies()
                 .is_empty(),

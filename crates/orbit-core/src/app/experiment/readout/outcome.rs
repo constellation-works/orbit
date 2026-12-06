@@ -11,18 +11,16 @@ use orbit_runtime::run::cost::IMPLEMENT_INVOCATION_IDS;
 use orbit_store::V2AuditEventFilter;
 use orbit_store::contract::{ExperimentAssignment, InvocationQuery, JobRunQuery};
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus, complexity_bucket};
-use orbit_types::workflow::{
-    CapturedExperiments, ReviewVerdict, TagInstructionRole, V2AuditEvent, V2AuditEventKind,
-};
+use orbit_types::workflow::{ReviewVerdict, TagInstructionRole, V2AuditEvent, V2AuditEventKind};
 use serde_json::Value;
 
 use super::metrics::{failed_check_heads, landing, regressions};
-pub(super) use super::model::{
-    CostSource, Observed, Outcome, ReviewableDenominator, TaskMemoryDelivery, TaskOutcome,
-};
 use crate::OrbitRuntime;
 use crate::app::agent::{self as agents, ExecutionMode, task_execution_modes};
 use crate::app::codebase;
+use crate::app::task;
+
+pub(super) use super::model::{CostSource, Observed, Outcome, ReviewableDenominator, TaskOutcome};
 
 /// How long after landing a `regression_from` filing counts as an escape.
 pub(super) const REGRESSION_WINDOW_DAYS: i64 = 14;
@@ -83,8 +81,6 @@ struct RunAudit {
     digests: BTreeMap<String, BTreeSet<String>>,
     /// Roles in which each task's arm overlay reached a step that succeeded.
     delivered: BTreeMap<String, BTreeSet<TagInstructionRole>>,
-    /// The crew memory each task's first memory-bearing dispatch received.
-    memory: BTreeMap<String, TaskMemoryDelivery>,
 }
 
 /// The crew pool a task's latest delivery was admitted against
@@ -193,7 +189,6 @@ pub(super) fn experiment_outcomes(
     created_at: DateTime<Utc>,
     enrolled: &[&ExperimentAssignment],
     now: DateTime<Utc>,
-    shadow: bool,
 ) -> Result<Observed, OrbitError> {
     let ids: BTreeSet<String> = enrolled.iter().map(|row| row.task_id.clone()).collect();
     if ids.is_empty() {
@@ -211,7 +206,7 @@ pub(super) fn experiment_outcomes(
         .map(|row| (row.task_id.clone(), row.assigned_at))
         .collect();
     let explorer = explorer_observations(rt, &ids, &assigned_at, since)?;
-    let all_tasks = rt.list_task_metadata()?;
+    let all_tasks = task::list_task_metadata(rt)?;
     let tasks: BTreeMap<&str, &Task> = all_tasks
         .iter()
         .filter(|task| ids.contains(task.id.as_str()))
@@ -225,14 +220,13 @@ pub(super) fn experiment_outcomes(
         events: run_events,
         digests: run_digests,
         delivered: delivered_roles,
-        memory: task_memory,
     } = run_audit(rt, experiment_id, &ids, since)?;
     let first_edits = rt.first_implement_edits(Some(since))?;
 
     let mut landed_at = BTreeMap::new();
     let mut histories = BTreeMap::new();
     for id in &ids {
-        let history = rt.get_task_history(id)?;
+        let history = task::get_task_history(rt, id)?;
         if let Some(at) = landing(&history) {
             landed_at.insert(id.clone(), at);
         }
@@ -258,20 +252,6 @@ pub(super) fn experiment_outcomes(
 
     let claimed_treatments =
         super::admission::latest_claim_experiment_treatments(rt, experiment_id, &ids)?;
-    // Captures are only reported for shadow arms, so a live readout
-    // never scans (or fails on) historical pipeline checkpoints.
-    let mut captured_memory = if shadow {
-        captured_memory_from_runs(rt, experiment_id, &ids)?
-    } else {
-        BTreeMap::new()
-    };
-    for (id, claim) in &claimed_treatments {
-        if let Some(memory) = &claim.captured_memory {
-            captured_memory
-                .entry(id.clone())
-                .or_insert_with(|| memory.clone());
-        }
-    }
     let mut outcomes = Vec::with_capacity(enrolled.len());
     for row in enrolled {
         let (Some(arm), Some(task)) = (row.arm.as_ref(), tasks.get(row.task_id.as_str())) else {
@@ -290,7 +270,7 @@ pub(super) fn experiment_outcomes(
             (true, None) => Outcome::Unmeasured,
         };
         let history = histories.get(id).map(Vec::as_slice).unwrap_or_default();
-        let comments = rt.get_task_comments(id)?;
+        let comments = task::get_task_comments(rt, id)?;
         let verdicts = agents::review_gate_verdicts(history, &comments);
         let first_judged = verdicts
             .iter()
@@ -440,8 +420,6 @@ pub(super) fn experiment_outcomes(
             assigned_at: row.assigned_at,
             assignment_digest: row.digest.clone(),
             delivered_roles: delivered_roles.get(id).cloned().unwrap_or_default(),
-            memory: task_memory.get(id).cloned(),
-            captured_memory: captured_memory.get(id).cloned(),
             cost_source,
             reviewable,
             values,
@@ -454,112 +432,6 @@ pub(super) fn experiment_outcomes(
         open_regression_windows,
         interactive_excluded,
     })
-}
-
-/// Captured crew memory per task from its runs' `experiment_capture`
-/// (or pipeline `initial_input`), earliest run first. Shadow arms are
-/// captured but never delivered, so this is their only memory evidence;
-/// live arms keep using the overlay-applied audit rows for delivery.
-fn captured_memory_from_runs(
-    rt: &OrbitRuntime,
-    experiment_id: &str,
-    ids: &BTreeSet<String>,
-) -> Result<BTreeMap<String, TaskMemoryDelivery>, OrbitError> {
-    let mut captured: BTreeMap<String, TaskMemoryDelivery> = BTreeMap::new();
-    for id in ids {
-        let mut runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            task_id: Some(id.clone()),
-            include_steps: false,
-            ..Default::default()
-        })?;
-        runs.sort_by(|left, right| {
-            left.created_at
-                .cmp(&right.created_at)
-                .then_with(|| left.run_id.cmp(&right.run_id))
-        });
-        for run in runs {
-            // The run input already answers when it carries a capture;
-            // pipeline state is only a fallback for runs without one.
-            // An unreadable fallback checkpoint skips this run instead
-            // of failing the whole readout, matching the soft skip for
-            // a capture that does not deserialize below.
-            let raw = match run
-                .input
-                .as_ref()
-                .and_then(|input| input.get("experiment_capture"))
-                .cloned()
-            {
-                Some(raw) => Some(raw),
-                None => match crate::app::run::read_run_state(rt, &run.run_id.to_string()) {
-                    Ok(state) => state
-                        .as_ref()
-                        .and_then(|state| state.initial_input.get("experiment_capture"))
-                        .cloned(),
-                    Err(_) => continue,
-                },
-            };
-            let Some(raw) = raw else { continue };
-            let Ok(capture) = serde_json::from_value::<CapturedExperiments>(raw) else {
-                continue;
-            };
-            let Some(entry) = capture
-                .assignments
-                .iter()
-                .find(|entry| entry.experiment == experiment_id)
-            else {
-                continue;
-            };
-            let Some(memory) = &entry.memory else {
-                continue;
-            };
-            if !memory.enabled {
-                continue;
-            }
-            let Some(delivery) = memory.deliveries.first() else {
-                continue;
-            };
-            captured.insert(
-                id.clone(),
-                TaskMemoryDelivery {
-                    week: delivery
-                        .revised_at
-                        .as_deref()
-                        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                        .map(|at| at.format("%G-W%V").to_string()),
-                    digest: delivery.digest.clone(),
-                    model: delivery.model.clone(),
-                    model_revision: delivery.block.revision.model,
-                    global_revision: delivery.block.revision.global,
-                    renderer_version: delivery.renderer_version,
-                },
-            );
-            break;
-        }
-    }
-    Ok(captured)
-}
-
-/// The summed complete cost of `ids` (crew memory dreaming tasks) and
-/// how many of them have an unpriced invocation, which leave the sum.
-pub(super) fn dreaming_spend(
-    rt: &OrbitRuntime,
-    ids: &BTreeSet<String>,
-    since: DateTime<Utc>,
-) -> Result<(f64, usize), OrbitError> {
-    if ids.is_empty() {
-        return Ok((0.0, 0));
-    }
-    let spend = task_spend(rt, ids, since - READ_SLACK)?;
-    let mut total = 0.0;
-    let mut unpriced = 0;
-    for task in spend.values() {
-        match task.complete_cost() {
-            Some(cost) => total += cost,
-            None if task.unpriced => unpriced += 1,
-            None => {}
-        }
-    }
-    Ok((total, unpriced))
 }
 
 /// Cost over every linked invocation (provider-reported first, then the
@@ -687,9 +559,8 @@ pub(crate) fn landed_task_reviewable_lines(
 }
 
 /// Recoveries and conflicts per task from its runs' audit trails, the
-/// overlay digests each arm's dispatches received, the roles in which
-/// each task's arm overlay reached a step that then succeeded, and the
-/// crew memory each task first received.
+/// overlay digests each arm's dispatches received, and the roles in which
+/// each task's arm overlay reached a step that then succeeded.
 fn run_audit(
     rt: &OrbitRuntime,
     experiment_id: &str,
@@ -712,7 +583,6 @@ fn run_audit(
     }
     let mut events: BTreeMap<String, RunEvents> = BTreeMap::new();
     let mut digests: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut memory: BTreeMap<String, TaskMemoryDelivery> = BTreeMap::new();
     // (run, step) -> (task, role) of each dispatch that received an arm
     // overlay of this experiment.
     let mut dispatches: BTreeMap<(String, String), BTreeSet<(String, TagInstructionRole)>> =
@@ -786,24 +656,6 @@ fn run_audit(
                                 .entry((row.run_id.clone(), step_id.clone()))
                                 .or_default()
                                 .insert((task_id.clone(), overlay.role));
-                            // Oldest first: the first memory delivery
-                            // names the task's revision stratum.
-                            if let Some(received) = &overlay.memory {
-                                memory.entry(task_id.clone()).or_insert_with(|| {
-                                    TaskMemoryDelivery {
-                                        week: received
-                                            .revised_at
-                                            .as_deref()
-                                            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                                            .map(|at| at.format("%G-W%V").to_string()),
-                                        digest: received.digest.clone(),
-                                        model: received.model.clone(),
-                                        model_revision: received.model_revision,
-                                        global_revision: received.global_revision,
-                                        renderer_version: received.renderer_version,
-                                    }
-                                });
-                            }
                             digests
                                 .entry(overlay.arm)
                                 .or_default()
@@ -838,7 +690,6 @@ fn run_audit(
         events,
         digests,
         delivered,
-        memory,
     })
 }
 

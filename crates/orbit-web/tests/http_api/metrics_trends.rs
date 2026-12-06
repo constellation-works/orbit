@@ -4,7 +4,8 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_types::task::{
@@ -132,18 +133,19 @@ pub(super) fn add_task(
     complexity: TaskComplexity,
     status: TaskStatus,
 ) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: format!("{complexity:?} {status:?} metrics fixture"),
             description: "metrics trend fixture".into(),
             complexity,
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 /// One finished implement_one run, then moved to `at` (and, for `partition`,
@@ -671,9 +673,9 @@ fn add_typed(
     tags: &[&str],
     regression_from: Option<&str>,
 ) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: format!("{task_type:?} defect fixture"),
             description: "defect trend fixture".into(),
             task_type: Some(task_type),
@@ -687,10 +689,11 @@ fn add_typed(
                 .into_iter()
                 .collect(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 #[test]
@@ -743,17 +746,16 @@ fn defect_trend_refreshes_types_preserved_by_older_writers() {
                 if cause {
                     add_typed(&fixture, TaskType::Bug, &[], Some(&task));
                 }
-                fixture
-                    .runtime
-                    .update_task_as_human(
-                        &task,
-                        TaskUpdateParams {
-                            task_type: Some(to),
-                            ..Default::default()
-                        },
-                        "fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &fixture.runtime,
+                    &task,
+                    TaskUpdateParams {
+                        task_type: Some(to),
+                        ..Default::default()
+                    },
+                    "fixture".into(),
+                )
+                .unwrap();
 
                 // Warm persisted freshness proofs with the canonical type,
                 // then restart the reader so its first comparison must check
@@ -1017,19 +1019,20 @@ fn trend_endpoints_refuse_oversized_windows_and_bound_all_history() {
 }
 
 fn add_crewed_task(fixture: &Fixture, crew: &str) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: format!("{crew} delivery friction fixture"),
             description: "delivery friction fixture".into(),
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Done),
             crew: Some(crew.into()),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 /// The crew picker lists the window's done-task crews whichever families
@@ -1243,19 +1246,20 @@ fn add_closed(
     status: TaskStatus,
     tags: &[&str],
 ) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: format!("{complexity:?} {status:?} turns fixture"),
             description: "turns to first edit fixture".into(),
             complexity,
             status: Some(status),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn assert_f64(value: &Value, expected: f64) {

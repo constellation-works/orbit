@@ -58,11 +58,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_SANDBOX_GOLDENS";
+
 /// Set on the child only: where it writes the rendered cases.
 const OUTPUT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_OUTPUT";
+
 /// Set on the child only: the fixture root, which is also its `HOME` parent.
 const ROOT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_ROOT";
+
 const CHILD_TEST: &str = "render_compiled_profiles_in_a_pinned_environment";
+
 const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
 
 /// The macOS script profile (`docs/design/script-steps/2_design.md` §3), for a
@@ -530,6 +534,7 @@ impl Fixture {
         .expect("compile Bubblewrap plan");
         let mut lines: Vec<String> = vec![format!("wrapper: {}", plan.wrapper)];
         let mut after_separator = false;
+        let mut previous = "";
         // The real /run/user/<uid> exists only on hosts with a login session.
         // The pinned XDG runtime above exercises the same mandatory mask;
         // omit the host-dependent duplicate from these portable goldens.
@@ -551,13 +556,19 @@ impl Fixture {
             if arg == "--" {
                 after_separator = true;
             }
+            let rendered = if matches!(previous, "--bind-fd" | "--ro-bind-fd") {
+                "<fd>"
+            } else {
+                arg.as_str()
+            };
             match lines.last_mut() {
                 Some(line) if !starts_option && !after_separator => {
                     line.push(' ');
-                    line.push_str(arg);
+                    line.push_str(rendered);
                 }
-                _ => lines.push(arg.clone()),
+                _ => lines.push(rendered.to_string()),
             }
+            previous = arg;
         }
         for dropped in &plan.dropped_grants {
             lines.push(format!(

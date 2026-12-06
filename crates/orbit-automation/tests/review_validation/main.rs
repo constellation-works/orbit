@@ -33,16 +33,23 @@ use orbit_types::workflow::{
 use std::sync::LazyLock;
 
 const ATTEMPT: &str = "cargo test --package orbit-core";
+
 /// The workspace-wide diagnostic ORB-14151's reviewer ran on its final
 /// candidate; it failed only in engine fixtures the task never touched.
 const WORKSPACE: &str = "cargo test --workspace --no-fail-fast";
+
 const UNRELATED_FIXTURE: &str = "crates/orbit-engine/tests/fixtures/f066_resume.rs";
+
 /// ORB-14191's required CodeQL run, which its replacement report omitted.
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 \
      codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 const FAST: &str = "make ci-fast";
+
 const LINT: &str = "make ci-lint";
+
 const IN_SCOPE: &str = "crates/orbit-review/src/fix.rs";
+
 const SCOPED_TEST: &str = "crates/orbit-review/tests/fix.rs";
 
 /// The candidate's scope: its task selectors and every path it changed.
@@ -53,6 +60,7 @@ static SCOPE: LazyLock<Vec<String>> = LazyLock::new(|| {
         format!("file:{SCOPED_TEST}"),
     ]
 });
+
 /// Differs from [`ATTEMPT`] by an argument. A leading environment assignment
 /// is the same command, not this fixture [ORB-14302].
 const CORRECTED: &str = "cargo test --package orbit-core --locked";

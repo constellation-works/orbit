@@ -15,16 +15,16 @@ mod claimed;
 mod gate;
 mod replay;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{CommentLogMark, PipelineState, SteeringWatermark};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const ENABLED: &str = "[workflow.mid_run_steering]\nenabled = true\n";
@@ -47,15 +47,17 @@ impl Fixture {
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(workspace.join("config.toml"), config).unwrap();
         let (runtime, jobs) = open(&global, &workspace);
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Steering fixture".into(),
                 description: "A task an operator comments on after dispatch.".into(),
                 acceptance_criteria: vec!["The prompt's comments are recorded.".into()],
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         Self {
             _root: root,
             global,
@@ -100,18 +102,17 @@ impl Fixture {
 
     /// Append an operator's comment and return its recorded timestamp.
     fn operator_comment(&self, message: &str) -> DateTime<Utc> {
-        self.runtime
-            .update_task_as_human(
-                &self.task,
-                TaskUpdateParams {
-                    comment: Some(message.into()),
-                    ..Default::default()
-                },
-                "human:operator".into(),
-            )
-            .unwrap();
-        self.runtime
-            .get_task_comments(&self.task)
+        task::update_task_as_human(
+            &self.runtime,
+            &self.task,
+            TaskUpdateParams {
+                comment: Some(message.into()),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
+        task::get_task_comments(&self.runtime, &self.task)
             .unwrap()
             .last()
             .unwrap()
@@ -120,8 +121,7 @@ impl Fixture {
 
     /// The `steering_delivered` events on the task, as their notes.
     fn deliveries(&self) -> Vec<Value> {
-        self.runtime
-            .get_task_history(&self.task)
+        task::get_task_history(&self.runtime, &self.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "steering_delivered")
@@ -134,19 +134,18 @@ impl Fixture {
 
     /// Append an agent's comment and return its recorded timestamp.
     fn comment(&self, message: &str) -> DateTime<Utc> {
-        self.runtime
-            .update_task_with_identity(
-                &self.task,
-                TaskUpdateParams {
-                    comment: Some(message.into()),
-                    ..Default::default()
-                },
-                Some("claude".into()),
-                None,
-            )
-            .unwrap();
-        self.runtime
-            .get_task_comments(&self.task)
+        task::update_task_with_identity(
+            &self.runtime,
+            &self.task,
+            TaskUpdateParams {
+                comment: Some(message.into()),
+                ..Default::default()
+            },
+            Some("claude".into()),
+            None,
+        )
+        .unwrap();
+        task::get_task_comments(&self.runtime, &self.task)
             .unwrap()
             .last()
             .unwrap()
@@ -202,7 +201,8 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
     fx.comment("Also cover the error path.");
     let run = fx.run(None);
     let state_before = serde_json::to_string(&fx.state(&run)).unwrap();
-    let task_before = serde_json::to_string(&fx.runtime.get_task(&fx.task).unwrap()).unwrap();
+    let task_before =
+        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap();
 
     let off = serde_json::to_string(&fx.prompt(&run, "implement")).unwrap();
     assert_eq!(
@@ -211,7 +211,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
         "with steering off, building a prompt writes nothing to the run's state"
     );
     assert_eq!(
-        serde_json::to_string(&fx.runtime.get_task(&fx.task).unwrap()).unwrap(),
+        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
         task_before,
         "nor to the task"
     );
@@ -224,7 +224,7 @@ fn steering_off_writes_nothing_and_on_leaves_the_prompt_unchanged() {
     );
     assert!(fx.state(&run).steering_watermarks.contains_key(&fx.task));
     assert_eq!(
-        serde_json::to_string(&fx.runtime.get_task(&fx.task).unwrap()).unwrap(),
+        serde_json::to_string(&task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
         task_before,
         "the watermark lives on the run, not the task"
     );
@@ -320,8 +320,7 @@ fn a_prompt_whose_run_has_no_state_fails_instead_of_dropping_the_watermark() {
     );
     assert!(refused.is_err(), "{refused:?}");
     assert!(
-        fx.runtime
-            .get_task_history(&fx.task)
+        task::get_task_history(&fx.runtime, &fx.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "steering_delivered"),
@@ -367,26 +366,26 @@ fn a_safe_point_delivers_operator_comments_once_oldest_first() {
     // Operator guidance interleaved with Orbit's own bookkeeping: an
     // automation comment, a history-only write and an agent's comment.
     fx.operator_comment("STEER-ONE: name the config key `max_rounds`.");
-    fx.runtime
-        .update_task_as_human(
-            &fx.task,
-            TaskUpdateParams {
-                comment: Some("PILOT-NOISE: assessment refreshed.".into()),
-                ..Default::default()
-            },
-            "task-pilot".into(),
-        )
-        .unwrap();
-    fx.runtime
-        .update_task_as_human(
-            &fx.task,
-            TaskUpdateParams {
-                plan: Some("HISTORY-NOISE: a plan edit.".into()),
-                ..Default::default()
-            },
-            "human:operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &fx.task,
+        TaskUpdateParams {
+            comment: Some("PILOT-NOISE: assessment refreshed.".into()),
+            ..Default::default()
+        },
+        "task-pilot".into(),
+    )
+    .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &fx.task,
+        TaskUpdateParams {
+            plan: Some("HISTORY-NOISE: a plan edit.".into()),
+            ..Default::default()
+        },
+        "human:operator".into(),
+    )
+    .unwrap();
     fx.comment("AGENT-NOISE: implementation started.");
     let second = fx.operator_comment("STEER-TWO: also cover the error path.");
 

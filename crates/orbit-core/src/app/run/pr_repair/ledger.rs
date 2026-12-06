@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use super::admission::{pr_auto_fix_budget, pr_auto_fix_spent};
 use super::adoption::Verdict;
 use crate::OrbitRuntime;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
 
 /// Task history event recording one out-of-run auto-fix a drain or the
 /// dashboard started.
@@ -50,18 +50,14 @@ pub(super) fn record_out_of_run_start(rt: &OrbitRuntime, task_id: &str, start: &
                 .apply_task_automation_update(
                     task_id,
                     TaskAutomationUpdate {
-                        append_history: vec![TaskHistoryEntry {
-                            at: Utc::now(),
-                            by: SYSTEM_ACTOR_LABEL.to_string(),
-                            event: PR_AUTO_FIX_OUT_OF_RUN_EVENT.to_string(),
-                            note: Some(note),
-                            from_status: None,
-                            to_status: None,
-                            operation_id: None,
-                            decision: None,
-                            surface: None,
-                            caller: None,
-                        }],
+                        append_history: vec![
+                            TaskHistoryEntry::new(
+                                Utc::now(),
+                                SYSTEM_ACTOR_LABEL,
+                                PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+                            )
+                            .with_note(Some(note)),
+                        ],
                         ..TaskAutomationUpdate::default()
                     },
                 )

@@ -2,17 +2,15 @@
 //! without granting tools its shipped policy disallows. The real pilot job and
 //! runtime run against a scripted provider in an isolated fixture [ORB-15207].
 
-use std::os::unix::fs::PermissionsExt;
-
+use orbit_core::app::task;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{
     V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
 };
 use orbit_types::resource::ExecutorResource;
-use orbit_types::workflow::activity_job::{ActivityV2Spec, V2AuditEventKind};
-use orbit_types::workflow::{
-    ExecutorDef, ExecutorSandboxKind, tool_allowed, tools_allowed_by_disallow_list,
-};
+use orbit_types::workflow::activity_job::{ActivityV2Spec, MUTATING_TOOLS, V2AuditEventKind};
+use orbit_types::workflow::{ExecutorSandboxKind, tool_allowed, tools_allowed_by_disallow_list};
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
@@ -67,9 +65,9 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     let mut expected_required_tools = vec!["orbit.task.add".to_string(), positive_tool.clone()];
     expected_required_tools.sort();
     expected_required_tools.dedup();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Review requiring task creation".into(),
             description: "The implementer files review findings as tasks.".into(),
             acceptance_criteria: vec!["Review findings are filed.".into()],
@@ -78,8 +76,9 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
             complexity: TaskComplexity::Low,
             required_tools: vec!["orbit.task.add".into(), positive_tool.clone()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let drain = workspace.running("workspace_auto_pipeline", json!({"approve_proposed": true}));
     let selection = workspace.select(&drain);
     assert_eq!(selection["task_ids"], json!([task.id]));
@@ -116,12 +115,7 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 
     let mut catalog = workspace.runtime.v2_activity_catalog().unwrap();
@@ -163,7 +157,9 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
     assert_eq!(outcome.pipeline["apply"]["status"], "succeeded");
     assert_eq!(workspace.status(&task), TaskStatus::Backlog);
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().required_tools,
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .required_tools,
         expected_required_tools,
         "piloting preserves the implementer's contract"
     );
@@ -189,11 +185,23 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         })
         .expect("the pilot reached the provider with its admitted tool policy");
     // The event must carry the shipped pilot's own policy, so the positive
-    // control below is checked against the policy that actually ran.
+    // control below is checked against the policy that actually ran. Dispatch
+    // appends each MUTATING_TOOLS entry the pilot list does not already cover
+    // [ORB-24639], so the expected list is the pilot list plus those entries in
+    // table order. Exact equality also rejects an omitted pilot entry and a
+    // tool that is in neither list.
+    let expected_disallow_list = pilot_disallow_list.clone().map(|mut disallow_list| {
+        for tool in MUTATING_TOOLS {
+            if !tool_allowed(tool, &disallow_list) {
+                disallow_list.push((*tool).to_string());
+            }
+        }
+        disallow_list
+    });
     assert_eq!(
         event_disallow_list.as_ref(),
-        pilot_disallow_list.as_ref(),
-        "the pilot event must carry the loaded task_pilot disallow list"
+        expected_disallow_list.as_ref(),
+        "the pilot event must carry the loaded task_pilot disallow list plus the MUTATING_TOOLS entries dispatch appends"
     );
     assert!(!requested.iter().any(|tool| tool == "orbit.task.add"));
     assert!(!effective.iter().any(|tool| tool == "orbit.task.add"));

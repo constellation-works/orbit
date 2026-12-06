@@ -2,7 +2,7 @@
 title: Model Ranking — Design
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-16
+updated_date: 2026-11-30
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "Design: per-model implementer ranking from six attributed measures, each compared with the same-mix fleet expectation and divided by a frozen noise scale, shrunk, bootstrapped into tie bands and ordered by score within a band, with cost used for exact score ties."
 tags: [model-ranking, agent-scorecards]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-types/src/workflow/final_recovery.rs", "crates/orbit-engine/src/executor/automation/vcs/checks/**"]
+paths: ["crates/orbit-core/src/app/agent/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-types/src/workflow/final_recovery.rs", "crates/orbit-engine/src/executor/automation/vcs/checks/**"]
 related_features: [agent-scorecards, task-pilot, granted-tools]
 related_artifacts: [ORB-23297, ORB-23066, ORB-23277, ORB-21789, ORB-17779]
 ---
@@ -182,7 +182,7 @@ were scored on the same measures. A model with no reviewed deliveries (or fewer 
 `review_min_support`) has review outcome unmeasured, so its 20 weight points leave its
 denominator and its score rests on the measures it does have. Its escaped-regression
 expectation comes from whole-window fleet rates, so a model whose tasks sit in an era with
-few recorded regressions reads as a large favourable residual on a thin base (ORB-24203:
+few recorded regressions reads as a large favourable residual on a thin base ([ORB-24203]:
 gpt-6-sol, 117 tasks all before the first reviewed delivery, scored 115.8 on 35 of 55
 measured weight points and held band 1 alone). Rows are therefore compared as follows:
 
@@ -283,7 +283,7 @@ An agent answer without both is malformed and escalates as `unknown`. Orbit reco
 provider Orbit observed for the judging agent as `fault_judged_by`, never from the agent's
 answer; it is `null` when no provider was observed. The packet strips model, provider and crew keys from its
 evidence and masks the run's crew and model names. The audit is the `recovery-fault-audit`
-auto-task, demoted from the shipped defaults by ORB-27816; a workspace that keeps its copy runs it. It samples through the blind `final_recovery` task field
+auto-task, demoted from the shipped defaults by [ORB-27816]; a workspace that keeps its copy preserves its enabled state, so a retained disabled copy schedules no new audits. It samples through the blind `final_recovery` task field
 and skips decisions judged by its own family. Until R2 records seasons, every decision
 counts in `season-0`.
 
@@ -345,9 +345,10 @@ change starts a new season (§4.2).
   expectation on a shared term is therefore the sum of its model-and-effort scorecard rows. A task
   two rows of one model both worked counts once per row, as on the scorecard. The board stays pooled by model alone; each row's `effort_split` uses the same `(model, reasoning_effort)` encoding as the scorecards (a wire name, `null` for the provider default, `unknown` for unrecorded work). An implementing invocation with no dispatch identity counts under its run's crew-label effort when the scorecard resolved that run's attempt from a `<crew>@<effort>` label (agent-scorecards §2, Crew-label fallback) [ORB-24150].
 - **Measures recorded today.** Escaped regressions, review outcome and crew-caused rework
-  are measured. CI failures and tool-call errors report `unmeasured` while model attribution
-  is unavailable. Final recoveries also report `unmeasured`: R1 records their fault, but the
-  ranking does not yet compute that measure. Each unmeasured measure's weight leaves every
+  are measured. CI failures report `unmeasured`: R1 records their cause, but Rank does not yet
+  integrate the measure ([ORB-29852]). Tool-call errors report `unmeasured` because the ranking
+  has no task-level audit feed ([ORB-23914]). Final recoveries also report `unmeasured`: R1
+  records their fault, but the ranking does not yet compute that measure. Each unmeasured measure's weight leaves every
   denominator, and review outcome leaves a model's denominator while the model has fewer than
   30 reviewed deliveries. A measure whose calibrated scale is zero reports `no_scale` and leaves the
   denominator too.
@@ -383,7 +384,8 @@ change starts a new season (§4.2).
   the R3 shadow recommendation in §4.4; this supersedes R2's 80% rule.
 - **Still unmeasured at HEAD.** CI failures, final recoveries and tool-call errors are not
   scored. [ORB-23304] (R3) changed no ranking code. Tool-call errors stay unmeasured although
-  [ORB-23277] now attributes each tool audit row to a model; see [ORB-23914].
+  [ORB-23277] now attributes each tool audit row to a model: the audit query groups by tool and
+  model only, so the §5.3 per-activity expectation needs a task-level feed ([ORB-23914]).
 
 ## 7. Validation and rollout
 
@@ -413,7 +415,7 @@ change starts a new season (§4.2).
 - [ORB-23300] — R1: records implementer-caused CI failures by cause
 - [ORB-23303] — the dashboard Rank tab and per-tier value chart
 - [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09
-- [ORB-23914] — proposed task to wire the tool-call errors measure (divergence from §5.3 and §6.1)
+- [ORB-23914] — records why the tool-call errors measure stays unmeasured: no task-level audit feed (divergence from §5.3 and §6.1)
 - [ORB-23066] — `--until` on the scorecards
 - [ORB-23277] — server-derived model on MCP tool audit events
 - [ORB-23301] — records fault and evidence on final-recovery decisions, with the weekly audit
@@ -423,5 +425,9 @@ change starts a new season (§4.2).
 - [ORB-23302] — R2: computes the ranking, `orbit agents rank` and `GET /api/agents/rank`
 - [ORB-23304] — R3: season-0 candidate scales, component replay, coverage and weight sensitivity
 - [ORB-23839] — adopts the 95% tie-band threshold
+- [ORB-29852] — states in Rank that CI failure records exist but the CI measure is not integrated
+- [ORB-24150] — counts an invocation with no dispatch identity under its run's crew-label effort
+- [ORB-24203] — stops a model whose tasks predate review recording winning on a renormalised sum
+- [ORB-27816] — demotes the recovery-fault-audit auto-task from the shipped defaults
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -11,11 +11,12 @@ use serde_json::{Value, json};
 
 use super::branch_observation::{claimed_entry, retain_owner_receipt};
 use super::cluster::FailureCluster;
-use super::evidence::selected_diagnostic;
+use super::evidence::{CapturedFailure, selected_diagnostic};
 use super::fields::value_string;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 
@@ -148,9 +149,7 @@ impl<'a> Assessor<'a> {
                 return Err("assessment_budget_exhausted".into());
             }
             self.remaining -= 1;
-            let owner = self
-                .runtime
-                .get_task(&candidate.id)
+            let owner = task::get_task(self.runtime, &candidate.id)
                 .map_err(|_| "completed_owner_unavailable")?;
             match self.verify(&owner, cluster) {
                 Ok(evidence) => return Ok(Some((owner.id, evidence))),
@@ -198,9 +197,7 @@ impl<'a> Assessor<'a> {
         {
             return Err("invalid_artifact_reference".into());
         }
-        let manifest = self
-            .runtime
-            .get_task_artifact_manifest(&owner.id)
+        let manifest = task::get_task_artifact_manifest(self.runtime, &owner.id)
             .map_err(|_| "artifact_manifest_unavailable")?;
         let entry = manifest
             .iter()
@@ -209,9 +206,7 @@ impl<'a> Assessor<'a> {
         if entry.size_bytes > MAX_ARTIFACT_BYTES as u64 {
             return Err("artifact_budget_exhausted".into());
         }
-        let artifact = self
-            .runtime
-            .get_task_artifact(&owner.id, path)
+        let artifact = task::get_task_artifact(self.runtime, &owner.id, path)
             .map_err(|_| "artifact_unavailable")?
             .ok_or("artifact_missing")?;
         if artifact.content.len() > MAX_ARTIFACT_BYTES {
@@ -297,8 +292,8 @@ impl<'a> Assessor<'a> {
             return Err("checkout_not_before_repair".into());
         }
         for run in &cluster.runs {
-            let branch = value_string(run, "head_branch");
-            let head = value_string(run, "current_ref_head_sha");
+            let branch = value_string(&run.row, "head_branch");
+            let head = value_string(&run.row, "current_ref_head_sha");
             if !full_revision(&head) {
                 return Err("branch_head_unavailable".into());
             }
@@ -331,10 +326,10 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> AssessmentResult<T> {
     serde_json::from_slice(bytes).map_err(|_| "malformed_evidence".into())
 }
 
-fn diagnostic(run: &Value) -> Option<&str> {
+fn diagnostic(run: &CapturedFailure) -> Option<&str> {
     selected_diagnostic(run).or_else(|| {
-        (run["log_truncated"] != true)
-            .then(|| run["log_excerpt"].as_str())
+        (run.row["log_truncated"] != true)
+            .then(|| run.row["log_excerpt"].as_str())
             .flatten()
     })
 }
@@ -347,12 +342,12 @@ fn observations(cluster: &FailureCluster) -> AssessmentResult<Vec<Observation>> 
     for run in &cluster.runs {
         let diagnostic = diagnostic(run).ok_or("diagnostic_unavailable")?;
         observations.push(Observation {
-            run_id: value_string(run, "run_id"),
-            job_id: value_string(run, "job_id"),
+            run_id: value_string(&run.row, "run_id"),
+            job_id: value_string(&run.row, "job_id"),
             checkout: cluster.tested_commit.clone(),
             diagnostic_sha256: sha256_hex(diagnostic.as_bytes()),
-            branch: value_string(run, "head_branch"),
-            ref_kind: value_string(run, "ref_kind"),
+            branch: value_string(&run.row, "head_branch"),
+            ref_kind: value_string(&run.row, "ref_kind"),
         });
     }
     observations.sort_by(|a, b| (&a.run_id, &a.job_id).cmp(&(&b.run_id, &b.job_id)));
@@ -382,11 +377,7 @@ fn validate_binding(
     let mut identities = std::collections::BTreeSet::new();
     if assessment.observations.iter().any(|source| {
         !full_revision(&source.checkout)
-            || source.diagnostic_sha256.len() != 64
-            || !source
-                .diagnostic_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
+            || !orbit_types::identity::is_sha256_hex(&source.diagnostic_sha256)
             || !identities.insert((&source.run_id, &source.job_id))
     }) {
         return Err("contradictory_observation_binding".into());
@@ -489,17 +480,17 @@ pub(super) fn retain(
         "ci-repair-observations/{}.json",
         sha256_hex(content.as_bytes())
     );
-    if runtime.get_task_artifact(owner, &path)?.is_some() {
+    if task::get_task_artifact(runtime, owner, &path)?.is_some() {
         return Ok(Vec::new());
     }
-    let first_run = cluster.runs.first().unwrap_or(&Value::Null);
+    let first_run = cluster.runs.first().map_or(&Value::Null, |run| &run.row);
     let outcome = retain_owner_receipt(runtime, owner, first_run, path.clone(), content, None)?;
     Ok(match outcome {
         BranchObservationOutcome::Retained => Vec::new(),
         BranchObservationOutcome::Deferred { .. } => cluster
             .runs
             .iter()
-            .map(|run| claimed_entry(owner, run, &path))
+            .map(|run| claimed_entry(owner, &run.row, &path))
             .collect(),
     })
 }

@@ -28,6 +28,42 @@ struct HelpGoldenCase {
     golden: String,
 }
 
+#[test]
+fn search_reindex_rejects_query_filters_at_the_cli_boundary() {
+    let temp = tempdir().expect("tempdir");
+    for filter in [
+        vec!["--kind", "task"],
+        vec!["--limit", "2"],
+        vec!["--tag", "example"],
+        vec!["--all"],
+        vec!["--status", "task:open"],
+    ] {
+        for before in [false, true] {
+            let mut args = vec!["search"];
+            if before {
+                args.extend(filter.iter().copied());
+            }
+            args.push("reindex");
+            if !before {
+                args.extend(filter.iter().copied());
+            }
+            let mut command = cargo_bin_cmd!("orbit");
+            test_env::clear_inherited_authority(|name| {
+                command.env_remove(name);
+            });
+            let output = command
+                .current_dir(temp.path())
+                .env("HOME", temp.path())
+                .env("USERPROFILE", temp.path())
+                .args(&args)
+                .output()
+                .expect("run orbit");
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+            assert!(!temp.path().join(".orbit").exists(), "{args:?}");
+        }
+    }
+}
+
 fn collect_help_fixture_files(directory: &Path, files: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(directory)
         .unwrap_or_else(|err| panic!("list help fixtures {}: {err}", directory.display()))
@@ -1202,7 +1238,7 @@ fn public_commands_appear_in_grouped_help() {
     for flag in ["-h", "--help"] {
         for (args, group, names) in [
             (&[][..], "Advanced", &["application"][..]),
-            (&[][..], "Observe", &["attention"][..]),
+            (&[][..], "Observe", &["attention", "ps"][..]),
             (&["run"][..], "Audits", &["settlements-hydrate"][..]),
         ] {
             let mut command = cargo_bin_cmd!("orbit");

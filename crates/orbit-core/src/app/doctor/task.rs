@@ -1,4 +1,5 @@
-use crate::application::task::EpisodeDisposition;
+use crate::app::task;
+use crate::app::task::EpisodeDisposition;
 
 use super::*;
 
@@ -143,8 +144,12 @@ pub(super) fn doctor_check_orphan_task_stores(
 /// longer reproduce and names the command that requeues them. Blocks caused
 /// by the task's own work are not listed.
 pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    let infra_blocked = match runtime.infra_blocked_tasks() {
-        Ok(infra_blocked) => infra_blocked,
+    // A diagnostic read: it settles an interrupted commit, then reads outside
+    // the task commit boundary instead of holding it for the whole scan.
+    let infra_blocked = match runtime.stored().task().observe_blocked_rows() {
+        Ok(rows) => {
+            task::infra_blocked_in_rows(&rows, &|program| runtime.locate_provider_launcher(program))
+        }
         Err(error) => {
             return check(
                 "infra-blocked-tasks",
@@ -220,11 +225,11 @@ pub(super) fn doctor_check_infra_blocked_tasks(runtime: &OrbitRuntime) -> Worksp
 /// blocked tasks it escalated to a human, and which it has yet to look at.
 pub(super) fn doctor_check_blocked_task_recovery(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
     const NAME: &str = "blocked-task-recovery";
-    if let Some(reason) = runtime.blocked_task_recovery_disabled_reason() {
+    if let Some(reason) = task::blocked_task_recovery_disabled_reason(runtime) {
         return check(NAME, WorkspaceDoctorStatus::Skipped, reason);
     }
-    let views = match runtime.blocked_recovery_view(chrono::Utc::now()) {
-        Ok(views) => views,
+    let views = match runtime.stored().task().observe_blocked_rows() {
+        Ok(rows) => task::blocked_recovery_views(&rows, chrono::Utc::now()),
         Err(error) => {
             return check(
                 NAME,
@@ -474,7 +479,7 @@ fn remove_stale_lock_file_with_hook(
     path: &Path,
     after_acquire: impl FnOnce(),
 ) -> Result<bool, OrbitError> {
-    let Some(holder) = orbit_store::read_lock_holder(path) else {
+    let Some(holder) = orbit_common::fs::io::read_file_lock_holder(path) else {
         return Ok(false);
     };
     if process_is_alive(holder.pid) {
@@ -506,7 +511,7 @@ fn remove_stale_lock_file_with_hook(
 
     // Re-read after acquiring the advisory lock so a holder that appeared
     // after the first liveness probe is never cleared.
-    let should_clear = orbit_store::read_lock_holder(path)
+    let should_clear = orbit_common::fs::io::read_file_lock_holder(path)
         .is_some_and(|current_holder| !process_is_alive(current_holder.pid));
     if !should_clear {
         return Ok(false);

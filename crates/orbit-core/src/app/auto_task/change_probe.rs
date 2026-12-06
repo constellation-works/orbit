@@ -18,6 +18,7 @@ use orbit_types::workflow::{SWEEP_CURSOR_ARTIFACT, SkipIfUnchanged, SweepCursorR
 
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 
 /// Resolve the precondition against this workspace's checkout and task store.
 pub(crate) fn probe_change_since_last_sweep(
@@ -116,7 +117,7 @@ fn newest_completed_tagged(
     if tags.is_empty() {
         return Ok(None);
     }
-    Ok(select_sweep(runtime.list_tasks_by_tags(tags)?))
+    Ok(select_sweep(task::list_tasks_by_tags(runtime, tags)?))
 }
 
 /// The selection itself, over already tag-matched candidates: completed chores
@@ -139,8 +140,7 @@ pub(super) fn read_cursor(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<SweepCursorRecord>, String> {
-    let artifact = runtime
-        .get_task_artifact(task_id, SWEEP_CURSOR_ARTIFACT)
+    let artifact = task::get_task_artifact(runtime, task_id, SWEEP_CURSOR_ARTIFACT)
         .map_err(|error| format!("{SWEEP_CURSOR_ARTIFACT} unreadable: {error}"))?;
     let Some(artifact) = artifact else {
         return Ok(None);

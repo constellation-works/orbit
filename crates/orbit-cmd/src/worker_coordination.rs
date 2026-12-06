@@ -1,7 +1,7 @@
 //! Compose a runtime with the existing owner MCP transport: a managed
 //! worker's coordination route, and a follower drain's route to its owner.
 
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_core::app::tool::{self, ToolEntryPoint};
 use orbit_core::app::workspace::Opening;
 use orbit_mcp::federated::{
@@ -18,6 +18,7 @@ use std::time::Instant;
 
 struct WorkerOwner {
     runtime: Opening,
+    env: Env,
 }
 
 impl OwnerCoordinator for WorkerOwner {
@@ -66,6 +67,7 @@ impl OwnerCoordinator for WorkerOwner {
         let remotes = federated::load_destinations(&self.runtime.global_root())?;
         let destinations = federated::federated_membership(local, local, remotes);
         let probe = SshDestinationProbe::new(
+            &self.env,
             local.into(),
             federated::DEFAULT_PROBE_TIMEOUT,
             federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
@@ -85,6 +87,7 @@ impl OwnerCoordinator for WorkerOwner {
 struct FederatedDrainOwner {
     global_root: PathBuf,
     machine_id: String,
+    env: Env,
 }
 
 impl FederatedDrainOwner {
@@ -102,6 +105,7 @@ impl FederatedDrainOwner {
             remotes,
         );
         let ssh = SshDestinationProbe::new(
+            &self.env,
             self.machine_id.clone(),
             federated::DEFAULT_PROBE_TIMEOUT,
             federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
@@ -191,6 +195,7 @@ impl DrainOwnerTransport for FederatedDrainOwner {
             owner: FederatedDrainOwner {
                 global_root: self.global_root.clone(),
                 machine_id: self.machine_id.clone(),
+                env: self.env.clone(),
             },
         })
     }
@@ -209,14 +214,15 @@ impl LocalDrainMcpHost {
     fn list_federated_workspaces(&self) -> Result<Value, OrbitError> {
         let registry_path =
             orbit_registry::workspace_registry::registry_path_for(&self.global_root);
-        let registry = orbit_registry::workspace_registry::load_validated_registry_from(
+        let rows = orbit_core::app::workspace::list_host_workspaces(
             &registry_path,
-            orbit_registry::workspace_registry::WorkspaceValidationMode::InMemory,
-        )?;
+            orbit_core::app::workspace::WorkspaceListSelection::LocallyBound,
+        )?
+        .rows;
         let host_facts =
             crate::hosts::local_host_facts(&self.global_root, &self.process_machine_id);
         Ok(orbit_mcp::execute_federated_workspace_discovery(
-            &registry,
+            &rows,
             &host_facts,
         ))
     }
@@ -354,12 +360,14 @@ impl OwnerCoordinator for FederatedWorkerRoute {
 }
 
 pub(crate) fn attach(runtime: Opening) -> Opening {
-    let runtime = attach_drain_owner(runtime);
+    let env = crate::hosts::host_route_env();
+    let runtime = attach_drain_owner(runtime, &env);
     if !runtime.is_worker() {
         return runtime;
     }
     let transport = Arc::new(WorkerOwner {
         runtime: runtime.clone(),
+        env,
     });
     runtime.with_owner_coordinator(transport)
 }
@@ -368,13 +376,14 @@ pub(crate) fn attach(runtime: Opening) -> Opening {
 /// [ORB-13625] [ORB-14448]. Nothing is contacted here: the file is read
 /// when a pull drain actually calls, so a host that never pulls pays nothing
 /// and one whose destinations change picks them up on the next call.
-fn attach_drain_owner(runtime: Opening) -> Opening {
+fn attach_drain_owner(runtime: Opening, env: &Env) -> Opening {
     let Some(machine_id) = runtime.automation_machine_identity().map(ToOwned::to_owned) else {
         return runtime;
     };
     let transport = Arc::new(FederatedDrainOwner {
         global_root: runtime.global_root(),
         machine_id,
+        env: env.clone(),
     });
     runtime.with_drain_owner_transport(transport)
 }

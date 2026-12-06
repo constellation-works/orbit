@@ -5,16 +5,16 @@ use orbit_types::workflow::handoff::{
     AcceptedHandoff, LandingAttempt, LandingAttemptState, LandingStartRequest, LandingStartState,
 };
 
-use crate::application::task;
+use super::inspection::ClaimFacts;
+use crate::app::task;
 
-pub(super) fn settled_claim_summary_json(claim: &ClaimInspection) -> serde_json::Value {
-    let location = &claim.claim.executed_on;
+pub(super) fn settled_claim_summary_json(facts: &ClaimFacts<'_>) -> serde_json::Value {
     serde_json::json!({
-        "claim_id": claim.claim.claim_id,
-        "task_id": claim.claim.task_id,
-        "host": location.machine_name.as_deref().unwrap_or(&location.machine_id),
-        "outcome": task::execution_claim_phase_label(claim.claim.phase),
-        "settled_at": claim.updated_at,
+        "claim_id": facts.claim_id,
+        "task_id": facts.task_id,
+        "host": facts.host(),
+        "outcome": facts.phase_label,
+        "settled_at": facts.updated_at,
     })
 }
 
@@ -70,36 +70,29 @@ fn location_json(location: &orbit_types::task::ExecutionLocation) -> serde_json:
 
 pub(super) fn claim_json(
     claim: &ClaimInspection,
+    facts: &ClaimFacts<'_>,
     handoff: Option<serde_json::Value>,
     local_machine: Option<&str>,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> serde_json::Value {
-    let executed_on = &claim.claim.executed_on;
     // A bound run lives in the executor's own job store. Unless this process can
     // *prove* it is that machine, there is no owner-local run to open — so say
     // where to look instead of minting a link that would resolve against the
     // wrong host's run id. An unknown local identity is not a match.
-    let remote = local_machine != Some(executed_on.machine_id.as_str());
-    let expires_at = chrono::DateTime::parse_from_rfc3339(&claim.claim.reservation_expires_at)
-        .ok()
-        .map(|value| value.with_timezone(&chrono::Utc));
-    // The reservation only guards an unsettled claim. Once the claim settles
-    // (landed, failed, revoked) the reservation is released, so an elapsed
-    // window on a settled claim is not an expiry worth reporting.
-    let unsettled = claim.claim.phase.is_unsettled();
-    let expired = unsettled && expires_at.is_some_and(|expires_at| expires_at <= now);
+    let remote = local_machine != Some(facts.executed_on.machine_id.as_str());
+    let unsettled = facts.unsettled();
+    let expired = facts.reservation.expired;
     serde_json::json!({
-        "claim_id": claim.claim.claim_id,
-        "task_id": claim.claim.task_id,
-        "request_id": claim.claim.request_id,
-        "phase": task::execution_claim_phase_label(claim.claim.phase),
-        "phase_summary": phase_summary(claim.claim.phase),
+        "claim_id": facts.claim_id,
+        "task_id": facts.task_id,
+        "request_id": facts.request_id,
+        "phase": facts.phase_label,
+        "phase_summary": phase_summary(facts.phase),
         "authorizes_execution": matches!(
-            claim.claim.phase,
+            facts.phase,
             ExecutionClaimPhase::Claimed | ExecutionClaimPhase::Running
         ),
-        "unsettled": claim.claim.phase.is_unsettled(),
-        "executed_on": location_json(executed_on),
+        "unsettled": unsettled,
+        "executed_on": location_json(facts.executed_on),
         "run_context": {
             "run_id": claim.claim.run_context.run_id,
             "job_name": claim.claim.run_context.job_name,
@@ -115,18 +108,18 @@ pub(super) fn claim_json(
         "inspect_on": if remote {
             serde_json::Value::String(format!(
                 "inspect this run on machine {} (no owner-local run exists)",
-                executed_on.machine_id
+                facts.executed_on.machine_id
             ))
         } else {
             serde_json::Value::Null
         },
-        "footprint": claim.claim.footprint,
+        "footprint": facts.footprint,
         // The frozen footprint keeps protecting these paths after expiry; an
         // expired reservation is a diagnostic, never a revocation.
-        "footprint_protected": claim.claim.phase.protects_footprint(),
+        "footprint_protected": facts.phase.protects_footprint(),
         "reservation": {
-            "id": claim.claim.reservation_id,
-            "expires_at": claim.claim.reservation_expires_at,
+            "id": facts.reservation.id,
+            "expires_at": facts.reservation.expires_at,
             "expired": expired,
             "note": if !unsettled {
                 "reservation released — the claim has settled and no longer holds its footprint"
@@ -137,8 +130,8 @@ pub(super) fn claim_json(
                 "reservation window is current"
             },
         },
-        "created_at": claim.created_at,
-        "updated_at": claim.updated_at,
+        "created_at": facts.created_at,
+        "updated_at": facts.updated_at,
         "last_event": claim.last_event,
         "age_seconds": claim.age_seconds,
         "unresolved_merge_intent": claim.unresolved_merge_intent,

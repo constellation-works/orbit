@@ -1,8 +1,7 @@
 use orbit_cmd::registry_runtime::{ConfigLayerStamp, RegisteredRuntimeFactory};
 use orbit_common::OrbitError;
 use orbit_core::Core;
-use orbit_core::app::run;
-use orbit_core::app::run::HostLifetime;
+use orbit_core::app::plugin;
 use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -119,7 +118,6 @@ impl StateInner {
                 &orbit_dir,
                 &orbit_dir,
                 binding.clone(),
-                HostLifetime::LongLived,
             )
             .map_err(|error| WsRejection::build_failed(id, &error))?,
         );
@@ -190,7 +188,6 @@ impl StateInner {
             &orbit_dir,
             &orbit_dir,
             binding.clone(),
-            HostLifetime::LongLived,
         ) {
             Ok(runtime) => {
                 let runtime = Arc::new(runtime);
@@ -305,10 +302,16 @@ impl StateInner {
         // The stamp equality above covers the workspace plugin toggles,
         // which live in the stamped workspace config file; only the host
         // plugin rows still need comparing here.
-        if !run::exec(&runtime, run::Command::plugin_installed_changed())
-            .map(|outcome| outcome.value)
-            .map_err(|error| WsRejection::build_failed(id, &error))?
-        {
+        let plugin::Outcome::InstalledChanged(changed) =
+            plugin::exec(&runtime, plugin::Command::InstalledChanged)
+                .map_err(|error| WsRejection::build_failed(id, &error))?
+        else {
+            return Err(WsRejection::build_failed(
+                id,
+                &OrbitError::Execution("expected installed plugin change status".into()),
+            ));
+        };
+        if !changed {
             return Ok(Some(runtime));
         }
 

@@ -308,7 +308,7 @@ export function bindTaskRunLink(link, task, runId) {
 }
 
 export function taskDetailPath(task) {
-  return taskMutationPath(task, "?detail_candidate=true");
+  return taskMutationPath(task, "?detail_candidate=true&projection=board");
 }
 
 export function taskMutationPath(task, suffix = "") {

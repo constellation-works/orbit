@@ -68,11 +68,20 @@
           <!-- Opt-in browser notifications for a drain end or a new hold while
                this tab is in the background; shown where notifications exist. -->
           <button id="notify-btn" class="refresh-btn notify-btn" type="button" aria-label="Notify" aria-pressed="false" aria-description="Notify me when a drain ends or a task is held while this tab is in the background" hidden><svg class="refresh-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8a5 5 0 0 1 10 0c0 4 1.5 5.5 2 6H3c.5-.5 2-2 2-6M8.5 17a1.5 1.5 0 0 0 3 0"/></svg><span class="refresh-label">Notify</span></button>
-          <select id="dashboard-theme" class="action" aria-label="Theme">
-            <option value="dark">Dark</option>
-            <option value="light">Light</option>
-            <option value="system">System</option>
-          </select>
+          <div id="dashboard-theme" role="radiogroup" aria-label="Theme">
+            <label title="Light theme">
+              <input type="radio" name="theme" value="light" aria-label="Light"/>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.5"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.5 1.5M14.5 14.5L16 16M4 16l1.5-1.5M14.5 5.5L16 4"/></svg>
+            </label>
+            <label title="Dark theme">
+              <input type="radio" name="theme" value="dark" aria-label="Dark"/>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17.5 11.1A7.6 7.6 0 0 1 8.9 2.5a7.6 7.6 0 1 0 8.6 8.6Z"/></svg>
+            </label>
+            <label title="System theme">
+              <input type="radio" name="theme" value="system" aria-label="System"/>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="11" rx="2"/><path d="M10 14v3M6.5 17h7"/></svg>
+            </label>
+          </div>
       </header>
       <!-- ORB-10972: the top-level nav is a left rail of `.tab` destinations.
            A destination's `.subtab` views are its children here, shown while
@@ -103,12 +112,12 @@
             <div class="rail-group-label">Observe</div>
           <button class="tab" data-tab="fleet" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="6" height="10" rx="1"/><rect x="12" y="3" width="6" height="10" rx="1"/><path d="M5 13v4h10v-4M5 7h0M15 7h0"/></svg><span class="rail-label">Fleet</span></button>
           <button class="tab" data-tab="diagnostics" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12l4-6 3 4 3-6 4 8"/><path d="M2 16h14"/></svg><span class="rail-label">Health</span><span class="rail-count" id="rail-count-diagnostics"></span><span class="rail-count alert" id="rail-count-routine-failures" hidden></span></button>
-            <nav class="subtabs rail-subtabs" id="diag-subtabs" aria-label="Health views">
+            <nav class="subtabs rail-subtabs dimmed" id="diag-subtabs" aria-label="Health views">
               <button class="subtab" data-subtab="incidents" type="button"><span class="rail-label">Incidents</span><span class="rail-count" id="rail-count-diag-incidents"></span></button>
               <button class="subtab" data-subtab="doctor" type="button"><span class="rail-label">Doctor</span></button>
             </nav>
           <button class="tab" data-tab="analytics" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V10M10 16V4M15 16v-8"/><path d="M2.5 16.5h15"/></svg><span class="rail-label">Analytics</span></button>
-            <nav class="subtabs rail-subtabs" id="analytics-subtabs" aria-label="Analytics views">
+            <nav class="subtabs rail-subtabs dimmed" id="analytics-subtabs" aria-label="Analytics views">
               <button class="subtab" data-subtab="metrics" type="button"><span class="rail-label">Metrics</span></button>
               <button class="subtab" data-subtab="reliability" type="button"><span class="rail-label">Reliability</span></button>
               <button class="subtab" data-subtab="codebase" type="button"><span class="rail-label">Codebase</span></button>
@@ -123,7 +132,7 @@
           <div class="rail-group">
             <div class="rail-group-label">Manage</div>
           <button class="tab" data-tab="operations" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg><span class="rail-label">Automation</span><span class="rail-count" id="rail-count-operations"></span></button>
-            <nav class="subtabs rail-subtabs" id="operations-subtabs" aria-label="Automation views">
+            <nav class="subtabs rail-subtabs dimmed" id="operations-subtabs" aria-label="Automation views">
               <button class="subtab active" data-subtab="routines" type="button"><span class="rail-label">Routines</span><span class="rail-count" id="rail-count-ops-routines"></span></button>
               <button class="subtab" data-subtab="auto-tasks" type="button"><span class="rail-label">Auto-tasks</span><span class="rail-count" id="rail-count-ops-auto-tasks"></span></button>
               <button class="subtab" data-subtab="scripts" type="button"><span class="rail-label">Scripts</span><span class="rail-count" id="rail-count-ops-scripts"></span></button>
@@ -132,7 +141,7 @@
           <button class="tab" data-tab="plugins" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v3M13 3v3"/><rect x="4" y="6" width="12" height="7" rx="1.5"/><path d="M10 13v4"/></svg><span class="rail-label">Plugins</span><span class="rail-count" id="rail-count-plugins"></span></button>
             <nav class="subtabs rail-subtabs dimmed" id="plugins-rail-subtabs" aria-label="Plugins views"></nav>
           <button class="tab" data-tab="config" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="8" cy="6" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="7" cy="14" r="1.6"/></svg><span class="rail-label">Settings</span><span class="rail-count" id="rail-count-config"></span></button>
-            <nav class="subtabs rail-subtabs" id="config-subtabs" aria-label="Settings views">
+            <nav class="subtabs rail-subtabs dimmed" id="config-subtabs" aria-label="Settings views">
               <button class="subtab active" data-subtab="workflow" type="button"><span class="rail-label">Workflow</span></button>
               <button class="subtab" data-subtab="execution" type="button"><span class="rail-label">Execution</span></button>
               <button class="subtab" data-subtab="review" type="button"><span class="rail-label">Review</span></button>
@@ -319,29 +328,30 @@
       </main>
     <!-- Task creation is a modal dialog in the top layer, so it adds no height to the board or dock. -->
     <dialog id="task-create-panel" class="task-create" aria-labelledby="task-create-heading" aria-describedby="task-create-intro">
-      <h3 id="task-create-heading">Propose a task</h3>
-      <p id="task-create-intro">New tasks await approval before they can run.</p>
+      <header class="dialog-header"><h3 id="task-create-heading">Propose a task</h3><button type="button" id="task-create-cancel" class="esc-close" aria-label="Close new task (Esc)">esc</button></header>
       <form id="task-create-form">
-        <fieldset id="task-create-fields">
-          <label for="task-create-workspace">Workspace</label>
-          <select id="task-create-workspace" required></select>
-          <label for="task-create-title">Title</label>
-          <input id="task-create-title" required maxlength="32768" aria-describedby="task-create-feedback" />
-          <label for="task-create-description">Description</label>
-          <textarea id="task-create-description" rows="3" maxlength="32768"></textarea>
-          <label for="task-create-complexity">Assessed complexity</label>
-          <select id="task-create-complexity" required>
-            <option value="">Select complexity</option><option value="low">Low</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="xhard">Extra hard</option>
-          </select>
-          <label for="task-create-criteria">Acceptance criteria (one per line)</label>
-          <textarea id="task-create-criteria" required rows="3" aria-describedby="task-create-feedback"></textarea>
-        </fieldset>
-        <p id="task-create-feedback" role="status" aria-live="polite" tabindex="-1"></p>
-        <a id="task-create-success" hidden></a>
-        <div class="task-create-actions">
+        <div class="dialog-body">
+          <p id="task-create-intro">New tasks await approval before they can run.</p>
+          <fieldset id="task-create-fields">
+            <label for="task-create-workspace">Workspace</label>
+            <select id="task-create-workspace" required></select>
+            <label for="task-create-title">Title</label>
+            <input id="task-create-title" required maxlength="32768" aria-describedby="task-create-feedback" />
+            <label for="task-create-description">Description</label>
+            <textarea id="task-create-description" rows="3" maxlength="32768"></textarea>
+            <label for="task-create-complexity">Assessed complexity</label>
+            <select id="task-create-complexity" required>
+              <option value="">Select complexity</option><option value="low">Low</option><option value="medium">Medium</option><option value="hard">Hard</option><option value="xhard">Extra hard</option>
+            </select>
+            <label for="task-create-criteria">Acceptance criteria (one per line)</label>
+            <textarea id="task-create-criteria" required rows="3" aria-describedby="task-create-feedback"></textarea>
+          </fieldset>
+          <p id="task-create-feedback" role="status" aria-live="polite" tabindex="-1"></p>
+          <a id="task-create-success" hidden></a>
+        </div>
+        <div class="dialog-actions task-create-actions">
           <button type="submit" id="task-create-submit" class="action save">Create proposed task</button>
           <button type="button" id="task-create-new" class="action" hidden>New proposal</button>
-          <button type="button" id="task-create-cancel" class="action cancel">Cancel</button>
         </div>
       </form>
     </dialog>
@@ -836,6 +846,18 @@
                 <option value="all">All</option>
               </select>
             </label>
+            <label class="friction-filter-control" for="friction-origin-filter">
+              <span>Filed in</span>
+              <select id="friction-origin-filter" aria-controls="frictions-body">
+                <option value="" selected>All workspaces</option>
+              </select>
+            </label>
+            <label class="friction-filter-control" for="friction-applies-filter">
+              <span>Applies to</span>
+              <select id="friction-applies-filter" aria-controls="frictions-body">
+                <option value="" selected>Any</option>
+              </select>
+            </label>
             <nav class="friction-pagination" id="friction-pagination" aria-label="Friction pages" hidden>
               <span id="friction-page-status"></span>
               <button type="button" id="frictions-previous" aria-description="Show the previous friction records">Previous</button>
@@ -1009,6 +1031,9 @@
     <dialog id="phone-more" class="phone-more dialog-surface" aria-labelledby="phone-more-title">
       <header><h2 id="phone-more-title">More</h2><button type="button" id="phone-more-close" class="esc-close" aria-label="Close navigation" autofocus>esc</button></header>
       <nav id="phone-more-entries" aria-label="More sections"></nav>
+      <!-- On phones the theme choice lives here, so the header's width goes to
+           the host and workspace names (router.js::placeNavigation). -->
+      <footer class="phone-more-theme"><span id="phone-more-theme-label">Theme</span></footer>
     </dialog>
     <!-- ORB-10972: always-on ambient line. Present on every tab, including the
          ones where the dock is not mounted; log-tail.js mirrors each event here

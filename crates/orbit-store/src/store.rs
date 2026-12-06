@@ -2,6 +2,7 @@
 //! transactions (`Store::write`) over the host SQLite driver.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
@@ -16,7 +17,6 @@ use crate::repository::automation::AutomationRepository;
 use crate::repository::backlog_forecast::BacklogForecastRepository;
 use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 use crate::repository::condition::ConditionRepository;
-use crate::repository::crew_memory::CrewMemoryRepository;
 use crate::repository::drain_intent::DrainIntentRepository;
 use crate::repository::evolution::EvolutionRepository;
 use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
@@ -154,10 +154,6 @@ impl Snapshot<'_> {
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_snapshot(self)
     }
-    /// Read-only access to crew memory revisions, events and proposals in this snapshot.
-    pub fn crew_memory(&self) -> CrewMemoryRepository<'_, Self> {
-        CrewMemoryRepository::for_snapshot(self)
-    }
 
     /// Read-only access to experiment records in this snapshot.
     pub fn experiment(&self) -> ExperimentRepository<'_, Self> {
@@ -230,10 +226,10 @@ impl Tx<'_> {
         self.transaction.connection()
     }
 
-    // The task commit boundary still calls reservation and notice SQL that
-    // use the legacy wrapper for this same transaction.
-    pub(crate) fn legacy(&self) -> &crate::StoreTx<'_> {
-        self.transaction
+    /// The opening handle's footprint lock modes, which every overlap check
+    /// inside this transaction applies.
+    pub(crate) fn lock_modes(&self) -> &FootprintLockModes {
+        &self.transaction.lock_modes
     }
 
     /// Read-write access to command audit-event records inside this transaction.
@@ -335,10 +331,6 @@ impl Tx<'_> {
     /// Read-write access to lease notices inside this transaction.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_tx(self)
-    }
-    /// Read-write access to crew memory revisions, events and proposals inside this transaction.
-    pub fn crew_memory(&self) -> CrewMemoryRepository<'_, Self> {
-        CrewMemoryRepository::for_tx(self)
     }
 
     /// Read-write access to experiment records inside this transaction.

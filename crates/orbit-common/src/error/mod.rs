@@ -19,5 +19,5 @@ pub use kinds::{
     TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
     UpgradeAdmissionRefusalKind, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
-pub use orbit_error::{McpErrorSurface, OrbitError};
+pub use orbit_error::{McpErrorSurface, OrbitError, REQUEUE_REASON_REQUIRED_MESSAGE};
 pub use reader::{SourceRepairReaderText, source_repair_reader_text};

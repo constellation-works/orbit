@@ -170,7 +170,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // stale runs are reconciled. The settlement starts nothing, so a forge or
     // store failure only logs and admission goes on.
     if runtime.stored().task().writer().is_ok()
-        && let Err(error) = runtime.settle_externally_merged_tasks()
+        && let Err(error) = crate::app::task::settle_externally_merged_tasks(runtime)
     {
         tracing::warn!(
             target: "orbit.core.external_merge",

@@ -10,7 +10,8 @@ use tempfile::tempdir;
 
 use crate::OrbitRuntime;
 use crate::adapter::engine_host::EngineHost;
-use crate::application::task::TaskRecords;
+use crate::app::task;
+use crate::app::task::TaskRecords;
 use crate::task_params_test_support::task_create_params;
 
 const PIPELINE_JOB: &str = "task_pr_pipeline";
@@ -134,7 +135,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
                 );
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
-            at_terminal = Some(runtime.get_task(&task_id)?.status);
+            at_terminal = Some(task::get_task(&runtime, &task_id)?.status);
             Ok(())
         })
         .unwrap();
@@ -146,7 +147,7 @@ fn terminal_run_publication_precedes_coupled_task_cleanup() {
         "terminal publication alone does not establish coupled-task cleanup"
     );
     assert_eq!(
-        runtime.get_task(&task_id).unwrap().status,
+        task::get_task(&runtime, &task_id).unwrap().status,
         TaskStatus::Blocked,
         "waiting for finalizer exit observes completed task cleanup"
     );

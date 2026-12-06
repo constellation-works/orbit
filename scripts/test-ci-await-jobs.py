@@ -3,6 +3,7 @@
 
 import http.server
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,39 @@ UPLOAD = "Upload nextest archive"
 
 
 class AwaitJobsTests(unittest.TestCase):
+    def test_paginated_inventory_requires_all_consistent_pages(self):
+        spec = importlib.util.spec_from_file_location("await_jobs", SCRIPTS / "ci-await-jobs.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        first = job("Test build")
+        second = job("Other")
+        def page(rows, total, next_page):
+            link = 'Link: <https://example.invalid/page2>; rel="next"\n' if next_page else ''
+            return ('HTTP/1.1 200 OK\n' + link + '\n'
+                    + json.dumps({"total_count": total, "jobs": rows}) + '\n')
+        for response in (page([first], 2, True),
+                         page([first], 2, True) + page([], 2, False),
+                         page([first], 2, True) + page([second], 3, False),
+                         page([first], 2, False) + page([second], 2, False)):
+            poller = module.JobListingPoller("fixture/orbit", "1", 15)
+            poller.paginated = True
+            module.request_job_listing = lambda *args, response=response, **kwargs: (0, response)
+            self.assertIsNone(poller.read_job_listing(10))
+        poller = module.JobListingPoller("fixture/orbit", "1", 15)
+        poller.paginated = True
+        module.request_job_listing = lambda *args, **kwargs: (0, page([first], 2, True) + page([second], 2, False))
+        self.assertEqual(set(poller.read_job_listing(10)), {"Test build", "Other"})
+
+    def test_killed_artifact_listing_reports_failure_history(self):
+        self.env["CI_AWAIT_BLOCK_PID_FILE"] = str(self.root / "blocked")
+        self.env["CI_AWAIT_ANSWERED_LISTINGS"] = "1"
+        result = self.wait([job("Test build")], timeout="2", jobs=["Test build"],
+                           artifact_names=["archive"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("artifact listing has been unavailable", result.stderr)
+        self.assertIn("1 consecutive failure", result.stderr)
+        self.assertIn("request killed at deadline", result.stderr)
+
     def test_nonfinite_durations_fail_before_network(self):
         for option in ("--poll-seconds", "--timeout-seconds", "--absent-grace-seconds"):
             for value in ("nan", "inf", "-inf"):
@@ -114,7 +148,8 @@ class AwaitJobsTests(unittest.TestCase):
                 second_page = "&page=2" in self.path
                 if fixture.pages:
                     response = fixture.pages[1 if second_page else 0]
-                body = b"" if response is None else json.dumps({"total_count": len(response),
+                total = sum(len(page) for page in fixture.pages) if fixture.pages else len(response or [])
+                body = b"" if response is None else json.dumps({"total_count": total,
                                                                  "jobs": response}).encode()
                 etag = '"' + hashlib.sha256(body).hexdigest() + '"'
                 unchanged = fixture.timed_response and self.headers.get("If-None-Match") == etag
@@ -207,14 +242,18 @@ globals_dict = namespace["main"].__globals__
 globals_dict["time"] = types.SimpleNamespace(
     monotonic=lambda: elapsed, sleep=sleep, time=time.time)
 delays = [float(item) for item in os.environ.get("CI_AWAIT_REQUEST_DELAYS", "").split(",") if item]
-if delays:
-    original_request = globals_dict["request_job_listing"]
-    def delayed_request(*args, **kwargs):
-        result = original_request(*args, **kwargs)
-        if delays:
-            sleep(delays.pop(0))
-        return result
-    globals_dict["request_job_listing"] = delayed_request
+original_request = globals_dict["request_job_listing"]
+
+def controlled_request(arguments, remaining, kind="job listing"):
+    # Virtual time decides whether this answered listing meets the deadline;
+    # keep real scheduling out of that result with a separate hang ceiling.
+    real_timeout = float(os.environ["CI_AWAIT_REAL_LISTING_TIMEOUT"])
+    result = original_request(arguments, real_timeout, kind=kind)
+    if delays:
+        sleep(delays.pop(0))
+    return result
+
+globals_dict["request_job_listing"] = controlled_request
 try:
     raise SystemExit(namespace["main"]())
 finally:
@@ -233,11 +272,25 @@ finally:
             arguments += ["--artifact", name]
         launcher = [str(self.clock_launcher)] if virtual else []
         self.env["CI_AWAIT_CLOCK_OUTPUT"] = str(self.root / "elapsed")
+        if virtual:
+            self.env["CI_AWAIT_REAL_LISTING_TIMEOUT"] = str(self_test_hang.HANG_CEILING_SECONDS)
+        else:
+            self.env.pop("CI_AWAIT_REAL_LISTING_TIMEOUT", None)
         return self_test_hang.run(
             [sys.executable, *launcher, str(SCRIPTS / "ci-await-jobs.py"), *arguments,
              "--poll-seconds", poll, "--timeout-seconds", timeout],
             step="ci-await-jobs",
             env=self.env, text=True, capture_output=True)
+
+    def test_nameless_step_cannot_override_whole_job(self):
+        for status, conclusion in (("completed", "failure"), ("in_progress", None)):
+            with self.subTest(status=status):
+                row = job("Test build", status, conclusion)
+                row["steps"] = [{"status": "completed", "conclusion": "success"}]
+                result = self.wait([row], jobs=["Test build"], timeout="1", virtual=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertNotIn("step 'None' succeeded", result.stdout)
+                self.assertIn("concluded failure" if status == "completed" else "timed out", result.stderr)
 
     def test_dependency_record_is_bound_to_the_actual_failed_dependency(self):
         self.env.update(GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
@@ -361,7 +414,7 @@ finally:
 
     def test_paginated_listing_honors_server_backoff_without_hiding_later_pages(self):
         building = [job("Test build", "in_progress")]
-        self.pages = [building, building]
+        self.pages = [building, [job("Other", "in_progress")]]
         self.response_headers = {"Retry-After": "60"}
         result = self.wait([job("unused")], timeout="31", jobs=["Test build"],
                            poll="15", virtual=True)
@@ -544,6 +597,14 @@ finally:
                 self.assertIn("successful only after the deadline", result.stderr)
                 self.assertNotIn("awaited jobs succeeded", result.stdout)
 
+    def test_late_listing_reports_the_latest_pending_job(self):
+        self.env["CI_AWAIT_REQUEST_DELAYS"] = "2"
+        result = self.wait([job("Test build", "in_progress")], timeout="1", virtual=True,
+                           jobs=["Test build"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Test build (in_progress)", result.stderr)
+        self.assertNotIn("reported all", result.stderr)
+
     def test_the_poll_sleep_does_not_outlast_the_deadline(self):
         started = time.monotonic()
         result = self.wait([job("Test build", "in_progress")], timeout="3", poll="60",
@@ -633,6 +694,10 @@ finally:
                     self.assertEqual(float((self.root / "elapsed").read_text()), 0)
                 else:
                     self.assertIn("timed out after 7 s waiting for archive parts", result.stderr)
+                    if status in (403, 429):
+                        self.assertIn("artifact listing has been unavailable", result.stderr)
+                        self.assertIn(f"HTTP {status}", result.stderr)
+                        self.assertIn("consecutive failure", result.stderr)
                     self.assertEqual(float((self.root / "elapsed").read_text()), 7,
                                      "the backoff minimum cannot extend the absolute deadline")
                 self.assertEqual(self.artifact_request_times(), [0], self.requests)
@@ -827,8 +892,6 @@ finally:
         dict(job("Test shard 1/2"), name=None), dict(job("Test shard 1/2"), name=7),
         dict(job("Test shard 1/2"), name=""), dict(job("Test shard 1/2"), status=None),
     )
-    # The paginated projection rebuilds `steps`, so only a single page can
-    # carry these.
     MALFORMED_STEPS = (dict(job("Test shard 1/2"), steps="none"), dict(job("Test shard 1/2"), steps=[None]))
 
     def assert_unusable_listing(self, result):
@@ -852,9 +915,8 @@ finally:
                 self.assertEqual(float((self.root / "elapsed").read_text()), 30)
 
     def test_malformed_paginated_job_rows_are_an_unusable_listing(self):
-        # Rows that are not objects fail the projection; the others reach the
-        # waiter as rows with a null or misshapen field.
-        for row in self.MALFORMED_ROWS:
+        # Every page retains its full rows, including malformed step metadata.
+        for row in (*self.MALFORMED_ROWS, *self.MALFORMED_STEPS):
             for bad_page in (0, 1):
                 with self.subTest(row=row, bad_page=bad_page):
                     self.requests.clear()

@@ -2,6 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::test_support::with_resident_cycle_admission_checkpoint;
 use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
 
@@ -19,17 +20,17 @@ fn control_fences_admission_but_allows_an_admitted_cycle_to_finish() {
         let watched = fx.task("Watched work");
         let assignment = || {
             let mandate = fx.mandate(&watched);
-            fx.runtime
-                .update_task_as_human(
-                    &mandate,
-                    TaskUpdateParams {
-                        plan: Some("Run cycles until stopped.".into()),
-                        status: Some(TaskStatus::InProgress),
-                        ..Default::default()
-                    },
-                    "human:daniel".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &fx.runtime,
+                &mandate,
+                TaskUpdateParams {
+                    plan: Some("Run cycles until stopped.".into()),
+                    status: Some(TaskStatus::InProgress),
+                    ..Default::default()
+                },
+                "human:daniel".into(),
+            )
+            .unwrap();
             fx.grant(&mandate, &["merge"]);
             mandate
         };
@@ -63,8 +64,7 @@ fn control_fences_admission_but_allows_an_admitted_cycle_to_finish() {
         assert_eq!(shown["control"]["last"]["action"], action, "{shown}");
         assert!(shown["live_cycle"].is_null(), "{action}: {shown}");
         assert!(
-            fx.runtime
-                .get_task_history(&mandate)
+            task::get_task_history(&fx.runtime, &mandate)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != RESIDENT_CYCLE_GRANTED_EVENT),
@@ -160,17 +160,17 @@ fn status_request_wake_between_observe_and_publication_reaches_the_admitted_cycl
     let fx = fixture();
     let watched = fx.task("Watched work");
     let mandate = fx.mandate(&watched);
-    fx.runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                plan: Some("Run cycles until stopped.".into()),
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &mandate,
+        TaskUpdateParams {
+            plan: Some("Run cycles until stopped.".into()),
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     fx.grant(&mandate, &["merge"]);
     let run = fx.cycle_run(&mandate, "status-request-before-publication");
     let runtime = fx.runtime.clone();
@@ -213,21 +213,22 @@ fn invalid_mandate_refuses_control_except_stop_without_history() {
         return;
     }
     let fx = fixture();
-    let invalid = fx
-        .runtime
-        .add_task(TaskAddParams {
+    let invalid = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "[orchestration]: broken - sol".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let shown = resident::show_resident_mandate(&fx.runtime, &invalid).unwrap();
     assert_eq!(shown["state"], "invalid", "{shown}");
 
     for action in ["pause", "resume", "wake", "takeover", "release"] {
-        let before = fx.runtime.get_task_history(&invalid).unwrap().len();
+        let before = task::get_task_history(&fx.runtime, &invalid).unwrap().len();
         let refused = call(
             &fx.runtime,
             "orbit.resident.control",
@@ -244,7 +245,7 @@ fn invalid_mandate_refuses_control_except_stop_without_history() {
             refused.contains("invalid"),
             "{action}: refusal must name the invalid mandate state: {refused}"
         );
-        let after = fx.runtime.get_task_history(&invalid).unwrap().len();
+        let after = task::get_task_history(&fx.runtime, &invalid).unwrap().len();
         assert_eq!(
             before, after,
             "{action}: a refused control must write no history"
@@ -276,17 +277,17 @@ fn admit_cycle(
 ) {
     let watched = fx.task("Watched work");
     let mandate = fx.mandate(&watched);
-    fx.runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                plan: Some("Run cycles until stopped.".into()),
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &mandate,
+        TaskUpdateParams {
+            plan: Some("Run cycles until stopped.".into()),
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     fx.grant(&mandate, &["merge"]);
     let run = fx.cycle_run(&mandate, key);
     let brief = resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
@@ -312,8 +313,7 @@ fn control(fx: &super::Fixture, mandate: &str, action: &str, reason: &str) -> Va
 }
 
 fn granted_cycles(fx: &super::Fixture, mandate: &str) -> usize {
-    fx.runtime
-        .get_task_history(mandate)
+    task::get_task_history(&fx.runtime, mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_CYCLE_GRANTED_EVENT)

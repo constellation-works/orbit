@@ -68,10 +68,8 @@ use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::AgentDecisionRaise;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::{
-    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
-};
 
 /// History event on the repair task recording one proven shared-base wait
 /// and the decision request it raised. The note is the wait's JSON.
@@ -354,7 +352,7 @@ pub(super) fn annotate_shared_base_repair_waits(
         {
             continue;
         }
-        let repair_history = match runtime.get_task_history(&repair.id) {
+        let repair_history = match task::get_task_history(runtime, &repair.id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(task_id = %repair.id, "could not read repair history: {error}");
@@ -380,8 +378,7 @@ pub(super) fn annotate_shared_base_repair_waits(
             let history = holder_histories
                 .entry(holder_id.to_string())
                 .or_insert_with(|| {
-                    runtime
-                        .get_task_history(holder_id)
+                    task::get_task_history(runtime, holder_id)
                         .inspect_err(|error| {
                             tracing::warn!(
                                 task_id = holder_id,
@@ -657,7 +654,7 @@ fn raise_decision_once(
         &lock_target,
         "shared base repair decision",
         || -> Result<(), OrbitError> {
-            let history = runtime.get_task_history(&wait.repair_task_id)?;
+            let history = task::get_task_history(runtime, &wait.repair_task_id)?;
             if let Some(decision) = recorded_decision(&history, &key) {
                 outcome = Some(decision);
                 return Ok(());
@@ -709,34 +706,37 @@ fn file_decision_task(
     wait: &SharedBaseRepairWait,
     crew: &str,
 ) -> Result<Task, OrbitError> {
-    runtime.add_task(TaskAddParams {
-        title: format!(
-            "Choose who repairs the base failure {} and {} wait on",
-            wait.repair_task_id, wait.holding_task_id
-        ),
-        description: wait.decision_task_description(),
-        relations: vec![
-            TaskRelation {
-                relation_type: TaskRelationType::RelatedTo,
-                target: wait.repair_task_id.clone(),
-                regression: None,
-            },
-            TaskRelation {
-                relation_type: TaskRelationType::RelatedTo,
-                target: wait.holding_task_id.clone(),
-                regression: None,
-            },
-        ],
-        tags: vec![SHARED_BASE_REPAIR_DECISION_TAG.to_string()],
-        priority: TaskPriority::High,
-        complexity: TaskComplexity::Low,
-        task_type: Some(TaskType::Chore),
-        status: Some(TaskStatus::Backlog),
-        system_created: true,
-        crew: Some(crew.to_string()),
-        origin: Some(TaskOrigin::Automation),
-        ..TaskAddParams::default()
-    })
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: format!(
+                "Choose who repairs the base failure {} and {} wait on",
+                wait.repair_task_id, wait.holding_task_id
+            ),
+            description: wait.decision_task_description(),
+            relations: vec![
+                TaskRelation {
+                    relation_type: TaskRelationType::RelatedTo,
+                    target: wait.repair_task_id.clone(),
+                    regression: None,
+                },
+                TaskRelation {
+                    relation_type: TaskRelationType::RelatedTo,
+                    target: wait.holding_task_id.clone(),
+                    regression: None,
+                },
+            ],
+            tags: vec![SHARED_BASE_REPAIR_DECISION_TAG.to_string()],
+            priority: TaskPriority::High,
+            complexity: TaskComplexity::Low,
+            task_type: Some(TaskType::Chore),
+            status: Some(TaskStatus::Backlog),
+            system_created: true,
+            crew: Some(crew.to_string()),
+            origin: Some(TaskOrigin::Automation),
+            ..TaskAddParams::default()
+        },
+    )
 }
 
 /// The open decision task already filed for the wait `key`, found by its
@@ -746,8 +746,7 @@ fn filed_decision(
     key: &str,
 ) -> Result<Option<SharedBaseDecision>, OrbitError> {
     let identity = wait_identity_line(key);
-    Ok(runtime
-        .list_tasks()?
+    Ok(task::list_tasks(runtime)?
         .into_iter()
         .find(|task| {
             task.tags
@@ -782,18 +781,14 @@ fn record_wait(
         &wait.repair_task_id,
         TaskRecordUpdateParams {
             actor: SYSTEM_ACTOR_LABEL.to_string(),
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: SYSTEM_ACTOR_LABEL.to_string(),
-                event: SHARED_BASE_REPAIR_WAIT_EVENT.to_string(),
-                note: Some(note),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(
+                    Utc::now(),
+                    SYSTEM_ACTOR_LABEL,
+                    SHARED_BASE_REPAIR_WAIT_EVENT,
+                )
+                .with_note(Some(note)),
+            ],
             ..Default::default()
         },
     )?;

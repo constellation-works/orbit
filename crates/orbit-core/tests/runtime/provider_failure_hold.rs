@@ -13,19 +13,11 @@
 //! Only the end-to-end refusal fixture requires a Unix shell; the hold and
 //! admission tests compile on every platform.
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
-use std::sync::Arc;
-#[cfg(unix)]
-use std::sync::Mutex;
-
 use chrono::{Duration, Utc};
 #[cfg(unix)]
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::TaskAutomationUpdate;
@@ -54,6 +46,14 @@ use orbit_types::workflow::{
     ProviderFailureHold, provider_failure_text,
 };
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
 use tempfile::TempDir;
 
 use super::dispatch_admission::isolated;
@@ -152,6 +152,18 @@ pub(super) fn fixture_in(
 }
 
 impl Fixture {
+    /// [`Self::admit`] under a worker process that has already exited, so
+    /// the run reads as conclusively stopped once it is finalized.
+    pub(super) fn admit_exited(&self, task: &str, crew: &str) -> String {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        self.admit_as(
+            task,
+            json!({ "task_ids": [task], "crew": crew }),
+            child.id(),
+        )
+    }
+
     /// An admissible backlog task that runs as `crew`.
     pub(super) fn task(&self, crew: &str) -> String {
         self.task_with_crew(Some(crew))
@@ -160,8 +172,9 @@ impl Fixture {
     /// An admissible backlog task carrying `tags`, pinned to `crew` when one is given.
     pub(super) fn tagged_task(&self, tags: &[&str], crew: Option<&str>) -> orbit_types::task::Task {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Provider failure fixture".to_string(),
                 description: "A task whose run fails on its provider.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -173,15 +186,17 @@ impl Fixture {
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     /// An admissible backlog task, pinned to `crew` when one is given.
     fn task_with_crew(&self, crew: Option<&str>) -> String {
         std::fs::write(self.repo.join("feature.txt"), "feature\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Provider failure fixture".to_string(),
                 description: "A task whose run fails on its provider.".to_string(),
                 acceptance_criteria: vec!["Delivered.".to_string()],
@@ -192,9 +207,10 @@ impl Fixture {
                 status: Some(TaskStatus::Backlog),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// A running local pipeline that admitted `task` on `crew`.
@@ -204,6 +220,11 @@ impl Fixture {
 
     /// A running local pipeline that admitted `task` with run `input`.
     fn admit_with_input(&self, task: &str, input: Value) -> String {
+        self.admit_as(task, input, std::process::id())
+    }
+
+    /// [`Self::admit_with_input`] under worker process `worker`.
+    fn admit_as(&self, task: &str, input: Value, worker: u32) -> String {
         let run = self
             .jobs
             .insert_job_run(
@@ -215,7 +236,7 @@ impl Fixture {
             )
             .unwrap();
         self.jobs
-            .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+            .mark_job_run_running(&run.run_id, Utc::now(), worker)
             .unwrap();
         self.jobs
             .write_run_state(
@@ -265,13 +286,13 @@ impl Fixture {
     }
 
     pub(super) fn status(&self, task: &str) -> TaskStatus {
-        self.runtime.get_task(task).unwrap().status
+        task::get_task(&self.runtime, task).unwrap().status
     }
 
     /// The hold the task's last history entry records, with that entry's
     /// event and status.
     pub(super) fn last_hold(&self, task: &str) -> ProviderFailureHold {
-        let history = self.runtime.get_task_history(task).unwrap();
+        let history = task::get_task_history(&self.runtime, task).unwrap();
         let entry = history.last().expect("history");
         assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
         assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");
@@ -358,8 +379,7 @@ fn capacity_and_unavailability_hold_the_task_with_the_run_crew_excluded() {
             "a not-before backoff: {hold:?}"
         );
         assert!(
-            fx.runtime
-                .get_task_history(&task)
+            task::get_task_history(&fx.runtime, &task)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != WORKFLOW_RUN_FAILED_EVENT),
@@ -408,7 +428,7 @@ fn capacity_and_unavailability_hold_the_task_with_the_run_crew_excluded() {
         "step `implement_one`: cli subprocess exited with code 1",
     );
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert_eq!(history.last().unwrap().event, WORKFLOW_RUN_FAILED_EVENT);
     assert!(
         history

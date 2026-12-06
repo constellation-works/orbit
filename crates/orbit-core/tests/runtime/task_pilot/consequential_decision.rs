@@ -9,7 +9,8 @@
 //! and a surface the stop rule reaches that the spec did not enumerate
 //! [ORB-21174].
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -380,9 +381,9 @@ fn unprefixed_markdown_table_rows_do_not_share_resolution_cues() {
 }
 
 fn filed(workspace: &Workspace, description: &str) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Consequential decision fixture".into(),
             description: description.into(),
             acceptance_criteria: vec!["The fixture repair is observable.".into()],
@@ -390,13 +391,14 @@ fn filed(workspace: &Workspace, description: &str) -> Task {
             status: Some(TaskStatus::Proposed),
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn assess(workspace: &Workspace, task: &Task, utility_warnings: Value) -> Value {
     let prepared = workspace.prepare(&[&task.id]);
-    let current = workspace.runtime.get_task(&task.id).unwrap();
+    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert_eq!(current.status, TaskStatus::Proposed);
     let assessment = json!({
         "task_id": task.id,
@@ -432,11 +434,11 @@ fn assess(workspace: &Workspace, task: &Task, utility_warnings: Value) -> Value 
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Proposed,
         "apply records the hold and leaves the task proposed"
     );
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap())
 }
 
@@ -496,7 +498,7 @@ fn public_warnings(
     workspace: &Workspace,
     task: &Task,
 ) -> Vec<orbit_types::workflow::DrainHoldFinding> {
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     orbit_core::app::task::task_pilot_warning_findings(&workspace.runtime, task, &comments, &|_| {
         false
     })

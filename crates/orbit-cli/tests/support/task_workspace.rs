@@ -6,7 +6,7 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskStatus};
@@ -352,8 +352,9 @@ fn seed_if_requested() -> bool {
         .into_iter()
         .map(|task| {
             let history = task.history;
-            let created = runtime
-                .add_task(TaskAddParams {
+            let created = orbit_core::app::task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: task.title,
                     description: task.description,
                     acceptance_criteria: task.acceptance_criteria,
@@ -361,8 +362,9 @@ fn seed_if_requested() -> bool {
                     status: Some(task.status),
                     tags: task.tags,
                     ..Default::default()
-                })
-                .expect("seed task through runtime");
+                },
+            )
+            .expect("seed task through runtime");
             if !history.is_empty() {
                 RunLifecycle::apply_task_automation_update(
                     &orbit_core::test_support::EngineHost::new(&runtime),

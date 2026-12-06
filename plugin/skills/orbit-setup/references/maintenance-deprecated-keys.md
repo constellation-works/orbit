@@ -35,14 +35,28 @@ boolean value is rewritten in place and the key kept.
 
 | Key | What to do instead | Recognized until |
 |---|---|---|
-| `crew_memory.enabled` | Nothing; crew memory runs only while an experiment with a memory arm runs. | None stated |
+| `crew_memory.enabled` | Remove the ignored key. | At least 2026-12-22 08:00 UTC |
 | `workflow.system_crew` | Nothing; system work draws from the `workflow.<tier>_complexity_crews` pools. | None stated |
-| `workflow.auto_ship` | Nothing; dispatch with `orbit run auto` drains or `orbit run ship`. | None stated |
 | `workflow.validation_env.login_shell`, `workflow.validation_env.interactive` | Nothing; required validation always probes the interactive login shell, falling back to a login shell. | 2026-12-08 |
-| `commit.planned_by_trailer`, `commit.implemented_by_trailer` | Nothing; Orbit no longer writes `Planned-By` or `Implemented-By` trailers. | None stated |
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Nothing; see the Explorer row in the removed-features table. | No date set |
-| `plugin.legacy_callback_identity` | Nothing; plugin callbacks need the host-issued session descriptor, not the environment token or process ancestry. | None stated |
 | `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
+
+### Deprecated `workflow.agent_corpus`
+
+The `[workflow.agent_corpus]` table still loads with a deprecation warning on
+each config load, and `orbit config get` and `set` refuse the key. The mapping
+remains only for legacy workspace-local pilot audits that locate their issue
+corpus through it. It no longer injects corpus guidance into activity prompts,
+appends corpus entries automatically, or supports `orbit decision consolidate`;
+those runtime features have no replacement.
+
+If no legacy pilot audit still needs the mapping, remove the table from the
+`config.toml` that sets it, or run `orbit doctor --fix-retired-config-keys`,
+which backs up edited files and removes deprecated keys. Review
+`orbit doctor --problems` first: the repair also removes other retired,
+deprecated or unknown keys it reports. Then check `orbit doctor --problems` for
+any remaining `workflow.agent_corpus` entry and run `orbit config show --all` to
+confirm the config loads without that key's deprecation warning.
 
 **Fixed-bound** keys are ignored; Orbit uses the value shown. Delete them.
 
@@ -70,17 +84,15 @@ boolean value is rewritten in place and the key kept.
 | `[notice]` table | Fleet notice limits at their former defaults; agent posting and brief delivery stay on | 2026-12-08 |
 | `pr.close_on_terminal`, `pr.draft`, `pr.freshness_section`, `pr.orchestration_trailer`, `pr.screenshot_section`, `pr.signature`, `commit.orchestrated_by_trailer`, `commit.regression_trailers` | Fixed delivery: closes a task's open Orbit PRs when the task ends, opens PRs ready for review (draft only for a required-section gap), always adds the Screenshots table for `ui` tasks, the Branch Freshness section, the model signature, and the Orchestrated-By and regression trailers | 2026-12-08 |
 
-Three groups outside the tables need their own step:
+Two groups outside the tables need their own step:
 
 - **Unknown keys and tables** (anything the registry does not know, including
-  typos) are reported as `unknown and ignored`, with a did-you-mean hint where
-  possible. The repair removes them too, so read the list first when a newer
-  Orbit binary shares the file.
+  typos and a `[routines]` table left from an older release) are reported as
+  `unknown and ignored`, with a did-you-mean hint where possible. The repair
+  removes them too, so read the list first when a newer Orbit binary shares the
+  file.
 - **A legacy `after-landing` review policy** is never removed automatically;
   migrate it per [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair).
-- **`[routines]`** (`role = "source"`) loads with a warning, but `orbit doctor`
-  does not list it and the repair does not remove it. Delete it by hand. It has
-  no recognized-until date.
 
 ## Verify the cleanup
 
@@ -100,8 +112,7 @@ Three groups outside the tables need their own step:
    review policy is set; migrate that first per [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair).
 
    It removes keys, not list entries: delete `agent-invoke` from
-   `machine.mcp.toolsets` and any `--toolset` argument by hand, and the
-   `[routines]` table too.
+   `machine.mcp.toolsets` and any `--toolset` argument by hand.
 
    ```bash
    orbit doctor --fix-retired-config-keys
@@ -111,8 +122,7 @@ Three groups outside the tables need their own step:
 
    ```bash
    orbit doctor --problems      # no retired-config-keys warning should appear
-   orbit config show --all      # loads with no deprecation warning; this also
-                                # catches a [routines] table, which doctor does not list
+   orbit config show --all      # loads with no deprecation or unknown-key warning
    orbit agents --help          # `ladder` is not listed
    orbit visual                 # reports an unrecognized subcommand
    ```

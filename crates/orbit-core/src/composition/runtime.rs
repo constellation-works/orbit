@@ -7,13 +7,12 @@ use orbit_common::fs::generation::{
 };
 use orbit_common::{Env, OrbitError};
 use orbit_config::{ConfigRoots, ResolvedConfig};
-use orbit_store::compose::compiled_compatibility;
-use orbit_store::compose::global_policy_def_store;
+use orbit_store::migrate::compiled_compatibility;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::app::workspace::ProductProfile;
+use crate::app::workspace::validate_roots;
 use crate::bootstrap::global_defaults::global_defaults_are_current;
 use crate::bootstrap::init;
 use crate::bootstrap::policy::seed_default_policies;
@@ -25,10 +24,10 @@ use crate::bootstrap::workspace_authority::{
 use crate::runtime::run_input::managed_dispatch_context_from_env;
 use crate::runtime::run_input::managed_run_context_from_env;
 use crate::runtime::{
-    HostLifetime, OrbitRuntime, OrbitRuntimeRoots, ResolvedOrbitRoots, RuntimeConfigLoader,
-    RuntimeKernel, RuntimeOpenOptions, WorkspaceRootHint, WorkspaceRuntimeBinding,
-    resolve_bootstrap_roots, resolve_bootstrap_roots_with_hint, resolve_global_root,
-    resolve_initialize_roots, resolve_initialize_roots_with_hint,
+    OrbitRuntime, OrbitRuntimeRoots, ResolvedOrbitRoots, RuntimeConfigLoader, RuntimeKernel,
+    RuntimeOpenOptions, WorkspaceRootHint, WorkspaceRuntimeBinding, resolve_bootstrap_roots,
+    resolve_bootstrap_roots_with_hint, resolve_global_root, resolve_initialize_roots,
+    resolve_initialize_roots_with_hint,
 };
 
 impl OrbitRuntime {
@@ -56,11 +55,7 @@ impl OrbitRuntime {
         binding: Option<WorkspaceRuntimeBinding>,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
-        ProductProfile::Orbit.validate_roots(&[
-            &roots.global_root,
-            &roots.shared_root,
-            &roots.local_root,
-        ])?;
+        validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
         // Library consumers must also refuse before bootstrap can migrate or
         // reconcile resources under a participating persistent CLI/MCP client.
         let generation = pin_executable_generation(&roots.global_root, false)?;
@@ -70,13 +65,7 @@ impl OrbitRuntime {
             verify_workspace_layout_authority(&roots.global_root, &roots.shared_root)?;
         }
         init::ensure_orbit_root_initialized(&roots.global_root, &roots.shared_root)?;
-        build_runtime(
-            &roots,
-            binding,
-            HostLifetime::ShortLived,
-            false,
-            task_prefix,
-        )
+        build_runtime(&roots, binding, false, task_prefix)
     }
 
     /// Open an existing workspace for an observation-only command without
@@ -85,7 +74,7 @@ impl OrbitRuntime {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        build_runtime(&roots, binding, HostLifetime::ShortLived, true, None)
+        build_runtime(&roots, binding, true, None)
     }
 
     pub fn resolve_roots_for_cwd(
@@ -152,7 +141,6 @@ impl OrbitRuntime {
             workspace_root,
             workspace_root,
             binding,
-            HostLifetime::ShortLived,
             None,
         )
     }
@@ -179,7 +167,7 @@ impl OrbitRuntime {
             shared_root: shared_root.to_path_buf(),
             local_root: local_root.to_path_buf(),
         };
-        build_runtime(&roots, None, HostLifetime::ShortLived, false, task_prefix)
+        build_runtime(&roots, None, false, task_prefix)
     }
 
     /// [`Self::from_roots_with_binding`] with a `task_prefix` projection
@@ -190,7 +178,6 @@ impl OrbitRuntime {
         shared_root: &Path,
         local_root: &Path,
         binding: WorkspaceRuntimeBinding,
-        host_lifetime: HostLifetime,
         task_prefix: Option<&str>,
     ) -> Result<Self, OrbitError> {
         let roots = OrbitRuntimeRoots {
@@ -198,7 +185,7 @@ impl OrbitRuntime {
             shared_root: shared_root.to_path_buf(),
             local_root: local_root.to_path_buf(),
         };
-        build_runtime(&roots, Some(binding), host_lifetime, false, task_prefix)
+        build_runtime(&roots, Some(binding), false, task_prefix)
     }
 
     pub fn from_resolved_roots_read_only_with_binding(
@@ -212,7 +199,7 @@ impl OrbitRuntime {
             shared_root: shared_root.to_path_buf(),
             local_root: local_root.to_path_buf(),
         };
-        build_runtime(&roots, Some(binding), HostLifetime::ShortLived, true, None)
+        build_runtime(&roots, Some(binding), true, None)
     }
 
     /// Open existing state for host routine inspection without migrations,
@@ -240,11 +227,7 @@ impl OrbitRuntime {
         roots: OrbitRuntimeRoots,
         binding: Option<WorkspaceRuntimeBinding>,
     ) -> Result<Self, OrbitError> {
-        ProductProfile::Orbit.validate_roots(&[
-            &roots.global_root,
-            &roots.shared_root,
-            &roots.local_root,
-        ])?;
+        validate_roots(&[&roots.global_root, &roots.shared_root, &roots.local_root])?;
         let _generation = pin_executable_generation(&roots.global_root, true)?;
         let layout_report = observe_or_upgrade_layout(&roots.shared_root, true)?;
         let env = super::process_env();
@@ -259,7 +242,6 @@ impl OrbitRuntime {
             binding,
             &config,
             layout_report,
-            HostLifetime::ShortLived,
             config_loader,
             store,
         )
@@ -338,14 +320,13 @@ pub fn pin_executable_generation_as(
 fn build_runtime(
     roots: &OrbitRuntimeRoots,
     binding: Option<WorkspaceRuntimeBinding>,
-    host_lifetime: HostLifetime,
     read_only: bool,
     task_prefix: Option<&str>,
 ) -> Result<OrbitRuntime, OrbitError> {
     let global_root = roots.global_root.as_path();
     let shared_root = roots.shared_root.as_path();
     let local_root = roots.local_root.as_path();
-    ProductProfile::Orbit.validate_roots(&[global_root, shared_root, local_root])?;
+    validate_roots(&[global_root, shared_root, local_root])?;
     let generation = pin_executable_generation(global_root, read_only)?;
     let write_free = generation.joined_foreign_generation();
     let authority = if write_free {
@@ -373,7 +354,6 @@ fn build_runtime(
             binding,
             &runtime_config,
             layout_report,
-            host_lifetime,
             config_loader,
             super::open_store_read_only(&runtime_config.persistence.audit_db)?,
         )?
@@ -385,7 +365,6 @@ fn build_runtime(
             RuntimeOpenOptions {
                 binding,
                 layout_report,
-                host_lifetime,
                 read_only,
                 config_loader,
                 task_prefix: if read_only { None } else { task_prefix },
@@ -468,7 +447,9 @@ fn prepare_resolved_config(
     // lets bootstrap skip reconciliation settles this seed too — a root already
     // reconciled by this binary carries the policy.
     if !global_defaults_are_current(global_root) {
-        let global_policy_store = global_policy_def_store(resolved.persistence.policy_dir.clone());
+        let global_policy_store = orbit_store::FileStore::global_policy_def_store(
+            resolved.persistence.policy_dir.clone(),
+        );
         if let Err(error) = seed_default_policies(&global_policy_store, false) {
             if error.is_readonly_or_access_failure() {
                 tracing::warn!(

@@ -24,11 +24,14 @@ use super::protocol::{
 
 /// Requests a broker runs at once.
 const IN_FLIGHT: usize = 4;
+
 /// Requests a broker holds while all workers are busy.
 const QUEUED: usize = 16;
+
 /// Total time to receive a frame once a worker starts reading it; also the
 /// per-write timeout for responses.
 pub(crate) const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// How long a connection that arrives before the sandbox is identified waits
 /// for it. The agent cannot connect before it is spawned, so this only
 /// covers the moments between spawn and [`AnchorSlot::bind`].
@@ -144,7 +147,7 @@ impl BrokerServer {
             workers.push(
                 thread::Builder::new()
                     .name("orbit-plugin-broker-worker".to_string())
-                    .spawn(move || worker.run())?,
+                    .spawn(move || Worker::run(worker))?,
             );
         }
 
@@ -159,7 +162,7 @@ impl BrokerServer {
         };
         let accept = thread::Builder::new()
             .name("orbit-plugin-broker".to_string())
-            .spawn(move || acceptor.run())?;
+            .spawn(move || Acceptor::run(acceptor))?;
         Ok(Self {
             stop,
             wake,

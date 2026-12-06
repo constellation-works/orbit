@@ -5,8 +5,7 @@ use orbit_common::governance::codebase::CodebaseVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::experiment::ExperimentVerb;
-use orbit_common::governance::memory::MemoryVerb;
-use orbit_common::governance::operation::{OperationVerb, ParamSpec, Redaction};
+use orbit_common::governance::operation::{OperationVerb, ParamSpec};
 use orbit_common::governance::search::SearchVerb;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
 use orbit_common::governance::workflow::WorkflowVerb;
@@ -15,47 +14,27 @@ use orbit_tools::OrbitBuiltinAction;
 
 const NO_REDACTION: ActionPolicy = ActionPolicy {
     declared: &[],
-    free_text_fields: &[],
-    free_text_arrays: &[],
-    path_fields: &[],
-    path_arrays: &[],
     nested_arrays: &[],
     nested_objects: &[],
 };
-
-/// A memory write's file text is free prose that persists in the audit row.
-const MEMORY_WRITE_FILES: &[NestedArrayPolicy] = &[NestedArrayPolicy {
-    array_key: "files",
-    field_key: "text",
-    field_alias: None,
-    mode: TextMode::Free,
-}];
 
 /// Free text in the choices of an agent or plugin decision request.
 const DECISION_REQUEST_CHOICES: &[NestedArrayPolicy] = &[
     NestedArrayPolicy {
         array_key: "options",
         field_key: "label",
-        field_alias: None,
-        mode: TextMode::Free,
     },
     NestedArrayPolicy {
         array_key: "options",
         field_key: "consequence",
-        field_alias: None,
-        mode: TextMode::Free,
     },
     NestedArrayPolicy {
         array_key: "answers",
         field_key: "label",
-        field_alias: None,
-        mode: TextMode::Free,
     },
     NestedArrayPolicy {
         array_key: "answers",
         field_key: "consequence",
-        field_alias: None,
-        mode: TextMode::Free,
     },
 ];
 
@@ -100,8 +79,6 @@ pub(super) enum TextMode {
 pub(super) struct NestedArrayPolicy {
     pub(super) array_key: &'static str,
     pub(super) field_key: &'static str,
-    pub(super) field_alias: Option<&'static str>,
-    pub(super) mode: TextMode,
 }
 
 #[derive(Clone, Copy)]
@@ -115,10 +92,6 @@ pub(super) struct ActionPolicy {
     /// A registry operation's parameter groups; each parameter is redacted
     /// per its declared [`Redaction`] class, in declaration order.
     pub(super) declared: &'static [&'static [ParamSpec]],
-    pub(super) free_text_fields: &'static [&'static str],
-    pub(super) free_text_arrays: &'static [&'static str],
-    pub(super) path_fields: &'static [&'static str],
-    pub(super) path_arrays: &'static [&'static str],
     pub(super) nested_arrays: &'static [NestedArrayPolicy],
     pub(super) nested_objects: &'static [NestedObjectPolicy],
 }
@@ -268,22 +241,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
                 ..NO_REDACTION
             },
         },
-        // Crew memory: a write's file text redacts as free text, as does a
-        // proposal's declared free-text note; show carries only a key and a
-        // revision.
-        OrbitBuiltinAction::Memory(verb) => match verb {
-            MemoryVerb::Write => ActionPolicy {
-                declared: verb.spec().params,
-                nested_arrays: MEMORY_WRITE_FILES,
-                ..NO_REDACTION
-            },
-            MemoryVerb::Show | MemoryVerb::Propose => ActionPolicy {
-                declared: verb.spec().params,
-                ..NO_REDACTION
-            },
-        },
-        // List and show persist nothing; the answer verb never reaches
-        // dispatch as a tool, and its note redacts per its declared class.
+        // The brokered reader stores checked summaries with its verdict.
         OrbitBuiltinAction::Decision(verb) => match verb {
             // A raised option's label and consequence persist in task history,
             // so they redact beside the declared question.
@@ -292,9 +250,16 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
                 nested_arrays: DECISION_REQUEST_CHOICES,
                 ..NO_REDACTION
             },
+            DecisionVerb::Answer => ActionPolicy {
+                declared: verb.spec().params,
+                nested_arrays: &[NestedArrayPolicy {
+                    array_key: "checked",
+                    field_key: "confirmed",
+                }],
+                ..NO_REDACTION
+            },
             DecisionVerb::List
             | DecisionVerb::Show
-            | DecisionVerb::Answer
             | DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit
@@ -341,7 +306,9 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
         // Desktop writes redact at their transactional persistence boundary.
         | OrbitBuiltinAction::DesktopTaskWrite
         | OrbitBuiltinAction::CommandExec
+        | OrbitBuiltinAction::ConfigSet
         | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         // [ORB-11354] The invocation prompt is free text and *is* persisted on
         // the run record, but redacting it would change the instruction the
@@ -350,82 +317,5 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
         // already operator-only, and the provider argv/stdout paths keep their
         // own redactors.
         | OrbitBuiltinAction::Attention(_) => NO_REDACTION,
-    }
-}
-
-pub(super) fn is_covered_mutating_action(action: OrbitBuiltinAction) -> bool {
-    match action {
-        // A registry operation reports redactions when it declares a redacted
-        // parameter.
-        OrbitBuiltinAction::Friction(verb) => verb
-            .spec()
-            .params()
-            .any(|param| param.redact != Redaction::None),
-        OrbitBuiltinAction::AutoTask(verb) => {
-            !policy_for_action(OrbitBuiltinAction::AutoTask(verb))
-                .nested_objects
-                .is_empty()
-        }
-        OrbitBuiltinAction::Drain(verb) => match verb {
-            DrainVerb::Probe
-            | DrainVerb::ReceiptLookup
-            | DrainVerb::Pull
-            | DrainVerb::ClaimBind
-            | DrainVerb::ClaimSettle
-            | DrainVerb::ClaimEffort
-            | DrainVerb::Claims => false,
-        },
-        OrbitBuiltinAction::WorkspaceClaim(verb) => match verb {
-            WorkspaceClaimVerb::Acquire
-            | WorkspaceClaimVerb::Release
-            | WorkspaceClaimVerb::Show => false,
-        },
-        OrbitBuiltinAction::Search(verb) => match verb {
-            SearchVerb::Query => false,
-        },
-        OrbitBuiltinAction::Codebase(verb) => match verb {
-            CodebaseVerb::Analytics | CodebaseVerb::Show | CodebaseVerb::Related => false,
-        },
-        OrbitBuiltinAction::Agents(verb) => match verb {
-            AgentsVerb::Scorecard | AgentsVerb::Show | AgentsVerb::CiFailures => false,
-        },
-        OrbitBuiltinAction::Automation(verb) => match verb {
-            AutomationVerb::Explain | AutomationVerb::ClearStall => false,
-        },
-        OrbitBuiltinAction::Workflow(verb) => match verb {
-            WorkflowVerb::Auto
-            | WorkflowVerb::Land
-            | WorkflowVerb::Refresh
-            | WorkflowVerb::RunList
-            | WorkflowVerb::RunResume
-            | WorkflowVerb::RunObserve
-            | WorkflowVerb::RunShow
-            | WorkflowVerb::Ship => false,
-        },
-        OrbitBuiltinAction::Task(verb) => match verb {
-            TaskVerb::Add
-            | TaskVerb::Update
-            | TaskVerb::ArtifactPut
-            | TaskVerb::ReviewReset
-            | TaskVerb::Repilot
-            | TaskVerb::Requeue
-            | TaskVerb::ResumeDelivery
-            | TaskVerb::BlockTriage
-            | TaskVerb::ReconcileReview
-            | TaskVerb::RetryHandoff
-            | TaskVerb::RecoverClaim
-            | TaskVerb::RevokeHandoff
-            | TaskVerb::Reject => true,
-            TaskVerb::List
-            | TaskVerb::Eligible
-            | TaskVerb::Show
-            | TaskVerb::Lint
-            | TaskVerb::ArtifactGet
-            | TaskVerb::LocksList
-            | TaskVerb::LocksReserve
-            | TaskVerb::LocksRelease
-            | TaskVerb::Delete => false,
-        },
-        _ => false,
     }
 }

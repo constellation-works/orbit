@@ -55,28 +55,21 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{ContextWideningStep, SKIP_VALIDATION_TAG, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::handoff::HandoffArtifactRef;
-use orbit_types::workflow::{
-    BaselineRedFailures, BaselineRedHold, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
-};
+use orbit_types::workflow::{BaselineRedFailures, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::time::Instant;
 
-use super::baseline::{
-    BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
-    run_validation_command,
-};
+use super::baseline::run_validation_command;
 use super::claim::{
     NO_REQUIRED_COMMANDS_NOTE, SKIPPED_LIGHT_DELIVERY, SKIPPED_NO_REQUIRED_COMMANDS,
     require_clean_checkout,
 };
 use super::commit::{WideningProvenance, attribute_candidate_paths};
 use super::deferred_sandbox::{deferred_replays, with_replays};
-use super::flaky::rerun_failed_tests;
 use super::git::{git_output, git_output_paths};
 use super::handoff::completed_task_ids_from_input;
 use super::light_delivery::{light_delivery_decision, record_light_delivery};
-use super::validation_log::{FailureLog, rerun_log};
+use super::required::judgment::{Evaluation, Lane, validation_decision};
 use super::validation_scope::validation_scope;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
@@ -235,118 +228,69 @@ where
     for (index, command) in commands.iter().enumerate() {
         let run = run_validation_command(host, &workspace_path, command, None)?;
         validation_env = run.environment_record();
-        // [ORB-14258] A conclusive failure that is not a missing tool is rerun on the
-        // synchronized base, so a red base is told apart from the candidate.
-        let baseline_started = Instant::now();
-        let baseline: Option<BaselineCheck> = base_sha
-            .as_deref()
-            .filter(|_| {
-                !run.passed && run.missing_tool.is_none() && run.infrastructure_failure.is_none()
-            })
-            .map(|base| compare_candidate_with_base(host, &workspace_path, base, &run));
-        let baseline_comparison_ms = baseline
-            .as_ref()
-            .map(|_| baseline_started.elapsed().as_millis());
         let log_path = format!("validation/{run_id}/{index}.json");
-        let baseline_path = baseline
-            .as_ref()
-            .map(|_| format!("validation/{run_id}/{index}.baseline.json"));
-        let red = baseline
-            .as_ref()
-            .is_some_and(|check| check.reproduces(&run));
-        let evidence = format!(
-            "Candidate log: `{log_path}`; base log: {}.",
-            baseline_path
-                .as_ref()
-                .map_or_else(|| "not run".to_string(), |path| format!("`{path}`"))
-        );
-        let coverage_failure = run.coverage_failure_with_evidence(
-            &candidate,
-            replays.contains(&run.command),
-            baseline
-                .as_ref()
-                .map_or("not checked", BaselineCheck::decision),
-            &evidence,
-        );
-        let known = baseline
-            .as_ref()
-            .filter(|_| coverage_failure.is_none())
-            .and_then(|check| {
-                check.known_red(&run).map(|failures| KnownRedValidation {
-                    command: run.command.clone(),
-                    base_sha: check.base_sha.clone(),
-                    tested_head: candidate.clone(),
-                    run_id: run_id.clone(),
-                    failures: BaselineRedFailures::new(failures.iter().cloned(), ""),
-                })
-            });
-        let rerun_started = Instant::now();
-        let rerun = if coverage_failure.is_none() {
-            rerun_failed_tests(
-                host,
-                &workspace_path,
-                &candidate,
-                &run_id,
-                &run,
-                baseline.as_ref(),
-            )?
-        } else {
-            None
-        };
-        let candidate_rerun_ms = rerun.as_ref().map(|_| rerun_started.elapsed().as_millis());
-        let recovered = rerun.as_ref().and_then(|rerun| rerun.flaky.as_ref());
+        let baseline_path = format!("validation/{run_id}/{index}.baseline.json");
         let rerun_path = format!("validation/{run_id}/{index}.rerun.json");
-        let evidence = if rerun.is_some() {
-            format!("{evidence} Candidate rerun log: `{rerun_path}`.")
-        } else {
-            evidence
+        let replay = replays.contains(&run.command);
+        let lane = Lane {
+            workspace_path: &workspace_path,
+            tested_head: &candidate,
+            base_sha: base_sha.as_deref(),
+            run_id: &run_id,
+            replay,
+            candidate_log: &log_path,
+            baseline_log: &baseline_path,
+            rerun_log: &rerun_path,
         };
-        if let Some(rerun) = &rerun {
+        let judged = Evaluation::judge(host, &lane, &run)?;
+        let known = judged.known_red.as_ref().map(|known| KnownRedValidation {
+            command: run.command.clone(),
+            base_sha: known.base_sha.clone(),
+            tested_head: candidate.clone(),
+            run_id: run_id.clone(),
+            failures: BaselineRedFailures::new(known.failures.iter().cloned(), ""),
+        });
+        if let Some(rerun) = judged.rerun_record(&lane) {
             logs.push((
                 rerun_path.clone(),
-                serde_json::to_vec(&rerun_log(rerun, &run_id, &candidate)).map_err(|error| {
+                serde_json::to_vec(&rerun).map_err(|error| {
                     OrbitError::Execution(format!("encode candidate rerun: {error}"))
                 })?,
             ));
         }
-        let content = serde_json::to_vec(
-            &FailureLog {
-                run: &run,
-                run_id: &run_id,
-                tested_head: &candidate,
-                base_sha: base_sha.as_deref(),
-                baseline: baseline.as_ref(),
-                baseline_path: baseline_path.as_deref(),
-                flaky: recovered,
-                known_red: known.is_some(),
-                network_transient: false,
-            }
-            .record(json!({
+        let content = serde_json::to_vec(&judged.failure_log(
+            &lane,
+            &run,
+            json!({
                 "task_ids": task_ids,
                 "branch": branch,
                 "known_red": known.as_ref().map(|known| &known.failures),
-                "candidate_rerun": rerun.as_ref().map(|_| &rerun_path),
+                "candidate_rerun": judged.rerun.as_ref().map(|_| &rerun_path),
                 "deferred_notice": run.deferred_notice,
-                "deferred_sandbox_replay": replays.contains(&run.command),
+                "deferred_sandbox_replay": replay,
                 "missing_tool": run.missing_tool_name(),
-                "baseline_comparison_ms": baseline_comparison_ms,
-                "candidate_rerun_ms": candidate_rerun_ms,
+                "baseline_comparison_ms": judged.baseline_comparison_ms,
+                "candidate_rerun_ms": judged.candidate_rerun_ms,
                 "validation_scope": scope.record,
-            })),
-        )
+            }),
+        ))
         .map_err(|error| OrbitError::Execution(format!("encode validation log: {error}")))?;
         logs.push((log_path.clone(), content));
-        if let (Some(check), Some(path)) = (&baseline, &baseline_path) {
-            let content = serde_json::to_vec(&check.log(&run_id)).map_err(|error| {
+        if let Some(check) = judged.baseline_record(&lane) {
+            let content = serde_json::to_vec(&check).map_err(|error| {
                 OrbitError::Execution(format!("encode baseline validation log: {error}"))
             })?;
-            logs.push((path.clone(), content));
+            logs.push((baseline_path.clone(), content));
         }
-        if let Some(failure) = coverage_failure {
+        // The failing log is the evidence a recovery agent or reader
+        // repairs from, so it is attached before the step fails.
+        if judged.failed(&run) {
             attach_logs(host, &task_ids, &run_id, &logs)?;
-            return Err(failure);
+            return Err(judged.into_failure(&lane, &run, || {
+                Ok(input_string_field(input, "base_ref").unwrap_or_default())
+            }));
         }
-        if let Some(recovered) = recovered {
+        if let Some(recovered) = judged.flaky() {
             require_clean_checkout(
                 &host.process_env(),
                 &workspace_path,
@@ -373,35 +317,6 @@ where
             )?;
             known_red.push(known);
             continue;
-        }
-        if !run.passed {
-            // The failing log is the evidence a recovery agent or reader
-            // repairs from, so it is attached before the step fails.
-            attach_logs(host, &task_ids, &run_id, &logs)?;
-            if run.missing_tool.is_some() || run.infrastructure_failure.is_some() {
-                return Err(run.failure(
-                    &candidate,
-                    "not checked: candidate environment failed",
-                    &evidence,
-                ));
-            }
-            if let Some(check) = baseline.as_ref().filter(|_| red) {
-                let hold = BaselineRedHold {
-                    base_ref: input_string_field(input, "base_ref").unwrap_or_default(),
-                    base_sha: check.base_sha.clone(),
-                    command: run.command.clone(),
-                    run_id: run_id.clone(),
-                    selection: run.selection().cloned(),
-                    failures: check.failures(),
-                };
-                return Err(baseline_red_failure(&hold, &run, &candidate, &evidence));
-            }
-            return Err(candidate_failure(
-                &run,
-                &candidate,
-                baseline.as_ref(),
-                &evidence,
-            ));
         }
         require_clean_checkout(
             &host.process_env(),
@@ -446,7 +361,7 @@ where
         "phase": "validate",
         "base_sha": base_sha,
         "completion_policy": completion_policy,
-        "decision": if !known_red.is_empty() { "passed_with_known_red" } else if !flaky.is_empty() { "passed_with_flaky_tests" } else { "passed" },
+        "decision": validation_decision(!known_red.is_empty(), !flaky.is_empty()),
         "commands": passed,
         "known_red": known_red,
         "flaky": flaky,

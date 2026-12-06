@@ -8,7 +8,8 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskUpdateParams;
+use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 
 /// Where delivery stands when a settlement comment is written [ORB-15130], so
 /// the comment says what is true instead of what the before-PR gate implies.
@@ -583,7 +584,8 @@ pub(in crate::app::review::gate) fn write_artifact(
         )?;
         return Ok(());
     }
-    runtime.update_task_as_system(
+    task::update_task_as_system(
+        runtime,
         task_id,
         TaskUpdateParams {
             upsert_artifacts: vec![TaskArtifact {

@@ -1,4 +1,3 @@
-use super::resource_fixture::sample;
 use orbit_core::runtime::host_resource::CachedHostResourceProbe;
 use orbit_core::runtime::host_resource::{
     HostResourceProbe, HostResourceSample, RESOURCE_CACHE_TTL,
@@ -9,6 +8,8 @@ use std::sync::{
     atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
+
+use super::resource_fixture::sample;
 
 struct ManualClock {
     origin: Instant,

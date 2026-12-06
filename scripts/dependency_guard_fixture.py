@@ -9,13 +9,26 @@ in `check-dependency-direction.sh` is then added once, in this file, instead of
 in each suite, which broke hosted CI when only one was updated (ORB-25492).
 
 Each suite keeps its own temporary root and its suite-specific files (the guard
-copy, the cargo stub, the metadata document). Nothing here touches the guard:
+copy, the cargo stub, the metadata document). Besides the empty scan roots,
+this copies the app-order helpers the guard runs and writes an empty order
+table. Nothing here touches the guard:
 a test that removes one of these paths still observes the production guard
 failing closed. Every builder is idempotent and never overwrites an existing
 file, so a case may rebuild the layout after it parked or removed a path.
 """
 
+import json
+import os
 from pathlib import Path
+import shutil
+
+SCRIPTS = Path(__file__).resolve().parent
+# The guard runs app_order.py, which imports rust_source.py, against the
+# declared app order. A fixture gets copies of both and an order table with no
+# rows, so no app's names are checked unless a case adds its row.
+APP_ORDER_HELPERS = ("app_order.py", "rust_source.py")
+APP_ORDER_PAGE = "docs/architecture/orbit-core.md"
+EMPTY_APP_ORDER = "# orbit-core\n\n## App order\n\n| App | Tier | Names |\n|---|---|---|\n"
 
 CORE_APPLICATION = "crates/orbit-core/src/application"
 VCS = "crates/orbit-engine/src/executor/automation/vcs"
@@ -26,11 +39,25 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/experiment",
     "crates/orbit-core/src/app/review/gate",
     f"{CORE_APPLICATION}/contracts",
-    f"{CORE_APPLICATION}/task",
     "crates/orbit-core/src/app/task/pilot",
     "crates/orbit-core/src/app/task/decision",
     "crates/orbit-core/src/app/task/decision_channel",
+    "crates/orbit-core/src/app/task/blocked_recovery",
+    "crates/orbit-core/src/app/task/final_recovery",
+    "crates/orbit-core/src/app/task/requeue",
+    "crates/orbit-core/src/app/task/provider_limit",
+    "crates/orbit-core/src/app/task/escalation_triage_step",
+    "crates/orbit-core/src/app/task/external_merge",
+    "crates/orbit-core/src/app/task/desktop",
+    "crates/orbit-core/src/app/task/transition",
+    "crates/orbit-core/src/app/task/update",
     "crates/orbit-core/src/app/auto_task",
+    # [ORB-31699] The app/skill-to-bootstrap guard fails closed without this root.
+    "crates/orbit-core/src/app/skill",
+    # [ORB-31663] The adapter-free app loop of check-dependency-direction.sh
+    # requires these roots to exist, as it does for task and auto_task above.
+    "crates/orbit-core/src/app/workspace",
+    "crates/orbit-core/src/app/attention",
     "crates/orbit-core/src/app/automation",
     "crates/orbit-core/src/unit/crew_pool",
     "crates/orbit-core/src/unit/distributed",
@@ -54,7 +81,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/notice",
     "crates/orbit-core/src/app/search",
     "crates/orbit-core/src/app/evolution",
-    "crates/orbit-core/src/app/crew_memory",
+    "crates/orbit-core/src/app/host",
+    "crates/orbit-core/src/app/doctor",
     "crates/orbit-core/src/composition",
     "crates/orbit-core/src/runtime",
     "crates/orbit-core/src/adapter",
@@ -64,10 +92,12 @@ SCAN_DIRECTORIES = (
     "crates/orbit-runtime/src/stored",
     "crates/orbit-runtime/src/host",
     "crates/orbit-automation/src",
+    "crates/orbit-store/src/boundary",
+    "crates/orbit-store/src/claim",
     "crates/orbit-store/src/contract",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
-    "crates/orbit-store/src/fs",
+    "crates/orbit-store/src/repository/task_bundle",
     # The vcs module directories the pr_answers and checks guards scan [ORB-25311].
     f"{VCS}/checks",
     f"{VCS}/pr",
@@ -87,6 +117,17 @@ SCAN_DIRECTORIES = (
 # Single-file modules scanned directly. tag_instructions is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
+    "crates/orbit-core/src/app/task/add.rs",
+    "crates/orbit-core/src/app/task/mutation_audit.rs",
+    "crates/orbit-core/src/app/task/mutation_proposal.rs",
+    "crates/orbit-core/src/app/task/screened.rs",
+    "crates/orbit-core/src/app/task/write_response.rs",
+    # The Store facade's claim-direction check scans this file directly.
+    "crates/orbit-store/src/store.rs",
+    # The final-recovery sibling DAG guard scans these files directly [STD-02 §R39].
+    *(f"crates/orbit-core/src/app/task/final_recovery/{module}.rs" for module in (
+        "requeue_count", "publication", "mechanical", "planning",
+    )),
     f"{CORE_APPLICATION}/tag_instructions.rs",
     # The run app's re-exports name what `job::run` may not reach [ORB-24781].
     "crates/orbit-core/src/app/run/mod.rs",
@@ -98,6 +139,16 @@ SCAN_FILES = (
     f"{VCS}/commit/already/resolved.rs",
     f"{VCS}/push.rs",
     f"{VCS}/claim/published.rs",
+    # The hosted-check module order scans these files and their parent directories.
+    *(f"{VCS}/checks/{module}.rs" for module in (
+        "annotations", "base_tip", "base_update", "changed_path", "classify",
+        "dependency_excerpt", "failure", "failure_ledger", "head", "history",
+        "inherited", "jobs", "log", "log_cache", "read_wait", "rerun_diagnostic",
+        "rerun_request", "review_watch", "suspect",
+        "recovery/act", "recovery/classify", "recovery/dependency", "recovery/state",
+        "rerun/classification", "rerun/conclusion", "rerun/plan", "rerun/send",
+        "rerun/step", "rerun/unreadable_log",
+    )),
     "crates/orbit-engine/src/context/dispatch_contract.rs",
     # The sandboxed spawn leaf the ORB-26097 executor/automation and
     # sandbox_spawn guards scan directly.
@@ -120,6 +171,11 @@ WEB_FILES = (
 # The orbit-tools guard enumerates consumers of builtin and checks mcp and
 # plugin for registry edges. All three roots are mandatory.
 TOOLS_DIRECTORIES = ("builtin", "mcp", "plugin")
+
+# The orbit-mcp module-direction scan: the shared name_map leaf and the error
+# renderer are both mandatory roots, so each fixture tree must hold them.
+MCP_SRC = "crates/orbit-mcp/src"
+MCP_FILES = ("error.rs", "name_map.rs")
 
 
 def _touch(path: Path) -> None:
@@ -159,11 +215,72 @@ def create_tools_paths(root: Path) -> None:
     src = root / "crates/orbit-tools/src"
     for relative in TOOLS_DIRECTORIES:
         (src / relative).mkdir(parents=True, exist_ok=True)
+    _touch(src / "plugin/mcp_result.rs")
+
+
+def create_mcp_paths(root: Path) -> None:
+    """Create the orbit-mcp scan roots."""
+    src = root / MCP_SRC
+    for relative in MCP_FILES:
+        _touch(src / relative)
+
+
+def create_app_order(root: Path) -> None:
+    """Copy the app-order helpers the guard runs and write an empty order table."""
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    for name in APP_ORDER_HELPERS:
+        if not (scripts / name).exists():
+            shutil.copy2(SCRIPTS / name, scripts / name)
+    page = root / APP_ORDER_PAGE
+    if not page.exists():
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(EMPTY_APP_ORDER)
 
 
 def create_scan_layout(root: Path) -> None:
     """Create every mandatory scan root of the guard under `root`."""
     create_core_paths(root)
+    create_app_order(root)
     create_config_paths(root)
     create_web_paths(root)
     create_tools_paths(root)
+    create_mcp_paths(root)
+
+
+def prepare_guard_workspace(
+    root: Path,
+    guard_source: Path | None = None,
+) -> tuple[Path, dict[str, str]]:
+    """Populate `root` with a minimal workspace, cargo metadata stub, and scan roots."""
+    scripts = root / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    source = guard_source if guard_source is not None else SCRIPTS / "check-dependency-direction.sh"
+    guard = scripts / "check-dependency-direction.sh"
+    shutil.copy2(source, guard)
+    (root / "Cargo.toml").write_text("[workspace.dependencies]\n")
+    manifest = root / "crates/orbit-core/Cargo.toml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text('[package]\nname = "orbit-core"\n')
+    metadata = root / "metadata.json"
+    metadata.write_text(json.dumps({
+        "workspace_members": ["orbit-core"],
+        "packages": [{
+            "id": "orbit-core",
+            "name": "orbit-core",
+            "manifest_path": str(manifest),
+            "dependencies": [],
+        }],
+    }))
+    bin_dir = root / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    cargo = bin_dir / "cargo"
+    cargo.write_text('#!/bin/sh\nexec cat "$GUARD_TEST_METADATA"\n')
+    cargo.chmod(0o755)
+    create_scan_layout(root)
+    path_env = os.environ.get("PATH", "")
+    env_updates = {
+        "PATH": f"{bin_dir}:{path_env}" if path_env else str(bin_dir),
+        "GUARD_TEST_METADATA": str(metadata),
+    }
+    return guard, env_updates

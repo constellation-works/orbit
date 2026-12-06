@@ -1,27 +1,30 @@
 //! Lifecycle refusal must precede durable source-repair admission.
-use super::*;
-use orbit_core::application::task::TaskUpdateParams;
+
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
+
+use super::*;
 
 const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
 fn set_plan(f: &Fixture, plan: &str) {
-    f.runtime
-        .update_task_with_identity(
-            &f.task,
-            TaskUpdateParams {
-                plan: Some(plan.into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            plan: Some(plan.into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 fn snapshot(f: &Fixture) -> Value {
-    json!({"task":f.runtime.get_task(&f.task).unwrap(),
-        "history":f.runtime.get_task_history(&f.task).unwrap(),
+    json!({"task":task::get_task(&f.runtime, &f.task).unwrap(),
+        "history":task::get_task_history(&f.runtime, &f.task).unwrap(),
         "runs":orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap(),
         "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})

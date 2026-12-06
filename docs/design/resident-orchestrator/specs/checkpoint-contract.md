@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec]
 related_features: [resident-orchestrator, activity-job, mid-run-steering]
 related_artifacts: [ORB-21229, ORB-21243, ORB-21246]
-last_updated: 2026-11-27
+last_updated: 2026-12-04
 ---
 
 # Spec: Checkpoint and resume contract
@@ -166,12 +166,13 @@ outcome and notes. This `latest_checkpoint` is the latest persisted record, so i
 Recovery checkpoints may also list action keys from `recovery_of`, since retrying a dead cycle's
 action must reuse its original key. Other cycles' action keys are refused.
 
-The deterministic observer/finalizer integration is `app::resident::set_resident_live_cycle`.
-After acquiring its cycle lease, observe publishes `{cycle, run_id, expires_at}` in a
-`resident_cycle_changed` history entry (`ResidentCycleChange::Started` / `Cleared`, typed in [ORB-28711]). It supplies the previous cycle id as a compare-and-set
-precondition (null when none). Finalize clears the state with its own id as that precondition;
-a stale finalizer cannot erase a newer cycle. Cycle ids cannot be reused. There is no tool or
-CLI for publishing cycle state. The cycle job ([ORB-21244]) is its only caller: observe publishes, and finalize, or the next observe after a dead cycle, clears.
+The live-cycle integration is `app::resident::cycle::publish_resident_live_cycle` and `app::resident::cycle::clear_resident_live_cycle` (the `test-support` fixture entry `app::resident::set_resident_live_cycle` shares the same lock). There is no tool or CLI for publishing or clearing cycle state. Its callers are:
+
+- **Publish:** observe only, after it acquires its cycle lease. It publishes `{cycle, run_id, expires_at}` in a `resident_cycle_changed` history entry (`ResidentCycleChange::Started` / `Cleared`, typed in [ORB-28711]) and supplies the previous cycle id as a compare-and-set precondition (null when none).
+- **Clear from the cycle job:** observe, when it settles a handoff whose cycle died or skips an unchanged heartbeat, and finalize ([ORB-21244]). Finalize clears with its own id as the precondition.
+- **Clear from the stop recovery:** `hand_off_stopped_resident_at` in `app::resident::control`. It runs when a manager stop (`orbit.resident.control` `stop`) ends a mandate, when the deadline sweep expires one, when the automation tick evaluates an ended mandate, and when an observe or finalize meets a stopped mandate. It acts only on a dead cycle (`resident_cycle_dead`: lease expired, run terminal with a stopped owner, or run gone). A live cycle returns `cycle_live` and is left to its finalizer. For a dead cycle it writes the synthesized checkpoint ([Synthesized checkpoint](#synthesized-checkpoint)), then clears the cycle with the dead cycle's id as the precondition.
+
+Every clear is a compare-and-set on the cycle id its caller read, so a stale finalizer or recovery cannot erase a newer cycle; the stale clear is refused as `resident_cycle_stale`. Cycle ids cannot be reused.
 Until observe publishes a live cycle, checkpoint and request writes fail closed.
 
 The assignment write lock covers the live-cycle read, validation, duplicate check and append.
@@ -188,7 +189,7 @@ incomplete`, `actions[]` rebuilt from the cycle's action ledger rows (the last p
 `error` field naming why (agent failed, budget exhausted, invalid record refused [ORB-28027]). If finalize
 itself never ran (process killed), the next observe treats the cycle as dead, writes the same
 synthesized checkpoint for it, and starts a recovery cycle whose grant and checkpoint carry
-`recovery_of`.
+`recovery_of`. A stop, deadline or automation tick that finds a stopped mandate's cycle dead writes the same synthesized checkpoint, unless the cycle already has one, and clears the cycle. The mandate has ended, so it starts no recovery cycle; the assignment goes to review.
 
 ## `resident.request` v1
 
@@ -231,7 +232,8 @@ The brief `resident_observe` builds, in order:
 5. the wake reasons with the facts behind them (task status, run outcome, PR/CI state);
 6. notices in scope, quoted as untrusted data ([notice-delivery](../../fleet-notices/specs/notice-delivery.md));
 7. for a recovery cycle, the dead cycle's audit rows;
-8. the workspace's standing goals and the resident-cycle skill reference.
+8. the workspace's standing goals and the resident-cycle skill reference;
+9. on a seat's first cycle, `shift_handoff` carries the previous shift's summary, notes, open requests, planned wake and inherited watched tasks. Later briefs include inherited requests and their answers in `open_requests`.
 
 **What an expired provider conversation reconstructs:** everything above. Nothing else is
 reconstructed, because nothing else is authoritative. A conversation the adapter can resume
@@ -259,5 +261,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21243] and [
 - [ORB-27798] — clarified that guarded resident-comment retries return the task's current snapshot
 - [ORB-28027] — preserved the cause of a rejected resident checkpoint in the synthesized `error` field
 - [ORB-28711] — typed `ResidentCycleChange::Started` and `Cleared` in `resident_cycle_changed` history
+- [ORB-31631] — separated `publish_resident_live_cycle` and `clear_resident_live_cycle` from the `test-support` setter
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

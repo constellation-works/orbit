@@ -22,10 +22,13 @@ use std::path::{Component, Path, PathBuf};
 
 /// The broker root, relative to the global root.
 pub(crate) const BROKER_DIR: &str = "state/plugin-broker";
+
 /// The socket's name inside a run's directory.
 const SOCKET_NAME: &str = "broker.sock";
+
 /// The file naming the host process that owns a run's directory.
 const OWNER_NAME: &str = "owner";
+
 /// Owner-only mode for the broker root and every run directory.
 const DIR_MODE: u32 = 0o700;
 

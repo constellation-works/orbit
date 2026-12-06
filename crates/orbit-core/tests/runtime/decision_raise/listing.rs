@@ -1,20 +1,21 @@
 //! Regression for the reproduced per-process decision bundle scan cost.
 
 use orbit_core::app::task;
+use orbit_core::runtime::OrbitRuntime;
+use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-use orbit_core::runtime::OrbitRuntime;
-use serde_json::{Value, json};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
 use super::{Fixture, raise_input};
 
 const ROOT: &str = "ORBIT_DECISION_LISTING_ROOT";
+
 const PHASE: &str = "ORBIT_DECISION_LISTING_PHASE";
+
 const ROW: &str = "fresh_processes_reuse_decision_proofs";
 
 #[derive(Clone, Default)]
@@ -102,7 +103,7 @@ fn seed_pilot_receipt(fx: &Fixture, task: &str) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::{TaskArtifact, TaskComment};
     let registry = TaskRegistryStore::open(&task_registry_path(&fx.global)).unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         fx.runtime.workspace_id().unwrap(),
         fx.runtime.sqlite_store().unwrap(),
@@ -236,20 +237,20 @@ fn fresh_processes_reuse_decision_proofs() {
 
     let fx = Fixture::new();
     let empty = fx.task("No decisions", "sol");
-    fx.runtime
-        .update_task_with_identity(
-            &empty,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
-                    "checks/fixture.log",
-                    "passed",
-                )],
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &empty,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                "checks/fixture.log",
+                "passed",
+            )],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     let piloted = fx.task("A piloted task without decisions", "sol");
     seed_pilot_receipt(&fx, &piloted);
     let changed = fx.task("Decision raised later", "dk");
@@ -271,7 +272,7 @@ fn fresh_processes_reuse_decision_proofs() {
     )
     .unwrap();
     assert_eq!(
-        fx.runtime.get_task(&closed).unwrap().status,
+        task::get_task(&fx.runtime, &closed).unwrap().status,
         orbit_types::task::TaskStatus::Done
     );
     let root = fx._root.path();
@@ -302,9 +303,7 @@ fn fresh_processes_reuse_decision_proofs() {
     let bundle = registry
         .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), &empty)
         .unwrap();
-    let file = fx
-        .runtime
-        .get_task_artifact_manifest(&empty)
+    let file = task::get_task_artifact_manifest(&fx.runtime, &empty)
         .unwrap()
         .remove(0);
     std::fs::remove_file(bundle.join("artifacts").join(file.blob)).unwrap();

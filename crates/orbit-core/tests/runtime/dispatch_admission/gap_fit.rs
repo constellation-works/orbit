@@ -6,10 +6,9 @@
 //! 0.5, each at 1 GiB a minute. A `hard` delivery running for two minutes
 //! puts its 6-core spike at +1m, where `medium` would put its own.
 
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
@@ -25,6 +24,7 @@ use orbit_types::workflow::{
     DrainAdmissionForecast, DrainPassCounters, DrainPassOutcome, JobRun, JobRunState,
 };
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{PressureProbe, isolated, running_run};
@@ -157,8 +157,9 @@ impl Fixture {
     fn task(&self, title: &str, priority: TaskPriority, complexity: TaskComplexity) -> String {
         let file = format!("{title}.txt");
         std::fs::write(self.runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
                 acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -169,9 +170,10 @@ impl Fixture {
                 task_type: Some(TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     }
 
     /// The delivery of `task` ran and ended, so its reservation leaves the
@@ -1244,6 +1246,7 @@ fn an_idle_host_admits_one_candidate_too_big_to_fit_per_pass_in_every_mode() {
         assert_eq!(skip.detail, "cpu 180% at +1m");
     }
 }
+
 /// A protected head whose miss stays put over the guard's stuck passes is
 /// reported stuck once: its record names the profile, the miss and
 /// the baseline, one friction names the head, and both last only while it is

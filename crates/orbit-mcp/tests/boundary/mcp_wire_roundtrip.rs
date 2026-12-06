@@ -293,6 +293,23 @@ impl McpHost for DeliveryRefusalHost {
     }
 }
 
+struct NameRefusalHost;
+
+impl McpHost for NameRefusalHost {
+    fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
+        Ok(vec![
+            definition("demo.refuse"),
+            definition("orbit.task.show"),
+        ])
+    }
+
+    fn call_tool(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+        Err(OrbitError::InvalidInput(
+            "retry with `orbit.task.show`".into(),
+        ))
+    }
+}
+
 /// A worker binding must agree with the SSH session machine, and a refused
 /// replacement must preserve the original binding and authority reduction.
 #[tokio::test]
@@ -1169,12 +1186,12 @@ async fn tools_list_advertises_the_bound_workspace_friction_taxonomy() {
         .expect("friction family is listed");
 
     assert_eq!(
-        friction.input_schema["properties"]["tags"]["items"]["enum"],
+        friction.input_schema["properties"]["tags"]["items"]["anyOf"][0]["enum"],
         json!(["workspace-only"])
     );
     assert_eq!(
         friction.input_schema["properties"]["tags"]["description"],
-        json!("Friction taxonomy tags.")
+        json!("Taxonomy tags or workspace:<selector>.")
     );
     assert_eq!(
         friction.input_schema["properties"]["title"]["maxLength"],
@@ -1404,6 +1421,37 @@ async fn delivery_refusal_crosses_the_mcp_wire() {
         result.structured_content.unwrap()["code"],
         "delivery_head_changed"
     );
+    client.cancel().await.unwrap();
+    server_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn refusals_advertise_canonical_tool_names() {
+    let server = OrbitToolServer::new(Arc::new(NameRefusalHost));
+    let (client_io, server_io) = duplex(64 * 1024);
+    let server_task = tokio::spawn(async move {
+        server
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let client = ClientConfig::default().serve(client_io).await.unwrap();
+    let result = client
+        .peer()
+        .call_tool(call("demo_refuse", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true));
+    let message = result.structured_content.unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    assert!(message.contains("`orbit_task_show`"), "{message}");
+    assert!(!message.contains("`orbit.task.show`"), "{message}");
     client.cancel().await.unwrap();
     server_task.await.unwrap();
 }

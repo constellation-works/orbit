@@ -2,14 +2,13 @@
 
 use clap::Args;
 use orbit_core::Core;
-use orbit_core::app::run::{
-    AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, WorkspacePullRequest,
+use orbit_core::app::drain::{
+    self, PULL_START_CONFLICT_ARG_IDS, PULL_START_HOST_REQUIRES_ARG_ID, WorkspacePullRequest,
+    pull_start_review_refusal,
 };
+use orbit_core::app::run::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
 use orbit_core::app::run::{AutoDrainSubmissionProfile, DrainAdmissionsStopOutcome};
 use orbit_core::app::run::{Command, exec};
-use orbit_core::app::run::{
-    PULL_START_CONFLICT_ARG_IDS, PULL_START_HOST_REQUIRES_ARG_ID, pull_start_review_refusal,
-};
 
 use super::support::auto_drain_submission_payload;
 use crate::command::{CommandOut, ExecuteCore, Payload};
@@ -103,7 +102,7 @@ impl ExecuteCore for AutoCommand {
                 .transpose()?;
             let receipt = exec(
                 core,
-                Command::pull(
+                drain::pull(
                     WorkspacePullRequest {
                         selector,
                         for_seconds,

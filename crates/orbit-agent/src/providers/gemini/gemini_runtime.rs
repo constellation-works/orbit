@@ -2,12 +2,12 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use std::collections::HashMap;
 
-use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::gemini::gemini_cli::GeminiCliTransport;
 use crate::runtime::{AgentRuntime, AgentRuntimeFactory};
-use crate::types::{AgentInvocationSpec, AgentRequest};
+use crate::types::{AgentConfig, AgentInvocationSpec, AgentRequest, ProviderOptions};
 
 const RUNTIME_KEY: &str = "gemini";
+
 const REQUIRED_ENV_VARS: &[&str] = &[env_vars::HOME, env_vars::PATH];
 
 pub(crate) struct GeminiRuntime {

@@ -194,7 +194,8 @@ same watcher, crew pool and attempt ledger described below.
 A delivery leaf whose worker dies after it opened its pull request and
 promoted its task to `review` does not leave that pull request unwatched. The
 owner drain's next pass resumes that leaf from its checkpoints, including one
-the host manager stopped (`held` with `operator_stopped`), once
+the host manager stopped (`held` with `operator_stopped`, from its recorded exit or, when a
+reboot lost that record, from the worker's validated stop evidence), once
 (a resumed attempt that dies again is left to an operator), when it holds the same `--complete` and `--auto-fix` grants
 the leaf was started with, so the watcher repairs the same pull request and
 head under the run's retry lineage and attempt ledger. The resumed run's crew

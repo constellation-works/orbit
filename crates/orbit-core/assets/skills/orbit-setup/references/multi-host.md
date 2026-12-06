@@ -3,6 +3,7 @@
 ## Contents
 
 - [Owners and replicas](#owners-and-replicas)
+- [Uncertain pull outcomes](#uncertain-pull-outcomes)
 - [What travels](#what-travels)
 - [Upgrading a workspace together](#upgrading-a-workspace-together)
 - [Task-ID allocation](#task-id-allocation)
@@ -107,12 +108,15 @@ remains.
 
 A registration can also be retired after it succeeds. Once Fleet has seen the
 target carry the workspace as a replica, a later probe that answers without the
-workspace retires the registration. If that probe arrives while Fleet is still
-reading the readiness report, the registration is retired when that read
-settles, even if the read succeeds, so the completed receipt and the report are
-not shown. The cell then returns to fresh registration: the command and
+workspace marks the registration as lost while Fleet is reading the readiness
+report. A later probe that sees the target as a replica clears that mark, and
+an inconclusive probe leaves it unchanged. When the read settles, Fleet retires
+the registration while the mark is still set: replica → answering absence →
+unknown retires even when the pending read returns a report, while replica →
+answering absence → replica keeps the completed receipt and readiness report.
+After retirement, the cell returns to fresh registration: the command and
 **Register here** form again, where the row allows them. An offline or
-unreachable target does not count as removal.
+unreachable probe alone does not mark the registration as lost.
 
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
@@ -142,7 +146,8 @@ reports the same comparison as its `pull-gates` check for the latest drain. An
 owner on an older build reports no gates, and the warning says to upgrade the
 owner or make the same copy. For the terminal equivalent, change to the replica
 checkout on that host and run
-`orbit run auto --pull '<selector>' --for 1h`.
+`orbit run auto --pull '<selector>' --for 1h`. If a start's outcome is unknown,
+see [Uncertain pull outcomes](#uncertain-pull-outcomes) before starting again.
 
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task
@@ -150,6 +155,44 @@ mutations or publish/restore the owner's live task set; route those to the
 owner. Copying a checkout or publication does not transfer ownership.
 Conflicting identity/ownership declarations fail closed; do not delete registry
 or identity files to get past them.
+
+## Uncertain pull outcomes
+
+Fleet sends a pull start once and never retries it. When the request gets no
+answer, or the target answers 408, 429 or a 5xx status, Fleet cannot tell
+whether the target took the start. It shows **Outcome unknown** and says the
+target may have started the pull. The **Start pulling (1h)** button is then
+replaced by **I checked, start again**. Any other refusal, such as a 4xx
+response, means the start did not happen: Fleet shows `Not started:` with the
+reason and keeps **Start pulling (1h)** available while the row allows a start.
+
+A start that returns no run ID has no receipt link to follow. Fleet says its
+end cannot be read and shows the same acknowledgment.
+
+Before starting again:
+
+1. Select **Run history on `<host>`** in the message. It opens that host's run
+   history for the workspace, with every run state and window included.
+2. Look for a run that began at or after the time you clicked **Start
+   pulling**. If it is still pending or running, the start took effect. Wait for
+   it to end instead of starting another: a second start queues another window
+   behind the first.
+3. If that run has ended, or no run began, select **I checked, start again**,
+   then **Start pulling (1h)**.
+4. Verify the new start. The receipt shows the new run ID, a state such as
+   pending or running, and the selector it pulls from. When the run ends, the
+   receipt reads `Last run <id> finished` (or its end state) and says it is no
+   longer pulling.
+
+The unknown state is kept only in the open dashboard page; Fleet does not store
+it. After a reload, **Start pulling (1h)** appears again, so run step 1 before
+starting from a reloaded page too.
+
+In a terminal, an interrupted `orbit run auto --pull` has no acknowledgment
+step. Before running it again, run `orbit run history --since <duration>` on the
+replica host, where the pull drain runs. Use a relative duration such as `2h`,
+add `--workspace <name>` to narrow the list, and look for a run that started at
+that time.
 
 ## What travels
 

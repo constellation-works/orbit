@@ -2,9 +2,6 @@
 //! interrupted, up to the first success. Operator cancels and designed holds
 //! are neither failures nor successes, so they neither count nor break it.
 
-use std::path::Path;
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_core::app::run::StreakErrorAgreement;
 use orbit_core::runtime::JobRuns;
@@ -12,6 +9,8 @@ use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::json;
+use std::path::Path;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const JOB: &str = "streak_fixture";
@@ -225,18 +224,22 @@ crate::scenario_table!(
     agreement_beyond_the_inspected_window_or_without_errors_is_not_claimed,
     agreement_beyond_the_inspected_window_or_without_errors_is_not_claimed_scenario
 );
+
 crate::scenario_table!(
     a_success_ends_the_streak_and_the_newest_failures_are_counted,
     a_success_ends_the_streak_and_the_newest_failures_are_counted_scenario
 );
+
 crate::scenario_table!(
     a_job_whose_newest_run_succeeded_has_no_streak,
     a_job_whose_newest_run_succeeded_has_no_streak_scenario
 );
+
 crate::scenario_table!(
     cancels_and_holds_neither_count_nor_break_the_streak,
     cancels_and_holds_neither_count_nor_break_the_streak_scenario
 );
+
 crate::scenario_table!(
     runs_agree_on_one_error_signature_despite_ids_and_counts,
     runs_agree_on_one_error_signature_despite_ids_and_counts_scenario

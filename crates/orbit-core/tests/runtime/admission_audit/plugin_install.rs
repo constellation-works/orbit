@@ -1,12 +1,11 @@
-use std::path::Path;
-
-use orbit_types::plugin::PluginStatus;
-use orbit_types::telemetry::AuditEventStatus;
-
-use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginUpgradeOptions, install_plugin, upgrade_plugin,
 };
+use orbit_types::plugin::PluginStatus;
+use orbit_types::telemetry::AuditEventStatus;
+use std::path::Path;
+
+use super::plugin_fixture::{PluginFixture, PluginSpecFixture};
 
 #[cfg(unix)]
 fn enter_fake_git_install_child(test: &str) -> bool {

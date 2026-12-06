@@ -40,7 +40,7 @@ The starting view asks for "run task T at base commit B with crew C, leave a bra
 |---|---|---|
 | Pin the base to a commit | The base is a branch name (`base` or `base_branch`, default `main`). The commit is resolved from it once and is an output, never an input | `setup_worktree`, `crates/orbit-engine/src/executor/automation/vcs/worktree/setup.rs:49-51`, `:105-118` |
 | Leave the lifecycle alone | Worktree setup admits every task to `in-progress` and stamps the run on it | `setup.rs:195-204` |
-| Run a closed task | Admission accepts only `backlog` and `in-progress` | `workflow_admissible_statuses`, `crates/orbit-core/src/application/task/transitions/admission.rs:100-111` |
+| Run a closed task | Admission accepts only `backlog` and `in-progress` | `workflow_admissible_statuses`, `crates/orbit-core/src/app/task/transition/admission.rs:100-111` |
 | Hide later task state | The implementer's task context is built from the live record: status, plan, external refs (the PR link), execution summary and every comment | `agent_task_context_json`, `crates/orbit-core/src/adapter/engine_host/actions/task_context.rs:360-427` |
 | Choose the crew per run | **Exists.** An explicit `crew` run input wins over the task's crew and the workspace default | `select_crew_name`, `crates/orbit-runtime/src/run/engine/crew/resolution.rs:206-227` |
 | Several runs of one task at once | Each run overwrites the task's single `job_run_id` (`setup.rs:195-204`); `orbit run ship` refuses a task with a run in flight (`crates/orbit-core/src/app/run/pipeline/submit/ship.rs::submit_ship_run`); opening a PR closes the task's other open delivery PRs (`close_earlier_task_pull_requests`, `crates/orbit-engine/src/executor/automation/vcs/pr/open/superseded.rs:84-99`) | as cited |
@@ -98,7 +98,7 @@ What that buys, with no core change:
 - **No lock conflicts with delivery.** The lock index is per workspace. In the live workspace a replay candidate in `in-progress` would hold real `context_files` against real work.
 - **Clean records.** Hundreds of candidate tasks stay out of the live task list, search, attention list, scorecards, model ranking and experiment populations.
 - **A real task for every run.** The shipped activities (`worktree_setup`, `agent_implement`, `git_commit`, the review gate) work unchanged, because the candidate is an ordinary `backlog` task with no history.
-- **Leakage control by configuration.** The workspace's own `config.toml` turns off mid-run steering (`workflow.mid_run_steering.enabled`) and experiments (which also keeps crew memory off, since it runs only under a memory-arm experiment), and holds no workspace notices.
+- **Leakage control by configuration.** The workspace's own `config.toml` turns off mid-run steering (`workflow.mid_run_steering.enabled`) and experiments, and holds no workspace notices.
 - **A capacity cap.** The workspace's drain has its own concurrency (§9).
 
 What it costs: a second clone with cold build caches; a `config.toml` that has to mirror the live workspace's validation commands, tag instructions and crews by hand (`config.toml` is read-only to a plugin: [plugins 2_design.md §4.3](../plugins/2_design.md)); and no priority relation between the two workspaces' drains.
@@ -155,7 +155,6 @@ What reaches an implementer besides the task, and what replay does about each:
 | Task plan, comments, summary, PR link, status | Live record (`task_context.rs:360-427`) | Absent: the candidate is a fresh task |
 | Repository guide (`CLAUDE.md`, `AGENTS.md`), tag-instruction files | The worktree, or files read at the run base | Pinned by the base commit |
 | Tag selection | Live tags | Tags copied from the snapshot, under the OS rule (§1.3) |
-| Crew memory | Newest revision at dispatch | Off in the evaluation workspace |
 | Mid-run steering, workspace notices, experiments | Live | Off or empty in the evaluation workspace |
 | Project learnings | Retired; `.orbit/learnings/` is no longer read ([project-learnings](../_archived/project-learnings/4_decisions.md)) | Nothing to do |
 | Skills and the `agent_implement` instruction | Embedded in the installed binary (`crates/orbit-runtime/src/host/exec/assets.rs`) | **Not pinned.** Every arm runs under today's harness |

@@ -4,8 +4,14 @@ description: "Install an Orbit plugin on this machine, grant the permissions it 
 ---
 
 A plugin adds tools to Orbit on this machine. It can also ship activities, jobs,
-routines, skills and a settings section. Enabling a plugin starts nothing: the
-routines and auto-tasks it ships stay off until you switch them on.
+routines, skills, dashboard pages and a settings section. A plugin page can
+include actions that ask for confirmation before changing data. Enabling a
+plugin does not run its routines or auto-tasks immediately. Newly seeded
+routines and auto-tasks start disabled, so enable each schedule you want to run.
+If you re-enable a plugin on the host or in a workspace, schedules you had
+already enabled become eligible on the next scheduler evaluation with their
+saved settings. A workspace-level disable keeps those schedules inactive until
+you enable the plugin again in that workspace.
 
 To add Orbit itself to Claude Code or Codex, see
 [Install as an agent plugin](/getting-started/install/#install-as-an-agent-plugin).
@@ -37,6 +43,27 @@ orbit plugin add ./my-plugin --enable --grant fs,network
 
 `orbit plugin validate ./my-plugin --render` also prints the sandbox profile and
 child environment the backend would receive, without running it.
+
+### Follow a CLI through updates
+
+If the manifest declares a bare program name and your PATH supplies it through
+a symbolic link, you can let Orbit follow that link when the installer updates
+its target.
+
+```bash
+orbit plugin enable notes --follow claude
+```
+
+Repeat `--follow <program>` for each program you want to follow. Orbit records
+the link selected on your PATH at enable time and checks it before every call.
+It refuses a link or executable the plugin can write, and refuses links in
+unreadable locations or targets that are missing or cannot execute.
+`orbit plugin show notes` shows the link and its current target. Target changes
+appear in the audit log.
+
+By default, a grant pins the executable selected at enable time. If an update
+removes that executable, re-enable the plugin to record the new one. Run
+`orbit plugin enable notes` without `--follow` to pin all its programs again.
 
 ## Plugin sources
 

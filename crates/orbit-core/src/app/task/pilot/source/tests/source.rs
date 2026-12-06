@@ -1,33 +1,165 @@
 //! The pilot's origin fetch takes no fetch lock, so the deadline is what
 //! bounds it: a remote that never answers is killed at the fetch deadline and
-//! the fetch fails instead of hanging (fault injection, STD-03 §R22).
+//! the fetch fails instead of hanging (fault injection, STD-03 §R22), while a
+//! single transient timeout retries once before failing.
 #![cfg(unix)]
 
+use orbit_common::process::shell::quote_posix_arg;
+use orbit_common::test_env::{assert_child_test_passed, run_child_test};
+use orbit_engine::{Dispatch, DispatchError};
+use orbit_tools::ToolContext;
+use orbit_types::task::TaskStatus;
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
-
-use crate::git_test_support::run as run_git;
-use orbit_common::process::shell::quote_posix_arg;
-use orbit_common::test_env::{assert_child_test_passed, run_child_test};
 use tempfile::TempDir;
 
-use super::super::fetch_origin_branch;
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskAddParams;
+use crate::app::task::pilot::source::{
+    fetch_origin_branch, install_fetch_deadline_override,
+    install_fetch_deadline_override_with_retry,
+};
+use crate::application::contracts::EngineHostPort;
+use crate::application::test_support::runtime_with_workspace_config;
+use crate::git_test_support::run as run_git;
 
-/// Set in the re-executed child to the directory holding the stub `git`.
-const STUB_DIR_VAR: &str = "ORBIT_TEST_HUNG_FETCH_DIR";
+const FETCH_COUNT_FILE: &str = "fetch.count";
 
-#[test]
-fn hung_origin_fetch_is_killed_at_its_deadline() {
-    const TEST: &str = concat!(
-        "app::task::pilot::source::tests::source::",
-        "hung_origin_fetch_is_killed_at_its_deadline"
-    );
-    if let Some(stub_dir) = std::env::var_os(STUB_DIR_VAR) {
-        hung_fetch_child(Path::new(&stub_dir));
+const TEST_FETCH_DEADLINE: Duration = Duration::from_millis(300);
+
+// The retry runs a real `git fetch` of a local bare repo, so it gets a
+// generous deadline a loaded CI runner still meets (F2026-12-068): the first
+// attempt's stub hangs until killed, which always trips the short deadline,
+// while the retry must not race host speed.
+const TEST_FETCH_RETRY_DEADLINE: Duration = Duration::from_secs(30);
+
+struct PreparedOriginFixture {
+    _root: TempDir,
+    runtime: OrbitRuntime,
+    repo: PathBuf,
+    origin_commit: String,
+    task_id: String,
+}
+
+impl PreparedOriginFixture {
+    fn new() -> Self {
+        let (root, runtime, repo) = runtime_with_workspace_config(None);
+        for args in [
+            &["init", "-q", "--template=", "-b", "main"][..],
+            &["config", "user.name", "Orbit Test"],
+            &["config", "user.email", "orbit-test@example.com"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            let output = run_git(&repo, args).expect("git setup");
+            assert!(output.success, "git {args:?}: {}", output.stderr);
+        }
+        fs::write(repo.join(".gitignore"), ".orbit/\n").expect("gitignore");
+        fs::write(repo.join("README.md"), "initial\n").expect("readme");
+        let add = run_git(&repo, &["add", ".gitignore", "README.md"]).expect("git add");
+        assert!(add.success, "git add: {}", add.stderr);
+        let commit = run_git(&repo, &["commit", "-m", "initial"]).expect("git commit");
+        assert!(commit.success, "git commit: {}", commit.stderr);
+        let local = run_git(&repo, &["rev-parse", "HEAD"])
+            .expect("rev-parse local")
+            .stdout
+            .trim()
+            .to_string();
+
+        fs::write(repo.join("README.md"), "origin ahead\n").expect("readme ahead");
+        let add_ahead = run_git(&repo, &["add", "README.md"]).expect("git add ahead");
+        assert!(add_ahead.success, "git add ahead: {}", add_ahead.stderr);
+        let commit_ahead =
+            run_git(&repo, &["commit", "-m", "origin ahead"]).expect("git commit ahead");
+        assert!(
+            commit_ahead.success,
+            "git commit ahead: {}",
+            commit_ahead.stderr
+        );
+        let origin_commit = run_git(&repo, &["rev-parse", "HEAD"])
+            .expect("rev-parse origin")
+            .stdout
+            .trim()
+            .to_string();
+
+        let remote = root.path().join("origin.git");
+        let clone = run_git(&repo, &["clone", "--bare", ".", remote.to_str().unwrap()])
+            .expect("clone bare origin");
+        assert!(clone.success, "git clone --bare: {}", clone.stderr);
+        let reset = run_git(&repo, &["reset", "--hard", &local]).expect("reset local");
+        assert!(reset.success, "git reset: {}", reset.stderr);
+        let add_remote = run_git(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        )
+        .expect("add origin");
+        assert!(add_remote.success, "git remote add: {}", add_remote.stderr);
+
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Origin fetch retry fixture".to_string(),
+                description: "Verify pilot source snapshot origin fetch retry.".to_string(),
+                acceptance_criteria: vec!["Pilot resolves origin snapshot.".to_string()],
+                plan: "Inspect README.md.".to_string(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .expect("add proposed task");
+
+        Self {
+            _root: root,
+            runtime,
+            repo,
+            origin_commit,
+            task_id: task.id,
+        }
+    }
+
+    fn prepare(&self, base_branch: &str) -> Result<Value, DispatchError> {
+        let _deadline = install_fetch_deadline_override(TEST_FETCH_DEADLINE);
+        self.prepare_inner(base_branch)
+    }
+
+    fn prepare_with_retry(
+        &self,
+        base_branch: &str,
+        first: Duration,
+        retry: Duration,
+    ) -> Result<Value, DispatchError> {
+        let _deadline = install_fetch_deadline_override_with_retry(first, retry);
+        self.prepare_inner(base_branch)
+    }
+
+    fn prepare_inner(&self, base_branch: &str) -> Result<Value, DispatchError> {
+        let path = self.repo.canonicalize().expect("canonicalize repo");
+        self.runtime.engine_host().run_deterministic(
+            "prepare_task_pilot",
+            &json!({}),
+            &json!({
+                "workspace_path": path,
+                "task_ids": [self.task_id],
+                "base_branch": base_branch,
+            }),
+            ToolContext::default(),
+        )
+    }
+}
+
+fn run_with_stub_git(
+    test_name: &str,
+    env_var: &str,
+    build_stub: impl FnOnce(&Path, &str) -> String,
+    child: impl FnOnce(&Path),
+) {
+    if let Some(stub_dir) = std::env::var_os(env_var) {
+        child(Path::new(&stub_dir));
         return;
     }
 
@@ -38,21 +170,11 @@ fn hung_origin_fetch_is_killed_at_its_deadline() {
     assert!(real_git.status.success(), "git is not on PATH");
     let real_git = String::from_utf8(real_git.stdout).expect("git path UTF-8");
 
-    // Only `fetch` hangs; every other command reaches the real Git. PATH is
-    // process-global, so the stub is installed only in a child.
+    // Only `fetch` is intercepted; every other command reaches the real Git.
+    // PATH is process-global, so the stub is installed only in a child.
     let stub_dir = TempDir::new().expect("stub dir");
-    let quoted = |name: &str| quote_posix_arg(&stub_dir.path().join(name).display().to_string());
     let stub = stub_dir.path().join("git");
-    fs::write(
-        &stub,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = fetch ]; then\n  echo $$ > {}\n  sleep 600 &\n  echo $! > {}\n  wait\n  exit 1\nfi\nexec {} \"$@\"\n",
-            quoted("leader.pid"),
-            quoted("child.pid"),
-            quote_posix_arg(real_git.trim()),
-        ),
-    )
-    .expect("write stub git");
+    fs::write(&stub, build_stub(stub_dir.path(), real_git.trim())).expect("write stub git");
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).expect("stub executable");
     let mut paths = vec![stub_dir.path().to_path_buf()];
     paths.extend(std::env::split_paths(
@@ -62,11 +184,141 @@ fn hung_origin_fetch_is_killed_at_its_deadline() {
     let output_dir = TempDir::new().expect("child output dir");
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
     command
-        .args(["--exact", TEST, "--nocapture"])
-        .env(STUB_DIR_VAR, stub_dir.path())
+        .args(["--exact", test_name, "--nocapture"])
+        .env(env_var, stub_dir.path())
         .env("PATH", std::env::join_paths(paths).expect("stub PATH"));
-    let output = run_child_test(&mut command, TEST, output_dir.path());
-    assert_child_test_passed(TEST, output.status, &output.stdout, &output.stderr);
+    let output = run_child_test(&mut command, test_name, output_dir.path());
+    assert_child_test_passed(test_name, output.status, &output.stdout, &output.stderr);
+}
+
+fn counting_fetch_stub(stub_dir: &Path, real_git: &str, hang_first_n: usize) -> String {
+    let count_file = quote_posix_arg(&stub_dir.join(FETCH_COUNT_FILE).display().to_string());
+    format!(
+        "#!/bin/sh\nif [ \"$1\" = fetch ]; then\n  printf 'x\\n' >> {count_file}\n  count=0\n  while IFS= read -r _; do\n    count=$((count + 1))\n  done < {count_file}\n  if [ \"$count\" -le {hang_first_n} ]; then\n    sleep 600 &\n    wait\n    exit 1\n  fi\nfi\nexec {} \"$@\"\n",
+        quote_posix_arg(real_git),
+    )
+}
+
+fn fetch_count(stub_dir: &Path) -> usize {
+    fs::read_to_string(stub_dir.join(FETCH_COUNT_FILE))
+        .map(|contents| contents.lines().count())
+        .unwrap_or(0)
+}
+
+#[test]
+fn timed_out_origin_fetch_retries_once_and_pins_snapshot() {
+    const TEST: &str = concat!(
+        "app::task::pilot::source::tests::source::",
+        "timed_out_origin_fetch_retries_once_and_pins_snapshot"
+    );
+    run_with_stub_git(
+        TEST,
+        "ORBIT_TEST_RETRY_FETCH_ONCE_DIR",
+        |stub_dir, real_git| counting_fetch_stub(stub_dir, real_git, 1),
+        |stub_dir| {
+            let fixture = PreparedOriginFixture::new();
+            let prepared = fixture
+                .prepare_with_retry("main", TEST_FETCH_DEADLINE, TEST_FETCH_RETRY_DEADLINE)
+                .expect("second fetch attempt succeeds after one timeout");
+            assert_eq!(
+                prepared["source"]["source_revision"], fixture.origin_commit,
+                "{prepared}"
+            );
+            assert_eq!(
+                prepared["source"]["source_ref"], "origin/main",
+                "{prepared}"
+            );
+            assert_eq!(prepared["task_ids"], json!([fixture.task_id]), "{prepared}");
+            let tracking = run_git(
+                &fixture.repo,
+                &[
+                    "for-each-ref",
+                    "--format=%(objectname)",
+                    "refs/remotes/origin/main",
+                ],
+            )
+            .expect("tracking ref");
+            assert_eq!(tracking.stdout.trim(), fixture.origin_commit);
+            let leftover = run_git(&fixture.repo, &["for-each-ref", "refs/orbit/pilot-source/"])
+                .expect("private refs");
+            assert_eq!(leftover.stdout.trim(), "");
+            assert_eq!(fetch_count(stub_dir), 2);
+        },
+    );
+}
+
+#[test]
+fn twice_timed_out_origin_fetch_fails_with_timeout() {
+    let test_name = concat!(
+        "app::task::pilot::source::tests::source::",
+        "twice_timed_out_origin_fetch_fails_with_timeout"
+    );
+    run_with_stub_git(
+        test_name,
+        "ORBIT_TEST_RETRY_FETCH_TWICE_DIR",
+        |stub_dir, real_git| counting_fetch_stub(stub_dir, real_git, 3),
+        |stub_dir| {
+            let fixture = PreparedOriginFixture::new();
+            let error = fixture
+                .prepare("main")
+                .expect_err("two consecutive timeouts must fail preparation");
+            assert!(
+                error
+                    .to_string()
+                    .contains("remote failure: timed out fetching"),
+                "unexpected error: {error}"
+            );
+            assert_eq!(fetch_count(stub_dir), 2);
+        },
+    );
+}
+
+#[test]
+fn non_timeout_origin_fetch_failure_does_not_retry() {
+    let test_name = concat!(
+        "app::task::pilot::source::tests::source::",
+        "non_timeout_origin_fetch_failure_does_not_retry"
+    );
+    run_with_stub_git(
+        test_name,
+        "ORBIT_TEST_NON_TIMEOUT_FETCH_DIR",
+        |stub_dir, real_git| counting_fetch_stub(stub_dir, real_git, 0),
+        |stub_dir| {
+            let fixture = PreparedOriginFixture::new();
+            let error = fixture
+                .prepare("missing-branch")
+                .expect_err("unknown remote branch must fail");
+            assert!(
+                error
+                    .to_string()
+                    .contains("remote failure: could not fetch origin/missing-branch"),
+                "unexpected error: {error}"
+            );
+            assert_eq!(fetch_count(stub_dir), 1);
+        },
+    );
+}
+
+#[test]
+fn hung_origin_fetch_is_killed_at_its_deadline() {
+    const TEST: &str = concat!(
+        "app::task::pilot::source::tests::source::",
+        "hung_origin_fetch_is_killed_at_its_deadline"
+    );
+    run_with_stub_git(
+        TEST,
+        "ORBIT_TEST_HUNG_FETCH_DIR",
+        |stub_dir, real_git| {
+            let quoted = |name: &str| quote_posix_arg(&stub_dir.join(name).display().to_string());
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = fetch ]; then\n  echo $$ > {}\n  sleep 600 &\n  echo $! > {}\n  wait\n  exit 1\nfi\nexec {} \"$@\"\n",
+                quoted("leader.pid"),
+                quoted("child.pid"),
+                quote_posix_arg(real_git),
+            )
+        },
+        hung_fetch_child,
+    );
 }
 
 fn hung_fetch_child(stub_dir: &Path) {
@@ -81,7 +333,13 @@ fn hung_fetch_child(stub_dir: &Path) {
 
     let deadline = Duration::from_millis(500);
     let started = Instant::now();
-    let fetched = fetch_origin_branch("task_pilot.prepare", repo.path(), "main", deadline);
+    let fetched = fetch_origin_branch(
+        "task_pilot.prepare",
+        repo.path(),
+        "main",
+        deadline,
+        deadline,
+    );
     let elapsed = started.elapsed();
     assert!(
         elapsed < deadline + Duration::from_secs(5),

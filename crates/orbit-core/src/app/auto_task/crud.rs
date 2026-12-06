@@ -22,9 +22,6 @@
 //! a single in-scope name, a real `auto_tasks` directory, and a regular
 //! definition file, checked before any definition bytes are read.
 
-use std::cell::RefCell;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_automation::auto_tasks::settings::load_settings_table;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
@@ -36,14 +33,16 @@ use orbit_types::workflow::{
     AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy,
     is_valid_auto_task_name,
 };
-
-use crate::OrbitRuntime;
+use std::cell::RefCell;
+use std::path::{Component, Path, PathBuf};
 
 use super::loader::{AutoTaskCollection, auto_tasks_dir, collect_auto_tasks, definition_path};
 use super::schedule::validate_schedule;
 use super::schedule_edit::{admit_schedule, stage_schedule};
 use super::scheduler::mint_task;
 use super::state::cursor_state_path;
+use crate::OrbitRuntime;
+use crate::app::task;
 
 thread_local! {
     /// Write label an application executor records around one ordinary
@@ -234,8 +233,8 @@ pub(crate) fn write_new_auto_task(
             updated_at: now,
         };
         validate_auto_task(rt, &definition)?;
-        rt.refuse_run_bound_tool_names(GRANTED_TOOLS_FIELD, &definition.granted_tools)?;
-        rt.validate_granted_tools(&definition.granted_tools)?;
+        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &definition.granted_tools)?;
+        task::validate_granted_tools(rt, &definition.granted_tools)?;
 
         let collection = validated_auto_tasks(rt, &definition.name)?;
         let path = definition_path(&rt.paths().local_dir, &definition.name);
@@ -423,8 +422,8 @@ pub fn auto_task_update(
     // that later became unavailable must not block the kill-switch. Mint
     // checks the stored grant again.
     if let Some(granted_tools) = &params.granted_tools {
-        rt.refuse_run_bound_tool_names(GRANTED_TOOLS_FIELD, granted_tools)?;
-        rt.validate_granted_tools(granted_tools)?;
+        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, granted_tools)?;
+        task::validate_granted_tools(rt, granted_tools)?;
     }
 
     try_edit_auto_task(rt, name, |definition| {
@@ -460,7 +459,8 @@ pub fn auto_task_update_tool_warnings(
     definition: &AutoTaskDefinition,
     waived: bool,
 ) -> Result<Vec<String>, OrbitError> {
-    let mut warnings = match rt.validate_required_tools(&definition.template.required_tools) {
+    let mut warnings = match task::validate_required_tools(rt, &definition.template.required_tools)
+    {
         Ok(warnings) => warnings,
         Err(error) if waived => vec![error.to_string()],
         Err(error) => return Err(error),
@@ -508,14 +508,14 @@ pub fn auto_task_mint(rt: &OrbitRuntime, name: &str) -> Result<Task, OrbitError>
     // Fail closed before admission. This copy is not mint authority: a
     // concurrent delete can remove the file before the lock is held.
     let preloaded = require_local_auto_task(rt, name)?;
-    rt.validate_required_tools(&preloaded.template.required_tools)?;
+    task::validate_required_tools(rt, &preloaded.template.required_tools)?;
     // Same cursor sidecar lock as the scheduler and `auto_task_delete`.
     // Do not load or save the cursor: bytes stay unchanged, and a
     // malformed cursor must not block an explicit mint.
     let state_path = cursor_state_path(&rt.paths().state_dir);
     with_exclusive_file_lock(&state_path, "auto-task cursor", || {
         let definition = require_local_auto_task(rt, name)?;
-        rt.validate_required_tools(&definition.template.required_tools)?;
+        task::validate_required_tools(rt, &definition.template.required_tools)?;
         let task = mint_task(rt, &definition)?;
         Ok(task)
     })
@@ -733,7 +733,7 @@ fn validate_auto_task(
     definition: &AutoTaskDefinition,
 ) -> Result<(), OrbitError> {
     definition.validate()?;
-    rt.validate_required_tools(&definition.template.required_tools)?;
+    task::validate_required_tools(rt, &definition.template.required_tools)?;
     // Load-time cron validation happens in the scheduler, but validating
     // here too means CRUD never persists a schedule the scheduler would
     // reject at fire time.

@@ -37,6 +37,13 @@ APPLE_SECRETS = ("APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNI
 DESKTOP_VERSION = "orbit-desktop-version.txt"
 DESKTOP_MANIFEST = "orbit-desktop-checksums.txt"
 DESKTOP_SIGNATURE = DESKTOP_MANIFEST + ".sig"
+# The smoke job must use the Ubuntu 24.04 image pinned to a manifest digest.
+UBUNTU_24_04_DIGEST_PINNED_IMAGE = re.compile(r"ubuntu:24\.04@sha256:[0-9a-f]{64}")
+
+
+def is_ubuntu_24_04_digest_pinned_image(reference):
+    return (isinstance(reference, str)
+            and UBUNTU_24_04_DIGEST_PINNED_IMAGE.fullmatch(reference) is not None)
 
 
 def remaining_until(deadline, clock=time.monotonic):
@@ -855,6 +862,23 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "hung step: hung-release-step "
             f"(command bash exceeded {self_test_hang.HANG_PROBE_SECONDS:g}s)",
             str(caught.exception))
+
+    def test_ubuntu_smoke_container_is_24_04_pinned_by_digest(self):
+        # The smoke job runs the published installer in this container, so a
+        # tag that moves between reruns of one release commit breaks STD-05 R23.
+        image = self.jobs["smoke-install-ubuntu"]["container"]["image"]
+        self.assertTrue(
+            is_ubuntu_24_04_digest_pinned_image(image),
+            f"smoke-install-ubuntu must pin ubuntu:24.04 by digest, got {image!r}")
+
+    def test_digest_guard_rejects_tag_only_references(self):
+        digest = "0" * 64
+        for reference in ("ubuntu:24.04", "ubuntu:latest", "ubuntu", "ubuntu@sha256:abc",
+                          f"ubuntu:24.04@sha256:{digest[:-1]}",
+                          f"ubuntu:24.04@sha256:{digest}\n", None):
+            self.assertFalse(is_ubuntu_24_04_digest_pinned_image(reference),
+                             f"tag-only or malformed reference accepted: {reference!r}")
+        self.assertTrue(is_ubuntu_24_04_digest_pinned_image(f"ubuntu:24.04@sha256:{digest}"))
 
 
 if __name__ == "__main__":

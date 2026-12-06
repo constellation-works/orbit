@@ -17,6 +17,7 @@ use super::parsing::{observe_commit, observe_landing, parse_commit_output, summa
 use crate::OrbitRuntime;
 use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
+use crate::app::task;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
 
@@ -32,6 +33,14 @@ pub(super) const MAX_ANCESTOR_HOPS: usize = 64;
 
 /// Longest PR number accepted from a checkpoint.
 pub(super) const MAX_PR_NUMBER_DIGITS: usize = 12;
+
+/// Maximum characters retained in a one-line repository unavailability reason.
+const MAX_REPOSITORY_UNAVAILABLE_CHARS: usize = 240;
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static DELIVERY_REPOSITORY_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
 /// One top-level host step the observation reads, located in the job
 /// definition rather than guessed from a step index.
@@ -98,7 +107,7 @@ pub(super) type RunsByTask = HashMap<String, Vec<(String, String)>>;
 /// observation that needs it.
 #[derive(Default)]
 pub(crate) struct CodebaseDeliveryScan {
-    repository: OnceCell<Option<String>>,
+    repository: OnceCell<Result<String, String>>,
     runs: OnceCell<Result<RunsByTask, String>>,
     definitions: DeliveryDefinitions,
 }
@@ -112,7 +121,7 @@ pub fn observe_run_delivery(
     task_id: &str,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     observe_run_delivery_for_task(rt, run_id, &task)
 }
 
@@ -173,13 +182,16 @@ pub(super) fn project_stored_delivery(
     rt: &OrbitRuntime,
     run: &JobRun,
     task_id: &str,
-    repository: impl FnOnce() -> Option<String>,
+    repository: impl FnOnce() -> Result<String, String>,
     definitions: &DeliveryDefinitions,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = run.run_id.as_str();
     let shape = delivery_shape(rt, run, definitions)?;
     let state = crate::app::run::read_run_state(rt, run_id)?;
-    let repository = repository();
+    let (repository, repository_unavailable) = match repository() {
+        Ok(identity) => (Some(identity), None),
+        Err(reason) => (None, Some(reason)),
+    };
     let executed = shape
         .as_ref()
         .map(|shape| super::execution::delivery_execution_records(rt, run, shape));
@@ -211,6 +223,7 @@ pub(super) fn project_stored_delivery(
         schema_version: RUN_DELIVERY_SCHEMA_VERSION,
         workspace_id: rt.workspace_id()?,
         repository,
+        repository_unavailable,
         task_id: task_id.to_string(),
         run_id: run.run_id.clone(),
         job_id: run.job_id.clone(),
@@ -404,7 +417,7 @@ fn find_task_delivery_with_task_id(
     task_id: &str,
 ) -> Result<(String, Option<RunDeliveryObservation>), OrbitError> {
     let task_id = bounded_id(task_id, "task_id")?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     // Filter submitted task bindings before hydrating run inputs, newest
     // first. No global cap: newer non-delivery jobs must not hide the
     // latest delivery run. Steps are not needed to choose the run.
@@ -499,8 +512,38 @@ pub(super) fn delivery_runs_by_task(rt: &OrbitRuntime) -> Result<RunsByTask, Orb
     Ok(by_task)
 }
 
-pub(super) fn delivery_repository(rt: &OrbitRuntime) -> Option<String> {
-    crate::app::port::JobAutomation(rt).source_repository()
+#[cfg(feature = "test-support")]
+pub(crate) fn delivery_repository_reads() -> u64 {
+    DELIVERY_REPOSITORY_READS.with(std::cell::Cell::get)
+}
+
+pub(super) fn delivery_repository(rt: &OrbitRuntime) -> Result<String, String> {
+    rt.delivery_repository
+        .get_or_init(|| {
+            #[cfg(feature = "test-support")]
+            DELIVERY_REPOSITORY_READS.with(|reads| reads.set(reads.get() + 1));
+
+            crate::app::port::JobAutomation(rt)
+                .source_repository()
+                .map_err(|error| one_line_unavailable_reason(&error.to_string()))
+        })
+        .clone()
+}
+
+fn one_line_unavailable_reason(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("repository identity unavailable");
+    if line.chars().count() <= MAX_REPOSITORY_UNAVAILABLE_CHARS {
+        return line.to_string();
+    }
+    let cut: String = line
+        .chars()
+        .take(MAX_REPOSITORY_UNAVAILABLE_CHARS - 1)
+        .collect();
+    format!("{}…", cut.trim_end())
 }
 
 /// The first of `runs`, the task's runs newest first as `(run_id,

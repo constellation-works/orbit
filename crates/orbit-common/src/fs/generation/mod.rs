@@ -133,14 +133,12 @@ mod identity;
 mod image;
 mod image_digest;
 mod installed;
+mod observe;
 mod paths;
 mod records;
 mod refusal;
 mod registry;
 mod update;
-
-#[cfg(test)]
-mod tests;
 
 use std::time::Duration;
 
@@ -168,8 +166,12 @@ pub use installed::{
     INSTALL_DIR_ENV, installed_executable_other_than_this_process, managed_install_dir,
     reported_compatibility,
 };
+pub use observe::{UpgradeStanding, upgrade_standing};
 pub use paths::authority_root;
-pub use registry::{ParticipantRecord, ParticipantRole, PendingSwitch, pending_switch};
+pub use registry::{
+    ObservedParticipant, ParticipantLookup, ParticipantRecord, ParticipantRole, PendingSwitch,
+    observe_participants, pending_switch,
+};
 pub use update::{
     CandidateAdmission, CurrentAdmission, FenceRefusal, GenerationUpdate, InstalledGeneration,
 };
@@ -187,3 +189,6 @@ pub const DEFAULT_QUIESCE_TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest [`QUIESCE_TIMEOUT_ENV`] honoured, so a deadline computed from
 /// it can never overflow.
 pub const MAX_QUIESCE_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[cfg(test)]
+mod tests;

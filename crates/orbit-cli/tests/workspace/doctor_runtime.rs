@@ -1,16 +1,19 @@
 //! Workspace doctor checks and repairs through the doctor app's exported
-//! [`DoctorCommands`] and [`doctor_report_probes`], against a runtime opened
+//! repair functions and [`doctor_report_probes`], against a runtime opened
 //! on temporary roots.
 
 use orbit_core::app::doctor::{
-    DoctorCommands, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
+    WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes, remove_retired_graph_state,
+    remove_stale_lock_files,
 };
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskRelation, TaskRelationType};
 use std::fs;
 
 const FOREIGN_TARGET: &str = "ZZZ-00001";
+
 const ADR_TARGET: &str = "ADR-0001";
 
 fn workspace_runtime(temp: &tempfile::TempDir) -> OrbitRuntime {
@@ -37,23 +40,26 @@ fn allowed_relations() -> Vec<TaskRelation> {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str, relations: Vec<TaskRelation>) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: "Relation audit fixture.".to_string(),
             acceptance_criteria: vec!["Doctor reports unresolved edges.".to_string()],
             plan: "Audit canonical relations.".to_string(),
             relations,
             ..Default::default()
-        })
-        .expect("add task")
-        .id
+        },
+    )
+    .expect("add task")
+    .id
 }
 
 fn audit(runtime: &OrbitRuntime, workspace_id: &str) -> Vec<(String, String, String, bool)> {
     runtime
         .audit_dangling_relations(Some(workspace_id))
         .expect("audit relations")
+        .dangling
         .into_iter()
         .map(|edge| {
             (
@@ -90,7 +96,7 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     let mut relations = allowed_relations();
     relations.push(relation(TaskRelationType::SpawnedFrom, &target));
     let source = add_task(&runtime, "Spawned", relations);
-    runtime.delete_task(&target).expect("delete target");
+    task::delete_task(&runtime, &target).expect("delete target");
     let workspace_id = runtime.workspace_id().expect("workspace id");
 
     // Deleting the target drops the generated rows that named it, so the
@@ -121,21 +127,103 @@ fn task_relations_reports_a_canonical_dangling_edge_the_index_lost() {
     }
     assert!(row.remediation.is_some());
 
-    runtime
-        .update_task_as_human(
-            &source,
-            TaskUpdateParams {
-                relations: Some(allowed_relations()),
-                ..Default::default()
-            },
-            "operator".to_string(),
-        )
-        .expect("drop the dangling edge");
+    task::update_task_as_human(
+        &runtime,
+        &source,
+        TaskUpdateParams {
+            relations: Some(allowed_relations()),
+            ..Default::default()
+        },
+        "operator".to_string(),
+    )
+    .expect("drop the dangling edge");
     assert!(audit(&runtime, &workspace_id).is_empty());
     assert_eq!(
         task_relations_row(&runtime).status,
         WorkspaceDoctorStatus::Ok
     );
+}
+
+/// A writer paused between its envelope rewrite and `pending.finish()` holds
+/// the only bundle with a dangling edge. The audit cannot read it, so the row
+/// must warn that the audit is incomplete (and still name an edge it did
+/// find) rather than report an empty result as healthy, and it must leave
+/// the writer's journal alone.
+fn task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let runtime = workspace_runtime(&temp);
+    let target = add_task(&runtime, "Retired provenance", Vec::new());
+    let mut relations = allowed_relations();
+    relations.push(relation(TaskRelationType::SpawnedFrom, &target));
+    let source = add_task(&runtime, "Spawned", relations);
+    task::delete_task(&runtime, &target).expect("delete target");
+    let workspace_id = runtime.workspace_id().expect("workspace id");
+    let bundle = orbit_cmd::task_store_partition_path(&temp.path().join("global"), &workspace_id)
+        .join(&source);
+    let pending = bundle.join(".pending-write.yaml");
+
+    let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let timeout = std::time::Duration::from_secs(10);
+    std::thread::scope(|scope| {
+        let runtime = &runtime;
+        let source = &source;
+        let bundle = bundle.clone();
+        let writer = scope.spawn(move || {
+            orbit_core::test_support::fixture_store::test_support::pause_next_pending_write_finish(
+                bundle,
+                move || {
+                    paused_tx.send(()).expect("signal the paused writer");
+                    release_rx
+                        .recv_timeout(timeout)
+                        .expect("release pending.finish()");
+                },
+            );
+            task::update_task_as_human(
+                runtime,
+                source,
+                TaskUpdateParams {
+                    status: Some(orbit_types::task::TaskStatus::InProgress),
+                    comment: Some("Paused write.".to_string()),
+                    ..Default::default()
+                },
+                "operator".to_string(),
+            )
+            .expect("history write");
+        });
+        paused_rx
+            .recv_timeout(timeout)
+            .expect("writer paused after rewriting the envelope");
+        assert!(pending.is_file(), "the writer's journal is still pending");
+
+        let row = task_relations_row(runtime);
+        assert_eq!(
+            row.status,
+            WorkspaceDoctorStatus::Warning,
+            "{}",
+            row.message
+        );
+        assert!(
+            row.message.contains("audit incomplete") && row.message.contains(source.as_str()),
+            "{}",
+            row.message
+        );
+        assert!(row.remediation.is_some(), "{row:?}");
+        assert!(pending.is_file(), "the probe must not settle the journal");
+
+        release_tx.send(()).expect("allow pending.finish()");
+        writer.join().expect("join writer");
+    });
+    assert!(!pending.exists());
+
+    let row = task_relations_row(&runtime);
+    assert_eq!(row.status, WorkspaceDoctorStatus::Warning, "{row:?}");
+    assert!(
+        row.message.contains(&source) && row.message.contains("spawned_from"),
+        "{}",
+        row.message
+    );
+    assert!(!row.message.contains("audit incomplete"), "{}", row.message);
 }
 
 /// STD-01 §R31: the relation audit observes the registry. One that is gone
@@ -213,8 +301,7 @@ fn retired_graph_cleanup_unlinks_boundaries_without_following_them() {
     std::os::unix::fs::symlink(&outside, &shared_graph).expect("link shared graph");
 
     assert_eq!(
-        runtime
-            .remove_retired_graph_state()
+        remove_retired_graph_state(&runtime.local_root(), &runtime.shared_root())
             .expect("remove graph links"),
         2
     );
@@ -260,9 +347,7 @@ fn cleanup_preserves_a_lock_held_by_a_live_process() {
     assert_eq!(rc, 0, "hold lock: {}", std::io::Error::last_os_error());
 
     assert_eq!(
-        runtime
-            .remove_stale_lock_files()
-            .expect("clean stale locks"),
+        remove_stale_lock_files(runtime.paths()).expect("clean stale locks"),
         0
     );
     assert!(lock_path.exists(), "a held lock file must remain");
@@ -280,8 +365,9 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
     let backlog = |title: &str, tag: &str| {
         let file = format!("{title}.txt");
         fs::write(runtime.paths().repo_root.join(&file), "fixture\n").expect("context file");
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: "Browser-kit routing fixture.".to_string(),
                 acceptance_criteria: vec!["Doctor names the wait.".to_string()],
@@ -291,9 +377,10 @@ fn browser_kit_backlog_warns_while_ui_tasks_wait_for_this_hosts_kit() {
                 context_files: vec![format!("file:{file}")],
                 status: Some(orbit_types::task::TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .expect("add task")
-            .id
+            },
+        )
+        .expect("add task")
+        .id
     };
     let ui = backlog("ui", "ui");
     let topical = backlog("topical", "dashboard");
@@ -379,6 +466,10 @@ fn doctor_runtime_contracts() {
         (
             "task_relations_reports_a_canonical_dangling_edge_the_index_lost",
             task_relations_reports_a_canonical_dangling_edge_the_index_lost as fn(),
+        ),
+        (
+            "task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source",
+            task_relations_probe_warns_when_a_pending_writer_hides_the_dangling_source as fn(),
         ),
         (
             "task_relations_probe_reports_a_missing_registry_without_creating_it",

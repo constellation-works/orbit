@@ -3,7 +3,8 @@
 use chrono::Utc;
 use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::app::run::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -47,15 +48,17 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
         let child = jobs
             .insert_job_run("task_auto_pipeline", 1, Utc::now(), None, None)
             .unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Cancelled local drain candidate".into(),
                 plan: "Resume the existing candidate".into(),
                 complexity: TaskComplexity::Low,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(
                 &task.id,
@@ -121,7 +124,7 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
                 JobRunState::Cancelled
             );
         }
-        let task = runtime.get_task(&task.id).unwrap();
+        let task = task::get_task(&runtime, &task.id).unwrap();
         assert_eq!(
             task.status, expected,
             "forced cancellation must honor the task policy"

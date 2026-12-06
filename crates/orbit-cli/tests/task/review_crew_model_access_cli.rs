@@ -6,6 +6,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::{
@@ -24,6 +25,7 @@ use crate::review_after_landing_cli::{
 use crate::review_crew_os_cli::{escalated_hold_body, minted_crew, reclaim};
 
 const CONSUMER: &str = "delivery-code-review";
+
 const POOL_KEY: &str = "workflow.purpose_crews.review";
 
 /// A second crew on `muse-wonder`'s model: the same provider-model refusal
@@ -216,7 +218,7 @@ fn a_verified_refusal_from_another_task_keeps_its_model_out_of_the_next_batch() 
             .and_then(|state| state.active)
             .and_then(|active| active.action_id)
             .unwrap();
-        runtime.delete_task(&minted).unwrap();
+        task::delete_task(&runtime, &minted).unwrap();
     }
     assert_eq!(
         drawn.len(),

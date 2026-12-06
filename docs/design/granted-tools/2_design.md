@@ -66,12 +66,6 @@ operator authority, following the field-level authorization pattern of
   default it is a settings field and does not fork the body. The check is on
   the write call: the definition file itself is per-user checkout state, and
   a hand edit of it is not authority-checked.
-- **Run-bound tools are not grantable.** Crew memory's `orbit.memory.*`
-  tools are run-bound since 2026-11-21: a `granted_tools` or
-  `required_tools` naming one is refused, except on the dreaming task Orbit
-  mints itself. The earlier call-time read grant for `orbit.memory.show` and
-  `orbit.memory.history` was removed
-  ([crew memory design](../crew-memory/2_design.md) §6.3).
 - **Change window.** An operator may change the grant freely while the
   task is pre-dispatch (no run, claim or worktree exists for it). Once an
   attempt is dispatched, the grant is frozen for that attempt: widening it
@@ -147,7 +141,7 @@ neither an omitted entry nor a stale grantable classification can bypass a
 row that excludes `Agent`.
 
 Task creation and grant replacement both call `validate_granted_tools` in
-[`task/grants.rs`](../../../crates/orbit-core/src/application/task/grants.rs).
+[`task/grant.rs`](../../../crates/orbit-core/src/app/task/grant.rs).
 It refuses an always-operator-only tool, naming its governed row, and reuses
 the activity's exact-canonical, registered, agent-facing and enabled admission
 rule. Disabled grants fail at filing time, including a resubmitted unchanged
@@ -250,11 +244,11 @@ grantable tool is classified at grant time as *read/repeat-safe* or
 **Proposals and application (phase 5 decision).** The shapes live in
 [`task/mutation_proposal.rs`](../../../crates/orbit-types/src/task/mutation_proposal.rs);
 admission and application in
-[`task/mutation_proposals.rs`](../../../crates/orbit-core/src/application/task/mutation_proposals.rs).
+[`task/mutation_proposal.rs`](../../../crates/orbit-core/src/app/task/mutation_proposal.rs).
 
 - *Proposal.* The writer attaches `mutation-proposals/<name>.json` holding
   `{tool, input, rationale}`. `admit_task_artifact` in
-  [`update/artifacts.rs`](../../../crates/orbit-core/src/application/task/update/artifacts.rs)
+  [`update/artifacts.rs`](../../../crates/orbit-core/src/app/task/update/artifacts.rs)
   admits it only on an owner task update or start, when the task grants
   the tool, the tool is a grantable mutation, and an agent-only session
   passes `authorize_registered_tool` for that exact input. So a granted

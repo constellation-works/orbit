@@ -45,3 +45,5 @@ pins them in `.orbit/plugins.yaml`, per-checkout state that git ignores with the
 rest of `.orbit/`; a plugin tree is never vendored into a checkout.
 Golden input and output strings may use {{workspace}} and {{plugin_root}};
 expect.error.code matches a backend's structured error code.
+
+Details: the installed orbit skill reference `cli-command-details.md`.

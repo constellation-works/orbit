@@ -7,10 +7,7 @@
 //! the operator command's semantics (its screening, `--approve`, `--force`),
 //! which no MCP request can reach.
 
-use crate::app::resident;
-use std::collections::BTreeSet;
-
-use orbit_common::governance::authorization::agent_context_declared;
+use orbit_common::governance::authorization::{TASK_REPILOT_REMEDY, agent_context_declared};
 use orbit_common::governance::task::TASK_CLI_OPTIONS_PARAM;
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_raw_string, optional_string,
@@ -18,26 +15,29 @@ use orbit_common::protocol::tool_input::{
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    ExternalRef, Task, TaskHoldInput, TaskHoldText, TaskPriority, TaskStatus,
+    ExternalRef, NOT_BEFORE_FIELD, Task, TaskHoldInput, TaskHoldText, TaskStatus,
     is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
 
+use super::input::{
+    parse_artifacts, parse_assessed_task_complexity, parse_optional_not_before,
+    parse_optional_task_origin, parse_relations, parse_task_complexity, parse_task_type,
+};
+use super::pilot::{TaskPilotRefusal, TaskPilotSubmitError};
+use super::{TaskDispatchPort, TaskResidentTicket, ToolCaller};
 use crate::OrbitRuntime;
-use crate::app::resident::ResidentActionTicket;
-use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
-use crate::application::task::{
-    ContextCreationAuthorization, ScreenedTaskWrite, TaskAddParams, TaskFieldProjection,
-    TaskUpdateAuthority, TaskUpdateIdentity, TaskUpdateParams, TaskWriteResponsePolicy,
-    TaskWriteScreen, is_operator_rescue_close, screened_task_write_response_json,
+use crate::app::port::TaskJob;
+use crate::app::task::{self, parse_task_create_status, parse_task_status};
+use crate::app::task::{
+    ContextCreationAuthorization, TaskCreateCaller, TaskCreateInput, TaskUpdateParams,
 };
-
-use super::ToolCaller;
-use crate::adapter::tool_host::input::{
-    empty_string_to_none, optional_bool_alias, parse_artifacts, parse_assessed_task_complexity,
-    parse_optional_not_before, parse_optional_task_origin, parse_relations, parse_task_priority,
-    parse_task_status, parse_task_type,
+use crate::app::task::{
+    ScreenedTaskWrite, TaskFieldProjection, TaskUpdateAuthority, TaskUpdateIdentity,
+    TaskWriteResponsePolicy, TaskWriteScreen, is_operator_rescue_close,
+    screened_task_write_response_json,
 };
+use crate::app::tool_fields::{empty_string_to_none, optional_bool_alias, parse_task_priority};
 
 /// The CLI-only options `orbit task add` sends.
 const ADD_CLI_OPTIONS: &[&str] = &[
@@ -152,102 +152,65 @@ pub(super) fn add(
         // Creation was never bound to a reservation owner.
         None,
     );
-    let filed_by = caller.session_context.worker_invocation.as_ref();
     let empty = Value::Object(Map::new());
     let options = cli.unwrap_or(&empty);
-    let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
-    let (tags, hold) = match parse_hold(input)? {
-        Some(TaskHoldInput::Set(text)) => {
-            let tags = TaskHoldInput::Set(text.clone()).resolve_tags(tags, &[])?;
-            (tags, Some(text))
-        }
-        Some(TaskHoldInput::Release) => {
-            return Err(OrbitError::InvalidInput(
-                "hold must supply reason and until when creating a task".into(),
-            ));
-        }
-        None => (tags, None),
+    let create_input = TaskCreateInput {
+        parent_id: optional_string(options, "parent_id")?,
+        title,
+        description,
+        acceptance_criteria: optional_string_list_alias(input, &["acceptance_criteria"])?
+            .unwrap_or_default(),
+        dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?
+            .unwrap_or_default(),
+        relations: parse_relations(input)?.unwrap_or_default(),
+        tags: optional_csv_or_string_list_alias(input, &["tags"])?.unwrap_or_default(),
+        hold: parse_hold(input)?,
+        required_tools: optional_csv_or_string_list_alias(input, &["required_tools"])?
+            .unwrap_or_default(),
+        not_before: optional_raw_string(input, NOT_BEFORE_FIELD)?,
+        plan: optional_raw_string(options, "plan")?.unwrap_or_default(),
+        context_files: optional_csv_or_string_list_alias(input, &["context_files"])?
+            .unwrap_or_default(),
+        priority: optional_string(input, "priority")?
+            .map(|value| parse_task_priority("priority", &value))
+            .transpose()?,
+        complexity: parse_task_complexity(
+            "complexity",
+            &required_string(input, &["complexity"], "complexity")?,
+        )?,
+        task_type: optional_string(input, "type")?
+            .map(|value| parse_task_type("type", &value))
+            .transpose()?,
+        status: optional_string(options, "status")?
+            .map(|value| parse_task_create_status(&value))
+            .transpose()?,
+        external_refs: optional_string_list_alias(options, &["external_refs"])?
+            .unwrap_or_default()
+            .iter()
+            .map(|raw| ExternalRef::parse_key(raw))
+            .collect::<Result<Vec<_>, _>>()?,
+        // The operator command sends `--source-task` through the CLI
+        // options; the tool surface sends `source_task_id` directly.
+        // Only one path ever carries it, so the first present wins.
+        source_task_id: optional_string(options, "source_task_id")?
+            .or(optional_string(input, "source_task_id")?),
+        crew: optional_string(input, "crew")?,
+        orchestrator: optional_string(input, "orchestrator")?,
+        orchestrator_model: optional_string(input, "orchestrator_model")?,
+        origin: parse_optional_task_origin(input, "origin")?,
     };
-    let written = runtime.add_task_screened(
-        TaskAddParams {
-            parent_id: optional_string(options, "parent_id")?,
-            title,
-            description,
-            acceptance_criteria: optional_string_list_alias(input, &["acceptance_criteria"])?
-                .unwrap_or_default(),
-            dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?
-                .unwrap_or_default(),
-            relations: parse_relations(input)?.unwrap_or_default(),
-            tags: tags.unwrap_or_default(),
-            hold,
-            required_tools: optional_csv_or_string_list_alias(input, &["required_tools"])?
-                .unwrap_or_default(),
-            // Reaching here with a grant means the tool chokepoint admitted
-            // this caller as an operator.
-            granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?
-                .unwrap_or_default(),
-            requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?
-                .unwrap_or_default(),
-            not_before: parse_optional_not_before(input)?.flatten(),
-            plan: optional_raw_string(options, "plan")?.unwrap_or_default(),
-            comment: filed_by.map(|binding| {
-                format!(
-                    "Filed by a claimed worker: claim {}, run {} on machine {}.",
-                    binding.claim_id, binding.bound_run_id, binding.execution.machine_id
-                )
-            }),
-            context_files: optional_csv_or_string_list_alias(input, &["context_files"])?
-                .unwrap_or_default(),
-            priority: optional_string(input, "priority")?
-                .map(|value| parse_task_priority("priority", &value))
-                .transpose()?
-                .unwrap_or(TaskPriority::Medium),
-            complexity: parse_assessed_task_complexity(
-                "complexity",
-                &required_string(input, &["complexity"], "complexity")?,
-            )?,
-            task_type: optional_string(input, "type")?
-                .map(|value| parse_task_type("type", &value))
-                .transpose()?,
-            status: optional_string(options, "status")?
-                .map(|value| creation_status(&value))
-                .transpose()?,
-            system_created: false,
-            external_refs: optional_string_list_alias(options, &["external_refs"])?
-                .unwrap_or_default()
-                .iter()
-                .map(|raw| ExternalRef::parse_key(raw))
-                .collect::<Result<Vec<_>, _>>()?,
-            // The operator command sends `--source-task` through the CLI
-            // options; the tool surface sends `source_task_id` directly.
-            // Only one path ever carries it, so the first present wins.
-            source_task_id: optional_string(options, "source_task_id")?
-                .or(optional_string(input, "source_task_id")?),
-            crew: optional_string(input, "crew")?,
-            crew_source: None,
-            orchestrator: optional_string(input, "orchestrator")?,
-            orchestrator_model: optional_string(input, "orchestrator_model")?,
-            origin: parse_optional_task_origin(input, "origin")?,
-            rule_fingerprint: None,
-            context_creation: ContextCreationAuthorization::default(),
-            creation_decision: None,
-        },
-        &screen,
-        caller.agent,
-        caller.model,
-    )?;
+    let caller_inputs = TaskCreateCaller::Tool {
+        // Reaching here with a grant means the tool chokepoint admitted
+        // this caller as an operator.
+        granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?
+            .unwrap_or_default(),
+        requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?
+            .unwrap_or_default(),
+        worker_invocation: caller.session_context.worker_invocation.as_ref(),
+    };
+    let params = task::assemble_task_add_params(create_input, caller_inputs)?;
+    let written = task::add_task_screened(runtime, params, &screen, caller.agent, caller.model)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
-}
-
-/// A status a task may be created in.
-fn creation_status(value: &str) -> Result<TaskStatus, OrbitError> {
-    let status = parse_task_status("status", value)?;
-    match status {
-        TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Someday => Ok(status),
-        _ => Err(OrbitError::InvalidInput(format!(
-            "a task cannot be created in status '{status}'; use proposed, backlog or someday"
-        ))),
-    }
 }
 
 pub(super) fn update(
@@ -255,7 +218,7 @@ pub(super) fn update(
     caller: ToolCaller<'_>,
     input: &Value,
     operator: bool,
-    resident_ticket: Option<&ResidentActionTicket>,
+    resident_ticket: Option<&dyn TaskResidentTicket>,
 ) -> Result<TaskWriteOutput, OrbitError> {
     let status = input.get("status").and_then(Value::as_str).map(str::trim);
     if let Some(ticket) = resident_ticket
@@ -267,15 +230,11 @@ pub(super) fn update(
             .map(|value| parse_task_status("status", &value))
             .transpose()?;
         let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
-        return runtime.with_task_write_locked(&id, || {
-            let current = runtime.get_task(&id)?;
-            let audit = resident::resident_task_update_audit(
-                runtime,
-                ticket,
-                &current,
-                status,
-                tags.as_deref(),
-            )?;
+        return task::with_task_write_locked(runtime, &id, || {
+            let current = task::get_task(runtime, &id)?;
+            let audit = ticket.task_update_audit(&current, status, tags.as_deref(), &|task| {
+                task::pilot::resident_promotion_assessment(runtime, task)
+            })?;
             if let Some(audit) = audit {
                 reject_fields_for_approval_transition(input)?;
                 let response_fields = write_response_fields(input)?;
@@ -285,7 +244,8 @@ pub(super) fn update(
                 };
                 // The locked audit already established that this proposal
                 // has a clean pilot. Approval needs no advisory read.
-                let task = runtime.transition_task_to_backlog_with_identity(
+                let task = task::transition_task_to_backlog_with_identity(
+                    runtime,
                     &id,
                     optional_string(input, "note")?,
                     Some(comment),
@@ -312,9 +272,9 @@ fn update_tool_task(
     runtime
         .admit_operator_operation("orbit.task.repilot", caller.session_context)
         .map_err(|error| match error {
-            OrbitError::CapabilityDenied(message) => OrbitError::CapabilityDenied(format!(
-                "{message} An operator can run `orbit task repilot <task-id>` on the owning workspace outside a managed activity."
-            )),
+            OrbitError::CapabilityDenied(message) => {
+                OrbitError::CapabilityDenied(format!("{message} {TASK_REPILOT_REMEDY}"))
+            }
             other => other,
         })?;
     let id = required_string(input, &["id"], "id")?;
@@ -350,10 +310,11 @@ fn update_tool_task(
             // next automatic preparation pass, so do not submit a duplicate
             // run here. Selector-only edits are not enough to reopen a clean
             // assessment and must keep the live-pilot refusal.
-            let pilot_check = crate::app::run::check_explicit_task_pilot(runtime, &id);
+            let job = TaskJob(runtime);
+            let pilot_check = job.explicit_pilot_preflight(&id);
             let defer_to_next_pass = match &pilot_check {
                 Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
-                    let task = runtime.get_task(&id)?;
+                    let task = task::get_task(runtime, &id)?;
                     task_pilot_meaning_changed(&task, input)?
                 }
                 _ => false,
@@ -366,7 +327,7 @@ fn update_tool_task(
                 .ok_or_else(|| OrbitError::Execution("repilot update repeated its write".into()))?;
             let written = update_without_repilot(runtime, caller, input, operator)?;
             if !defer_to_next_pass {
-                crate::app::run::submit_explicit_task_pilot(runtime, &id, None, trigger.clone())
+                job.request_explicit_task_pilot(&id, None, trigger.clone(), Default::default())
                     .map_err(|error| {
                         OrbitError::Execution(format!(
                             "Task edits were saved, but the pilot request failed: {error}"
@@ -424,18 +385,19 @@ fn update_without_repilot(
     if let Some(target) = requested_status
         && matches!(target, TaskStatus::Backlog | TaskStatus::InProgress)
     {
-        // Status for the lifecycle gate is one keyed envelope, not a bundle
-        // read. The locked update reads the task itself.
+        // Status for the lifecycle gate is one keyed envelope under the
+        // bundle's shared lock, waiting for any active writer to settle
+        // rather than treating an in-flight write as absent. The locked
+        // update reads the task itself.
         let current = runtime
             .stores()
             .tasks()
-            .task_envelopes_for_ids(&BTreeSet::from([id.clone()]))?
-            .into_iter()
-            .next()
+            .task_envelope(&id)?
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, id.clone()))?;
         if let Some(kind) = guarded_lifecycle_write(current.status, target, input, operator)? {
             let written = match kind {
-                GuardedLifecycleWrite::Approve => runtime.transition_task_to_backlog_screened(
+                GuardedLifecycleWrite::Approve => task::transition_task_to_backlog_screened(
+                    runtime,
                     &id,
                     optional_string(input, "note")?,
                     optional_string(input, "comment")?,
@@ -445,7 +407,8 @@ fn update_without_repilot(
                 GuardedLifecycleWrite::Start => {
                     let mut params = task_update_params_from_input(input, requested_status)?;
                     params.trusted_artifact_origin = origin.clone();
-                    runtime.start_task_screened(
+                    task::start_task_screened(
+                        runtime,
                         &id,
                         params,
                         &screen,
@@ -462,7 +425,7 @@ fn update_without_repilot(
     let mut params = task_update_params_from_input(input, requested_status)?;
     params.trusted_artifact_origin = origin;
     let written =
-        runtime.update_task_screened_for_tool(&id, params, &screen, agent, model, note)?;
+        task::update_task_screened_for_tool(runtime, &id, params, &screen, agent, model, note)?;
     screened_write_response(runtime, &written, response_fields.as_ref())
 }
 
@@ -487,7 +450,8 @@ fn cli_update(
     let note = optional_string(input, "note")?;
     if optional_bool_alias(options, &["approve"])?.unwrap_or(false) {
         reject_fields_for_approve(input)?;
-        let written = runtime.approve_task_screened(
+        let written = task::approve_task_screened(
+            runtime,
             &id,
             note,
             optional_string(input, "comment")?,
@@ -514,7 +478,8 @@ fn cli_update(
     } else {
         TaskUpdateAuthority::Lifecycle
     };
-    let written = runtime.update_task_screened_with_note(
+    let written = task::update_task_screened_with_note(
+        runtime,
         &id,
         params,
         &write_screen(
@@ -584,7 +549,8 @@ pub(super) fn artifact_put(
         caller.reservation_owner,
     );
     let written = if native_operator {
-        runtime.update_task_screened(
+        task::update_task_screened(
+            runtime,
             &id,
             params,
             &screen,
@@ -593,7 +559,8 @@ pub(super) fn artifact_put(
             caller.model,
         )?
     } else {
-        runtime.update_task_screened_for_tool(
+        task::update_task_screened_for_tool(
+            runtime,
             &id,
             params,
             &screen,

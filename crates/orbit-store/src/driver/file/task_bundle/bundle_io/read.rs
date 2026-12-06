@@ -13,12 +13,13 @@ use std::path::Path;
 
 use super::super::migrations as task_migrations;
 use super::super::types::{TaskBundleV2, TaskSearchDocs};
+use crate::driver::file::task_bundle::artifact_blob::BlobReadError;
 use crate::driver::file::task_bundle::bundle_io::artifacts::ArtifactPayloadCheck;
 use crate::driver::file::task_bundle::bundle_io::artifacts::read_artifact_manifest;
 use crate::driver::file::task_bundle::bundle_io::commit;
 use crate::driver::file::task_bundle::bundle_io::jsonl::read_task_comments;
 use crate::driver::file::task_bundle::bundle_io::jsonl::read_task_events;
-use crate::fs::yaml::parse_yaml_with;
+use crate::driver::file::yaml::parse_yaml_with;
 
 /// Canonical full-bundle read: parse every sidecar and hash every artifact blob.
 pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
@@ -58,7 +59,7 @@ pub(crate) fn read_artifact_manifest_at(
                 expected_task_id.clone(),
             ));
         }
-        read_artifact_manifest(bundle_dir, ArtifactPayloadCheck::Defer)
+        read_artifact_manifest(bundle_dir, ArtifactPayloadCheck::Defer).map_err(Into::into)
     })();
     manifest.map_err(|error| corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error))
 }
@@ -91,8 +92,12 @@ fn read_bundle_at_with(
     payloads: ArtifactPayloadCheck,
 ) -> Result<TaskBundleV2, OrbitError> {
     let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
-    read_bundle_for_id(bundle_dir, &expected_task_id, payloads)
-        .map_err(|error| corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error))
+    read_bundle_for_id(bundle_dir, &expected_task_id, payloads).map_err(|error| match error {
+        BlobReadError::OutsideRoot(_) => error.into(),
+        BlobReadError::Other(error) => {
+            corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error)
+        }
+    })
 }
 
 /// Read only a bundle's event log, for a history read.
@@ -105,6 +110,36 @@ fn read_bundle_at_with(
 /// writer could interleave with.
 pub(crate) fn read_events_at(bundle_dir: &Path) -> Result<Option<Vec<TaskEventRowV2>>, OrbitError> {
     read_sidecar_at(bundle_dir, TASK_EVENTS_FILE_NAME, read_task_events)
+}
+
+/// Read a bundle's committed event log without taking its bundle lock.
+///
+/// Unlike [`read_events_at`], which returns `None` when a pending write is
+/// recorded so settled sidecar readers recover first, this reads the committed
+/// prefix recorded by `.pending-write.yaml`, including after envelope publication,
+/// or the full log when no pending write applies. Missing
+/// envelopes, unreadable logs, and corrupt pending records still fail.
+pub(crate) fn read_committed_events_at(
+    bundle_dir: &Path,
+) -> Result<Vec<TaskEventRowV2>, OrbitError> {
+    let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
+    let events = || {
+        if !bundle_dir.join(TASK_ENVELOPE_FILE_NAME).is_file() {
+            return Err(OrbitError::not_found(
+                NotFoundKind::Task,
+                expected_task_id.clone(),
+            ));
+        }
+        if let Some(events_len) = commit::pending_committed_events_len(bundle_dir)? {
+            return commit::read_pending_events_prefix(bundle_dir, events_len);
+        }
+        let events = read_task_events(&bundle_dir.join(TASK_EVENTS_FILE_NAME))?;
+        if let Some(events_len) = commit::pending_committed_events_len(bundle_dir)? {
+            return commit::read_pending_events_prefix(bundle_dir, events_len);
+        }
+        Ok(events)
+    };
+    events().map_err(|error| corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error))
 }
 
 /// [`read_events_at`] for the comment log.
@@ -142,11 +177,6 @@ fn corrupt_unless_missing_or_io(
     task_id: String,
     error: OrbitError,
 ) -> OrbitError {
-    // An escaping artifact symlink is a containment refusal, not damaged
-    // declared bytes. Wrapping it would hide the stable client error.
-    if crate::fs::path_safety::is_artifact_containment_refusal(&error) {
-        return error;
-    }
     match error {
         OrbitError::NotFound {
             kind: NotFoundKind::Task,
@@ -216,7 +246,7 @@ pub(super) fn read_bundle_for_id(
     bundle_dir: &Path,
     expected_task_id: &str,
     payloads: ArtifactPayloadCheck,
-) -> Result<TaskBundleV2, OrbitError> {
+) -> Result<TaskBundleV2, BlobReadError> {
     let mut bundle = TaskBundleV2 {
         envelope: read_envelope_for_id(bundle_dir, expected_task_id)?,
         description: read_required_text(&bundle_dir.join(TASK_DESCRIPTION_FILE_NAME))?,

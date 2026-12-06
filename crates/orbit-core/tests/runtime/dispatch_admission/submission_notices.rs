@@ -2,14 +2,17 @@
 //! what a drain stop returns. CLI, MCP and the dashboard render the same
 //! `submission_notices` and `DrainAdmissionsStopResult::to_json`.
 
-use std::path::Path;
-
 use chrono::Utc;
-use orbit_core::app::run::{SubmissionKind, SubmissionNotices};
+use orbit_core::app::run::{
+    AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionSource, Command,
+    SubmissionKind, SubmissionNotices,
+};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::HostEnvironment;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::TempDir;
 
 use super::{PressureProbe, Seed, as_operator, running_run, seed};
@@ -225,10 +228,434 @@ fn an_mcp_stop_returns_the_shared_projection() {
     );
 }
 
+fn local_drain_start(
+    runtime: &OrbitRuntime,
+    slots: u32,
+    profile: AutoDrainSubmissionProfile,
+) -> Value {
+    match profile {
+        AutoDrainSubmissionProfile::Tool => {
+            let workspace = runtime.workspace_id().unwrap();
+            orbit_core::test_support::EngineHost::new(runtime)
+                .run_tool_with_context(
+                    "orbit.workflow.auto",
+                    json!({
+                        "workspace": workspace,
+                        "action": "start",
+                        "for_seconds": 60,
+                        "concurrency": slots,
+                    }),
+                    orbit_tools::ToolContext {
+                        session_context: orbit_types::tool::ToolSessionContext {
+                            transport: Some(orbit_types::tool::McpTransport::Local),
+                            origin_session_id: Some("pilot-note-fixture".into()),
+                            effective_capabilities: std::collections::BTreeSet::from([
+                                orbit_types::tool::McpCapability::Operator,
+                            ]),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .expect("start Tool-profile drain")
+        }
+        AutoDrainSubmissionProfile::Cli => {
+            let core = orbit_core::composition::core_for_command(runtime.clone());
+            orbit_core::app::run::exec(
+                &core,
+                Command::auto(
+                    AutoDrainRequest {
+                        for_seconds: Some(60),
+                        max_active_leaf_runs: Some(slots),
+                        actor: Some("fixture"),
+                        trigger: orbit_types::workflow::JobRunTrigger::cli(),
+                        ..Default::default()
+                    },
+                    profile,
+                ),
+            )
+            .expect("start CLI-profile drain")
+            .value
+            .to_json()
+        }
+        AutoDrainSubmissionProfile::Http => {
+            let core = orbit_core::composition::core_for_service(runtime.clone());
+            orbit_core::app::run::exec(
+                &core,
+                Command::dashboard_auto(AutoDrainRequest {
+                    for_seconds: Some(60),
+                    max_active_leaf_runs: Some(slots),
+                    actor: Some("fixture"),
+                    trigger: orbit_types::workflow::JobRunTrigger::dashboard(),
+                    ..Default::default()
+                }),
+            )
+            .expect("start HTTP-profile drain")
+            .value
+            .to_json()
+        }
+    }
+}
+
+/// One local drain start under an owned substitute worker. The guard settles
+/// the launched worker and its startup observer before the fixture workspace
+/// goes, on a passing run, a failed receipt assertion or a start that errors
+/// after launch; when settling fails it keeps the workspace. `started`
+/// receives the workspace root and run ID as soon as the start returns.
+fn check_drain_receipt_pilot_note(
+    profile: AutoDrainSubmissionProfile,
+    slots: u32,
+    expected_note: bool,
+    started: &mut Option<(std::path::PathBuf, String)>,
+) {
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    orbit_common::fs::io::atomic_write_text(
+        &jobs.join("workspace_auto_pipeline.yaml"),
+        include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+    )
+    .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+
+    let receipt = local_drain_start(&runtime, slots, profile);
+    let run_id = receipt["run_id"].as_str().expect("started run id");
+    *started = Some((root.path().to_path_buf(), run_id.to_string()));
+    let notes = receipt["note"].as_str().unwrap_or_default();
+    let has_pilot_note = notes
+        .lines()
+        .any(|note| note.starts_with("Task pilot is off:"));
+    assert_eq!(
+        has_pilot_note, expected_note,
+        "{profile:?} start with {slots} slots: {receipt:#}"
+    );
+    owned.release_and_wait(&[run_id.to_string()]);
+}
+
+/// Local drain receipts use their recorded slot count for the task-pilot-off note.
+fn drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note() {
+    for profile in [
+        AutoDrainSubmissionProfile::Cli,
+        AutoDrainSubmissionProfile::Tool,
+        AutoDrainSubmissionProfile::Http,
+    ] {
+        for (slots, expected_note) in [(1, false), (3, true)] {
+            check_drain_receipt_pilot_note(profile, slots, expected_note, &mut None);
+        }
+    }
+}
+
+/// A receipt assertion that fails after the launch unwinds through the guard,
+/// which settles the worker and observer, so the fixture workspace is gone
+/// afterwards rather than kept for a worker still using it.
+fn a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes() {
+    let mut started = None;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // One slot carries no pilot note, so expecting one fails the receipt.
+        check_drain_receipt_pilot_note(AutoDrainSubmissionProfile::Tool, 1, true, &mut started);
+    }));
+    assert!(unwound.is_err(), "the wrong pilot-note expectation fails");
+    let (root, run_id) = started.expect("the drain started before the assertion failed");
+    assert!(
+        !root.exists(),
+        "a settled worker releases the workspace of {run_id}"
+    );
+}
+
+/// Admit a local drain with `slots` (explicit `Some` or implicit `None`) on a
+/// runtime whose job catalog holds the shipped default, returning the invoke
+/// receipt inputs and the catalog path so a test can break the catalog
+/// between admission and the receipt rebuild.
+fn admit_local_drain_for_receipt_rebuild(
+    runtime: &OrbitRuntime,
+    slots: Option<u32>,
+) -> orbit_core::app::run::PipelineInvokeResult {
+    orbit_core::app::run::submit_workspace_auto_run(
+        runtime,
+        AutoDrainRequest {
+            for_seconds: Some(60),
+            max_active_leaf_runs: slots,
+            actor: Some("fixture"),
+            trigger: orbit_types::workflow::JobRunTrigger::cli(),
+            ..Default::default()
+        },
+    )
+    .expect("admit local drain")
+}
+
+/// [ORB-31111] An explicit MCP Tool ceiling survives a catalog reread
+/// failure after admission: the persisted run input already carries the
+/// ceiling, so the receipt still returns the admitted run ID.
+fn tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission() {
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    let catalog_path = jobs.join("workspace_auto_pipeline.yaml");
+    orbit_common::fs::io::atomic_write_text(
+        &catalog_path,
+        include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+    )
+    .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+
+    let invoke = admit_local_drain_for_receipt_rebuild(&runtime, Some(1));
+
+    // Break the catalog only after admission committed the run.
+    std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
+    assert!(
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        "catalog must be unreadable for the receipt rebuild"
+    );
+
+    let receipt = orbit_core::test_support::auto_drain_submission_receipt(
+        &runtime,
+        &invoke,
+        AutoDrainSubmissionSource::Local,
+        AutoDrainSubmissionProfile::Tool,
+    )
+    .expect("Tool receipt still returns the admitted run");
+    assert_eq!(receipt.run_id, invoke.run_id);
+    let rendered = receipt.to_json();
+    assert_eq!(rendered["run_id"], serde_json::json!(invoke.run_id));
+    assert!(
+        !receipt
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("could not read recorded drain limit")),
+        "explicit ceiling needs no catalog reread: {receipt:#?}"
+    );
+    assert!(
+        !rendered["note"]
+            .as_str()
+            .unwrap_or_default()
+            .lines()
+            .any(|note| note.starts_with("Task pilot is off:")),
+        "single-slot explicit start adds no pilot-off note: {rendered:#}"
+    );
+    owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
+}
+
+/// [ORB-31111] A notice-only slot lookup that fails after admission stays
+/// best-effort (STD-02 R31): the MCP start still succeeds, and the lookup
+/// failure is observable as a receipt warning (R32).
+fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    let catalog_path = jobs.join("workspace_auto_pipeline.yaml");
+    orbit_common::fs::io::atomic_write_text(
+        &catalog_path,
+        include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+    )
+    .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+
+    let invoke = admit_local_drain_for_receipt_rebuild(&runtime, None);
+
+    std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
+    assert!(
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        "catalog must be unreadable for the receipt rebuild"
+    );
+
+    let receipt = orbit_core::test_support::auto_drain_submission_receipt(
+        &runtime,
+        &invoke,
+        AutoDrainSubmissionSource::Local,
+        AutoDrainSubmissionProfile::Tool,
+    )
+    .expect("Tool receipt stays successful when the slot lookup fails");
+    assert_eq!(receipt.run_id, invoke.run_id);
+    assert!(
+        receipt
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("could not read recorded drain limit")),
+        "catalog failure must be observable: {receipt:#?}"
+    );
+    let rendered = receipt.to_json();
+    assert_eq!(rendered["run_id"], serde_json::json!(invoke.run_id));
+    assert!(
+        rendered["warning"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not read recorded drain limit"),
+        "Tool JSON must surface the lookup failure: {rendered:#}"
+    );
+    owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
+}
+
+/// [ORB-31111] The CLI receipt's recorded-slot lookup that fails after
+/// admission stays best-effort (STD-02 R31): the start still succeeds, the
+/// failure is observable as a receipt warning (R32), and the CLI JSON carries
+/// that warning.
+fn cli_receipt_reports_recorded_slot_failure_and_still_succeeds() {
+    let (root, runtime, repo) = super::runtime();
+    let root = std::sync::Arc::new(root);
+    let jobs = root.path().join("home/.orbit/resources/jobs");
+    orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+    let catalog_path = jobs.join("workspace_auto_pipeline.yaml");
+    orbit_common::fs::io::atomic_write_text(
+        &catalog_path,
+        include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml"),
+    )
+    .unwrap();
+    let mut owned =
+        crate::worker_fixture::install_owned_workers(&root.path().join("release-workers"), repo);
+    owned.retain_workspace(root.clone());
+
+    let invoke = admit_local_drain_for_receipt_rebuild(&runtime, None);
+
+    std::fs::write(&catalog_path, "::: not yaml :::\n\t: : :\n").unwrap();
+    assert!(
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "workspace_auto_pipeline").is_err(),
+        "catalog must be unreadable for the receipt rebuild"
+    );
+
+    let receipt = orbit_core::test_support::auto_drain_submission_receipt(
+        &runtime,
+        &invoke,
+        AutoDrainSubmissionSource::Local,
+        AutoDrainSubmissionProfile::Cli,
+    )
+    .expect("CLI receipt stays successful when the slot lookup fails");
+    assert_eq!(receipt.run_id, invoke.run_id);
+    assert!(
+        receipt
+            .warnings()
+            .iter()
+            .any(|warning| warning.contains("could not read recorded drain limit")),
+        "catalog failure must be observable: {receipt:#?}"
+    );
+    let rendered = receipt.to_json();
+    assert_eq!(rendered["run_id"], serde_json::json!(invoke.run_id));
+    assert!(
+        rendered["warning"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not read recorded drain limit"),
+        "CLI JSON must surface the lookup failure: {rendered:#}"
+    );
+    owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
+}
+
+/// [ORB-31112] An omitted concurrency override inherits the catalog ceiling
+/// for the Tool pilot-off note, whether the catalog quotes it or not. An
+/// explicit integer override still wins over the catalog.
+fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
+    fn tool_pilot_note_present(catalog_literal: &str, explicit: Option<u32>) -> bool {
+        let (root, runtime, repo) = super::runtime();
+        let root = std::sync::Arc::new(root);
+        let jobs = root.path().join("home/.orbit/resources/jobs");
+        orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
+        let shipped = include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml");
+        let patched = shipped.replacen(
+            "    max_active_leaf_runs: 5",
+            &format!("    max_active_leaf_runs: {catalog_literal}"),
+            1,
+        );
+        assert_ne!(
+            patched, shipped,
+            "catalog ceiling literal was not replaced for {catalog_literal}"
+        );
+        orbit_common::fs::io::atomic_write_text(
+            &jobs.join("workspace_auto_pipeline.yaml"),
+            &patched,
+        )
+        .unwrap();
+        // Each launch owns its workers: the guard retains the workspace and
+        // settles the worker plus its startup observer before the root can go,
+        // on success and on unwind after launch.
+        let mut owned = crate::worker_fixture::install_owned_workers(
+            &root.path().join("release-workers"),
+            repo,
+        );
+        owned.retain_workspace(root.clone());
+        let invoke = admit_local_drain_for_receipt_rebuild(&runtime, explicit);
+        let receipt = orbit_core::test_support::auto_drain_submission_receipt(
+            &runtime,
+            &invoke,
+            AutoDrainSubmissionSource::Local,
+            AutoDrainSubmissionProfile::Tool,
+        )
+        .expect("Tool receipt for catalog-ceiling pilot note");
+        let rendered = receipt.to_json();
+        let notes = rendered["note"].as_str().unwrap_or_default().to_string();
+        let has_note = notes
+            .lines()
+            .any(|note| note.starts_with("Task pilot is off:"));
+        assert_eq!(
+            has_note,
+            receipt
+                .notes()
+                .iter()
+                .any(|note| note.starts_with("Task pilot is off:")),
+            "rendered note and receipt notes agree for catalog {catalog_literal} explicit {explicit:?}: {rendered:#}"
+        );
+        owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
+        has_note
+    }
+
+    for (literal, expected, label) in [
+        ("3", true, "numeric three"),
+        ("\"3\"", true, "quoted three"),
+        ("1", false, "numeric one"),
+        ("\"1\"", false, "quoted one"),
+        // [ORB-31151] A present-but-empty catalog default is the admission
+        // default (five slots), so the pilot-off note matches the default.
+        ("null", true, "null default sentinel"),
+        ("\"\"", true, "empty-string default sentinel"),
+        ("\"   \"", true, "whitespace-only default sentinel"),
+        // [ORB-31176] A quoted null renders to the characters `null`, which
+        // `render_value` reparses as JSON null before admission, so it
+        // resolves to the five-slot default like literal null does.
+        ("\"null\"", true, "quoted null default sentinel"),
+        ("\" null \"", true, "whitespace-padded quoted null sentinel"),
+    ] {
+        assert_eq!(
+            tool_pilot_note_present(literal, None),
+            expected,
+            "omitted override with catalog {label}"
+        );
+    }
+
+    assert!(
+        tool_pilot_note_present("1", Some(3)),
+        "explicit 3 over catalog 1 notes the pilot is off"
+    );
+    assert!(
+        tool_pilot_note_present("\"1\"", Some(3)),
+        "explicit 3 over quoted catalog 1 notes the pilot is off"
+    );
+    assert!(
+        !tool_pilot_note_present("3", Some(1)),
+        "explicit 1 over catalog 3 suppresses the note"
+    );
+    assert!(
+        !tool_pilot_note_present("\"3\"", Some(1)),
+        "explicit 1 over quoted catalog 3 suppresses the note"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     each_submission_kind_carries_its_notices_scenarios,
     each_submission_kind_carries_its_notices,
     a_validation_environment_warning_reaches_every_kind,
-    an_mcp_stop_returns_the_shared_projection
+    an_mcp_stop_returns_the_shared_projection,
+    drain_receipt_profiles_use_recorded_slots_for_the_task_pilot_note,
+    a_failed_receipt_assertion_settles_the_worker_before_the_workspace_goes,
+    tool_receipt_keeps_run_id_when_catalog_unreadable_after_admission,
+    tool_receipt_reports_notice_only_limit_failure_and_still_succeeds,
+    cli_receipt_reports_recorded_slot_failure_and_still_succeeds,
+    omitted_override_inherits_catalog_ceiling_for_tool_pilot_note
 );

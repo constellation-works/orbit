@@ -14,23 +14,28 @@ use serde_json::{Value, json};
 
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
+use super::fresh::{admit_derived_answer, evaluate_derived_answer};
 use super::resident::resident_triage_refusal;
 use super::{
     CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, PluginApplyCall, decision_comment,
     ensure_request_answerable,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
-use crate::app::task::decision::handoff_landing::land_handoff_decision;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TaskUpdateParams;
+use crate::app::task::TriageTarget;
+use crate::app::task::decision::handoff_landing::admit_handoff_landing;
+use crate::app::task::decision::listing::find_decision_request;
+use crate::app::task::decision::query::local_task_decision_requests;
+use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::PilotAdmissionHold;
-use crate::app::task::{get_decision_request, get_task_decision_requests};
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::TaskUpdateParams;
-use crate::application::task::is_application_consent_actor;
-use crate::application::task::{
-    TaskJobPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort, TaskReviewPort, TriageTarget,
+use crate::app::task::{
+    TaskDispatchPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort, TaskReviewPort,
 };
+use crate::app::task::{get_decision_request, get_task_decision_requests};
 
 /// Longest one-line apply outcome summary a `decision_applied` entry keeps.
 const APPLY_SUMMARY_MAX_CHARS: usize = 300;
@@ -198,14 +203,40 @@ pub(super) fn answer_decision_request_admitted(
             format!("no decision request `{request_id}` in this workspace"),
         )
     };
-    // The workspace scan only locates the request's task. Its state,
+    // The local lookup only locates the request's task. Its state,
     // binding, expiry and allowed answers are judged again below on a
     // fresh read under that task's write lock, which the gate's effect
     // and the `decision_answered` record share: a task edit that lands
     // after this lookup supersedes the request before anything applies.
-    let task_id = get_decision_request(rt, request_id)?
-        .ok_or_else(not_found)?
-        .task_id;
+    // A landing answer merges with the lock released: its refreshed-head
+    // review, which may fetch, is judged before the admission lock and again
+    // before the pre-merge fence. Each lock only re-checks local inputs, and
+    // the completion write takes the lock again after the merge.
+    let (task_id, _) = find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
+    // An answer derived from candidate, review or forge evidence is judged
+    // eligible from fresh evidence now, with no lock held, whatever the
+    // caller last saw; the lock below admits it only on unchanged inputs.
+    let derived = evaluate_derived_answer(rt, &task_id, request_id, answer_id)?;
+    // The landing review, including any refreshed-head fetch, is captured
+    // before the lock. The checkpoint below can still change local records;
+    // the lock re-checks them and does not fetch.
+    let landing_review = match derived.as_ref() {
+        Some(derived)
+            if derived
+                .answer
+                .option
+                .as_ref()
+                .is_some_and(|option| option.action == Some(DecisionAction::Land)) =>
+        {
+            Some({
+                let task = task::get_task(rt, &task_id)?;
+                let head = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.head_sha);
+                crate::app::port::TaskReview(rt)
+                    .prepare_handoff_landing_review(&task, head.as_deref())?
+            })
+        }
+        _ => None,
+    };
     #[cfg(feature = "test-support")]
     answer_checkpoint::notify();
     let note = note
@@ -214,13 +245,38 @@ pub(super) fn answer_decision_request_admitted(
     let mut answered = None;
     let mut deferred = None;
     let mut plugin_apply = None;
+    let mut landing = None;
+    // The resolution an answer records. A landing answer composes it in its
+    // completion write, after the merge, so its time is the completion's.
+    let compose = |request_id: &str, apply: Option<DecisionApplyRecord>| {
+        let now = chrono::Utc::now();
+        let resolution = DecisionResolution {
+            request_id: request_id.to_string(),
+            answer_id: answer_id.to_string(),
+            answered_by: actor_label.clone(),
+            provenance: provenance.clone(),
+            note: note.clone(),
+            answered_at: now,
+            precedent: None,
+            model: None,
+            confirmation: None,
+            apply,
+        };
+        let entry = TaskHistoryEntry::new(now, actor_label.clone(), DECISION_ANSWERED_EVENT)
+            .with_note(serde_json::to_string(&resolution).ok())
+            .with_operation_id(Some(request_id.to_string()));
+        (resolution, entry)
+    };
     rt.stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
-            let request = get_task_decision_requests(rt, &task_id)?
-                .into_iter()
-                .find(|candidate| candidate.id == request_id)
-                .ok_or_else(not_found)?;
+            // Local records only. A landing review's fetch already ran; this
+            // lock re-checks the receipt head, certificate identity and digest.
+            let local = local_task_decision_requests(rt, &task_id)?;
+            let inputs = local.inputs.clone();
+            let request =
+                admit_derived_answer(local, &task_id, request_id, answer_id, derived.as_ref())?
+                    .ok_or_else(not_found)?;
             ensure_request_answerable(&request, answer_id)?;
             admit(&request)?;
             let chosen_option = request
@@ -228,73 +284,49 @@ pub(super) fn answer_decision_request_admitted(
                 .iter()
                 .find(|answer| answer.id == answer_id)
                 .and_then(|answer| answer.option.as_ref());
-            let lands_handoff =
-                chosen_option.is_some_and(|option| option.action == Some(DecisionAction::Land));
+            if chosen_option.is_some_and(|option| option.action == Some(DecisionAction::Land)) {
+                // Judge every local refusal now; the forge calls and the
+                // merge run once this lock is released. The refreshed-head
+                // fetch already ran; `review` is that judgement.
+                let Some(review) = landing_review.as_ref() else {
+                    return Err(crate::app::task::decision::handoff_landing::handoff_answer_refused(
+                        "required pre-landing review has not settled for this candidate; requeue it",
+                    ));
+                };
+                landing = Some(admit_handoff_landing(
+                    rt, &request, answer_id, inputs, review,
+                )?);
+                return Ok(());
+            }
             // A blocked task's reject option commits its status and this
             // answer's resolution in one store update, so the resolution
             // is composed before the apply step instead of after it.
             let rejects_blocked = request.gate == DecisionGate::BlockTriage
                 && chosen_option
                     .is_some_and(|option| option.action == Some(DecisionAction::Reject));
-            let compose = |apply: Option<DecisionApplyRecord>| {
-                let now = chrono::Utc::now();
-                let resolution = DecisionResolution {
-                    request_id: request.id.clone(),
-                    answer_id: answer_id.to_string(),
-                    answered_by: actor_label.clone(),
-                    provenance: provenance.clone(),
-                    note: note.clone(),
-                    answered_at: now,
-                    precedent: None,
-                    model: None,
-                    confirmation: None,
-                    apply,
-                };
-                let entry = TaskHistoryEntry {
-                    at: now,
-                    by: actor_label.clone(),
-                    event: DECISION_ANSWERED_EVENT.to_string(),
-                    note: serde_json::to_string(&resolution).ok(),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: Some(request.id.clone()),
-                    decision: None,
-                    surface: None,
-                    caller: None,
-                };
-                (resolution, entry)
-            };
-            let early = rejects_blocked.then(|| vec![compose(None).1]);
-            let effects = if lands_handoff {
-                DecisionAnswerEffects::default()
-            } else {
-                apply_decision_answer(
-                    rt,
-                    &request,
-                    answer_id,
-                    note.as_deref(),
-                    &actor_label,
-                    provenance.as_deref(),
-                    early.clone().unwrap_or_default(),
-                )?
-            };
+            let early = rejects_blocked.then(|| vec![compose(&request.id, None).1]);
+            let effects = apply_decision_answer(
+                rt,
+                &request,
+                answer_id,
+                note.as_deref(),
+                &actor_label,
+                provenance.as_deref(),
+                early.clone().unwrap_or_default(),
+            )?;
             deferred = effects.deferred_approval;
             plugin_apply = effects.plugin_apply;
             if early.is_none() {
                 let apply = plugin_apply.as_ref().map(|call| call.record.clone());
-                let (resolution, entry) = compose(apply);
-                if lands_handoff {
-                    land_handoff_decision(rt, &request, &resolution, entry)?;
-                } else {
-                    rt.stores().task_records().update(
-                        &task_id,
-                        TaskRecordUpdateParams {
-                            actor: actor_label.clone(),
-                            append_history: vec![entry],
-                            ..Default::default()
-                        },
-                    )?;
-                }
+                let entry = compose(&request.id, apply).1;
+                rt.stores().task_records().update(
+                    &task_id,
+                    TaskRecordUpdateParams {
+                        actor: actor_label.clone(),
+                        append_history: vec![entry],
+                        ..Default::default()
+                    },
+                )?;
             }
             // The answer is in history, so the block-triage request now
             // reads as answered. Requeue only then: the receipt has to be
@@ -305,16 +337,25 @@ pub(super) fn answer_decision_request_admitted(
             if effects.requirements_rewritten {
                 super::option::request_pilot_after_decision_rewrite(rt, &task_id, &actor_label);
             }
-            answered = get_task_decision_requests(rt, &task_id)?
+            answered = local_task_decision_requests(rt, &task_id)?
+                .requests
                 .into_iter()
                 .find(|candidate| candidate.id == request.id);
             Ok(())
         })?;
+    // A landing answer is durable only once its completion write lands, so
+    // the caller's synchronization is held until then.
+    if let Some(landing) = landing {
+        landing.land_handoff_decision(|| compose(request_id, None))?;
+        answered = get_task_decision_requests(rt, &task_id)?
+            .into_iter()
+            .find(|candidate| candidate.id == request_id);
+    }
     after_commit();
     // A review approval's effects on other records run only once this
     // task's lock is released.
     if let Some(effects) = deferred {
-        rt.run_deferred_approval_effects(effects);
+        task::run_deferred_approval_effects(rt, effects);
     }
     if let Some(call) = plugin_apply {
         let task_id = call.task_id.clone();
@@ -392,7 +433,8 @@ fn apply_decision_answer(
                     note,
                     "The task stays blocked for this episode.",
                 );
-                rt.update_task_as_human(
+                task::update_task_as_human(
+                    rt,
                     task_id,
                     TaskUpdateParams {
                         comment: Some(comment),
@@ -418,8 +460,9 @@ fn apply_decision_answer(
                 }
                 TriageTarget::Description => params.description = Some(edit.replacement),
             }
-            let task = rt.get_task(task_id)?;
-            params.discard_candidate = rt.rewrite_strands_candidate(
+            let task = task::get_task(rt, task_id)?;
+            params.discard_candidate = task::rewrite_strands_candidate(
+                rt,
                 &task,
                 params.description.as_deref(),
                 params.acceptance_criteria.as_deref(),
@@ -437,7 +480,7 @@ fn apply_decision_answer(
                 note,
                 &consequence,
             ));
-            rt.update_task_as_human(task_id, params, actor_label.to_string())?;
+            task::update_task_as_human(rt, task_id, params, actor_label.to_string())?;
             Ok(DecisionAnswerEffects {
                 requirements_rewritten: true,
                 ..Default::default()
@@ -498,7 +541,8 @@ fn apply_decision_answer(
                 record.comment(),
                 request.id
             );
-            rt.update_task_as_human(
+            task::update_task_as_human(
+                rt,
                 task_id,
                 TaskUpdateParams {
                     comment: Some(comment),
@@ -509,7 +553,7 @@ fn apply_decision_answer(
             Ok(DecisionAnswerEffects::default())
         }
         DecisionGate::AgentRequest => {
-            let task = rt.get_task(task_id)?;
+            let task = task::get_task(rt, task_id)?;
             if !rt.is_human_crew(task.crew.as_deref()) {
                 return Err(OrbitError::decision_refused(
                     DecisionRefusalCode::AnswerNotApplicable,
@@ -523,7 +567,8 @@ fn apply_decision_answer(
                 .map(|answer| format!("Consequence: {}", answer.consequence))
                 .unwrap_or_default();
             let comment = decision_comment(request, answer_id, chosen, via, note, &consequence);
-            rt.update_task_as_human(
+            task::update_task_as_human(
+                rt,
                 task_id,
                 TaskUpdateParams {
                     comment: Some(comment),
@@ -541,7 +586,8 @@ fn apply_decision_answer(
                     if request.gate == DecisionGate::ProposedApproval {
                         super::option::ensure_proposal_admissible(rt, task_id)?;
                     }
-                    let (_, effects) = rt.approve_task_guarded_deferring_effects(
+                    let (_, effects) = task::approve_task_guarded_deferring_effects(
+                        rt,
                         task_id,
                         note.map(str::to_string),
                         Some(comment),
@@ -556,7 +602,7 @@ fn apply_decision_answer(
                     let reason = note
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("rejected via decision request {}", request.id));
-                    rt.reject_task(task_id, reason, Some(comment))?;
+                    task::reject_task(rt, task_id, reason, Some(comment))?;
                     Ok(DecisionAnswerEffects::default())
                 }
                 other => Err(OrbitError::decision_refused(
@@ -601,6 +647,14 @@ fn apply_decision_answer(
                 answer_id,
                 actor_label,
                 via,
+            )?;
+            Ok(DecisionAnswerEffects::default())
+        }
+        DecisionGate::ConsensusCall => {
+            crate::app::port::TaskResident(rt).apply_consensus_call_decision_answer(
+                request,
+                answer_id,
+                actor_label,
             )?;
             Ok(DecisionAnswerEffects::default())
         }

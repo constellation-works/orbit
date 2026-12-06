@@ -1,8 +1,5 @@
 //! Bounded run evidence for built-in step and final recovery activities.
 
-use orbit_types::identity::lower_hex;
-use sha2::{Digest, Sha256};
-
 use super::*;
 
 /// Project the current run's audit attempts and worker-log tail without
@@ -212,7 +209,7 @@ fn recovery_failure_signatures(run_id: &str, attempts: &[Value]) -> Vec<Value> {
             "failure_phase": attempt["failure_phase"],
             "error_message": attempt["error_message"],
         });
-        let identity = lower_hex(Sha256::digest(signature.to_string().as_bytes()));
+        let identity = orbit_types::identity::sha256_hex(signature.to_string().as_bytes());
         if let Some(index) = indices.get(&identity) {
             let count = signatures[*index]["count"].as_u64().unwrap_or_default();
             signatures[*index]["count"] = Value::from(count + 1);

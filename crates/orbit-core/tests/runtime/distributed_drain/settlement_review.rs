@@ -1,8 +1,10 @@
 //! Refused settlements cannot create ledgers or replace operator reset history.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_store::contract::{ClaimAttribution, ClaimedReviewCarry, ReviewResetRequest};
 use orbit_types::workflow::{ReviewBudget, ReviewLedger};
+
+use super::*;
 
 fn session(machine: &str) -> ToolSessionContext {
     ToolSessionContext {
@@ -226,10 +228,13 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
             if fail { "fail" } else { "release" },
             claim.claim_id
         );
-        pair.wire
-            .owner
-            .mutate_execution_claim(Some(&auth), &mutation_id, &mutation(fail, original.clone()))
-            .unwrap();
+        task::mutate_execution_claim(
+            &pair.wire.owner,
+            Some(&auth),
+            &mutation_id,
+            &mutation(fail, original.clone()),
+        )
+        .unwrap();
         assert_eq!(read(&pair, &ledger.lineage_key), None);
         pair.wire
             .call("", "orbit.drain.claim.settle", input.clone())

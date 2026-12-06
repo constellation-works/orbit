@@ -9,8 +9,8 @@
 use chrono::Utc;
 use orbit_automation::condition::{
     BoardFacts, ConditionCarrier, ConditionEvaluator, ConditionFacts, ConditionReads, GUARD_FALSE,
-    GUARD_UNKNOWN, GuardVerdict, JobWaitFacts, MAX_EVALUATION_COST, SelfFacts, TaskFacts, Truth,
-    check_condition, check_guard, check_job_waits,
+    GUARD_UNKNOWN, GuardVerdict, JobWaitFacts, MAX_CONDITION_NODES, MAX_EVALUATION_COST, SelfFacts,
+    TaskFacts, Truth, check_condition, check_guard, check_job_waits,
 };
 use orbit_types::workflow::automation::ConditionTrigger;
 use std::collections::BTreeMap;
@@ -424,7 +424,7 @@ fn board_status_map_reads_require_stored_status_spellings() {
 
 #[test]
 fn duration_negation_is_refused_at_load() {
-    // cel 0.15 has no duration negation overload, so the checker must refuse
+    // cel has no duration negation overload, so the checker must refuse
     // unary '-' on a duration at load instead of accepting an expression that
     // can only evaluate to unknown. The `true || ...` form pins the absorbed
     // case: cel's `||` would return true despite the missing overload.
@@ -467,6 +467,39 @@ fn supported_negation_still_checks_and_evaluates() {
             assert_eq!(truth, Truth::True, "{when} did not evaluate true");
         }
     }
+}
+
+/// A chained `&&`/`||` counts toward cel's recursion limit, so the longest
+/// chain the node limit admits must still parse and evaluate, and a `NaN`
+/// ordering is false instead of an overload error. Durations take the whole
+/// protobuf range and no wider.
+#[test]
+fn cel_limits_keep_admitted_conditions_evaluating() {
+    let longest_and = vec!["true"; MAX_CONDITION_NODES / 2].join(" && ");
+    let longest_or = vec!["false"; MAX_CONDITION_NODES / 2].join(" || ");
+    for (when, expected) in [
+        (longest_and.as_str(), Truth::True),
+        (longest_or.as_str(), Truth::False),
+        ("0.0 / 0.0 < 1.0", Truth::False),
+        ("duration('315576000000s') > duration('1s')", Truth::True),
+    ] {
+        let checked = check_condition(&workspace_condition(when), ConditionCarrier::Routine)
+            .unwrap_or_else(|error| panic!("refused {when}: {error}"));
+        let truth = ConditionEvaluator::new(&healthy_board_facts(&checked.reads))
+            .truth(&checked.when, None);
+        assert_eq!(truth, expected, "{when} evaluated to {truth:?}");
+    }
+    let error = match check_condition(
+        &workspace_condition("duration('315576000001s') > duration('1s')"),
+        ConditionCarrier::Routine,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a duration beyond the protobuf range loaded"),
+    };
+    assert!(
+        error.message.contains("invalid duration literal"),
+        "unexpected refusal: {error}"
+    );
 }
 
 /// A task condition that would match its own template's output is a load

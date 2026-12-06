@@ -28,9 +28,9 @@ use serde_json::{Value, json};
 use super::cargo_target::CargoOwners;
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::TaskRecords;
-use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TaskRecords;
+use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
 
 /// Repository-owned scheduling wrapper prefixes that execute their trailing
 /// command verbatim after `--` without altering Cargo targets or build flags.
@@ -701,7 +701,8 @@ pub(crate) fn evidence_hold(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<Option<ReviewEvidenceHold>, OrbitError> {
-    let Some(artifact) = runtime.get_task_artifact(task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(runtime, task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)?
+    else {
         return Ok(None);
     };
     match serde_json::from_slice::<ReviewEvidenceHold>(&artifact.content) {
@@ -769,17 +770,17 @@ pub(crate) fn satisfied_external_evidence(
     task_id: &str,
     candidate: &SourceRevision,
 ) -> Result<BTreeMap<String, ReviewExternalEvidence>, OrbitError> {
-    let writers: BTreeMap<String, Option<ArtifactWriter>> = runtime
-        .get_task_artifact_manifest(task_id)?
-        .into_iter()
-        .map(|file| (file.path, file.writer))
-        .collect();
+    let writers: BTreeMap<String, Option<ArtifactWriter>> =
+        task::get_task_artifact_manifest(runtime, task_id)?
+            .into_iter()
+            .map(|file| (file.path, file.writer))
+            .collect();
     let mut satisfied = BTreeMap::new();
     for (path, writer) in &writers {
         if is_reserved_review_artifact(path) || writer.is_none() {
             continue;
         }
-        let Some(artifact) = runtime.get_task_artifact(task_id, path)? else {
+        let Some(artifact) = task::get_task_artifact(runtime, task_id, path)? else {
             continue;
         };
         let Ok(mut evidence) = serde_json::from_slice::<ReviewExternalEvidence>(&artifact.content)
@@ -802,8 +803,7 @@ pub(crate) fn satisfied_external_evidence(
         {
             continue;
         }
-        if runtime
-            .get_task_artifact(task_id, &log_artifact)?
+        if task::get_task_artifact(runtime, task_id, &log_artifact)?
             .is_none_or(|log| log.content.is_empty())
         {
             continue;
@@ -826,8 +826,7 @@ pub(crate) fn evidence_carry(
     base: &SourceRevision,
     head: &SourceRevision,
 ) -> Result<EvidenceCarry, OrbitError> {
-    let Some(certificate) = runtime
-        .get_task_artifact(task_id, REVIEW_GATE_ARTIFACT)?
+    let Some(certificate) = task::get_task_artifact(runtime, task_id, REVIEW_GATE_ARTIFACT)?
         .and_then(|artifact| serde_json::from_slice::<ReviewCertificate>(&artifact.content).ok())
     else {
         return Ok(EvidenceCarry::None);
@@ -947,7 +946,7 @@ pub(crate) fn hold_is_current(
     {
         return Ok(false);
     }
-    let history = runtime.get_task_history(&task.id)?;
+    let history = task::get_task_history(runtime, &task.id)?;
     if history.last().is_some_and(|entry| {
         matches!(
             entry.to_status,
@@ -981,7 +980,7 @@ pub(crate) fn resume_evidence_hold(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
-    let task = runtime.get_task(task_id)?;
+    let task = task::get_task(runtime, task_id)?;
     if task.status == TaskStatus::Blocked {
         // Evidence that arrives while the decision is open leaves the task
         // blocked. A dismiss, or a decision that has not been raised, does too.
@@ -990,7 +989,7 @@ pub(crate) fn resume_evidence_hold(
         if !ready {
             return Ok(());
         }
-        let history = runtime.get_task_history(task_id)?;
+        let history = task::get_task_history(runtime, task_id)?;
         let Some(episode) = history
             .iter()
             .rev()
@@ -1058,7 +1057,7 @@ pub(crate) fn resume_evidence_hold(
     let Some(hold) = evidence_hold(runtime, task_id)? else {
         return Ok(());
     };
-    let Some(artifact) = runtime.get_task_artifact(task_id, REVIEW_GATE_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(runtime, task_id, REVIEW_GATE_ARTIFACT)? else {
         return Ok(());
     };
     let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
@@ -1134,7 +1133,7 @@ pub(crate) fn route_evidence_findings(
         .stores()
         .tasks()
         .with_task_write_lock(task_id, &mut || {
-            let task = runtime.get_task(task_id)?;
+            let task = task::get_task(runtime, task_id)?;
             if evidence_hold(runtime, task_id)?.as_ref() != Some(hold)
                 || !hold_is_current(runtime, &task, hold)?
             {

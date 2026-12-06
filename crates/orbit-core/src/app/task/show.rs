@@ -1,8 +1,9 @@
+use super::json::{serialize_task_show, task_fields_to_json_from_row};
 use super::lifecycle::delivery;
 use super::listing::projection_fields;
 use crate::OrbitRuntime;
-use crate::adapter::tool_host::json::{serialize_task_show, task_fields_to_json_from_row};
-use crate::application::task::TaskRow;
+use crate::app::task;
+use crate::app::task::TaskRow;
 use crate::runtime::stored::task_access::ListedRow;
 use orbit_common::governance::operation::OperationInput;
 use orbit_common::{NotFoundKind, OrbitError, RemoteToolCode};
@@ -68,7 +69,7 @@ fn show_task_row(runtime: &OrbitRuntime, id: &str) -> Result<TaskRow, OrbitError
         if is_show_not_found(&error) {
             return Err(error);
         }
-        match runtime.listed_task_row(id)? {
+        match task::listed_task_row(runtime, id)? {
             ListedRow::Row(row) if pilot_assessment_unavailable(runtime, &row) => Ok(*row),
             ListedRow::Unserved(projected) if unknown_worker_read_projection(&projected) => {
                 legacy_listed_show_row(runtime, id, error)
@@ -85,15 +86,18 @@ fn legacy_listed_show_row(
     id: &str,
     error: OrbitError,
 ) -> Result<TaskRow, OrbitError> {
-    let Some(task) = runtime.list_tasks()?.into_iter().find(|task| task.id == id) else {
+    let Some(task) = task::list_tasks(runtime)?
+        .into_iter()
+        .find(|task| task.id == id)
+    else {
         return Err(error);
     };
-    let comments = runtime.get_task_comments(id)?;
+    let comments = task::get_task_comments(runtime, id)?;
     let row = TaskRow {
         task,
         comments,
-        history: runtime.get_task_history(id)?,
-        artifacts: runtime.get_task_artifact_manifest(id)?,
+        history: task::get_task_history(runtime, id)?,
+        artifacts: task::get_task_artifact_manifest(runtime, id)?,
     };
     if pilot_assessment_unavailable(runtime, &row) {
         Ok(row)

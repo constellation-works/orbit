@@ -20,15 +20,15 @@ use super::approvals::{
 use super::classify::templated_u64;
 use super::drains::{drain_run_id, live_admissions_stop};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::PILOT_WARNING_TRIAGED_EVENT;
 use crate::app::task::pilot::{
     ExplicitAssessmentReuse, UNRESOLVED_PILOT_EVENT, approved_by_drain,
     classify_explicit_assessment_reuse, held_classification, unresolved_pilot_entry,
     unresolved_pilot_run_id,
 };
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::application::contracts::INSPECTION_CREW_UNAVAILABLE;
-use crate::application::task::{
-    PILOT_WARNING_TRIAGED_EVENT, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords,
-};
 
 /// One task-pilot child this drain dispatched.
 pub(super) struct PilotChild {
@@ -250,7 +250,7 @@ fn record_unresolved_pilot(
     task_id: &str,
     pilot: &PilotChild,
 ) -> Result<(), OrbitError> {
-    let task = runtime.get_task(task_id)?;
+    let task = task::get_task(runtime, task_id)?;
     if task.status != TaskStatus::Proposed {
         return Ok(());
     }
@@ -268,7 +268,7 @@ fn record_unresolved_pilot(
         } => {}
         _ => return Ok(()),
     }
-    let history = runtime.get_task_history(task_id)?;
+    let history = task::get_task_history(runtime, task_id)?;
     let latest = history
         .iter()
         .rev()
@@ -346,10 +346,8 @@ fn approved_by(runtime: &OrbitRuntime, run_id: &str, task_ids: &[String]) -> Vec
     task_ids
         .iter()
         .filter(|task_id| {
-            runtime
-                .get_task(task_id)
-                .is_ok_and(|task| task.status != TaskStatus::Proposed)
-                && runtime.get_task_history(task_id).is_ok_and(|history| {
+            task::get_task(runtime, task_id).is_ok_and(|task| task.status != TaskStatus::Proposed)
+                && task::get_task_history(runtime, task_id).is_ok_and(|history| {
                     history.iter().any(|entry| {
                         entry.event == "proposal_approved" && approved_by_drain(entry, run_id)
                     })

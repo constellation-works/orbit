@@ -9,6 +9,7 @@
 //! drain runs.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::InvocationInsertParams;
@@ -317,7 +318,7 @@ fn a_default_login_reading_does_not_limit_a_crew_account() {
     fx.runtime
         .record_provider_limit(&exhausted(None, "opus-credits"))
         .unwrap();
-    let view = fx.runtime.provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime, Utc::now());
     for crew in ["opus", "sonnet"] {
         assert!(
             view.crew(crew).is_some_and(|limit| limit.gated),
@@ -334,7 +335,7 @@ fn a_default_login_reading_does_not_limit_a_crew_account() {
     fx.runtime
         .record_provider_limit(&exhausted(Some("opus-credits"), "opus-credits"))
         .unwrap();
-    let view = fx.runtime.provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let credits = view
         .crew("opus-credits")
         .expect("the account's own reading");
@@ -366,8 +367,7 @@ fn a_crew_budget_gates_the_crew_from_its_own_ledger_spend() {
     let task = fx.tagged_task(&[], None).id;
     spend(&fx, None, 5_000.0);
     let credits = |fx: &Fixture| {
-        fx.runtime
-            .provider_limits_view(Utc::now())
+        task::provider_limits_view(&fx.runtime, Utc::now())
             .crew("opus-credits")
             .cloned()
             .expect("the budget reads the crew account")
@@ -385,7 +385,7 @@ fn a_crew_budget_gates_the_crew_from_its_own_ledger_spend() {
     spend(&fx, Some("opus-credits"), 40.0);
     let limit = credits(&fx);
     assert!(limit.gated, "95% of the budget is at the 90% threshold");
-    let view = fx.runtime.provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime, Utc::now());
     assert!(
         view.crew("opus").is_none(),
         "the budget gates nothing on the subscription: {view:?}"
@@ -445,7 +445,7 @@ env = ["ANTHROPIC_API_KEY=CREDITS_CLAUDE_KEY"]
             detail: String::new(),
         })
         .unwrap();
-    let view = fx.runtime.provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let status = |account: Option<&str>| {
         view.providers
             .iter()
@@ -486,7 +486,7 @@ env = ["ANTHROPIC_API_KEY=CREDITS_CLAUDE_KEY"]
     );
 
     let plain = fixture(&workspace(""));
-    let plain_view = plain.runtime.provider_limits_view(Utc::now());
+    let plain_view = task::provider_limits_view(&plain.runtime, Utc::now());
     assert!(
         plain_view
             .providers
@@ -529,7 +529,7 @@ fn scoped_weekly_windows_set_the_provider_pressure() {
     fx.runtime
         .record_provider_limit(&weekly("claude", "3p-weekly", 80.0))
         .unwrap();
-    let view = fx.runtime.provider_limits_view(Utc::now());
+    let view = task::provider_limits_view(&fx.runtime, Utc::now());
     let bar = view
         .bar_pressures
         .iter()

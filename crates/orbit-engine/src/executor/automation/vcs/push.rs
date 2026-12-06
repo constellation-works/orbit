@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::input::{canonicalize_existing_dir, input_string_field, required_job_run_id};
 use super::claim::carry_to_durable_ref;
-use super::freshness::commit_sha;
+use super::git::commit_sha;
 use super::git::{
     GitTimeoutBudget, GitTimeoutBudgetGuard, direct_remote_target, fetch_remote_base, git_output,
     git_success, normalize_base_branch, verify_direct_remote_target,

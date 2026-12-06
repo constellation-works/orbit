@@ -9,14 +9,12 @@
 //! reading, its rounds, delivery and the `steering_unconsumed` hold are all
 //! the runtime's own records.
 
-use orbit_engine::test_support::impl_test_host;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::activity_job::load_job_asset;
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_engine::{
     DispatchError, JobOutcome, SteeringGateReading, SteeringRoundAdmission, TaskAutomationUpdate,
@@ -29,6 +27,8 @@ use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{CommentLogMark, JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use super::claimed::SimulatedOwner;
 use super::{ENABLED, Fixture};
@@ -367,16 +367,16 @@ impl_test_host! {
 pub(super) fn admitted(config: &str) -> Fixture {
     let fx = Fixture::new(config);
     for status in [TaskStatus::Backlog, TaskStatus::InProgress] {
-        fx.runtime
-            .update_task_as_human(
-                &fx.task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "human:operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &fx.runtime,
+            &fx.task,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
     }
     fx
 }
@@ -403,8 +403,7 @@ pub(super) fn rounds(fx: &Fixture, run: &str) -> usize {
 }
 
 pub(super) fn history_events(fx: &Fixture, event: &str) -> Vec<String> {
-    fx.runtime
-        .get_task_history(&fx.task)
+    task::get_task_history(&fx.runtime, &fx.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == event)
@@ -430,9 +429,11 @@ fn steering_off_and_nothing_outstanding_leave_both_pipelines_as_they_are() {
             host.on_implement = Box::new(move |fx, _| {
                 fx.operator_comment("STEER: written while steering is off.");
                 let state = serde_json::to_value(fx.state(&checkpoint_run)).unwrap();
-                let task = serde_json::to_value(fx.runtime.get_task(&fx.task).unwrap()).unwrap();
+                let task =
+                    serde_json::to_value(task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap();
                 let history =
-                    serde_json::to_value(fx.runtime.get_task_history(&fx.task).unwrap()).unwrap();
+                    serde_json::to_value(task::get_task_history(&fx.runtime, &fx.task).unwrap())
+                        .unwrap();
                 let prompt = fx.prompt(&checkpoint_run, "validate_repair");
                 assert!(prompt.get("steering").is_none());
                 assert_eq!(
@@ -440,11 +441,12 @@ fn steering_off_and_nothing_outstanding_leave_both_pipelines_as_they_are() {
                     state
                 );
                 assert_eq!(
-                    serde_json::to_value(fx.runtime.get_task(&fx.task).unwrap()).unwrap(),
+                    serde_json::to_value(task::get_task(&fx.runtime, &fx.task).unwrap()).unwrap(),
                     task
                 );
                 assert_eq!(
-                    serde_json::to_value(fx.runtime.get_task_history(&fx.task).unwrap()).unwrap(),
+                    serde_json::to_value(task::get_task_history(&fx.runtime, &fx.task).unwrap())
+                        .unwrap(),
                     history
                 );
             });
@@ -716,7 +718,10 @@ fn a_first_prompt_steering_round_keeps_truncated_guidance_outstanding() {
         let source = fx.run(None);
         fx.prompt(&source, "implement_one");
         fx.operator_comment(&format!("STEER-HUGE {}", "x".repeat(40 * 1024)));
-        let huge = fx.runtime.get_task_comments(&fx.task).unwrap().len() as u64 - 1;
+        let huge = task::get_task_comments(&fx.runtime, &fx.task)
+            .unwrap()
+            .len() as u64
+            - 1;
         let run = fx.run(None);
         let mut host = Pipeline::new(&fx, &run);
         host.carry(&source);
@@ -828,11 +833,11 @@ fn exhausted_or_unobservable_rounds_block_the_task_as_steering_unconsumed() {
         assert_eq!(rounds(&fx, &run), 2, "{pipeline}");
         let message = outcome.message.unwrap();
         assert!(message.contains("[steering_unconsumed]"), "{message}");
-        let task = fx.runtime.get_task(&fx.task).unwrap();
+        let task = task::get_task(&fx.runtime, &fx.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked, "{pipeline}");
         let notes = history_events(&fx, "steering_unconsumed");
         assert_eq!(notes.len(), 1, "{pipeline}");
-        let last = fx.runtime.get_task_comments(&fx.task).unwrap();
+        let last = task::get_task_comments(&fx.runtime, &fx.task).unwrap();
         let outstanding = last
             .iter()
             .rposition(|comment| comment.message.starts_with("STEER-2"))
@@ -864,7 +869,7 @@ fn exhausted_or_unobservable_rounds_block_the_task_as_steering_unconsumed() {
     assert_eq!(rounds(&fx, &run), 1);
     assert!(outcome.message.unwrap().contains("delivered none of them"));
     assert_eq!(
-        fx.runtime.get_task(&fx.task).unwrap().status,
+        task::get_task(&fx.runtime, &fx.task).unwrap().status,
         TaskStatus::Blocked
     );
 }
@@ -891,7 +896,7 @@ fn a_round_that_cannot_read_the_task_is_spent_and_keeps_its_own_failure() {
     assert!(fx.deliveries().is_empty(), "and delivered nothing");
     assert!(!host.labels().iter().any(|label| label == "commit"));
     assert_ne!(
-        fx.runtime.get_task(&fx.task).unwrap().status,
+        task::get_task(&fx.runtime, &fx.task).unwrap().status,
         TaskStatus::Blocked,
         "a failed round is not a steering hold"
     );
@@ -918,7 +923,7 @@ fn an_unreadable_gate_fails_closed_and_a_later_comment_waits_for_the_next_gate()
             "{pipeline}: no round on a failed read"
         );
         assert_eq!(
-            fx.runtime.get_task(&fx.task).unwrap().status,
+            task::get_task(&fx.runtime, &fx.task).unwrap().status,
             TaskStatus::InProgress
         );
 
@@ -931,7 +936,10 @@ fn an_unreadable_gate_fails_closed_and_a_later_comment_waits_for_the_next_gate()
         assert!(outcome.success, "{pipeline}: {outcome:?}");
         assert_eq!(host.labels(), with(head_labels(pipeline), &["commit"]));
         assert!(fx.deliveries().is_empty(), "{pipeline}");
-        let late = fx.runtime.get_task_comments(&fx.task).unwrap().len() - 1;
+        let late = task::get_task_comments(&fx.runtime, &fx.task)
+            .unwrap()
+            .len()
+            - 1;
         let SteeringGateReading::Outstanding(outstanding) = Dispatch::steering_gate(
             &orbit_core::test_support::EngineHost::new(&fx.runtime),
             &run,
@@ -986,7 +994,7 @@ fn a_terminal_task_stops_the_run_and_reports_its_outstanding_steering() {
             "{pipeline}: the step outcome names the outstanding steering"
         );
         assert_eq!(
-            fx.runtime.get_task(&fx.task).unwrap().status,
+            task::get_task(&fx.runtime, &fx.task).unwrap().status,
             TaskStatus::Archived
         );
         assert!(history_events(&fx, "steering_unconsumed").is_empty());

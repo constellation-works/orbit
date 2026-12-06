@@ -41,7 +41,7 @@ fn decision_hit(projection: &DecisionHistoryProjection, query: &str) -> GlobalSe
         kind: "decision".to_string(),
         source: "lexical".to_string(),
         id: Some(row.id.clone()),
-        path: None,
+        canonical_id: None,
         title: Some(
             row.summary
                 .clone()
@@ -49,10 +49,7 @@ fn decision_hit(projection: &DecisionHistoryProjection, query: &str) -> GlobalSe
         ),
         summary: Some(summary),
         status: Some(row.state.as_str().to_string()),
-        best_field: None,
         snippet: projection.snippet(query),
-        score: None,
-        score_breakdown: None,
         matched_by: None,
         workspace: None,
         record: None,

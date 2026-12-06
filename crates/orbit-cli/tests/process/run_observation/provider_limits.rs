@@ -1,8 +1,10 @@
 //! [ORB-14698] One seeded provider-limit store, read through every CLI
 //! surface: `run readiness` text and JSON, a pull drain's `run show` crew
 //! window, and the `doctor` and `doctor providers` provider-limits rows.
+
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::{PipelineState, PullCrewPreflight};
@@ -155,12 +157,16 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     }
     let fixture = Fixture::init();
     configure_crews(&fixture);
-    orbit_registry::ensure_machine_identity(&fixture.home.join(".orbit"), || {
-        Ok(orbit_registry::NewMachineIdentity {
-            name: "provider-limits-host".into(),
-            task_prefix: "PL".into(),
-        })
-    })
+    orbit_registry::ensure_machine_identity(
+        &orbit_common::Env::capture(),
+        &fixture.home.join(".orbit"),
+        || {
+            Ok(orbit_registry::NewMachineIdentity {
+                name: "provider-limits-host".into(),
+                task_prefix: "PL".into(),
+            })
+        },
+    )
     .unwrap();
     let runtime =
         orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
@@ -179,8 +185,9 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     runtime
         .record_provider_limit(&reading("codex", 40.0, Duration::hours(3)))
         .unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Provider limit fixture".into(),
             description: "A task whose explicit crew's provider is at its limit.".into(),
             acceptance_criteria: vec!["Delivered.".into()],
@@ -191,9 +198,10 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
             status: Some(TaskStatus::Backlog),
             crew: Some("opus".into()),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
 
     // Readiness JSON: every live reading, and the task's own wait.
     let readiness = fixture.json(&["run", "readiness", "--json"]);

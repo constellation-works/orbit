@@ -2,27 +2,45 @@
 //! canonical task reads reject. Friction search reads
 //! bounded pages and stops after its matching truncation lookahead.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use orbit_common::OrbitError;
 use orbit_common::test_env::{self, FixtureProgress};
 use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_store::contract::FrictionAddParams;
 use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tempfile::TempDir;
 use tracing_subscriber::{Layer, layer::Context};
 
 /// Tasks in the workspace; only [`MATCHING`] of them carry the query term.
 const TASKS: usize = 12;
+
 /// More matching tasks than the ten-hit limit, each carrying a corrupt payload.
 const MATCHING: usize = 11;
+
 const ARTIFACT_BYTES: usize = 1_000_000;
+
 const TERM: &str = "quasarbeacon";
+
+#[test]
+fn search_response_serializes_lexical_mode() {
+    let response = orbit_core::app::search::GlobalSearchResponse {
+        mode: "lexical",
+        kind: GlobalSearchKind::All,
+        results: Vec::new(),
+        notes: Vec::new(),
+        skipped_kinds: Vec::new(),
+        workspaces: Vec::new(),
+    };
+    let value = serde_json::to_value(response).unwrap();
+
+    assert_eq!(value["mode"], json!("lexical"));
+}
 
 /// Deterministic store order, independent of allocation time or ID ordering.
 fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStore, Vec<String>) {
@@ -44,6 +62,7 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
                     tags: tags.clone(),
                     status: orbit_types::record::FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: chrono::DateTime::from_timestamp(1_800_000_000 + index as i64, 0)
                         .unwrap(),
                 })
@@ -219,13 +238,15 @@ fn cold_search_hits_skip_artifact_payloads() {
         } else {
             format!("Fixture {index} unrelated")
         };
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title,
                 description: "Seeded search fixture.".into(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         if matching {
             matching_ids.push(task.id.clone());
             let source = scratch.join(format!("payload-{index}.bin"));
@@ -285,7 +306,7 @@ fn cold_search_hits_skip_artifact_payloads() {
     // Negative control after the cold search: canonical reads still reject
     // these same bytes. If hydration takes that path, the ten-hit assertion
     // above fails, independently of the host's filesystem or CPU speed.
-    let error = runtime.get_task(&matching_ids[0]).unwrap_err();
+    let error = task::get_task(&runtime, &matching_ids[0]).unwrap_err();
     assert!(
         matches!(&error, OrbitError::TaskBundleCorrupt { reason, .. }
             if reason.contains("artifact manifest sha256 mismatch")),
@@ -323,20 +344,24 @@ fn covered_search_preserves_unicode_and_raw_whitespace_substrings() {
         &root.path().join("repo/.orbit"),
     )
     .unwrap();
-    let unicode = runtime
-        .add_task(TaskAddParams {
+    let unicode = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "CAFÉNOIR".into(),
             description: "Search fixture".into(),
             ..Default::default()
-        })
-        .unwrap();
-    let raw = runtime
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap();
+    let raw = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "unrelated fixture".into(),
             description: "prefixalpha\tbetasuffix".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let found = |query: &str| {
         orbit_core::app::search::global_search(
             &runtime,
@@ -398,13 +423,15 @@ fn full_search_page_skips_any_term_scan() {
         "generation participant mcp serve pinned deploy",
         "generation participant",
     ] {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Search fixture".into(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let queries = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
@@ -471,13 +498,15 @@ fn rejecting_filter_does_not_page_the_any_term_match_set() {
         } else {
             "betaterm"
         };
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("Fixture {index} {term}"),
                 description: "Any-term fixture.".into(),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let queries = Arc::new(AtomicU64::new(0));
     let subscriber = tracing_subscriber::registry().with(Queries(Arc::clone(&queries)));
@@ -555,14 +584,16 @@ fn one_search_takes_the_task_commit_lock_once() {
         ))
         .enumerate()
     {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: format!("Fixture {index} {TERM}"),
                 description: "Search fixture".into(),
                 status: Some(status),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     drop(runtime);
 

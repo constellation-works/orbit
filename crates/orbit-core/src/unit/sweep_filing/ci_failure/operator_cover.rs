@@ -13,6 +13,7 @@ use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use super::identity::CiTaskIdentities;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::application::contracts::CI_FAILURE_TAG;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::{full_revision, landed_task_commit};
@@ -74,7 +75,7 @@ impl<'a> OperatorCovers<'a> {
         if let Some(decision) = self.decisions.get(owner_id) {
             return Ok(decision.clone());
         }
-        let history = self.runtime.get_task_history(owner_id)?;
+        let history = task::get_task_history(self.runtime, owner_id)?;
         let decision = history
             .iter()
             .rev()

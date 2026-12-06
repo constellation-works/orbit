@@ -47,7 +47,7 @@ fn writable_supported_store_is_ready_without_changing_state() {
     let database = supported_database(root.path());
     let before = std::fs::read(&database).unwrap();
 
-    ensure_sqlite_store_ready(&database).expect("writable store is ready");
+    orbit_store::Store::ensure_sqlite_store_ready(&database).expect("writable store is ready");
 
     assert_eq!(std::fs::read(&database).unwrap(), before);
     let conn = Connection::open(&database).unwrap();
@@ -72,7 +72,7 @@ fn observationally_read_only_supported_store_is_not_ready() {
     assert!(store.is_read_only(), "fixture must open observationally");
     assert!(store.forward_compatible_open().is_none());
     drop(store);
-    let readiness = ensure_sqlite_store_ready(&database);
+    let readiness = orbit_store::Store::ensure_sqlite_store_ready(&database);
 
     // Restore before asserting so the disposable fixture can be cleaned on
     // platforms that refuse to remove read-only files.
@@ -114,7 +114,7 @@ fn store_in_read_only_directory_degrades_to_observational_reads() {
     }
 
     let opened = Store::open(&database);
-    let readiness = ensure_sqlite_store_ready(&database);
+    let readiness = orbit_store::Store::ensure_sqlite_store_ready(&database);
 
     std::fs::set_permissions(&directory, original).unwrap();
     let store = opened.expect("a denied directory degrades instead of failing the open");
@@ -187,9 +187,159 @@ fn forward_compatible_read_only_store_keeps_migration_refusal() {
     assert!(!forward.writable);
     drop(store);
 
-    let error = ensure_sqlite_store_ready(&database)
+    let error = orbit_store::Store::ensure_sqlite_store_ready(&database)
         .expect_err("workers must refuse a newer read-only schema");
 
     assert!(matches!(error, OrbitError::Migration(_)), "{error}");
     assert_eq!(std::fs::read(&database).unwrap(), before);
+}
+
+fn sidecars(database: &Path) -> Vec<std::path::PathBuf> {
+    ["-wal", "-shm"]
+        .into_iter()
+        .map(|suffix| {
+            let mut name = database.as_os_str().to_owned();
+            name.push(suffix);
+            std::path::PathBuf::from(name)
+        })
+        .collect()
+}
+
+/// `orbit migrate --dry-run` observes the ledger of a checkpointed WAL
+/// database without creating `-wal`/`-shm` and without migrating it.
+#[test]
+fn ledger_inspection_of_a_checkpointed_wal_store_creates_no_sidecars() {
+    if !store_readiness_isolated(
+        "ledger_inspection_of_a_checkpointed_wal_store_creates_no_sidecars",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let conn = Connection::open(&database).unwrap();
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal", "fixture must be a WAL database");
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    drop(conn);
+    for sidecar in sidecars(&database) {
+        let _ = std::fs::remove_file(sidecar);
+    }
+    let before = std::fs::read(&database).unwrap();
+
+    let status = read_schema_ledger_status(&database).expect("inspect checkpointed store");
+
+    assert_eq!(status.current_version, SUPPORTED_SCHEMA_VERSION);
+    assert!(status.pending.is_empty());
+    assert_eq!(
+        std::fs::read(&database).unwrap(),
+        before,
+        "nothing migrated"
+    );
+    for sidecar in sidecars(&database) {
+        assert!(!sidecar.exists(), "{} was created", sidecar.display());
+    }
+}
+
+/// While a writer holds the database open its wal-index is live, and the
+/// inspection reads through it without disturbing either sidecar.
+#[test]
+fn ledger_inspection_of_an_already_open_wal_store_reads_the_live_ledger() {
+    if !store_readiness_isolated(
+        "ledger_inspection_of_an_already_open_wal_store_reads_the_live_ledger",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let store = Store::open(&database).expect("open store");
+
+    let status = read_schema_ledger_status(&database).expect("inspect open store");
+
+    assert_eq!(status.current_version, SUPPORTED_SCHEMA_VERSION);
+    assert!(status.pending.is_empty());
+    for sidecar in sidecars(&database) {
+        assert!(sidecar.exists(), "{} is the writer's", sidecar.display());
+    }
+    store
+        .write(|tx| tx.tool().set_enabled("fixture", false))
+        .unwrap();
+    drop(store);
+}
+
+/// An unavailable observation keeps the shared opener's typed error instead
+/// of falling back to a raw open that would create the missing wal-index.
+#[test]
+fn ledger_inspection_of_a_wal_store_with_orphaned_shm_is_refused() {
+    if !store_readiness_isolated("ledger_inspection_of_a_wal_store_with_orphaned_shm_is_refused") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let [wal, shm] = <[_; 2]>::try_from(sidecars(&database)).unwrap();
+    let _ = std::fs::remove_file(&wal);
+    std::fs::write(&shm, b"orphan").unwrap();
+
+    let error = read_schema_ledger_status(&database).expect_err("unusable wal-index");
+
+    assert!(error.to_string().contains("-shm"), "{error}");
+    assert!(!wal.exists(), "no -wal is created");
+}
+
+/// A read-only store cannot import a legacy Friction corpus, so preparing the
+/// partition reports it as pending rather than as complete; a writable open
+/// imports it and reports it covered.
+#[test]
+fn read_only_store_reports_pending_legacy_friction_import() {
+    if !store_readiness_isolated("read_only_store_reports_pending_legacy_friction_import") {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let database = supported_database(root.path());
+    let empty = root.path().join("empty_frictions");
+    let legacy = root.path().join("frictions");
+    std::fs::create_dir_all(legacy.join("2026-09")).unwrap();
+    std::fs::write(
+        legacy.join("2026-09").join("F001.md"),
+        "---\nid: F2026-09-001\nmodel: codex\ncreated_at: 2026-09-01T00:00:00Z\n\
+         status: open\ntags: []\n---\n\nLegacy report\n",
+    )
+    .unwrap();
+
+    let observed = Store::open_read_only(&database).expect("supported schema remains readable");
+    assert!(observed.is_read_only(), "fixture must open observationally");
+    assert!(
+        !orbit_store::migrate::friction::prepare_workspace_frictions(
+            &observed,
+            "ws_legacy",
+            &legacy
+        )
+        .unwrap(),
+        "an unimported legacy report leaves the partition pending"
+    );
+    assert!(
+        orbit_store::migrate::friction::prepare_workspace_frictions(&observed, "ws_empty", &empty)
+            .unwrap(),
+        "a partition with no legacy corpus is complete"
+    );
+    drop(observed);
+
+    let store = Store::open(&database).unwrap();
+    assert!(
+        orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_legacy", &legacy)
+            .unwrap()
+    );
+    drop(store);
+    let observed = Store::open_read_only(&database).unwrap();
+    assert!(
+        orbit_store::migrate::friction::prepare_workspace_frictions(
+            &observed,
+            "ws_legacy",
+            &legacy
+        )
+        .unwrap(),
+        "a completed import marker covers the partition"
+    );
 }

@@ -1,21 +1,21 @@
 //! Prepare/apply classification of status changes and material drift.
 
+use orbit_engine::Dispatch;
+use orbit_tools::ToolContext;
+use orbit_types::task::{Task, TaskStatus};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
-
-use orbit_engine::Dispatch;
-use orbit_tools::ToolContext;
-use orbit_types::task::{Task, TaskStatus};
-use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::super::persist::lock_hook::{self, Point};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::test_support::runtime_with_workspace_config;
 
 pub(super) struct Workspace {
@@ -82,16 +82,18 @@ pub(super) fn proof(prepared: &Value) -> (String, String) {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
             acceptance_criteria: vec![format!("{title} is done")],
             plan: format!("{title} plan"),
             status: Some(status),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn prepare(workspace: &Workspace, task_id: &str) -> Value {
@@ -176,16 +178,15 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
     ids.sort();
     let [a, b, c, d] = <[String; 4]>::try_from(ids).expect("four tasks");
     for (task, dependency) in [(&b, &c), (&d, &a)] {
-        workspace
-            .runtime
-            .update_task(
-                task,
-                TaskUpdateParams {
-                    dependencies: Some(vec![dependency.clone()]),
-                    ..Default::default()
-                },
-            )
-            .expect("existing edge");
+        task::update_task(
+            &workspace.runtime,
+            task,
+            TaskUpdateParams {
+                dependencies: Some(vec![dependency.clone()]),
+                ..Default::default()
+            },
+        )
+        .expect("existing edge");
     }
     let first_prepared = prepare(&workspace, &a);
     let second_prepared = prepare(&workspace, &c);
@@ -258,7 +259,11 @@ fn overlapping_pilot_graphs_lock_in_order_and_refuse_the_closing_edge() {
         2,
         "the second application rediscovers the graph the first one grew"
     );
-    let dependencies = |id: &String| workspace.runtime.get_task(id).expect("task").dependencies();
+    let dependencies = |id: &String| {
+        task::get_task(&workspace.runtime, id)
+            .expect("task")
+            .dependencies()
+    };
     assert_eq!(dependencies(&a), std::slice::from_ref(&b));
     assert_eq!(dependencies(&b), std::slice::from_ref(&c));
     assert!(dependencies(&c).is_empty());
@@ -273,9 +278,9 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     std::fs::write(workspace.repo.join("SEED.md"), "seed\n").expect("write seed");
     git(&workspace.repo, &["add", "SEED.md"]);
     git(&workspace.repo, &["commit", "-m", "seed file"]);
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Seeded sweep task".to_string(),
             description: "Seeded description".to_string(),
             acceptance_criteria: vec!["Seeded is done.".to_string()],
@@ -283,8 +288,9 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
             context_files: vec!["file:SEED.md".to_string()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add seeded task");
+        },
+    )
+    .expect("add seeded task");
     let prepared = prepare(&workspace, &task.id);
     assert_eq!(
         prepared["tasks"][0]["context_files_before"],
@@ -332,7 +338,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
         .expect("apply pilot widening");
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["applied_count"], 1, "{output}");
-    let updated = workspace.runtime.get_task(&task.id).expect("task");
+    let updated = task::get_task(&workspace.runtime, &task.id).expect("task");
     let mut selectors = updated.context_files.clone();
     selectors.sort();
     assert_eq!(
@@ -400,9 +406,9 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
     }
     for change in [Change::Edit, Change::Settle, Change::Untouched] {
         let workspace = workspace(None);
-        let task = workspace
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: "README is parsed twice".into(),
                 description: "The review claims README.md is parsed twice.".into(),
                 acceptance_criteria: vec!["README.md is parsed once.".into()],
@@ -412,8 +418,9 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
                 task_type: Some(orbit_types::task::TaskType::Bug),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .expect("add finding");
+            },
+        )
+        .expect("add finding");
         let prepared = prepare(&workspace, &task.id);
         let paths = workspace.runtime.paths().clone();
         let id = task.id.clone();
@@ -426,51 +433,49 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
             let runtime =
                 OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime");
             if edit {
-                runtime
-                    .update_task(
-                        &id,
-                        TaskUpdateParams {
-                            description: Some("The review now claims something else.".into()),
-                            ..Default::default()
-                        },
-                    )
-                    .expect("edit the finding");
+                task::update_task(
+                    &runtime,
+                    &id,
+                    TaskUpdateParams {
+                        description: Some("The review now claims something else.".into()),
+                        ..Default::default()
+                    },
+                )
+                .expect("edit the finding");
             }
             if settle {
-                runtime
-                    .update_task(
-                        &id,
-                        TaskUpdateParams {
-                            status: Some(TaskStatus::Archived),
-                            ..Default::default()
-                        },
-                    )
-                    .expect("settle the finding");
+                task::update_task(
+                    &runtime,
+                    &id,
+                    TaskUpdateParams {
+                        status: Some(TaskStatus::Archived),
+                        ..Default::default()
+                    },
+                )
+                .expect("settle the finding");
             }
         })));
         let applied = apply_finding_invalid(&workspace.runtime, &prepared);
         lock_hook::set(None);
         let rejection = &applied["tasks"][0]["finding_rejection"];
-        let current = workspace.runtime.get_task(&task.id).expect("task");
-        let verdict = workspace
-            .runtime
-            .finding_verification(&task.id)
-            .expect("read verdict");
+        let current = task::get_task(&workspace.runtime, &task.id).expect("task");
+        let verdict =
+            task::finding_verification(&workspace.runtime, &task.id).expect("read verdict");
         match change {
             Change::Untouched => {
                 assert_eq!(rejection["recorded"], true, "{applied}");
                 assert_eq!(current.status, TaskStatus::Rejected);
                 assert!(verdict.is_some());
                 // Replaying the same application records nothing twice.
-                let history = workspace.runtime.get_task_history(&task.id).unwrap();
+                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
                 let replay = apply_finding_invalid(&workspace.runtime, &prepared);
                 assert_eq!(
-                    workspace.runtime.get_task_history(&task.id).unwrap(),
+                    task::get_task_history(&workspace.runtime, &task.id).unwrap(),
                     history,
                     "{replay}"
                 );
                 assert_eq!(
-                    workspace.runtime.get_task(&task.id).unwrap().status,
+                    task::get_task(&workspace.runtime, &task.id).unwrap().status,
                     TaskStatus::Rejected
                 );
             }
@@ -500,10 +505,11 @@ fn a_task_deleted_before_graph_discovery_is_stale() {
     let id = task.id.clone();
     lock_hook::set(Some(Box::new(move |point| {
         if point == Point::BeforeDiscovery {
-            OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir)
-                .expect("runtime")
-                .delete_task(&id)
-                .expect("delete the task");
+            task::delete_task(
+                &OrbitRuntime::from_roots(&paths.global_dir, &paths.orbit_dir).expect("runtime"),
+                &id,
+            )
+            .expect("delete the task");
         }
     })));
     let applied = apply_naming_blockers(&workspace.runtime, &prepared, &[]);

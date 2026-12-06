@@ -119,7 +119,7 @@ validate_workspaces is deliberately narrow. For each logical workspace with a lo
 - a missing repo_root yields invalid;
 - a checkoutless logical workspace keeps its existing catalog status.
 
-This is path presence, not a repository, database, network or owner-health probe. CLI workspace list and run sweep persist status changes. Orbit Web derives the same status while loading a new in-memory snapshot.
+This is path presence, not a repository, database, network or owner-health probe. Run sweep persists status changes. Workspace listing (CLI `workspace list`, MCP `orbit.workspace.list` and its federated destination, and the dashboard's `/api/workspaces` snapshot) reads one registry snapshot through a shared host-scoped operation that derives the same status in memory and writes nothing: no status change and no schema migration. Each surface then applies its own row selection: the CLI lists the catalog (replica checkouts only with `--all`), MCP lists locally bound workspaces, and the dashboard lists one entry per local checkout binding.
 
 ## 5. Registered runtime composition
 
@@ -133,13 +133,12 @@ MCP uses the same server-side registry selection for workspace-scoped calls. It 
 
 ### Binding
 
-The Core WorkspaceRuntimeBinding contains:
+The Core `WorkspaceRuntimeBinding` carries both identities:
 
-- `task_partition_id`, the `workspace_id` read from the selected checkout's .orbit/config.yaml;
-- the registered repo_root;
-- the effective ship mode from the logical workspace record.
+- `logical_workspace_id`, the registered catalog ID used to select the workspace;
+- `task_partition_id`, the `workspace_id` read from the selected checkout's `.orbit/config.yaml` and used to address its task partition.
 
-The config workspace ID can differ from the logical registry ID on legacy installations. ResolvedWorkspaceBinding preserves both instead of silently rewriting either identity.
+The config workspace ID can differ from the logical registry ID on legacy installations. The factory passes both IDs to Core without silently rewriting either; the binding also carries the registered repo root and effective ship mode.
 
 RegisteredRuntimeFactory also carries replica ownership into Core's coordination-write guard. Registry selects and describes local state; Core remains authoritative for command/tool validation and mutation.
 

@@ -119,7 +119,7 @@ pub fn parse_archive_digest(value: &str) -> Result<String, ArchiveDigestError> {
         });
     };
     let normalized = hex.trim().to_ascii_lowercase();
-    if normalized.len() != 64 || !normalized.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !crate::identity::is_sha256_hex(&normalized) {
         return Err(ArchiveDigestError::Malformed {
             value: value.to_string(),
         });

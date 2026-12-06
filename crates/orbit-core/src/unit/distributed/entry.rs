@@ -5,6 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{JobRunState, ResourceThrottle};
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
@@ -141,7 +142,7 @@ pub fn drain_entry_admission(
     // already being executed" is the more actionable of the two, and a
     // saturated host would otherwise mask it.
     if !task_ids.is_empty() {
-        let claims = rt.inspect_live_execution_claims()?;
+        let claims = task::inspect_live_execution_claims(rt)?;
         if let Some(claim) = claims
             .iter()
             .map(|inspection| &inspection.claim)

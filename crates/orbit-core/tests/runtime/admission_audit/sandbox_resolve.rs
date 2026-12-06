@@ -67,7 +67,8 @@ fn registered_checkout_denies_live_orbit_versioned_stores() {
             "config.toml",
             "resources/x.yaml",
         ] {
-            let path = orbit_exec::physical_with_missing_tail(&orbit.join(relative));
+            let path =
+                orbit_common::fs::physical::physical_with_missing_tail(&orbit.join(relative));
             assert!(
                 last_compiled_file_write_allows(&sbpl, &path),
                 "worktree-local `{relative}` must stay writable:\n{sbpl}"
@@ -127,7 +128,7 @@ fn assert_registered_host_stores_denied(
         )
         .unwrap_or_else(|error| panic!("compile {provider} profile: {error}"));
         for path in &protected {
-            let physical = orbit_exec::physical_with_missing_tail(path);
+            let physical = orbit_common::fs::physical::physical_with_missing_tail(path);
             assert!(
                 !last_compiled_file_write_allows(&sbpl, &physical),
                 "{provider} compiled profile must deny {}:\n{sbpl}",
@@ -201,7 +202,7 @@ fn assert_registered_checkout_boundaries_unchanged(
             "claude",
         )
         .expect("compile registered checkout profile");
-        let authority = orbit_exec::physical_with_missing_tail(
+        let authority = orbit_common::fs::physical::physical_with_missing_tail(
             &runtime
                 .paths()
                 .global_dir
@@ -211,7 +212,8 @@ fn assert_registered_checkout_boundaries_unchanged(
             !last_compiled_file_write_allows(&sbpl, &authority),
             "recovery authority must stay denied:\n{sbpl}"
         );
-        let git_config = orbit_exec::physical_with_missing_tail(&repo_root.join(".git/config"));
+        let git_config =
+            orbit_common::fs::physical::physical_with_missing_tail(&repo_root.join(".git/config"));
         assert!(
             !last_compiled_file_write_allows(&sbpl, &git_config),
             "registered Git metadata must stay denied:\n{sbpl}"

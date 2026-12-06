@@ -9,6 +9,8 @@
 }
 
 #friction-status-filter,
+#friction-origin-filter,
+#friction-applies-filter,
 .decision-filter-select {
   min-width: 116px;
   height: 32px;
@@ -22,6 +24,8 @@
 }
 
 #friction-status-filter:focus-visible,
+#friction-origin-filter:focus-visible,
+#friction-applies-filter:focus-visible,
 .decision-filter-select:focus-visible {
   border-color: var(--accent);
 }
@@ -68,6 +72,8 @@
   #decisions-search { flex: 1 1 100%; }
   .friction-filter-control { flex: 1 1 100%; }
   #friction-status-filter,
+  #friction-origin-filter,
+  #friction-applies-filter,
   .decision-filter-select { flex: 1; }
   .friction-pagination {
     flex: 1 1 100%;
@@ -76,12 +82,14 @@
   }
 }
 
-.friction-stats { border-bottom: 1px solid var(--border); }
-@media (max-width: 800px) {
-  .friction-row { grid-template-columns: 120px minmax(0, 1fr) 76px; }
-  .friction-row .tags,
-  .friction-row .reported { display: none; }
+.friction-origin {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.friction-stats { border-bottom: 1px solid var(--border); }
 .friction-row {
   display: grid;
   gap: var(--space-12);

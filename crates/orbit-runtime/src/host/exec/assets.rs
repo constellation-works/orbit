@@ -1,36 +1,5 @@
 //! Embedded activity definitions available to the runtime and bootstrap layers.
 
-use orbit_types::workflow::TagInstructionRole;
-
-/// Orbit's shipped tag instructions: the tag (normalized), the role it
-/// addresses and its text. A `[workflow.tag_instructions]` file for the same
-/// tag and role replaces one, and `false` there disables it. Embedded, not
-/// seeded, so every host of one Orbit version ships the same text.
-pub const DEFAULT_TAG_INSTRUCTIONS: &[(&str, TagInstructionRole, &str)] = &[
-    (
-        "no-diff-expected",
-        TagInstructionRole::Implement,
-        include_str!(
-            "../../../../orbit-core/assets/tag_instructions/no-diff-expected/implement.md"
-        ),
-    ),
-    (
-        "skip-validation",
-        TagInstructionRole::Implement,
-        include_str!("../../../../orbit-core/assets/tag_instructions/skip-validation/implement.md"),
-    ),
-    (
-        "ui",
-        TagInstructionRole::Implement,
-        include_str!("../../../../orbit-core/assets/tag_instructions/ui/implement.md"),
-    ),
-    (
-        "ui",
-        TagInstructionRole::Review,
-        include_str!("../../../../orbit-core/assets/tag_instructions/ui/review.md"),
-    ),
-];
-
 /// Shippable default activity assets, seeded under
 /// `<orbit_root>/resources/activities/<name>.yaml` on `orbit init`. Keep this
 /// list in sync with the workflow YAMLs under `crates/orbit-core/assets/jobs/`:
@@ -305,10 +274,6 @@ pub const DEFAULT_ACTIVITY_FILES: &[(&str, &str)] = &[
         include_str!("../../../../orbit-core/assets/activities/store_gc.yaml"),
     ),
     (
-        "crew_memory_dream",
-        include_str!("../../../../orbit-core/assets/activities/crew_memory_dream.yaml"),
-    ),
-    (
         "task_pilot",
         include_str!("../../../../orbit-core/assets/activities/task_pilot.yaml"),
     ),
@@ -426,10 +391,6 @@ pub const DEFAULT_JOB_FILES: &[(&str, &str)] = &[
     (
         "store_gc_pipeline",
         include_str!("../../../../orbit-core/assets/jobs/store_gc_pipeline.yaml"),
-    ),
-    (
-        "crew_memory_dream_pipeline",
-        include_str!("../../../../orbit-core/assets/jobs/crew_memory_dream_pipeline.yaml"),
     ),
     (
         "workspace_auto_pipeline",

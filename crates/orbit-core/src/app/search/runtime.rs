@@ -6,10 +6,7 @@ use crate::app::task;
 
 use super::candidate::BranchContext;
 use super::filter::{SearchStatusFilters, resolve_decision_states};
-use super::{
-    GlobalSearchMode, GlobalSearchParams, GlobalSearchResponse, merge_round_robin,
-    whitespace_query_note,
-};
+use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitespace_query_note};
 
 /// Rebuild the lexical task corpus, including previously unindexed tasks.
 ///
@@ -22,7 +19,7 @@ pub fn search_reindex(rt: &OrbitRuntime) -> Result<orbit_search::SearchIndexStat
     let tasks = rt.stores().tasks().list_tasks()?;
     let mut records = Vec::with_capacity(tasks.len());
     for task in tasks {
-        let sidecars = match rt.get_listed_task_row(&task.id) {
+        let sidecars = match task::get_listed_task_row(rt, &task.id) {
             Ok(Some(row)) => Some(orbit_search::TaskSidecarSearchText {
                 comments: row
                     .comments
@@ -99,15 +96,17 @@ pub fn global_search(
     params: GlobalSearchParams,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     if params.workspaces.is_federated() {
-        return super::federated::federated_search(rt, params);
+        return super::federated::federated_search(rt, params, true);
     }
-    workspace_search(rt, params)
+    workspace_search(rt, params, None, true)
 }
 
-/// One workspace's answer: this runtime's own checkout, nothing else.
+/// Search one checkout, optionally with an authorized shared friction branch.
 pub(super) fn workspace_search(
     rt: &OrbitRuntime,
     params: GlobalSearchParams,
+    scope: Option<(&crate::unit::friction::ReadScope, usize)>,
+    include_frictions: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     let limit = params.normalized_limit();
     let status_filters = SearchStatusFilters::parse(&params.status)?;
@@ -151,7 +150,7 @@ pub(super) fn workspace_search(
         branches.push(super::candidate::task_branch(rt, branch_context)?);
     }
 
-    if params.kind.includes_frictions() {
+    if include_frictions && params.kind.includes_frictions() {
         if has_path {
             notes.push(
                 "friction branch skipped: --path is set; frictions are not path-filtered"
@@ -166,7 +165,9 @@ pub(super) fn workspace_search(
                 query_owned.as_deref(),
                 &tag_filter,
                 limit,
+                scope,
             )?;
+            notes.extend(scope.and_then(|(scope, _)| scope.coverage_note()));
             if listing && truncated {
                 notes.push(format!(
                     "friction listing truncated at {limit} records; narrow it with a `friction:` status or a tag"
@@ -204,7 +205,7 @@ pub(super) fn workspace_search(
         notes.push(note);
     }
     Ok(GlobalSearchResponse {
-        mode: GlobalSearchMode::Lexical,
+        mode: "lexical",
         kind: params.kind,
         results,
         notes,

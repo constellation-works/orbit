@@ -115,9 +115,9 @@ a task from every enabled definition that is due.
 - **Mint now to try one.** `orbit auto-task mint <name>`, or **Mint now** in
   the dashboard, files a task immediately and leaves the schedule untouched.
 - **Seeded mostly disabled.** The built-in catalog covers QA sweeps, code and
-  security reviews, friction curation, doc duties, run-failure patterns, and
-  sweeps for code health, architecture and dependency freshness. All are off
-  until you enable them, including `host-health`.
+  security reviews, friction curation, doc duties, agent-guidance and comment
+  audits, and sweeps for code health, architecture, dependency freshness and
+  path risk. All are off until you enable them, including `host-health`.
 
 ## Scheduled tasks
 
@@ -137,7 +137,9 @@ bypass dependencies. Dispatchers enforce the hold themselves, so it works
 without the scheduler clock.
 
 To start a held task early, ship it explicitly: `orbit run ship <id>` or the
-dashboard's Ship. The override is recorded in the task's history. See the
+dashboard's Ship. The override applies to that scheduled time only. Moving
+`not_before` to a new time holds the task again, while moving it back to the
+overridden time keeps the override without another ship. See the
 [CLI reference](/reference/cli/#scheduled-tasks) for the schedule filters.
 
 ## Which to use

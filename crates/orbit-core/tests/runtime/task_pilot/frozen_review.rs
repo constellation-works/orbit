@@ -6,17 +6,18 @@
 //! `timeout` or `cancelled` blocks the task through the same event but keeps
 //! its own recovery, so settlement leaves its admitted attempt in place.
 
-use super::*;
-use orbit_engine::RunLifecycle;
-
 use orbit_automation::delivery::input_digest;
 use orbit_core::app::automation::evaluate_auto_task;
+use orbit_core::app::task;
+use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, COVERAGE_ARTIFACT, CoverageBatch, Delivery, DeliveryVerdict,
     ExaminationCheck, SourceRevision, evidence_template,
 };
+
+use super::*;
 
 const NAME: &str = "frozen-review";
 
@@ -67,7 +68,7 @@ fn put_coverage(
 
     let registry =
         TaskRegistryStore::open(&task_registry_path(&workspace.runtime.global_root())).unwrap();
-    let stores = orbit_store::compose::workspace_coordinated_backends(
+    let stores = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         workspace.runtime.workspace_id().unwrap(),
         workspace.runtime.sqlite_store().unwrap(),
@@ -236,12 +237,10 @@ fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState)
         TaskReservationReleaseReason::RunTerminal,
     )
     .unwrap();
-    let blocked = workspace.runtime.get_task(&review.review).unwrap();
+    let blocked = task::get_task(&workspace.runtime, &review.review).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked, "{blocked:?}");
     assert!(
-        workspace
-            .runtime
-            .get_task_history(&review.review)
+        task::get_task_history(&workspace.runtime, &review.review)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "workflow_run_failed"),
@@ -284,7 +283,7 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     // The executor's run fails: the task blocks through the real
     // run-terminalization path.
     end_run(&workspace, &incomplete, JobRunState::Failed);
-    let review = workspace.runtime.get_task(&incomplete.review).unwrap();
+    let review = task::get_task(&workspace.runtime, &incomplete.review).unwrap();
 
     // Settlement claims attempt 2 over the same frozen batch.
     let settled = evaluate_auto_task(
@@ -327,17 +326,16 @@ fn an_incomplete_frozen_review_is_retried_on_the_same_batch_and_can_settle() {
     assert_ne!(second_task, review.id);
     // Minted action tasks await approval. Approve this one so the executor
     // starts it from backlog, as a drain does.
-    workspace
-        .runtime
-        .update_task_as_human(
-            &second_task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "fixture-operator".into(),
-        )
-        .expect("approve the minted attempt-2 action");
+    task::update_task_as_human(
+        &workspace.runtime,
+        &second_task,
+        orbit_core::app::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "fixture-operator".into(),
+    )
+    .expect("approve the minted attempt-2 action");
 
     let second_run = executor_run(&workspace, &second_task);
     let mut complete = evidence_template(&second);
@@ -414,7 +412,7 @@ fn an_operator_block_after_a_failed_frozen_review_is_not_that_failures_stop() {
             )
             .unwrap();
     }
-    let history = workspace.runtime.get_task_history(&review.review).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &review.review).unwrap();
     assert_eq!(
         history
             .iter()

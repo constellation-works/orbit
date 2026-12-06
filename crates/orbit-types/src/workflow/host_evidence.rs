@@ -60,6 +60,7 @@ pub const BUBBLEWRAP_DEFERRAL_PREFIX: &str = "DEFERRED: agent lane sandbox canno
 /// New notices use [`BUBBLEWRAP_DEFERRAL_PREFIX`], which identifies the lane
 /// sandbox as the cause rather than implying Bubblewrap is missing from the
 /// host.
+// compat-until: 2026-12-28 (270572b9a855, ORB-29976)
 pub const LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX: &str = "DEFERRED: bubblewrap unavailable:";
 
 /// The skip a Seatbelt-gated test prints when `sandbox-exec` refuses to apply

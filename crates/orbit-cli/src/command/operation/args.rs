@@ -247,9 +247,15 @@ fn cli_actions<V: 'static>(spec: &'static OperationSpec<V>) -> Option<&'static [
 fn arg_for(param: &'static ParamSpec, binding: CliBinding) -> Arg {
     // A wire-required parameter with a default is optional on the command
     // line; a binding may require a flag the wire does not.
+    let help = binding.help.resolve();
     let mut arg = Arg::new(param.name)
-        .help(binding.help.resolve())
         .required((param.required && param.default.is_none()) || binding.required);
+    // A paragraph break splits the text: `-h` prints the first paragraph and
+    // `--help` the whole.
+    arg = match help.split_once("\n\n") {
+        Some((short, _)) => arg.help(short.to_owned()).long_help(help.clone()),
+        None => arg.help(help),
+    };
     if let Some(default) = param.default {
         arg = arg.default_value(default);
     }

@@ -1,12 +1,11 @@
 //! Sibling tests for `secrets.rs`: the host-owned store's versioned get,
 //! compare-and-swap put, removal, and on-disk privacy.
 
-use std::sync::{Arc, Barrier};
-
 use orbit_core::runtime::plugin::paths::plugin_secret_store_dir;
 use orbit_core::runtime::plugin::secrets::{
     PluginSecretStore, PluginSecretSwap, PluginSecretValue,
 };
+use std::sync::{Arc, Barrier};
 
 fn value(text: &str) -> PluginSecretValue {
     PluginSecretValue::new(text.to_string()).expect("valid secret value")

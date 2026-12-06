@@ -136,6 +136,69 @@ impl<Access> BacklogForecastRepository<'_, Access> {
             .map_err(sqlite_store_error)?;
         Ok(recent.is_some())
     }
+
+    /// Up to `limit` newest rows of `model_version` strictly between `after` and
+    /// `before` that hold the earliest not-started forecast (`in_progress` not
+    /// `true`) for at least one `(task_id, complexity)` pair in that range.
+    /// Strips `result_json.snapshot` because scoring and correction never read it.
+    pub fn list_first_not_started_window(
+        &self,
+        workspace_id: &str,
+        model_version: u32,
+        after: DateTime<Utc>,
+        before: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<StoredBacklogForecast>, OrbitError> {
+        if limit == 0 || after >= before {
+            return Ok(Vec::new());
+        }
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT workspace_id, forecast_at, model_version, inputs_json, \
+                 CASE WHEN json_valid(result_json) \
+                      THEN json_remove(result_json, '$.snapshot') \
+                      ELSE result_json END AS result_json, \
+                 tasks_json \
+                 FROM backlog_forecasts \
+                 WHERE workspace_id = ?1 \
+                   AND forecast_at IN ( \
+                       SELECT DISTINCT first_at FROM ( \
+                           SELECT MIN(bf.forecast_at) AS first_at \
+                           FROM backlog_forecasts bf, \
+                                json_each(CASE WHEN json_valid(bf.tasks_json) \
+                                    THEN CASE WHEN json_type(bf.tasks_json) = 'array' \
+                                         THEN bf.tasks_json ELSE '[]' END \
+                                    ELSE '[]' END) t \
+                           WHERE bf.workspace_id = ?1 \
+                             AND bf.model_version = ?2 \
+                             AND bf.forecast_at > ?3 \
+                             AND bf.forecast_at < ?4 \
+                             AND json_extract(t.value, '$.id') IS NOT NULL \
+                             AND COALESCE(json_extract(t.value, '$.in_progress'), 0) = 0 \
+                           GROUP BY json_extract(t.value, '$.id'), json_extract(t.value, '$.complexity') \
+                       ) \
+                       ORDER BY first_at DESC \
+                       LIMIT ?5 \
+                   ) \
+                 ORDER BY forecast_at DESC",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = statement
+            .query_map(
+                params![
+                    workspace_id,
+                    model_version,
+                    stamp(after),
+                    stamp(before),
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                ],
+                hydrate,
+            )
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)
+    }
 }
 
 fn hydrate(row: &Row<'_>) -> rusqlite::Result<StoredBacklogForecast> {

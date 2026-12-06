@@ -88,14 +88,9 @@ use orbit_common::OrbitError;
 use orbit_common::StorageLayer;
 use orbit_common::process;
 use orbit_common::test_env;
+use orbit_store::CoordinatedWorkspaceBackends;
 use orbit_store::Store;
-use orbit_store::compose;
-use orbit_store::compose::CoordinatedWorkspaceBackends;
-use orbit_store::compose::WorkspaceTaskBackends;
-use orbit_store::compose::ensure_sqlite_store_ready;
-use orbit_store::compose::workspace_coordinated_backends;
-use orbit_store::compose::workspace_session_log_store;
-use orbit_store::compose::workspace_task_backends;
+use orbit_store::WorkspaceTaskBackends;
 use orbit_store::contract::ActiveTaskReservation;
 use orbit_store::contract::AdmissionIdentity;
 use orbit_store::contract::AdmissionLookup;
@@ -235,6 +230,9 @@ include!("allocation_admission.rs");
 include!("audit_tool_call_index.rs");
 include!("automation.rs");
 include!("file_store.rs");
+
+include!("friction_query_plan.rs");
+
 include!("incident_cause.rs");
 include!("incident_performance.rs");
 include!("invocation_workspace_scope.rs");

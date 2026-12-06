@@ -80,6 +80,8 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             OrbitError::CallbackWorkspaceOutsideSandbox(redact(&m))
         }
         OrbitError::NoJobRuns => OrbitError::NoJobRuns,
+        OrbitError::GitDeadlineExhausted => OrbitError::GitDeadlineExhausted,
+        OrbitError::RequeueReasonRequired => OrbitError::RequeueReasonRequired,
         OrbitError::TaskDeliveryUnavailable(task_id) => {
             OrbitError::TaskDeliveryUnavailable(redact(&task_id))
         }
@@ -192,7 +194,9 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
         OrbitError::InvalidInputDiagnostic {
             message,
             did_you_mean,
+            unknown_config_key,
         } => OrbitError::InvalidInputDiagnostic {
+            unknown_config_key,
             message: redact(&message),
             did_you_mean: did_you_mean
                 .into_iter()

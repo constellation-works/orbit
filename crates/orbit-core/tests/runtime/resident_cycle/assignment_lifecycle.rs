@@ -2,11 +2,13 @@
 //! while active, `review` on a `handoff` checkpoint or a stop, whatever status
 //! the assignment was left in.
 
-use super::*;
 use orbit_core::app::resident;
+use orbit_core::app::task;
+
+use super::*;
 
 fn status(fx: &Fixture, id: &str) -> TaskStatus {
-    fx.runtime.get_task(id).unwrap().status
+    task::get_task(&fx.runtime, id).unwrap().status
 }
 
 fn stop(fx: &Fixture, id: &str) -> Value {
@@ -42,16 +44,18 @@ fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
         .unwrap()
     };
     let assignment = || {
-        fx.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fx.runtime,
+            TaskAddParams {
                 title: "[resident]: scribe - sol".into(),
                 tags: vec!["resident".into()],
                 crew: Some("other".into()),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
 
     let invalid = assignment();
@@ -71,14 +75,14 @@ fn attaching_a_valid_mandate_activates_a_proposed_assignment() {
     let written = attach(&valid, &body.to_string());
     assert_eq!(status(&fx, &valid), TaskStatus::InProgress, "{written}");
     assert_eq!(
-        fx.runtime.get_task(&valid).unwrap().crew.as_deref(),
+        task::get_task(&fx.runtime, &valid).unwrap().crew.as_deref(),
         Some("sol")
     );
     let mut edited = body.clone();
     edited["crew"] = json!("other");
     attach(&valid, &edited.to_string());
     assert_eq!(
-        fx.runtime.get_task(&valid).unwrap().crew.as_deref(),
+        task::get_task(&fx.runtime, &valid).unwrap().crew.as_deref(),
         Some("other")
     );
 }
@@ -145,7 +149,7 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let finished = resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     assert_eq!(finished["handoff"], "review", "{finished}");
     fx.stop_run(&run, JobRunState::Success);
-    let task = fx.runtime.get_task(&mandate).unwrap();
+    let task = task::get_task(&fx.runtime, &mandate).unwrap();
     assert_eq!(task.status, TaskStatus::Review);
     assert!(
         task.execution_summary.contains("Nothing to do yet."),
@@ -182,16 +186,16 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     fx.stop_run(&next, JobRunState::Success);
 
     // Reopening resumes the mandate instead of handing it off again.
-    fx.runtime
-        .update_task_as_human(
-            &mandate,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &mandate,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     let reopened = fx.cycle_run(&mandate, "after-reopen");
     let resumed = resident::begin_resident_cycle(&fx.runtime, &reopened, later).unwrap();
     assert_eq!(resumed["cycle_count"], 1, "{resumed}");
@@ -239,16 +243,16 @@ fn a_stop_settles_an_assignment_from_any_open_status() {
     assert_eq!(status(&fx, &mandate), TaskStatus::Review);
 
     let blocked = fx.mandate(&watched);
-    fx.runtime
-        .update_task_as_human(
-            &blocked,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &blocked,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     assert_eq!(stop(&fx, &blocked)["handoff"], "review");
     assert_eq!(status(&fx, &blocked), TaskStatus::Review);
 }

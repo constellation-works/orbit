@@ -1,4 +1,15 @@
-Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps
+Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps.
+
+Explain reads the task store, the drain's eligibility view, open runs and the
+condition's stored state, and writes nothing. A task-scope condition is matched against
+an aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per
+explain. `--subject` separately evaluates the requested task's clause tree; that task
+may be outside the aggregate sample or the prefilter. Tracking shows arm states and
+holds, any stall, recent fires with their upstream chain, and `self`.
+job:<name> shows a job's auto-task steps as checked at load, with each named auto-task
+resolved; it evaluates no wait.
+
+Details: the installed orbit skill reference `cli-command-details.md`.
 
 Usage: orbit automation explain [OPTIONS] <DEFINITION>
 
@@ -20,12 +31,8 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-Explain reads the task store, the drain's eligibility view, open runs and the
-condition's stored state, and writes nothing. A task-scope condition is evaluated over
-the tasks its status or tag prefilter selects, at most 200 per explain. Tracking shows
-arm states and holds, any stall, recent fires with their upstream chain, and `self`.
-job:<name> shows a job's auto-task steps as checked at load, with each named auto-task
-resolved; it evaluates no wait.
+Read-only; job:<name> evaluates no wait.
+
 Examples:
   orbit automation explain release-prep
   orbit automation explain routine:release-on-prep-done --subject <task-id> --json

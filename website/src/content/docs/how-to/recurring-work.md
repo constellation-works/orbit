@@ -85,7 +85,7 @@ orbit routine disable <name>
 Git ignores `.orbit/`, so the change applies to this checkout on this machine.
 No routine ships work; for that, see [Ship unattended](#ship-unattended).
 
-![Automation → Routines: the filter toolbar above the Next hour timeline, the Active group listing every matching routine, and the Paused group collapsed. Active cards show each routine's switch, cadence, next fire, and last run.](../../../assets/dashboard/dashboard-automation.png)
+![Automation → Routines with the sweep clock, routine filter, Next hour timeline, two enabled routines, and the Paused group collapsed.](../../../assets/dashboard/dashboard-automation.png)
 
 ### Write a routine
 
@@ -245,7 +245,8 @@ drain for a window, or run `orbit run ship` yourself. A drain without
 first.
 
 The `ship-sweep` routine and the `workflow.auto_ship` setting were removed. A
-workspace or config that still has one loads with a warning and never ships.
+config that still sets the key loads with the ordinary unknown-key warning and
+never ships.
 
 ## Scheduled credentials
 

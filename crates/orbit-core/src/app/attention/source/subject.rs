@@ -11,10 +11,11 @@ use orbit_types::{
 use serde_json::{Value, json};
 
 use super::item;
+use crate::app::task;
 use crate::{
     OrbitRuntime,
+    app::task::TriageCandidacy,
     app::task::pilot::{self, PilotAdmissionHold},
-    application::task::TriageCandidacy,
 };
 
 pub(in super::super) struct Subject<'a> {
@@ -287,8 +288,8 @@ pub(super) fn derive_subject_kind(
             if task.status != TaskStatus::Blocked {
                 return Ok(None);
             }
-            let artifacts = runtime.get_task_artifact_manifest(&task.id)?;
-            let TriageCandidacy::Qualifies(episode) = crate::application::task::triage_candidacy(
+            let artifacts = task::get_task_artifact_manifest(runtime, &task.id)?;
+            let TriageCandidacy::Qualifies(episode) = crate::app::task::triage_candidacy(
                 task,
                 history,
                 comments,
@@ -358,7 +359,8 @@ pub(super) fn derive_subject_kind(
                     false,
                 )
             } else {
-                let Some(artifact) = runtime.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
+                let Some(artifact) =
+                    task::get_task_artifact(runtime, &task.id, REVIEW_GATE_ARTIFACT)?
                 else {
                     // No certificate yet: the review has not settled (not run, still
                     // running, or in owner landing). A status or approval request alone

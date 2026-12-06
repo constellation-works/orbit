@@ -1,11 +1,16 @@
 //! Resumed auto-fix authority through the public job and PR boundaries.
 
+#[path = "publication_lease.rs"]
+mod publication_lease;
+
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{
-    PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed, PrAutoFixHeadFailure, PrAutoFixReadDeferral,
-    PrAutoFixReadReset,
+    CI_CHECK_RERUN_EVENT, DeliveryRefusal, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
+    PrAutoFixHeadFailure, PrAutoFixReadDeferral, PrAutoFixReadReset,
 };
+use std::cell::Cell;
 use std::io::Write as _;
+use std::rc::Rc;
 
 use super::*;
 
@@ -76,6 +81,119 @@ fn auto_fix_table(name: &str, rows: &str, run: impl Fn(&str, &std::path::Path)) 
     });
 }
 
+fn script_repair_checkpoint(fx: &Fixture, host: &DeliveryHost) {
+    host.script(
+        "test_checkpoint",
+        json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
+    );
+}
+
+fn script_workspace_checkpoint(fx: &Fixture, host: &DeliveryHost) {
+    host.script(
+        "test_checkpoint",
+        json!({"workspace_path":fx.repo, "base_sha":fx.base_sha}),
+    );
+}
+
+fn script_source_contract_repair(fx: &Fixture, host: &DeliveryHost) {
+    script_source_contract_checks(fx, host, "source_contract", "true");
+}
+
+fn script_source_contract_checks(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    rollup: &str,
+    validation: &str,
+) {
+    script_repair_checkpoint(fx, host);
+    host.require_commands(&[validation]);
+    fx.script_checks(&[rollup]);
+}
+
+fn failed_check_message(fx: &Fixture, host: &DeliveryHost, case: &str) -> String {
+    fx.script_checks(&["failure"]);
+    action(host, "pr_complete", &auto_fix_input(fx))
+        .expect_err(case)
+        .to_string()
+}
+
+fn failed_job_message(outcome: JobResult, case: &str) -> String {
+    match outcome {
+        Ok(result) => {
+            assert!(!result.success, "{case}: {result:?}");
+            result.message.unwrap_or_default()
+        }
+        Err(error) => error.to_string(),
+    }
+}
+
+fn repair_dispatched_message(outcome: JobResult, case: &str) -> String {
+    match outcome {
+        Err(DispatchError::DeliveryRefused {
+            refusal, message, ..
+        }) => {
+            assert_eq!(
+                refusal,
+                DeliveryRefusal::RepairDispatched,
+                "{case}: {message}"
+            );
+            message
+        }
+        other => panic!("{case}: expected RepairDispatched hold, got {other:?}"),
+    }
+}
+
+fn assert_refusal(error: &OrbitError, expected: DeliveryRefusal, case: &str) {
+    assert!(
+        matches!(error, OrbitError::DeliveryRefused { refusal, .. } if *refusal == expected),
+        "{case}: expected {expected:?}, got {error}"
+    );
+}
+
+fn assert_held_refusal(error: &OrbitError, refusal: DeliveryRefusal, case: &str) {
+    assert_eq!(
+        orbit_types::workflow::HeldFailure::of(
+            Some(refusal.error_code()),
+            Some(&error.to_string())
+        ),
+        Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal)),
+        "{case}: the run holds for the next auto-fix pass"
+    );
+}
+
+fn plant_head_and_base_ci(fx: &Fixture, failed_log: &str, base: (&str, &str)) {
+    plant_commit_ci(fx, &fx.candidate, 11, "failure", failed_log);
+    plant_commit_ci(fx, &fx.base_sha, 21, base.0, base.1);
+}
+
+fn plant_shared_base_failure(fx: &Fixture, shared: &str) {
+    plant_head_and_base_ci(fx, shared, ("failure", shared));
+}
+
+fn conflicting_red_base(row: &std::path::Path) -> (Fixture, DeliveryHost, String) {
+    let (fx, host) = opened_review(row);
+    let shared = "error[E0433]: cannot find module `broken_base`\n";
+    plant_shared_base_failure(&fx, shared);
+    fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
+    let tip = fx.remote_tip(BASE);
+    (fx, host, tip)
+}
+
+fn failed_checks_without_prerequisite(row: &std::path::Path) -> (Fixture, DeliveryHost) {
+    let (fx, host) = opened_review(row);
+    fx.script_checks(&["failure"]);
+    host.script("ci.prerequisite_evidence", json!({"evidence": null}));
+    host.script(
+        "ci.commit_jobs",
+        json!({"jobs": [{
+            "name": "test", "workflow": "CI", "conclusion": "failure",
+            "run_id": 10, "job_id": 11, "failed_step": "Tests",
+            "failed_steps": ["Tests"]
+        }]}),
+    );
+    (fx, host)
+}
+
 fn auto_fix_input(fx: &Fixture) -> Value {
     let mut input = fx.complete_ungated_input();
     input["auto_fix"] = json!(true);
@@ -87,8 +205,22 @@ fn is_check_repair(error: &str) -> bool {
     orbit_types::workflow::is_pr_auto_fix_check_repair(error)
 }
 
+fn read_deferral_entries(host: &DeliveryHost) -> Vec<TaskHistoryEntry> {
+    host.history(TASK_ID)
+        .into_iter()
+        .filter(|entry| entry.event == "pr_auto_fix_read_deferred")
+        .collect()
+}
+
 fn repair_attempts(host: &DeliveryHost) -> Vec<PrAutoFixAttempt> {
     pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+}
+
+fn rerun_count(host: &DeliveryHost) -> usize {
+    host.history(TASK_ID)
+        .iter()
+        .filter(|entry| entry.event == CI_CHECK_RERUN_EVENT)
+        .count()
 }
 
 fn repair_pushes(host: &DeliveryHost) -> Vec<PrAutoFixPush> {
@@ -128,11 +260,11 @@ fn seed_spent(host: &DeliveryHost, from: u32, blocker: PrAutoFixBlocker, run_id:
     }
 }
 
-fn reserve_base_update(host: &DeliveryHost, head: &str, base_sha: &str) {
+fn reserve_base_update(host: &DeliveryHost, head: &str, base_sha: &str, cause: &str) {
     seed_auto_fix_history(
         host,
         orbit_types::workflow::PR_BASE_UPDATE_RESERVED_EVENT,
-        &orbit_types::workflow::PrBaseUpdateReservation {
+        &PrBaseUpdateReservation {
             execution: RUN_ID.into(),
             repository: "forge/remote".into(),
             pr_number: PR_NUMBER.into(),
@@ -141,7 +273,7 @@ fn reserve_base_update(host: &DeliveryHost, head: &str, base_sha: &str) {
             base_branch: BASE.into(),
             base_sha: base_sha.into(),
             deadline_ms: 1_100_000,
-            evidence: json!({"cause": "inherited"}),
+            evidence: json!({"cause": cause}),
         },
     );
 }
@@ -206,6 +338,32 @@ fn run_repair_job(host: &DeliveryHost, input: Value) -> JobResult {
         repair_job(input),
         REPAIR_ACTS,
         RUN_ID,
+        json!({}),
+        None,
+    )
+}
+
+fn run_repair_to_done(fx: &Fixture, host: &DeliveryHost) -> JobResult {
+    let mut input = auto_fix_input(fx);
+    input["completion"] = json!("done");
+    run_repair_job(host, input)
+}
+
+fn retry_repair_job(fx: &Fixture, host: &DeliveryHost, run_id: &str) -> JobResult {
+    host.tasks
+        .lock()
+        .unwrap()
+        .get_mut(TASK_ID)
+        .unwrap()
+        .job_run_id = Some(run_id.into());
+    let mut input = auto_fix_input(fx);
+    input["run_id"] = json!(run_id);
+    input["job_run_id"] = json!(run_id);
+    run_job(
+        host,
+        repair_job(input),
+        REPAIR_ACTS,
+        run_id,
         json!({}),
         None,
     )
@@ -281,7 +439,8 @@ fn run_undeclared_recovery_repair_job(host: &DeliveryHost, input: Value) -> JobR
 fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
     auto_fix_table(
         "auto_fix::admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget",
-        "routed recovery_failed held exhausted mixed_exhausted source_exhausted",
+        "routed recovery_failed held undeclared-recovery-hold exhausted \
+         mixed_exhausted source_exhausted",
         |case, row| {
             let (fx, host) = docs_only_pr(row);
             let mode = if case == "recovery_failed" {
@@ -290,12 +449,12 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                 "repair"
             };
             host.script("test_ci_repair", json!({"mode":mode}));
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
+            script_source_contract_checks(
+                &fx,
+                &host,
+                "source_contract",
+                "test \"$(cat src/contract)\" = fixed",
             );
-            host.require_commands(&["test \"$(cat src/contract)\" = fixed"]);
-            fx.script_checks(&["source_contract"]);
             if case == "exhausted" {
                 seed_spent(&host, 1, PrAutoFixBlocker::FailedChecks, RUN_ID);
             } else if matches!(case, "mixed_exhausted" | "source_exhausted") {
@@ -328,10 +487,10 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                 }
             }
             let input = auto_fix_input(&fx);
-            let outcome = if matches!(case, "routed" | "recovery_failed") {
-                run_repair_job(&host, input)
-            } else {
-                run_unrouted_repair_job(&host, input)
+            let outcome = match case {
+                "routed" | "recovery_failed" => run_repair_job(&host, input),
+                "undeclared-recovery-hold" => run_undeclared_recovery_repair_job(&host, input),
+                _ => run_unrouted_repair_job(&host, input),
             };
             match case {
                 "routed" => {
@@ -362,16 +521,16 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                         } => {
                             assert_eq!(
                                 refusal,
-                                orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                                "{message}"
+                                DeliveryRefusal::RepairDispatched,
+                                "{case}: {message}"
                             );
                             assert!(
                                 message.contains("attempt 1 of 3"),
-                                "in-budget handoff must stay on the hold: {message}"
+                                "{case}: in-budget handoff must stay on the hold: {message}"
                             );
-                            assert!(is_check_repair(&message), "{message}");
+                            assert!(is_check_repair(&message), "{case}: {message}");
                         }
-                        other => panic!("expected a typed hold, got {other}"),
+                        other => panic!("{case}: expected a typed hold, got {other}"),
                     }
                     assert!(
                         scripted_ran(&host, "test_ci_repair"),
@@ -379,16 +538,15 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                     );
                     assert_eq!(repair_attempts(&host).len(), 1, "{case}");
                     assert!(repair_pushes(&host).is_empty(), "{case}");
-                    assert_eq!(fx.head(), fx.candidate, "{case}");
-                    assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
+                    assert_candidate_head_unchanged(&fx, case);
                     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
                 }
-                "held" => {
-                    let error = outcome.expect_err("absent activity holds the in-budget handoff");
+                "held" | "undeclared-recovery-hold" => {
+                    let error = outcome.expect_err(case);
                     assert_eq!(
                         error.failure_code(),
                         "delivery_check_repair_activity_absent",
-                        "{error}"
+                        "{case}: {error}"
                     );
                     match error {
                         DispatchError::DeliveryRefused {
@@ -396,31 +554,38 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                         } => {
                             assert_eq!(
                                 refusal,
-                                orbit_types::workflow::DeliveryRefusal::CheckRepairActivityAbsent,
-                                "{message}"
+                                DeliveryRefusal::CheckRepairActivityAbsent,
+                                "{case}: {message}"
                             );
                             assert!(
                                 message.contains("attempt 1 of 3"),
-                                "in-budget handoff must stay on the hold: {message}"
+                                "{case}: in-budget handoff must stay on the hold: {message}"
                             );
-                            assert!(
-                                message.contains(
-                                    "starting a new authorized delivery run on the same head admits another repair attempt while per-PR budget remains"
-                                ),
-                                "hold diagnostic must explain same-head retry from a new authorized run: {message}"
-                            );
-                            assert!(is_check_repair(&message), "{message}");
+                            if case == "held" {
+                                assert!(
+                                    message.contains(
+                                        "starting a new authorized delivery run on the same head admits another repair attempt while per-PR budget remains"
+                                    ),
+                                    "{case}: hold diagnostic must explain same-head retry from a new authorized run: {message}"
+                                );
+                            }
+                            assert!(is_check_repair(&message), "{case}: {message}");
                         }
-                        other => panic!("expected a typed hold, got {other}"),
+                        other => panic!("{case}: expected a typed hold, got {other}"),
                     }
                     assert!(
                         !scripted_ran(&host, "test_ci_repair"),
-                        "no repair agent runs when the activity is absent"
+                        "{case}: no repair agent runs when the activity is absent"
                     );
                     assert_eq!(repair_attempts(&host).len(), 1, "{case}");
-                    assert_eq!(fx.head(), fx.candidate, "{case}");
-                    assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
+                    assert_candidate_head_unchanged(&fx, case);
                     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+
+                    // The undeclared row [ORB-23232] stops after proving the
+                    // hold without step- or job-level recovery configured.
+                    if case == "undeclared-recovery-hold" {
+                        return;
+                    }
 
                     // While the prior run may still be live, a new delivery on
                     // the same head holds as a duplicate and leaves the head
@@ -429,24 +594,9 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                     host.record_run_state(RUN_ID, orbit_types::workflow::JobRunState::Running);
                     let live_retry_run = "jrun-live-prior";
                     assert_ne!(attempts[0].run_id, live_retry_run);
-                    host.tasks
-                        .lock()
-                        .unwrap()
-                        .get_mut(TASK_ID)
-                        .unwrap()
-                        .job_run_id = Some(live_retry_run.into());
-                    let mut live_input = auto_fix_input(&fx);
-                    live_input["run_id"] = json!(live_retry_run);
-                    live_input["job_run_id"] = json!(live_retry_run);
-                    let retry_error = run_job(
-                        &host,
-                        repair_job(live_input),
-                        REPAIR_ACTS,
-                        live_retry_run,
-                        json!({}),
-                        None,
-                    )
-                    .expect_err("a new run while the prior run may be live holds as a duplicate");
+                    let retry_error = retry_repair_job(&fx, &host, live_retry_run).expect_err(
+                        "a new run while the prior run may be live holds as a duplicate",
+                    );
                     assert_eq!(
                         retry_error.failure_code(),
                         "delivery_repair_dispatched",
@@ -455,8 +605,7 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                     assert!(!scripted_ran(&host, "test_ci_repair"));
                     assert_eq!(repair_attempts(&host), attempts);
                     assert!(repair_pushes(&host).is_empty());
-                    assert_eq!(fx.head(), fx.candidate);
-                    assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
+                    assert_candidate_head_unchanged(&fx, case);
                     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
                     let retry_message = retry_error.to_string();
                     assert!(
@@ -472,23 +621,7 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
                     host.record_run_state(RUN_ID, orbit_types::workflow::JobRunState::Held);
                     let retry_run = "jrun-recovery-configured";
                     assert_ne!(attempts[0].run_id, retry_run);
-                    host.tasks
-                        .lock()
-                        .unwrap()
-                        .get_mut(TASK_ID)
-                        .unwrap()
-                        .job_run_id = Some(retry_run.into());
-                    let mut input = auto_fix_input(&fx);
-                    input["run_id"] = json!(retry_run);
-                    input["job_run_id"] = json!(retry_run);
-                    let retry_result = run_job(
-                        &host,
-                        repair_job(input),
-                        REPAIR_ACTS,
-                        retry_run,
-                        json!({}),
-                        None,
-                    )
+                    let retry_result = retry_repair_job(&fx, &host, retry_run)
                     .expect("a new authorized run after a terminal Held run admits another attempt on the same head");
                     assert!(
                         retry_result.success,
@@ -557,63 +690,6 @@ fn admitted_check_repair_handoff_routes_holds_or_fails_with_the_budget() {
     );
 }
 
-/// An admitted in-budget check-repair handoff on a completion step that
-/// declares no recovery, in a job with no job-level recovery, holds the run
-/// as `delivery_check_repair_activity_absent` with no repair agent run
-/// [ORB-23232].
-#[test]
-fn admitted_check_repair_handoff_without_declared_recovery_holds() {
-    const CASE: &str = "undeclared-recovery-hold";
-    isolated(
-        "auto_fix::admitted_check_repair_handoff_without_declared_recovery_holds",
-        |sandbox| {
-            in_fresh_row(sandbox, |row| {
-                let (fx, host) = docs_only_pr(row);
-                host.script("test_ci_repair", json!({"mode":"repair"}));
-                host.script(
-                    "test_checkpoint",
-                    json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-                );
-                host.require_commands(&["test \"$(cat src/contract)\" = fixed"]);
-                fx.script_checks(&["source_contract"]);
-                let input = auto_fix_input(&fx);
-                let outcome = run_undeclared_recovery_repair_job(&host, input);
-                let error = outcome.expect_err("absent recovery holds the in-budget handoff");
-                assert_eq!(
-                    error.failure_code(),
-                    "delivery_check_repair_activity_absent",
-                    "{error}"
-                );
-                match error {
-                    DispatchError::DeliveryRefused {
-                        refusal, message, ..
-                    } => {
-                        assert_eq!(
-                            refusal,
-                            orbit_types::workflow::DeliveryRefusal::CheckRepairActivityAbsent,
-                            "{message}"
-                        );
-                        assert!(
-                            message.contains("attempt 1 of 3"),
-                            "in-budget handoff must stay on the hold: {message}"
-                        );
-                        assert!(is_check_repair(&message), "{message}");
-                    }
-                    other => panic!("expected a typed hold, got {other}"),
-                }
-                assert!(
-                    !scripted_ran(&host, "test_ci_repair"),
-                    "no repair agent runs when the activity is absent"
-                );
-                assert_eq!(repair_attempts(&host).len(), 1, "{CASE}");
-                assert_eq!(fx.head(), fx.candidate, "{CASE}");
-                assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{CASE}");
-                assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, CASE);
-            });
-        },
-    );
-}
-
 /// Repair input with an explicit watch budget. The prerequisite clock and the
 /// poll wait advance together, so holds reach their deadline without a
 /// wall-clock sleep.
@@ -628,6 +704,61 @@ fn waited_auto_fix_input(
         input["poll_interval_seconds"] = json!(poll);
     }
     input
+}
+
+fn expire_during_read(host: &DeliveryHost, input: &Value, label: &str, case: &str) -> OrbitError {
+    const START: u64 = 1_000_000;
+    let clock = std::rc::Rc::new(std::cell::Cell::new(START));
+    let sampled = std::rc::Rc::clone(&clock);
+    let observed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&observed);
+    let expected_label = label.to_owned();
+    let case_name = case.to_owned();
+    let result = orbit_engine::test_support::with_prerequisite_clock(
+        move || sampled.get(),
+        move |actual, remaining| {
+            if actual == expected_label {
+                if expected_label == "prerequisite log" {
+                    assert!(remaining <= 5_000, "{case_name}");
+                }
+                seen.set(true);
+                clock.set(START + 5_001);
+            }
+        },
+        || action(host, "pr_complete", input),
+    );
+    assert!(observed.get(), "{case}: {label} read carries the deadline");
+    result.expect_err(case)
+}
+
+/// Charge prerequisite reads and retry waits to the same completion budget.
+fn complete_with_retry_probe(
+    host: &DeliveryHost,
+    input: &Value,
+    clock: &Rc<Cell<u64>>,
+    on_wait: impl Fn(u64, u64) + 'static,
+) -> Result<Value, OrbitError> {
+    let sampled = Rc::clone(clock);
+    let advancing = Rc::clone(clock);
+    orbit_engine::test_support::with_prerequisite_clock(
+        move || {
+            let now = sampled.get();
+            sampled.set(now + 1);
+            now
+        },
+        |_, _| {},
+        || {
+            orbit_engine::test_support::with_vcs_retry_wait(
+                move |duration| {
+                    let millis = u64::try_from(duration.as_millis()).unwrap();
+                    let now = advancing.get() + millis;
+                    advancing.set(now);
+                    on_wait(millis, now);
+                },
+                || action(host, "pr_complete", input),
+            )
+        },
+    )
 }
 
 /// The candidate head and its published pin are untouched; the refusal names
@@ -702,10 +833,18 @@ fn rewrite_forge_json(path: &std::path::Path, update: impl FnOnce(&mut Value)) {
 
 /// Phase-one harness shared by the older-green-base hold rows: setup plus
 /// completion, observed by independent final recovery, never succeeding.
-fn green_base_hold_job(input: &Value) -> orbit_types::workflow::JobV2 {
+fn completion_with_final_recovery(
+    input: &Value,
+    conflict_recovery: bool,
+) -> orbit_types::workflow::JobV2 {
+    let mut complete =
+        json!({"id":"complete_pr","target":"activity:pr_complete","default_input":input});
+    if conflict_recovery {
+        complete["recovery_activity"] = json!("pr_conflict_recovery");
+    }
     let mut job = job_asset(json!([
         {"id":"setup","target":"activity:checkpoint"},
-        {"id":"complete_pr","target":"activity:pr_complete","recovery_activity":"pr_conflict_recovery","default_input":input}
+        complete
     ]));
     job.final_recovery_activity = Some("decide".into());
     job
@@ -752,31 +891,22 @@ fn opened_review(row: &std::path::Path) -> (Fixture, DeliveryHost) {
 }
 
 fn docs_only_pr(row: &std::path::Path) -> (Fixture, DeliveryHost) {
-    let mut fx = Fixture::new(row);
-    fs::create_dir_all(fx.repo.join(".git/info")).unwrap();
-    fs::write(fx.repo.join(".git/info/exclude"), ".orbit/\n").unwrap();
-    fx.commit_on_base("src/contract", "broken\n");
-    git(&fx.repo, &["reset", "--hard", BASE]);
-    fx.base_sha = fx.head();
-    delete_remote_branch(&fx, BRANCH);
-    fx.candidate = fx.commit("README.md", "documentation only\n");
-    let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
-    host.set_context_files(TASK_ID, &["file:README.md"]);
-    action(
-        &host,
-        "pr_open",
-        &fx.open_input(&fx.candidate, &fx.base_sha),
-    )
-    .unwrap();
-    (fx, host)
+    docs_only_pr_with_base(row, &[("src/contract", "broken\n")])
 }
 
 /// A docs-only PR whose base also tracks the one-character file `x`.
 fn one_char_pr(row: &std::path::Path) -> (Fixture, DeliveryHost) {
+    docs_only_pr_with_base(row, &[("src/contract", "broken\n"), ("x", "original\n")])
+}
+
+fn docs_only_pr_with_base(
+    row: &std::path::Path,
+    files: &[(&str, &str)],
+) -> (Fixture, DeliveryHost) {
     let mut fx = Fixture::new(row);
     fs::create_dir_all(fx.repo.join(".git/info")).unwrap();
     fs::write(fx.repo.join(".git/info/exclude"), ".orbit/\n").unwrap();
-    fx.commit_files_on_base(&[("src/contract", "broken\n"), ("x", "original\n")]);
+    fx.commit_files_on_base(files);
     git(&fx.repo, &["reset", "--hard", BASE]);
     fx.base_sha = fx.head();
     delete_remote_branch(&fx, BRANCH);
@@ -871,7 +1001,8 @@ fn seed_auto_fix_history_decision(
         });
 }
 
-fn auto_fix_resume_fixture(fx: &Fixture, source: &str) -> DeliveryHost {
+fn auto_fix_resume_fixture(row: &std::path::Path) -> (Fixture, DeliveryHost) {
+    let fx = Fixture::new(row);
     let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
     action(
         &host,
@@ -881,7 +1012,7 @@ fn auto_fix_resume_fixture(fx: &Fixture, source: &str) -> DeliveryHost {
     .unwrap();
     for (run, parent) in [
         (RUN_ID, None),
-        ("jrun-middle", Some(source)),
+        ("jrun-middle", Some(RUN_ID)),
         ("jrun-resumed", Some("jrun-middle")),
     ] {
         host.runs.lock().unwrap().insert(
@@ -901,7 +1032,7 @@ fn auto_fix_resume_fixture(fx: &Fixture, source: &str) -> DeliveryHost {
         1,
         RUN_ID,
     );
-    host
+    (fx, host)
 }
 
 #[test]
@@ -910,8 +1041,7 @@ fn auto_fix_resume_adopts_only_source_lineage_publication_chains() {
         "auto_fix::auto_fix_resume_adopts_only_source_lineage_publication_chains",
         "published unrelated wrong_pr wrong_branch noncontiguous changed_head reviewed budget cross_job missing_parent cycle",
         |case, row| {
-            let fx = Fixture::new(row);
-            let host = auto_fix_resume_fixture(&fx, RUN_ID);
+            let (fx, host) = auto_fix_resume_fixture(row);
             if case == "unrelated" {
                 set_retry_source(&host, "jrun-middle", None);
             } else if case == "cross_job" {
@@ -1027,8 +1157,7 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
         "auto_fix::auto_fix_resume_publishes_source_admitted_local_repair_safely",
         "unpublished reviewed remote_moved validation_failed unrelated detached wrong_branch",
         |case, row| {
-            let fx = Fixture::new(row);
-            let host = auto_fix_resume_fixture(&fx, RUN_ID);
+            let (fx, host) = auto_fix_resume_fixture(row);
             if case == "unrelated" {
                 set_retry_source(&host, "jrun-middle", None);
             }
@@ -1101,6 +1230,112 @@ fn auto_fix_resume_publishes_source_admitted_local_repair_safely() {
     );
 }
 
+/// [ORB-32230] A local check repair ready to publish while `origin/<head>`
+/// moved away from the authorized head holds as `HeadChanged`: the
+/// `auto_fix_stopped:` diagnostic is preserved and nothing is pushed.
+#[test]
+fn publish_local_repair_moved_remote_holds_as_head_changed() {
+    auto_fix_table(
+        "auto_fix::publish_local_repair_moved_remote_holds_as_head_changed",
+        "moved",
+        |case, row| {
+            let (fx, host) = auto_fix_resume_fixture(row);
+            fs::write(fx.repo.join("repair.txt"), "repair\n").unwrap();
+            git(&fx.repo, &["add", "repair.txt"]);
+            git(&fx.repo, &["commit", "-m", "admitted repair"]);
+            let repair = fx.head();
+            host.require_commands(&["test -f repair.txt"]);
+            // Another writer moves the published branch after the repair commit.
+            git(&fx.repo, &["push", "origin", BRANCH]);
+            fx.commit("foreign.txt", "foreign\n");
+            git(&fx.repo, &["reset", "--hard", &repair]);
+            fx.script_checks(&["success"]);
+            let remote_before = fx.remote_tip(BRANCH);
+            assert_ne!(
+                remote_before, fx.candidate,
+                "{case}: the remote moved away from the authorized head"
+            );
+            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).expect_err(case);
+            let refusal = DeliveryRefusal::HeadChanged;
+            assert_refusal(&error, refusal, case);
+            assert!(
+                error.to_string().contains("auto_fix_stopped:"),
+                "{case}: {error}"
+            );
+            assert!(error.to_string().contains("moved away"), "{case}: {error}");
+            assert_held_refusal(&error, refusal, case);
+            assert_eq!(
+                fx.remote_tip(BRANCH),
+                remote_before,
+                "{case}: the held repair pushes nothing"
+            );
+            assert!(
+                repair_pushes(&host).is_empty(),
+                "{case}: the held repair records no push"
+            );
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+            assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+        },
+    );
+}
+
+/// [ORB-32230] A conflicting pull request whose published branch moved away
+/// from the completion checkpoint holds as `HeadChanged`, while an unrelated
+/// fetch failure stays an unheld failure.
+#[test]
+fn conflicting_pr_moved_remote_holds_as_head_changed() {
+    auto_fix_table(
+        "auto_fix::conflicting_pr_moved_remote_holds_as_head_changed",
+        "moved_remote fetch_failure",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            fx.script_checks(&["dirty"]);
+            let remote_before = if case == "moved_remote" {
+                let moved = advance_remote_branch(&fx, BRANCH);
+                // Provider metadata still reports the published head, so the
+                // refresh's own ownership read is what observes the move.
+                fx.script_heads(&[fx.candidate.as_str()], Some(fx.candidate.as_str()));
+                moved
+            } else {
+                git(
+                    &fx.repo,
+                    &[
+                        "remote",
+                        "set-url",
+                        "origin",
+                        "/nonexistent-orbit-remote.git",
+                    ],
+                );
+                fx.remote_tip(BRANCH)
+            };
+            let input = fx.complete_ungated_input();
+            let error = action(&host, "pr_complete", &input).expect_err(case);
+            if case == "moved_remote" {
+                let refusal = DeliveryRefusal::HeadChanged;
+                assert_refusal(&error, refusal, case);
+                assert!(
+                    error.to_string().contains("pr_complete:"),
+                    "{case}: {error}"
+                );
+                assert!(error.to_string().contains("moved away"), "{case}: {error}");
+                assert_held_refusal(&error, refusal, case);
+            } else {
+                assert!(
+                    !matches!(&error, OrbitError::DeliveryRefused { .. }),
+                    "{case}: an unrelated fetch failure stays unheld, got {error}"
+                );
+                assert!(error.to_string().contains("ls-remote"), "{case}: {error}");
+            }
+            assert_eq!(
+                fx.remote_tip(BRANCH),
+                remote_before,
+                "{case}: the remote is untouched"
+            );
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
 /// [ORB-23445] A repaired head adopted or published after the original
 /// push checkpoint must be re-evaluated against `completion.hold` before
 /// any merge: the original head changes only a safe file, while the
@@ -1111,8 +1346,7 @@ fn completion_hold_reevaluated_for_repaired_heads() {
         "auto_fix::completion_hold_reevaluated_for_repaired_heads",
         "published_held published_safe local_held local_safe",
         |case, row| {
-            let fx = Fixture::new(row);
-            let host = auto_fix_resume_fixture(&fx, RUN_ID);
+            let (fx, host) = auto_fix_resume_fixture(row);
             let held = case.ends_with("held");
             let repair_file = if held {
                 "risky/auth.rs"
@@ -1681,16 +1915,12 @@ fn docs_only_auto_fix_repairs_shared_source_and_watches_published_green_head() {
                 "README.md",
             );
             host.script("test_ci_repair", json!({"mode":mode}));
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&[if mode == "validation_failed" {
+            let validation = if mode == "validation_failed" {
                 "exit 23"
             } else {
                 "test \"$(cat src/contract)\" = fixed"
-            }]);
-            fx.script_checks(&["source_contract"]);
+            };
+            script_source_contract_checks(&fx, &host, "source_contract", validation);
             if matches!(mode, "landed" | "landed_reviewed") {
                 fx.commit_on_base("src/contract", "fixed\n");
             }
@@ -1788,13 +2018,7 @@ fn docs_only_auto_fix_repairs_shared_source_and_watches_published_green_head() {
                 );
                 assert_ne!(fx.head(), fx.candidate);
             } else {
-                let error = match outcome {
-                    Ok(result) => {
-                        assert!(!result.success, "{mode}: {result:?}");
-                        result.message.unwrap_or_default()
-                    }
-                    Err(error) => error.to_string(),
-                };
+                let error = failed_job_message(outcome, mode);
                 let expected = match mode {
                     "unrelated" => "unexplained_paths",
                     "remote_moved" => "moved away",
@@ -1857,20 +2081,9 @@ fn missing_scope_one_char_check_repair_is_refused_as_unexplained_edit() {
         |mode, row| {
             let (fx, host) = one_char_pr(row);
             host.script("test_ci_repair", json!({"mode":mode}));
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract"]);
+            script_source_contract_repair(&fx, &host);
             let outcome = run_repair_job(&host, auto_fix_input(&fx));
-            let error = match outcome {
-                Ok(result) => {
-                    assert!(!result.success, "{mode}: {result:?}");
-                    result.message.unwrap_or_default()
-                }
-                Err(error) => error.to_string(),
-            };
+            let error = failed_job_message(outcome, mode);
             assert!(error.contains("wrote no scope record"), "{mode}: {error}");
             let history = host.history(TASK_ID);
             assert!(
@@ -1880,10 +2093,7 @@ fn missing_scope_one_char_check_repair_is_refused_as_unexplained_edit() {
                 "{mode}: an unexplained one-character edit records no no-edit rerun"
             );
             assert_eq!(
-                history
-                    .iter()
-                    .filter(|entry| entry.event == "ci_check_rerun")
-                    .count(),
+                rerun_count(&host),
                 0,
                 "{mode}: an unexplained one-character edit sends no rerun"
             );
@@ -1915,18 +2125,10 @@ fn no_edit_check_repair_reruns_failed_checks_once() {
                     json!({"log":"test contracts::flaky_smoke ... FAILED\n"}),
                 );
             }
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract"]);
+            script_source_contract_repair(&fx, &host);
             let outcome = run_repair_job(&host, auto_fix_input(&fx));
             let history = host.history(TASK_ID);
-            let reruns = history
-                .iter()
-                .filter(|entry| entry.event == "ci_check_rerun")
-                .count();
+            let reruns = rerun_count(&host);
             assert!(
                 history.iter().any(|entry| {
                     entry.event == orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT
@@ -1952,19 +2154,7 @@ fn no_edit_check_repair_reruns_failed_checks_once() {
                     "{mode}: the green rerun clears the unchanged head"
                 );
             } else {
-                let message = match outcome {
-                    Err(DispatchError::DeliveryRefused {
-                        refusal, message, ..
-                    }) => {
-                        assert_eq!(
-                            refusal,
-                            orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                            "{mode}: {message}"
-                        );
-                        message
-                    }
-                    other => panic!("{mode}: expected RepairDispatched hold, got {other:?}"),
-                };
+                let message = repair_dispatched_message(outcome, mode);
                 assert!(
                     message.contains("made no edit and wrote no scope record")
                         && message.contains("rerun")
@@ -2007,44 +2197,23 @@ fn no_edit_rerun_failure_inherited_from_a_fixed_base_refreshes_the_head_once() {
                 "no_edit_base_fixed"
             };
             host.script("test_ci_repair", json!({"mode":mode}));
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract"]);
+            script_source_contract_repair(&fx, &host);
             if case == "spent" {
                 // An earlier refresh of this head spent the PR's one base update.
-                seed_auto_fix_history(
+                reserve_base_update(
                     &host,
-                    PR_BASE_UPDATE_RESERVED_EVENT,
-                    &PrBaseUpdateReservation {
-                        execution: RUN_ID.into(),
-                        repository: "forge/remote".into(),
-                        pr_number: PR_NUMBER.into(),
-                        head_sha: fx.candidate.clone(),
-                        head_branch: BRANCH.into(),
-                        base_branch: BASE.into(),
-                        base_sha: fx.base_sha.clone(),
-                        deadline_ms: 1_100_000,
-                        evidence: json!({
-                            "cause": orbit_types::workflow::PR_BASE_INHERITED_REFRESH_CAUSE
-                        }),
-                    },
+                    &fx.candidate,
+                    &fx.base_sha,
+                    orbit_types::workflow::PR_BASE_INHERITED_REFRESH_CAUSE,
                 );
             }
-            let mut input = auto_fix_input(&fx);
-            input["completion"] = json!("done");
-            let outcome = run_repair_job(&host, input);
+            let outcome = run_repair_to_done(&fx, &host);
             let history = host.history(TASK_ID);
             let rerun_at = history
                 .iter()
-                .position(|entry| entry.event == "ci_check_rerun");
+                .position(|entry| entry.event == CI_CHECK_RERUN_EVENT);
             assert_eq!(
-                history
-                    .iter()
-                    .filter(|entry| entry.event == "ci_check_rerun")
-                    .count(),
+                rerun_count(&host),
                 1,
                 "{case}: exactly the one no-edit rerun is sent, never another: {outcome:?}"
             );
@@ -2114,19 +2283,7 @@ fn no_edit_rerun_failure_inherited_from_a_fixed_base_refreshes_the_head_once() {
                 assert_eq!(host.status(TASK_ID), TaskStatus::Done, "{case}");
                 return;
             }
-            let message = match outcome {
-                Err(DispatchError::DeliveryRefused {
-                    refusal, message, ..
-                }) => {
-                    assert_eq!(
-                        refusal,
-                        orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                        "{case}: {message}"
-                    );
-                    message
-                }
-                other => panic!("{case}: expected RepairDispatched hold, got {other:?}"),
-            };
+            let message = repair_dispatched_message(outcome, case);
             assert!(
                 message.contains("failed again") && message.contains("not refreshed"),
                 "{case}: {message}"
@@ -2183,26 +2340,15 @@ fn dirty_head_after_a_failed_no_edit_rerun_holds_with_the_conflicting_paths() {
                 "test_ci_repair",
                 json!({"mode": if case == "failed_rerun" { "no_edit_base_conflict" } else { "." }}),
             );
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract_dirty"]);
+            script_source_contract_checks(&fx, &host, "source_contract_dirty", "true");
             if case == "ordinary_dirty" {
                 land_base_fix(
                     &host.repo,
                     &[("README.md", "the base rewrites the readme\n")],
                 );
             }
-            let mut input = auto_fix_input(&fx);
-            input["completion"] = json!("done");
-            let outcome = run_repair_job(&host, input);
-            let history = host.history(TASK_ID);
-            let reruns = history
-                .iter()
-                .filter(|entry| entry.event == "ci_check_rerun")
-                .count();
+            let outcome = run_repair_to_done(&fx, &host);
+            let reruns = rerun_count(&host);
             let refreshes = refresh_calls(&host);
             if case == "ordinary_dirty" {
                 assert_eq!(
@@ -2217,7 +2363,7 @@ fn dirty_head_after_a_failed_no_edit_rerun_holds_with_the_conflicting_paths() {
                     !matches!(
                         &outcome,
                         Err(DispatchError::DeliveryRefused {
-                            refusal: orbit_types::workflow::DeliveryRefusal::RepairDispatched,
+                            refusal: DeliveryRefusal::RepairDispatched,
                             ..
                         })
                     ),
@@ -2229,19 +2375,7 @@ fn dirty_head_after_a_failed_no_edit_rerun_holds_with_the_conflicting_paths() {
             assert_eq!(reruns, 1, "{case}: exactly the one no-edit rerun is sent");
             assert_eq!(repair_attempts(&host).len(), 1, "{case}");
             assert_eq!(refreshes.len(), 1, "{case}: one refresh per head");
-            let message = match outcome {
-                Err(DispatchError::DeliveryRefused {
-                    refusal, message, ..
-                }) => {
-                    assert_eq!(
-                        orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                        refusal,
-                        "{case}: {message}"
-                    );
-                    message
-                }
-                other => panic!("{case}: expected RepairDispatched hold, got {other:?}"),
-            };
+            let message = repair_dispatched_message(outcome, case);
             assert!(
                 message.contains("failed again")
                     && message.contains("conflicting paths: README.md")
@@ -2265,65 +2399,44 @@ fn no_edit_check_repair_decision_slot_flake_lands_to_done_and_enforces_edit_guar
             } else {
                 docs_only_pr(row)
             };
-            match case {
-                "not_recovered" => {
-                    host.script_step_recovery_decision(
-                        orbit_engine::StepRecoveryDecisionRead::Verified {
-                            verdict: orbit_engine::StepRecoveryVerdict::NotRecovered,
-                            reason: Some("flake outside candidate".into()),
-                            blocker: None,
-                        },
-                    );
-                    host.script("test_ci_repair", json!({"mode":"no_edit_green"}));
-                }
-                "absent" => {
-                    host.script_step_recovery_decision(
-                        orbit_engine::StepRecoveryDecisionRead::Absent,
-                    );
-                    host.script("test_ci_repair", json!({"mode":"no_edit_green"}));
-                }
-                "not_recovered_with_edit" => {
-                    host.script_step_recovery_decision(
-                        orbit_engine::StepRecoveryDecisionRead::Verified {
-                            verdict: orbit_engine::StepRecoveryVerdict::NotRecovered,
-                            reason: Some("partial edit left behind".into()),
-                            blocker: None,
-                        },
-                    );
-                    host.script("test_ci_repair", json!({"mode":"one_char_modified"}));
-                }
-                "not_recovered_ledger_refused" => {
-                    host.script_step_recovery_decision(
-                        orbit_engine::StepRecoveryDecisionRead::Verified {
-                            verdict: orbit_engine::StepRecoveryVerdict::NotRecovered,
-                            reason: Some("flake outside candidate".into()),
-                            blocker: None,
-                        },
-                    );
-                    *locked(&host.fail_history_events) =
-                        vec![orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT.into()];
-                    host.script("test_ci_repair", json!({"mode":"no_edit_green"}));
-                }
-                "retry_ledger_refused" => {
-                    host.script_step_recovery_decision(
-                        orbit_engine::StepRecoveryDecisionRead::Verified {
-                            verdict: orbit_engine::StepRecoveryVerdict::Retry,
-                            reason: Some("flake outside candidate".into()),
-                            blocker: None,
-                        },
-                    );
-                    *locked(&host.fail_history_events) =
-                        vec![orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT.into()];
-                    host.script("test_ci_repair", json!({"mode":"no_edit_green"}));
-                }
-                _ => unreachable!(),
+            let decision = match case {
+                "absent" => orbit_engine::StepRecoveryDecisionRead::Absent,
+                "not_recovered"
+                | "not_recovered_with_edit"
+                | "not_recovered_ledger_refused"
+                | "retry_ledger_refused" => orbit_engine::StepRecoveryDecisionRead::Verified {
+                    verdict: if case == "retry_ledger_refused" {
+                        orbit_engine::StepRecoveryVerdict::Retry
+                    } else {
+                        orbit_engine::StepRecoveryVerdict::NotRecovered
+                    },
+                    reason: Some(
+                        if case == "not_recovered_with_edit" {
+                            "partial edit left behind"
+                        } else {
+                            "flake outside candidate"
+                        }
+                        .into(),
+                    ),
+                    blocker: None,
+                },
+                _ => unreachable!("{case}"),
+            };
+            host.script_step_recovery_decision(decision);
+            if matches!(
+                case,
+                "not_recovered_ledger_refused" | "retry_ledger_refused"
+            ) {
+                *locked(&host.fail_history_events) =
+                    vec![orbit_types::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT.into()];
             }
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract"]);
+            let mode = if case == "not_recovered_with_edit" {
+                "one_char_modified"
+            } else {
+                "no_edit_green"
+            };
+            host.script("test_ci_repair", json!({"mode":mode}));
+            script_source_contract_repair(&fx, &host);
             let mut input = auto_fix_input(&fx);
             input["completion"] = json!("done");
             let (outcome, events) = run_repair_job_with_audit(&host, input);
@@ -2360,18 +2473,26 @@ fn no_edit_check_repair_decision_slot_flake_lands_to_done_and_enforces_edit_guar
                 })
                 .collect();
             match case {
-                "not_recovered" => {
-                    assert_eq!(recovery_decision.status, "verified", "{case}");
-                    assert_eq!(
-                        recovery_decision.verdict.as_deref(),
-                        Some("not_recovered"),
-                        "{case}: preserve decision file verdict"
-                    );
-                    assert_eq!(
-                        recovery_decision.detail.as_deref(),
-                        Some("flake outside candidate"),
-                        "{case}"
-                    );
+                "not_recovered" | "absent" => {
+                    if case == "not_recovered" {
+                        assert_eq!(recovery_decision.status, "verified", "{case}");
+                        assert_eq!(
+                            recovery_decision.verdict.as_deref(),
+                            Some("not_recovered"),
+                            "{case}: preserve decision file verdict"
+                        );
+                        assert_eq!(
+                            recovery_decision.detail.as_deref(),
+                            Some("flake outside candidate"),
+                            "{case}"
+                        );
+                    } else {
+                        assert_eq!(recovery_decision.status, "absent", "{case}");
+                        assert_eq!(
+                            recovery_decision.verdict, None,
+                            "{case}: preserve absent verdict"
+                        );
+                    }
                     assert!(
                         recovery_decision.retry_admitted,
                         "{case}: clean no-edit check repair must record retry_admitted=true"
@@ -2379,42 +2500,7 @@ fn no_edit_check_repair_decision_slot_flake_lands_to_done_and_enforces_edit_guar
                     assert_eq!(post_recovery_outcomes, vec!["success"], "{case}");
                     let result = outcome.expect(case);
                     assert!(result.success, "{case}: {result:?}");
-                    assert_eq!(
-                        host.history(TASK_ID)
-                            .iter()
-                            .filter(|entry| entry.event == "ci_check_rerun")
-                            .count(),
-                        1,
-                        "{case}: exactly one rerun is sent"
-                    );
-                    assert_eq!(
-                        host.status(TASK_ID),
-                        TaskStatus::Done,
-                        "{case}: lands without operator action"
-                    );
-                    assert_eq!(fx.merge_requests().len(), 1, "{case}");
-                }
-                "absent" => {
-                    assert_eq!(recovery_decision.status, "absent", "{case}");
-                    assert_eq!(
-                        recovery_decision.verdict, None,
-                        "{case}: preserve absent verdict"
-                    );
-                    assert!(
-                        recovery_decision.retry_admitted,
-                        "{case}: clean no-edit check repair must record retry_admitted=true"
-                    );
-                    assert_eq!(post_recovery_outcomes, vec!["success"], "{case}");
-                    let result = outcome.expect(case);
-                    assert!(result.success, "{case}: {result:?}");
-                    assert_eq!(
-                        host.history(TASK_ID)
-                            .iter()
-                            .filter(|entry| entry.event == "ci_check_rerun")
-                            .count(),
-                        1,
-                        "{case}: exactly one rerun is sent"
-                    );
+                    assert_eq!(rerun_count(&host), 1, "{case}: exactly one rerun is sent");
                     assert_eq!(
                         host.status(TASK_ID),
                         TaskStatus::Done,
@@ -2441,19 +2527,12 @@ fn no_edit_check_repair_decision_slot_flake_lands_to_done_and_enforces_edit_guar
                     assert!(post_recovery_outcomes.is_empty(), "{case}");
                     match outcome {
                         Err(DispatchError::DeliveryRefused { refusal, .. }) => {
-                            assert_eq!(
-                                refusal,
-                                orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                                "{case}"
-                            );
+                            assert_eq!(refusal, DeliveryRefusal::RepairDispatched, "{case}");
                         }
                         other => panic!("{case}: expected RepairDispatched hold, got {other:?}"),
                     }
                     assert_eq!(
-                        host.history(TASK_ID)
-                            .iter()
-                            .filter(|entry| entry.event == "ci_check_rerun")
-                            .count(),
+                        rerun_count(&host),
                         0,
                         "{case}: an edited worktree with not_recovered must not rerun checks"
                     );
@@ -2487,10 +2566,7 @@ fn no_edit_check_repair_decision_slot_flake_lands_to_done_and_enforces_edit_guar
                         "{case}: {error}"
                     );
                     assert_eq!(
-                        host.history(TASK_ID)
-                            .iter()
-                            .filter(|entry| entry.event == "ci_check_rerun")
-                            .count(),
+                        rerun_count(&host),
                         0,
                         "{case}: refused ledger write must not rerun checks"
                     );
@@ -2519,26 +2595,9 @@ fn no_edit_check_repair_repeat_failure_holds_and_caps_rerun_at_one_per_head() {
                 "ci.job_log",
                 json!({"log":"FAIL [ 0.042s] orbit-engine::tests integration::stale_clock\n"}),
             );
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract"]);
+            script_source_contract_repair(&fx, &host);
             let first = run_repair_job(&host, auto_fix_input(&fx));
-            let first_msg = match first {
-                Err(DispatchError::DeliveryRefused {
-                    refusal, message, ..
-                }) => {
-                    assert_eq!(
-                        refusal,
-                        orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                        "{case}: {message}"
-                    );
-                    message
-                }
-                other => panic!("{case}: expected RepairDispatched hold, got {other:?}"),
-            };
+            let first_msg = repair_dispatched_message(first, case);
             assert!(
                 first_msg.contains("rerun")
                     && first_msg.contains("CI / test")
@@ -2546,10 +2605,7 @@ fn no_edit_check_repair_repeat_failure_holds_and_caps_rerun_at_one_per_head() {
                 "{case}: {first_msg}"
             );
             assert_eq!(
-                host.history(TASK_ID)
-                    .iter()
-                    .filter(|entry| entry.event == "ci_check_rerun")
-                    .count(),
+                rerun_count(&host),
                 1,
                 "{case}: first repeat failure stops after one rerun"
             );
@@ -2562,7 +2618,7 @@ fn no_edit_check_repair_repeat_failure_holds_and_caps_rerun_at_one_per_head() {
                 }) => {
                     assert_eq!(
                         refusal,
-                        orbit_types::workflow::DeliveryRefusal::RepairDispatched,
+                        DeliveryRefusal::RepairDispatched,
                         "{case}: {message}"
                     );
                     assert!(
@@ -2573,10 +2629,7 @@ fn no_edit_check_repair_repeat_failure_holds_and_caps_rerun_at_one_per_head() {
                 other => panic!("{case}: expected DeliveryRefused on repeat poll, got {other:?}"),
             }
             assert_eq!(
-                host.history(TASK_ID)
-                    .iter()
-                    .filter(|entry| entry.event == "ci_check_rerun")
-                    .count(),
+                rerun_count(&host),
                 1,
                 "{case}: rerun happens at most once per head and repair"
             );
@@ -2609,12 +2662,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                 "ci.job_log",
                 json!({"log": format!("test {test_name} ... FAILED\n")}),
             );
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["true"]);
-            fx.script_checks(&["source_contract"]);
+            script_source_contract_repair(&fx, &host);
             if case == "legacy_budget_spent" {
                 host.script("test_ci_repair", json!({"mode":"no_edit_red"}));
                 seed_attempt(
@@ -2636,7 +2684,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                 );
                 seed_auto_fix_history(
                     &host,
-                    orbit_types::workflow::CI_CHECK_RERUN_EVENT,
+                    CI_CHECK_RERUN_EVENT,
                     &orbit_types::workflow::CiCheckRerunRecord {
                         head: Some(fx.candidate.clone()),
                         pr_number: Some(42),
@@ -2652,7 +2700,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                     matches!(
                         error,
                         OrbitError::DeliveryRefused {
-                            refusal: orbit_types::workflow::DeliveryRefusal::RepairDispatched,
+                            refusal: DeliveryRefusal::RepairDispatched,
                             ..
                         }
                     ),
@@ -2670,10 +2718,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                     "{case}: must not falsely report rerun failure: {message}"
                 );
                 assert_eq!(
-                    host.history(TASK_ID)
-                        .iter()
-                        .filter(|entry| entry.event == orbit_types::workflow::CI_CHECK_RERUN_EVENT)
-                        .count(),
+                    rerun_count(&host),
                     1,
                     "{case}: legacy budget prevents any rerun send"
                 );
@@ -2691,19 +2736,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
             host.script("test_ci_repair", json!({"mode": repair_mode}));
             let outcome =
                 super::with_completion_clock(|| run_repair_job(&host, auto_fix_input(&fx)));
-            let message = match outcome {
-                Err(DispatchError::DeliveryRefused {
-                    refusal, message, ..
-                }) => {
-                    assert_eq!(
-                        refusal,
-                        orbit_types::workflow::DeliveryRefusal::RepairDispatched,
-                        "{case}: {message}"
-                    );
-                    message
-                }
-                other => panic!("{case}: expected RepairDispatched hold, got {other:?}"),
-            };
+            let message = repair_dispatched_message(outcome, case);
             let stop_message = message
                 .split("; original error before recovery:")
                 .next()
@@ -2723,10 +2756,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                 "{case}: planner waits and observes instead of claiming rerun failure"
             );
             assert_eq!(
-                history
-                    .iter()
-                    .filter(|entry| entry.event == orbit_types::workflow::CI_CHECK_RERUN_EVENT)
-                    .count(),
+                rerun_count(&host),
                 1,
                 "{case}: existing budget prevents a second send"
             );
@@ -2756,7 +2786,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                     }) => {
                         assert_eq!(
                             refusal,
-                            orbit_types::workflow::DeliveryRefusal::RepairDispatched,
+                            DeliveryRefusal::RepairDispatched,
                             "{case}: {message}"
                         );
                         message
@@ -2772,14 +2802,7 @@ fn no_edit_distinct_run_unobserved_reservation_and_legacy_budget_never_report_re
                         && later_msg.contains("contracts::same_run_retry"),
                     "{case}: same-run later failed attempt still reports checks and tests: {later_msg}"
                 );
-                assert_eq!(
-                    host.history(TASK_ID)
-                        .iter()
-                        .filter(|entry| entry.event == orbit_types::workflow::CI_CHECK_RERUN_EVENT)
-                        .count(),
-                    1,
-                    "{case}: still only one rerun sent"
-                );
+                assert_eq!(rerun_count(&host), 1, "{case}: still only one rerun sent");
             }
         },
     );
@@ -2794,8 +2817,7 @@ fn published_ci_repair_conflict_refresh_keeps_authenticated_head_and_guards() {
         "refresh reviewed review_required real_conflict ordinary_stale budget validation_failed remote_moved remote_deleted wrong_base",
         |case, row| {
             tracing::info!(case, "published CI repair conflict");
-            let fx = Fixture::new(row);
-            let host = auto_fix_resume_fixture(&fx, RUN_ID);
+            let (fx, host) = auto_fix_resume_fixture(row);
             fs::write(fx.repo.join("repair.txt"), "CI repair\n").unwrap();
             git(&fx.repo, &["add", "repair.txt"]);
             git(&fx.repo, &["commit", "-m", "admitted CI repair"]);
@@ -3045,11 +3067,7 @@ fn auto_fix_anchors_emitted_failure_after_printed_commands_and_before_cleanup() 
                 response["source_complete"] = json!(false);
             }
             host.script("ci.job_log", response);
-            fx.script_checks(&["failure"]);
-            let input = auto_fix_input(&fx);
-            let error = action(&host, "pr_complete", &input)
-                .unwrap_err()
-                .to_string();
+            let error = failed_check_message(&fx, &host, case);
             let actionable = !matches!(
                 case,
                 "unclosed" | "orphan" | "truncated" | "incomplete" | "wrong_step"
@@ -3204,11 +3222,7 @@ fn auto_fix_preserves_complete_oversized_failure_regions() {
                 host.script("ci.job_log", response);
                 host.script("ci.commit_jobs", json!({"jobs":[job]}));
             }
-            fx.script_checks(&["failure"]);
-            let input = auto_fix_input(&fx);
-            let error = action(&host, "pr_complete", &input)
-                .unwrap_err()
-                .to_string();
+            let error = failed_check_message(&fx, &host, case);
             let actionable = matches!(case, "columns" | "unattributed" | "raw" | "runner_regions");
             assert_eq!(is_check_repair(&error), actionable, "{case}: {error}");
             assert_eq!(
@@ -3437,25 +3451,40 @@ fn auto_fix_mixed_failure_wait_preserves_recovery_and_refusals() {
 fn auto_fix_repairs_required_aggregate_from_authenticated_source_annotations() {
     auto_fix_table(
         "auto_fix::auto_fix_repairs_required_aggregate_from_authenticated_source_annotations",
-        "valid mixed foreign_app missing_identity stale workflow_path escape no_failure",
+        "valid mixed foreign_app missing_identity stale workflow_path escape \
+         no_failure missing_owning_run",
         |aggregate, row| {
             let (fx, host) = docs_only_pr(row);
             host.script(
                 "test_ci_repair",
                 json!({"mode":"repair","aggregate":aggregate}),
             );
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-            );
-            host.require_commands(&["test \"$(cat src/contract)\" = fixed"]);
-            fx.script_checks(&[if aggregate == "mixed" {
+            let rollup = if aggregate == "mixed" {
                 "source_aggregate_mixed"
             } else {
                 "source_aggregate"
-            }]);
-            let input = auto_fix_input(&fx);
-            let outcome = run_repair_job(&host, input);
+            };
+            script_source_contract_checks(
+                &fx,
+                &host,
+                rollup,
+                "test \"$(cat src/contract)\" = fixed",
+            );
+            let outcome = run_repair_job(&host, auto_fix_input(&fx));
+            if aggregate == "missing_owning_run" {
+                // [ORB-25027] The stop must still identify the PR.
+                let error = failed_job_message(outcome, aggregate);
+                assert!(
+                    error.contains(&format!("pull request #{PR_NUMBER}")),
+                    "{aggregate}: {error}"
+                );
+                assert!(
+                    !error.contains("pull request # cannot"),
+                    "{aggregate}: {error}"
+                );
+                assert!(error.contains("missing owning run"), "{aggregate}: {error}");
+                return;
+            }
             let repair = host
                 .scripted_inputs
                 .lock()
@@ -3498,13 +3527,7 @@ fn auto_fix_repairs_required_aggregate_from_authenticated_source_annotations() {
                 assert_eq!(attempts.len(), 1, "one repair from the shared budget");
                 assert_eq!(attempts[0].head_sha, fx.candidate);
             } else {
-                let error = match outcome {
-                    Ok(result) => {
-                        assert!(!result.success, "{aggregate}: {result:?}");
-                        result.message.unwrap_or_default()
-                    }
-                    Err(error) => error.to_string(),
-                };
+                let error = failed_job_message(outcome, aggregate);
                 let expected = match aggregate {
                     "foreign_app" => "not bound to this pull request",
                     "missing_identity" => "no check run or app identity",
@@ -3518,55 +3541,9 @@ fn auto_fix_repairs_required_aggregate_from_authenticated_source_annotations() {
                 );
                 assert!(repair.is_none(), "{aggregate}: no repair agent runs");
                 assert!(attempts.is_empty(), "{aggregate}: no budget is spent");
-                assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{aggregate}");
-                assert_eq!(fx.head(), fx.candidate, "{aggregate}");
+                assert_candidate_head_unchanged(&fx, aggregate);
             }
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, aggregate);
-        },
-    );
-}
-
-/// [ORB-25027] Auto-fix stop messages must name the pull request number where
-/// available and must not render an empty "pull request #" clause.
-#[test]
-fn auto_fix_stop_error_names_pull_request_number() {
-    isolated(
-        "auto_fix::auto_fix_stop_error_names_pull_request_number",
-        |sandbox| {
-            in_fresh_row(sandbox, |row| {
-                let (fx, host) = docs_only_pr(row);
-                host.script(
-                    "test_ci_repair",
-                    json!({"mode":"repair","aggregate":"missing_owning_run"}),
-                );
-                host.script(
-                    "test_checkpoint",
-                    json!({"phase":"commit","task_id":TASK_ID,"commit_sha":fx.candidate}),
-                );
-                host.require_commands(&["test \"$(cat src/contract)\" = fixed"]);
-                fx.script_checks(&["source_aggregate"]);
-                let input = auto_fix_input(&fx);
-                let outcome = run_repair_job(&host, input);
-                let error = match outcome {
-                    Ok(result) => {
-                        assert!(!result.success, "expected auto-fix failure: {result:?}");
-                        result.message.unwrap_or_default()
-                    }
-                    Err(error) => error.to_string(),
-                };
-                assert!(
-                    error.contains(&format!("pull request #{PR_NUMBER}")),
-                    "expected pull request #{PR_NUMBER} in stop error: {error}"
-                );
-                assert!(
-                    !error.contains("pull request # cannot"),
-                    "stop error must not render empty PR number: {error}"
-                );
-                assert!(
-                    error.contains("missing owning run"),
-                    "expected missing owning run reason: {error}"
-                );
-            });
         },
     );
 }
@@ -3583,9 +3560,7 @@ fn plant_commit_ci(fx: &Fixture, sha: &str, run_id: u64, conclusion: &str, log: 
 /// compare diagnostics plant the same text on each commit whose failed job
 /// is read.
 fn plant_paired_commit_ci(fx: &Fixture, sha: &str, run_id: u64, jobs: &[(&str, &str)], log: &str) {
-    let dir = fx.forge.join("commit-ci").join(sha);
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("run_id"), run_id.to_string()).unwrap();
+    let dir = create_commit_ci(fx, sha, run_id);
     fs::write(
         dir.join("runs.json"),
         serde_json::to_vec(&json!({
@@ -3608,6 +3583,13 @@ fn plant_paired_commit_ci(fx: &Fixture, sha: &str, run_id: u64, jobs: &[(&str, &
     )
     .unwrap();
     fs::write(dir.join("log"), log).unwrap();
+}
+
+fn create_commit_ci(fx: &Fixture, sha: &str, run_id: u64) -> std::path::PathBuf {
+    let dir = fx.forge.join("commit-ci").join(sha);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("run_id"), run_id.to_string()).unwrap();
+    dir
 }
 
 fn jobs_listing(run_id: u64, jobs: &[(&str, &str)]) -> Value {
@@ -3705,7 +3687,7 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
     };
     plant_paired_commit_ci(&fx, &tip, 31, tip_jobs, if known_red { shared } else { "" });
     if case.ends_with("_reserved") {
-        reserve_base_update(&host, &fx.candidate, &tip);
+        reserve_base_update(&host, &fx.candidate, &tip, "inherited");
     }
     let rollup = if matches!(
         case,
@@ -3888,7 +3870,7 @@ fn auto_fix_checks_current_base_before_spending_a_repair() {
                 seed_spent(&host, 1, PrAutoFixBlocker::FailedChecks, RUN_ID);
             }
             if case.ends_with("_reserved") {
-                reserve_base_update(&host, &fx.candidate, &tip);
+                reserve_base_update(&host, &fx.candidate, &tip, "inherited");
             }
             fx.script_checks(
                 if case.starts_with("fixed_base") && case != "fixed_base_reserved" {
@@ -3968,9 +3950,7 @@ fn auto_fix_checks_current_base_before_spending_a_repair() {
 /// null until the job finishes. No log is planted, because an open job has
 /// none and a hold must not read one.
 fn plant_open_commit_ci(fx: &Fixture, sha: &str, run_id: u64) {
-    let dir = fx.forge.join("commit-ci").join(sha);
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("run_id"), run_id.to_string()).unwrap();
+    let dir = create_commit_ci(fx, sha, run_id);
     fs::write(
         dir.join("runs.json"),
         format!(r#"{{"workflow_runs":[{{"id":{run_id},"name":"CI"}}]}}"#),
@@ -4118,38 +4098,6 @@ fn auto_fix_waits_for_an_unmoved_red_base_and_repairs_a_candidate_failure() {
     );
 }
 
-#[test]
-fn auto_fix_repairs_untouched_failure_on_green_base_first_poll() {
-    auto_fix_table(
-        "auto_fix::auto_fix_repairs_untouched_failure_on_green_base_first_poll",
-        "green_base",
-        |case, row| {
-            let (fx, host) = docs_only_pr(row);
-            let log = "error: source failure\n --> src/contract:1:1\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", log);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "success", log);
-            fx.script_checks(&["failure"]);
-            let reads = fx.status_reads();
-            let error = action(
-                &host,
-                "pr_complete",
-                &waited_auto_fix_input(&fx, 15, Some(5)),
-            )
-            .expect_err(case)
-            .to_string();
-            assert!(is_check_repair(&error), "{error}");
-            assert_eq!(repair_attempts(&host).len(), 1);
-            assert_eq!(fx.status_reads() - reads, 1);
-            assert!(
-                !host
-                    .history(TASK_ID)
-                    .iter()
-                    .any(|entry| entry.event == "pr_auto_fix_base_red")
-            );
-        },
-    );
-}
-
 /// [ORB-25510] An admitted check repair leaves the failure it was handed on
 /// the task, typed, with the same signature its handoff names: a repair that
 /// cannot clear the head holds the run in run state only, and admission
@@ -4162,9 +4110,9 @@ fn admitted_check_repair_records_the_head_failure_it_was_handed() {
         |case, row| {
             let (fx, host) = docs_only_pr(row);
             let log = "error: source failure\n --> src/contract:1:1\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", log);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "success", log);
+            plant_head_and_base_ci(&fx, log, ("success", log));
             fx.script_checks(&["failure"]);
+            let reads = fx.status_reads();
             let error = action(
                 &host,
                 "pr_complete",
@@ -4172,7 +4120,16 @@ fn admitted_check_repair_records_the_head_failure_it_was_handed() {
             )
             .expect_err(case)
             .to_string();
-            assert!(is_check_repair(&error), "{error}");
+            assert!(is_check_repair(&error), "{case}: {error}");
+            assert_eq!(repair_attempts(&host).len(), 1, "{case}");
+            assert_eq!(fx.status_reads() - reads, 1, "{case}");
+            assert!(
+                !host
+                    .history(TASK_ID)
+                    .iter()
+                    .any(|entry| entry.event == "pr_auto_fix_base_red"),
+                "{case}"
+            );
             let records = host
                 .history(TASK_ID)
                 .iter()
@@ -4201,8 +4158,7 @@ fn regression_latest_required_failure_blocks_merge_until_passing_head_rerun() {
         "auto_fix::regression_latest_required_failure_blocks_merge_until_passing_head_rerun",
         "clean_failure unstable_failure stale_rollup",
         |case, row| {
-            let (fx, host) = docs_only_pr(row);
-            plant_older_green_base(&fx);
+            let (fx, host) = docs_pr_with_older_green_base(row);
             fx.script_checks(&[if case == "stale_rollup" {
                 "success"
             } else {
@@ -4322,12 +4278,8 @@ fn regression_base_suspect_history_deduplicates_across_base_tips() {
     isolated(
         "auto_fix::regression_base_suspect_history_deduplicates_across_base_tips",
         |row| {
-            let (fx, host) = docs_only_pr(row);
-            plant_older_green_base(&fx);
-            host.script(
-                "test_checkpoint",
-                json!({"workspace_path":fx.repo,"base_sha":fx.base_sha}),
-            );
+            let (fx, host) = docs_pr_with_older_green_base(row);
+            script_workspace_checkpoint(&fx, &host);
             host.script(
                 "test_final_decision",
                 json!({"decision":"escalate","diagnosis":"source failure","human_action":"repair"}),
@@ -4341,7 +4293,7 @@ fn regression_base_suspect_history_deduplicates_across_base_tips() {
                 }
                 let result = run_job(
                     &host,
-                    green_base_hold_job(&input),
+                    completion_with_final_recovery(&input, true),
                     &green_base_hold_activities(),
                     run,
                     json!({"task_ids":[TASK_ID]}),
@@ -4381,18 +4333,12 @@ fn base_check_holds_never_dispatch_candidate_recovery() {
             } else {
                 "error: source failure\n --> src/contract:1:1\n"
             };
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", log);
-            plant_commit_ci(
-                &fx,
-                &fx.base_sha,
-                21,
-                if case.ends_with("red") {
-                    "failure"
-                } else {
-                    "success"
-                },
-                log,
-            );
+            let base_result = if case.ends_with("red") {
+                "failure"
+            } else {
+                "success"
+            };
+            plant_head_and_base_ci(&fx, log, (base_result, log));
             if case == "suspect" {
                 let candidate_dir = fx.forge.join("commit-ci").join(&fx.candidate);
                 rewrite_forge_json(&candidate_dir.join("jobs.json"), |jobs| {
@@ -4422,10 +4368,7 @@ fn base_check_holds_never_dispatch_candidate_recovery() {
                     "unexpected_failure",
                 ],
             );
-            host.script(
-                "test_checkpoint",
-                json!({"phase":"commit", "task_id":TASK_ID, "commit_sha":fx.candidate}),
-            );
+            script_repair_checkpoint(&fx, &host);
             let mut job = job_asset(json!([
                 {"id":"commit", "target":"activity:checkpoint", "recovery_activity":"step_failure_recovery"},
                 {"id":"complete_pr", "target":"activity:pr_complete", "recovery_activity":"pr_conflict_recovery", "default_input":input,
@@ -4567,8 +4510,7 @@ fn open_moved_base_ci(row: &std::path::Path) {
     let (fx, host) = opened_review(row);
     let shared = "error[E0433]: cannot find module `broken_base`\n\
                     ##[error]Process completed with exit code 101.\n";
-    plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-    plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
+    plant_shared_base_failure(&fx, shared);
     fx.advance_base();
     let tip = fx.local_tip(BASE);
     assert_ne!(tip, fx.base_sha, "the base commit moved");
@@ -4733,9 +4675,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     }
     let input = waited_auto_fix_input(&fx, 30, Some(5));
     let reads_before = fx.status_reads();
-    let clock = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
-    let now = std::rc::Rc::clone(&clock);
-    let waited = std::rc::Rc::clone(&clock);
+    let clock = Rc::new(Cell::new(1_000_000_u64));
     let stored = std::rc::Rc::new(std::cell::RefCell::new(None));
     let stored_on_wait = std::rc::Rc::clone(&stored);
     let waiting_host = std::rc::Rc::clone(&host);
@@ -4744,62 +4684,47 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         "base_branch": BASE, "source": "latest_push", "path": "known_red_base",
         "checks": [{"base_commit": fork_point}]})
     .to_string();
-    let result = orbit_engine::test_support::with_prerequisite_clock(
-        move || {
-            let current = now.get();
-            now.set(current + 1);
-            current
-        },
-        |_, _| {},
-        || {
-            orbit_engine::test_support::with_vcs_retry_wait(
-                move |duration| {
-                    waited.set(waited.get() + u64::try_from(duration.as_millis()).unwrap());
-                    if stored_on_wait.borrow().is_some() || storage_on_wait == "typed" {
-                        return;
-                    }
-                    // Reopen exactly the state an older process would have left,
-                    // before the next poll loses access to fork-point evidence.
-                    let mut history = waiting_host.history.lock().unwrap();
-                    let entry = history
-                        .get_mut(TASK_ID)
-                        .unwrap()
-                        .iter_mut()
-                        .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
-                        .unwrap();
-                    let record = PrAutoFixBaseRed::from_entry(entry).unwrap();
-                    assert!(matches!(
-                        entry.decision,
-                        Some(TaskDecision::PrAutoFixBaseRed(_))
-                    ));
-                    assert_eq!(
-                        entry.note.as_deref(),
-                        Some(record.history_note().as_str()),
-                        "new notes are the one-line summary of the decision"
-                    );
-                    match storage_on_wait.as_str() {
-                        "legacy_rich" => {
-                            entry.note = Some(legacy_rich.clone());
-                            entry.decision = None;
-                        }
-                        "legacy_minimal" => {
-                            entry.note = Some(serde_json::to_string(&record).unwrap());
-                            entry.decision = None;
-                        }
-                        "typed_conflicting_note" => {
-                            entry.note = Some(
-                                json!({"failed_head": "other-head", "reason": "diagnostic only"})
-                                    .to_string(),
-                            );
-                        }
-                        _ => panic!("unknown storage {storage_on_wait}"),
-                    }
-                    *stored_on_wait.borrow_mut() = Some(entry.clone());
-                },
-                || action(&host, "pr_complete", &input),
-            )
-        },
-    );
+    let result = complete_with_retry_probe(&host, &input, &clock, move |_, _| {
+        if stored_on_wait.borrow().is_some() || storage_on_wait == "typed" {
+            return;
+        }
+        // Reopen exactly the state an older process would have left,
+        // before the next poll loses access to fork-point evidence.
+        let mut history = waiting_host.history.lock().unwrap();
+        let entry = history
+            .get_mut(TASK_ID)
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
+            .unwrap();
+        let record = PrAutoFixBaseRed::from_entry(entry).unwrap();
+        assert!(matches!(
+            entry.decision,
+            Some(TaskDecision::PrAutoFixBaseRed(_))
+        ));
+        assert_eq!(
+            entry.note.as_deref(),
+            Some(record.history_note().as_str()),
+            "new notes are the one-line summary of the decision"
+        );
+        match storage_on_wait.as_str() {
+            "legacy_rich" => {
+                entry.note = Some(legacy_rich.clone());
+                entry.decision = None;
+            }
+            "legacy_minimal" => {
+                entry.note = Some(serde_json::to_string(&record).unwrap());
+                entry.decision = None;
+            }
+            "typed_conflicting_note" => {
+                entry.note = Some(
+                    json!({"failed_head": "other-head", "reason": "diagnostic only"}).to_string(),
+                );
+            }
+            _ => panic!("unknown storage {storage_on_wait}"),
+        }
+        *stored_on_wait.borrow_mut() = Some(entry.clone());
+    });
     let polls = fx.status_reads() - reads_before;
     let history = host.history(TASK_ID);
     let attempts = repair_attempts(&host);
@@ -5045,8 +4970,7 @@ fn failed_check_base_refresh_refuses_before_publication() {
         |case, row| {
             let (fx, host) = opened_review(row);
             let shared = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
+            plant_shared_base_failure(&fx, shared);
             let tip = land_on_base(&fx, "fix the base");
             plant_commit_ci(&fx, &tip, 31, "success", "");
             fx.script_checks(&["failure"]);
@@ -5146,12 +5070,8 @@ fn held_conflict_recovers_after_base_turns_green() {
         "auto_fix::held_conflict_recovers_after_base_turns_green",
         "reported_conflict refresh_conflict",
         |case, row| {
-            let (fx, host) = opened_review(row);
+            let (fx, host, tip) = conflicting_red_base(row);
             let shared = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
-            fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
-            let tip = fx.remote_tip(BASE);
             plant_commit_ci(&fx, &tip, 31, "failure", shared);
             stage_commit_jobs(
                 &fx,
@@ -5227,12 +5147,7 @@ fn conflicting_pending_base_has_no_proven_red_hold() {
         "auto_fix::conflicting_pending_base_has_no_proven_red_hold",
         "pending inconclusive",
         |case, row| {
-            let (fx, host) = opened_review(row);
-            let shared = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
-            fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
-            let tip = fx.remote_tip(BASE);
+            let (fx, host, tip) = conflicting_red_base(row);
             if case == "pending" {
                 plant_commit_ci(&fx, &tip, 31, "", "");
             }
@@ -5252,10 +5167,10 @@ fn conflicting_pending_base_has_no_proven_red_hold() {
 
 /// Plants a candidate whose `CI / test` failed on run 11, attempt 1, beside a
 /// passing older base run: the state an untouched-path failure holds on.
-fn plant_older_green_base(fx: &Fixture) {
+fn docs_pr_with_older_green_base(row: &std::path::Path) -> (Fixture, DeliveryHost) {
+    let (fx, host) = docs_only_pr(row);
     let log = "error: source failure\n --> src/contract:1:1\n";
-    plant_commit_ci(fx, &fx.candidate, 11, "failure", log);
-    plant_commit_ci(fx, &fx.base_sha, 21, "success", "passed");
+    plant_head_and_base_ci(&fx, log, ("success", "passed"));
     for (sha, start, end, conclusion) in [
         (&fx.candidate, "05:00:00", "05:01:00", "failure"),
         (&fx.base_sha, "04:58:00", "04:59:00", "success"),
@@ -5284,6 +5199,7 @@ fn plant_older_green_base(fx: &Fixture) {
         }
     }
     fx.script_checks(&["failure"]);
+    (fx, host)
 }
 
 /// Reproduce the hosted API capture overflow with 100 ordinary run/job rows.
@@ -5365,8 +5281,7 @@ fn auto_fix_repairs_without_treating_unreadable_base_as_known_red() {
         "auto_fix::auto_fix_repairs_without_treating_unreadable_base_as_known_red",
         "missing_runs malformed_runs incomplete_runs unreadable_jobs incomplete_jobs object_jobs",
         |case, row| {
-            let (fx, host) = docs_only_pr(row);
-            plant_older_green_base(&fx);
+            let (fx, host) = docs_pr_with_older_green_base(row);
             let dir = fx.forge.join("commit-ci").join(&fx.base_sha);
             match case {
                 "missing_runs" => fx.write_forge("base-push-runs.json", "{\"total_count\":1}"),
@@ -5460,8 +5375,7 @@ fn older_green_base_holds_recovery_until_matching_pr_rerun() {
                 (false, "", true),
             ] {
                 in_fresh_row(sandbox, |row| {
-                    let (fx, host) = docs_only_pr(row);
-                    plant_older_green_base(&fx);
+                    let (fx, host) = docs_pr_with_older_green_base(row);
                     if refused {
                         *locked(&host.fail_history_events) = vec!["ci_base_suspect".into()];
                     }
@@ -5474,10 +5388,7 @@ fn older_green_base_holds_recovery_until_matching_pr_rerun() {
                         format!("auto_fix={auto_fix} oversized={oversized}")
                     };
                     let context = host.task(TASK_ID).context_files;
-                    host.script(
-                        "test_checkpoint",
-                        json!({"workspace_path":fx.repo,"base_sha":fx.base_sha}),
-                    );
+                    script_workspace_checkpoint(&fx, &host);
                     host.script("unexpected_step", json!({}));
                     host.script("test_final_decision", json!({"decision":"escalate", "diagnosis":"repeated source failure", "human_action":"repair"}));
                     let mut input = waited_auto_fix_input(&fx, 15, None);
@@ -5485,7 +5396,7 @@ fn older_green_base_holds_recovery_until_matching_pr_rerun() {
                     let activities = green_base_hold_activities();
                     let result = run_job(
                         &host,
-                        green_base_hold_job(&input),
+                        completion_with_final_recovery(&input, true),
                         &activities,
                         RUN_ID,
                         json!({"task_ids":[TASK_ID]}),
@@ -5510,7 +5421,7 @@ fn older_green_base_holds_recovery_until_matching_pr_rerun() {
                             } => {
                                 assert_eq!(
                                     *refusal,
-                                    orbit_types::workflow::DeliveryRefusal::CheckRepairActivityAbsent,
+                                    DeliveryRefusal::CheckRepairActivityAbsent,
                                     "{detail}: {message}"
                                 );
                                 assert!(
@@ -5567,7 +5478,7 @@ fn older_green_base_holds_recovery_until_matching_pr_rerun() {
                             !host
                                 .history(TASK_ID)
                                 .iter()
-                                .any(|entry| entry.event == "ci_check_rerun"),
+                                .any(|entry| entry.event == CI_CHECK_RERUN_EVENT),
                             "{detail}: no rerun record is pre-seeded"
                         );
                     }
@@ -5603,11 +5514,7 @@ fn older_green_base_holds_recovery_until_matching_pr_rerun() {
                     fs::write(dir.join("runs.json"), serde_json::to_vec(&runs).unwrap()).unwrap();
                     let mut input = input;
                     input["auto_fix"] = json!(false);
-                    let mut job = job_asset(json!([
-                        {"id":"setup","target":"activity:checkpoint"},
-                        {"id":"complete_pr","target":"activity:pr_complete","default_input":input}
-                    ]));
-                    job.final_recovery_activity = Some("decide".into());
+                    let job = completion_with_final_recovery(&input, false);
                     let result = run_job(
                         &host,
                         job,
@@ -5701,20 +5608,13 @@ fn auto_fix_settles_staggered_required_failures_before_repair_and_final_recovery
             let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
             host.publish_pr(TASK_ID);
             seed_spent(&host, 1, PrAutoFixBlocker::FailedChecks, RUN_ID);
-            host.script(
-                "test_checkpoint",
-                json!({"workspace_path":fx.repo,"base_sha":fx.base_sha}),
-            );
+            script_workspace_checkpoint(&fx, &host);
             host.script(
                 "test_final_decision",
                 json!({"decision":"escalate",
                 "diagnosis":"inspect both failures", "human_action":"repair"}),
             );
-            let mut job = job_asset(json!([
-                {"id":"setup","target":"activity:checkpoint"},
-                {"id":"complete_pr","target":"activity:pr_complete","default_input":input}
-            ]));
-            job.final_recovery_activity = Some("decide".into());
+            let job = completion_with_final_recovery(&input, false);
             let outcome = run_job(
                 &host,
                 job,
@@ -5744,18 +5644,16 @@ fn auto_fix_settles_staggered_required_failures_before_repair_and_final_recovery
                     .unwrap(),
                 )
                 .unwrap();
-                let schema =
-                    jsonschema::JSONSchema::compile(&activity.spec.input_schema_json).unwrap();
+                let schema = jsonschema::draft7::new(&activity.spec.input_schema_json).unwrap();
                 // The deterministic stand-in adds its dispatch step id;
                 // an agent activity receives the original envelope.
                 let mut agent_input = recovery.clone();
                 agent_input.as_object_mut().unwrap().remove("step_id");
-                if let Err(errors) = schema.validate(&agent_input) {
-                    panic!(
-                        "canonical recovery input: {:?}",
-                        errors.map(|error| error.to_string()).collect::<Vec<_>>()
-                    );
-                }
+                let errors = schema
+                    .iter_errors(&agent_input)
+                    .map(|error| error.to_string())
+                    .collect::<Vec<_>>();
+                assert!(errors.is_empty(), "canonical recovery input: {errors:?}");
                 let evidence = &recovery["required_check_failures"];
                 assert_eq!(evidence["head_sha"], fx.candidate);
                 let failures = evidence["failed_checks"].as_array().unwrap();
@@ -5776,8 +5674,14 @@ fn auto_fix_settles_staggered_required_failures_before_repair_and_final_recovery
                 // final recovery does not run and the task stays in review.
                 let error = outcome.expect_err("the timeout case holds");
                 assert!(
-                    matches!(&error, DispatchError::DeliveryRefused { refusal, .. } if *refusal == orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired),
-                    "pending checks park as a held budget expiry: {error}"
+                    matches!(
+                        &error,
+                        DispatchError::DeliveryRefused {
+                            refusal: DeliveryRefusal::CompletionBudgetExpired,
+                            ..
+                        }
+                    ),
+                    "{case}: pending checks park as a held budget expiry: {error}"
                 );
                 assert_eq!(host.status(TASK_ID), TaskStatus::Review);
             }
@@ -5844,7 +5748,7 @@ fn dispatched_repair_hold(row: &std::path::Path, case: &str) {
         None,
     )
     .unwrap_err();
-    let refusal = orbit_types::workflow::DeliveryRefusal::RepairDispatched;
+    let refusal = DeliveryRefusal::RepairDispatched;
     assert!(
         matches!(&error, DispatchError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
         "{case}: {error}"
@@ -5865,28 +5769,14 @@ fn dispatched_repair_hold(row: &std::path::Path, case: &str) {
 
 /// An unreadable check log with no provider attempt identity keeps its inconclusive hold.
 fn unreadable_log_hold(row: &std::path::Path, case: &str) {
-    let (fx, host) = opened_review(row);
-    host.script("ci.prerequisite_evidence", json!({"evidence": null}));
-    host.script(
-        "ci.commit_jobs",
-        json!({"jobs": [{
-            "name": "test", "workflow": "CI", "conclusion": "failure",
-            "run_id": 10, "job_id": 11, "failed_step": "Tests",
-            "failed_steps": ["Tests"]
-        }]}),
-    );
+    let (fx, host) = failed_checks_without_prerequisite(row);
     host.script(
         "ci.job_log",
         json!({"log": "partial", "truncated": true, "source_complete": false, "source": "run_log"}),
     );
-    fx.script_checks(&["failure"]);
-    let input = auto_fix_input(&fx);
-    let error = action(&host, "pr_complete", &input).unwrap_err();
-    let refusal = orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive;
-    assert!(
-        matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
-        "{case}: {error}"
-    );
+    let error = action(&host, "pr_complete", &auto_fix_input(&fx)).expect_err(case);
+    let refusal = DeliveryRefusal::CheckEvidenceInconclusive;
+    assert_refusal(&error, refusal, case);
     assert!(
         error.to_string().contains("auto_fix_stopped"),
         "{case}: {error}"
@@ -5917,17 +5807,7 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
         "auto_fix::auto_fix_holds_required_checks_that_change_between_base_tip_and_repair",
         "pending foreign_head stale_rollup",
         |case, row| {
-            let (fx, host) = opened_review(row);
-            host.script("ci.prerequisite_evidence", json!({"evidence": null}));
-            host.script(
-                "ci.commit_jobs",
-                json!({"jobs": [{
-                    "name": "test", "workflow": "CI", "conclusion": "failure",
-                    "run_id": 10, "job_id": 11, "failed_step": "Tests",
-                    "failed_steps": ["Tests"]
-                }]}),
-            );
-            fx.script_checks(&["failure"]);
+            let (fx, host) = failed_checks_without_prerequisite(row);
             // The reads up to and including the base-tip comparison settle.
             // The current-base recheck, red-base evaluation and repair
             // admission read after it and see the changed answer, which repeats.
@@ -5939,14 +5819,11 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
             // A rollup on an old commit under the unchanged PR head is no
             // evidence of a move: it holds as inconclusive, like a pending read.
             let refusal = if case == "foreign_head" {
-                orbit_types::workflow::DeliveryRefusal::HeadChanged
+                DeliveryRefusal::HeadChanged
             } else {
-                orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive
+                DeliveryRefusal::CheckEvidenceInconclusive
             };
-            assert!(
-                matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
-                "{case}: {error}"
-            );
+            assert_refusal(&error, refusal, case);
             assert!(
                 error.to_string().contains("auto_fix_stopped"),
                 "{case}: {error}"
@@ -5959,14 +5836,7 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
                 }),
                 "{case}: {error}"
             );
-            assert_eq!(
-                orbit_types::workflow::HeldFailure::of(
-                    Some(refusal.error_code()),
-                    Some(&error.to_string())
-                ),
-                Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal)),
-                "{case}: the run holds for the next auto-fix pass"
-            );
+            assert_held_refusal(&error, refusal, case);
             assert_eq!(
                 fx.required_check_reads(),
                 settled + 3,
@@ -6028,72 +5898,43 @@ fn auto_fix_holds_transient_required_checks_after_completion_mutation() {
             );
             fx.script_required_check_outcomes(&["tls"]);
             let error = action(&host, "pr_complete", &auto_fix_input(&fx)).unwrap_err();
-            let refusal = orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive;
-            assert!(
-                matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
-                "{case}: transient required-checks read must hold, not stop: {error}"
-            );
+            let refusal = DeliveryRefusal::CheckEvidenceInconclusive;
+            assert_refusal(&error, refusal, case);
             assert!(
                 error.to_string().contains("TLS handshake timeout"),
                 "{case}: {error}"
             );
-            assert_eq!(
-                orbit_types::workflow::HeldFailure::of(
-                    Some(refusal.error_code()),
-                    Some(&error.to_string())
-                ),
-                Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal)),
-                "{case}: the run holds for the next auto-fix pass"
-            );
+            assert_held_refusal(&error, refusal, case);
             assert!(repair_attempts(&host).is_empty(), "{case}");
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
     );
 }
 
-/// [ORB-21436] A completion deadline expiring during the auto-fix
-/// required-checks read carries its own typed refusal: the run holds as
-/// `CompletionBudgetExpired`, not as inconclusive check evidence.
+/// [ORB-21436] Both the required-checks read and the first failed-log
+/// read consume the original completion deadline and hold on expiry.
 #[test]
 fn auto_fix_required_checks_read_budget_expiry_holds_as_budget_expired() {
     auto_fix_table(
         "auto_fix::auto_fix_required_checks_read_budget_expiry_holds_as_budget_expired",
-        "expired",
+        "expired first_read",
         |case, row| {
-            const START: u64 = 1_000_000;
             let (fx, host) = opened_review(row);
-            fx.script_checks(&["success"]);
+            let label = if case == "first_read" {
+                plant_head_and_base_ci(
+                    &fx,
+                    "error[E0433]: cannot find module `candidate_only`\n",
+                    ("success", ""),
+                );
+                fx.script_checks(&["failure"]);
+                "prerequisite log"
+            } else {
+                fx.script_checks(&["success"]);
+                "PR required checks"
+            };
             let input = waited_auto_fix_input(&fx, 5, Some(5));
-            let clock = std::rc::Rc::new(std::cell::Cell::new(START));
-            let sampled = std::rc::Rc::clone(&clock);
-            let expiring = std::rc::Rc::clone(&clock);
-            let observed = std::rc::Rc::new(std::cell::Cell::new(false));
-            let seen = std::rc::Rc::clone(&observed);
-            let result = orbit_engine::test_support::with_prerequisite_clock(
-                move || sampled.get(),
-                move |label, _remaining| {
-                    if label == "PR required checks" {
-                        seen.set(true);
-                        expiring.set(START + 5_001);
-                    }
-                },
-                || action(&host, "pr_complete", &input),
-            );
-            assert!(
-                observed.get(),
-                "{case}: the required-checks read carries the completion deadline"
-            );
-            let error = result.unwrap_err();
-            assert!(
-                matches!(
-                    &error,
-                    orbit_common::OrbitError::DeliveryRefused {
-                        refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
-                        ..
-                    }
-                ),
-                "{case}: {error}"
-            );
+            let error = expire_during_read(&host, &input, label, case);
+            assert_refusal(&error, DeliveryRefusal::CompletionBudgetExpired, case);
             assert!(repair_attempts(&host).is_empty(), "{case}");
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
         },
@@ -6133,11 +5974,8 @@ fn required_check_evidence_case(case: &str, row: &std::path::Path) {
             };
             fx.script_required_check_outcomes(&[outcome]);
             let error = action(&host, "pr_complete", &auto_fix_input(&fx)).unwrap_err();
-            let refusal = orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive;
-            assert!(
-                matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
-                "{case}: {error}"
-            );
+            let refusal = DeliveryRefusal::CheckEvidenceInconclusive;
+            assert_refusal(&error, refusal, case);
             assert!(
                 error
                     .to_string()
@@ -6150,14 +5988,7 @@ fn required_check_evidence_case(case: &str, row: &std::path::Path) {
                     "{case}: {error}"
                 );
             }
-            assert_eq!(
-                orbit_types::workflow::HeldFailure::of(
-                    Some(refusal.error_code()),
-                    Some(&error.to_string())
-                ),
-                Some(orbit_types::workflow::HeldFailure::DeliveryRefused(refusal)),
-                "{case}: the run holds for the next auto-fix pass"
-            );
+            assert_held_refusal(&error, refusal, case);
             assert_eq!(
                 fx.required_check_reads(),
                 3,
@@ -6197,59 +6028,6 @@ fn auto_fix_legacy_read_deferral_beside_an_expired_one_still_holds() {
     );
 }
 
-/// The first rerun diagnosis uses the remaining original completion
-/// deadline for its real adapter read, before any repair can be admitted.
-#[test]
-fn first_failed_log_read_keeps_the_original_completion_deadline() {
-    auto_fix_table(
-        "auto_fix::first_failed_log_read_keeps_the_original_completion_deadline",
-        "first_read",
-        |_, row| {
-            const START: u64 = 1_000_000;
-            let (fx, host) = opened_review(row);
-            plant_commit_ci(
-                &fx,
-                &fx.candidate,
-                11,
-                "failure",
-                "error[E0433]: cannot find module `candidate_only`\n",
-            );
-            plant_commit_ci(&fx, &fx.base_sha, 21, "success", "");
-            fx.script_checks(&["failure"]);
-            let input = waited_auto_fix_input(&fx, 5, Some(5));
-            let clock = std::rc::Rc::new(std::cell::Cell::new(START));
-            let sampled = std::rc::Rc::clone(&clock);
-            let expiring = std::rc::Rc::clone(&clock);
-            let observed = std::rc::Rc::new(std::cell::Cell::new(false));
-            let seen = std::rc::Rc::clone(&observed);
-            let result = orbit_engine::test_support::with_prerequisite_clock(
-                move || sampled.get(),
-                move |label, remaining| {
-                    if label == "prerequisite log" {
-                        assert!(remaining <= 5_000);
-                        seen.set(true);
-                        expiring.set(START + 5_001);
-                    }
-                },
-                || action(&host, "pr_complete", &input),
-            );
-            assert!(
-                observed.get(),
-                "the first failed-log adapter read carries the absolute deadline"
-            );
-            assert!(matches!(
-                result,
-                Err(orbit_common::OrbitError::DeliveryRefused {
-                    refusal: orbit_types::workflow::DeliveryRefusal::CompletionBudgetExpired,
-                    ..
-                })
-            ));
-            assert!(repair_attempts(&host).is_empty());
-            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, "expired first read");
-        },
-    );
-}
-
 /// A head log can succeed while its base prerequisite is throttled. The
 /// durable wait must bind that base job, while retaining the watched head.
 #[test]
@@ -6282,29 +6060,14 @@ fn assert_produced_deferral(entry: &TaskHistoryEntry) {
 fn throttled_log_case(case: &str, row: &std::path::Path) {
     const START_MS: u64 = 1_000_000;
     let (fx, host) = opened_review(row);
-    plant_commit_ci(
-        &fx,
-        &fx.candidate,
-        11,
-        "failure",
-        "error[E0433]: cannot find module `candidate_only`\n\
-         ##[error]Process completed with exit code 101.\n",
-    );
-    plant_commit_ci(
-        &fx,
-        &fx.base_sha,
-        21,
-        if case == "nested_base" {
-            "failure"
-        } else {
-            "success"
-        },
-        if case == "nested_base" {
-            "error[E0433]: cannot find module `candidate_only`\n##[error]Process completed with exit code 101.\n"
-        } else {
-            ""
-        },
-    );
+    let log = "error[E0433]: cannot find module `candidate_only`\n\
+               ##[error]Process completed with exit code 101.\n";
+    let base = if case == "nested_base" {
+        ("failure", log)
+    } else {
+        ("success", "")
+    };
+    plant_head_and_base_ci(&fx, log, base);
     // `until` is the provider clock instant the throttle lifts.
     let (stderr, until) = match case {
         "retry_after" | "head_moved" => (
@@ -6437,79 +6200,58 @@ fn throttled_log_case(case: &str, row: &std::path::Path) {
     }
     fx.script_checks(&["failure"]);
     let input = waited_auto_fix_input(&fx, if case == "nested_base" { 10 } else { 600 }, Some(5));
-    let clock = std::rc::Rc::new(std::cell::Cell::new(START_MS));
-    let now = std::rc::Rc::clone(&clock);
-    let waited = std::rc::Rc::clone(&clock);
+    let clock = Rc::new(Cell::new(START_MS));
     let forge = fx.forge.clone();
     let (repo, candidate) = (fx.repo.clone(), fx.candidate.clone());
     let moves_head = case == "head_moved";
     let reads_before = fx.status_reads();
-    let result = orbit_engine::test_support::with_prerequisite_clock(
-        move || {
-            let current = now.get();
-            now.set(current + 1);
-            current
-        },
-        |_, _| {},
-        || {
-            orbit_engine::test_support::with_vcs_retry_wait(
-                move |duration| {
-                    let millis = u64::try_from(duration.as_millis()).unwrap();
-                    waited.set(waited.get() + millis);
-                    fs::write(forge.join("clock"), waited.get().to_string()).unwrap();
-                    let mut calls = fs::OpenOptions::new()
-                        .append(true)
-                        .open(forge.join("calls"))
-                        .unwrap();
-                    writeln!(calls, "wait {millis}").unwrap();
-                    if moves_head && !forge.join("head-moved").exists() {
-                        // Another writer pushes while completion waits.
-                        let remote = forge.join("remote.git");
-                        let next = git(
-                            &repo,
-                            &[
-                                "-c",
-                                "user.name=Other",
-                                "-c",
-                                "user.email=other@example.invalid",
-                                "--git-dir",
-                                path_str(&remote),
-                                "commit-tree",
-                                &format!("{candidate}^{{tree}}"),
-                                "-p",
-                                &candidate,
-                                "-m",
-                                "foreign push",
-                            ],
-                        );
-                        git(
-                            &repo,
-                            &[
-                                "--git-dir",
-                                path_str(&remote),
-                                "update-ref",
-                                &format!("refs/heads/{BRANCH}"),
-                                &next,
-                            ],
-                        );
-                        fs::write(forge.join("head-moved"), next).unwrap();
-                    }
-                },
-                || action(&host, "pr_complete", &input),
-            )
-        },
-    );
+    let result = complete_with_retry_probe(&host, &input, &clock, move |millis, now| {
+        fs::write(forge.join("clock"), now.to_string()).unwrap();
+        let mut calls = fs::OpenOptions::new()
+            .append(true)
+            .open(forge.join("calls"))
+            .unwrap();
+        writeln!(calls, "wait {millis}").unwrap();
+        if moves_head && !forge.join("head-moved").exists() {
+            // Another writer pushes while completion waits.
+            let remote = forge.join("remote.git");
+            let next = git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Other",
+                    "-c",
+                    "user.email=other@example.invalid",
+                    "--git-dir",
+                    path_str(&remote),
+                    "commit-tree",
+                    &format!("{candidate}^{{tree}}"),
+                    "-p",
+                    &candidate,
+                    "-m",
+                    "foreign push",
+                ],
+            );
+            git(
+                &repo,
+                &[
+                    "--git-dir",
+                    path_str(&remote),
+                    "update-ref",
+                    &format!("refs/heads/{BRANCH}"),
+                    &next,
+                ],
+            );
+            fs::write(forge.join("head-moved"), next).unwrap();
+        }
+    });
     let calls = fx.forge_calls();
     let waits = calls
         .iter()
         .filter_map(|call| call.strip_prefix("wait "))
         .map(|millis| millis.parse::<u64>().unwrap())
         .collect::<Vec<_>>();
-    let deferral_entries: Vec<_> = host
-        .history(TASK_ID)
-        .into_iter()
-        .filter(|entry| entry.event == "pr_auto_fix_read_deferred")
-        .collect();
+    let deferral_entries = read_deferral_entries(&host);
     let deferrals: Vec<Value> = deferral_entries
         .iter()
         .map(|entry| match PrAutoFixReadDeferral::from_entry(entry) {
@@ -6521,10 +6263,7 @@ fn throttled_log_case(case: &str, row: &std::path::Path) {
     match case {
         "legacy_beside_expired" => {
             let error = result.expect_err(case);
-            assert!(
-                matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal, .. } if *refusal == orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive),
-                "{case}: the legacy deferral holds, not a failure: {error}"
-            );
+            assert_refusal(&error, DeliveryRefusal::CheckEvidenceInconclusive, case);
             let error = error.to_string();
             assert!(
                 error.contains("legacy throttled log read")
@@ -6713,12 +6452,9 @@ fn throttled_log_case(case: &str, row: &std::path::Path) {
         }
         _ => {
             let error = result.expect_err(case);
-            let refusal = orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive;
+            let refusal = DeliveryRefusal::CheckEvidenceInconclusive;
             if case != "head_moved" {
-                assert!(
-                    matches!(&error, orbit_common::OrbitError::DeliveryRefused { refusal: actual, .. } if *actual == refusal),
-                    "{case}: held, not failed: {error}"
-                );
+                assert_refusal(&error, refusal, case);
             }
             let error = error.to_string();
             assert!(!is_check_repair(&error), "{case}: no repair: {error}");
@@ -6791,8 +6527,7 @@ fn moved_base_log_throttle_retains_its_deadline_and_exact_read_identity() {
             const START: u64 = 1_000_000;
             let (fx, host) = opened_review(row);
             let signature = "error[E0433]: cannot find module `broken_base`\n";
-            plant_commit_ci(&fx, &fx.candidate, 11, "failure", signature);
-            plant_commit_ci(&fx, &fx.base_sha, 21, "success", "");
+            plant_head_and_base_ci(&fx, signature, ("success", ""));
             fx.advance_base();
             let tip = fx.local_tip(BASE);
             plant_commit_ci(&fx, &tip, 31, "failure", signature);
@@ -6817,44 +6552,22 @@ fn moved_base_log_throttle_retains_its_deadline_and_exact_read_identity() {
             }
             fx.script_checks(&["failure"]);
             let input = waited_auto_fix_input(&fx, 10, Some(5));
-            let clock = std::rc::Rc::new(std::cell::Cell::new(START));
-            let sampled = std::rc::Rc::clone(&clock);
-            let advancing = std::rc::Rc::clone(&clock);
+            let clock = Rc::new(Cell::new(START));
             let forge = fx.forge.clone();
             let first_wait = std::cell::Cell::new(true);
             let fault_counter = ci.join("log-read-count");
-            let result = orbit_engine::test_support::with_prerequisite_clock(
-                move || {
-                    let now = sampled.get();
-                    sampled.set(now + 1);
-                    now
-                },
-                |_, _| {},
-                || {
-                    orbit_engine::test_support::with_vcs_retry_wait(
-                        move |duration| {
-                            if fault_head && first_wait.replace(false) {
-                                assert_eq!(
-                                    fs::read_to_string(&fault_counter).unwrap().trim(),
-                                    "2",
-                                    "the first throttle stops this poll before a second early head-log read"
-                                );
-                            }
-                            advancing.set(
-                                advancing.get() + u64::try_from(duration.as_millis()).unwrap(),
-                            );
-                            fs::write(forge.join("clock"), advancing.get().to_string()).unwrap();
-                        },
-                        || action(&host, "pr_complete", &input),
-                    )
-                },
-            );
+            let result = complete_with_retry_probe(&host, &input, &clock, move |_, now| {
+                if fault_head && first_wait.replace(false) {
+                    assert_eq!(
+                        fs::read_to_string(&fault_counter).unwrap().trim(),
+                        "2",
+                        "the first throttle stops this poll before a second early head-log read"
+                    );
+                }
+                fs::write(forge.join("clock"), now.to_string()).unwrap();
+            });
             assert!(result.is_err(), "the red base is never merged");
-            let deferral_entries: Vec<_> = host
-                .history(TASK_ID)
-                .into_iter()
-                .filter(|entry| entry.event == "pr_auto_fix_read_deferred")
-                .collect();
+            let deferral_entries = read_deferral_entries(&host);
             let deferrals: Vec<Value> = deferral_entries
                 .iter()
                 .map(|entry| {
@@ -6868,8 +6581,8 @@ fn moved_base_log_throttle_retains_its_deadline_and_exact_read_identity() {
                 );
                 assert!(matches!(
                     result,
-                    Err(orbit_common::OrbitError::DeliveryRefused {
-                        refusal: orbit_types::workflow::DeliveryRefusal::CheckEvidenceInconclusive,
+                    Err(OrbitError::DeliveryRefused {
+                        refusal: DeliveryRefusal::CheckEvidenceInconclusive,
                         ..
                     })
                 ));

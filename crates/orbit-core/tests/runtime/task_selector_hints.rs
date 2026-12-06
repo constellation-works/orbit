@@ -107,12 +107,28 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             "Read the `pilot` object from a task-pilot receipt comment and its assessment from that comment's artifact path; `pilot` is not an `orbit.task.show` field.",
         ),
         (
+            "pilot_assessment",
+            "`pilot_assessment` is not a projection field; read `pilot_warnings`, `pilot_notes` or `readiness` for the pilot's findings, or the `pilot` object and `assessment_artifact` on a task-pilot receipt comment.",
+        ),
+        (
+            "snapshot",
+            "`snapshot` is a boolean request parameter, not a task-record projection field; pass `snapshot: true` with `workspace` to `orbit.task.show` for the bounded versioned snapshot.",
+        ),
+        (
+            "workspace_id",
+            "`workspace_id` is not a projection field; select the `workspace` projection for `{id, name}` or pass the `workspace` filter argument.",
+        ),
+        (
             "review",
             "`review` is not a task projection field; read review material from the task context, description, comments or artifacts.",
         ),
         (
             "task",
             "The injected task is task context, not a projection field; call `orbit.task.show` with `id` and omit `fields` for the full task readout.",
+        ),
+        (
+            "url",
+            "`url` is not a projection field; it is returned on an unprojected single-task result only when a public URL is configured. Omit `fields` to receive it.",
         ),
         (
             "finding_fingerprint",

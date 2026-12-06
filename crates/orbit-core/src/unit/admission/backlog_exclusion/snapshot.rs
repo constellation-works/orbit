@@ -33,7 +33,8 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
-use crate::application::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
+use crate::app::task;
+use crate::app::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_holder_index, task_lock_overlaps,
@@ -171,16 +172,19 @@ pub(super) fn backlog_snapshot_in_mode(
             ..
         } if runtime.stored().task().reads_visible() => {
             let mut status_by_id = shared.clone();
-            runtime.satisfy_completed_archived_dependencies(&mut status_by_id, backlog_tasks);
+            task::satisfy_completed_archived_dependencies(
+                runtime,
+                &mut status_by_id,
+                backlog_tasks,
+            );
             status_by_id
         }
-        BacklogReadMode::Observation { .. } => runtime
-            .observe_dependency_status_index(backlog_tasks)
-            .map_err(|error| {
+        BacklogReadMode::Observation { .. } => {
+            task::observe_dependency_status_index(runtime, backlog_tasks).map_err(|error| {
                 PassError::store(action, "load global task status projection", error)
-            })?,
-        BacklogReadMode::Admission { .. } => runtime
-            .dependency_status_index(backlog_tasks)
+            })?
+        }
+        BacklogReadMode::Admission { .. } => task::dependency_status_index(runtime, backlog_tasks)
             .map_err(|error| {
                 PassError::store(action, "load global task status projection", error)
             })?,
@@ -393,7 +397,7 @@ pub(super) fn backlog_snapshot_in_mode(
             .get(&task.id)
             .and_then(Option::as_ref)
             .map(|row| Ok(standing_baseline_hold_from_history(task, &row.history)))
-            .unwrap_or_else(|| runtime.standing_baseline_hold(task))
+            .unwrap_or_else(|| task::standing_baseline_hold(runtime, task))
         {
             Ok(None) => true,
             Ok(Some(why)) => {
@@ -412,11 +416,41 @@ pub(super) fn backlog_snapshot_in_mode(
             }
         }
     });
+    // [ORB-32026] A task an Orbit upgrade refused waits while that upgrade
+    // is still pending: starting it would only meet the same refusal and
+    // spend an attempt of its readmission episode.
+    backlog.retain(|task| {
+        let history = match pass_rows.get(&task.id).and_then(Option::as_ref) {
+            Some(row) => Ok(row.history.clone()),
+            None => task::get_task_history(runtime, &task.id),
+        };
+        match history {
+            Ok(history) => {
+                match task::upgrade_readmission_deferral(&runtime.paths().global_dir, &history) {
+                    None => true,
+                    Some(why) => {
+                        excluded.push(BacklogTaskExclusion {
+                            id: task.id.clone(),
+                            reason: BacklogTaskExclusionReason::UpgradePending,
+                            conflicts: Vec::new(),
+                            crew: None,
+                            detail: Some(why),
+                        });
+                        false
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(task_id = %task.id, "could not read task history: {error}");
+                true
+            }
+        }
+    });
     // [ORB-14266] A task whose provider failure hold excludes every crew it
     // could run as waits out the backoff; one that leaves another crew is
     // admitted and drawn onto it. An unreadable hold is not one.
     backlog.retain(
-        |task| match runtime.provider_backoff_deferral(task, pools) {
+        |task| match task::provider_backoff_deferral(runtime, task, pools) {
             Ok(None) => true,
             Ok(Some(why)) => {
                 excluded.push(BacklogTaskExclusion {
@@ -439,9 +473,9 @@ pub(super) fn backlog_snapshot_in_mode(
     // unlimited crew left is admitted and drawn onto it.
     // The readings are host-wide, so one read serves the whole pass, and a pass
     // with no backlog reads none.
-    let provider_limit_gate = LazyCell::new(|| runtime.provider_limit_gate(Utc::now()));
+    let provider_limit_gate = LazyCell::new(|| task::provider_limit_gate(runtime, Utc::now()));
     backlog.retain(|task| {
-        match runtime.provider_limit_deferral(task, pools, &provider_limit_gate) {
+        match task::provider_limit_deferral(runtime, task, pools, &provider_limit_gate) {
             Ok(None) => true,
             Ok(Some(why)) => {
                 excluded.push(BacklogTaskExclusion {
@@ -470,6 +504,7 @@ pub(super) fn backlog_snapshot_in_mode(
             env: runtime.env(),
             repo_root: dependency_repo_root,
             base: &dependency_base,
+            statuses: &status_by_id,
         },
         mode,
         matches!(read_mode, BacklogReadMode::Admission { .. }),

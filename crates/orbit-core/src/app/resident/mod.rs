@@ -18,10 +18,24 @@
 //! The dashboard's commands have no registry verb. Its two reads answer the
 //! Residents view's models; each of its writes is decided against the
 //! dashboard's resident operation and leaves one `dashboard.operations` row.
+//!
+//! Tier: composing. Names: task, run, automation, notice, evolution.
 
 mod assignment;
 
+mod attention_port;
+
+mod automation_port;
+
+mod blind;
+
+mod classify;
+
 mod comment;
+
+mod config_call;
+
+mod consensus_hold;
 
 mod control;
 
@@ -33,6 +47,8 @@ mod cycle_tool;
 
 mod dashboard;
 
+mod default_right;
+
 mod digest;
 
 mod due;
@@ -40,16 +56,24 @@ mod due;
 mod grant;
 
 mod guard;
+mod leader;
 
 mod mandate;
 
 mod read;
+mod reader;
 
 mod metric;
+
+mod notice_port;
 
 mod operation;
 
 mod routine_status_port;
+
+mod seat;
+
+mod shift_handoff;
 
 mod step;
 
@@ -61,38 +85,53 @@ mod wake;
 
 mod worktree;
 
-use std::path::PathBuf;
+mod would_wake;
 
-use orbit_common::OrbitError;
 use orbit_common::governance::resident::ResidentVerb;
 use serde_json::{Map, Value};
+use std::path::PathBuf;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
 pub use super::tool_call::Input;
 use crate::Core;
+
+pub(crate) use attention_port::ResidentAttentionPort;
+pub(crate) use automation_port::AutomationPort;
 pub(crate) use comment::{
     clear_resident_checkpoint_refusal_on_accept, ensure_resident_comment_redaction_safe,
     is_checkpoint_comment_json, record_resident_checkpoint_refusal_if_live,
 };
+pub(crate) use config_call::{RESIDENT_CONFIG_SET_TOOL, ResidentConfigCalls};
+pub(crate) use consensus_hold::take_consensus_input;
 pub(crate) use control::{
     ResidentControlState, hand_off_stopped_resident_at, resident_control_state,
 };
 pub(crate) use cycle_tool::resident_cycle_granted_tools;
+pub(crate) use default_right::{
+    DefaultRightsCommit, DefaultRightsPlanInput, DefaultRightsWritePlan,
+    RESIDENT_DEFAULT_RIGHTS_KEY, plan_default_rights_change, raise_default_rights_grant_request,
+    save_default_rights_record, sync_default_rights_holder_after_commit,
+};
 pub(crate) use due::{ResidentDue, resident_due};
+#[cfg(unix)]
+pub(crate) use guard::live_cycle_home_grant;
 pub(crate) use guard::{
     ResidentActionTicket, ResidentCallAdmission, ResidentCallClass, admit_resident_cycle_call,
     clear_failed_resident_action_key, close_resident_action, is_live_resident_cycle_run,
     resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
-    resident_recovery_workspace, resident_task_update_audit, resident_workspace_is_local,
+    resident_workspace_is_local, resident_write_workspace,
 };
 pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
+
+pub(crate) use leader::ConsensusLeader;
+pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
+pub(crate) use reader::ConsensusReader;
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
-pub(crate) use step::{
-    record_resident_continuity_rebuilt_for_run, resident_cycle_id, resident_cycle_mandate_of_run,
-};
+pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
+pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};
 pub(crate) use task_port::TaskPort;
 use view::ResidentView;
 pub(crate) use view::resident_mandate_from_artifact;
@@ -100,16 +139,22 @@ pub(crate) use view::resident_mandate_from_artifact;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use control::expire_resident_mandates_past_deadline;
 #[cfg(not(feature = "test-support"))]
+pub(crate) use grant::ResidentGrantCaller;
+#[cfg(not(feature = "test-support"))]
 pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
+pub(crate) use blind::{BlindSeats, ResidentRead};
 pub use grant::{
     ResidentDashboardGrant, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
 };
 pub use guard::take_failed_resident_action_key;
 pub use mandate::ResidentEffectiveAuthority;
-pub use orbit_runtime::authorization::route_resident_delivery_recovery_to_broker;
+pub use orbit_runtime::authorization::route_resident_workspace_write_to_broker;
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use assignment::with_resident_activation_signal_for_test;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use comment::append_resident_checkpoint;
@@ -121,10 +166,16 @@ pub use control::{
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use create::create_resident_mandate_for_test;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use cycle::{set_resident_live_cycle, with_resident_cycle_admission_checkpoint};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use grant::grant_resident_authority_as_dashboard_operator;
+pub use default_right::grant_resident_authority_from_default_rights;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use grant::{ResidentGrantCaller, grant_resident_authority_as_dashboard_operator};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use guard::with_resident_action_close_failure;
@@ -134,6 +185,16 @@ pub use metric::resident_metrics;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use read::{list_resident_mandate_cards, show_resident_mandate};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use seat::{
+    ResidentKeeperDecision as ResidentShiftKeeperDecision, resident_seat_status_in_tz_for_test,
+    run_resident_shift_keeper_tick_in_tz_for_test, validate_resident_seats_owned_for_test,
+    with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
+    with_next_seat_mandate_control_failure, with_seat_admission_arrival_hook_for_test,
+    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
+    with_seat_admission_probe_for_test, with_seat_control_gap_hook_for_test,
+};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use step::{begin_resident_cycle, finish_resident_cycle};
@@ -192,6 +253,9 @@ pub struct Cards {
     /// Where the workspace's resident cycle routine is defined, when the
     /// workspace has an identity.
     pub cycle_routine: Option<CycleRoutineScope>,
+    /// This workspace's configured seat, when one is configured. The same
+    /// `SeatStatus` object `orbit resident list` reports.
+    pub seats: Vec<Value>,
 }
 
 /// The workspace whose routine definitions hold its resident cycle routine.
@@ -230,29 +294,12 @@ impl Outcome {
     }
 }
 
-/// Why a resident command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ResidentApp;
 
 impl App for ResidentApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -266,7 +313,7 @@ impl App for ResidentApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,

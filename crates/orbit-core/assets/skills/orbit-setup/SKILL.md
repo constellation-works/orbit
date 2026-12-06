@@ -79,7 +79,8 @@ Open a file only when its condition holds; each stands alone.
 | MCP clients, SSH federation, role and toolset selection, authority on the destination, TCP MCP | [remote-access-mcp](references/remote-access-mcp.md) |
 | Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-dashboard](references/remote-access-dashboard.md#dashboard-over-tailscale-serve) |
 | Remote dashboard and switching hosts in the dashboard | [remote-access-dashboard](references/remote-access-dashboard.md) |
-| Owner/replica roles, multiple machines, a breaking workspace-layout upgrade across hosts, planned host downtime (`orbit host offline` and `orbit host online`, what the mark changes) | [multi-host](references/multi-host.md) |
+| Dashboard theme: choosing Dark, Light or System, the default, the choice saved in the browser, System following the operating system, verifying the applied theme | [dashboard-theme](references/dashboard-theme.md) |
+| Owner/replica roles, multiple machines, a breaking workspace-layout upgrade across hosts, planned host downtime (`orbit host offline` and `orbit host online`, what the mark changes), a Fleet pull start whose outcome is unknown (run history and acknowledgment before starting again) | [multi-host](references/multi-host.md#uncertain-pull-outcomes) |
 | Task snapshots: bind a workspace, transfer the source repository, HTTPS credentials, the weekly routine | [publication-bind](references/publication-bind.md) |
 | Publish a task snapshot, inspect one, restore deliberately | [publication-snapshots](references/publication-snapshots.md) |
 | `orbit doctor` repairs and task locks | [maintenance-diagnose](references/maintenance-diagnose.md) |
@@ -90,6 +91,7 @@ Open a file only when its condition holds; each stands alone.
 | Installed skill catalog or user-level skill links (`orbit skill list`, `show`, `doctor`, `link`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
 | Retired features and their leftover keys, commands or toolset names, or a removed command, MCP tool name or task input: what to delete, what replaces it, the deadline | [maintenance-retired-features](references/maintenance-retired-features.md) |
 | Deprecated keys that are translated, ignored or fixed; verify the cleanup with `orbit doctor` | [maintenance-deprecated-keys](references/maintenance-deprecated-keys.md) |
+| Workspace-agent corpus retirement or old `workflow.agent_corpus` config: what legacy pilot audits still use, how to remove it and verify cleanup | [workspace-agent corpus retirement](references/maintenance-retired-features.md#workspace-agent-corpus) and [deprecated-key cleanup](references/maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) |
 | Store retention, admission receipt storage, audit events, logs, search indexes, what is evidence and must not be edited | [maintenance-storage](references/maintenance-storage.md) |
 | GitHub run-log cache: fixed behavior, retention, access boundary, inspection; no settings | [maintenance-storage](references/maintenance-storage.md#github-run-log-cache) |
 | Operator procedure for mid-run steering | [mid-run steering](../orbit-orchestrate/references/mid-run-steering.md) |

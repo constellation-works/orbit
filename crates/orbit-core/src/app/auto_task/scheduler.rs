@@ -16,7 +16,8 @@ use std::path::{Component, Path, PathBuf};
 use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
 use crate::app::plugin::InactivePlugin;
-use crate::application::task::{TaskAddParams, TaskListFilter};
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskListFilter};
 
 pub use orbit_automation::auto_tasks::scheduler::{
     AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions,
@@ -118,13 +119,13 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         _definition: &AutoTaskDefinition,
         now: DateTime<Utc>,
     ) -> Result<BlockedCandidateProbe, OrbitError> {
-        let views = self.runtime.blocked_triage_view(now)?;
+        let views = task::blocked_triage_view(self.runtime, now)?;
         let task_ids = views
             .iter()
             .filter(|view| {
                 matches!(
                     view.candidacy,
-                    crate::application::task::TriageCandidacy::Qualifies(_)
+                    crate::app::task::TriageCandidacy::Qualifies(_)
                 )
             })
             .map(|view| view.task.id.clone())
@@ -252,7 +253,8 @@ pub(crate) fn open_auto_task_instances(
     // closed mints, which accumulate with every batch, cost no read. A worker
     // reads through its owner, and an index that cannot serve lists instead.
     if !runtime.stored().task().held_by_owner()
-        && let Some(open) = runtime.task_candidate_keys(
+        && let Some(open) = task::task_candidate_keys(
+            runtime,
             &TaskListFilter {
                 tags: vec![tag.clone()],
                 statuses: Some(
@@ -268,7 +270,7 @@ pub(crate) fn open_auto_task_instances(
     {
         return Ok(open.items.into_iter().map(|key| key.id).collect());
     }
-    let tasks = runtime.list_tasks_by_tags(&[tag])?;
+    let tasks = task::list_tasks_by_tags(runtime, &[tag])?;
     Ok(open_auto_task_instances_from_tasks(&tasks)
         .map(|task| task.id.clone())
         .collect())
@@ -342,7 +344,7 @@ pub(super) fn mint_task(
         params.description =
             crate::app::automation::condition::render_placeholders(&params.description, None);
     }
-    runtime.add_task(params)
+    task::add_task(runtime, params)
 }
 
 /// The template's task parameters plus the seeding plugin's provenance tag.

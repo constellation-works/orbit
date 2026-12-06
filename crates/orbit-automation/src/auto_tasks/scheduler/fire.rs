@@ -1,26 +1,20 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
-use orbit_common::storage::timestamp::parse_stored_timestamp;
-use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
-use orbit_types::workflow::automation::ConditionGuardMiss;
-use orbit_types::workflow::{
-    AutoTaskDefinition, AutoTaskSchedule, AutoTaskSkipRecord, DedupePolicy, InactivePluginWarning,
-};
+use orbit_store::cursor_state_path;
+use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, InactivePluginWarning};
 use std::path::Path;
 
 use super::dispatch::AutoTaskDispatch;
 #[cfg(test)]
 use super::faults::{wait_after_load, wait_for_admission_overlap};
 use super::locked::fire_locked;
-use super::preconditions::{Precondition, preconditions};
 use super::report::{
     AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions, action, pending_claim_report,
     skip_reason, skipped,
 };
+use super::slot_decision::{SlotDecision, evaluate_slot};
 use crate::auto_tasks::loader::{collect_auto_tasks, load_definition_file};
-use crate::auto_tasks::schedule::{AutoTaskDueDecision, decide_due};
-use crate::condition::GuardVerdict;
 
 /// Run one scheduler pass over the definitions in `runtime`'s workspace at an
 /// explicit `now` (the test seam). Loads definitions from
@@ -141,7 +135,7 @@ fn fire_definition(
             fire_delivery(host, definition, false, now)
         });
     }
-    cursor_store(state_path).write(|tx| {
+    orbit_store::AutoTaskStore::cursor_store(state_path).write(|tx| {
         let mut session = tx.auto_task()?;
         if let Some(report) = admission_skip(definition, definition_path)? {
             return Ok(report);
@@ -159,7 +153,7 @@ fn first_inactive_plugin_warning(
     warning: InactivePluginWarning,
     dry_run: bool,
 ) -> bool {
-    let recorded = cursor_store(state_path)
+    let recorded = orbit_store::AutoTaskStore::cursor_store(state_path)
         .read()
         .auto_task()
         .get()
@@ -171,7 +165,7 @@ fn first_inactive_plugin_warning(
         return true;
     }
     // Recheck under the lock so overlapping ticks warn once between them.
-    cursor_store(state_path)
+    orbit_store::AutoTaskStore::cursor_store(state_path)
         .write(|tx| {
             let mut session = tx.auto_task()?;
             if !session.state.inactive_plugin_warnings.insert(warning) {
@@ -261,48 +255,16 @@ fn fire_condition(
     })
 }
 
-/// What the schedule's `when:` guard does to the due `slot`: `None` lets it
-/// fire. A false or unknown guard leaves the slot unconsumed, so it fires on
-/// the first later pass where the guard holds, unless `guard_miss: skip`
-/// consumes it (§11).
-pub(super) fn guard_hold(
-    host: &dyn AutoTaskDispatch,
-    definition: &AutoTaskDefinition,
-    slot: &str,
-    now: DateTime<Utc>,
-) -> Option<(AutoTaskSkipRecord, bool)> {
-    let guard = definition.schedule.guard()?;
-    guard.when.as_ref()?;
-    let GuardVerdict::Closed { reason, detail } = host.evaluate_guard(definition, now) else {
-        return None;
-    };
-    let consume = guard.guard_miss == Some(ConditionGuardMiss::Skip);
-    Some((
-        AutoTaskSkipRecord {
-            at: now.to_rfc3339(),
-            slot: slot.to_string(),
-            reason: reason.to_string(),
-            reference: String::new(),
-            cursor_sha: String::new(),
-            tip_sha: String::new(),
-            cursor_task_id: None,
-            detail: Some(if consume {
-                format!("{detail}; slot consumed (guard_miss: skip)")
-            } else {
-                detail
-            }),
-        },
-        consume,
-    ))
-}
-
 fn dry_run_definition(
     host: &dyn AutoTaskDispatch,
     definition: &AutoTaskDefinition,
     state_path: &Path,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskFireReport, OrbitError> {
-    let state = cursor_store(state_path).read().auto_task().get()?;
+    let state = orbit_store::AutoTaskStore::cursor_store(state_path)
+        .read()
+        .auto_task()
+        .get()?;
     if let Some(pending) = state
         .definitions
         .get(&definition.name)
@@ -311,48 +273,28 @@ fn dry_run_definition(
         return Ok(pending_claim_report(definition, pending));
     }
 
-    if !definition.enabled {
-        return Ok(skipped(definition, "disabled"));
-    }
-
-    let Some(cursor) = state.definitions.get(&definition.name) else {
-        return Ok(action(definition, "would_baseline"));
-    };
-
-    let baseline = parse_stored_timestamp(&cursor.baseline_at)?;
-    let last_slot = cursor
-        .last_slot
-        .as_deref()
-        .map(parse_stored_timestamp)
-        .transpose()?;
-    match decide_due(&definition.schedule, baseline, last_slot, now)? {
-        AutoTaskDueDecision::NotDue => Ok(skipped(definition, "not_due")),
-        AutoTaskDueDecision::Fire { slot } => {
-            if definition.dedupe == DedupePolicy::SkipIfOpen
-                && let Some(blocking_task_id) = host.has_open_instance(definition)?
-            {
-                return Ok(AutoTaskFireReport {
-                    slot: Some(slot),
-                    blocking_task_id: Some(blocking_task_id),
-                    ..skipped(definition, "dedupe_open")
-                });
-            }
-            if let Some((record, _)) = guard_hold(host, definition, &slot, now) {
-                return Ok(AutoTaskFireReport {
-                    slot: Some(slot),
-                    ..skipped(definition, &skip_reason(&record))
-                });
-            }
-            if let Precondition::Skip(record) = preconditions(host, definition, &slot, now) {
-                return Ok(AutoTaskFireReport {
-                    slot: Some(slot),
-                    ..skipped(definition, &skip_reason(&record))
-                });
-            }
-            Ok(AutoTaskFireReport {
-                slot: Some(slot),
-                ..action(definition, "would_fire")
-            })
-        }
+    match evaluate_slot(
+        host,
+        definition,
+        state.definitions.get(&definition.name),
+        now,
+    )? {
+        SlotDecision::Disabled => Ok(skipped(definition, "disabled")),
+        SlotDecision::Baseline => Ok(action(definition, "would_baseline")),
+        SlotDecision::NotDue => Ok(skipped(definition, "not_due")),
+        SlotDecision::Open { slot, task_id } => Ok(AutoTaskFireReport {
+            slot: Some(slot),
+            blocking_task_id: Some(task_id),
+            ..skipped(definition, "dedupe_open")
+        }),
+        SlotDecision::Guard { slot, record, .. }
+        | SlotDecision::PreconditionSkip { slot, record } => Ok(AutoTaskFireReport {
+            slot: Some(slot),
+            ..skipped(definition, &skip_reason(&record))
+        }),
+        SlotDecision::Fire { slot, .. } => Ok(AutoTaskFireReport {
+            slot: Some(slot),
+            ..action(definition, "would_fire")
+        }),
     }
 }

@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used)]
+
 // [ORB-16577] Deterministic end-to-end coverage for the Muse Code executor.
 // The fake `muse` binary exercises Orbit's real runtime, runner, prompt-file
 // transport, JSONL adapter, and shipped executor asset without network access
@@ -13,9 +14,6 @@
 // `TurnTerminal` (`completed` | `failed` | `cancelled`) and whose
 // `payload.text` is the final answer.
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchOutcome;
@@ -25,13 +23,18 @@ use orbit_engine::dispatch_v2_activity;
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
-use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, is_provider_unavailable};
+use orbit_types::workflow::{ExecutorSandboxKind, is_provider_unavailable};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const PROMPT_SECRET: &str = "muse-tenant-42-authorization-bearer-zzz";
+
 /// The Orbit envelope as it appears inside a JSON string value.
 const SUCCESS_ENVELOPE: &str =
     r#"{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"edited\":true},\"error\":null}"#;
+
 const MODEL: &str = "muse-spark-1.3";
+
 const FAKE_API_KEY: &str = "fixture-meta-api-key";
 
 /// The static headless argv the shipped asset must render, in order.
@@ -156,12 +159,10 @@ fn seed_muse_executor(
     let resource = muse_resource();
     assert_eq!(resource.schema_version, EXECUTOR_RESOURCE_SCHEMA_VERSION);
     assert_eq!(resource.metadata.name, "muse");
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name.clone(),
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name.clone());
     def.command = Some(program.to_string_lossy().into_owned());
     // Sandbox compilation has deterministic focused coverage. Keeping the
     // wrapper here would make transport cases depend on host bwrap/SBPL.

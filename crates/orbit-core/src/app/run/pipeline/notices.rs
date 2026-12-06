@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::run::{JobAutomationPort, JobDrainPort};
+use crate::app::task;
 
 /// The one line a multi-slot local drain prints at start while the task
 /// pilot is off.
@@ -138,7 +139,7 @@ pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> Submission
         SubmissionKind::Drain | SubmissionKind::PullDrain => true,
     };
     let worker_containment_note = (rt.host_os() == Some(orbit_types::task::HostOs::Macos)).then(|| {
-        if rt.settings().worker_containment().enabled {
+        if rt.settings().worker_containment().is_enabled() {
             "Worker containment: watchdog (1s polling), without kernel enforcement; strict requires kernel containment."
                 .to_string()
         } else {
@@ -152,7 +153,7 @@ pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> Submission
             .flatten(),
         validation_env_warning: rt.validation_env_preflight_warning(),
         host_os_backlog_warning: (kind == SubmissionKind::Drain)
-            .then(|| rt.host_os_backlog_warning())
+            .then(|| task::host_os_backlog_warning(rt))
             .flatten(),
         unset_env_pass_warning: rt.unset_env_pass_warning(),
         unset_crew_env_warning: super::claude_credential::unset_crew_env_warning(rt),

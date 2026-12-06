@@ -13,14 +13,15 @@
 //! expiry and revocation testable without freezing wall-clock time.
 
 use chrono::NaiveDate;
-use orbit_types::identity::lower_hex;
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
 use rsa::signature::Verifier;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 
 use crate::OrbitError;
+
+pub use orbit_types::identity::sha256_hex;
 
 /// Name of the checksum manifest published with every Orbit release.
 pub const RELEASE_CHECKSUMS_FILENAME: &str = "orbit-checksums.txt";
@@ -72,11 +73,6 @@ pub struct TrustedReleaseKey {
     pub public_key_pem: &'static str,
 }
 
-/// Lowercase hex SHA-256 of `bytes`.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    lower_hex(Sha256::digest(bytes))
-}
-
 /// Normalize a user- or manifest-supplied digest to lowercase hex, rejecting
 /// anything that is not exactly 64 hex characters.
 ///
@@ -85,7 +81,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// reaches the operator.
 pub fn normalize_sha256(value: &str, label: &str) -> Result<String, OrbitError> {
     let normalized = value.trim().to_ascii_lowercase();
-    if normalized.len() != 64 || !normalized.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !orbit_types::identity::is_sha256_hex(&normalized) {
         return Err(OrbitError::InvalidInput(format!(
             "{label} must be a 64-character hex SHA-256 digest"
         )));
@@ -142,7 +138,7 @@ pub fn verify_checksum_signature_with_key(
     signature: &[u8],
     public_key_pem: &str,
 ) -> Result<(), OrbitError> {
-    let public_key = RsaPublicKey::from_public_key_pem(public_key_pem).map_err(|error| {
+    let public_key = PublicKey::from_public_key_pem(public_key_pem).map_err(|error| {
         OrbitError::Execution(format!(
             "failed to load trusted release checksum signing key: {error}"
         ))

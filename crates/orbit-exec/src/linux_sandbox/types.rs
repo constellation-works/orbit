@@ -1,9 +1,20 @@
-use super::*;
+use orbit_common::OrbitError;
+use orbit_types::policy::ResolvedFsProfile;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+
+use super::rules::{GlobMatch, GlobMatches, expand_each_rule, post_run_deny_rules};
+use super::wrapper::BwrapSource;
+use super::write_grants::UnsatisfiedWriteGrant;
 
 /// Language-neutral stable workspace mount inside a managed Linux sandbox.
 /// Each worker's private namespace binds the real worktree here so toolchain
 /// caches that key on absolute paths can hit across worktrees. [ORB-11259]
 pub const LINUX_STABLE_WORKSPACE_MOUNT: &str = "/tmp/orbit-workspace";
+
 /// Language-neutral stable build-output mount (`<worktree>/target`) for the
 /// same path-normalization seam. Not a shared Cargo target directory.
 pub const LINUX_STABLE_BUILD_MOUNT: &str = "/tmp/orbit-build";
@@ -136,7 +147,7 @@ pub struct LinuxBwrapSpawnRequest<'a> {
 pub struct LinuxBwrapPostRunGuard {
     profile: String,
     rules: Vec<String>,
-    before: BTreeSet<rules::GlobMatch>,
+    before: BTreeSet<GlobMatch>,
 }
 
 /// A denyModify match the child created under the run's scratch directory,

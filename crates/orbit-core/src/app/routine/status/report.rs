@@ -127,6 +127,17 @@ pub(super) fn routine_statuses_from_store(
     workspace_provider: &dyn RoutineWorkspaceProvider,
     now_utc: DateTime<Utc>,
 ) -> Result<RoutineStatusReport, OrbitError> {
+    #[cfg(feature = "test-support")]
+    if let Some(path) = std::env::var_os("ORBIT_TEST_ROUTINE_STATUS_TRACE") {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(file, "report");
+        }
+    }
     let started = std::time::Instant::now();
 
     let discovered = workspace_provider.discover_workspaces(global_root)?;

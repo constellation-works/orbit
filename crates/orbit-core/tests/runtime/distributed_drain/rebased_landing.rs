@@ -4,27 +4,28 @@
 //! [ORB-15193]. A conflicting base change or a head pushed after the review
 //! stays an after-landing obligation.
 
-use super::before_pr::{ReviewedHandoff, revision};
-use super::*;
-use crate::admission_test_support::{
-    admission_request, admission_review_contract, admission_ship_contract,
-};
+use orbit_automation::review::REBASED_CLEAN_ASSURANCE;
+use orbit_core::app::task;
 use orbit_core::unit::landing;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{ReviewGate, RunLifecycle};
-
-use orbit_automation::review::REBASED_CLEAN_ASSURANCE;
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRequest,
     AdmissionReviewContract, AdmissionRunContext, AdmissionShipContract, ExecutionLocation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::{AdmissionCall, TaskCommitBoundary};
+use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::{
     LightDeliveryDecision, LightDeliveryJudgement, SKIP_REVIEW_TAG, SKIP_VALIDATION_TAG,
     TaskEnvelopeV2,
 };
 use orbit_types::workflow::automation::AutomationState;
+
+use super::before_pr::{ReviewedHandoff, revision};
+use super::*;
+use crate::admission_test_support::{
+    admission_request, admission_review_contract, admission_ship_contract,
+};
 
 /// Land an unrelated change on `main` as pull request #41 after the review
 /// settled, so the reviewed base is no longer the landing base.
@@ -147,7 +148,7 @@ fn public_retry_adopts_a_clean_provider_base_update_and_lands_normally() {
 }
 
 fn handoff_ci_history_uses_the_claim_scoped_mutation() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
 
     let reviewed = ReviewedHandoff::accept(ReviewTiming::BeforeLanding);
     let owner = &reviewed.owner;
@@ -174,16 +175,16 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         accepted.handoff.claim_id.clone(),
         "owner-landing".into(),
     );
-    owner
-        .mutate_execution_claim(
-            Some(&landing),
-            "dispatch-ci-history",
-            &ClaimMutation::DispatchLanding {
-                handoff_id: accepted.handoff_id.clone(),
-                job_run_id: None,
-            },
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&landing),
+        "dispatch-ci-history",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: accepted.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .unwrap();
 
     for (event, note) in [
         ("ci_check_rerun", r#"{"run_id":7}"#),
@@ -205,7 +206,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         )
         .unwrap();
     }
-    let history = owner.get_task_history(&accepted.handoff.task_id).unwrap();
+    let history = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
     for (event, note) in [
         ("ci_check_rerun", r#"{"run_id":7}"#),
         ("ci_base_suspect", r#"{"check":"CI"}"#),
@@ -253,18 +254,18 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "unscoped automation history remains fenced: {unscoped}"
     );
     assert!(
-        owner
-            .update_task_as_human(
-                &accepted.handoff.task_id,
-                TaskUpdateParams {
-                    tags: Some(vec!["operator-change".into()]),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("active execution claim requires a claim-scoped mutation"),
+        task::update_task_as_human(
+            owner,
+            &accepted.handoff.task_id,
+            TaskUpdateParams {
+                tags: Some(vec!["operator-change".into()]),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("active execution claim requires a claim-scoped mutation"),
         "other unscoped task commits remain fenced"
     );
 
@@ -280,9 +281,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         "owner-landing".into(),
     );
     assert!(
-        owner
-            .mutate_execution_claim(Some(&other_claim), "wrong-claim", &mutation)
-            .is_err(),
+        task::mutate_execution_claim(owner, Some(&other_claim), "wrong-claim", &mutation).is_err(),
         "a scoped mutation for another claim is refused"
     );
     let wrong_run = ClaimInvocation::trusted_worker(
@@ -295,9 +294,7 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         }),
     );
     assert!(
-        owner
-            .mutate_execution_claim(Some(&wrong_run), "wrong-run", &mutation)
-            .is_err(),
+        task::mutate_execution_claim(owner, Some(&wrong_run), "wrong-run", &mutation).is_err(),
         "a scoped mutation for another run is refused"
     );
     assert!(
@@ -317,12 +314,11 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
         decision: None,
     };
     assert!(
-        owner
-            .mutate_execution_claim(Some(&landing), "wrong-handoff", &wrong_handoff)
+        task::mutate_execution_claim(owner, Some(&landing), "wrong-handoff", &wrong_handoff)
             .is_err(),
         "the scoped mutation rejects a different handoff identity"
     );
-    let final_history = owner.get_task_history(&accepted.handoff.task_id).unwrap();
+    let final_history = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
     assert_eq!(
         final_history
             .iter()
@@ -343,7 +339,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     let claim = &console["claims"][0];
     let claim_id = claim["claim_id"].as_str().unwrap();
     let accepted = orbit_core::app::review::accepted_task_handoff(owner, claim_id).unwrap();
-    let original = owner.get_task(&accepted.handoff.task_id).unwrap();
+    let original = task::get_task(owner, &accepted.handoff.task_id).unwrap();
     assert_eq!(
         accepted.required_commands,
         owner.workflow_required_validation_commands()
@@ -700,9 +696,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     }
     // Corrupt only this isolated fixture's certificate blob: the public retry
     // must re-read its pinned bytes. No handoff or authority row is rewritten.
-    let manifest = owner
-        .get_task_artifact_manifest(&accepted.handoff.task_id)
-        .unwrap();
+    let manifest = task::get_task_artifact_manifest(owner, &accepted.handoff.task_id).unwrap();
     let certificate = manifest
         .iter()
         .find(|file| file.path == orbit_types::workflow::REVIEW_GATE_ARTIFACT)
@@ -727,7 +721,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         .canonical_path
         .join(orbit_types::task::TASK_ARTIFACTS_DIR_NAME)
         .join(&native.blob);
-    let history_before = owner.get_task_history(&accepted.handoff.task_id).unwrap();
+    let history_before = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
     let native_bytes = std::fs::read(&native_blob).unwrap();
     std::fs::write(&native_blob, b"{}").unwrap();
     let update_request = orbit_types::workflow::PrBaseUpdateReservation {
@@ -770,7 +764,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     assert_eq!(landing::landing_attempts(owner).unwrap()[0], stopped);
     std::fs::write(&native_blob, native_bytes).unwrap();
     assert_eq!(
-        owner.get_task_history(&accepted.handoff.task_id).unwrap(),
+        task::get_task_history(owner, &accepted.handoff.task_id).unwrap(),
         history_before,
         "refused authority spends no base-update reservation"
     );
@@ -817,8 +811,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     )
     .unwrap();
     assert!(
-        owner
-            .get_task_history(&accepted.handoff.task_id)
+        task::get_task_history(owner, &accepted.handoff.task_id)
             .unwrap()
             .iter()
             .any(
@@ -853,7 +846,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     )
     .unwrap();
     assert_eq!(result["phase"], "landed");
-    let completed = owner.get_task(&accepted.handoff.task_id).unwrap();
+    let completed = task::get_task(owner, &accepted.handoff.task_id).unwrap();
     assert_eq!(completed.status.to_string(), "done");
     assert_eq!(completed.job_run_id, original.job_run_id);
     assert_eq!(completed.job_run_machine, original.job_run_machine);
@@ -924,7 +917,7 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         if automatic {
             assert_eq!(
                 orbit_types::workflow::pr_base_update_reservations(
-                    &owner.get_task_history(&accepted.handoff.task_id).unwrap()
+                    &task::get_task_history(owner, &accepted.handoff.task_id).unwrap()
                 )
                 .unwrap()
                 .len(),
@@ -951,10 +944,12 @@ crate::scenario_table!(
     public_retry_reconciles_an_already_merged_native_handoff_without_merging_again,
     handoff_ci_history_uses_the_claim_scoped_mutation
 );
+
 crate::scenario_table!(
     public_retry_provider_update_already_merged,
     public_retry_adopts_an_already_merged_clean_provider_base_update
 );
+
 crate::scenario_table!(
     public_retry_provider_update_lands,
     public_retry_adopts_a_clean_provider_base_update_and_lands_normally
@@ -1022,16 +1017,16 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         accepted.handoff.claim_id.clone(),
         "owner-ci-retry".into(),
     );
-    owner
-        .mutate_execution_claim(
-            Some(&landing),
-            "dispatch-ci-retry",
-            &ClaimMutation::DispatchLanding {
-                handoff_id: accepted.handoff_id.clone(),
-                job_run_id: None,
-            },
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&landing),
+        "dispatch-ci-retry",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: accepted.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .unwrap();
     let retry = orbit_types::workflow::CiRerunPlan {
         schema_version: 1,
         repository: request.repository.clone(),
@@ -1119,8 +1114,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         ),
         "a fresh runtime re-observes the durable authorization after an unknown reply, without admitting another send"
     );
-    let reserved = reopened
-        .get_task_history(&accepted.handoff.task_id)
+    let reserved = task::get_task_history(&reopened, &accepted.handoff.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == orbit_types::workflow::CI_RERUN_RESERVED_EVENT)
@@ -1168,8 +1162,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "the second reservation is replayed, never sent twice"
     );
     assert_eq!(
-        reopened
-            .get_task_history(&accepted.handoff.task_id)
+        task::get_task_history(&reopened, &accepted.handoff.task_id)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == orbit_types::workflow::CI_RERUN_RESERVED_EVENT)
@@ -1186,7 +1179,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "withdraw-update-authority",
     )
     .unwrap();
-    let history = owner.get_task_history(&accepted.handoff.task_id).unwrap();
+    let history = task::get_task_history(owner, &accepted.handoff.task_id).unwrap();
     assert!(
         ReviewGate::admit_handoff_base_update(
             &orbit_core::test_support::EngineHost::new(owner),
@@ -1208,7 +1201,7 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         "a revoked source/PR lease cannot reauthorize a reserved CI action"
     );
     assert_eq!(
-        owner.get_task_history(&accepted.handoff.task_id).unwrap(),
+        task::get_task_history(owner, &accepted.handoff.task_id).unwrap(),
         history
     );
     assert_eq!(
@@ -1291,19 +1284,18 @@ fn light_base_update(tag: LightTag, outside: bool) {
     };
     std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
     let task_id = backlog_task(&owner, &repo, path, None);
-    owner
-        .update_task_as_human(
-            &task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                tags: Some(vec![tag.as_str().into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("operator sets the light-delivery tag");
+    task::update_task_as_human(
+        &owner,
+        &task_id,
+        orbit_core::app::task::TaskUpdateParams {
+            tags: Some(vec![tag.as_str().into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("operator sets the light-delivery tag");
     assert!(
-        owner
-            .get_task(&task_id)
+        task::get_task(&owner, &task_id)
             .unwrap()
             .tags
             .iter()
@@ -1349,7 +1341,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         }),
         ..admission_ship_contract()
     };
-    let boundary = TaskCommitBoundary::new(
+    let boundary = TaskCoordination::open(
         owner.sqlite_store().unwrap(),
         TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
         owner.workspace_id().unwrap(),
@@ -1396,21 +1388,21 @@ fn light_base_update(tag: LightTag, outside: bool) {
         machine_id: FOLLOWER.into(),
         run_id: "leaf".into(),
     };
-    owner
-        .mutate_execution_claim(
-            Some(&ClaimInvocation::trusted_worker(
-                task_id.clone(),
-                claim.claim_id.clone(),
-                FOLLOWER.into(),
-                None,
-            )),
-            "bind",
-            &ClaimMutation::Bind {
-                run: run.clone(),
-                ship,
-            },
-        )
-        .expect("bind");
+    task::mutate_execution_claim(
+        &owner,
+        Some(&ClaimInvocation::trusted_worker(
+            task_id.clone(),
+            claim.claim_id.clone(),
+            FOLLOWER.into(),
+            None,
+        )),
+        "bind",
+        &ClaimMutation::Bind {
+            run: run.clone(),
+            ship,
+        },
+    )
+    .expect("bind");
     let worker = ClaimInvocation::trusted_worker(
         task_id.clone(),
         claim.claim_id.clone(),
@@ -1486,7 +1478,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         evidence: json!({"cause":"light-delivery"}),
     };
     if outside {
-        let history = owner.get_task_history(&task_id).unwrap();
+        let history = task::get_task_history(&owner, &task_id).unwrap();
         let error = ReviewGate::admit_handoff_base_update(
             &orbit_core::test_support::EngineHost::new(&owner),
             &accepted.handoff_id,
@@ -1498,7 +1490,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
             error.contains(tag.refusal()),
             "outside path refused for the tag's own check: {error}"
         );
-        assert_eq!(owner.get_task_history(&task_id).unwrap(), history);
+        assert_eq!(task::get_task_history(&owner, &task_id).unwrap(), history);
         assert_eq!(
             orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap(),
             accepted
@@ -1550,7 +1542,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     // authorized.
     document.tags.retain(|carried| carried != tag.as_str());
     std::fs::write(&envelope, serde_yaml::to_string(&document).unwrap()).unwrap();
-    let history = owner.get_task_history(&task_id).unwrap();
+    let history = task::get_task_history(&owner, &task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
         &orbit_core::test_support::EngineHost::new(&owner),
         &accepted.handoff_id,
@@ -1562,7 +1554,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         error.contains(tag.refusal()),
         "withdrawn tag refused for the tag's own check: {error}"
     );
-    assert_eq!(owner.get_task_history(&task_id).unwrap(), history);
+    assert_eq!(task::get_task_history(&owner, &task_id).unwrap(), history);
     std::fs::write(&envelope, original).unwrap();
 
     orbit_core::app::review::revoke_handoff_as_operator(
@@ -1575,7 +1567,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         "withdraw-light-base-update",
     )
     .unwrap();
-    let history = owner.get_task_history(&task_id).unwrap();
+    let history = task::get_task_history(&owner, &task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
         &orbit_core::test_support::EngineHost::new(&owner),
         &accepted.handoff_id,
@@ -1587,7 +1579,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         error.contains("landing authority revoked"),
         "revoked authority is the refusal: {error}"
     );
-    assert_eq!(owner.get_task_history(&task_id).unwrap(), history);
+    assert_eq!(task::get_task_history(&owner, &task_id).unwrap(), history);
     assert_eq!(
         orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap(),
         accepted
@@ -1615,6 +1607,7 @@ crate::scenario_table!(
 fn public_retry_refreshes_absent_contexts_under_the_accepted_native_authority() {
     retry_native_handoff(false, false, true);
 }
+
 crate::scenario_table!(
     public_retry_automatic_base_refresh,
     public_retry_refreshes_absent_contexts_under_the_accepted_native_authority

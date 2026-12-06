@@ -30,7 +30,11 @@ const CACHE_DIR: &str = "orbit-baseline";
 /// Version 9 keys workspace output bindings as part of the execution contract.
 /// Version 10 withholds partial command-evidence payloads before caching;
 /// earlier results can contain unrecognized credential boundary fragments.
-pub(super) const CACHE_SCHEMA_VERSION: u32 = 10;
+/// Version 11 computes named guard fingerprints from complete streams;
+/// older cached fingerprints cannot establish that comparison.
+/// Version 12 fingerprints every named guard failure by guard name and its own
+/// diagnostics, not only the stale feature index; earlier fingerprints differ.
+pub(super) const CACHE_SCHEMA_VERSION: u32 = 12;
 
 pub(in super::super) struct CachePaths {
     pub(super) result: PathBuf,
@@ -102,11 +106,7 @@ pub(in super::super) fn recorded_base_runs(
         .filter_map(|entry| {
             let name = entry.file_name();
             let key = name.to_str()?.strip_suffix(".lock")?;
-            if key.len() != 64
-                || !key
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            {
+            if !orbit_types::identity::is_lower_sha256_hex(key) {
                 return None;
             }
             Some(RecordedBaseRun {

@@ -29,9 +29,10 @@ pub fn is_unpublished_stub(bundle_dir: &Path) -> bool {
         && directory_holds_only_stub_residue(bundle_dir)
 }
 
-/// Empty, or containing only `.task.yaml.lock`. Any other name — sidecars,
-/// `artifacts/`, leftover bytes — is bundle content. Unreadable directories
-/// are not stubs (fail closed: do not reap).
+/// Empty, or containing only a zero-byte regular `.task.yaml.lock`. Any other
+/// name — sidecars, `artifacts/`, leftover bytes — is bundle content, and so is
+/// a lock entry that is not a verified zero-byte regular file. Unreadable
+/// directories and entries are not stubs (fail closed: do not reap).
 fn directory_holds_only_stub_residue(bundle_dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(bundle_dir) else {
         return false;
@@ -40,16 +41,25 @@ fn directory_holds_only_stub_residue(bundle_dir: &Path) -> bool {
         let Ok(entry) = entry else {
             return false;
         };
-        if entry.file_name() != UNPUBLISHED_STUB_LOCK_FILE_NAME {
+        let is_lock = entry.file_name() == UNPUBLISHED_STUB_LOCK_FILE_NAME;
+        if !is_lock || !is_zero_byte_regular_file(&entry) {
             return false;
         }
     }
     true
 }
 
-/// Remove an unpublished stub directory. No-op when `task.yaml` is present or
-/// the directory holds any non-lock entry, so a healthy, merely corrupt, or
-/// data-bearing partial bundle is never deleted this way.
+/// `DirEntry::metadata` does not follow symlinks, so a symlink, a directory or
+/// an entry whose metadata cannot be read is never a zero-byte regular file.
+fn is_zero_byte_regular_file(entry: &fs::DirEntry) -> bool {
+    entry
+        .metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
+}
+
+/// Remove an unpublished stub directory. No-op unless `is_unpublished_stub`
+/// holds, so a healthy, merely corrupt, or data-bearing partial bundle is
+/// never deleted this way.
 pub(crate) fn reap_unpublished_stub(bundle_dir: &Path) -> Result<(), OrbitError> {
     if !is_unpublished_stub(bundle_dir) {
         return Ok(());

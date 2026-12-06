@@ -5,6 +5,7 @@
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::task;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::automation::{AcceptedCoverage, BatchState};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
@@ -276,7 +277,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     let minted_id = land_and_evaluate(&fixture, &runtime, "landed delivery\n")
         .expect("the next delivery mints a review task");
     assert_ne!(minted_id, stale_task.id.to_string());
-    let minted = runtime.get_task(&minted_id).unwrap();
+    let minted = task::get_task(&runtime, &minted_id).unwrap();
 
     let rows = runtime
         .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
@@ -309,7 +310,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
     assert!(active.action_id.is_none());
     let retry_at = active.retry_after.unwrap();
     assert!(retry_at > now);
-    let closed = runtime.get_task(&minted_id).unwrap();
+    let closed = task::get_task(&runtime, &minted_id).unwrap();
     let rows = runtime
         .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
         .unwrap();
@@ -338,7 +339,7 @@ fn listing_reports_last_fire_from_a_delivery_admission() {
         .action_id
         .unwrap();
     assert_ne!(retry_id, minted_id);
-    let retry = runtime.get_task(&retry_id).unwrap();
+    let retry = task::get_task(&runtime, &retry_id).unwrap();
     let rows = runtime
         .run_tool_as_human("orbit.auto_task", json!({"action": "list"}))
         .unwrap();

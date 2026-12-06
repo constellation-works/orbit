@@ -3,8 +3,7 @@
 use orbit_common::NotFoundKind;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
-    FinalRecoveryAdmission, FinalRecoveryApplied, ResolvedCliExecutor, StepRecoveryAdmission,
-    TaskAutomationUpdate,
+    FinalRecoveryAdmission, FinalRecoveryApplied, ResolvedCliExecutor, TaskAutomationUpdate,
 };
 
 use super::*;
@@ -238,9 +237,10 @@ impl_test_host! {
                 repo_root: Some(self.repo.to_string_lossy().into_owned()),
                 // Unset means the shipped default, as on a host without configuration.
                 worktree_reclaim_patterns: self.reclaim_patterns.clone().unwrap_or_else(|| {
-                    ["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]
-                        .map(String::from)
-                        .to_vec()
+                    orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS
+                        .iter()
+                        .map(|pattern| (*pattern).to_string())
+                        .collect()
                 }),
                 pr_config: self.pr_config.lock().unwrap().clone(),
                 ..orbit_engine::RunSettings::default()
@@ -721,17 +721,6 @@ impl_test_host! {
                 Some(reason) => Err(OrbitError::Execution(reason)),
                 None => Ok(()),
             }
-        }
-
-        fn authorize_step_recovery(
-            &self,
-            _run_id: &str,
-            _step_id: &str,
-        ) -> Result<StepRecoveryAdmission, OrbitError> {
-            Ok(match self.recovery_revocation.lock().unwrap().clone() {
-                Some(reason) => StepRecoveryAdmission::Denied { reason },
-                None => StepRecoveryAdmission::Allowed,
-            })
         }
     }
 }

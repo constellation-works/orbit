@@ -12,11 +12,6 @@
 mod deferred;
 mod sandbox;
 
-use std::os::unix::fs::PermissionsExt;
-
-use super::claimed_review::ReviewedLeaf;
-use super::*;
-
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
 use orbit_types::workflow::{
     EvidenceHostOs, HostEvidenceReason, REVIEW_CONTRACT_VERSION, REVIEW_EVIDENCE_HOLD_ARTIFACT,
@@ -24,8 +19,13 @@ use orbit_types::workflow::{
     ReviewExternalEvidence, ReviewReport, ReviewValidation, ReviewVerdict, ValidationOutcome,
     ValidationRole,
 };
+use std::os::unix::fs::PermissionsExt;
+
+use super::claimed_review::ReviewedLeaf;
+use super::*;
 
 const ARTIFACT: &str = "evidence/host-sandbox-probe.json";
+
 const LOG_ARTIFACT: &str = "evidence/host-sandbox-probe.log.json";
 
 #[test]
@@ -209,6 +209,7 @@ const PROBE: &str = "set -e\n\
     echo \"ORBIT_HOST_PROBE_RAN $(git rev-parse HEAD)\"\n\
     echo 'test probe ... ok'\n\
     echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n";
+
 #[cfg(not(target_os = "macos"))]
 const PROBE: &str = "set -e\n\
     echo \"ORBIT_HOST_PROBE_RAN $(git rev-parse HEAD)\"\n\

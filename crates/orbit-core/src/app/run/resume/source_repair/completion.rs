@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::app::run::ReviewAdmissionHook;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
@@ -47,6 +48,42 @@ impl CompletionPolicy {
     }
 }
 
+pub(super) fn certified_sync_recovery(
+    global_root: &std::path::Path,
+    run_id: &str,
+    task_id: &str,
+    checkpoint: &Value,
+    sync: &Value,
+    worktree: &Value,
+) -> Result<bool, OrbitError> {
+    let exact_sha = |key: &str| {
+        checkpoint[key]
+            .as_str()
+            .is_some_and(observation::is_exact_sha)
+    };
+    Ok(matches!(
+        sync["decision"].as_str(),
+        Some("reused_recovery" | "chased_recovery")
+    ) && checkpoint["run_id"] == run_id
+        && checkpoint["step_id"] == "sync_base"
+        && checkpoint["task_ids"] == json!([task_id])
+        && checkpoint["workspace_path"] == worktree["workspace_path"]
+        && checkpoint["head"] == sync["head"]
+        && checkpoint["head_sha"] == sync["head_sha"]
+        && checkpoint["head_sha_before"] == sync["head_sha_before"]
+        && checkpoint["base_sha"] == sync["base_sha"]
+        && checkpoint["base_ref"] == sync["base_ref"]
+        && ["head_sha", "head_sha_before", "base_sha", "target_base_sha"]
+            .iter()
+            .all(|key| exact_sha(key))
+        && checkpoint["rewritten"] == true
+        && checkpoint["recovery_attempt"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+        && checkpoint["absorbed"].is_null()
+        && RecoveryAuthority::open(global_root)?.verify(run_id, "sync_base", checkpoint)?)
+}
+
 pub(crate) fn published_completion_policy(
     rt: &OrbitRuntime,
     run_id: &str,
@@ -63,7 +100,7 @@ pub(crate) fn published_completion_policy(
     }
     let tasks = task_ids
         .iter()
-        .map(|id| rt.get_task(id))
+        .map(|id| task::get_task(rt, id))
         .collect::<Result<Vec<_>, _>>()?;
     let meanings = tasks
         .iter()
@@ -150,7 +187,7 @@ fn classify_completion(
     let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
     let source = crate::app::run::get_job_run_backend(rt, run_id)?
         .ok_or_else(|| refuse("completion run missing"))?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     owner_source_identity(rt, &source, &task)?;
     // Authenticate is an in-worker merge continuation: only this process,
     // on a live run with no retry parent, may take it. Observation may
@@ -189,8 +226,9 @@ fn classify_completion(
             .ok_or_else(|| refuse("completion state missing"))?;
         &loaded
     };
-    if orbit_types::workflow::pr_completion_has_mutation_provenance(&rt.get_task_history(task_id)?)
-    {
+    if orbit_types::workflow::pr_completion_has_mutation_provenance(&task::get_task_history(
+        rt, task_id,
+    )?) {
         return Err(refuse(
             "PR completion repair or mutation provenance requires governed candidate recovery",
         ));
@@ -253,33 +291,14 @@ fn classify_completion(
                 observation::authenticated_checkpoint(&job, state, "sync_base", "git_rebase")?;
             let worktree =
                 observation::authenticated_checkpoint(&job, state, "worktree", "worktree_setup")?;
-            let exact_sha = |key: &str| {
-                checkpoint[key]
-                    .as_str()
-                    .is_some_and(observation::is_exact_sha)
-            };
-            matches!(
-                sync["decision"].as_str(),
-                Some("reused_recovery" | "chased_recovery")
-            ) && checkpoint["run_id"] == run_id
-                && checkpoint["step_id"] == step_id.as_str()
-                && checkpoint["task_ids"] == json!([task_id])
-                && checkpoint["workspace_path"] == worktree["workspace_path"]
-                && checkpoint["head"] == sync["head"]
-                && checkpoint["head_sha"] == sync["head_sha"]
-                && checkpoint["head_sha_before"] == sync["head_sha_before"]
-                && checkpoint["base_sha"] == sync["base_sha"]
-                && checkpoint["base_ref"] == sync["base_ref"]
-                && ["head_sha", "head_sha_before", "base_sha", "target_base_sha"]
-                    .iter()
-                    .all(|key| exact_sha(key))
-                && checkpoint["rewritten"] == true
-                && checkpoint["recovery_attempt"]
-                    .as_u64()
-                    .is_some_and(|n| n > 0)
-                && checkpoint["absorbed"].is_null()
-                && RecoveryAuthority::open(&rt.global_root())?
-                    .verify(run_id, step_id, checkpoint)?
+            certified_sync_recovery(
+                &rt.global_root(),
+                run_id,
+                task_id,
+                checkpoint,
+                sync,
+                worktree,
+            )?
         } else {
             false
         };
@@ -316,7 +335,8 @@ fn classify_completion(
             "reviewer repair requires governed candidate recovery",
         ));
     }
-    let (_, _, binding) = observe_published_source(rt, source.clone(), task.clone(), false)?;
+    let (_, _, binding) =
+        observe_published_source(rt, source.clone(), task.clone(), PublicationMode::Automatic)?;
     let worktree = checkpoint("worktree", "worktree_setup")?;
     let checkout = std::path::Path::new(field(worktree, "workspace_path")?);
     // [ORB-17140] A base that advanced after publication is not drift.
@@ -362,7 +382,7 @@ fn classify_completion(
     let references: Vec<orbit_types::workflow::handoff::HandoffArtifactRef> =
         serde_json::from_value(validation["validation"].clone())
             .map_err(|e| refuse(e.to_string()))?;
-    let manifest = rt.get_task_artifact_manifest(task_id)?;
+    let manifest = task::get_task_artifact_manifest(rt, task_id)?;
     if references.len() != commands.len() {
         return Err(refuse("native validation receipts incomplete"));
     }
@@ -376,8 +396,7 @@ fn classify_completion(
         {
             return Err(refuse("native validation receipt lacks host provenance"));
         }
-        let artifact = rt
-            .get_task_artifact(task_id, &reference.path)?
+        let artifact = task::get_task_artifact(rt, task_id, &reference.path)?
             .ok_or_else(|| refuse("native validation log missing"))?;
         let log: Value =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;
@@ -448,8 +467,7 @@ fn classify_completion(
                 "completion review disposition is not an unchanged approval",
             ));
         }
-        let artifact = rt
-            .get_task_artifact(task_id, REVIEW_GATE_ARTIFACT)?
+        let artifact = task::get_task_artifact(rt, task_id, REVIEW_GATE_ARTIFACT)?
             .ok_or_else(|| refuse("review certificate missing"))?;
         let cert: ReviewCertificate =
             serde_json::from_slice(&artifact.content).map_err(|e| refuse(e.to_string()))?;

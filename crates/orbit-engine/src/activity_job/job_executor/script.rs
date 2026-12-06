@@ -21,6 +21,7 @@ use crate::context::{
 
 /// Lines of the log tail a failed attempt's message carries.
 const FAILURE_LOG_TAIL_LINES: usize = 20;
+
 /// Bytes of that tail, at most.
 const FAILURE_LOG_TAIL_BYTES: usize = 4 * 1024;
 

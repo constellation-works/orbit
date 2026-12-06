@@ -3,12 +3,14 @@
 //! with the owed criterion listed. A handoff owing a criterion the pilot did
 //! not type is refused at acceptance.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate};
-
 use orbit_types::workflow::OwedCriterion;
 
+use super::*;
+
 const HOST: &str = "hm_owner";
+
 const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
 
 fn owed() -> OwedCriterion {
@@ -116,9 +118,7 @@ fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvo
             },
         ),
     ] {
-        owner
-            .mutate_execution_claim(Some(&context), id, &mutation)
-            .unwrap();
+        task::mutate_execution_claim(owner, Some(&context), id, &mutation).unwrap();
     }
     (handoff_id, context)
 }
@@ -247,16 +247,16 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             }).unwrap();
             assert_eq!(pair.owner_status(&first.task_id), "review");
             record_measurement(&pair, &first.task_id, outcome);
-            owner
-                .update_task_as_human(
-                    &first.task_id,
-                    orbit_core::application::task::TaskUpdateParams {
-                        status: Some(orbit_types::task::TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                owner,
+                &first.task_id,
+                orbit_core::app::task::TaskUpdateParams {
+                    status: Some(orbit_types::task::TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
         }
 
         let leaf = pair.running_leaf(&drain, 1);
@@ -333,19 +333,18 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
 }
 
 fn record_measurement(pair: &Pair, task: &str, outcome: &str) {
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                comment: Some(format!(
-                    "post-deploy: {outcome} 1\nMeasured on the deployed owner host."
-                )),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        orbit_core::app::task::TaskUpdateParams {
+            comment: Some(format!(
+                "post-deploy: {outcome} 1\nMeasured on the deployed owner host."
+            )),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
 }
 
 // Related boundary scenarios share the isolated table fixture.

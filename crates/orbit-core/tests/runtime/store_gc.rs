@@ -1,9 +1,5 @@
 //! Store GC contention and the timing of an orphaned, audit-silent worker.
 
-use std::cell::RefCell;
-use std::sync::mpsc::{self, SyncSender};
-use std::time::Duration;
-
 #[cfg(unix)]
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -19,6 +15,9 @@ use orbit_types::workflow::JobRunState;
 use rusqlite::Connection;
 #[cfg(unix)]
 use serde_json::json;
+use std::cell::RefCell;
+use std::sync::mpsc::{self, SyncSender};
+use std::time::Duration;
 
 thread_local! {
     static RELEASE_WRITER: RefCell<Option<SyncSender<()>>> = const { RefCell::new(None) };

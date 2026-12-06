@@ -22,6 +22,7 @@ use super::{
     cursor_state_path, cursor_store,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// A field-scoped template edit: absent fields are unchanged and present
 /// lists replace the stored ones.
@@ -110,7 +111,7 @@ fn add(
     let dedupe: DedupePolicy = parse_field(input, "dedupe", false)?.unwrap_or_default();
 
     // Validate before the write, so an ungrantable tool leaves nothing behind.
-    let warnings = runtime.validate_required_tools(&template.required_tools)?;
+    let warnings = task::validate_required_tools(runtime, &template.required_tools)?;
     let definition = super::crud::write_new_auto_task(
         runtime,
         AutoTaskAddParams {
@@ -314,7 +315,7 @@ fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
 /// owns the unconditional, cursor-neutral behavior.
 fn mint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
     let task = super::crud::auto_task_mint(runtime, &input.required_string("name")?)?;
-    crate::adapter::tool_host::json::serialize_task(runtime, &task)
+    crate::app::task::serialize_task(runtime, &task)
 }
 
 /// Recover a delivery consumer stalled by settings or rebased history.

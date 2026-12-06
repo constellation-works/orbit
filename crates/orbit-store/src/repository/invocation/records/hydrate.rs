@@ -1,6 +1,5 @@
 //! Invocation and accounting row mapping, and grouped task-id/tool-call hydration.
 
-use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::model::pricing::derive_cost_usd;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -71,7 +70,7 @@ fn load_invocation_tool_calls(
 pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<InvocationRecord> {
     let ts_raw: String = row.get(1)?;
     let model: Option<String> = row.get(5)?;
-    let ts = parse_rfc3339_timestamp(&ts_raw)?;
+    let ts = crate::parse_timestamp_column(&ts_raw, 1)?;
     let input_tokens = row.get::<_, i64>(7)? as u64;
     let cache_read_tokens = row.get::<_, i64>(8)? as u64;
     let cache_create_tokens = row.get::<_, i64>(9)? as u64;
@@ -81,23 +80,22 @@ pub(super) fn map_invocation_record(row: &rusqlite::Row<'_>) -> rusqlite::Result
     let long_prompt_requests = long_prompt_requests(row.get(15)?);
     let tool_calls_incomplete = row.get::<_, i64>(18)? != 0;
 
-    let derived_cost_usd = model.as_deref().and_then(|model| {
-        derive_cost_usd(
-            model,
-            ts,
-            &TokenUsage {
-                input: input_tokens,
-                cache_read: cache_read_tokens,
-                cache_create: cache_create_tokens,
-                cache_create_1h: cache_create_1h_tokens,
-                output: output_tokens,
-            },
-            long_prompt_requests.as_deref(),
-        )
-    });
+    let usage = TokenUsage {
+        input: input_tokens,
+        cache_read: cache_read_tokens,
+        cache_create: cache_create_tokens,
+        cache_create_1h: cache_create_1h_tokens,
+        output: output_tokens,
+    };
+    let derived_cost_usd = derived_cost(
+        model.as_deref(),
+        ts,
+        &usage,
+        long_prompt_requests.as_deref(),
+    );
 
     Ok(InvocationRecord {
-        execution: execution_identity(row.get(16)?)?,
+        execution: execution_identity(row.get(16)?, 16)?,
         id: row.get(0)?,
         ts,
         job_run_id: row.get(2)?,
@@ -126,7 +124,7 @@ pub(super) fn map_invocation_accounting_fact(
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<InvocationAccountingFact> {
     let ts_raw: String = row.get(1)?;
-    let ts = parse_rfc3339_timestamp(&ts_raw)?;
+    let ts = crate::parse_timestamp_column(&ts_raw, 1)?;
     let model: Option<String> = row.get(2)?;
     let input_tokens = row.get::<_, i64>(3)? as u64;
     let cache_read_tokens = row.get::<_, i64>(4)? as u64;
@@ -135,23 +133,22 @@ pub(super) fn map_invocation_accounting_fact(
     let output_tokens = row.get::<_, i64>(7)? as u64;
     let provider_cost_usd = row.get(8)?;
     let long_prompt_requests = long_prompt_requests(row.get(12)?);
-    let derived_cost_usd = model.as_deref().and_then(|model| {
-        derive_cost_usd(
-            model,
-            ts,
-            &TokenUsage {
-                input: input_tokens,
-                cache_read: cache_read_tokens,
-                cache_create: cache_create_tokens,
-                cache_create_1h: cache_create_1h_tokens,
-                output: output_tokens,
-            },
-            long_prompt_requests.as_deref(),
-        )
-    });
+    let usage = TokenUsage {
+        input: input_tokens,
+        cache_read: cache_read_tokens,
+        cache_create: cache_create_tokens,
+        cache_create_1h: cache_create_1h_tokens,
+        output: output_tokens,
+    };
+    let derived_cost_usd = derived_cost(
+        model.as_deref(),
+        ts,
+        &usage,
+        long_prompt_requests.as_deref(),
+    );
 
     Ok(InvocationAccountingFact {
-        execution: execution_identity(row.get(13)?)?,
+        execution: execution_identity(row.get(13)?, 13)?,
         id: row.get(0)?,
         job_run_id: row.get(11)?,
         ts,
@@ -209,18 +206,6 @@ fn long_prompt_requests(raw: Option<String>) -> Option<Vec<TokenUsage>> {
     serde_json::from_str(&raw?).ok()
 }
 
-fn parse_rfc3339_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(raw)
-        .map(|value| value.with_timezone(&Utc))
-        .map_err(|error| {
-            rusqlite::Error::FromSqlConversionFailure(
-                raw.len(),
-                rusqlite::types::Type::Text,
-                Box::new(error),
-            )
-        })
-}
-
 fn load_grouped_strings(
     conn: &Connection,
     invocation_ids: &[i64],
@@ -264,15 +249,30 @@ fn sql_placeholders(count: usize) -> String {
 
 fn execution_identity(
     raw: Option<String>,
+    index: usize,
 ) -> rusqlite::Result<Option<orbit_types::telemetry::AgentExecutionIdentity>> {
     raw.map(|raw| {
         serde_json::from_str(&raw).map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(
-                raw.len(),
+                index,
                 rusqlite::types::Type::Text,
                 Box::new(error),
             )
         })
     })
     .transpose()
+}
+
+/// Derived cost of one invocation. An all-zero usage is unmeasured, not free,
+/// so it gets no derived cost even when the model has a price row.
+fn derived_cost(
+    model: Option<&str>,
+    ts: chrono::DateTime<chrono::Utc>,
+    usage: &TokenUsage,
+    long_prompt_requests: Option<&[TokenUsage]>,
+) -> Option<f64> {
+    if usage.is_unmeasured() {
+        return None;
+    }
+    derive_cost_usd(model?, ts, usage, long_prompt_requests)
 }

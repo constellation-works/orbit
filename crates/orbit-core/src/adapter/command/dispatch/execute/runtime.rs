@@ -4,7 +4,9 @@
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{Env, NoticeRefusalCode, OrbitError};
 use orbit_tools::{ToolContext, ToolExecutionKind};
-use orbit_types::tool::{ToolSessionContext, is_tool_family_operation, tool_family};
+use orbit_types::tool::{
+    ToolSessionContext, is_tool_family_operation, tool_family, tool_family_action,
+};
 use serde_json::Value;
 use std::path::Path;
 
@@ -165,10 +167,15 @@ impl OrbitRuntime {
         }
         // A family call names its action; from here on the call is that
         // action's operation, which authorization, routing and the audit row
-        // key on. A family operation's own name is not a tool. A refusal here
-        // is this caller's to audit, under the name it gave.
+        // key on. A family operation's own name, or a `family:action` name,
+        // is not a tool: either is refused with the family call that reaches
+        // the operation. A refusal here is this caller's to audit, under the
+        // name it gave.
         let operation;
-        let input = if tool_family(name).is_some() || is_tool_family_operation(name) {
+        let input = if tool_family(name).is_some()
+            || is_tool_family_operation(name)
+            || tool_family_action(name).is_some()
+        {
             match self.tool_registry().resolve_tool_call(name, input.clone()) {
                 Ok((resolved, resolved_input)) => {
                     operation = resolved;
@@ -250,16 +257,35 @@ impl OrbitRuntime {
         // a task to `done` are brokered because they reach the forge with the
         // host's `gh` credentials.
         #[cfg(unix)]
+        let resident_workspace_right =
+            crate::runtime::authorization::resident_workspace_write_right(name);
+        #[cfg(unix)]
         let resident_call = (crate::runtime::plugin::broker::is_brokered_resident_tool(name)
             || crate::runtime::plugin::broker::is_brokered_resident_completion(name, &input)
             || crate::runtime::authorization::is_resident_drain_observation_call(name, &input))
-            && (self.env_names_resident_cycle(env)
-                || (name
-                    == crate::runtime::plugin::broker::BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
-                    && crate::runtime::run_input::managed_run_context_run_id_from_env(env)
-                        .is_some_and(|run_id| {
-                            resident::is_live_resident_cycle_run(self, &run_id)
-                        })));
+            && {
+                let run_id = crate::runtime::run_input::managed_run_context_run_id_from_env(env);
+                if resident_workspace_right == Some(orbit_types::workflow::ResidentRight::Jobs) {
+                    // A cycle known to lack jobs keeps the ordinary operator
+                    // refusal. Otherwise let its broker check the live grant.
+                    run_id
+                        .as_deref()
+                        .and_then(|run_id| resident::live_cycle_home_grant(self, run_id))
+                        .map(|(_, grant)| {
+                            !grant.observe_only
+                                && grant
+                                    .rights
+                                    .contains(&orbit_types::workflow::ResidentRight::Jobs)
+                        })
+                        .unwrap_or_else(|| self.env_names_resident_cycle(env))
+                } else {
+                    self.env_names_resident_cycle(env)
+                        || (resident_workspace_right.is_some()
+                            && run_id.is_some_and(|run_id| {
+                                resident::is_live_resident_cycle_run(self, &run_id)
+                            }))
+                }
+            };
         #[cfg(unix)]
         if let Some(socket) = env.orbit_plugin_broker()
             && session_context.application.is_none()
@@ -641,12 +667,12 @@ impl OrbitRuntime {
                 if result.is_err() {
                     // The registered-tool path stamps the host's run when it
                     // handled the call. A refusal before that still records
-                    // whether this process's managed run is a live cycle.
-                    let live =
-                        crate::runtime::run_input::managed_run_context_run_id_from_env(self.env())
-                            .is_some_and(|run_id| {
-                                crate::app::resident::is_live_resident_cycle_run(self, &run_id)
-                            });
+                    // whether the managed run this call's env names is a live
+                    // cycle.
+                    let live = crate::runtime::run_input::managed_run_context_run_id_from_env(env)
+                        .is_some_and(|run_id| {
+                            crate::app::resident::is_live_resident_cycle_run(self, &run_id)
+                        });
                     stamp_registered_tool_denial_liveness_if_absent(live);
                 }
                 result

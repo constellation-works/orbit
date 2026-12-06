@@ -7,6 +7,7 @@ use rusqlite::Connection;
 use rusqlite::{OptionalExtension, params};
 use std::marker::PhantomData;
 
+use super::automation::checkpoint::{self, StateTable};
 use super::automation::codec::{decode, encode};
 use crate::store::{Snapshot, Tx};
 /// Host condition records scoped to a snapshot or write transaction.
@@ -51,33 +52,14 @@ impl<Access> ConditionRepository<'_, Access> {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ConditionState>, OrbitError> {
-        if limit == 0 {
-            return Err(OrbitError::InvalidInput(
-                "condition state page limit must be nonzero".into(),
-            ));
-        }
-        {
-            let mut stmt = self
-                .conn
-                .prepare(
-                    "SELECT consumer,state_json FROM automation_condition_states \
-                 WHERE consumer >= ?1 AND consumer > ?2 \
-                 AND substr(consumer,1,length(?1)) = ?1 \
-                 ORDER BY consumer LIMIT ?3",
-                )
-                .map_err(sqlite_store_error)?;
-            let rows = stmt
-                .query_map(
-                    params![prefix, after.unwrap_or(""), limit.min(100)],
-                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                )
-                .map_err(sqlite_store_error)?;
-            rows.map(|row| {
-                let (consumer, raw) = row.map_err(sqlite_store_error)?;
-                decode_state(&consumer, &raw)
-            })
-            .collect()
-        }
+        checkpoint::states_page(
+            self.conn,
+            StateTable::Condition,
+            prefix,
+            after,
+            limit,
+            decode_state,
+        )
     }
 
     pub fn audits(&self, consumer: &str, limit: usize) -> Result<Vec<ConditionAudit>, OrbitError> {
@@ -114,35 +96,15 @@ impl ConditionRepository<'_, Tx<'_>> {
         previous: &ConditionState,
         next: &ConditionState,
     ) -> Result<bool, OrbitError> {
-        let conn = self.conn;
-
-        let raw: Option<String> = conn
-        .query_row(
-            "SELECT state_json FROM automation_condition_states WHERE consumer=?1 AND generation=?2",
-            params![previous.consumer, previous.generation],
-            |row| row.get(0),
+        checkpoint::replace(
+            self.conn,
+            StateTable::Condition,
+            &previous.consumer,
+            (previous.generation, next.generation),
+            previous,
+            next,
+            decode_state,
         )
-        .optional()
-        .map_err(sqlite_store_error)?;
-        let Some(raw) = raw else {
-            return Ok(false);
-        };
-        if decode_state(&previous.consumer, &raw)? != *previous {
-            return Ok(false);
-        }
-        conn.execute(
-            "UPDATE automation_condition_states SET generation=?1,state_json=?2 \
-         WHERE consumer=?3 AND generation=?4 AND state_json=?5",
-            params![
-                next.generation,
-                encode(next)?,
-                previous.consumer,
-                previous.generation,
-                raw
-            ],
-        )
-        .map(|changed| changed == 1)
-        .map_err(sqlite_store_error)
     }
 
     pub fn insert_audit(&self, audit: &ConditionAudit) -> Result<(), OrbitError> {

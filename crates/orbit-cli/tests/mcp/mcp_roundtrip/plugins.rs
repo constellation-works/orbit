@@ -1,5 +1,6 @@
 //! Plugin tools over the real MCP server process: an enabled plugin's tool is
 //! advertised and callable; a disabled one is absent.
+
 use super::*;
 
 #[cfg(unix)]
@@ -479,7 +480,7 @@ fn managed_global_plugin_tool_refusals_are_audited() {
         let refused = client.call_tool_err("policyglobal_echo", json!({}));
         assert_eq!(refused["code"], "policy_denied", "{refused}");
         let reason = refused["message"].as_str().expect("policy refusal reason");
-        assert!(reason.contains("policyglobal.echo"), "{refused}");
+        assert!(reason.contains("policyglobal_echo"), "{refused}");
         assert_eq!(
             audit_count_for_tool(&workspace, "policyglobal.echo"),
             before + index as i64 + 1,
@@ -506,7 +507,8 @@ fn managed_global_plugin_tool_refusals_are_audited() {
         assert_eq!(audit.1, 1);
         assert_eq!(audit.2, "run-mcp");
         assert!(
-            reason.ends_with(&audit.3),
+            // The audit keeps the canonical name; the refusal names the advertised tool.
+            reason.ends_with(&audit.3.replace("policyglobal.echo", "policyglobal_echo")),
             "the audited cause must match the refusal: {audit:?}"
         );
         assert_eq!(audit.4, "policyglobal");

@@ -5,7 +5,8 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_core::unit::backlog_forecast::backlog_forecast;
@@ -16,6 +17,7 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 
 const GIB: u64 = 1024 * 1024 * 1024;
+
 /// The fixture host's cores; `admit_cpu_percent` defaults to 90% of them.
 const CPUS: u32 = 4;
 
@@ -53,15 +55,17 @@ impl Fixture {
             delivery(&runtime);
         }
         for path in ["a", "b", "c", "d"] {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: format!("Pending {path}"),
                     status: Some(TaskStatus::Backlog),
                     complexity: TaskComplexity::Medium,
                     context_files: vec![format!("file:{path}.rs")],
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
         }
         fixture
     }
@@ -163,14 +167,16 @@ fn profile_delivery(runtime: &OrbitRuntime, cores: f64) {
 
 /// A done medium task with one hour of recorded agent work.
 fn delivery(runtime: &OrbitRuntime) {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Observed delivery".into(),
             status: Some(TaskStatus::Done),
             complexity: TaskComplexity::Medium,
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     runtime
         .insert_invocation_trace_record(&InvocationInsertParams {
             agent_execution_id: None,
@@ -207,7 +213,7 @@ fn heavy_profiles_drain_with_less_parallelism_at_the_same_ceiling() {
     let heavy = Fixture::new(5.0).forecast("enforce");
     let light = Fixture::new(0.5).forecast("enforce");
     // Resource fit landed at model 6; later models keep that factor.
-    assert_eq!(heavy["model_version"], 24);
+    assert_eq!(heavy["model_version"], 25);
     assert_eq!(heavy["inputs"]["admission_factors"]["resource_fit"], 1);
     for forecast in [&heavy, &light] {
         let fit = &forecast["inputs"]["resource_fit"];

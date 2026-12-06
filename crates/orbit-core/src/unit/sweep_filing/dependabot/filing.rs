@@ -1,8 +1,12 @@
 //! Turn a host-collected repository security snapshot into ordinary backlog tasks.
 
-use orbit_common::OrbitError;
+use orbit_common::security::release::{sha256_hex, verify_sha256_digest};
+use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::OrbitId;
-use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
+use orbit_types::task::{
+    CODE_SCANNING_DISPOSITIONS_ARTIFACT, TaskComplexity, TaskHistoryEntry, TaskPriority,
+    TaskStatus, TaskType,
+};
 use orbit_types::workflow::{PipelineState, RunDeliveryObservation};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,8 +25,9 @@ use super::duplicates::{
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
 };
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::application::contracts::DEPENDABOT_TAG;
-use crate::application::task::{SourceGit, TaskAddParams, TaskAutomationPort};
 use crate::unit::sweep_filing::duplicate_tasks::{
     DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
     find_covering_task,
@@ -71,7 +76,26 @@ struct RuntimeRepairEnv<'a> {
 
 impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        self.runtime.get_task_history(task_id)
+        task::get_task_history(self.runtime, task_id)
+    }
+
+    fn read_disposition_artifact(&self, task_id: &str) -> Result<Option<Vec<u8>>, OrbitError> {
+        let manifest = task::get_task_artifact_manifest(self.runtime, task_id)?;
+        // A listed but missing blob is unreadable evidence, not a legacy record.
+        let Some(file) = manifest
+            .iter()
+            .find(|file| file.path == CODE_SCANNING_DISPOSITIONS_ARTIFACT)
+        else {
+            return Ok(None);
+        };
+        let artifact = task::get_task_artifact(self.runtime, task_id, &file.path)?
+            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Artifact, &file.path))?;
+        verify_sha256_digest(
+            &sha256_hex(&artifact.content),
+            &file.sha256,
+            CODE_SCANNING_DISPOSITIONS_ARTIFACT,
+        )?;
+        Ok(Some(artifact.content))
     }
 
     fn find_task_delivery(
@@ -515,9 +539,11 @@ where
         let (task_id, created) = match planned.existing {
             Some(task_id) => (task_id, false),
             None => (
-                runtime
-                    .add_task(prerequisite_task_params(&planned.hold, &planned.rules))?
-                    .id,
+                task::add_task(
+                    runtime,
+                    prerequisite_task_params(&planned.hold, &planned.rules),
+                )?
+                .id,
                 true,
             ),
         };
@@ -543,7 +569,7 @@ where
             pending.params.dependencies.push(prerequisite.clone());
             pending.result["held_by"] = json!(prerequisite);
         }
-        let task = runtime.add_task(pending.params)?;
+        let task = task::add_task(runtime, pending.params)?;
         let mut result = pending.result;
         result["task_id"] = json!(task.id);
         filed.push(result);

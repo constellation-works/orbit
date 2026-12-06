@@ -5,11 +5,11 @@ use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_store::Store;
 use orbit_store::contract::{NoticeEventRow, NoticeRow, NoticeScopeFilter};
 use orbit_types::record::{
-    AuthorClass, EffectiveStatus, NoticeAuthor, NoticeCloseCause, NoticeClosed,
+    AuthorClass, EffectiveStatus, Notice, NoticeAuthor, NoticeCloseCause, NoticeClosed,
 };
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskNoticePort;
+use crate::app::task::TaskNoticePort;
 
 #[cfg(feature = "test-support")]
 use super::test_support;
@@ -21,10 +21,70 @@ use super::{
 /// The longest close reason.
 const MAX_CLOSE_REASON_CHARS: usize = 240;
 
+#[derive(Clone, Copy)]
+enum SystemNoticeCloseCause {
+    LinkedTaskDone,
+    ResidentMandateEnded,
+}
+
+impl SystemNoticeCloseCause {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::LinkedTaskDone => "linked_task_done",
+            Self::ResidentMandateEnded => "resident_mandate_ended",
+        }
+    }
+
+    fn record_cause(self) -> NoticeCloseCause {
+        match self {
+            Self::LinkedTaskDone => NoticeCloseCause::LinkedTaskDone,
+            Self::ResidentMandateEnded => NoticeCloseCause::ResidentMandateEnded,
+        }
+    }
+}
+
 /// Adapter binding [`TaskNoticePort`] to the notice app's closure materializer.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl TaskPort<'_> {
+    /// Persist a system-authored closure, its event and success audit through
+    /// the revision-checked transaction shared by all system close causes.
+    fn materialize_system_notice_close(
+        &self,
+        store: &Store,
+        row: &NoticeRow,
+        mut notice: Notice,
+        at: DateTime<Utc>,
+        cause: SystemNoticeCloseCause,
+        task_id: &str,
+    ) -> Result<(), OrbitError> {
+        let cause_name = cause.as_str();
+        notice.closed = Some(NoticeClosed {
+            at,
+            by: NoticeAuthor::system(),
+            reason: None,
+            cause: cause.record_cause(),
+        });
+        notice.status = EffectiveStatus::Closed;
+        let event = NoticeEventRow {
+            workspace_id: row.workspace_id.clone(),
+            notice_id: row.id.clone(),
+            at,
+            action: cause_name.into(),
+            poster_class: AuthorClass::System.as_str().to_string(),
+            poster_crew: None,
+            poster_task_id: None,
+            detail_json: serde_json::json!({ "task": task_id }).to_string(),
+        };
+        if commit_notice_close(store, &notice_row(&notice)?, row.revision, &event)?.is_some() {
+            let mut audit = NoticeAudit::new("close", Some(row.id.clone()));
+            audit.poster = Some(AuthorClass::System);
+            audit.detail = serde_json::json!({ "cause": cause_name, "task": task_id });
+            audit.record(self.0, &Ok(row.id.clone()));
+        }
+        Ok(())
+    }
+
     /// Persist closure of the open status line for an ended resident mandate.
     /// Warn notices use other keys and are intentionally left in force.
     fn close_resident_status_line(&self, task_id: &str) {
@@ -60,32 +120,14 @@ impl TaskPort<'_> {
             if notice.status != EffectiveStatus::Open {
                 continue;
             }
-            notice.closed = Some(NoticeClosed {
-                at: now,
-                by: NoticeAuthor::system(),
-                reason: None,
-                cause: NoticeCloseCause::ResidentMandateEnded,
-            });
-            notice.status = EffectiveStatus::Closed;
-            let event = NoticeEventRow {
-                workspace_id: row.workspace_id.clone(),
-                notice_id: row.id.clone(),
-                at: now,
-                action: "resident_mandate_ended".into(),
-                poster_class: AuthorClass::System.as_str().to_string(),
-                poster_crew: None,
-                poster_task_id: None,
-                detail_json: serde_json::json!({ "task": task_id }).to_string(),
-            };
-            if commit_notice_close(&store, &notice_row(&notice)?, row.revision, &event)?.is_some() {
-                let mut audit = NoticeAudit::new("close", Some(row.id.clone()));
-                audit.poster = Some(AuthorClass::System);
-                audit.detail = serde_json::json!({
-                    "cause": "resident_mandate_ended",
-                    "task": task_id
-                });
-                audit.record(rt, &Ok(row.id));
-            }
+            self.materialize_system_notice_close(
+                &store,
+                &row,
+                notice,
+                now,
+                SystemNoticeCloseCause::ResidentMandateEnded,
+                task_id,
+            )?;
         }
         Ok(())
     }
@@ -279,34 +321,19 @@ fn materialize_notice_closures(rt: &OrbitRuntime, task_id: &str) -> Result<(), O
         if !row.close_on_linked_done {
             continue;
         }
-        let mut notice = parse_notice_row(&row)?;
-        notice.closed = Some(NoticeClosed {
-            at: now,
-            by: NoticeAuthor::system(),
-            reason: None,
-            cause: NoticeCloseCause::LinkedTaskDone,
-        });
-        notice.status = EffectiveStatus::Closed;
-        let event = NoticeEventRow {
-            workspace_id: row.workspace_id.clone(),
-            notice_id: row.id.clone(),
-            at: now,
-            action: "linked_task_done".into(),
-            poster_class: AuthorClass::System.as_str().to_string(),
-            poster_crew: None,
-            poster_task_id: None,
-            detail_json: serde_json::json!({ "task": task_id }).to_string(),
-        };
+        let notice = parse_notice_row(&row)?;
         // Same snapshot window as a manual close: a corroboration committed
         // after this read shares `revision` and must survive the write.
         #[cfg(feature = "test-support")]
         test_support::after_notice_close_snapshot();
-        if commit_notice_close(&store, &notice_row(&notice)?, row.revision, &event)?.is_some() {
-            let mut audit = NoticeAudit::new("close", Some(row.id.clone()));
-            audit.poster = Some(AuthorClass::System);
-            audit.detail = serde_json::json!({ "cause": "linked_task_done", "task": task_id });
-            audit.record(rt, &Ok(row.id.clone()));
-        }
+        TaskPort(rt).materialize_system_notice_close(
+            &store,
+            &row,
+            notice,
+            now,
+            SystemNoticeCloseCause::LinkedTaskDone,
+            task_id,
+        )?;
     }
     Ok(())
 }

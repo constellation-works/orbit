@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 
 use super::super::pass_error::PassError;
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Load one lightweight row for every backlog task in `task_lookup`, record
 /// pilot handoffs when `admission` is set and `prepared` is absent, reconcile
@@ -36,7 +37,7 @@ pub(super) fn prepare_pass_rows(
     if admission {
         for id in &order {
             if !rows.contains_key(id) {
-                let row = runtime.get_listed_task_row(id).map_err(|error| {
+                let row = task::get_listed_task_row(runtime, id).map_err(|error| {
                     PassError::store(action, "record pilot operator handoffs", error)
                 })?;
                 rows.insert(id.clone(), row);
@@ -70,10 +71,13 @@ pub(super) fn prepare_pass_rows(
             .collect::<Vec<_>>();
         refresh_rows(runtime, action, &changed, &mut rows)?;
     }
-    runtime.remember_admission_provider_holds(rows.iter().filter_map(|(id, row)| {
-        row.as_ref()
-            .map(|row| (id.as_str(), &row.task, row.history.as_slice()))
-    }));
+    task::remember_admission_provider_holds(
+        runtime,
+        rows.iter().filter_map(|(id, row)| {
+            row.as_ref()
+                .map(|row| (id.as_str(), &row.task, row.history.as_slice()))
+        }),
+    );
     Ok(rows)
 }
 
@@ -83,7 +87,7 @@ fn observe_backlog_rows(
     rows: &mut BTreeMap<String, Option<TaskRow>>,
 ) {
     for id in ids {
-        match runtime.observe_listed_task_row(id) {
+        match task::observe_listed_task_row(runtime, id) {
             Ok(row) => {
                 rows.insert(id.clone(), row);
             }
@@ -130,8 +134,7 @@ fn refresh_rows(
     rows: &mut BTreeMap<String, Option<TaskRow>>,
 ) -> Result<(), PassError> {
     for id in ids {
-        let row = runtime
-            .get_listed_task_row(id)
+        let row = task::get_listed_task_row(runtime, id)
             .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
         rows.insert(id.clone(), row);
     }

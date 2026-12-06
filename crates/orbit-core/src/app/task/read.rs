@@ -7,9 +7,9 @@ use orbit_types::task::validate_relative_artifact_path;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
 
+use super::json::serialize_task_artifact_read;
 use crate::OrbitRuntime;
-
-use crate::adapter::tool_host::json::serialize_task_artifact_read;
+use crate::app::task;
 
 impl OrbitRuntime {
     /// Run a read callback that application consent admitted: `orbit.task.show`
@@ -57,7 +57,7 @@ impl OrbitRuntime {
         } else {
             string("id")?
         };
-        let task = self.get_task(task_id)?;
+        let task = task::get_task(self, task_id)?;
         let output = if tool == "orbit.task.show" {
             let fields: Vec<String> = match input.get("fields") {
                 None => APPLICATION_TASK_SHOW_FIELDS
@@ -87,14 +87,13 @@ impl OrbitRuntime {
                 ));
             }
             // `fields` is an array here, so even one field stays keyed.
-            crate::adapter::tool_host::json::task_fields_to_json(self, &task, &fields, true)?
+            super::json::task_fields_to_json(self, &task, &fields, true)?
         } else {
             let path = string("path")?;
             validate_relative_artifact_path(path)
                 .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-            let artifact = self
-                .get_task_artifact_inline(&task.id, path)?
-                .ok_or_else(|| {
+            let artifact =
+                task::get_task_artifact_inline(self, &task.id, path)?.ok_or_else(|| {
                     OrbitError::not_found(
                         orbit_common::NotFoundKind::Artifact,
                         format!("{}/{path}", task.id),
@@ -144,14 +143,12 @@ pub(super) fn artifact_get(
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
     // Resolve the task first so an unknown or foreign id fails as not-found
     // before any artifact lookup reports on a task the caller cannot see.
-    let task = runtime.get_task(&id)?;
-    let artifact = runtime
-        .get_task_artifact_inline(&task.id, &path)?
-        .ok_or_else(|| {
-            OrbitError::not_found(
-                orbit_common::NotFoundKind::Artifact,
-                format!("{}/{path}; {listing_hint}", task.id),
-            )
-        })?;
+    let task = task::get_task(runtime, &id)?;
+    let artifact = task::get_task_artifact_inline(runtime, &task.id, &path)?.ok_or_else(|| {
+        OrbitError::not_found(
+            orbit_common::NotFoundKind::Artifact,
+            format!("{}/{path}; {listing_hint}", task.id),
+        )
+    })?;
     serialize_task_artifact_read(&task.id, &artifact)
 }

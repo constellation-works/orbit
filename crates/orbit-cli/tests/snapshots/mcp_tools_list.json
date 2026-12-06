@@ -166,9 +166,10 @@
           "type": "string",
           "enum": [
             "add",
+            "stats",
             "update"
           ],
-          "description": "Action (required fields): add (body); update (id)."
+          "description": "Action (required fields): add (body); stats; update (id)."
         },
         "body": {
           "type": "string",
@@ -183,28 +184,59 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": [
-              "automation",
-              "build",
-              "docs",
-              "history-diverged",
-              "lifecycle",
-              "naming",
-              "other",
-              "policy",
-              "skill-guidance",
-              "tooling"
+            "anyOf": [
+              {
+                "enum": [
+                  "automation",
+                  "build",
+                  "docs",
+                  "history-diverged",
+                  "lifecycle",
+                  "naming",
+                  "other",
+                  "policy",
+                  "skill-guidance",
+                  "tooling"
+                ]
+              },
+              {
+                "pattern": "^[Ww][Oo][Rr][Kk][Ss][Pp][Aa][Cc][Ee]:.+$"
+              }
             ]
           },
-          "description": "Friction taxonomy tags."
+          "description": "Taxonomy tags or workspace:<selector>."
         },
         "during_task": {
           "type": "string",
           "description": "add: Task ID being worked on (unknown ID refused)."
         },
+        "scope": {
+          "type": "string",
+          "description": "stats: Read the current workspace or shared authorized workspaces."
+        },
+        "origin": {
+          "type": "string",
+          "description": "stats: Filter by the workspace where the report was filed."
+        },
+        "applies_to": {
+          "type": "string",
+          "description": "stats: Filter by workspace applicability."
+        },
+        "month": {
+          "type": "string",
+          "description": "stats: Optional YYYY-MM reporting and completion period."
+        },
+        "from": {
+          "type": "string",
+          "description": "stats: Optional RFC3339 lower bound for the reporting and completion period."
+        },
+        "to": {
+          "type": "string",
+          "description": "stats: Optional RFC3339 upper bound for the reporting and completion period."
+        },
         "id": {
           "type": "string",
-          "description": "update: Friction ID (FYYYY-MM-NNN)."
+          "description": "update: Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace."
         },
         "status": {
           "type": "string",
@@ -284,11 +316,27 @@
           "items": {
             "type": "string"
           },
-          "description": "Extra workspace selectors to search."
+          "description": "Extra workspaces; refused in managed runs."
         },
         "all_workspaces": {
           "type": "boolean",
-          "description": "Search all active workspaces (not managed)."
+          "description": "Search all workspaces; refused in managed runs."
+        },
+        "scope": {
+          "type": "string",
+          "description": "Friction scope: workspace or shared."
+        },
+        "origin": {
+          "type": "string",
+          "description": "Friction origin workspace."
+        },
+        "applies_to": {
+          "type": "string",
+          "description": "Friction applicability workspace."
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Skip this many friction matches."
         },
         "workspace": {
           "type": "string",

@@ -5,13 +5,9 @@ use orbit_config::ResolvedConfig;
 use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;
 use orbit_search::LexicalIndex;
+use orbit_store::CoordinatedWorkspaceBackends;
 use orbit_store::FileStore;
 use orbit_store::Store;
-use orbit_store::compose::{
-    CoordinatedWorkspaceBackends, global_executor_def_store, global_policy_def_store,
-    layered_policy_def_store, workspace_coordinated_backends, workspace_observational_backends,
-    workspace_policy_def_store,
-};
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, RegisterWorkspaceParams, TaskRegistryStore, WorkspaceConfig,
     read_workspace_config_optional, task_registry_path, write_workspace_config,
@@ -25,6 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base::actor::ActorIdentity;
+use crate::base::binding::{
+    UNBOUND_DATA_DIR_PARTITION_ID, is_explicit_data_dir, selected_explicit_root_workspace_id,
+};
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -33,21 +32,7 @@ use crate::base::policy::OrbitPolicyContext;
 use crate::host::OrbitExecutionAssets;
 use crate::host::context::OrbitContext;
 use crate::stored::stores::OrbitStores;
-use crate::{HostLifetime, OrbitRuntimeRoots, WorkspaceRuntimeBinding};
-
-/// Job-run partition used when an explicit `--root` data directory is opened
-/// without a selected checkout. Never written to `config.yaml` and never
-/// inserted as a `workspace_checkout_bindings` row.
-///
-/// Public because it is the one partition id no registry ever claims: host
-/// maintenance that decides whether a task-store partition is orphaned must
-/// recognize it rather than delete the tasks every `--root` write lands in
-/// [ORB-12119].
-///
-/// A write-free read from an unregistered checkout has no partition and is
-/// refused: it must not observe this shared id, which an unrelated explicit
-/// `--root` data directory writes to [ORB-19676].
-pub const UNBOUND_DATA_DIR_PARTITION_ID: &str = "ws_unbound-data-dir";
+use crate::{OrbitRuntimeRoots, WorkspaceRuntimeBinding};
 
 /// How much state a runtime may write while it is being composed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +49,6 @@ pub(crate) enum StateAccess {
     WriteFree,
 }
 
-pub(crate) type TempDir = tempfile::TempDir;
-
 /// Runtime builder. Global root provides activities, jobs, executors, policies,
 /// config and global skills; `store` is the SQLite handle composition opened.
 /// Shared root provides existing workspace state. Local root is carried for
@@ -74,7 +57,6 @@ pub(crate) fn build_context_from_roots(
     roots: &OrbitRuntimeRoots,
     binding: Option<&WorkspaceRuntimeBinding>,
     runtime_config: &ResolvedConfig,
-    _host_lifetime: HostLifetime,
     access: StateAccess,
     task_prefix: Option<&str>,
     store: Store,
@@ -151,10 +133,16 @@ pub(crate) fn build_context_from_roots(
 
     // Executors and policies are global-only. Jobs always persist run state
     // under the workspace state directory.
-    let executor_def_store = global_executor_def_store(persistence.executor_dir.clone());
-    let global_policy_store = global_policy_def_store(persistence.policy_dir.clone());
-    let workspace_policy_store = workspace_policy_def_store(paths.policies_dir.clone());
-    let policy_def_store = layered_policy_def_store(workspace_policy_store, global_policy_store);
+    let executor_def_store =
+        orbit_store::FileStore::global_executor_def_store(persistence.executor_dir.clone());
+    let global_policy_store =
+        orbit_store::FileStore::global_policy_def_store(persistence.policy_dir.clone());
+    let workspace_policy_store =
+        orbit_store::FileStore::workspace_policy_def_store(paths.policies_dir.clone());
+    let policy_def_store = orbit_store::FileStore::layered_policy_def_store(
+        workspace_policy_store,
+        global_policy_store,
+    );
     let active_policy = policy_def_store
         .read()
         .policy_def()
@@ -262,18 +250,15 @@ pub(crate) fn build_context_from_roots(
         .snapshot
         .workflow_distributed_completion
         .clone();
-    // Config admitted the PATH entries and output variables; the probe,
-    // PATH mode and CARGO_INCREMENTAL handling are fixed [ORB-22808].
+    // Config admits the PATH entries and output variables; validation always
+    // probes the login shell, prepends PATH entries, and disables incremental
+    // compilation for host-bound output [ORB-22808].
     let validation_env = orbit_exec::ValidationEnvPolicy {
-        login_shell: orbit_exec::VALIDATION_LOGIN_SHELL,
-        interactive: orbit_exec::VALIDATION_INTERACTIVE_PROBE,
         path: runtime_config.snapshot.workflow_validation_env_path.clone(),
         build_output_env: runtime_config
             .snapshot
             .workflow_validation_env_build_output_env
             .clone(),
-        cargo_incremental: orbit_exec::VALIDATION_CARGO_INCREMENTAL,
-        path_mode: orbit_exec::VALIDATION_PATH_MODE,
     };
     let crews = runtime_config.crews.clone();
     let default_crew = runtime_config.default_crew.clone();
@@ -339,6 +324,7 @@ pub(crate) fn build_context_from_roots(
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
+                consensus: runtime_config.consensus.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels
@@ -547,7 +533,11 @@ fn compose_task_backends(
     access: StateAccess,
 ) -> Result<CoordinatedWorkspaceBackends, OrbitError> {
     if access == StateAccess::WriteFree {
-        return workspace_observational_backends(registry, workspace_id, store);
+        return orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+            registry,
+            workspace_id,
+            store,
+        );
     }
     // Opening the commit boundary initializes the partition: its directory,
     // lock file and journal marker. A read must not mint a partition, and an
@@ -556,9 +546,17 @@ fn compose_task_backends(
     let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
     let partition_exists = partition_dir.try_exists()?;
     if access == StateAccess::ReadOnly && !partition_exists {
-        return workspace_observational_backends(registry, workspace_id, store);
+        return orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+            registry,
+            workspace_id,
+            store,
+        );
     }
-    match workspace_coordinated_backends(registry.clone(), workspace_id.clone(), store.clone()) {
+    match orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry.clone(),
+        workspace_id.clone(),
+        store.clone(),
+    ) {
         Ok(backends) => Ok(backends),
         // A partition on storage this process cannot write: the
         // setup writes are incidental, and the storage itself refuses any
@@ -573,7 +571,11 @@ fn compose_task_backends(
                 error = %error,
                 "skipped incidental task-partition coordination setup; opening it observationally"
             );
-            workspace_observational_backends(registry, workspace_id, store)
+            orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+                registry,
+                workspace_id,
+                store,
+            )
         }
         Err(error) => Err(error),
     }
@@ -683,32 +685,6 @@ fn stored_checkout_repo_root(
     Ok(registry
         .find_checkout_by_orbit_dir(workspace_root)?
         .map(|checkout| checkout.repo_root))
-}
-
-/// A shared explicit root's compatibility config names only its first
-/// workspace. The selected logical binding is authoritative there; ordinary
-/// checkout roots retain their persisted partition identity.
-pub(super) fn selected_explicit_root_workspace_id<'a>(
-    global_root: &Path,
-    orbit_dir: &Path,
-    binding: Option<&'a WorkspaceRuntimeBinding>,
-) -> Option<&'a str> {
-    binding
-        .filter(|_| is_explicit_data_dir(global_root, orbit_dir))
-        .map(|binding| binding.logical_workspace_id.as_str())
-}
-
-fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
-    if global_root == orbit_dir {
-        return true;
-    }
-    match (
-        std::fs::canonicalize(global_root),
-        std::fs::canonicalize(orbit_dir),
-    ) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
 }
 
 fn workspace_slug(repo_root: &Path) -> String {

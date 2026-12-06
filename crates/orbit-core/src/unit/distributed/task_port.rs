@@ -4,7 +4,7 @@ use orbit_types::workflow::PipelineState;
 
 use super::auth_failures::pilot_run_crew;
 use crate::OrbitRuntime;
-use crate::application::task::TaskDistributedPort;
+use crate::app::task::TaskDistributedPort;
 
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 

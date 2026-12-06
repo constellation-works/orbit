@@ -4,13 +4,13 @@
 //! and an ordinary agent session still get `capability` degraded entries, and
 //! the cycle's writes stay operator-only (ORB-25254).
 
-use orbit_core::app::resident;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
+use std::sync::Arc;
 
 use super::*;
 
@@ -197,8 +197,8 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
     resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
     failed_run(&fx, &watched);
     let workspace = fx.runtime.workspace_id().unwrap();
-    let tasks_before = fx.runtime.observe_task_metadata().unwrap();
-    let claims_before = fx.runtime.inspect_execution_claims().unwrap();
+    let tasks_before = task::observe_task_metadata(&fx.runtime).unwrap();
+    let claims_before = task::inspect_execution_claims(&fx.runtime).unwrap();
     let connection = rusqlite::Connection::open(fx.global.join("orbit.db")).unwrap();
     // A dead committer's prepared row must await an ordinary operational
     // read. Insert it only after the live cycle and its grant are recorded.
@@ -255,9 +255,12 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
             "prepared",
             "resident attention must not settle the pending commit: {response}"
         );
-        assert_eq!(fx.runtime.observe_task_metadata().unwrap(), tasks_before);
+        assert_eq!(
+            task::observe_task_metadata(&fx.runtime).unwrap(),
+            tasks_before
+        );
         assert_eq!(coordination_rows(), coordination_before);
-        assert!(fx.runtime.inspect_execution_claims().is_err());
+        assert!(task::inspect_execution_claims(&fx.runtime).is_err());
         assert!(
             response["items"].as_array().unwrap().is_empty(),
             "{response}"
@@ -284,10 +287,10 @@ fn a_live_cycle_attention_read_preserves_a_pending_task_commit() {
 
     // Ordinary reads still recover; the live cycle can then read the same
     // runtime sources without capability degradation.
-    fx.runtime.get_task_history(&mandate).unwrap();
+    task::get_task_history(&fx.runtime, &mandate).unwrap();
     assert_eq!(journal_state(), "aborted");
     assert_eq!(
-        fx.runtime.inspect_execution_claims().unwrap(),
+        task::inspect_execution_claims(&fx.runtime).unwrap(),
         claims_before
     );
     let response = fx.as_cycle_agent(&run, || attention(&fx, json!({"kind": RUNTIME_KINDS})));

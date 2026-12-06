@@ -1,12 +1,13 @@
+use super::input::{parse_optional_task_origin, parse_task_type};
 use crate::OrbitRuntime;
-use crate::adapter::tool_host::input::{
-    parse_optional_task_origin, parse_task_priority, parse_task_status, parse_task_type,
+use crate::app::task::TaskAutomationPort;
+use crate::app::task::TaskFieldProjection;
+use crate::app::task::{self, parse_task_status};
+use crate::app::task::{
+    TaskEligibilityQuery, TaskListFilter, TaskListHydration, TaskListQuery, TaskOsReadout, TaskRow,
+    task_listing_field_json,
 };
-use crate::application::task::TaskAutomationPort;
-use crate::application::task::{
-    TaskEligibilityQuery, TaskFieldProjection, TaskListFilter, TaskListHydration, TaskListQuery,
-    TaskOsReadout, TaskRow, task_listing_field_json,
-};
+use crate::app::tool_fields::parse_task_priority;
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{
@@ -85,43 +86,46 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         && fields.is_none()
         && !pilot_warnings_filter
         && input.as_value().get("view").is_none_or(Value::is_null);
-    let page = runtime.query_task_rows_status_aware(&TaskListQuery {
-        filter: TaskListFilter {
-            statuses,
-            not_before_from,
-            not_before_until,
-            scheduled_after: (input.optional_bool("scheduled")? == Some(true))
-                .then(chrono::Utc::now),
-            priority,
-            task_type,
-            origin,
-            parent_id: input.optional_string("parent_id")?,
-            job_run_id: input.optional_string("job_run_id")?,
-            tags: input.optional_string_list("tag")?.unwrap_or_default(),
-            external_ref,
-            has_external_ref_system,
-            ..Default::default()
-        },
-        ready: input.optional_bool("ready")? == Some(true),
-        pilot_warnings: pilot_warnings_filter,
-        runs_on: input
-            .optional_string("runs_on")?
-            .map(|value| {
-                HostOs::parse(&value).ok_or_else(|| {
-                    OrbitError::InvalidInput(format!(
-                        "unsupported runs_on `{value}`; expected linux, macos or windows"
-                    ))
+    let page = task::query_task_rows_status_aware(
+        runtime,
+        &TaskListQuery {
+            filter: TaskListFilter {
+                statuses,
+                not_before_from,
+                not_before_until,
+                scheduled_after: (input.optional_bool("scheduled")? == Some(true))
+                    .then(chrono::Utc::now),
+                priority,
+                task_type,
+                origin,
+                parent_id: input.optional_string("parent_id")?,
+                job_run_id: input.optional_string("job_run_id")?,
+                tags: input.optional_string_list("tag")?.unwrap_or_default(),
+                external_ref,
+                has_external_ref_system,
+                ..Default::default()
+            },
+            ready: input.optional_bool("ready")? == Some(true),
+            pilot_warnings: pilot_warnings_filter,
+            runs_on: input
+                .optional_string("runs_on")?
+                .map(|value| {
+                    HostOs::parse(&value).ok_or_else(|| {
+                        OrbitError::InvalidInput(format!(
+                            "unsupported runs_on `{value}`; expected linux, macos or windows"
+                        ))
+                    })
                 })
-            })
-            .transpose()?,
-        path: input.optional_string("path")?,
-        limit: crate::adapter::tool_host::input::task_list_limit(input.as_value())?,
-        hydration: if compact {
-            TaskListHydration::EnvelopeOnly
-        } else {
-            TaskListHydration::Full
+                .transpose()?,
+            path: input.optional_string("path")?,
+            limit: super::input::task_list_limit(input.as_value())?,
+            hydration: if compact {
+                TaskListHydration::EnvelopeOnly
+            } else {
+                TaskListHydration::Full
+            },
         },
-    })?;
+    )?;
     let status_by_id = page.status_by_id;
     // A compact row keeps none of the OS or pilot-warning enrichments, so
     // neither readout is built for it: no crew/executor read and no pilot
@@ -157,7 +161,7 @@ pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
                             runtime,
                             &row.task,
                             &row.comments,
-                            &|id: &str| runtime.warning_prerequisite_is_done(id),
+                            &|id: &str| task::warning_prerequisite_is_done(runtime, id),
                         )),
                     );
                 }
@@ -277,11 +281,14 @@ pub(super) fn eligible(
     runtime: &OrbitRuntime,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
-    let eligibility = runtime.task_eligibility(&TaskEligibilityQuery {
-        statuses: statuses(input)?,
-        path: input.optional_string("path")?,
-        limit: crate::adapter::tool_host::input::task_list_limit(input.as_value())?,
-    })?;
+    let eligibility = task::task_eligibility(
+        runtime,
+        &TaskEligibilityQuery {
+            statuses: statuses(input)?,
+            path: input.optional_string("path")?,
+            limit: super::input::task_list_limit(input.as_value())?,
+        },
+    )?;
     let mut payload = Map::new();
     payload.insert(
         "tasks".to_string(),

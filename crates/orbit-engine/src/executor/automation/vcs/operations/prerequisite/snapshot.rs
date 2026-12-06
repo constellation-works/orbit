@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::super::super::completion_deadline::Deadline;
 use super::super::input::{number, same, text};
-use super::support::{api, complete_list, encoded, unreadable};
+use super::support::{api, encoded, unreadable};
 
 /// First wait between reads of unreadable-but-possibly-transient evidence.
 const FIRST_RETRY_WAIT_MS: u64 = 5_000;
@@ -14,78 +14,16 @@ const FIRST_RETRY_WAIT_MS: u64 = 5_000;
 /// the completion wait's default.
 const DEFAULT_POLL_INTERVAL_MS: u64 = 30_000;
 
-/// The one classification of unreadable causes. Every cause not listed here is
-/// transient: the provider may simply not have reported it yet (a head that
-/// lags the pull request, a check or status not reported), so the snapshot
-/// reads again with a growing wait. Each listed cause cannot change within
-/// seconds, and some not at all without a new head or an operator, so the
-/// snapshot returns it at once instead of spending REST quota on retries.
-const NON_TRANSIENT_CAUSES: &[(&str, &str)] = &[
-    (
-        "PR/head selector",
-        "the selector does not parse, and a read cannot repair it",
-    ),
-    (
-        "PR number",
-        "the pull request number does not parse, and a read cannot repair it",
-    ),
-    (
-        "truncated check_runs",
-        "a list over 100 entries only grows while the head stands",
-    ),
-    (
-        "truncated statuses",
-        "a list over 100 entries only grows while the head stands",
-    ),
-    (
-        "truncated workflow_runs",
-        "a list over 100 entries only grows while the head stands",
-    ),
-    (
-        "truncated effective rules",
-        "a rule list over 100 entries only grows until an operator trims it",
-    ),
-    (
-        "classic branch rule",
-        "the classic branch rule shape is one the reader does not accept",
-    ),
-    (
-        "classic required contexts",
-        "the classic required-context shape is one the reader does not accept",
-    ),
-    (
-        "classic integration identity",
-        "the classic integration identity shape is one the reader does not accept",
-    ),
-    (
-        "effective required checks",
-        "the ruleset's required-check shape is one the reader does not accept",
-    ),
-    (
-        "required integration",
-        "the ruleset's integration identity is one the reader does not accept",
-    ),
-    (
-        "ruleset_id",
-        "the ruleset shape is one the reader does not accept",
-    ),
-    (
-        "ruleset_source",
-        "the ruleset shape is one the reader does not accept",
-    ),
-    (
-        "ruleset_source_type",
-        "the ruleset shape is one the reader does not accept",
-    ),
-    (
-        "an additional administrative rule may block completion",
-        "a ruleset the reader does not accept stays until an operator changes it",
-    ),
-    (
-        "required or unreadable review decision",
-        "a review decision that is neither approved nor absent waits on a reviewer, not on a retry",
-    ),
-];
+enum SnapshotError {
+    Permanent(OrbitError),
+    Other(OrbitError),
+}
+
+impl From<OrbitError> for SnapshotError {
+    fn from(error: OrbitError) -> Self {
+        Self::Other(error)
+    }
+}
 
 pub(in super::super) struct Snapshot {
     pub(in super::super) repository: String,
@@ -106,16 +44,16 @@ pub(in super::super) struct PullRequestSelector<'a> {
     pub(in super::super) base: &'a str,
 }
 
-/// Why `error` is an unreadable cause no retry can clear, or `None` when it is
-/// transient (or not an unreadable-evidence error at all).
-fn non_transient_reason(error: &OrbitError) -> Option<&'static str> {
-    let OrbitError::WorkflowEvidenceUnavailable(evidence) = error else {
-        return None;
-    };
-    NON_TRANSIENT_CAUSES
-        .iter()
-        .find(|(cause, _)| *cause == evidence.reason)
-        .map(|(_, why)| *why)
+fn permanent(reason: &str) -> SnapshotError {
+    SnapshotError::Permanent(unreadable(reason))
+}
+
+fn snapshot_list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, SnapshotError> {
+    let list = value[key].as_array().ok_or_else(|| unreadable(key))?;
+    if value["total_count"].as_u64() != Some(list.len() as u64) || list.len() > 100 {
+        return Err(permanent(&format!("truncated {key}")));
+    }
+    Ok(list)
 }
 
 /// The caller's poll interval, in milliseconds: the optional
@@ -159,9 +97,18 @@ pub(in super::super) fn snapshot(
     let wait_cap = poll_interval_ms.max(1);
     let mut next_wait = FIRST_RETRY_WAIT_MS.min(wait_cap);
     loop {
-        let error = match snapshot_once(process_env, deadline, workspace, pr, head, branch, base) {
+        let (error, permanent) = match snapshot_once_classified(
+            process_env,
+            deadline,
+            workspace,
+            pr,
+            head,
+            branch,
+            base,
+        ) {
             Ok(snapshot) => return Ok(snapshot),
-            Err(error) => error,
+            Err(SnapshotError::Other(error)) => (error, false),
+            Err(SnapshotError::Permanent(error)) => (error, true),
         };
         // [ORB-25864] A rate-limited read waits for the provider's reset
         // within the deadline and reads the whole snapshot again.
@@ -190,13 +137,7 @@ pub(in super::super) fn snapshot(
         if !matches!(&error, OrbitError::WorkflowEvidenceUnavailable(_)) {
             return Err(error);
         }
-        // [ORB-25870] A cause a read cannot clear is not worth another read.
-        if let Some(why) = non_transient_reason(&error) {
-            tracing::debug!(
-                target: "orbit_engine::executor::automation::vcs::operations",
-                reason = why,
-                "workflow prerequisite evidence is unreadable and will not change on a retry"
-            );
+        if permanent {
             return Err(error);
         }
         // Unreadable evidence may come from a stale repository identity.
@@ -227,6 +168,22 @@ pub(in super::super) fn snapshot_once(
     branch: &str,
     base: &str,
 ) -> Result<Snapshot, OrbitError> {
+    snapshot_once_classified(process_env, deadline, workspace, pr, head, branch, base).map_err(
+        |error| match error {
+            SnapshotError::Permanent(error) | SnapshotError::Other(error) => error,
+        },
+    )
+}
+
+fn snapshot_once_classified(
+    process_env: &orbit_common::Env,
+    deadline: Deadline,
+    workspace: &Path,
+    pr: &str,
+    head: &str,
+    branch: &str,
+    base: &str,
+) -> Result<Snapshot, SnapshotError> {
     let repo = super::super::read_cache::repository_identity(process_env, deadline, workspace)?;
     let repository = text(&repo, "full_name", unreadable)?.to_string();
     let repository_id = number(&repo, "id", unreadable)?;
@@ -238,7 +195,7 @@ pub(in super::super) fn snapshot_once(
     )?;
     same(
         &pull["number"],
-        &json!(pr.parse::<u64>().map_err(|_| unreadable("PR number"))?),
+        &json!(pr.parse::<u64>().map_err(|_| permanent("PR number"))?),
         "PR",
         unreadable,
     )?;
@@ -285,7 +242,7 @@ pub(in super::super) fn snapshot_once(
     let classic: Value =
         serde_json::from_str(&response.stdout).map_err(|_| unreadable("classic policy JSON"))?;
     if classic.get("errors").is_some() {
-        return Err(unreadable("classic policy errors"));
+        return Err(unreadable("classic policy errors").into());
     }
     let policy_pr = &classic["data"]["repository"]["pullRequest"];
     same(
@@ -303,23 +260,23 @@ pub(in super::super) fn snapshot_once(
     if !policy_pr["baseRef"].is_object()
         || policy_pr["baseRef"].get("branchProtectionRule").is_none()
     {
-        return Err(unreadable("classic branch rule"));
+        return Err(permanent("classic branch rule"));
     }
     match policy_pr.get("reviewDecision") {
         Some(Value::Null) => {}
         Some(Value::String(decision)) if decision == "APPROVED" => {}
-        _ => return Err(unreadable("required or unreadable review decision")),
+        _ => return Err(permanent("required or unreadable review decision")),
     }
     let mut required = Vec::new();
     let rule = &policy_pr["baseRef"]["branchProtectionRule"];
     if !rule.is_null() {
         for check in rule["requiredStatusChecks"]
             .as_array()
-            .ok_or_else(|| unreadable("classic required contexts"))?
+            .ok_or_else(|| permanent("classic required contexts"))?
         {
             let app = check
                 .get("app")
-                .ok_or_else(|| unreadable("classic integration identity"))?;
+                .ok_or_else(|| permanent("classic integration identity"))?;
             required.push(RequiredGate {
                 context: text(check, "context", unreadable)?.into(),
                 app_id: if app.is_null() {
@@ -342,7 +299,7 @@ pub(in super::super) fn snapshot_once(
     let rules_list = rules
         .as_array()
         .filter(|rules| rules.len() < 100)
-        .ok_or_else(|| unreadable("truncated effective rules"))?;
+        .ok_or_else(|| permanent("truncated effective rules"))?;
     for rule in rules_list {
         let kind = text(rule, "type", unreadable)?;
         if !matches!(
@@ -353,17 +310,17 @@ pub(in super::super) fn snapshot_once(
                 | "required_linear_history"
                 | "pull_request"
         ) {
-            return Err(unreadable(
+            return Err(permanent(
                 "an additional administrative rule may block completion",
             ));
         }
         if kind == "required_status_checks" {
-            number(rule, "ruleset_id", unreadable)?;
-            text(rule, "ruleset_source", unreadable)?;
-            text(rule, "ruleset_source_type", unreadable)?;
+            number(rule, "ruleset_id", unreadable).map_err(SnapshotError::Permanent)?;
+            text(rule, "ruleset_source", unreadable).map_err(SnapshotError::Permanent)?;
+            text(rule, "ruleset_source_type", unreadable).map_err(SnapshotError::Permanent)?;
             for check in rule["parameters"]["required_status_checks"]
                 .as_array()
-                .ok_or_else(|| unreadable("effective required checks"))?
+                .ok_or_else(|| permanent("effective required checks"))?
             {
                 let app_id = match check.get("integration_id") {
                     None => None,
@@ -376,7 +333,7 @@ pub(in super::super) fn snapshot_once(
                         integration
                             .as_u64()
                             .filter(|n| *n > 0)
-                            .ok_or_else(|| unreadable("required integration"))?,
+                            .ok_or_else(|| permanent("required integration"))?,
                     ),
                 };
                 let gate = RequiredGate {
@@ -397,7 +354,7 @@ pub(in super::super) fn snapshot_once(
         workspace,
         &format!("repos/{{owner}}/{{repo}}/commits/{head}/check-runs?per_page=100&filter=latest"),
     )?;
-    for check in complete_list(&checks, "check_runs")? {
+    for check in snapshot_list(&checks, "check_runs")? {
         same(&check["head_sha"], &json!(head), "check head", unreadable)?;
         number(check, "id", unreadable)?;
         text(check, "name", unreadable)?;
@@ -424,7 +381,7 @@ pub(in super::super) fn snapshot_once(
         "status repository name",
         unreadable,
     )?;
-    for status in complete_list(&statuses, "statuses")? {
+    for status in snapshot_list(&statuses, "statuses")? {
         number(status, "id", unreadable)?;
         text(status, "context", unreadable)?;
         text(status, "state", unreadable)?;
@@ -444,7 +401,7 @@ pub(in super::super) fn snapshot_once(
         workspace,
         &format!("repos/{{owner}}/{{repo}}/actions/runs?head_sha={head}&per_page=100"),
     )?;
-    complete_list(&runs, "workflow_runs")?;
+    snapshot_list(&runs, "workflow_runs")?;
     Ok(Snapshot {
         repository,
         repository_id,

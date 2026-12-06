@@ -5,6 +5,7 @@ use orbit_store::contract::{ClaimInspection, ClaimInvocation, ClaimMutation};
 use orbit_types::workflow::handoff::LandingAttempt;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// The owner identity recorded for landing decisions in task history. Landing
 /// is an owner-operator action; the approval that authorized it carries the
@@ -70,8 +71,9 @@ fn mutate_landing_claim(
     mutation_id: &str,
     job_run_id: Option<String>,
 ) -> Result<(), OrbitError> {
-    let (claim, _) = rt.landing_claim(handoff_id)?;
-    rt.mutate_execution_claim(
+    let (claim, _) = task::landing_claim(rt, handoff_id)?;
+    task::mutate_execution_claim(
+        rt,
         Some(&landing_invocation(rt, &claim)),
         mutation_id,
         &ClaimMutation::DispatchLanding {

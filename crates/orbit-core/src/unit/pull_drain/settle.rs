@@ -259,6 +259,7 @@ pub(super) fn record_forced_leaf_release(
 pub(super) fn reconcile_orphaned_claimed_leaves(rt: &OrbitRuntime, destination: &PullDestination) {
     // Before any admission read, so a cancel persisted on this call is
     // visible to the refill's post-reconciliation read.
+    #[cfg(any(test, feature = "test-support"))]
     rt.run_orphan_reconcile_hook();
     let jobs = rt.stores().jobs();
     let records = match jobs.unsettled_local_pull_admissions() {

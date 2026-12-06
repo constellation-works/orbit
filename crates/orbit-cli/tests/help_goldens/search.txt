@@ -25,16 +25,32 @@ Options:
           Filter by tag (AND semantics). Applies to task and friction results; decision requests carry no tags
 
       --all
-          Include every status for the queried kind. Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired
+          Include every status for the queried kind
+          
+          Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired
 
       --status <STATUS>
           Explicit per-kind status override, e.g. task:open,friction:open,decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind
 
       --workspaces <SELECTOR>
-          Search this registered workspace as well. Repeat or comma-separate to federate across several; every hit is labelled with the workspace it came from. Accepts a registered name, a `ws_*` ID, or an absolute checkout path. Distinct from the top-level `orbit --workspace`, which binds the whole invocation to one checkout
+          Also search this registered workspace (repeat or comma-separate)
+          
+          Federates across several workspaces when repeated; every hit is labelled with the workspace it came from. Accepts a registered name, a `ws_*` ID, or an absolute checkout path. Distinct from the top-level `orbit --workspace`, which binds the whole invocation to one checkout
 
       --all-workspaces
           Search every active workspace registered on this machine. Overrides `--workspaces`
+
+      --scope <SCOPE>
+          Friction scope: workspace or shared
+
+      --origin <ORIGIN>
+          Filter friction by origin workspace
+
+      --applies-to <APPLIES_TO>
+          Filter friction by workspace applicability
+
+      --offset <OFFSET>
+          Skip this many friction matches
 
   -h, --help
           Print help (see a summary with '-h')

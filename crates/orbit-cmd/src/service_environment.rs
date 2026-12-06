@@ -6,7 +6,6 @@ use orbit_common::Env;
 use orbit_common::process::run_bounded_capped;
 use orbit_common::security::child_env::crew_env_file_problem;
 use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -68,9 +67,7 @@ pub fn crew_source_environment_warnings(
                     }
                 }
                 CrewEnvSource::File(_) => {
-                    if let Some(problem) =
-                        crew_env_file_problem(&orbit_core::app::host::composition_env(), entry)
-                    {
+                    if let Some(problem) = crew_env_file_problem(env, entry) {
                         warnings.push(format!(
                             "crew `{crew}` env source {} (for {}) is unusable: {problem}; the \
                              crew is unavailable until the file is fixed",

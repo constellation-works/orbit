@@ -31,7 +31,7 @@ footprint, pilot warnings, readiness or comments.
 
 ## Entry points and recovery
 
-`OrbitRuntime::add_task_validated` covers ordinary CLI/MCP creation, automation
+`add_task_with_options` covers ordinary CLI/MCP creation, automation
 and guarded dashboard/desktop creation. After the insert commits, it attempts a
 small local marker write, including on idempotent replays. A provenance failure
 after insertion does not suppress this marker. Desktop receipt replays repeat

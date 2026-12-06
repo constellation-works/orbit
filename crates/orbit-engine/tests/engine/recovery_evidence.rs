@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 const RUN: &str = "jrun-recovery-evidence";
+
 const ACTIVITIES: [&str; 2] = ["step_failure_recovery", "pr_conflict_recovery"];
 
 struct Host {
@@ -241,7 +242,7 @@ fn both_recovery_dispatches_inject_bounded_chronological_run_evidence() {
         let [input] = inputs.as_slice() else {
             panic!("one recovery dispatch: {inputs:?}")
         };
-        let validator = jsonschema::JSONSchema::compile(&schema).unwrap();
+        let validator = jsonschema::draft7::new(&schema).unwrap();
         assert!(
             validator.is_valid(input),
             "{activity} accepts its injected evidence input"
@@ -316,7 +317,7 @@ fn both_recovery_dispatches_distinguish_missing_logs_from_unreadable_or_oversize
                     assert_eq!(attempts, &json!([]));
                 } else {
                     assert!(
-                        jsonschema::JSONSchema::compile(&schema)
+                        jsonschema::draft7::new(&schema)
                             .unwrap()
                             .is_valid(&inputs[0])
                     );
@@ -611,9 +612,7 @@ fn conflict_recovery_hands_over_only_managed_sync_validation() {
             "{case}: only a proven active continuation owns the full gates"
         );
         assert!(
-            jsonschema::JSONSchema::compile(&schema)
-                .unwrap()
-                .is_valid(input),
+            jsonschema::draft7::new(&schema).unwrap().is_valid(input),
             "{case}: {input}"
         );
     }

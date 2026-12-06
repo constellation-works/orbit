@@ -1,12 +1,13 @@
 //! Observe the native probe's isolation path from the test-command boundary.
 
+use orbit_common::test_env::{INHERITED_AUTHORITY_ENV, SCRUBBED_MARKER_ENV};
 use std::io::Write;
 use std::process::Command;
 
-use orbit_common::test_env::{INHERITED_AUTHORITY_ENV, SCRUBBED_MARKER_ENV};
-
 const SCENARIO: &str = "ORBIT_TEST_ISOLATION_SCENARIO";
+
 const TEST: &str = "isolated_diagnostics_reach_the_test_command";
+
 const NOTE: &str = "test-note: isolated probe diagnostic";
 
 #[test]

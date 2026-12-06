@@ -2,11 +2,9 @@
 //! tasks, a way to apply a final-recovery decision to a run of an in-progress
 //! task, and a human-acting runtime.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
-use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
@@ -16,6 +14,8 @@ use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::ExternalRef;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 pub(super) struct Fixture {
@@ -111,24 +111,25 @@ impl Fixture {
 
     /// Final recovery's `decision` on run `run_id` of the in-progress `task`.
     pub(super) fn final_recovery_of(&self, task: &str, run_id: &str, decision: Value) {
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(task).unwrap())
-            .unwrap();
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: task.to_string(),
-                    run_id: run_id.to_string(),
-                    observed,
-                    repo_root: self.repo.clone(),
-                    base_ref: "main".to_string(),
-                    completion: FinalRecoveryCompletion::Review,
-                    requeue_bound: Default::default(),
-                },
-                Some(&decision),
-            )
-            .unwrap();
+        let observed = task::final_recovery_revision(
+            &self.runtime,
+            &task::get_task(&self.runtime, task).unwrap(),
+        )
+        .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: task.to_string(),
+                run_id: run_id.to_string(),
+                observed,
+                repo_root: self.repo.clone(),
+                base_ref: "main".to_string(),
+                completion: FinalRecoveryCompletion::Review,
+                requeue_bound: Default::default(),
+            },
+            Some(&decision),
+        )
+        .unwrap();
     }
 
     /// Start `task` and let final recovery escalate its failed run: one new
@@ -234,6 +235,7 @@ impl TaskPrForge for RerunForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(vec![self.blockers.lock().unwrap().pull.clone()])
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -256,6 +258,7 @@ impl TaskPrForge for RerunForge {
         let blockers = self.blockers.lock().unwrap().clone();
         Ok((blockers.pull.number == number).then_some(blockers))
     }
+
     fn rerun_failed_checks(
         &self,
         _: &Path,
@@ -271,9 +274,11 @@ impl TaskPrForge for RerunForge {
             uncertain: None,
         })
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }

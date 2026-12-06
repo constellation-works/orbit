@@ -1,8 +1,8 @@
 //! Scheduler catch-up after downtime [ORB-10149].
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 
 use super::interval_params;
@@ -41,5 +41,5 @@ fn catch_up_collapses_downtime_to_one_task() {
     // Six hours of downtime: a single make-up task, not six.
     let reports = fire(&runtime, t0 + Duration::minutes(370));
     assert_eq!(reports.iter().filter(|(a, _)| a == "fired").count(), 1);
-    assert_eq!(runtime.list_tasks().expect("tasks").len(), 1);
+    assert_eq!(task::list_tasks(&runtime).expect("tasks").len(), 1);
 }

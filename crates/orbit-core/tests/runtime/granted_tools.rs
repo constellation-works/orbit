@@ -1,6 +1,7 @@
 //! Grants must be usable by an agent before either task write persists them.
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Recovery;
 use orbit_types::tool::StoredTool;
@@ -12,12 +13,14 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Grant update target".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let mut failures = Vec::new();
     for tool in [
@@ -27,20 +30,24 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         "orbit.workflow:ship",
         "orbit.task.locks.release",
     ] {
-        let before = runtime.get_task(&task.id).unwrap();
-        let history = runtime.get_task_history(&task.id).unwrap();
-        let tasks_before = runtime.list_tasks().unwrap();
-        let add = runtime.add_task(TaskAddParams {
-            title: "Unusable grant".into(),
-            granted_tools: vec![tool.into()],
-            ..Default::default()
-        });
+        let before = task::get_task(&runtime, &task.id).unwrap();
+        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let tasks_before = task::list_tasks(&runtime).unwrap();
+        let add = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Unusable grant".into(),
+                granted_tools: vec![tool.into()],
+                ..Default::default()
+            },
+        );
         assert_eq!(
-            runtime.list_tasks().unwrap(),
+            task::list_tasks(&runtime).unwrap(),
             tasks_before,
             "refused add persisted a task: {tool}"
         );
-        let update = runtime.update_task_with_identity(
+        let update = task::update_task_with_identity(
+            &runtime,
             &task.id,
             TaskUpdateParams {
                 granted_tools: Some(vec![tool.into()]),
@@ -61,36 +68,41 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
             }
         }
         if failures.is_empty() {
-            assert_eq!(runtime.get_task(&task.id).unwrap(), before);
-            assert_eq!(runtime.get_task_history(&task.id).unwrap(), history);
+            assert_eq!(task::get_task(&runtime, &task.id).unwrap(), before);
+            assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("; "));
 
     let usable = "orbit.auto_task:update";
-    let granted = runtime
-        .add_task(TaskAddParams {
+    let granted = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Usable grant".into(),
             granted_tools: vec![usable.into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(
-        runtime.get_task(&granted.id).unwrap().granted_tools,
+        task::get_task(&runtime, &granted.id).unwrap().granted_tools,
         [usable]
     );
-    runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                granted_tools: Some(vec![usable.into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
-    assert_eq!(runtime.get_task(&task.id).unwrap().granted_tools, [usable]);
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            granted_tools: Some(vec![usable.into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task(&runtime, &task.id).unwrap().granted_tools,
+        [usable]
+    );
 
     runtime
         .stores()
@@ -128,8 +140,7 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         })
         .unwrap();
     assert_eq!(
-        runtime
-            .validate_required_tools(&[warning_only.into()])
+        task::validate_required_tools(&runtime, &[warning_only.into()])
             .unwrap()
             .len(),
         1
@@ -145,45 +156,47 @@ fn granted_tool_writes_reject_unusable_tools_atomically() {
         ("orbit.missing.tool", "unknown"),
         ("orbit.friction.show", "agent-facing"),
     ] {
-        let before = runtime.get_task(&task.id).unwrap();
-        let history = runtime.get_task_history(&task.id).unwrap();
-        let add_error = runtime
-            .add_task(TaskAddParams {
+        let before = task::get_task(&runtime, &task.id).unwrap();
+        let history = task::get_task_history(&runtime, &task.id).unwrap();
+        let add_error = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Invalid grant".into(),
                 granted_tools: vec![tool.into()],
                 ..Default::default()
-            })
-            .expect_err("creation must refuse an unavailable grant");
-        let update_error = runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    granted_tools: Some(vec![tool.into()]),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .expect_err("replacement, including an unchanged disabled grant, must be refused");
-        for error in [add_error, update_error] {
-            let message = error.to_string();
-            assert!(message.contains(reason), "{tool}: {message}");
-            assert!(message.contains(tool), "{tool}: {message}");
-        }
-        assert_eq!(runtime.get_task(&task.id).unwrap(), before);
-        assert_eq!(runtime.get_task_history(&task.id).unwrap(), history);
-    }
-    runtime
-        .update_task_with_identity(
+            },
+        )
+        .expect_err("creation must refuse an unavailable grant");
+        let update_error = task::update_task_with_identity(
+            &runtime,
             &task.id,
             TaskUpdateParams {
-                granted_tools: Some(Vec::new()),
+                granted_tools: Some(vec![tool.into()]),
                 ..Default::default()
             },
             None,
             None,
         )
-        .expect("an unusable grant can still be revoked before dispatch");
+        .expect_err("replacement, including an unchanged disabled grant, must be refused");
+        for error in [add_error, update_error] {
+            let message = error.to_string();
+            assert!(message.contains(reason), "{tool}: {message}");
+            assert!(message.contains(tool), "{tool}: {message}");
+        }
+        assert_eq!(task::get_task(&runtime, &task.id).unwrap(), before);
+        assert_eq!(task::get_task_history(&runtime, &task.id).unwrap(), history);
+    }
+    task::update_task_with_identity(
+        &runtime,
+        &task.id,
+        TaskUpdateParams {
+            granted_tools: Some(Vec::new()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("an unusable grant can still be revoked before dispatch");
 }
 
 fn wildcard_covered_grant_refuses_admission_case() {
@@ -193,13 +206,15 @@ fn wildcard_covered_grant_refuses_admission_case() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Wildcard-covered grant".into(),
             granted_tools: vec!["orbit.auto_task:update".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     let error = orbit_core::test_support::EngineHost::new(&runtime)
         .resolve_activity_tool_denials(

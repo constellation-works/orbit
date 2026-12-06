@@ -7,12 +7,12 @@
 //! exploration off: a fixed share of seeded draws would otherwise run another
 //! effort the bands name, on a seed that changes from run to run.
 
-use std::os::unix::fs::PermissionsExt;
-
+use orbit_core::app::task;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::TaskComplexity;
-use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, JobRunState};
+use orbit_types::workflow::{ExecutorSandboxKind, JobRunState};
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
@@ -24,9 +24,9 @@ const CONFIG: &str = "\
 [[workflow.auto_effort.bands.fixture]]\neffort = \"high\"\ncomplexity = [\"hard\"]\n";
 
 fn filed_low_task(workspace: &Workspace) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "auto effort subject".into(),
             description: "Prepare the auto effort subject.".into(),
             acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -34,8 +34,9 @@ fn filed_low_task(workspace: &Workspace) -> Task {
             status: Some(TaskStatus::Proposed),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Scripted codex CLI answering every task it is shown with `complexity` and
@@ -116,12 +117,7 @@ with open({calls:?}, "a", encoding="utf-8") as handle:
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     workspace
         .runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     calls
 }
@@ -208,7 +204,7 @@ fn a_raised_tier_is_repiloted_once_at_its_higher_effort() {
             pipeline["apply_repairs"]["tasks"][0]["pilot_crew"], "fixture@high",
             "the applied assessment records the effort it ran at: {pipeline}"
         );
-        let assessed = workspace.runtime.get_task(&task.id).unwrap();
+        let assessed = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(assessed.complexity, Some(TaskComplexity::Hard));
         assert_eq!(assessed.context_files, ["file:README.md"]);
     });

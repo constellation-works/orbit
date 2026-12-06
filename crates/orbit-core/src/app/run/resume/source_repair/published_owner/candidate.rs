@@ -11,6 +11,7 @@ use super::{
 };
 use crate::app::run::resume::source_repair::admission::hold_operator_source_repair_refusal;
 use crate::app::run::resume::source_repair::*;
+use crate::app::task;
 
 pub(crate) fn owner_published_candidate(
     rt: &OrbitRuntime,
@@ -59,9 +60,9 @@ pub(crate) fn read_owner_publication_binding_with(
     let binding: SourceRepairBinding =
         serde_json::from_value(raw.clone()).map_err(|e| refuse(e.to_string()))?;
     let task = if observational {
-        rt.observe_task(&binding.task_id)?
+        task::observe_task(rt, &binding.task_id)?
     } else {
-        rt.get_task(&binding.task_id)?
+        task::get_task(rt, &binding.task_id)?
     };
     owner_source_identity_with(rt, &run, &task, observational)?;
     let job = source_repair_definition(rt, &run)?;
@@ -95,7 +96,7 @@ pub(crate) fn read_owner_publication_binding_with(
                 let entries = match history {
                     Some(history) => history,
                     None => {
-                        loaded_entries = rt.get_task_history(&task.id)?;
+                        loaded_entries = task::get_task_history(rt, &task.id)?;
                         &loaded_entries
                     }
                 };
@@ -141,7 +142,7 @@ fn resolve_owner_published_candidate(
     task_id: &str,
     source_id: Option<&str>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if !rt.task_run_is_local(&task) {
         return Ok(None);
     }
@@ -157,7 +158,7 @@ fn resolve_owner_published_candidate(
     }) {
         return Ok(None);
     }
-    let entries = rt.get_task_history(task_id)?;
+    let entries = task::get_task_history(rt, task_id)?;
     let records = entries
         .iter()
         .filter(|e| e.event == PRESERVED)
@@ -230,11 +231,9 @@ fn resolve_owner_published_candidate(
         return Ok(None);
     }
     let state = crate::app::run::read_run_state(rt, source_id)?;
-    let published = state.as_ref().is_some_and(|s| {
-        ["push", "pr_open"]
-            .iter()
-            .any(|k| s.pipeline.get(k).is_some_and(|v| !v.is_null()))
-    });
+    let published = state
+        .as_ref()
+        .is_some_and(PipelineState::published_through_pipeline);
     let matching = records
         .iter()
         .filter(|(_, r)| r.source_run_id == source_id)
@@ -300,8 +299,8 @@ fn resolve_owner_published_candidate(
     let source = source.ok_or_else(|| refuse("published source missing"))?;
     owner_source_identity(rt, &source, &task)?;
     if !adoptable_published_source(&source)
-        || rt.recorded_final_recovery(task_id, source_id)?
-            != Some(crate::application::task::FinalRecoveryOutcome::Requeued)
+        || task::recorded_final_recovery(rt, task_id, source_id)?
+            != Some(crate::app::task::FinalRecoveryOutcome::Requeued)
         || matching[0].1.schema_version != 1
         || !crate::app::run::resume::source_repair::adoption::task_matches_before_crew_redraws(
             &task,
@@ -327,7 +326,8 @@ fn resolve_owner_published_candidate(
         return observe_handoff_publication(rt, source, task, state, definition)
             .map(|(_, _, binding)| Some(binding));
     }
-    observe_published_source(rt, source, task, false).map(|(_, _, binding)| Some(binding))
+    observe_published_source(rt, source, task, PublicationMode::Automatic)
+        .map(|(_, _, binding)| Some(binding))
 }
 
 /// [ORB-20956] Whether an operator's discard of a publication still
@@ -400,10 +400,7 @@ fn discard_survives_unpublished_successors(
         };
         let published =
             crate::app::run::read_run_state(rt, &publisher.run_id)?.is_some_and(|state| {
-                state.run_id == publisher.run_id
-                    && ["push", "pr_open"]
-                        .iter()
-                        .any(|k| state.pipeline.get(k).is_some_and(|v| !v.is_null()))
+                state.run_id == publisher.run_id && state.published_through_pipeline()
             });
         return Ok((names_discarded || found_none)
             && published
@@ -463,13 +460,13 @@ fn unpublished_fresh_attempt(
     }
     // Work the attempt left uncommitted is a resume candidate the next
     // run's new worktree would not carry; unreadable changes are unproven.
-    match rt.retained_candidate(task, Some(&member.run_id), Some(member)) {
-        crate::application::task::RetainedCandidate::Present {
+    match task::retained_candidate(rt, task, Some(&member.run_id), Some(member)) {
+        crate::app::task::RetainedCandidate::Present {
             changed_paths: Ok(paths),
             ..
         } if paths.is_empty() => {}
-        crate::application::task::RetainedCandidate::Absent { .. } => {}
-        crate::application::task::RetainedCandidate::Present { .. } => return Ok(None),
+        crate::app::task::RetainedCandidate::Absent { .. } => {}
+        crate::app::task::RetainedCandidate::Present { .. } => return Ok(None),
     }
     let definition = source_repair_definition(rt, member)?;
     let checkpoint = |id, action| {

@@ -1,6 +1,7 @@
 //! Publication through the real private provider adapter and public runtime.
-use super::fixture::{Fixture, git};
+
 use orbit_common::security::release::sha256_hex;
+use orbit_core::app::task;
 use orbit_engine::execute_deterministic_action;
 use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
 use orbit_types::{
@@ -13,11 +14,13 @@ use orbit_types::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Write, path::PathBuf};
 
+use super::fixture::{Fixture, git};
+
 fn same_pr_publication_retains_each_refused_observation() {
     let f = Fixture::publication();
     let binding = f.inspect();
     let admitted: SourceRepairBinding = serde_json::from_value(binding.clone()).unwrap();
-    let admission_hash = sha256_hex(&serde_json::to_vec(&admitted).unwrap());
+    let admission_hash = sha256_hex(serde_json::to_vec(&admitted).unwrap());
     let submitted = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.submit(binding.clone()))
@@ -139,7 +142,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         )
         .unwrap_err();
         assert!(error.to_string().contains(field), "named refusal: {error}");
-        let history = f.runtime.get_task_history(&f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
         let records: Vec<_> = history
             .iter()
             .filter(|entry| entry.event == "source_repair_publication_refused")
@@ -255,7 +258,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         )
         .unwrap_err();
         assert!(error.to_string().contains("number"), "{case}: {error}");
-        let history = f.runtime.get_task_history(&f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
         let record = history
             .iter()
             .rev()
@@ -269,7 +272,7 @@ fn same_pr_publication_retains_each_refused_observation() {
         );
     }
     orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
-    let comments = f.runtime.get_task_comments(&f.task).unwrap();
+    let comments = task::get_task_comments(&f.runtime, &f.task).unwrap();
     let operation_id = format!("pr-handoff-failed:{id}:automation.vcs.pr.lookup");
     let handoff_comments: Vec<_> = comments
         .iter()
@@ -396,9 +399,7 @@ impl Publication {
     }
 
     fn evidence(&self) -> Vec<Value> {
-        self.f
-            .runtime
-            .get_task_history(&self.f.task)
+        task::get_task_history(&self.f.runtime, &self.f.task)
             .unwrap()
             .into_iter()
             .filter(|entry| {
@@ -410,7 +411,7 @@ impl Publication {
     }
 
     fn last_evidence(&self) -> Value {
-        let history = self.f.runtime.get_task_history(&self.f.task).unwrap();
+        let history = task::get_task_history(&self.f.runtime, &self.f.task).unwrap();
         let entry = history
             .iter()
             .rev()
@@ -460,7 +461,7 @@ fn authenticated_previous_head_metadata_settles_without_republication() {
         let opened = orbit_engine::test_support::with_vcs_retry_wait(
             move |duration| {
                 assert_eq!(duration.as_secs(), 5);
-                let history = runtime.get_task_history(&task).unwrap();
+                let history = task::get_task_history(&runtime, &task).unwrap();
                 assert!(
                     matches!(
                         &history.last().unwrap().decision,
@@ -632,7 +633,7 @@ fn publication_lag_refuses_unconfirmed_proof_and_unknown_heads() {
         let last = evidence.last().unwrap();
         assert_eq!(last["settling"]["decision"], "refused", "{case}");
         assert_eq!(last["settling"]["rereads"], 0, "{case}");
-        let history = p.f.runtime.get_task_history(&p.f.task).unwrap();
+        let history = task::get_task_history(&p.f.runtime, &p.f.task).unwrap();
         let entry = history
             .iter()
             .rev()
@@ -665,17 +666,17 @@ fn publication_lag_refuses_unconfirmed_proof_and_unknown_heads() {
 fn publication_lag_refuses_changed_metadata_without_waiting() {
     let p = Publication::new();
     let secret = "private-password-marker";
-    p.f.runtime
-        .update_task_with_identity(
-            &p.f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(format!("{secret}{}", "x".repeat(20_000))),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &p.f.runtime,
+        &p.f.task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some(format!("{secret}{}", "x".repeat(20_000))),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     let error = orbit_engine::test_support::with_vcs_retry_wait(
         |_| panic!("invalid authority must not wait"),
         || p.open().unwrap_err().to_string(),
@@ -757,43 +758,43 @@ fn publication_lag_rechecks_identity_authority_and_remote_on_convergence() {
                 .unwrap();
                 match case {
                     "scope" => {
-                        runtime
-                            .update_task_with_identity(
-                                &task,
-                                orbit_core::application::task::TaskUpdateParams {
-                                    description: Some("unrelated work".into()),
-                                    ..Default::default()
-                                },
-                                None,
-                                Some("codex".into()),
-                            )
-                            .unwrap();
+                        task::update_task_with_identity(
+                            &runtime,
+                            &task,
+                            orbit_core::app::task::TaskUpdateParams {
+                                description: Some("unrelated work".into()),
+                                ..Default::default()
+                            },
+                            None,
+                            Some("codex".into()),
+                        )
+                        .unwrap();
                     }
                     "footprint" => {
-                        runtime
-                            .update_task_with_identity(
-                                &task,
-                                orbit_core::application::task::TaskUpdateParams {
-                                    context_files: Some(vec!["file:.gitignore".into()]),
-                                    ..Default::default()
-                                },
-                                None,
-                                Some("codex".into()),
-                            )
-                            .unwrap();
+                        task::update_task_with_identity(
+                            &runtime,
+                            &task,
+                            orbit_core::app::task::TaskUpdateParams {
+                                context_files: Some(vec!["file:.gitignore".into()]),
+                                ..Default::default()
+                            },
+                            None,
+                            Some("codex".into()),
+                        )
+                        .unwrap();
                     }
                     "tags" => {
-                        runtime
-                            .update_task_with_identity(
-                                &task,
-                                orbit_core::application::task::TaskUpdateParams {
-                                    tags: Some(vec!["breaking-change".into()]),
-                                    ..Default::default()
-                                },
-                                None,
-                                Some("codex".into()),
-                            )
-                            .unwrap();
+                        task::update_task_with_identity(
+                            &runtime,
+                            &task,
+                            orbit_core::app::task::TaskUpdateParams {
+                                tags: Some(vec!["breaking-change".into()]),
+                                ..Default::default()
+                            },
+                            None,
+                            Some("codex".into()),
+                        )
+                        .unwrap();
                     }
                     "hostile_authority" => {
                         let mut run = orbit_core::test_support::EngineHost::new(&runtime)
@@ -1014,7 +1015,7 @@ fn publication_history_replays_legacy_notes_and_typed_decisions() {
                 p.open().unwrap_err();
             },
         );
-        let history = p.f.runtime.get_task_history(&p.f.task).unwrap();
+        let history = task::get_task_history(&p.f.runtime, &p.f.task).unwrap();
         let refused = history.last().unwrap();
         let evidence: Value = serde_json::from_str(refused.note.as_deref().unwrap()).unwrap();
         assert_eq!(evidence["settling"]["refusal_reason"], "budget_exhausted");
@@ -1164,8 +1165,8 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
             )
         };
         std::fs::write(checkout.join("outside.txt"), "a genuine outside change\n").unwrap();
-        let before = f.runtime.get_task(&f.task).unwrap();
-        let history = f.runtime.get_task_history(&f.task).unwrap();
+        let before = task::get_task(&f.runtime, &f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
         for selectors in [
             vec!["file:outside.txt"],
             vec!["file:source.txt", "file:outside.txt"],
@@ -1184,11 +1185,14 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
                 "the refusal names the host-commit continuation: {message}"
             );
             assert_eq!(
-                f.runtime.get_task(&f.task).unwrap(),
+                task::get_task(&f.runtime, &f.task).unwrap(),
                 before,
                 "nothing persists"
             );
-            assert_eq!(f.runtime.get_task_history(&f.task).unwrap(), history);
+            assert_eq!(
+                task::get_task_history(&f.runtime, &f.task).unwrap(),
+                history
+            );
         }
         // An echo of the stored scope changes nothing and is not refused.
         as_run(json!({"id": f.task, "context_files": before.context_files}))
@@ -1196,14 +1200,13 @@ fn repair_run_footprint_edits_refuse_and_host_widening_publishes() {
         as_run(json!({"id": f.task, "execution_summary": "repaired the visibility error"}))
             .expect("the summary alone is admitted");
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().execution_summary,
+            task::get_task(&f.runtime, &f.task)
+                .unwrap()
+                .execution_summary,
             "repaired the visibility error"
         );
     });
-    let widened = p
-        .f
-        .runtime
-        .get_task_history(&p.f.task)
+    let widened = task::get_task_history(&p.f.runtime, &p.f.task)
         .unwrap()
         .iter()
         .filter(|entry| {

@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const CHILD: &str = "ORBIT_STORE_GC_TEST_CHILD";
+
 const OLD: &str = "2020-01-01T00:00:00+00:00";
+
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct Fixture {

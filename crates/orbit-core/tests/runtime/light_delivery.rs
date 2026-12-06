@@ -4,11 +4,10 @@
 //! reviewer, and one that also changes a source path is validated and
 //! reviewed as usual. Both decisions are recorded in the task's history.
 
-use std::collections::HashMap;
-
 use chrono::Utc;
 use orbit_core::app::automation::evaluate_auto_task;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
 use orbit_types::task::{
@@ -17,6 +16,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use super::review_gate_audit::Fixture;
 
@@ -36,18 +36,17 @@ fn git(fixture: &Fixture, args: &[&str]) -> String {
 /// commit writing `paths` over `main`.
 fn tagged_fixture(required: &str, paths: &[&str]) -> Fixture {
     let fixture = Fixture::new_with_required_commands(&[required]);
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                tags: Some(vec![SKIP_REVIEW_TAG.into(), SKIP_VALIDATION_TAG.into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec![SKIP_REVIEW_TAG.into(), SKIP_VALIDATION_TAG.into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     git(&fixture, &["reset", "--quiet", "--hard", "main"]);
     for path in paths {
         let file = fixture.repo.join(path);
@@ -77,9 +76,7 @@ fn validate(fixture: &Fixture) -> Value {
 
 /// The `(event, note)` of each light-delivery history entry naming `tag`.
 fn decisions(fixture: &Fixture, tag: &str) -> Vec<(String, String)> {
-    fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .into_iter()
         .filter(|entry| {
@@ -148,13 +145,13 @@ fn a_path_outside_the_allow_list_ignores_both_tags() {
 /// Snapshot every task and its history, plus the consumer's durable state and
 /// audit records, through the public runtime/store APIs.
 fn delivery_state(fixture: &Fixture, consumer: &str) -> Value {
-    let tasks = fixture.runtime.list_tasks().unwrap();
+    let tasks = task::list_tasks(&fixture.runtime).unwrap();
     let histories = tasks
         .iter()
         .map(|task| {
             (
                 task.id.to_string(),
-                fixture.runtime.get_task_history(&task.id).unwrap(),
+                task::get_task_history(&fixture.runtime, &task.id).unwrap(),
             )
         })
         .collect::<std::collections::BTreeMap<_, _>>();
@@ -180,18 +177,17 @@ fn mapped_delivery_preview(guard_exit: Option<u8>) {
     fixture.runtime = fixture
         .runtime
         .with_automation_machine_identity(Some("hm_preview".into()));
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                tags: Some(vec!["mapped".into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec!["mapped".into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     git(&fixture, &["checkout", "--quiet", "main"]);
     let sentinel = fixture.repo.join(".orbit/guard-ran");
     if let Some(exit) = guard_exit {
@@ -346,18 +342,17 @@ crate::scenario_table!(
 fn a_mapped_guard_sees_the_candidate_not_the_owners_checkout() {
     const TAG: &str = "docs-review";
     let fixture = Fixture::new_with_required_commands(&["true"]);
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &fixture.task_id,
-            TaskUpdateParams {
-                tags: Some(vec![TAG.into()]),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &fixture.task_id,
+        TaskUpdateParams {
+            tags: Some(vec![TAG.into()]),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     git(&fixture, &["reset", "--quiet", "--hard", "main"]);
     git(&fixture, &["checkout", "--quiet", "main"]);
     // The guard exists at the base. It requires the candidate's `HEAD` and a

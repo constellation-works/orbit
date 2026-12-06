@@ -43,16 +43,36 @@ pub struct MigrateCommand {
         value_name = "N"
     )]
     pub limit: usize,
-    /// Apply pending migrations, then set each task's crew to the crew its latest delivery selected (latest local delivery run or claimed-leaf settlement), where they differ
+    /// Apply pending migrations, then set each task's crew to its latest delivery's crew
+    ///
+    /// The latest delivery is the latest local delivery run or claimed-leaf
+    /// settlement. Only tasks where the two differ change.
     #[arg(long, conflicts_with = "backfill_diff_stats")]
     pub backfill_task_crews: bool,
-    /// Apply pending migrations, then record the reasoning effort each agent invocation without a recorded dispatch identity was launched with, read from its audited launch command, so agent scorecards stop showing it as effort unknown. Invocations whose launch cannot be matched, or whose matching launches disagree, stay unknown; running it again changes nothing
+    /// Apply pending migrations, then record the launch effort of agent invocations missing it
+    ///
+    /// Reads the reasoning effort each agent invocation without a recorded
+    /// dispatch identity was launched with from its audited launch command, so
+    /// agent scorecards stop showing it as effort unknown. Invocations whose
+    /// launch cannot be matched, or whose matching launches disagree, stay
+    /// unknown; running it again changes nothing
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews"])]
     pub backfill_dispatch_effort: bool,
-    /// On a pull follower: apply pending migrations, then report to the owner the reasoning effort and implementing model of each claimed leaf this host settled, read from this host's own records, so the owner's agent scorecards stop showing those attempts as effort unknown or model unknown. Run --backfill-dispatch-effort here first when this host's invocations predate dispatch identity. The owner never overwrites an effort or model it holds; running it again records nothing new
+    /// On a pull follower: migrate, then report claimed-leaf effort and model to the owner
+    ///
+    /// Reports the reasoning effort and implementing model of each claimed leaf
+    /// this host settled, read from this host's own records, so the owner's
+    /// agent scorecards stop showing those attempts as effort unknown or model
+    /// unknown. Run --backfill-dispatch-effort here first when this host's
+    /// invocations predate dispatch identity. The owner never overwrites an
+    /// effort or model it holds; running it again records nothing new
     #[arg(long, conflicts_with_all = ["backfill_diff_stats", "backfill_task_crews", "backfill_dispatch_effort"])]
     pub backfill_claimed_effort: bool,
-    /// Record the generation authority this command runs under (its home directory, --root or ORBIT_ROOT; PATH must name it) as the one protecting a workspace that has recorded none. Stop every orbit process using the workspace first; nothing is migrated
+    /// Record the generation authority this command runs under as the workspace's protector
+    ///
+    /// The authority is this command's home directory, --root or ORBIT_ROOT,
+    /// and PATH must name it. Applies to a workspace that has recorded none.
+    /// Stop every orbit process using the workspace first; nothing is migrated
     #[arg(
         long,
         value_name = "PATH",
@@ -188,9 +208,10 @@ impl ExecuteCore for MigrateCommand {
             };
             return claimed_effort_backfill_payload(&report);
         }
-        // Apply path: opening the workspace (before this command ran) already
-        // applied everything pending; report the outcome.
-        let Outcome::MigrateStatus(status) = workspace::exec(core, Command::MigrateStatus)? else {
+        // The runtime applied the schema on open. Finish the explicit data
+        // migration before reporting status.
+        let Outcome::MigrateStatus(status) = workspace::exec(core, Command::ApplyMigrations)?
+        else {
             return Err(OrbitError::Execution(
                 "migrate status answered an unexpected outcome".to_string(),
             ));

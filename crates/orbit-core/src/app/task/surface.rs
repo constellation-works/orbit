@@ -2,8 +2,7 @@
 //! identity, the registry verbs sent as fields, and the hand-written task
 //! commands. Every flow calls the runtime method the surface called before.
 
-use std::collections::{BTreeMap, BTreeSet};
-
+use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::governance::decision::DecisionVerb;
@@ -13,18 +12,22 @@ use orbit_registry::workspace_registry;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskType, TaskWriteProvenance, TaskWriteSurface};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::flow::{FlowPoint, compute_flow};
 use super::{
-    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, Written,
+    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskRunReadPort,
+    Written,
 };
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
+use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
-use crate::application::contracts::ToolInvocationPort;
-use crate::application::task::{
+use crate::app::task::{
     TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
     task_write_response_json, with_task_write_provenance,
 };
+use crate::application::contracts::ToolInvocationPort;
 use crate::{Core, OrbitRuntime};
 
 /// The operation `command` performs: the names its governance rows and its
@@ -232,7 +235,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
     let relation_statuses = if targets.is_empty() {
         BTreeMap::new()
     } else {
-        runtime.task_status_index_for(&targets)?
+        task::task_status_index_for(runtime, &targets)?
     };
     // The observed read neither reconciles nor changes a stale run.
     let run = answer
@@ -242,7 +245,7 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
         .and_then(|_| answer.get("job_run_id").and_then(Value::as_str))
         .filter(|run_id| !run_id.is_empty())
         .map(
-            |run_id| match crate::app::run::show_job_run_observed(runtime, run_id) {
+            |run_id| match crate::app::port::TaskJob(runtime).observed_job_run(run_id) {
                 Ok(run) => Some(run),
                 Err(error) => {
                     tracing::warn!(
@@ -264,8 +267,8 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
 }
 
 pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcome, OrbitError> {
-    as_command_line_write(|| runtime.archive_task_as_operator(&archive.id, archive.force))?;
-    let task = runtime.get_task(&archive.id)?;
+    as_command_line_write(|| task::archive_task_as_operator(runtime, &archive.id, archive.force))?;
+    let task = task::get_task(runtime, &archive.id)?;
     task_write_response_json(
         runtime,
         &task,
@@ -279,30 +282,32 @@ pub(super) fn flow(
     runtime: &OrbitRuntime,
     tags: &[String],
     task_type: Option<TaskType>,
+    now: DateTime<Utc>,
+    width: Duration,
+    buckets: usize,
 ) -> Result<Outcome, OrbitError> {
-    runtime
-        .list_tasks_by_tags(tags)?
+    let points = task::list_tasks_by_tags(runtime, tags)?
         .into_iter()
         .filter(|task| task_type.is_none_or(|kind| task.task_type == kind))
         .map(|task| {
-            let history = runtime.get_task_history(&task.id)?;
-            Ok((task, history))
+            let history = task::get_task_history(runtime, &task.id)?;
+            Ok(FlowPoint::from_task(&task, &history))
         })
-        .collect::<Result<Vec<_>, OrbitError>>()
-        .map(Outcome::Flow)
+        .collect::<Result<Vec<_>, OrbitError>>()?;
+    Ok(Outcome::Flow(compute_flow(&points, now, width, buckets)))
 }
 
 pub(super) fn recheck_blocked(
     runtime: &OrbitRuntime,
     confirm: bool,
 ) -> Result<Outcome, OrbitError> {
-    let found = runtime.infra_blocked_tasks()?;
-    let transient = runtime.transient_infra_blocked_tasks()?;
+    let found = task::infra_blocked_tasks(runtime)?;
+    let transient = task::transient_infra_blocked_tasks(runtime)?;
     let (requeued, transient_requeued) = if confirm {
         as_command_line_write(|| {
             Ok((
-                runtime.requeue_cleared_infra_blocked_tasks()?,
-                runtime.requeue_cleared_transient_infra_blocks()?,
+                task::requeue_cleared_infra_blocked_tasks(runtime)?,
+                task::requeue_cleared_transient_infra_blocks(runtime)?,
             ))
         })?
     } else {
@@ -326,14 +331,15 @@ pub(super) fn settle_merged(
             claim,
             pull_request,
             published_head,
-        } => Ok(vec![runtime.settle_recovered_claim_merge(
+        } => Ok(vec![super::settle_recovered_claim_merge(
+            runtime,
             id,
             claim,
             *pull_request,
             published_head,
         )?]),
-        SettleMerged::Task { id } => Ok(vec![runtime.settle_externally_merged_task(id)?]),
-        SettleMerged::All => runtime.settle_externally_merged_tasks(),
+        SettleMerged::Task { id } => Ok(vec![super::settle_externally_merged_task(runtime, id)?]),
+        SettleMerged::All => super::settle_externally_merged_tasks(runtime),
     })
     .map(Outcome::Settled)
 }

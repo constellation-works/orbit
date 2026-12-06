@@ -27,6 +27,92 @@ use crate::OrbitRuntime;
 use crate::app::run::{DEFAULT_JOB_FILES, is_default_job_name, shipped_job_spec};
 use crate::runtime::stored::locks::parse_task_ids;
 
+const MAX_CACHED_FORGE_REMOTES: usize = 16;
+
+static FORGE_REMOTE_CACHE: std::sync::Mutex<std::collections::VecDeque<CachedForgeRemote>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+
+struct CachedForgeRemote {
+    repo_root: std::path::PathBuf,
+    stamp: GitRemoteConfigStamp,
+    result: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConfigFileStamp {
+    path: std::path::PathBuf,
+    meta: Option<ConfigFileMeta>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConfigFileMeta {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GitRemoteConfigStamp {
+    dot_git: ConfigFileMeta,
+    files: Vec<ConfigFileStamp>,
+}
+
+impl GitRemoteConfigStamp {
+    fn capture(repo_root: &std::path::Path, env: &orbit_common::Env) -> Option<Self> {
+        for name in [
+            "GIT_CONFIG",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_COMMON_DIR",
+            "GIT_WORK_TREE",
+        ] {
+            if env.var(name).is_some() {
+                return None;
+            }
+        }
+        let dot_git_path = repo_root.join(".git");
+        let dot_git = config_file_meta(&dot_git_path).ok()??;
+        let (git_dir, common_dir) = resolve_git_dirs(&dot_git_path)?;
+        let mut paths = vec![common_dir.join("config")];
+        if git_dir != common_dir {
+            paths.push(git_dir.join("config.worktree"));
+        }
+        paths.push(std::path::PathBuf::from("/etc/gitconfig"));
+        let home = std::path::PathBuf::from(env.var("HOME")?);
+        paths.push(home.join(".gitconfig"));
+        if let Some(xdg) = env.var("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+            paths.push(std::path::PathBuf::from(xdg).join("git/config"));
+        } else {
+            paths.push(home.join(".config/git/config"));
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let meta = config_file_meta(&path).ok()?;
+            files.push(ConfigFileStamp { path, meta });
+        }
+        Some(Self { dot_git, files })
+    }
+
+    fn has_no_includes(&self) -> bool {
+        self.files.iter().all(|entry| {
+            if entry.meta.is_none() {
+                return true;
+            }
+            let Ok(bytes) = std::fs::read(&entry.path) else {
+                return false;
+            };
+            !contains_ascii_case_insensitive(&bytes, b"include")
+        })
+    }
+}
+
 /// The job a gate dispatches for one bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DeliveryRoute {
@@ -110,7 +196,15 @@ pub(crate) fn resolve_admitted_delivery_route(
 /// of the doubt and only a remote set that cannot reach a forge is refused.
 fn missing_forge_remote(rt: &OrbitRuntime) -> Option<String> {
     let repo_root = &rt.paths().repo_root;
-    let listed = match run_git(&orbit_common::Env::capture(), repo_root, &["remote", "-v"]) {
+    let env = orbit_common::Env::capture();
+    let config_stamp = GitRemoteConfigStamp::capture(repo_root, &env);
+    if let Some(stamp) = &config_stamp
+        && let Some(cached) = cached_forge_remote(repo_root, stamp)
+    {
+        return cached;
+    }
+    tracing::trace!(target: "orbit.core.pr_forge", "probe git remotes");
+    let listed = match run_git(&env, repo_root, &["remote", "-v"]) {
         Ok(output) if output.success => output.stdout,
         Ok(output) => {
             tracing::warn!(
@@ -128,6 +222,16 @@ fn missing_forge_remote(rt: &OrbitRuntime) -> Option<String> {
             return None;
         }
     };
+    let result = parse_missing_forge_remote(&listed);
+    if let Some(stamp) = config_stamp
+        && stamp.has_no_includes()
+    {
+        remember_forge_remote(repo_root, stamp, result.clone());
+    }
+    result
+}
+
+fn parse_missing_forge_remote(listed: &str) -> Option<String> {
     let mut remotes: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for line in listed.lines() {
         let Some((name, rest)) = line.split_once('\t') else {
@@ -163,6 +267,95 @@ fn missing_forge_remote(rt: &OrbitRuntime) -> Option<String> {
     Some(format!(
         "no remote of this checkout names a network host ({described})"
     ))
+}
+
+fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn resolve_git_dirs(dot_git: &std::path::Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let meta = std::fs::metadata(dot_git).ok()?;
+    if meta.is_dir() {
+        return Some((dot_git.to_path_buf(), dot_git.to_path_buf()));
+    }
+    let text = std::fs::read_to_string(dot_git).ok()?;
+    let target = text.lines().next()?.trim().strip_prefix("gitdir:")?.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let git_dir = if std::path::Path::new(target).is_absolute() {
+        std::path::PathBuf::from(target)
+    } else {
+        dot_git.parent()?.join(target)
+    };
+    let common_dir = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(rel) => {
+            let rel = rel.trim();
+            if rel.is_empty() {
+                git_dir.clone()
+            } else if std::path::Path::new(rel).is_absolute() {
+                std::path::PathBuf::from(rel)
+            } else {
+                git_dir.join(rel)
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => git_dir.clone(),
+        Err(_) => return None,
+    };
+    Some((git_dir, common_dir))
+}
+
+fn config_file_meta(path: &std::path::Path) -> std::io::Result<Option<ConfigFileMeta>> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    };
+    Ok(Some(ConfigFileMeta {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        dev,
+        #[cfg(unix)]
+        ino,
+    }))
+}
+
+fn cached_forge_remote(
+    repo_root: &std::path::Path,
+    stamp: &GitRemoteConfigStamp,
+) -> Option<Option<String>> {
+    let entries = FORGE_REMOTE_CACHE.lock().ok()?;
+    entries
+        .iter()
+        .find(|entry| entry.repo_root == repo_root && entry.stamp == *stamp)
+        .map(|entry| entry.result.clone())
+}
+
+fn remember_forge_remote(
+    repo_root: &std::path::Path,
+    stamp: GitRemoteConfigStamp,
+    result: Option<String>,
+) {
+    if let Ok(mut entries) = FORGE_REMOTE_CACHE.lock() {
+        entries.retain(|entry| entry.repo_root != repo_root);
+        entries.push_front(CachedForgeRemote {
+            repo_root: repo_root.to_path_buf(),
+            stamp,
+            result,
+        });
+        entries.truncate(MAX_CACHED_FORGE_REMOTES);
+    }
 }
 
 /// Jobs whose live runs hold the delivery slot of every task in their

@@ -1,4 +1,4 @@
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey;
 use time::Date;
 
@@ -72,7 +72,7 @@ fn refuses_a_tampered_manifest_and_an_unknown_signer() {
     // none of them signed the fixture.
     for key in TRUSTED_RELEASE_KEYS {
         assert!(
-            RsaPublicKey::from_public_key_pem(key.public_key_pem).is_ok(),
+            PublicKey::from_public_key_pem(key.public_key_pem).is_ok(),
             "{} must load, or every update would be refused",
             key.id
         );

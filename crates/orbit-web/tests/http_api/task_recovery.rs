@@ -1,4 +1,5 @@
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::ExternalRef;
 use orbit_types::task::TaskStatus;
 use serde_json::json;
@@ -6,16 +7,17 @@ use serde_json::json;
 use super::support::{Fixture, error_code, isolated};
 
 fn blocked(fixture: &Fixture, title: &str) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "recovery fixture".into(),
             status: Some(TaskStatus::Blocked),
             ..Default::default()
-        })
-        .unwrap()
-        .id
+        },
+    )
+    .unwrap()
+    .id
 }
 
 #[test]
@@ -44,7 +46,7 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
                 "authorization_denied",
             );
             assert_eq!(
-                fixture.runtime.get_task(&resume_id).unwrap().status,
+                task::get_task(&fixture.runtime, &resume_id).unwrap().status,
                 TaskStatus::Blocked
             );
 
@@ -62,9 +64,9 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
                 json!({"reason":"operator verified fix","discard_candidate":false}),
             );
             assert_eq!(resp.status().as_u16(), 200);
-            let task = fixture.runtime.get_task(&resume_id).unwrap();
+            let task = task::get_task(&fixture.runtime, &resume_id).unwrap();
             assert_eq!(task.status, TaskStatus::Backlog);
-            let history = fixture.runtime.get_task_history(&resume_id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &resume_id).unwrap();
             assert!(
                 history.iter().any(|e| e.by == "dashboard"
                     && e.event == "operator_requeued"
@@ -85,10 +87,12 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
                 .unwrap();
             assert_eq!(body["candidate_discarded"], json!(true));
             assert_eq!(
-                fixture.runtime.get_task(&discard_id).unwrap().status,
+                task::get_task(&fixture.runtime, &discard_id)
+                    .unwrap()
+                    .status,
                 TaskStatus::Backlog
             );
-            let history = fixture.runtime.get_task_history(&discard_id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &discard_id).unwrap();
             assert!(history.iter().any(|e| e.by == "dashboard"));
 
             // Settle on unmerged/no-PR task: typed refusal, unchanged.
@@ -104,7 +108,7 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
                     .contains("does not settle")
             );
             assert_eq!(
-                fixture.runtime.get_task(&settle_id).unwrap().status,
+                task::get_task(&fixture.runtime, &settle_id).unwrap().status,
                 TaskStatus::Blocked
             );
         },
@@ -119,17 +123,18 @@ fn settle_merged_settles_only_when_pr_merged() {
         || {
             let fixture = Fixture::new();
             let mk = |title: &str, pr: u64| {
-                fixture
-                    .runtime
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &fixture.runtime,
+                    TaskAddParams {
                         title: title.into(),
                         description: "settle fixture".into(),
                         status: Some(TaskStatus::Blocked),
                         external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
                         ..Default::default()
-                    })
-                    .unwrap()
-                    .id
+                    },
+                )
+                .unwrap()
+                .id
             };
             let merged_id = mk("merged", 42);
             let open_id = mk("open", 43);
@@ -158,7 +163,7 @@ fn settle_merged_settles_only_when_pr_merged() {
                     .contains("does not settle")
             );
             assert_eq!(
-                fixture.runtime.get_task(&open_id).unwrap().status,
+                task::get_task(&fixture.runtime, &open_id).unwrap().status,
                 TaskStatus::Blocked
             );
             let body: serde_json::Value = operator
@@ -172,10 +177,10 @@ fn settle_merged_settles_only_when_pr_merged() {
                 json!("03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9")
             );
             assert_eq!(
-                fixture.runtime.get_task(&merged_id).unwrap().status,
+                task::get_task(&fixture.runtime, &merged_id).unwrap().status,
                 TaskStatus::Done
             );
-            let history = fixture.runtime.get_task_history(&merged_id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &merged_id).unwrap();
             assert!(
                 history.iter().any(|e| e.by == "dashboard"),
                 "settle history names dashboard: {history:?}"

@@ -18,6 +18,7 @@ mod refreshed_head;
 mod support;
 
 use orbit_core::app::run::TaskAutoFixError;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -172,7 +173,7 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
         "a dashboard repair never gains merge authority the leaf lacked"
     );
     assert_eq!(input["out_of_run_auto_fix"]["drain_run_id"], Value::Null);
-    let history = fx.runtime.get_task_history(&leaf.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &leaf.task).unwrap();
     let recorded: Vec<Value> = history
         .iter()
         .filter(|entry| entry.event == "pr_auto_fix_out_of_run")
@@ -201,16 +202,17 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
     let clean = fx.stopped_leaf(126, "review", Shelf::Review);
     fx.blocked(&clean, "fff6", BOT, false, &[]);
     let closed = fx.stopped_leaf(127, "review", Shelf::Review);
-    let undelivered = fx
-        .runtime
-        .add_task(TaskAddParams {
+    let undelivered = task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "Never delivered".into(),
             description: "No delivery run of its own.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     for (task, completion_done, reason) in [
         (&held.task, true, "operator_hold"),
         (&opted_out.task, true, "opted_out"),
@@ -363,7 +365,7 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
         TaskStatus::Review,
         "the task returns to delivery"
     );
-    let history = fx.runtime.get_task_history(&leaf.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &leaf.task).unwrap();
     assert!(
         history
             .iter()
@@ -1219,8 +1221,7 @@ fn an_unrepaired_check_repair_hold_is_judged_on_its_newest_publication() {
         leaf
     };
     let admissions = |task: &str| {
-        fx.runtime
-            .get_task_history(task)
+        task::get_task_history(&fx.runtime, task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == PR_AUTO_FIX_ADMITTED_EVENT)
@@ -1532,6 +1533,7 @@ fn unknown_mergeability_on_the_newest_pull_request_does_not_defer_older_repairs(
 }
 
 struct EnvelopeSelections(Arc<AtomicUsize>);
+
 impl<S: tracing::Subscriber> Layer<S> for EnvelopeSelections {
     fn on_new_span(
         &self,
@@ -1551,13 +1553,15 @@ impl<S: tracing::Subscriber> Layer<S> for EnvelopeSelections {
 fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     let fx = fixture();
     for index in 0..64 {
-        fx.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &fx.runtime,
+            TaskAddParams {
                 title: format!("Closed history {index}"),
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let leaf = fx.stopped_leaf(112, "review", Shelf::Review);
     fx.blocked(&leaf, "newly-eligible-head", BOT, true, &[]);
@@ -1587,7 +1591,7 @@ fn idle_pass_reads_only_stopped_leaf_tasks_and_sees_new_candidates() {
     fx.finish(&malformed.run_id, JobRunState::Failed);
     let drain = fx.drain();
     // Warm the normal freshness proofs, outside the observed candidate query.
-    fx.runtime.list_task_metadata().unwrap();
+    task::list_task_metadata(&fx.runtime).unwrap();
     for _ in 0..2 {
         let selections = Arc::new(AtomicUsize::new(0));
         let subscriber =

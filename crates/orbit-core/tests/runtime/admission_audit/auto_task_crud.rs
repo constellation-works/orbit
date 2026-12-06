@@ -1,13 +1,12 @@
 //! Definition lookups stay confined to the workspace's auto-task directory.
 
+use orbit_common::OrbitError;
+use orbit_core::app::task;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::workflow::{DedupePolicy, auto_task_tag};
 use std::fs;
 use std::path::Path;
-
-use orbit_common::OrbitError;
-use orbit_types::workflow::{DedupePolicy, auto_task_tag};
 use tempfile::tempdir_in;
-
-use orbit_core::runtime::OrbitRuntime;
 
 use super::interval_params;
 
@@ -47,7 +46,7 @@ fn assert_lookup_refused(runtime: &OrbitRuntime, name: &str) {
 }
 
 fn task_count(runtime: &OrbitRuntime) -> usize {
-    runtime.list_tasks().expect("list tasks").len()
+    task::list_tasks(runtime).expect("list tasks").len()
 }
 
 #[test]
@@ -135,7 +134,7 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             "minted status for {}",
             definition.name
         );
-        let history = runtime.get_task_history(&task.id).expect("mint history");
+        let history = task::get_task_history(&runtime, &task.id).expect("mint history");
         let created = history
             .iter()
             .find(|entry| entry.event == "created")
@@ -181,7 +180,9 @@ fn implementation_mints_enter_proposed_including_legacy_workspace_forks() {
             }
         );
         assert_eq!(
-            runtime.get_task(&forked.id).expect("persisted mint").status,
+            task::get_task(&runtime, &forked.id)
+                .expect("persisted mint")
+                .status,
             forked.status
         );
         assert!(

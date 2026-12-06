@@ -1,6 +1,7 @@
 //! Recorded admission decisions reach both real CLI observation commands.
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{
     DrainAdmissionForecast, DrainAdmissionPass, DrainPassObservation, DrainPassOutcome,
@@ -51,8 +52,9 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
         let path = format!("{}.rs", ids.len());
         fs::write(fixture.work.join(&path), "fixture").unwrap();
         ids.push(
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: title.into(),
                     description: "Forecast observation fixture".into(),
                     acceptance_criteria: vec!["Observable".into()],
@@ -62,9 +64,10 @@ fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_write
                     complexity: TaskComplexity::Medium,
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap()
-                .id,
+                },
+            )
+            .unwrap()
+            .id,
         );
     }
     let id = "jrun-cli-forecast-observation";

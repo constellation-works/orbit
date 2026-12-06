@@ -18,6 +18,7 @@ use crate::app::review::gate::context::{
     reconcile_claimed_review_admission,
 };
 use crate::app::review::{apply_security_state_review, run_review_admission};
+use crate::app::task;
 
 /// Admit a reviewer for the committed, base-synchronized candidate.
 ///
@@ -76,8 +77,7 @@ fn refuse_unreviewed_mutation_proposals(
         .filter_map(Value::as_str);
     let mut unapplied = Vec::new();
     for task_id in task_ids {
-        let proposals = runtime
-            .unapplied_mutation_proposals(task_id)
+        let proposals = task::unapplied_mutation_proposals(runtime, task_id)
             .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
         unapplied.extend(
             proposals

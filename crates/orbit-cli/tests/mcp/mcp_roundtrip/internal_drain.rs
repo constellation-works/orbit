@@ -1,4 +1,5 @@
 //! Public retirement and the deterministic follower route through real stdio.
+
 use super::*;
 
 const OPERATIONS: &[&str] = &[
@@ -229,6 +230,7 @@ fn follower_internal_transport_reconciles_lost_admission_and_fences_claims() {
         FederatedMcpHost::new(
             vec![Destination::ssh("isolated-owner", machine)],
             Arc::new(SshDestinationProbe::new(
+                &orbit_common::Env::capture(),
                 caller.into(),
                 Duration::from_secs(30),
                 Duration::from_secs(30),

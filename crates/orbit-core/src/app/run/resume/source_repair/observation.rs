@@ -5,16 +5,37 @@ use orbit_types::workflow::{SuccessfulCheckpoint, pr_auto_fix_pushes};
 
 use super::proof::PublicationReads;
 use super::*;
+use crate::app::task;
 
 const MAX_HELD_RETRY_HOPS: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(super) enum PublicationMode {
+    Automatic,
+    Explicit { allow_base_only_merge: bool },
+}
 
 pub(super) fn observe_published_source(
     rt: &OrbitRuntime,
     source: JobRun,
     task: Task,
-    explicit: bool,
+    mode: PublicationMode,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-    observe_publication_checkpoints(rt, source, task, explicit, false, None)
+    let (explicit, allow_base_only_merge) = match mode {
+        PublicationMode::Automatic => (false, false),
+        PublicationMode::Explicit {
+            allow_base_only_merge,
+        } => (true, allow_base_only_merge),
+    };
+    observe_publication_checkpoints(
+        rt,
+        source,
+        task,
+        explicit,
+        false,
+        None,
+        allow_base_only_merge,
+    )
 }
 
 pub(super) fn observe_held_retry_source(
@@ -22,8 +43,17 @@ pub(super) fn observe_held_retry_source(
     source: JobRun,
     task: Task,
     lineage: &[String],
+    allow_base_only_merge: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-    observe_publication_checkpoints(rt, source, task, true, false, Some(lineage))
+    observe_publication_checkpoints(
+        rt,
+        source,
+        task,
+        true,
+        false,
+        Some(lineage),
+        allow_base_only_merge,
+    )
 }
 
 /// [`observe_published_source`] for an operator requeue of the
@@ -43,6 +73,7 @@ pub(super) fn observe_escalated_publication_with(
         source,
         task,
         true,
+        false,
         PublicationReads {
             explicit: false,
             held_retry_lineage: None,
@@ -193,12 +224,14 @@ fn observe_publication_checkpoints(
     explicit: bool,
     escalation_requeue: bool,
     held_retry_lineage: Option<&[String]>,
+    allow_base_only_merge: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
     observe_publication_checkpoints_with(
         rt,
         source,
         task,
         escalation_requeue,
+        allow_base_only_merge,
         PublicationReads {
             explicit,
             held_retry_lineage,
@@ -213,6 +246,7 @@ fn observe_publication_checkpoints_with(
     source: JobRun,
     task: Task,
     escalation_requeue: bool,
+    allow_base_only_merge: bool,
     reads: PublicationReads<'_>,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
     let PublicationReads {
@@ -255,8 +289,8 @@ fn observe_publication_checkpoints_with(
         && !inline
         && source.state == JobRunState::Failed
         && matches!(
-            rt.recorded_final_recovery_with(task_id, source_id, history)?,
-            Some(crate::application::task::FinalRecoveryOutcome::Escalated { .. })
+            task::recorded_final_recovery_with(rt, task_id, source_id, history)?,
+            Some(crate::app::task::FinalRecoveryOutcome::Escalated { .. })
         )
         && source
             .input
@@ -281,6 +315,7 @@ fn observe_publication_checkpoints_with(
             base_branch: &proof.base_branch,
             number: &proof.number,
             allow_missing_branch: false,
+            allow_base_only_merge,
             certified_tip: proof.certified_tip.as_ref(),
             preserved_review_tip: proof.preserved_review_tip.as_ref(),
         },
@@ -325,7 +360,7 @@ pub(super) fn read_git_observation(
     completion: bool,
 ) -> Result<String, OrbitError> {
     use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within};
-    let timeout = if args.first() == Some(&"ls-remote") {
+    let timeout = if matches!(args.first(), Some(&"ls-remote" | &"fetch")) {
         GIT_REMOTE_TIMEOUT
     } else {
         GIT_LOCAL_TIMEOUT

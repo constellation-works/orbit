@@ -46,10 +46,10 @@ use crate::app::agent::record::spec_documents;
 use crate::app::agent::score::{Denominator, Occurrence, Stat, Tally, number};
 use crate::app::agent::{AgentFacts, WindowBounds};
 use crate::app::codebase::PilotRun;
+use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
 use crate::app::task::pilot::warning_hold_findings;
+use crate::app::task::{self, LegacyBlockedTriageDisposition};
 use crate::application::statistics;
-use crate::application::task::BLOCKED_TASK_TRIAGED_EVENT;
-use crate::application::task::blocked_recovery::{self, LegacyBlockedTriageDisposition};
 
 /// The actor that writes task-pilot receipts.
 const PILOT_ACTOR: &str = "task-pilot";
@@ -436,7 +436,7 @@ fn decision_triage(
     comments: &[TaskComment],
 ) -> bool {
     entry.event == BLOCKED_TASK_TRIAGED_EVENT
-        && blocked_recovery::decode_blocked_task_triaged(entry, history, comments)
+        && task::decode_blocked_task_triaged(entry, history, comments)
             .is_some_and(|record| record.disposition == LegacyBlockedTriageDisposition::Decision)
 }
 

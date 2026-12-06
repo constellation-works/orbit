@@ -23,8 +23,8 @@ use std::fs;
 use std::marker::PhantomData;
 
 use crate::driver::file::policy_def_store::{PolicyDefDir, PolicyDefDirs};
+use crate::driver::file::yaml::write_yaml_atomic_with;
 use crate::file_store::{FileSnapshot, FileTx};
-use crate::fs::yaml::write_yaml_atomic_with;
 
 /// Concrete policy definition repository scoped to a [`FileSnapshot`]
 /// (read-only) or a [`FileTx`] (read-write).

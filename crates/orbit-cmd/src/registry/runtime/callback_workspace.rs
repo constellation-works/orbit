@@ -5,7 +5,7 @@ use orbit_tools::plugin::resolve_plugin_callback;
 use std::path::Path;
 
 use super::RegisteredRuntimeFactory;
-use super::selection::canonical_or_original;
+use super::selection::canonical_path;
 
 /// Refuse a plugin callback selecting a checkout outside its backend sandbox.
 ///
@@ -32,8 +32,7 @@ pub fn refuse_cli_callback_workspace(
             .ok()
     });
     if bound.as_ref().is_some_and(|bound| {
-        canonical_or_original(&bound.checkout.orbit_dir)
-            == canonical_or_original(&selected.checkout.orbit_dir)
+        canonical_path(&bound.checkout.orbit_dir) == canonical_path(&selected.checkout.orbit_dir)
     }) {
         return Ok(());
     }

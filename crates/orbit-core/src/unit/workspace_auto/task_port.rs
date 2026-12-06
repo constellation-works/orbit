@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::drains::read_live_leaf_runs;
 use crate::OrbitRuntime;
-use crate::application::task::TaskWorkspaceAutoPort;
+use crate::app::task::TaskWorkspaceAutoPort;
 
 /// Adapter binding [`TaskWorkspaceAutoPort`] to workspace auto's live leaf
 /// reads.

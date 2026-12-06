@@ -1,5 +1,6 @@
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
@@ -13,15 +14,16 @@ fn fix_pr_refuses_with_typed_codes_without_starting_a_run() {
         "task_auto_fix::fix_pr_refuses_with_typed_codes_without_starting_a_run",
         || {
             let fixture = Fixture::new();
-            let task = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "in review without a delivery".into(),
                     description: "fix PR refusal fixture".into(),
                     status: Some(TaskStatus::Review),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let uri = |id: &str| format!("/api/tasks/{id}/auto-fix?workspace=ws_http_fixture");
             let before =
                 orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
@@ -64,7 +66,7 @@ fn fix_pr_refuses_with_typed_codes_without_starting_a_run() {
                 "a refused Fix PR must not persist a run"
             );
             assert_eq!(
-                fixture.runtime.get_task(&task.id).unwrap().status,
+                task::get_task(&fixture.runtime, &task.id).unwrap().status,
                 TaskStatus::Review
             );
         },

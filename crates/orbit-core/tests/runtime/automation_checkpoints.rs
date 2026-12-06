@@ -1,5 +1,3 @@
-use std::process::Command;
-
 use chrono::{DateTime, Utc};
 use orbit_common::{process, test_env};
 use orbit_store::Store;
@@ -8,6 +6,7 @@ use orbit_types::workflow::automation::{
     Delivery as AutomationDelivery, DeliveryTrigger, SourceRevision,
     recovery::{AutomationStall, CoverageDebt, RecoveryRecord, ResetRecord},
 };
+use std::process::Command;
 
 //  Automation checkpoints through public composition, a separate store area
 //  from task admission and readiness. Mutable fixtures run in isolated children.

@@ -18,14 +18,15 @@ use super::super::cluster::FailureCluster;
 use super::super::fields::value_string;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::sweep_filing::bounded_error;
-use crate::unit::sweep_filing::ci_failure::evidence::DeferredFailure;
+use crate::unit::sweep_filing::ci_failure::evidence::{CapturedFailure, DeferredFailure};
 
 /// Current failures split by checkout: the landing failures left to file, the
 /// task-branch failures retained on their owner, and the branch failures
 /// with no owner.
 pub(super) struct BranchPartition {
-    pub(super) complete: Vec<Value>,
+    pub(super) complete: Vec<CapturedFailure>,
     pub(super) branch_observations: Vec<(String, Value)>,
     pub(super) excluded_branch_failures: Vec<Value>,
 }
@@ -43,30 +44,30 @@ struct CiCompilerObservation {
 pub(super) fn partition_branch_failures(
     runtime: &OrbitRuntime,
     evidence: &Value,
-    complete: Vec<Value>,
+    complete: Vec<CapturedFailure>,
     deferred: &mut Vec<DeferredFailure>,
 ) -> BranchPartition {
     // Recheck old/replayed snapshots too: ref_kind and the PR/event head alone
     // do not prove the failing checkout belongs to a landing branch.
     let (complete, branch_failures): (Vec<_>, Vec<_>) = complete
         .into_iter()
-        .partition(|failure| landing_checkout(evidence, failure));
+        .partition(|failure| landing_checkout(evidence, &failure.row));
     let mut branch_observations = Vec::new();
     let mut excluded_branch_failures = Vec::new();
     for failure in branch_failures {
         let Some(owner) = task_branch_owner(
             &runtime.settings().pr_settings().conventions.branch_name,
-            &failure,
+            &failure.row,
         ) else {
-            excluded_branch_failures.push(failure);
+            excluded_branch_failures.push(failure.row);
             continue;
         };
-        match runtime.get_task(&owner) {
-            Ok(_) => branch_observations.push((owner, failure)),
+        match task::get_task(runtime, &owner) {
+            Ok(_) => branch_observations.push((owner, failure.row)),
             Err(error) => deferred.push(DeferredFailure {
                 row: json!({
-                    "run_id": failure.get("run_id"), "job_id": failure.get("job_id"),
-                    "head_branch": failure.get("head_branch"), "retryable": true,
+                    "run_id": failure.row.get("run_id"), "job_id": failure.row.get("job_id"),
+                    "head_branch": failure.row.get("head_branch"), "retryable": true,
                 }),
                 reasons: vec![
                     CiRetryableError::new(
@@ -74,8 +75,8 @@ pub(super) fn partition_branch_failures(
                         CiErrorOperation::TaskBranchOwner,
                         bounded_error(&error.to_string()),
                     )
-                    .with_run_id(failure.get("run_id"))
-                    .with_job_id(failure.get("job_id")),
+                    .with_run_id(failure.row.get("run_id"))
+                    .with_job_id(failure.row.get("job_id")),
                 ],
             }),
         }
@@ -130,9 +131,10 @@ pub(super) fn retain_compiler_observations(
 ) -> Result<Vec<Value>, OrbitError> {
     let mut deferred = Vec::new();
     for run in &cluster.runs {
+        let row = &run.row;
         let observation = CiCompilerObservation {
-            run_id: value_string(run, "run_id"),
-            run_url: value_string(run, "url"),
+            run_id: value_string(row, "run_id"),
+            run_url: value_string(row, "url"),
             checkout: cluster.tested_commit.clone(),
             failure_key: cluster.failure_key.clone(),
         };
@@ -146,11 +148,10 @@ pub(super) fn retain_compiler_observations(
             "CI compiler observation: run `{}` {}; checkout `{}`; exact failure key `{CI_FAILURE_KEY_TAG_PREFIX}{}`.",
             observation.run_id, observation.run_url, observation.checkout, observation.failure_key,
         );
-        let already_commented = runtime
-            .get_task_comments(owner)?
+        let already_commented = task::get_task_comments(runtime, owner)?
             .iter()
             .any(|comment| comment.message == message);
-        let artifact = runtime.get_task_artifact(owner, &path)?;
+        let artifact = task::get_task_artifact(runtime, owner, &path)?;
         if let Some(artifact) = &artifact {
             let stored: CiCompilerObservation = serde_json::from_slice(&artifact.content)
                 .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
@@ -166,9 +167,9 @@ pub(super) fn retain_compiler_observations(
             continue;
         }
         let comment = (!already_commented).then_some(message);
-        let outcome = retain_owner_receipt(runtime, owner, run, path.clone(), content, comment)?;
+        let outcome = retain_owner_receipt(runtime, owner, row, path.clone(), content, comment)?;
         if matches!(outcome, BranchObservationOutcome::Deferred { .. }) {
-            deferred.push(claimed_entry(owner, run, &path));
+            deferred.push(claimed_entry(owner, row, &path));
         }
     }
     Ok(deferred)

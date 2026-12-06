@@ -1,4 +1,5 @@
 //! Search query arguments derive from the operation spec; reindex remains local maintenance.
+
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::OrbitError;
 use orbit_common::governance::{operation::OperationVerb, search::SearchVerb};
@@ -34,16 +35,12 @@ impl SearchCommand {
 
 impl Args for SearchCommand {
     fn augment_args(cmd: Command) -> Command {
-        let mut cmd =
-            augment_operation_args(cmd.next_display_order(Some(1)), SearchVerb::Query.spec())
-                .subcommand_precedence_over_arg(true)
-                .mut_arg("query", |arg| arg.value_name("query"));
-        // These flags have always been inherited by the maintenance subcommand.
-        for name in ["kind", "limit", "tag", "all", "status"] {
-            cmd = cmd.mut_arg(name, |arg| arg.global(true));
-        }
+        let cmd = augment_operation_args(cmd.next_display_order(Some(1)), SearchVerb::Query.spec())
+            .subcommand_precedence_over_arg(true)
+            .mut_arg("query", |arg| arg.value_name("query"));
         SearchSubcommand::augment_subcommands(cmd)
     }
+
     fn augment_args_for_update(cmd: Command) -> Command {
         Self::augment_args(cmd)
     }
@@ -53,6 +50,27 @@ impl FromArgMatches for SearchCommand {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         let spec = SearchVerb::Query.spec();
         let command = if matches.subcommand().is_some() {
+            for name in [
+                "kind",
+                "limit",
+                "tag",
+                "all",
+                "status",
+                "scope",
+                "origin",
+                "applies_to",
+                "offset",
+            ] {
+                if matches.value_source(name) == Some(clap::parser::ValueSource::CommandLine) {
+                    return Err(clap::Error::raw(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        format!(
+                            "--{} cannot be used with search reindex",
+                            name.replace('_', "-")
+                        ),
+                    ));
+                }
+            }
             Some(SearchSubcommand::from_arg_matches(matches)?)
         } else {
             None
@@ -65,6 +83,7 @@ impl FromArgMatches for SearchCommand {
             command,
         })
     }
+
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())
@@ -162,8 +181,8 @@ fn search_table(results: &[Value]) -> crate::output::common::table::Table {
             );
         }
         row.extend([
-            hit.get("id")
-                .or_else(|| hit.get("path"))
+            hit.get("canonical_id")
+                .or_else(|| hit.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
@@ -186,12 +205,6 @@ fn field(hit: &Value, key: &str) -> String {
 }
 
 fn match_text(hit: &Value) -> String {
-    if let Some(field) = hit["best_field"].as_str() {
-        let score = hit["score"]
-            .as_f64()
-            .map(|score| format!(" score={score:.4}"));
-        return format!("best={field}{}", score.unwrap_or_default());
-    }
     hit["matched_by"]
         .as_array()
         .map(|matched| {

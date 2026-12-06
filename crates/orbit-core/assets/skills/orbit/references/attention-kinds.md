@@ -46,7 +46,9 @@ Workflows are told apart by the provider's workflow id, so two workflow files th
 
 A workflow whose runs on the current head are all still pending is decided by its newest completed run on the base branch visible in the 100-run branch listing, whatever head it ran on, so a base that keeps landing while red stays red behind its pending newest head, and a newer green completion clears it; `detail.reported_head_sha` names the run's head and `detail.base_head_sha` the current head.
 
-If the listing is full and has no usable completion for a current-head pending workflow, Orbit reports a workflow-specific degraded entry with code `source_unavailable` because relevant history may extend beyond the listing.
+When the 100-run branch listing is full and a workflow pending on the current head has no completed result in that listing, Orbit issues one filtered follow-up per such workflow — its newest completed runs on the base branch by numeric workflow id — within the same 10-second source deadline, then re-decides candidates over the combined runs. A usable recovered completion clears the degradation: a newer green completion clears the item and a `failure`/`timed_out` reports the recovered run. Recovered runs join the cached 60-second listing, so a cached read reuses them without a provider call.
+
+If no usable completion is recovered, the workflow gets a workflow-specific degraded entry with code `source_unavailable`. Its `subject` uses the same key as workflow grouping: `id:<workflow_id>` for any supplied workflow ID, numeric or nonnumeric; `name:<workflow>` when the ID is absent but the workflow name is present; or `run:<run_id>` when neither is present. A filtered lookup is attempted only when the workflow ID is numeric. The degraded entry remains when no numeric ID is available, the deadline expires first, or the filtered read fails or returns no qualifying completed run (matching ID and branch, with conclusion, run ID and timestamp).
 
 A workflow with no run on the current head is not decided: an older head's result alone is not current, and pending or unknown observations are never green. The deciding run of a workflow that failed or timed out is high severity and critical after both age thresholds. Its `since` is that run's `updated_at`, or its `created_at` when the provider supplies no usable update time. `detail.since_source` names the field used (`updated_at` or `created_at`), and `detail.since_is_proxy: true` labels it an onset-time proxy, not an exact completion timestamp.
 
@@ -87,11 +89,17 @@ owner before reconciliation or a run beyond its bound:
 - a run that declares
   no bound is stuck beyond 120 minutes.
 
-Either cause also carries `detail.current_step_id` and `detail.current_step_status`: the id
-and state of the latest step the run has recorded, so you can tell an active run from an
-abandoned one without the operator-only `orbit.run` show. A step is recorded when it ends, so
-this is the last finished step, and the step now in flight is not yet named. Both are null
-when the run has recorded no step. No step output or log text is included.
+Each item carries `detail.owner_liveness`: `alive`, `stopped`, or `unknown`.
+`unknown` means the owner cannot be judged here, including a foreign PID
+namespace or an unavailable platform probe; it is not evidence of either life
+or death. The cause and recovery advice remain unchanged.
+
+`detail.current_step_id` and `detail.current_step_status` name the latest
+recorded step and its state. `current_step_source` is `step_row` for a persisted
+step row, `audit` when no step row exists but the run's step-lifecycle audit
+trail records a step (with null status while still in flight), or `none` when no
+step is recorded (both fields null). No step is inferred, and no step output or
+log text is included.
 
 Linux uses
 `/proc` start identity with PID-namespace fencing; macOS uses libproc with a bounded `ps`
@@ -130,6 +138,8 @@ Severity starts at medium and follows the age-bump ladder; `detail` carries `sta
 
 When the workspace's resident cycle routine is disabled, the stall reason names that routine as the cause, `detail` carries `cycle_routine_disabled` and `cycle_routine_name`, and `next` instead suggests `orbit.routine.control` toggling that routine to enabled (no `reason` needed), since a `wake` cannot fire a cycle while the routine is off.
 
+`resident_stalled` also covers a configured standing seat that the shift keeper could not fill (`detail.kind: "seat_unfilled"`, `refs.seat`, `detail.stall`, `detail.crew`, `detail.last_attempt_at`), suggesting `orbit.resident.show` on the seat and `orbit.resident.control` `pause` as the follow-up.
+
 ## Tripped routines
 
 `routine_tripped` reports a routine whose circuit breaker is open on this host: its last three fires failed with the same error class, so the sweep stopped firing it. It is default-selected, high severity, and each checkout reports the routines its workspace defines. `detail` carries `error_class`, `last_run_id`, `trips` and `next_trial_at`; `since` is the trip time.
@@ -154,7 +164,7 @@ With a hold recorded the item is low and stays low however old it is; `reason` i
 
 ## Provider-limit waits
 
-`provider_limit_wait` lists a `backlog` task that no live executor takes because the crew it would run as is over a provider usage limit. It is the wait owner readiness reports as `provider_limit`: an executor that declared what it can run in the last ten minutes holds the crew back for a live limit, and none of them could run the crew, or another member of its pool when the crew was drawn from one. With no drain of its own, the owner's own readings count as one more executor. Only the workspace owner reports it; a replica degrades it like the other task-level kinds.
+`provider_limit_wait` lists a `backlog` task that no live executor takes because the crew it would run as is over a provider usage limit. It is the wait owner readiness reports as `provider_limit`: an executor holding the crew back for a live limit, where none of the live executors could run the crew, or another member of its pool when the crew was drawn from one. A follower executor is live when it declared what it can run in the last ten minutes; the owner's declaration is live only while it is that fresh and its declaring drain run is still running, so a fresh declaration from a stopped owner drain does not count. With no live census row of its own, the owner's current readings count as one more executor. Only the workspace owner reports it; a replica degrades it like the other task-level kinds.
 
 It appears only once the task has waited at least an hour since it became ready and the limit resets more than an hour later. `ready` means it moved to `backlog`, its last dependency finished or its `not_before` passed. A shorter wait, or one whose reset is within the hour, raises nothing. A task tagged `no-drain`, scheduled ahead or with unfinished dependencies is not listed.
 

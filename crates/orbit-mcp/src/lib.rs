@@ -23,6 +23,7 @@ mod error;
 pub mod federated;
 mod internal_drain;
 mod listener;
+mod name_map;
 mod presentation_definition;
 mod remote;
 mod stdio_session;
@@ -37,6 +38,7 @@ use std::sync::Arc;
 pub use adapter::OrbitToolServer;
 pub use internal_drain::{INTERNAL_DRAIN_PROTOCOL, internal_drain_name};
 pub use listener::{DEFAULT_MCP_LISTEN_PORT, ListenerExposure, McpListener};
+pub use orbit_tools::validate_family_action;
 pub use remote::{
     FEDERATED_DESTINATION_WORKSPACE_LIST_TOOL, HostFacts, McpServerIdentity, McpSessionAuthority,
     RemoteProxyArgs, WORKSPACE_LIST_INCLUDE_CREWS, canonical_mcp_tool_definitions,
@@ -165,6 +167,7 @@ pub async fn serve_stdio_with_context(
         server,
         stdio_session::resumed_session(env),
         stdio_session::lifecycle_interval(env),
+        env,
     )
     .await
 }
@@ -182,6 +185,7 @@ pub async fn serve_internal_drain_stdio(
         server,
         stdio_session::resumed_session(env),
         stdio_session::lifecycle_interval(env),
+        env,
     )
     .await
 }

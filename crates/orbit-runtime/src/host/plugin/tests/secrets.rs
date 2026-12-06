@@ -5,6 +5,20 @@ use crate::host::plugin::paths::plugin_secret_store_dir;
 use crate::host::plugin::sandbox_mask::PLUGIN_MASK_SENTINEL_FILE;
 use crate::host::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
+/// Restores a directory's mode on drop so a failed assertion still lets the
+/// tempdir clean up.
+#[cfg(unix)]
+struct RestoreMode(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
 fn value(text: &str) -> PluginSecretValue {
     PluginSecretValue::new(text.to_string()).expect("valid secret value")
 }
@@ -135,4 +149,153 @@ fn masked_store_stays_unreadable() {
         store.list("demo").is_err(),
         "listing a masked store is refused"
     );
+}
+
+#[test]
+fn directory_entries_are_synced_after_create_and_final_removal_under_lock() {
+    use fs2::FileExt;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    // The global root exists, below an ancestor that can be traversed but not
+    // opened: syncing stops at the global root and never reaches it.
+    let guarded = root.path().join("guarded");
+    let global_root = guarded.join("global");
+    orbit_common::fs::io::create_private_dir_all(&global_root).expect("global root");
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o111))
+            .expect("traverse-only ancestor");
+        RestoreMode(guarded.clone())
+    };
+    let store = PluginSecretStore::new(&global_root);
+    let dir = plugin_secret_store_dir(&global_root);
+    let file = dir.join("demo.json");
+    let lock = dir.join("demo.lock");
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let observed_file = file.clone();
+    let observed_lock = lock.clone();
+    crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+        let lock_file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&observed_lock)
+            .expect("plugin lock exists");
+        assert!(
+            lock_file.try_lock_exclusive().is_err(),
+            "plugin lock is held"
+        );
+        captured
+            .borrow_mut()
+            .push((path.to_path_buf(), observed_file.exists()));
+    })));
+
+    let first = store.put("demo", "token", &value("secret")).expect("put");
+    let create = events.replace(Vec::new());
+    // Bottom-up through the directories this write created, ending at the
+    // deepest one that already existed.
+    let expected: Vec<_> = dir
+        .ancestors()
+        .take_while(|path| *path != global_root)
+        .map(std::path::Path::to_path_buf)
+        .chain(std::iter::once(global_root.clone()))
+        .collect();
+    assert!(
+        expected.len() >= 3,
+        "the first write creates several levels"
+    );
+    assert_eq!(
+        create.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
+    assert!(
+        create.iter().all(|(_, exists)| *exists),
+        "rename precedes directory syncs"
+    );
+
+    let swap = store
+        .compare_and_swap("demo", "token", &value("rotated"), Some(&first))
+        .expect("compare and swap");
+    assert!(matches!(
+        swap,
+        crate::host::plugin::secrets::PluginSecretSwap::Applied { .. }
+    ));
+    assert_eq!(
+        events.replace(Vec::new()),
+        vec![(dir.clone(), true)],
+        "an existing store syncs only its own directory"
+    );
+
+    assert!(store.remove("demo", "token").expect("remove"));
+    assert_eq!(
+        events.replace(Vec::new()),
+        vec![(dir, false)],
+        "unlink precedes directory sync"
+    );
+    assert!(!store.remove("demo", "token").expect("absent removal"));
+    assert!(events.borrow().is_empty());
+    crate::host::plugin::secrets::observe_secret_syncs(None);
+}
+
+#[test]
+fn first_noop_publishes_directories_before_later_put() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    for stale_swap in [false, true] {
+        let root = tempfile::tempdir().expect("tempdir");
+        let guarded = root.path().join("guarded");
+        let global_root = guarded.join("global");
+        orbit_common::fs::io::create_private_dir_all(&global_root).expect("global root");
+        #[cfg(unix)]
+        let _restore = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&guarded, std::fs::Permissions::from_mode(0o111))
+                .expect("traverse-only ancestor");
+            RestoreMode(guarded.clone())
+        };
+        let store = PluginSecretStore::new(&global_root);
+        let dir = plugin_secret_store_dir(&global_root);
+        let file = dir.join("demo.json");
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let captured = Rc::clone(&events);
+        let observed_file = file.clone();
+        crate::host::plugin::secrets::observe_secret_syncs(Some(Box::new(move |path| {
+            captured
+                .borrow_mut()
+                .push((path.to_path_buf(), observed_file.exists()));
+        })));
+        if stale_swap {
+            assert!(matches!(
+                store
+                    .compare_and_swap("demo", "token", &value("secret"), Some("stale"))
+                    .expect("stale swap"),
+                crate::host::plugin::secrets::PluginSecretSwap::Stale { .. }
+            ));
+        } else {
+            assert!(!store.remove("demo", "token").expect("absent removal"));
+        }
+        store.put("demo", "token", &value("secret")).expect("put");
+        let events = events.borrow();
+        let expected: Vec<_> = dir
+            .ancestors()
+            .take_while(|path| *path != global_root)
+            .map(std::path::Path::to_path_buf)
+            .chain(std::iter::once(global_root.clone()))
+            .collect();
+        assert_eq!(
+            events.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+            expected
+                .iter()
+                .chain(std::iter::once(&dir))
+                .collect::<Vec<_>>()
+        );
+        assert!(events[..expected.len()].iter().all(|(_, exists)| !exists));
+        assert!(events.last().expect("put sync").1);
+        drop(events);
+        crate::host::plugin::secrets::observe_secret_syncs(None);
+    }
 }

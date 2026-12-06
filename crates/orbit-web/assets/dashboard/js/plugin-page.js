@@ -24,7 +24,7 @@ import {
   captureWorkspaceVisit,
   currentHostToken,
   el,
-  escCloseButton,
+  openModalDialog,
   getHost,
   getWorkspaceRevision,
   hostWriteRefusal,
@@ -759,17 +759,8 @@ function prettyInput(input) {
 // only on Run; Cancel, Escape, dismissal or the frame going away resolve
 // false. Every line it shows comes from the server's check, not the page.
 function confirmPageAction(checked) {
-  if (typeof document === "undefined" || typeof document.createElement !== "function") {
-    return Promise.resolve(false);
-  }
-  const dialog = document.createElement("dialog");
-  if (!dialog || typeof dialog.showModal !== "function") return Promise.resolve(false);
-  return new Promise((resolve) => {
-    dialog.className = "plugin-action-dialog dialog-surface";
-    dialog.setAttribute("aria-labelledby", "plugin-action-heading");
-    dialog.setAttribute("aria-describedby", "plugin-action-body");
-    const title = el("h3", { text: "Run a plugin action?" });
-    title.id = "plugin-action-heading";
+  let arm;
+  return openModalDialog({ title: "Run a plugin action?", className: "plugin-action-dialog", fallback: () => false, build: settle => {
     const plugin = checked.version ? `${checked.plugin} v${checked.version}` : String(checked.plugin || "");
     const facts = el("dl", { class: "plugin-action-facts" }, [
       el("dt", { text: "Plugin" }),
@@ -792,61 +783,16 @@ function confirmPageAction(checked) {
       }),
     );
     const copy = el("div", { class: "dialog-body" }, children);
-    copy.id = "plugin-action-body";
     const runButton = el("button", { class: "action ship", text: "Run", type: "button" });
     const cancelButton = el("button", { class: "action cancel", text: "Cancel", type: "button" });
     runButton.disabled = true;
     const actions = el("div", { class: "plugin-action-actions dialog-actions" }, [runButton, cancelButton]);
-    const closeButton = escCloseButton("Cancel (Esc)", { onClick: () => settle(false) });
-    dialog.append(el("header", { class: "dialog-header" }, [title, closeButton]), copy, actions);
-    const previouslyFocused = document.activeElement;
-    let settled = false;
-    const arm = setTimeout(() => { runButton.disabled = false; }, ACTION_ARM_MS);
-    const onDocumentEscape = (event) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      settle(false);
-    };
-    const settle = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(arm);
-      openActionDialog = null;
-      document.removeEventListener("keydown", onDocumentEscape, true);
-      if (dialog.open) dialog.close();
-      dialog.remove();
-      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
-        previouslyFocused.focus();
-      }
-      resolve(value);
-    };
+    arm = setTimeout(() => { runButton.disabled = false; }, ACTION_ARM_MS);
     openActionDialog = settle;
-    // Only a trusted click from the operator runs the action.
-    runButton.addEventListener("click", (event) => {
-      if (!event.isTrusted || runButton.disabled) return;
-      settle(true);
-    });
+    runButton.addEventListener("click", event => { if (event.isTrusted && !runButton.disabled) settle(true); });
     cancelButton.addEventListener("click", () => settle(false));
-    dialog.addEventListener("cancel", (event) => {
-      event.preventDefault();
-      settle(false);
-    });
-    dialog.addEventListener("close", () => settle(false));
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
-      const controls = [closeButton, runButton, cancelButton].filter((node) => !node.disabled);
-      if (!controls.length) return;
-      const active = document.activeElement;
-      if (event.shiftKey ? active === controls[0] : active === controls[controls.length - 1]) {
-        event.preventDefault();
-        (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
-      }
-    });
-    document.addEventListener("keydown", onDocumentEscape, true);
-    document.body.appendChild(dialog);
-    dialog.showModal();
-    cancelButton.focus();
-  });
+    return { body: copy, actions, initialFocus: cancelButton };
+  } }).then(value => { clearTimeout(arm); openActionDialog = null; return Boolean(value); });
 }
 
 async function relayToolCall(frame, meta, id, tool, input) {

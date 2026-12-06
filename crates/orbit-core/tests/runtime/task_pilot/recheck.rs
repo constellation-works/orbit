@@ -7,7 +7,8 @@
 //! same revision proof as a full assessment. Each fallback to a full pilot
 //! is recorded with its reason.
 
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 
 use super::*;
@@ -30,16 +31,18 @@ fn assessment(task_id: &str) -> Value {
 
 impl Workspace {
     pub(super) fn recheck_task(&self, title: &str) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Update the fixture readme for {title}."),
                 acceptance_criteria: vec!["The readme names the fixture.".into()],
                 plan: "Inspect README.md.".into(),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     pub(super) fn prepare_with(&self, task_id: &str, extra: Value) -> Value {
@@ -65,7 +68,7 @@ impl Workspace {
 
     /// The newest task-pilot receipt: its operation id and audit.
     pub(super) fn latest_receipt(&self, task_id: &str) -> (String, Value) {
-        let comments = self.runtime.get_task_comments(task_id).unwrap();
+        let comments = task::get_task_comments(&self.runtime, task_id).unwrap();
         let comment = comments
             .iter()
             .rev()
@@ -87,9 +90,7 @@ impl Workspace {
     }
 
     fn update(&self, task_id: &str, params: TaskUpdateParams) {
-        self.runtime
-            .update_task_as_human(task_id, params, "fixture".into())
-            .unwrap();
+        task::update_task_as_human(&self.runtime, task_id, params, "fixture".into()).unwrap();
     }
 }
 
@@ -225,7 +226,7 @@ fn a_recheck_keeps_untouched_fields_and_records_its_verdicts() {
         ] {
             assert!(kept.contains(&json!(field)), "{field}: {recorded}");
         }
-        let stored = workspace.runtime.get_task(&task.id).unwrap();
+        let stored = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(stored.context_files, ["file:README.md"]);
         assert_eq!(
             stored.complexity,
@@ -499,13 +500,13 @@ fn an_already_landed_hold_is_a_holding_finding() {
 /// the verdict-only result applies, the original receipt keeps the verified
 /// record, and a fresh invalid drop is still rejected.
 fn a_recheck_does_not_replay_a_prior_evidence_drop() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
 
     let workspace = Workspace::new();
     workspace.commit_file("guide.md", "fixture guide\n", "add guide");
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "evidence drop recheck".into(),
             description: "Update the fixture readme.".into(),
             acceptance_criteria: vec!["The readme names the fixture.".into()],
@@ -514,8 +515,9 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
             tags: vec!["code-review".into()],
             context_files: vec!["file:README.md".into(), "file:guide.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 
     // The first assessment keeps the edit target and drops verified
     // read-only evidence with an explicit inspection reason.
@@ -526,7 +528,9 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
     let applied = workspace.apply_tasks(&prepared, vec![first]);
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().context_files,
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"]
     );
     let (_, first_audit) = workspace.latest_receipt(&task.id);
@@ -576,7 +580,9 @@ fn a_recheck_does_not_replay_a_prior_evidence_drop() {
         "{audit}"
     );
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().context_files,
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"]
     );
 }

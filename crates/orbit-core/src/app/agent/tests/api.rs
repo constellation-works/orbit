@@ -630,6 +630,52 @@ fn grade(assessments: Vec<PilotAssessment>) -> Vec<Graded> {
 }
 
 #[test]
+fn pilot_warning_only_row_below_support_is_unjudged() {
+    use crate::app::agent::role::pilot_warnings::{Assessment, Outcome, Warnings};
+
+    let now = Utc::now();
+    let at = plus_minutes(now, -30);
+    let mut tasks: Vec<TaskFacts> = (0..3)
+        .map(|index| minimal_task(&format!("warning-only-{index}"), at))
+        .collect();
+    for task in &mut tasks {
+        task.warnings = Warnings {
+            assessments: vec![Assessment {
+                at,
+                operation_id: format!("op-{}", task.id),
+                run_id: None,
+                held: Vec::new(),
+                outcome: Outcome::Confirmed,
+                settled: Some((at, "settled".into())),
+                run: Some(pilot_run(
+                    &format!("run-{}", task.id),
+                    "pilot-model",
+                    "pilot",
+                )),
+                mode: "full".into(),
+                escalated: false,
+            }],
+            triaged: Vec::new(),
+        };
+    }
+
+    let facts = scan_tasks(now, tasks);
+    let payload = agent_scorecard(&facts, AgentRole::Pilots, &week_query(10), Duration::ZERO);
+    let pilot = model_row(&payload, "pilot-model");
+
+    assert_eq!(pilot["units"], json!(0));
+    assert_eq!(pilot["term_units"]["confirmed_warnings"], json!(3));
+    assert!(
+        pilot["term_units"]["confirmed_warnings"].as_u64().unwrap()
+            < payload["warning_min_support"].as_u64().unwrap()
+    );
+    assert_eq!(pilot["unjudged"], json!(true));
+    assert!(pilot["raw"].is_null());
+    assert!(pilot["score"].is_null());
+    assert!(payload["fleet_average"].is_null());
+}
+
+#[test]
 fn pilot_rows_keep_each_rounds_own_effort() {
     use orbit_types::identity::ReasoningEffort::{High, Medium};
     let now = Utc::now();
@@ -1003,261 +1049,6 @@ fn attempt_without_a_run_cannot_borrow_a_later_runs_effort() {
         "one row per attempt population: {payload}"
     );
     assert!(rows.iter().all(|row| row["units"] == json!(1)));
-}
-
-/// Record the recovery decision just before its applier's transition.
-fn decided(
-    base: DateTime<Utc>,
-    minutes: i64,
-    run: &str,
-    decision: &str,
-    outcome: Value,
-    fault: &str,
-) -> Value {
-    json!({
-        "at": base + chrono::Duration::minutes(minutes) - chrono::Duration::milliseconds(10),
-        "by": "system",
-        "event": "final_recovery_decided",
-        "note": format!("final_recovery run_id={run} decision={decision}"),
-        "decision": {
-            "kind": "final_recovery",
-            "run_id": run,
-            "decision": decision,
-            "outcome": outcome,
-            "fault": fault,
-        },
-    })
-}
-
-fn started(base: DateTime<Utc>, minutes: i64) -> Value {
-    json!({"at": plus_minutes(base, minutes), "by": "system", "event": "started", "from_status": "backlog", "to_status": "in_progress"})
-}
-
-fn to_review(base: DateTime<Utc>, minutes: i64) -> Value {
-    json!({"at": plus_minutes(base, minutes), "by": "system", "event": "status_changed", "from_status": "in_progress", "to_status": "review"})
-}
-
-fn landed(base: DateTime<Utc>, minutes: i64) -> Value {
-    json!({"at": plus_minutes(base, minutes), "by": "owner-landing", "event": "landing_completed", "from_status": "review", "to_status": "done"})
-}
-
-/// Escalation after rerun_ci cannot read the pull request's checks.
-fn rerun_ci_escalation(base: DateTime<Utc>, minutes: i64, run: &str, fault: &str) -> [Value; 2] {
-    let reason = "rerun_ci refused: the checks of pull request #8660 cannot be read \
-                  (pull request #8660 mergeability is unknown)";
-    [
-        decided(
-            base,
-            minutes,
-            run,
-            "rerun_ci",
-            json!({"kind": "escalated", "reason": reason}),
-            fault,
-        ),
-        json!({
-            "at": plus_minutes(base, minutes),
-            "by": "system",
-            "event": "final_recovery_escalated",
-            "note": format!("final recovery (run_id={run}) escalated: {reason}"),
-            "from_status": "review",
-            "to_status": "blocked",
-            "decision": {"kind": "run_transition", "run_id": run},
-        }),
-    ]
-}
-
-fn operator_requeue(base: DateTime<Utc>, minutes: i64, run: &str) -> [Value; 2] {
-    [
-        decided(
-            base,
-            minutes,
-            run,
-            "operator_requeue",
-            json!({"kind": "requeued"}),
-            "unknown",
-        ),
-        json!({
-            "at": plus_minutes(base, minutes),
-            "by": "human:daniel",
-            "event": "operator_requeued",
-            "note": "requeued onto the published candidate: auto-fix found no defect; failed \
-                     job was a ripgrep download timeout. Reran CI by hand: required checks \
-                     green. Resume the candidate.",
-            "from_status": "blocked",
-            "to_status": "backlog",
-        }),
-    ]
-}
-
-fn failed_then_requeued(base: DateTime<Utc>, minutes: i64, run: &str, fault: &str) -> [Value; 3] {
-    [
-        json!({
-            "at": plus_minutes(base, minutes),
-            "by": "system",
-            "event": "workflow_run_failed",
-            "note": format!("workflow failed: step=validate, run_id={run}, error_code=validation_failed"),
-            "from_status": "in_progress",
-            "to_status": "blocked",
-        }),
-        decided(
-            base,
-            minutes + 5,
-            run,
-            "requeue",
-            json!({"kind": "requeued"}),
-            fault,
-        ),
-        json!({
-            "at": plus_minutes(base, minutes + 5),
-            "by": "system",
-            "event": "final_recovery_requeued",
-            "note": format!("final recovery (run_id={run}): requeued for a fresh attempt"),
-            "from_status": "blocked",
-            "to_status": "backlog",
-        }),
-    ]
-}
-
-/// A task's facts read by the production reader and block classifier from
-/// `history`, every attempt worked by `model` as a managed job.
-fn observed_task(id: &str, model: &str, history: Vec<Value>) -> TaskFacts {
-    use orbit_types::task::{Task, TaskHistoryEntry};
-    let created = history[0]["at"].clone();
-    let task: Task = serde_json::from_value(json!({
-        "id": id,
-        "title": format!("{id} observation"),
-        "description": "fixture",
-        "context_files": [format!("file:src/{id}.rs")],
-        "status": "done",
-        "priority": "medium",
-        "task_type": "bug",
-        "created_at": created,
-        "updated_at": created,
-    }))
-    .unwrap();
-    let history: Vec<TaskHistoryEntry> = history
-        .into_iter()
-        .map(|entry| serde_json::from_value(entry).unwrap())
-        .collect();
-    let classify =
-        |entry: &TaskHistoryEntry| crate::app::agent::record::block_cause(entry, &history, &[]);
-    let mut facts = crate::app::agent::fact::task_facts(
-        &task,
-        &history,
-        &[],
-        &[],
-        &Default::default(),
-        &classify,
-        Utc::now(),
-    );
-    for attempt in &mut facts.attempts {
-        attempt.job = true;
-        attempt.runner.crew = Some(format!("{model}-crew"));
-        attempt.runner.model = Some(model.to_string());
-    }
-    facts.execution = ExecutionMode::Managed;
-    facts
-}
-
-#[test]
-fn memory_evidence_charges_implementers_only_for_judged_implementation_faults() {
-    let base = Utc::now() - chrono::Duration::hours(6);
-    let created = |minutes| json!({"at": plus_minutes(base, minutes), "by": "claude", "event": "created", "to_status": "proposed"});
-    let mut infra = vec![created(0), started(base, 1), to_review(base, 15)];
-    infra.extend(rerun_ci_escalation(base, 40, "jrun-a1", "unknown"));
-    infra.extend(operator_requeue(base, 46, "jrun-a1"));
-    infra.extend([
-        json!({"at": plus_minutes(base, 47), "by": "hm_mac", "event": "pulled_by", "from_status": "backlog", "to_status": "in_progress", "note": "{}"}),
-        json!({"at": plus_minutes(base, 56), "by": "hm_mac", "event": "claim_handed_off", "from_status": "in_progress", "to_status": "review"}),
-        landed(base, 66),
-    ]);
-
-    // A judged implementation fault, then an infrastructure stop of the
-    // retried candidate: only the first restart is the implementer's.
-    let mut mixed = vec![created(0), started(base, 1)];
-    mixed.extend(failed_then_requeued(base, 10, "jrun-b1", "implementer"));
-    mixed.extend([started(base, 20), to_review(base, 30)]);
-    mixed.extend(rerun_ci_escalation(base, 40, "jrun-b2", "infrastructure"));
-    mixed.extend(operator_requeue(base, 46, "jrun-b2"));
-    mixed.extend([started(base, 50), to_review(base, 60), landed(base, 70)]);
-
-    // A block by hand, requeued by hand, with nothing judging the work.
-    let mut manual = vec![created(0), started(base, 1)];
-    manual.extend([
-        json!({"at": plus_minutes(base, 10), "by": "human:daniel", "event": "status_changed", "from_status": "in_progress", "to_status": "blocked"}),
-        json!({"at": plus_minutes(base, 20), "by": "human:daniel", "event": "status_changed", "from_status": "blocked", "to_status": "backlog"}),
-        started(base, 21),
-        to_review(base, 30),
-        landed(base, 40),
-    ]);
-
-    // An escalation written before faults were recorded.
-    let mut unjudged = vec![created(0), started(base, 1), to_review(base, 15)];
-    unjudged.push(rerun_ci_escalation(base, 40, "jrun-d1", "unknown")[1].clone());
-    unjudged.extend(operator_requeue(base, 46, "jrun-d1"));
-    unjudged.extend([started(base, 50), to_review(base, 60), landed(base, 70)]);
-
-    let mut tasks = vec![
-        observed_task("infra", "fixture-model", infra),
-        observed_task("mixed", "fixture-model", mixed),
-        observed_task("manual", "fixture-model", manual),
-        observed_task("unjudged", "fixture-model", unjudged),
-    ];
-    // The same retry sequence, once for a specification fault and once for
-    // another model's implementation fault (which must stay in its pack).
-    for (id, model, run, fault) in [
-        ("spec", "fixture-model", "jrun-c1", "specification"),
-        ("other", "other-model", "jrun-e1", "implementer"),
-    ] {
-        let mut history = vec![created(0), started(base, 1)];
-        history.extend(failed_then_requeued(base, 10, run, fault));
-        history.extend([started(base, 20), to_review(base, 30), landed(base, 40)]);
-        tasks.push(observed_task(id, model, history));
-    }
-    let facts = scan_tasks(Utc::now(), tasks);
-
-    let claims = |model: &str| -> BTreeMap<String, Vec<(&'static str, Vec<String>)>> {
-        let evidence = crate::app::agent::memory_evidence::model_evidence(&facts, model).unwrap();
-        let mut claims: BTreeMap<String, Vec<(&'static str, Vec<String>)>> = BTreeMap::new();
-        for problem in evidence.implementer.problems {
-            for task in problem.tasks {
-                claims.entry(task.task_id).or_default().push((
-                    problem.description,
-                    task.occurrences
-                        .into_iter()
-                        .map(|occurrence| occurrence.detail)
-                        .collect(),
-                ));
-            }
-        }
-        claims
-    };
-    let implemented_wrong = "this change had to be run again, was blocked or did not merge, \
-                             because of how it was implemented";
-
-    let fixture = claims("fixture-model");
-    // ORB-23194: a download timeout, unknown-mergeability refusal and unchanged
-    // candidate requeue are not implementation faults.
-    assert!(
-        !fixture.contains_key("infra"),
-        "an infrastructure rerun is not an implementation problem: {fixture:?}"
-    );
-    assert_eq!(
-        fixture.get("mixed"),
-        Some(&vec![(implemented_wrong, vec!["run 2 of 3".to_string()])]),
-        "the judged implementation fault stays, and only its own restart"
-    );
-    for task in ["spec", "manual", "unjudged", "other"] {
-        assert!(
-            !fixture.contains_key(task),
-            "{task} must not be an implementation claim against fixture-model: {fixture:?}"
-        );
-    }
-    assert_eq!(
-        claims("other-model").get("other"),
-        Some(&vec![(implemented_wrong, vec!["run 2 of 2".to_string()])]),
-        "a judged fault is scoped to the model that worked the run"
-    );
 }
 
 fn labelled_facts(units: Vec<LabelledUnit>) -> AgentFacts {

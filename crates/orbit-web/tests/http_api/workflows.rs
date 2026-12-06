@@ -1,6 +1,7 @@
 use chrono::Utc;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskPriority::{High, Low, Medium};
@@ -412,9 +413,9 @@ fn fixture_task(
     crew: Option<&str>,
 ) -> Task {
     std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("Readiness fixture: {title}"),
             acceptance_criteria: vec!["The fixture is observable.".into()],
@@ -425,8 +426,9 @@ fn fixture_task(
             status: Some(status),
             crew: crew.map(str::to_string),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 fn detail(server: &Server, run_id: &str) -> Value {
     ok_get(server, &format!("/api/runs/{run_id}?workspace={WS}"))
@@ -755,9 +757,9 @@ wf_test!(
         perr!(operator.send("POST", &path, json!({"claim_token": 1})) => "invalid type");
         let grant = fixture
             .runtime
-            .sqlite_store()
-            .unwrap()
-            .acquire_workspace_claim(&fixture_store::contract::WorkspaceClaimAcquireParams {
+            .stores()
+            .task_reservations()
+            .acquire_workspace_claim(fixture_store::contract::WorkspaceClaimAcquireParams {
                 workspace_orbit_dir: fixture
                     .runtime
                     .paths()
@@ -1070,7 +1072,7 @@ fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
         &fixture_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
     )
     .unwrap();
-    fixture_store::compose::workspace_coordinated_backends(
+    fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),
@@ -1191,9 +1193,9 @@ wf_test!(
         let fixture = Fixture::new();
         let file = "no-drain.rs";
         std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
-        let task = fixture
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &fixture.runtime,
+            TaskAddParams {
                 title: "no-drain wording fixture".into(),
                 description: "A no-drain task with a recorded hold.".into(),
                 acceptance_criteria: vec!["The hold appears once in detail.".into()],
@@ -1204,8 +1206,9 @@ wf_test!(
                 status: Some(InProgress),
                 tags: vec!["no-drain".into()],
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let hold = BaselineRedHold {
             base_ref: "origin/agent-main".into(),
             base_sha: "1a2b3c4d5e6f".into(),
@@ -1348,16 +1351,17 @@ fn held_worker_credential() -> orbit_common::test_env::ScopedEnv {
     orbit_common::test_env::scoped([("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token"))])
 }
 fn backlog_task(fixture: &Fixture, title: &str, tags: &[&str]) -> Task {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "submission notice fixture".into(),
             status: Some(Backlog),
             tags: tags.iter().map(ToString::to_string).collect(),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 fn warning_lines(receipt: &Value) -> Vec<String> {
     receipt["warning"]

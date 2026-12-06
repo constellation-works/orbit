@@ -1,3 +1,4 @@
+use orbit_core::app::task;
 use orbit_core::unit::crew_pool;
 use orbit_engine::HostEnvironment;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
@@ -34,8 +35,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
 "#
     );
     let (_root, mut runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Crew env readiness fixture".into(),
             description: "Reproduce the unset-source admission incident".into(),
             acceptance_criteria: vec!["Wait names the missing source".into()],
@@ -45,8 +47,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             crew: Some(crew.into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let backlog = list_backlog_tasks(&runtime, json!({"allowed_crews": ["sol"]}));
     let excluded = backlog["excluded"]
         .as_array()
@@ -150,7 +153,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     assert_eq!(readiness_task(&readiness, &task.id)["reason"], "ready");
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&task.id));
     assert_eq!(
-        runtime.get_task(&task.id).unwrap().crew.as_deref(),
+        task::get_task(&runtime, &task.id).unwrap().crew.as_deref(),
         Some(crew)
     );
     let restricted = running_run(
@@ -199,8 +202,9 @@ hard_complexity_crews = ["sol"]
 {crews}"#
     );
     let (_root, runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Same-family unset crew fixture".into(),
             description: "Two pool members share one unset crew family".into(),
             acceptance_criteria: vec!["The unset crew is named once".into()],
@@ -209,8 +213,9 @@ hard_complexity_crews = ["sol"]
             context_files: vec!["file:src/fixture.rs".into()],
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // Creation drew `sol`, the hard pool's only member then. Replace the
     // pool with two references to one unset family and reopen, so admission
     // draws the whole new pool, as it does for an unassigned hard task.
@@ -272,8 +277,9 @@ model = "fixture-credits"
         )
     };
     let (_root, runtime, _) = configured_runtime(&config(""), &["src/fixture.rs"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Refreshed crew env fixture".into(),
             description: "Crew env requirements change while the runtime stays open".into(),
             acceptance_criteria: vec!["Exclusions follow the refreshed crew".into()],
@@ -283,8 +289,9 @@ model = "fixture-credits"
             crew: Some("credits".into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let config_path = runtime.paths().global_dir.join("config.toml");
     assert!(admitted(&list_backlog_tasks(&runtime, json!({}))).contains(&task.id));
 
@@ -336,8 +343,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
 "#
     );
     let (_root, mut runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Different readiness launcher".into(),
             description: "Observer holds a source the live drain lacks".into(),
             acceptance_criteria: vec!["Readiness names the drain's cause".into()],
@@ -347,8 +355,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             crew: Some(crew.into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
@@ -628,8 +637,9 @@ model = "fixture-beta"
             detail: String::new(),
         })
         .unwrap();
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Quota window exclusion fixture".into(),
             description: "Reproduce a provider quota window excluding pool crews".into(),
             acceptance_criteria: vec!["No env-repair friction is filed for the quota".into()],
@@ -639,8 +649,9 @@ model = "fixture-beta"
             crew: Some("quota-alpha".into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
@@ -710,8 +721,9 @@ provider = "claude"
 model = "fixture-beta"
 "#;
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Operator allowlist restriction fixture".into(),
             description: "Reproduce an operator --allow-crew window leaving pool crews out".into(),
             acceptance_criteria: vec![
@@ -723,8 +735,9 @@ model = "fixture-beta"
             crew: Some("sol".into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // The operator's `--allow-crew sol` is stored on the run, as the drain reads it.
     let drain = running_run(
         &runtime,
@@ -814,8 +827,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
 "#
     );
     let (_root, runtime, _) = configured_runtime(&config, &["src/fixture.rs"]);
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Missing credential under an allowlist window fixture".into(),
             description: "Reproduce a missing source on a permitted crew beside an operator window"
                 .into(),
@@ -826,8 +840,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             crew: Some("sol".into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     // The window permits `credits` only. `sol` is left out on purpose; `credits`
     // and `unset-outside` both lack their source, and the unset reason wins.
     let drain = running_run(

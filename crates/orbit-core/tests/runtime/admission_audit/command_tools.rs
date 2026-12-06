@@ -1,17 +1,17 @@
 //! [ORB-10711, ADR-0351] Claim-gated remote command execution.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::tool_support::{
     invalid_input_message, managed_tool_env_guard, run_tool_as_operator, test_runtime,
     unmanaged_tool_env_guard,
 };
-use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_types::tool::{McpCapability, ToolSessionContext};
 
 /// Acquire the workspace claim as `actor` and return its token.
 fn acquire_claim(runtime: &OrbitRuntime, actor: &str) -> String {
@@ -749,6 +749,123 @@ fn oversized_argv_reports_actionable_size_limit() {
     );
 }
 
+/// [ORB-31190] A `family:action` name on the `tool run` dispatch is refused
+/// with the family call that reaches the operation. The `tool run` entry
+/// point resolves through the same `resolve_tool_call` refusal as `tool show`
+/// and the dotted operation name (regression of ORB-23754, which gave the
+/// colon name that guidance everywhere but here).
+fn tool_run_refuses_a_family_action_name_with_the_family_call() {
+    let _env = unmanaged_tool_env_guard();
+    let (_root, runtime, _repo_root) = test_runtime();
+    let agent = || ToolSessionContext {
+        effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+        ..ToolSessionContext::default()
+    };
+    let dispatch = |runtime: &OrbitRuntime, name: &str| {
+        runtime
+            .execute_tool_command_dispatch_with_session_context(
+                name,
+                json!({}),
+                None,
+                None,
+                ToolEntryPoint::Cli,
+                agent(),
+            )
+            .expect_err("a family:action name is not an executable tool")
+            .to_string()
+    };
+
+    // An agent caller copying the family:action spelling gets the family call.
+    for (name, family, action) in [
+        ("orbit.auto_task:list", "orbit.auto_task", "list"),
+        ("orbit.task.artifact:get", "orbit.task.artifact", "get"),
+        // An operator-only action stays refused: the hint names the family
+        // call, whose own refusal still applies below.
+        ("orbit.run:observe", "orbit.run", "observe"),
+    ] {
+        let message = dispatch(&runtime, name);
+        assert!(
+            message.contains(&format!("tool not found: {name}")),
+            "{name}: the refusal must name the called name: {message}"
+        );
+        assert!(
+            message.contains(&format!("(call {family} with action \"{action}\")")),
+            "{name}: the refusal must name the family call: {message}"
+        );
+    }
+    // The dotted operation name keeps its existing guidance text.
+    let message = dispatch(&runtime, "orbit.workflow.run.observe");
+    assert!(
+        message.contains("(call orbit.run with action \"observe\")"),
+        "a dotted operation name keeps its family-call guidance: {message}"
+    );
+
+    // The refused family call behind the hint still refuses an agent caller.
+    let error = runtime
+        .execute_tool_command_dispatch_with_session_context(
+            "orbit.run",
+            json!({ "action": "observe" }),
+            None,
+            None,
+            ToolEntryPoint::Cli,
+            agent(),
+        )
+        .expect_err("the operator-only observe action stays refused for agents");
+    assert!(
+        !error.to_string().contains("(call "),
+        "the family call's own refusal carries no further hint: {error}"
+    );
+
+    // Every refused colon call is audited under the name the caller gave,
+    // with a failure status: no colon name executes.
+    let events = orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 200)
+        .expect("read audit events");
+    for name in [
+        "orbit.auto_task:list",
+        "orbit.task.artifact:get",
+        "orbit.run:observe",
+    ] {
+        let event = events
+            .iter()
+            .find(|event| event.command == "tool" && event.tool_name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the refused {name} call must be audited: {events:#?}"));
+        assert_eq!(
+            event.status.to_string(),
+            "failure",
+            "{name}: the refused call audits as a failure: {event:?}"
+        );
+    }
+}
+
+/// [ORB-31190] Names the family table does not know keep the generic
+/// `tool not found` refusal on the `tool run` dispatch: an unknown action of
+/// a known family, and an unknown family.
+fn tool_run_keeps_the_generic_refusal_for_unknown_names() {
+    let _env = unmanaged_tool_env_guard();
+    let (_root, runtime, _repo_root) = test_runtime();
+    for name in ["orbit.run:bogus", "orbit.nonexistent:list"] {
+        let error = runtime
+            .execute_tool_command_dispatch_with_session_context(
+                name,
+                json!({}),
+                None,
+                None,
+                ToolEntryPoint::Cli,
+                ToolSessionContext::default(),
+            )
+            .expect_err("an unknown tool name must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("tool not found: {name}; see `orbit tool list`")),
+            "{name}: the refusal must stay generic: {message}"
+        );
+        assert!(
+            !message.contains("(call "),
+            "{name}: an unknown name names no family call: {message}"
+        );
+    }
+}
+
 fn child_env_pairs(stdout: &str) -> Vec<(String, String)> {
     stdout
         .split('\0')
@@ -892,6 +1009,14 @@ crate::scenario_table!(
 crate::scenario_table!(
     command_exec_allowlist_scenarios,
     command_exec_child_receives_only_the_allowlisted_environment
+);
+
+// [ORB-31190] The `tool run` dispatch refuses `family:action` names with the
+// family call; unknown names keep the generic refusal.
+crate::scenario_table!(
+    tool_run_family_action_name_scenarios,
+    tool_run_refuses_a_family_action_name_with_the_family_call,
+    tool_run_keeps_the_generic_refusal_for_unknown_names
 );
 
 #[cfg(unix)]

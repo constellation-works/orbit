@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::AutomationBoardPort;
+use crate::app::task;
 
 /// The board-independent inputs: the definition's own minted tasks, which
 /// `board` leaves out, and its `self` history.
@@ -143,8 +144,7 @@ pub(crate) fn gather(
     now: DateTime<Utc>,
     inputs: &FactInputs,
 ) -> Result<GatheredFacts, OrbitError> {
-    let tasks = runtime
-        .list_task_metadata()?
+    let tasks = task::list_task_metadata(runtime)?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect::<BTreeMap<_, _>>();
@@ -211,8 +211,7 @@ pub(crate) fn origin_of(history: &[TaskHistoryEntry]) -> Option<ConditionOrigin>
     history
         .iter()
         .filter(|entry| {
-            entry.event == CONDITION_FIRED_EVENT
-                && entry.by == crate::application::task::SYSTEM_ACTOR_LABEL
+            entry.event == CONDITION_FIRED_EVENT && entry.by == crate::app::task::SYSTEM_ACTOR_LABEL
         })
         .find_map(|entry| entry.note.as_deref().and_then(ConditionOrigin::from_note))
 }
@@ -221,7 +220,7 @@ pub(crate) fn history_facts(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Result<HistoryFacts, OrbitError> {
-    let history = runtime.get_task_history(&task.id)?;
+    let history = task::get_task_history(runtime, &task.id)?;
     let status_since = history
         .iter()
         .rev()

@@ -9,8 +9,9 @@ use super::super::auto_admission::{DeferralReason, DeferredAdmission};
 use super::super::pass_error::PassError;
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::pilot::PilotAdmissionHold;
-use crate::application::task::schedule_hold_in;
+use crate::app::task::schedule_hold_in;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
@@ -169,7 +170,7 @@ pub(super) fn scheduled_exclusion(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Option<BacklogTaskExclusion> {
-    match runtime.schedule_hold(task) {
+    match task::schedule_hold(runtime, task) {
         Ok(hold) => hold.map(|hold| scheduled_hold_exclusion(task, hold.detail())),
         Err(error) => {
             tracing::warn!(task_id = %task.id, "could not read scheduled hold: {error}");

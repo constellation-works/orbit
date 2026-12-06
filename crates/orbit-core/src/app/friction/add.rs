@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::record::record_to_json_with_tag_normalizations;
 use crate::OrbitRuntime;
+use crate::unit::friction::identify;
 
 pub(super) fn add(
     runtime: &OrbitRuntime,
@@ -19,12 +20,39 @@ pub(super) fn add(
     // execution model. Match task writes by using the receiving process's
     // resolved actor instead of requiring a caller to supply provenance.
     let model = model.unwrap_or_else(|| runtime.actor().label.clone());
-    let (params, substitutions) = add_params(input, Some(model))?;
+    let (mut params, substitutions) = add_params(input, Some(model))?;
     if let Some(task_id) = params.during_task.as_deref() {
         runtime.ensure_friction_task_exists(task_id)?;
     }
-    let stored = crate::runtime::stored::friction::store_for(runtime)?.add(params)?;
-    record_to_json_with_tag_normalizations(stored, substitutions)
+    let frictions = crate::runtime::stored::friction::store_for(runtime)?;
+    resolve_applicability(runtime, &mut params, &frictions.tags()?)?;
+    let stored = frictions.add(params)?;
+    submitted_record_json(runtime, &frictions, stored, substitutions)
+}
+
+pub(crate) fn submitted_record_json(
+    runtime: &crate::runtime::RuntimeKernel,
+    frictions: &crate::runtime::stored::friction::WorkspaceFrictions,
+    stored: orbit_store::contract::StoredFrictionRecord,
+    substitutions: Vec<(String, String)>,
+) -> Result<Value, OrbitError> {
+    let canonical_id = frictions
+        .canonical_ids(&[stored.record.id.as_str()])?
+        .remove(&stored.record.id);
+    let targets = stored.applicable_workspace_ids.clone();
+    let mut record = record_to_json_with_tag_normalizations(stored, substitutions)?;
+    if !targets.is_empty() {
+        crate::unit::friction::render_applicability(
+            &mut record,
+            &targets,
+            &crate::unit::friction::workspace_names(runtime),
+        );
+    }
+    Ok(identify(
+        record,
+        frictions.workspace_id(),
+        canonical_id.as_deref(),
+    ))
 }
 
 pub(crate) fn add_params(
@@ -37,7 +65,7 @@ pub(crate) fn add_params(
         .map(|raw| normalize_title(&raw))
         .transpose()?;
     let tags = input.optional_string_list("tags")?.unwrap_or_default();
-    let (tags, substitutions) = normalize_friction_tag_aliases(tags);
+    let (tags, substitutions) = normalize_tags(tags);
     let during_task = input.optional_string("during_task")?;
     let model = model
         .map(|value| value.trim().to_string())
@@ -56,8 +84,34 @@ pub(crate) fn add_params(
             tags,
             status: orbit_types::record::FrictionStatus::Open,
             during_task,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
         substitutions,
     ))
+}
+
+pub(super) fn normalize_tags(tags: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
+    // Taxonomy aliases fold case, but workspace selectors keep the spelling
+    // that the registry resolves.
+    let (workspace, taxonomy): (Vec<_>, _) = tags.into_iter().partition(|tag| {
+        tag.trim()
+            .split_once(':')
+            .is_some_and(|(prefix, _)| prefix.eq_ignore_ascii_case("workspace"))
+    });
+    let (mut tags, substitutions) = normalize_friction_tag_aliases(taxonomy);
+    tags.extend(workspace);
+    (tags, substitutions)
+}
+
+pub(crate) fn resolve_applicability(
+    runtime: &crate::runtime::RuntimeKernel,
+    params: &mut FrictionAddParams,
+    taxonomy: &[String],
+) -> Result<(), OrbitError> {
+    let (tags, targets) =
+        super::tags::split_applicability(runtime, std::mem::take(&mut params.tags), taxonomy, &[])?;
+    params.tags = tags;
+    params.applicable_workspace_ids = targets;
+    Ok(())
 }

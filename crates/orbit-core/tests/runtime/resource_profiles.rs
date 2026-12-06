@@ -2,12 +2,12 @@
 //! and `job_runs` rows become per-key profiles, a lookup walks the fallback
 //! chain, and profiles stay cached until a delivery finishes or a template's
 //! `no-diff-expected` tag changes.
-use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_config::AUTO_CONCURRENCY_PROFILE_WINDOW as WINDOW;
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::profile::{
     BaseClass, ProfileLookup, ProfileSource, ResourceProfile,
@@ -18,6 +18,7 @@ use orbit_store::contract::RunResourceMinute;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::json;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -207,17 +208,19 @@ impl Fixture {
         if no_diff {
             tags.push("no-diff-expected".to_string());
         }
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: format!("{template} fixture"),
                 description: "Profile fixture task.".into(),
                 status: Some(TaskStatus::Backlog),
                 tags,
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     }
 }
 
@@ -782,21 +785,24 @@ fn no_diff_tag_edit_reclassifies_a_template_on_the_next_read() {
         "an untouched template keeps the cached profiles"
     );
 
-    fixture
-        .runtime
-        .update_task_with_identity(
-            &template,
-            tags_with(&["auto-task:docs-audit", "no-diff-expected"]),
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &template,
+        tags_with(&["auto-task:docs-audit", "no-diff-expected"]),
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(fixture.profile(class, None).base_class, BaseClass::NoDiff);
 
-    fixture
-        .runtime
-        .update_task_with_identity(&template, tags_with(&["auto-task:docs-audit"]), None, None)
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture.runtime,
+        &template,
+        tags_with(&["auto-task:docs-audit"]),
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(fixture.profile(class, None).base_class, BaseClass::Change);
 }
 

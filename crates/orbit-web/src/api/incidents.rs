@@ -18,7 +18,7 @@ use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::audit::{self, Command, Outcome};
 use orbit_types::telemetry::incident::{
     FailureClass, FailureIncident, FailureIncidentQuery, FailureIncidentReport, IncidentEventRef,
     JOB_RUN_LIFECYCLE_LABEL, LIFECYCLE_DIAGNOSTIC_LABEL, PropagationLink,
@@ -33,7 +33,6 @@ use super::{
 use crate::api::helpers;
 use crate::parse::parse_since;
 use crate::state::Ws;
-use crate::state::run_read;
 
 /// Default number of incidents returned. Incidents are already a collapsed
 /// view, so a page this size covers far more raw evidence than the same number
@@ -113,12 +112,14 @@ pub(super) async fn list_failure_incidents(
     // denominator: `audit_event_stats` would also sort every duration in the
     // window to compute a percentile this payload does not return.
     let bundle = match helpers::blocking_join("failure incident aggregation", move || {
-        let report = run_read(
-            &runtime_clone,
-            RunCommand::failure_incidents(&incident_query),
-        )?;
-        let total_events = run_read(&runtime_clone, RunCommand::audit_event_count(since))?;
-        Ok::<_, OrbitError>((report, total_events))
+        let Outcome::FailureIncidents {
+            report,
+            total_events,
+        } = audit::exec(&runtime_clone, Command::FailureIncidents(incident_query))?
+        else {
+            return Err(OrbitError::Execution("expected failure incidents".into()));
+        };
+        Ok((report, total_events))
     })
     .await
     {
@@ -150,7 +151,10 @@ pub(super) async fn incident_event_message(Ws(runtime): Ws, Path(id): Path<i64>)
         return bad_request("id must be a positive audit row ID".to_string());
     }
     match blocking("audit event message", move || {
-        run_read(&runtime, RunCommand::audit_events_by_ids(&[id]))
+        let Outcome::Events(events) = audit::exec(&runtime, Command::EventById(id))? else {
+            return Err(OrbitError::Execution("expected audit events".into()));
+        };
+        Ok(events)
     })
     .await
     {

@@ -22,6 +22,8 @@ args = sys.argv[1:]
 if name == "git" and args == ["rev-parse", "HEAD"]:
     print("fixture-head")
     sys.exit(0)
+if name == "git" and args[:2] == ["diff", "--quiet"]:
+    sys.exit(1)  # Live checkout intentionally differs from the archive.
 event = dict(tool=name, args=args)
 if name == "rm":
     work = Path(os.environ["BENCH_WORK"]).resolve()
@@ -126,6 +128,11 @@ def check_arms(script, root, scenario):
     shutil.copy2(script, bench)
     shutil.copy2(source / "scripts" / "rustc-compiler-cache.sh", checkout / "scripts")
     shutil.copy2(source / ".cargo" / "config.toml", checkout / ".cargo")
+    for relative in (".cargo/config.toml", "scripts/rustc-compiler-cache.sh"):
+        archived = fixture / "tree" / relative
+        archived.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(checkout / relative, archived)
+        (checkout / relative).write_text("dirty live checkout\n")
     namespaces = checkout / "scripts" / "test-compiler-cache-namespaces.sh"
     namespaces.write_text(NAMESPACES)
     namespaces.chmod(0o755)
@@ -161,6 +168,11 @@ def check_arms(script, root, scenario):
               and event["args"][:1] in (["check"], ["clippy"])]
     namespace_runs = [event for event in recorded if event["tool"] == "namespaces"]
     errors = []
+    for relative in (".cargo/config.toml", "scripts/rustc-compiler-cache.sh"):
+        expected = (fixture / "tree" / relative).read_bytes()
+        for arm in ("a", "b"):
+            if (work / arm / relative).read_bytes() != expected:
+                errors.append(f"{arm}/{relative} was not read from the pinned archive")
     if [event["cache_switch"] for event in builds[:2]] != ["0", "0"]:
         errors.append("baseline arms did not run with the cache disabled")
     if without_sccache:
@@ -228,6 +240,10 @@ def check_benchmark(script, root, scenario):
     sentinel = outside / "sentinel"
     sentinel.write_text("operator data\n")
     (fixture / "tree" / "fixture.txt").write_text("tiny archive\n")
+    for relative in (".cargo/config.toml", "scripts/rustc-compiler-cache.sh"):
+        archived = fixture / "tree" / relative
+        archived.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(script.parent.parent / relative, archived)
     events = fixture / "events.jsonl"
     write_transport(tools, ("git", "cargo", "rustc", "sccache", "bwrap", "rm"))
 

@@ -6,8 +6,15 @@
 //! workspace this `Core` is bound to. Removal and teardown are run by the
 //! caller's own flow, which the app runs once it has admitted the command:
 //! that flow lives above this crate.
+//!
+//! Tier: composing. Names: skill, task, run, codebase, agent, plugin, auto_task, routine,
+//! doctor, host.
 
 mod gitignore;
+
+mod host_workspace;
+
+mod listing;
 
 mod live_run;
 
@@ -39,10 +46,12 @@ use orbit_registry::workspace_registry::{WorkspaceShipModeRebind, WorkspaceSourc
 use orbit_types::task::TaskStatus;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspacePublicationBinding,
-    WorkspaceRegistry,
 };
 use serde_json::Value;
 
+pub use self::listing::{
+    HostWorkspaceListing, WorkspaceListRow, WorkspaceListSelection, list_host_workspaces,
+};
 pub use self::migrate::MigrateStatus;
 
 use super::exec::{self, App, Operation};
@@ -51,14 +60,13 @@ use crate::app::agent::{
     backfill_dispatch_effort,
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
+use crate::app::task::{TaskListFilter, TaskRow};
 use crate::application::seeding_policy::SeedingPolicyExclusions;
-use crate::application::task::{TaskListFilter, TaskRow};
 use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::adapter::HubCoordinationExecutor;
 pub use crate::bootstrap::init::{
     InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,
 };
@@ -67,11 +75,13 @@ pub use crate::composition::{
     Opening, WorkspaceAuthorityAdoption, adopt_workspace_layout_authority, core_for_request,
     store_opener, verify_workspace_layout_authority,
 };
+pub use crate::fan_out::{available_workers, fan_out};
 pub use crate::unit::workspace_auto::FleetReadinessFacts;
 pub use gitignore::{
     ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_entry_needed,
     orbit_gitignore_path,
 };
+pub(crate) use host_workspace::DoctorWorkspaceConvergence;
 pub use live_run::workspace_live_run_ids;
 pub use orbit_runtime::{
     WorkspaceRuntimeBinding, is_global_orbit_root, managed_workspace_selector_from_env,
@@ -79,11 +89,11 @@ pub use orbit_runtime::{
     resolve_root_path_value,
 };
 pub use preset::WorkspacePreset;
-pub(crate) use product_profile::ProductProfile;
+pub(crate) use product_profile::{claim_root, validate_roots};
 pub use register::{
-    CheckoutRegistration, DashboardRegistration, RegisterRefusal, RegisterReplicaError,
-    RegisteredCheckout, RegisteredReplica, ReplicaRegistration, ReplicaWorkspace,
-    record_register_denied, register_checkout, register_replica,
+    CheckoutRegistration, DashboardRegistration, HubCoordinationExecutor, RegisterRefusal,
+    RegisterReplicaError, RegisteredCheckout, RegisteredReplica, ReplicaRegistration,
+    ReplicaWorkspace, record_register_denied, register_checkout, register_replica,
 };
 pub use replica_report::{
     READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,
@@ -104,8 +114,12 @@ pub type HostFlow<'a> = &'a mut dyn FnMut(&Path) -> Result<(), OrbitError>;
 
 /// One workspace command, shared by the surfaces that invoke it.
 pub enum Command<'a> {
-    /// List the registered workspaces.
-    List,
+    /// List the host's registered workspaces, replica checkouts only with
+    /// `include_replicas`.
+    List {
+        /// Whether workspaces whose local checkout is a replica are listed.
+        include_replicas: bool,
+    },
     /// Show the workspace bound to the current checkout.
     Show,
     /// The replica readiness report of the bound checkout, refused for a
@@ -177,8 +191,8 @@ pub enum Command<'a> {
         /// The calling model.
         model: Option<String>,
     },
-    /// Report layout and schema migration status after applying migrations on open.
-    MigrateStatus,
+    /// Complete explicit store backfills and report migration status.
+    ApplyMigrations,
     /// Backfill landed diff stats for done tasks.
     BackfillDiffStats(usize),
     /// Backfill task crews from latest delivery selections.
@@ -321,8 +335,8 @@ pub struct UnavailableWorkspace {
 
 /// What the command produced, before the caller renders it.
 pub enum Outcome {
-    /// The host registry.
-    Listed(WorkspaceRegistry),
+    /// The listed workspaces, each with its local checkout.
+    Listed(Vec<WorkspaceListRow>),
     /// The bound workspace.
     Shown(Box<Shown>),
     /// The replica readiness report.
@@ -388,32 +402,16 @@ impl Outcome {
     }
 }
 
-/// Why a workspace command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct WorkspaceApp<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for WorkspaceApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         let subcommand = match command {
-            Command::List => "list",
+            Command::List { .. } => "list",
             Command::Show => "show",
             Command::Readiness { .. } => {
                 // A report leaves durable state unchanged (STD-01 §R31), so it
@@ -442,7 +440,7 @@ impl<'a> App for WorkspaceApp<'a> {
             }
             Command::AggregateTasks(_) => "aggregate-tasks",
             Command::Claim { verb, input, .. } => return Operation::of(*verb, input),
-            Command::MigrateStatus
+            Command::ApplyMigrations
             | Command::BackfillDiffStats(_)
             | Command::BackfillTaskCrews
             | Command::BackfillDispatchEffort
@@ -457,10 +455,12 @@ impl<'a> App for WorkspaceApp<'a> {
         Operation::command("workspace", subcommand).target(Some("workspace"), None)
     }
 
-    fn run(core: &Core, command: Self::Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Self::Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
-            Command::List => Outcome::Listed(registry::list(core)?),
+            Command::List { include_replicas } => {
+                Outcome::Listed(registry::list(core, include_replicas)?)
+            }
             Command::Show => Outcome::Shown(Box::new(registry::show(core)?)),
             Command::Readiness { env, host } => {
                 Outcome::Readiness(Box::new(replica_report::report(core, &env, host.as_ref())?))
@@ -537,7 +537,7 @@ impl<'a> App for WorkspaceApp<'a> {
                     WorkspaceClaimVerb::Show => crate::runtime::workspace::claim::show(runtime)?,
                 })
             }
-            Command::MigrateStatus => Outcome::MigrateStatus(Box::new(migrate::status(core)?)),
+            Command::ApplyMigrations => Outcome::MigrateStatus(Box::new(migrate::apply(core)?)),
             Command::BackfillDiffStats(limit) => {
                 Outcome::DiffStatsBackfill(codebase::backfill_landed_diff_stats(runtime, limit)?)
             }

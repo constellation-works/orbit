@@ -90,7 +90,7 @@ fn dispatch(
                 "task_id",
             )?;
             let actor = actor(runtime, agent.as_deref(), model.as_deref());
-            let landing = runtime.land_task_pull_request(&id, Some(&actor))?;
+            let landing = crate::app::task::land_task_pull_request(runtime, &id, Some(&actor))?;
             serde_json::to_value(landing).map_err(serialize_error("serialize landing"))
         }
         WorkflowVerb::Refresh => {
@@ -100,7 +100,7 @@ fn dispatch(
                 "task_id",
             )?;
             let actor = actor(runtime, agent.as_deref(), model.as_deref());
-            let refresh = runtime.refresh_task_pull_request(&id, Some(&actor))?;
+            let refresh = crate::app::task::refresh_task_pull_request(runtime, &id, Some(&actor))?;
             serde_json::to_value(refresh).map_err(serialize_error("serialize refresh"))
         }
     }
@@ -260,9 +260,9 @@ fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
         RunListProfile::Workflow.params(RunListFilter {
             states,
             job_id: optional_string(&input, "job_id")?,
+            task_id: optional_string(&input, "task_id")?,
             since,
             limit: Some(parse_limit(&input)?),
-            ..Default::default()
         }),
     )?;
     // Default list stays the enriched projection. A summary mode, if added,

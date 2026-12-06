@@ -1,3 +1,5 @@
+use orbit_core::app::task;
+
 use super::*;
 
 /// A backlog task of a human crew is operator work: automatic and explicit
@@ -21,8 +23,9 @@ kind = "human"
 "#;
     let (_root, runtime, _) = configured_runtime(config, &["src/fixture.rs", "src/other.rs"]);
     let add = |title: &str, crew: Option<&str>, file: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Human crew admission fixture".into(),
                 acceptance_criteria: vec!["Never dispatched".into()],
@@ -31,10 +34,11 @@ kind = "human"
                 crew: crew.map(str::to_string),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     let human = add("Renew the domain", Some("dk"), "src/fixture.rs");
     let agent = add("Agent work", None, "src/other.rs");
@@ -94,8 +98,9 @@ model = "fixture-shared"
 kind = "human"
 "#;
     let (root, runtime, _) = configured_runtime(config, &["src/fixture.rs"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Reassigned crew".into(),
             description: "Human crew becomes an agent crew".into(),
             acceptance_criteria: vec!["Admitted after the change".into()],
@@ -104,10 +109,11 @@ kind = "human"
             crew: Some("dk".into()),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
 
     let before = list_backlog_tasks(&runtime, json!({}));
     assert_eq!(

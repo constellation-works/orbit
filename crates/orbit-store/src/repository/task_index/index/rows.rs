@@ -261,6 +261,11 @@ impl TaskRegistryStore {
     ) -> Result<Vec<TaskDefectFiling>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
         let conn = self.read()?;
+        if !self.index_has_task_type(&conn)? {
+            // A pre-ledger registry without the column has recorded no types,
+            // so it names no defects; nothing is inferred or adopted.
+            return Ok(Vec::new());
+        }
         let mut bugs = conn
             .prepare_cached(
                 "SELECT task_id, created_at FROM task_bundle_index

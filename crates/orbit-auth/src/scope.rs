@@ -37,6 +37,7 @@ impl PrincipalClass {
 
 impl FromStr for PrincipalClass {
     type Err = OrbitError;
+
     fn from_str(raw: &str) -> Result<Self, OrbitError> {
         match raw {
             "human" => Ok(Self::Human),
@@ -79,6 +80,7 @@ impl LeaseTokenVerb {
 
 impl FromStr for LeaseTokenVerb {
     type Err = OrbitError;
+
     fn from_str(raw: &str) -> Result<Self, OrbitError> {
         match raw {
             "read" => Ok(Self::Read),
@@ -115,6 +117,7 @@ impl LeasePriorityCeiling {
 
 impl FromStr for LeasePriorityCeiling {
     type Err = OrbitError;
+
     fn from_str(raw: &str) -> Result<Self, OrbitError> {
         match raw {
             "low" => Ok(Self::Low),
@@ -149,6 +152,7 @@ impl HardLeasePermission {
 
 impl FromStr for HardLeasePermission {
     type Err = OrbitError;
+
     fn from_str(raw: &str) -> Result<Self, OrbitError> {
         match raw {
             "allow" => Ok(Self::Allow),

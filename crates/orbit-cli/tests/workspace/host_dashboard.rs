@@ -2,14 +2,16 @@
 //! local install whose remote hosts are real Orbit installations reached
 //! through the fleet's fake `ssh` (see `host_fleet`).
 //!
-//! Every assertion compares the dashboard with `orbit host … --json` on the
-//! same machine: the same rows, the same typed refusals, and the same
-//! `hosts.toml` bytes.
+//! The dashboard and `orbit host … --json` agree on shared row fields, typed
+//! refusals, and `hosts.toml` bytes. The operator dashboard also advertises a
+//! local Unix socket.
 
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader};
+use std::os::unix::fs::FileTypeExt;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -118,6 +120,23 @@ fn ssh_calls(fleet: &Fleet) -> usize {
         .unwrap_or(0)
 }
 
+fn assert_operator_host_list_matches_cli(dashboard: &Value, cli: &Value) {
+    let mut hosts = dashboard["hosts"].clone();
+    let local = hosts[0].as_object_mut().expect("local dashboard host row");
+    assert_eq!(local["local"], true, "the local host first");
+    let socket = local
+        .remove("write_socket")
+        .expect("the operator dashboard advertises a local write socket");
+    let path = Path::new(socket.as_str().expect("write_socket is a path string"));
+    assert!(path.is_absolute(), "write_socket is absolute: {path:?}");
+    let metadata = fs::symlink_metadata(path).expect("advertised write socket exists");
+    assert!(
+        metadata.file_type().is_socket(),
+        "the advertised endpoint is a Unix socket: {path:?}"
+    );
+    assert_eq!(hosts, cli["hosts"], "same shared host rows as the CLI");
+}
+
 #[test]
 fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() {
     let fleet = Fleet::new();
@@ -159,6 +178,11 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     let agent = Dashboard::start(&fleet, false);
     let listing = ok(agent.get("/api/hosts?probe=false"));
     assert_eq!(listing["host_edit"]["authorized"], false, "{listing}");
+    assert_eq!(
+        listing["hosts"],
+        fleet.json(&["host", "list", "--no-probe", "--json"])["hosts"],
+        "the read-only dashboard publishes the same host rows as the CLI"
+    );
     for (method, path, body) in [
         ("POST", "/api/hosts", Some(json!({ "ssh": "alpha" }))),
         (
@@ -271,11 +295,10 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     // List and show: the rows `orbit host list|show --json` prints.
     let listed = ok(dashboard.get("/api/hosts"));
     let cli = fleet.json(&["host", "list", "--json"]);
-    assert_eq!(listed["hosts"], cli["hosts"], "same rows as the CLI");
+    assert_operator_host_list_matches_cli(&listed, &cli);
     assert_eq!(listed["host_file"], cli["host_file"]);
     assert_eq!(listed["legacy"], cli["legacy"]);
     assert!(listed["load_error"].is_null(), "{listed}");
-    assert_eq!(listed["hosts"][0]["local"], true, "the local host first");
     assert_eq!(host_row(&listed, "alpha")["workspaces"][0]["role"], "owner");
 
     fleet.unroute("beta");
@@ -293,10 +316,8 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     let calls = ssh_calls(&fleet);
     let cached = ok(dashboard.get("/api/hosts?probe=false"));
     assert_eq!(ssh_calls(&fleet), calls, "probe=false opens no session");
-    assert_eq!(
-        cached["hosts"],
-        fleet.json(&["host", "list", "--no-probe", "--json"])["hosts"]
-    );
+    let cli = fleet.json(&["host", "list", "--no-probe", "--json"]);
+    assert_operator_host_list_matches_cli(&cached, &cli);
     assert!(host_row(&cached, "alpha")["reachable"].is_null());
 
     let shown = ok(dashboard.get("/api/hosts/ALPHA"));

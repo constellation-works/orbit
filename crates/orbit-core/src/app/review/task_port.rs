@@ -1,24 +1,235 @@
 //! Review's side of the task-owned review port [ORB-17936].
 
 use orbit_common::OrbitError;
-use orbit_types::task::{ArtifactManifestFileV2, Task};
+use orbit_common::governance::operation::OperationInput;
+use orbit_types::task::{ArtifactManifestFileV2, ArtifactWriter, Task};
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::ReviewAdmission;
-use orbit_types::workflow::handoff::AcceptedHandoff;
+use orbit_types::workflow::handoff::{AcceptedHandoff, LandingRetryRequest};
 use serde_json::Value;
 
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 
-use super::{evidence, reconciliation, task_review_projection};
+use super::{
+    ClaimingHostRun, ExpectedCandidate, ObservedClaim, RESIDENT_RECOVER_REPLAY_SCOPE,
+    ReviewLandingDispatchPort, abandoned_claim_evidence, current_claim, evidence, reconciliation,
+    recover_claim_as_operator, resident_recovery_target, revoke_handoff_as_operator,
+    task_review_projection,
+};
 use crate::OrbitRuntime;
-use crate::application::task::{HandoffPullRequest, OwnerQuestionEvidence, TaskReviewPort};
+use crate::app::port::ReviewLandingDispatch;
+use crate::app::task;
+use crate::app::task::{
+    HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort, ToolCall, ToolCaller,
+};
+use crate::app::task::{HandoffPullRequest, parse_task_status};
 
 /// Review's implementation of the task-owned [`TaskReviewPort`], bound in
 /// `app::port`.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
 impl TaskReviewPort for TaskPort<'_> {
+    fn reset_review(&self, input: &Value) -> Result<Value, OrbitError> {
+        super::reset_review(self.0, input)
+    }
+
+    fn reconcile_review(
+        &self,
+        context: &ToolSessionContext,
+        input: &Value,
+    ) -> Result<Value, OrbitError> {
+        reconciliation::reconcile_review(self.0, context, input)
+    }
+
+    fn recover_claim(
+        &self,
+        call: ToolCall<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        let runtime = self.0;
+        let ToolCall {
+            caller,
+            resident_action_key,
+            resident_ticket,
+            ..
+        } = call;
+        if resident_action_key.is_some() {
+            // The cycle's guard admitted the `recover` right; core decides
+            // whether the claim is abandoned enough for a resident.
+            // The reason names the mandate and cycle, never the call's own
+            // action key: a same-cycle retry must send the same reason to
+            // replay its recorded receipt.
+            let scope = resident_ticket
+                .map(|ticket| ticket.cycle_scope())
+                .ok_or_else(|| {
+                    OrbitError::CapabilityDenied(
+                        "a resident claim recovery needs the cycle's action ledger".into(),
+                    )
+                })?;
+            let actor = orbit_types::identity::require_canonical_agent_family(
+                caller.agent.as_deref(),
+                caller.model.as_deref(),
+            )?
+            .ok_or_else(|| {
+                OrbitError::CapabilityDenied(
+                    "a resident claim recovery needs the cycle run's agent identity".into(),
+                )
+            })?;
+            let claim_id = input.required_string("claim_id")?;
+            let expected_phase = input.required_string("expected_phase")?;
+            let status_raw = input.required_string("status")?;
+            let status = parse_task_status("status", &status_raw)?;
+            let reason = input.required_string("reason")?;
+            let request_key = input.required_string("request_key")?;
+            resident_recovery_target(status)?;
+            runtime.ensure_coordination_task_write_permitted()?;
+            let claim = current_claim(task::resolve_execution_claims(runtime)?, &claim_id)?;
+            let host =
+                ClaimingHostRun::of(&claim, runtime.automation_machine_identity(), |run_id| {
+                    runtime.stores().jobs().get_job_run(run_id)
+                })?;
+            let liveness = abandoned_claim_evidence(&claim, host, chrono::Utc::now())?;
+            // The liveness verdict holds for this snapshot only: the store
+            // refuses the recovery if the claim recorded an event since.
+            let mut response = recover_claim_as_operator(
+                runtime,
+                &claim_id,
+                ObservedClaim::inspected(&expected_phase, &claim),
+                status,
+                &actor,
+                &format!("{scope}: {}", reason.trim()),
+                (RESIDENT_RECOVER_REPLAY_SCOPE, &request_key),
+            )?;
+            response["task_id"] = Value::from(claim.claim.task_id.clone());
+            response["liveness"] = Value::from(liveness);
+            Ok((response, Some(claim.claim.task_id)))
+        } else {
+            if orbit_common::governance::authorization::agent_context_declared(
+                runtime.execution_env_policy().process_env(),
+            ) {
+                return Err(OrbitError::CapabilityDenied(
+                    "managed agents cannot recover claims".into(),
+                ));
+            }
+            let authority = runtime
+                .admit_operator_operation("orbit.task.recover_claim", caller.session_context)?;
+            let actor = authority
+                .remote_caller_machine_id
+                .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+            let claim_id = input.required_string("claim_id")?;
+            let expected_phase = input.required_string("expected_phase")?;
+            let status_raw = input.required_string("status")?;
+            let status = parse_task_status("status", &status_raw)?;
+            let reason = input.required_string("reason")?;
+            let request_key = input.required_string("request_key")?;
+            let response = recover_claim_as_operator(
+                runtime,
+                &claim_id,
+                &expected_phase,
+                status,
+                &actor,
+                &reason,
+                ("operator-recover", &request_key),
+            )?;
+            // The response names the claim, not its task; resolve the task for
+            // the redaction audit from the claim console's task id if present.
+            let persisted = response
+                .get("task_id")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+                .or_else(|| Some(claim_id.clone()));
+            Ok((response, persisted))
+        }
+    }
+
+    fn retry_handoff(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        let runtime = self.0;
+        if orbit_common::governance::authorization::agent_context_declared(
+            runtime.execution_env_policy().process_env(),
+        ) {
+            return Err(OrbitError::CapabilityDenied(
+                "managed agents cannot retry owner handoffs".into(),
+            ));
+        }
+        let authority =
+            runtime.admit_operator_operation("orbit.task.retry_handoff", caller.session_context)?;
+        let actor = authority
+            .remote_caller_machine_id
+            .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+        let workspace = input.required_string("workspace")?;
+        let owner = runtime.workspace_id()?;
+        // The host adapter has selected the runtime. Direct runtime tool
+        // callers must also explicitly name this partition or checkout.
+        if workspace != owner
+            && std::path::Path::new(&workspace)
+                .canonicalize()
+                .ok()
+                .as_deref()
+                != Some(runtime.paths().repo_root.as_path())
+        {
+            return Err(OrbitError::CapabilityDenied(
+                "retry must name this owner workspace explicitly".into(),
+            ));
+        }
+        let mut request = input.as_value().clone();
+        if let Some(object) = request.as_object_mut() {
+            object.remove("workspace");
+        }
+        let request: LandingRetryRequest = serde_json::from_value(request)
+            .map_err(|error| OrbitError::InvalidInput(format!("invalid retry request: {error}")))?;
+        let (response, task_id) =
+            ReviewLandingDispatch(runtime).retry_handoff_as_operator(&owner, &request, &actor)?;
+        Ok((response, Some(task_id)))
+    }
+
+    fn revoke_handoff(
+        &self,
+        caller: ToolCaller<'_>,
+        input: &OperationInput,
+    ) -> Result<(Value, Option<String>), OrbitError> {
+        let runtime = self.0;
+        if orbit_common::governance::authorization::agent_context_declared(
+            runtime.execution_env_policy().process_env(),
+        ) {
+            return Err(OrbitError::CapabilityDenied(
+                "managed agents cannot revoke handoff authority".into(),
+            ));
+        }
+        let authority = runtime
+            .admit_operator_operation("orbit.task.revoke_handoff", caller.session_context)?;
+        let actor = authority
+            .remote_caller_machine_id
+            .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
+        let handoff_id = input.required_string("handoff_id")?;
+        let expected = ExpectedCandidate {
+            candidate_commit: input.required_string("expected_candidate_commit")?,
+            base_commit: input.required_string("expected_base_commit")?,
+        };
+        let reason = input.required_string("reason")?;
+        let request_key = input.required_string("request_key")?;
+        let response = revoke_handoff_as_operator(
+            runtime,
+            &handoff_id,
+            &expected,
+            &actor,
+            &reason,
+            "operator-revoke",
+            &request_key,
+        )?;
+        let persisted = response
+            .get("claim_id")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .or_else(|| Some(handoff_id.clone()));
+        Ok((response, persisted))
+    }
+
     fn forecast_review_admission(&self) -> Result<ReviewAdmission, OrbitError> {
         super::admission::snapshot(self.0)
     }
@@ -30,24 +241,71 @@ impl TaskReviewPort for TaskPort<'_> {
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError> {
         super::admission::handoff_landing_review_ready_with(
-            self.0, task, head, manifest, false, false,
+            self.0,
+            task,
+            head,
+            manifest,
+            false,
+            super::admission::HeadRefresh::Remote,
         )
     }
 
-    fn observe_handoff_landing_review_ready(
+    fn prepare_handoff_landing_review(
         &self,
         task: &Task,
         head: Option<&str>,
-        manifest: Option<&[ArtifactManifestFileV2]>,
+    ) -> Result<HandoffLandingReview, OrbitError> {
+        let accepted = self.handoff_landing_review_ready(task, head, None)?;
+        // Local certificate identity and digest. Empty when no system
+        // certificate can be read. This does not fetch.
+        let (certificate_identity, digest) = {
+            let manifest = task::get_task_artifact_manifest(self.0, &task.id)?;
+            let bound = manifest.iter().any(|file| {
+                file.path == REVIEW_GATE_ARTIFACT && file.writer == Some(ArtifactWriter::System)
+            });
+            let artifact = if bound {
+                task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+            } else {
+                None
+            };
+            match artifact.and_then(|artifact| {
+                serde_json::from_slice::<ReviewCertificate>(&artifact.content).ok()
+            }) {
+                Some(certificate) => (
+                    super::admission::certificate_identity(&certificate),
+                    certificate.task_meaning_digest,
+                ),
+                None => (String::new(), String::new()),
+            }
+        };
+        Ok(HandoffLandingReview {
+            receipt_head: head.unwrap_or("").to_string(),
+            certificate_identity,
+            digest,
+            accepted,
+        })
+    }
+
+    fn confirm_handoff_landing_review(
+        &self,
+        task: &Task,
+        head: Option<&str>,
+        review: &HandoffLandingReview,
     ) -> Result<bool, OrbitError> {
         super::admission::handoff_landing_review_ready_with(
-            self.0, task, head, manifest, true, false,
+            self.0,
+            task,
+            head,
+            None,
+            false,
+            super::admission::HeadRefresh::Bound(review),
         )
     }
 
     fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError> {
         use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
-        let Some(artifact) = self.0.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+        else {
             return Ok(None);
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
@@ -59,8 +317,8 @@ impl TaskReviewPort for TaskPort<'_> {
             task,
             Some(&head),
             None,
-            false,
             true,
+            super::admission::HeadRefresh::Remote,
         )?
         .then_some(head))
     }
@@ -78,7 +336,7 @@ impl TaskReviewPort for TaskPort<'_> {
     }
 
     fn owner_question_evidence(&self, task_id: &str) -> Result<OwnerQuestionEvidence, OrbitError> {
-        let task = self.0.get_task(task_id)?;
+        let task = task::get_task(self.0, task_id)?;
         let Some(hold) = evidence::evidence_hold(self.0, task_id)? else {
             return Ok(OwnerQuestionEvidence::Absent);
         };
@@ -101,7 +359,8 @@ impl TaskReviewPort for TaskPort<'_> {
         {
             return Ok(OwnerQuestionEvidence::Absent);
         }
-        let Some(artifact) = self.0.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+        else {
             return Ok(OwnerQuestionEvidence::Absent);
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {

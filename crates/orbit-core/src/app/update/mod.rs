@@ -1,4 +1,6 @@
 //! Workspace-less update application.
+//!
+//! Tier: leaf. Names: none.
 
 mod admission;
 
@@ -24,7 +26,9 @@ mod trust;
 
 pub mod version;
 
-pub use admission::{acquire_admissions, admission_authorities, candidate_preflight};
+pub use admission::{
+    acquire_admissions, admission_authorities, candidate_preflight, observed_admission_authorities,
+};
 pub use environment::{UpdateEnvironment, UpdateWorkspace};
 pub use flow::{UpdateRequest, run_update};
 pub use local_candidate::{

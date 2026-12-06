@@ -5,6 +5,8 @@
 //! on a red base holds its task in the backlog instead.
 
 use chrono::Utc;
+use orbit_core::app::task;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_engine::{TaskAutomationUpdate, WORKFLOW_RUN_FAILED_EVENT};
 use orbit_store::{JobRunStepParams, TaskCreateParams};
@@ -13,9 +15,9 @@ use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use tempfile::tempdir_in;
 
 use crate::task_params_test_support::task_create_params;
-use orbit_core::runtime::OrbitRuntime;
 
 const PIPELINE_JOB: &str = "task_pr_pipeline";
+
 const FAILING_STEP_MESSAGE: &str = "step `implement_one` completed with success=false";
 
 fn test_runtime() -> (tempfile::TempDir, OrbitRuntime, std::path::PathBuf) {
@@ -119,8 +121,7 @@ fn failure_history_entries(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Vec<orbit_types::task::TaskHistoryEntry> {
-    runtime
-        .get_task_history(task_id)
+    task::get_task_history(runtime, task_id)
         .expect("task history")
         .into_iter()
         .filter(|entry| entry.event == WORKFLOW_RUN_FAILED_EVENT)
@@ -136,7 +137,7 @@ fn re_running_terminalization_is_idempotent_and_respects_human_recovery() {
 
     assert!(finalize_failed(&runtime, &run.run_id));
     assert_eq!(
-        runtime.get_task(&task_id).expect("task").status,
+        task::get_task(&runtime, &task_id).expect("task").status,
         TaskStatus::Blocked
     );
 
@@ -150,7 +151,7 @@ fn re_running_terminalization_is_idempotent_and_respects_human_recovery() {
     // the atomic store outcome is the guard for the side effect.
     finalize_failed(&runtime, &run.run_id);
     assert_eq!(
-        runtime.get_task(&task_id).expect("task").status,
+        task::get_task(&runtime, &task_id).expect("task").status,
         TaskStatus::Backlog
     );
     assert_eq!(
@@ -188,7 +189,7 @@ fn failure_cleanup_leaves_a_newer_human_withdrawal_alone() {
         finalize_failed(&runtime, &run.run_id);
 
         assert_eq!(
-            runtime.get_task(&task_id).expect("task").status,
+            task::get_task(&runtime, &task_id).expect("task").status,
             withdrawn_to,
             "{withdrawn_to} is newer than the run's failure and must win"
         );
@@ -260,14 +261,13 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
 
     assert!(finalize_failed(&runtime, &run.run_id));
 
-    let task = runtime.get_task(&task_id).expect("task");
+    let task = task::get_task(&runtime, &task_id).expect("task");
     assert_eq!(task.status, TaskStatus::Backlog);
     assert!(
         failure_history_entries(&runtime, &task_id).is_empty(),
         "not blocked"
     );
-    let latest = runtime
-        .get_task_history(&task_id)
+    let latest = task::get_task_history(&runtime, &task_id)
         .expect("history")
         .into_iter()
         .rev()
@@ -310,7 +310,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
     .expect("write still-red base command");
     git(&repo_root, &["add", "Makefile"]);
     git(&repo_root, &["commit", "-q", "-m", "still red"]);
-    let refresh = runtime.refresh_baseline_holds(None).expect("refresh holds");
+    let refresh = task::refresh_baseline_holds(&runtime, None).expect("refresh holds");
     assert_eq!(refresh.held, vec![task_id.clone()], "{refresh:?}");
     let still_held = backlog(&runtime);
     assert_eq!(
@@ -336,7 +336,7 @@ fn a_red_base_failure_holds_the_task_until_the_command_passes() {
         serde_json::json!([]),
         "the snapshot waits for the tick's verdict"
     );
-    let refresh = runtime.refresh_baseline_holds(None).expect("refresh holds");
+    let refresh = task::refresh_baseline_holds(&runtime, None).expect("refresh holds");
     assert_eq!(refresh.lifted, vec![task_id.clone()], "{refresh:?}");
     let lifted = backlog(&runtime);
     assert_eq!(lifted["task_ids"], serde_json::json!([task_id]), "{lifted}");

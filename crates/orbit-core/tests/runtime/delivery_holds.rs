@@ -1,16 +1,16 @@
 //! Completion refusals through the real provider adapter, worker and finalizer.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::ReliabilityWindow;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 
 use super::provider_failure_hold::fixture;
 
@@ -462,7 +462,7 @@ fn completion_outcome(
         );
     }
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         task_status,
         "{case}: refusal preserves the task state"
     );
@@ -513,14 +513,15 @@ fn completion_outcome(
         .iter()
         .any(|row| row.run_id == run.run_id)
     );
-    let metrics = fx
-        .runtime
-        .pipeline_reliability(&ReliabilityWindow::ending_at(
+    let metrics = orbit_core::app::run::pipeline_reliability(
+        &fx.runtime,
+        &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),
             Duration::minutes(10),
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     assert_eq!(
         metrics.job_runs.overall.held,
         u64::from(refusal.is_some()),
@@ -575,7 +576,10 @@ fn completion_outcome(
         executed.unwrap();
         let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);
-        assert_eq!(fx.runtime.get_task(&task).unwrap().status, TaskStatus::Done);
+        assert_eq!(
+            task::get_task(&fx.runtime, &task).unwrap().status,
+            TaskStatus::Done
+        );
         let calls = std::fs::read_to_string(&calls).unwrap();
         assert!(
             calls

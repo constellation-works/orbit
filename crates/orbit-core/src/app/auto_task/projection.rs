@@ -3,6 +3,7 @@
 
 use super::scheduler::open_auto_task_instances_from_tasks;
 use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
+use crate::app::task;
 use crate::application::contracts::ScheduleDisplayState;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::{OrbitRuntime, Task};
@@ -255,7 +256,8 @@ fn delivery_last_fire_json(
     // Compare the actual fire times when tasks still exist; a receipt may
     // have been accepted after the newer batch was frozen.
     let fire_time =
-        |record: &(chrono::DateTime<chrono::Utc>, String)| match runtime.get_task(&record.1) {
+        |record: &(chrono::DateTime<chrono::Utc>, String)| match task::get_task(runtime, &record.1)
+        {
             Ok(task) => Ok(task.created_at),
             Err(OrbitError::NotFound { .. }) => Ok(record.0),
             Err(error) => Err(error),
@@ -278,7 +280,7 @@ fn delivery_last_fire_json(
     // Prefer the minted task's own creation time (the actual fire time,
     // including a reissued attempt over an older batch); the recorded
     // batch/receipt time is the fallback when the task is gone.
-    match runtime.get_task(&task_id) {
+    match task::get_task(runtime, &task_id) {
         Ok(task) => Ok(json!({
             "kind": "fired",
             "at": task.created_at,
@@ -301,7 +303,7 @@ fn fired_json(
     task_id: Option<String>,
 ) -> Result<Value, OrbitError> {
     let task_status = match task_id.as_deref() {
-        Some(task_id) => match runtime.get_task(task_id) {
+        Some(task_id) => match task::get_task(runtime, task_id) {
             Ok(task) => Some(task.status),
             Err(OrbitError::NotFound { .. }) => None,
             Err(error) => return Err(error),

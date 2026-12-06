@@ -42,20 +42,23 @@ pub(crate) use answering::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
 };
 pub(crate) use listing::DecisionHistoryMatches;
-pub(crate) use listing::decision_request_json;
 pub use listing::{DecisionListProfile, DecisionListQuery};
+pub(crate) use listing::{DecisionWakeReads, decision_request_json, find_decision_request};
 pub use listing::{
     decision_request_shown, get_decision_request, list_decision_requests,
     list_decision_requests_projected, open_decisions_json,
 };
 pub(crate) use listing::{
-    list_decision_requests_with_warnings, observe_open_decisions_json_in, open_decisions_json_in,
-    search_decision_history,
+    list_decision_requests_with_warnings, open_decision_summaries_json,
+    open_decisions_compact_json, search_decision_history,
 };
 pub(crate) use plugin_raise::is_plugin_decision_holder;
 pub use precedent::{reverse_decision_answer, set_decision_rule_auto};
 pub use query::get_task_decision_requests;
-pub(crate) use query::task_decision_requests_in;
+pub(crate) use query::{
+    local_task_decision_requests, observe_local_task_decision_requests_in,
+    task_decision_requests_in,
+};
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 

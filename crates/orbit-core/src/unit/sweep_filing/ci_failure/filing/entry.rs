@@ -12,7 +12,8 @@ use super::file_clusters::{dependency_fold, file_clusters};
 use super::report::{current_failures_outcome, empty_clusters_outcome};
 use super::snapshot::{SnapshotPreparation, prepare_snapshot, register_clusters};
 use crate::OrbitRuntime;
-use crate::application::task::TaskAddParams;
+use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 
 pub(crate) fn file_ci_failure_tasks(
@@ -20,7 +21,7 @@ pub(crate) fn file_ci_failure_tasks(
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let output = file_ci_failure_tasks_with_ops(runtime, input, runtime, |params| {
-        runtime.add_task(params).map(|task| task.id)
+        task::add_task(runtime, params).map(|task| task.id)
     })?;
     // [ORB-15517] A sweep that deferred its findings succeeds, so Incidents
     // learns of the deferral from its own row rather than a failed run.

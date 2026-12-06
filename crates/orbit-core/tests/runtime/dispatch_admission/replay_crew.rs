@@ -3,7 +3,8 @@
 //! is complete before the new run is persisted.
 
 use chrono::{Duration, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -60,14 +61,16 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
         };
         std::fs::write(&config_path, config(&original_pool, "held")).unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Replay crew admission fixture".into(),
                 complexity: TaskComplexity::Medium,
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(task.crew.as_deref(), Some("held"));
         let mut input = json!({
             "task_ids": [task.id], "crew": "held", "marker": "retained",

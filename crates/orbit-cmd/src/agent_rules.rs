@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 pub const AGENT_RULES_TEMPLATE: &str = include_str!("../assets/agent-rules.md");
 
 pub const START_MARKER: &str = "<!-- orbit-managed:start -->";
+
 pub const END_MARKER: &str = "<!-- orbit-managed:end -->";
 
 const TARGET_FILES: &[&str] = &["CLAUDE.md", "AGENTS.md"];

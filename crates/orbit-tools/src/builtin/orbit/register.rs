@@ -14,7 +14,7 @@ use orbit_common::governance::workflow::WORKFLOW;
 use orbit_common::governance::workspace_claim::WORKSPACE_CLAIM;
 use orbit_types::tool::McpToolScope;
 
-use super::{command, operation, pipeline};
+use super::{command, config, operation, pipeline};
 use crate::ToolRegistry;
 
 pub fn register(registry: &mut ToolRegistry) {
@@ -58,7 +58,14 @@ pub fn register(registry: &mut ToolRegistry) {
         pipeline::invoke::OrbitPipelineInvokeTool,
         McpToolScope::WorkspaceRequired,
     );
+    registry.register_mcp(
+        pipeline::cancel::OrbitPipelineCancelTool,
+        McpToolScope::WorkspaceRequired,
+    );
     registry.register(pipeline::wait::OrbitPipelineWaitTool);
+    // A resident reaches the configuration write only through the cycle broker,
+    // under its `config` right.
+    registry.register_mcp(config::OrbitConfigSetTool, McpToolScope::WorkspaceRequired);
     operation::register_noun(registry, &SEARCH);
     // Read-only codebase analytics, the dashboard Codebase view's rankings.
     operation::register_noun(registry, &CODEBASE);
@@ -70,9 +77,6 @@ pub fn register(registry: &mut ToolRegistry) {
     // Experiments: show/list are reads; every write is a governed,
     // operator-only operation.
     operation::register_noun(registry, &EXPERIMENT);
-    // Crew memory (dormant): the run-bound show, write and propose verbs,
-    // which MCP serves only to the runs core admits.
-    operation::register_noun(registry, &orbit_common::governance::memory::MEMORY);
     // Read-only agent scorecards, the dashboard Agents view's payloads.
     operation::register_noun(registry, &AGENTS);
     // The read-only condition-trigger explain.

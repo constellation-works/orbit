@@ -15,9 +15,10 @@ use serde_json::{Value, json};
 use crate::OrbitRuntime;
 use crate::app::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort};
 use crate::application::contracts::RetryKey;
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
 
 use super::{
     ATTEMPT_KEY_FIELD, DEFAULT_FULFILMENT_MIN_FREE_MIB, FULFIL_STEP, FulfilmentRefusal,
@@ -130,9 +131,17 @@ pub fn run_review_evidence_fulfilment_tick(
     }
     // In-progress evidence-only holds first, then a blocked review that
     // asked an owner question and still owes its Linux host tests.
-    let mut tasks =
-        rt.list_tasks_filtered(Some(TaskStatus::InProgress), None, None, None, None, None)?;
-    tasks.extend(rt.list_tasks_filtered(
+    let mut tasks = task::list_tasks_filtered(
+        rt,
+        Some(TaskStatus::InProgress),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )?;
+    tasks.extend(task::list_tasks_filtered(
+        rt,
         Some(TaskStatus::Blocked),
         None,
         None,

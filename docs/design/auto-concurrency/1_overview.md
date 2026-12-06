@@ -2,8 +2,8 @@
 title: Auto-concurrency — Overview
 owner: claude
 created_date: 2026-10-11
-updated_date: 2026-11-04
-last_validated: 2026-11-04
+updated_date: 2026-12-03
+last_validated: 2026-12-03
 status: Draft
 stage: shipped
 next: "Operator decides when admission moves from shadow to forecast mode"
@@ -149,15 +149,22 @@ alongside the original implementation work; source links follow the current
 | Native macOS host CPU and memory measurements | [host/resource/usage.rs](../../../crates/orbit-runtime/src/host/resource/usage.rs), [host/resource/platform.rs](../../../crates/orbit-runtime/src/host/resource/platform.rs) | ORB-15980 |
 | Protected-head starvation signal and friction | [admission/gap_fit.rs](../../../crates/orbit-core/src/unit/admission/gap_fit.rs), [admission/stuck_head.rs](../../../crates/orbit-core/src/unit/admission/stuck_head.rs) | ORB-15894 |
 | Threshold-one retry deduplication repair | [admission/stuck_head.rs](../../../crates/orbit-core/src/unit/admission/stuck_head.rs), [workspace_auto/classify/](../../../crates/orbit-core/src/unit/workspace_auto/classify/mod.rs) | ORB-16014 |
+| Per-drain mode in CLI, MCP and HTTP start | [workspace_auto/mode.rs](../../../crates/orbit-core/src/unit/workspace_auto/mode.rs) | ORB-16087 |
+| Per-pass limiter counters (`drain_pass_counters`) | [drain/pass_counters.rs](../../../crates/orbit-types/src/workflow/run/state/drain/pass_counters.rs) | ORB-16655 |
+| Per-delivery peak quantiles in `orbit run profiles` | [host/resource/profile/](../../../crates/orbit-runtime/src/host/resource/profile/mod.rs) | ORB-16656 |
+| Accuracy report separating forecast error from later admissions | [host/resource/accuracy/report.rs](../../../crates/orbit-runtime/src/host/resource/accuracy/report.rs) | ORB-16654 |
+| Forecast on the dashboard Drain card | [js/operations-forecast.js](../../../crates/orbit-web/assets/dashboard/js/operations-forecast.js) | ORB-16361 |
 
 ## Per-drain control
 
 Local drains inherit the configured host mode on each admission pass, or use an
 explicit `orbit run auto --auto-concurrency off|shadow|enforce` override.
-Dashboard operators and registered MCP/HTTP starts use the same core contract.
+Registered MCP and HTTP starts use the same core contract; the dashboard Start
+card no longer offers a mode picker and sends no override, so it uses the host mode
+([ORB-20509]).
 Explicit overrides survive resume and restart without editing configuration.
 Local and pull drains reload host thresholds and effective provider-limit
-policy on the next pass, caching unchanged configuration by mtime; invalid
+policy on the next pass ([ORB-16659]), caching unchanged configuration by mtime; invalid
 configuration warns and retains the previous policies. Pull drains inherit
 executor host mode and reject explicit per-drain overrides. See [surfaces and configuration](2_design.md#7-surfaces-and-configuration).
 
@@ -184,6 +191,13 @@ executor host mode and reject explicit per-drain overrides. See [surfaces and co
   head.
 - [ORB-16616] — charted delivery resource profiles in the dashboard's
   Analytics tab.
+- [ORB-16087] — exposed the per-drain mode in the CLI, MCP and HTTP starts.
+- [ORB-16361] — showed the recorded forecast on the dashboard Drain card.
+- [ORB-16654] — separated forecast error from load admitted after the forecast in the accuracy report.
+- [ORB-16655] — recorded per-pass limiter counters saying why a pass admitted nothing.
+- [ORB-16656] — showed per-delivery peak CPU and memory quantiles in `orbit run profiles`.
+- [ORB-16659] — re-resolved provider-limit and auto-concurrency policy on each admission pass.
+- [ORB-20509] — removed the admission-mode picker from the dashboard Start card.
 
 The links above point to the source in the current tree. Task records carry
 the delivery and native operational evidence; the Mac pair reported on 2026-10-13

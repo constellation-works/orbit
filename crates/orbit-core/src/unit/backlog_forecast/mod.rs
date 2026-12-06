@@ -52,7 +52,9 @@
 //! the owner clock records it even without reads. A stored row carries the
 //! whole response as a snapshot, which a canonical read serves while it is
 //! fresh, calibration included; every live request scores the newest stored
-//! forecasts plus the mature snapshots of each model version from 9 on.
+//! forecasts, up to [`persistence::SCORED_WINDOW_FORECASTS`] current-model
+//! first-not-started rows across the 90-day window, and the mature snapshots
+//! of each model version from 9 on.
 
 mod dependencies;
 mod model;
@@ -79,12 +81,12 @@ use assembly::arrival_source;
 use usage::{ForecastRun, forecast_usage};
 
 pub use options::BacklogForecastHistory;
-#[cfg_attr(not(feature = "test-support"), allow(unused_imports))]
-pub use runtime::backlog_forecast;
 pub(crate) use runtime::record_scheduled_backlog_forecast;
 pub use runtime::{backlog_forecasts, record_backlog_forecast, serve_backlog_forecast};
 
 #[cfg(feature = "test-support")]
 pub use rework::MAX_GENERATED_ENV;
+#[cfg(feature = "test-support")]
+pub use runtime::backlog_forecast;
 #[cfg(feature = "test-support")]
 pub use simulation::COMPUTE_BUDGET_ENV;

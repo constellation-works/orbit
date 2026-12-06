@@ -1,9 +1,12 @@
 //! Historical broad keys must not transfer an archive to a different cause.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 
+use super::*;
+
 const DOWNLOAD: &str = "error: failed to download `aho-corasick` from registry\nCaused by: invalid argument while writing .cargo-ok (illegal byte sequence)";
+
 const CODE: &str = "error: fields `stdout` and `stdout_over_cap` are never read\n --> crates/orbit-exec/src/build_sandbox/supervise.rs:25:5\n = note: `-D dead-code` implied by `-D warnings`";
 
 #[test]
@@ -89,11 +92,11 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
             }]}],
     }), ToolContext::default()).unwrap();
     assert_eq!(
-        runtime.get_task(owner).unwrap().status,
+        task::get_task(&runtime, owner).unwrap().status,
         TaskStatus::Archived,
         "{applied}"
     );
-    let history = runtime.get_task_history(owner).unwrap();
+    let history = task::get_task_history(&runtime, owner).unwrap();
     assert_eq!(
         history
             .iter()
@@ -103,13 +106,13 @@ fn automatic_pilot_archive_reports_the_status_actor_without_rewriting_history() 
             .by,
         "system"
     );
-    let comments = runtime.get_task_comments(owner).unwrap();
+    let comments = task::get_task_comments(&runtime, owner).unwrap();
     let held = file(&runtime, vec![failure(DOWNLOAD, 1, &commits[1])]);
     assert_eq!(held["filed_count"], 0, "{held}");
     assert_eq!(held["withheld"][0]["reason"], "automation_archived");
     assert_eq!(held["withheld"][0]["archive_actor"], "system");
-    assert_eq!(runtime.get_task_history(owner).unwrap(), history);
-    assert_eq!(runtime.get_task_comments(owner).unwrap(), comments);
+    assert_eq!(task::get_task_history(&runtime, owner).unwrap(), history);
+    assert_eq!(task::get_task_comments(&runtime, owner).unwrap(), comments);
 }
 
 #[test]
@@ -138,7 +141,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 .to_string();
             let first = file(&runtime, vec![failure(DOWNLOAD, 0, &commits[0])]);
             let original = first["filed"][0]["task_id"].as_str().unwrap();
-            let task = runtime.get_task(original).unwrap();
+            let task = task::get_task(&runtime, original).unwrap();
             let covered = !matches!(shape, ArchiveIdentity::DescriptionOnly);
             let description = match shape {
                 ArchiveIdentity::DescriptionOnly => task.description,
@@ -152,8 +155,9 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                     format!("\n## Failed-step log excerpt\n\n```\n{CODE}\n```\n")
                 }
             };
-            let historical = runtime
-                .add_task(TaskAddParams {
+            let historical = task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: task.title,
                     description,
                     tags: vec!["ci-failure-sweep".into(), format!("ci-failure:{key}")],
@@ -185,27 +189,28 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                     }),
                     system_created: true,
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let cover = covered.then(|| add_titled(&runtime, "Registry repair"));
             if status == TaskStatus::Rejected {
                 // A rejected collision must not transfer ownership through
                 // the shared deduper's inbound supersedes relation either.
                 let superseding = add_titled(&runtime, "Download owner");
-                runtime
-                    .update_task_as_human(
-                        &superseding.id,
-                        TaskUpdateParams {
-                            relations: Some(vec![orbit_types::task::TaskRelation {
-                                relation_type: orbit_types::task::TaskRelationType::Supersedes,
-                                target: historical.id.clone(),
-                                regression: None,
-                            }]),
-                            ..Default::default()
-                        },
-                        "human:fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &runtime,
+                    &superseding.id,
+                    TaskUpdateParams {
+                        relations: Some(vec![orbit_types::task::TaskRelation {
+                            relation_type: orbit_types::task::TaskRelationType::Supersedes,
+                            target: historical.id.clone(),
+                            regression: None,
+                        }]),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                )
+                .unwrap();
             }
             archive_owner(
                 &runtime,
@@ -213,7 +218,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 status,
                 cover.as_ref().map(|task| task.id.as_str()),
             );
-            let history = runtime.get_task_history(&historical.id).unwrap();
+            let history = task::get_task_history(&runtime, &historical.id).unwrap();
             let observed = file(&runtime, vec![failure(CODE, 1, &commits[1])]);
             assert_eq!(
                 observed["filed_count"], 1,
@@ -223,13 +228,16 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
                 observed["withheld"].as_array().unwrap().is_empty(),
                 "{observed}"
             );
-            let repair = runtime
-                .get_task(observed["filed"][0]["task_id"].as_str().unwrap())
-                .unwrap();
+            let repair =
+                task::get_task(&runtime, observed["filed"][0]["task_id"].as_str().unwrap())
+                    .unwrap();
             assert!(repair.description.contains("stdout_over_cap"));
             assert!(repair.description.contains(&commits[1]));
             assert!(!repair.description.contains("aho-corasick"));
-            assert_eq!(runtime.get_task_history(&historical.id).unwrap(), history);
+            assert_eq!(
+                task::get_task_history(&runtime, &historical.id).unwrap(),
+                history
+            );
             let repeat = file(&runtime, vec![failure(CODE, 2, &commits[2])]);
             assert_eq!(repeat["filed_count"], 0, "{repeat}");
             assert_eq!(repeat["skipped_existing"][0]["task_id"], repair.id);

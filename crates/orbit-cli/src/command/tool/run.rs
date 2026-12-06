@@ -7,11 +7,11 @@ use orbit_common::governance::task::select_fields;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_core::Core;
-use orbit_core::app::resident::route_resident_delivery_recovery_to_broker;
+use orbit_core::app::resident::route_resident_workspace_write_to_broker;
 use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile, artifact_put_result};
 use orbit_core::app::tool::{self, CliWorkspaceBinding, Command, ToolEntryPoint};
 use orbit_types::task::is_task_show_projection_field;
-use orbit_types::tool::{McpTransport, ToolSessionContext, tool_family, tool_operation_name};
+use orbit_types::tool::{McpTransport, ToolSessionContext, tool_operation_name};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
@@ -75,25 +75,30 @@ pub struct ToolRunArgs {
     /// Check tool admission and required parameters without executing
     #[arg(long)]
     pub dry_run: bool,
-    /// Comma-separated top-level fields to keep from object output. For an
-    /// envelope-shaped result (e.g. `orbit.task.list`'s `{tasks, total,
-    /// truncated}`), fields project each record inside the envelope's
-    /// record array instead of the envelope's own top-level keys. Task
-    /// writes (add/update/reject) return the record without append-heavy
-    /// `comments` and `history`; naming those fields here requests them
-    /// from the tool. A present `audit_warning` is retained because it reports
-    /// a committed write whose audit row could not be saved.
+    /// Comma-separated top-level fields to keep from object output
+    ///
+    /// For `orbit.task.list`, fields project each task row inside the
+    /// `{tasks, total, truncated}` envelope, and the envelope's own keys stay.
+    /// Other object output, such as the `orbit.search` response, keeps the
+    /// named top-level keys of the object itself, so `--fields results` keeps
+    /// the search records. Task writes (add/update/reject) return the record
+    /// without append-heavy `comments` and `history`; naming those fields here
+    /// requests them from the tool. A present `audit_warning` is retained
+    /// because it reports a committed write whose audit row could not be saved.
     #[arg(long, value_delimiter = ',', conflicts_with = "full")]
     pub fields: Vec<String>,
-    /// Return the tool's full unfiltered JSON output. This still expands
-    /// compact list and artifact.put output. Task writes still omit
+    /// Return the tool's full unfiltered JSON output
+    ///
+    /// This still expands compact list and artifact.put output. Task writes still omit
     /// `comments` and `history`; request them with `--input '{"fields":["comments","history"]}'`.
     #[arg(long)]
     pub full: bool,
-    /// Host that the input's `workspace` (or `--workspace`) names, by
-    /// registered host name or `machine_id` (see `orbit host list`). Orbit
-    /// reads that host's live workspace list and delivers the call to the
-    /// selector it lists.
+    /// Host that the workspace selector names, by host name or `machine_id`
+    ///
+    /// The selector is the input's `workspace` field, or the global `--workspace`
+    /// when the input has none. Use a registered host name or `machine_id` (see
+    /// `orbit host list`). Orbit reads that host's live workspace list and
+    /// delivers the call to the selector it lists.
     #[arg(long, value_name = "HOST")]
     pub host: Option<String>,
     #[arg(skip)]
@@ -136,8 +141,7 @@ impl ToolRunArgs {
     /// with the bootstrap error before `execute` can report the input error.
     pub(crate) fn bootstrap_route(&self, env: &Env) -> Result<ToolRunBootstrap, OrbitError> {
         let value = self.parsed_input()?;
-        if route_resident_delivery_recovery_to_broker(env, tool_operation_name(&self.name, &value))
-        {
+        if route_resident_workspace_write_to_broker(env, tool_operation_name(&self.name, &value)) {
             return Ok(ToolRunBootstrap::CwdWorkspace);
         }
         if let Some(selector) = trimmed_string_field(&value, "workspace") {
@@ -189,36 +193,6 @@ impl ToolRunArgs {
             }
         }
     }
-
-    /// Globally unique task ID from an id-resolved tool's `orbit tool run`
-    /// input.
-    ///
-    /// The CLI bootstraps `command::mcp::ID_RESOLVED_WORKSPACE_TOOLS` through
-    /// the host task registry rather than cwd, matching `orbit task show`
-    /// [ORB-10961] and `orbit task artifact get` [ORB-12263]. Sharing that
-    /// list with the MCP server's own routing keeps the two surfaces from
-    /// drifting apart. Other tools keep the ordinary workspace runtime.
-    ///
-    /// `orbit tool run` must not use this for bootstrap. A parse failure
-    /// becomes `None`, which is indistinguishable from a missing id.
-    /// [`Self::bootstrap_route`] preserves that error. Plugin command groups
-    /// call this only, and their tool names are not on the id-resolved list,
-    /// so they return before parsing.
-    pub(crate) fn id_resolved_task_id(&self) -> Option<String> {
-        // A family names its operation in the input, so parse first.
-        if !crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS.contains(&self.name.as_str())
-            && tool_family(&self.name).is_none()
-        {
-            return None;
-        }
-        let value = self.parsed_input().ok()?;
-        if !crate::command::mcp::ID_RESOLVED_WORKSPACE_TOOLS
-            .contains(&tool_operation_name(&self.name, &value))
-        {
-            return None;
-        }
-        orbit_common::governance::task::task_id_alias_str(&value).map(ToOwned::to_owned)
-    }
 }
 
 impl ToolRunArgs {
@@ -245,7 +219,7 @@ impl ToolRunArgs {
         // another workspace. Keep the named selector in the call's input.
         let bound = if claimed_owner_call
             || self.name == "orbit.attention"
-            || route_resident_delivery_recovery_to_broker(
+            || route_resident_workspace_write_to_broker(
                 env,
                 tool_operation_name(&self.name, &input),
             ) {

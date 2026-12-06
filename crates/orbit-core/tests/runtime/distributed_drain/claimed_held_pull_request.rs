@@ -10,23 +10,25 @@
 //! beside it, so the engine's own provider adapter lists, creates, views and
 //! closes them.
 
-use super::claimed_owed_evidence::{
-    self, attach_result, ci_fast, owner_action, owner_checkout, owner_resumes, publish_origin,
-};
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::ReviewGate;
-
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
     EvidenceHostOs, REVIEW_EVIDENCE_HOLD_ARTIFACT, ReviewEvidenceHold, ReviewEvidenceKind,
     ReviewEvidenceRequirement, ReviewVerdict,
 };
 
+use super::claimed_owed_evidence::{
+    self, attach_result, ci_fast, owner_action, owner_checkout, owner_resumes, publish_origin,
+};
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
+use super::*;
+
 /// The pull request the leaf opened before its before-landing review.
 const LEAF_PR: &str = "41";
 
 const SWIFT_CODEQL: &str = "scripts/codeql-swift-local.sh";
+
 const SWIFT_ARTIFACT: &str = "evidence/codeql-swift-macos.json";
 
 /// The owner's rule: any change owes a macOS CodeQL run, which a Linux
@@ -239,20 +241,19 @@ fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
     );
 
     // The held candidate's summary, which the delivery gate reads.
-    owner
-        .update_task_with_identity(
-            &leaf.task,
-            orbit_core::application::task::TaskUpdateParams {
-                execution_summary: Some(
-                    "Outcome: success\nResumed the held candidate after its evidence arrived."
-                        .into(),
-                ),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &owner,
+        &leaf.task,
+        orbit_core::app::task::TaskUpdateParams {
+            execution_summary: Some(
+                "Outcome: success\nResumed the held candidate after its evidence arrived.".into(),
+            ),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     // The run's `push` and `pr_open`; its before-landing review follows.
     let head = git(&resumed.worktree, &["rev-parse", "--abbrev-ref", "HEAD"])
         .trim()

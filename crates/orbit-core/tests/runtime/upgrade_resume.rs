@@ -10,12 +10,6 @@
 //! run are skipped, and every decision is audited once. A run whose claim
 //! cannot be read is deferred without a decision, so a later tick decides it.
 
-use std::collections::BTreeMap;
-use std::fs::OpenOptions;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use fs2::FileExt;
 use orbit_common::OrbitError;
@@ -39,6 +33,11 @@ use orbit_types::workflow::{
 };
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 struct SingleWorkspace(OrbitRuntime);
@@ -930,7 +929,7 @@ fn upgrade_quiesced_runs_stay_resumable_outside_the_failure_count() {
 
     let window =
         ReliabilityWindow::ending_at("1h", Utc::now() + Duration::minutes(1), Duration::hours(1));
-    let reliability = ctx.runtime.pipeline_reliability(&window).unwrap();
+    let reliability = orbit_core::app::run::pipeline_reliability(&ctx.runtime, &window).unwrap();
     let overall = serde_json::to_value(&reliability.job_runs.overall).unwrap();
     assert_eq!(overall["failed"], 1, "only the lost worker: {overall}");
     assert_eq!(overall["upgrade_paused"], 2, "{overall}");

@@ -2,7 +2,8 @@
 //! a separate process, so every write below, made through this test's own
 //! runtime as the CLI makes it, is another process's write to the server.
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{ActivityCrewDraw, FINAL_RECOVERY_CREWS_KEY, PipelineState};
@@ -87,17 +88,16 @@ fn kind(notice: &Value) -> &str {
 }
 
 fn set_status(fixture: &Fixture, id: &str, status: TaskStatus) {
-    fixture
-        .runtime
-        .update_task_as_human(
-            id,
-            TaskUpdateParams {
-                status: Some(status),
-                ..TaskUpdateParams::default()
-            },
-            "test operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        id,
+        TaskUpdateParams {
+            status: Some(status),
+            ..TaskUpdateParams::default()
+        },
+        "test operator".into(),
+    )
+    .unwrap();
 }
 
 fn drain_run(fixture: &Fixture, state: JobRunState, task: &str) -> JobRun {
@@ -136,15 +136,16 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
         "events::change_stream_notices_other_process_writes_and_resumes_after_reconnect",
         || {
             let fixture = Fixture::new();
-            let task = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Watched task".into(),
                     description: "Changes from outside the server.".into(),
                     status: Some(TaskStatus::Backlog),
                     ..TaskAddParams::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let server = fixture.server_with_envs(
                 false,
                 &[
@@ -322,15 +323,16 @@ fn active_triage_scan_reads_run_state_once_and_skips_a_bad_checkpoint() {
         "events::active_triage_scan_reads_run_state_once_and_skips_a_bad_checkpoint",
         || {
             let fixture = Fixture::new();
-            let task = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Watched task".into(),
                     description: "Triage reads are batched.".into(),
                     status: Some(TaskStatus::Backlog),
                     ..TaskAddParams::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let mut expected = Vec::new();
             for index in 0..3 {
                 let run_id = format!("jrun-triage-batch-{index}");

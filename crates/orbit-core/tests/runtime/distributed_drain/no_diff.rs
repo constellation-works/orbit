@@ -2,13 +2,16 @@
 //!
 //! Scenario bodies only; the shared clean-leaf fixture, stand-in commands
 //! and handoff helpers live in `support` (ORB-17794).
+
 mod support;
 mod task_artifacts;
 
-use super::claimed_review::ToOwner;
-use super::*;
+use orbit_core::app::task;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_engine::{HostEnvironment, ReviewGate, RunLifecycle};
+
+use super::claimed_review::ToOwner;
+use super::*;
 
 pub(crate) use support::*;
 
@@ -188,13 +191,11 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
     fixture.assert_status("done");
     admit(owner, &attempt);
 
-    let bytes = owner
-        .get_task_artifact(&fixture.task, COVERAGE_ARTIFACT)
+    let bytes = task::get_task_artifact(owner, &fixture.task, COVERAGE_ARTIFACT)
         .unwrap()
         .unwrap()
         .content;
-    let witness_bytes = owner
-        .get_task_artifact(&fixture.task, EVIDENCE_AUTHORITY_ARTIFACT)
+    let witness_bytes = task::get_task_artifact(owner, &fixture.task, EVIDENCE_AUTHORITY_ARTIFACT)
         .unwrap()
         .expect("the owner stamps the claimed submission")
         .content;
@@ -272,21 +273,21 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
         .attach_claim_validation_log(COVERAGE_ARTIFACT, serde_json::to_vec(&replaced).unwrap())
         .expect_err("a landed claim refuses its worker's put");
     assert!(late.to_string().contains("stale_claim"), "{late}");
-    owner
-        .update_task_as_human(
-            &fixture.task,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: COVERAGE_ARTIFACT.into(),
-                    media_type: "application/json".into(),
-                    content: serde_json::to_vec(&replaced).unwrap(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        owner,
+        &fixture.task,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: COVERAGE_ARTIFACT.into(),
+                media_type: "application/json".into(),
+                content: serde_json::to_vec(&replaced).unwrap(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
     assert_eq!(accepted_coverage().unwrap(), None, "tampered bytes");
 }
 
@@ -518,7 +519,7 @@ fn owner_refuses_a_no_diff_expected_skip_for_an_untagged_task() {
     handoff.candidate.delivery = HandoffDelivery::NoDiff {
         evidence: HandoffArtifactRef {
             path: path.into(),
-            sha256: sha256_hex(&serde_json::to_vec(&skip).unwrap()),
+            sha256: sha256_hex(serde_json::to_vec(&skip).unwrap()),
         },
     };
     let error = fixture.settle(&handoff).unwrap_err();
@@ -571,8 +572,7 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
     );
     let binding = fixture.bound.worker_invocation().unwrap().clone();
     assert!(
-        owner
-            .get_task_comments(id)
+        task::get_task_comments(&owner, id)
             .unwrap()
             .iter()
             .any(|comment| comment.message.contains(&binding.claim_id)
@@ -580,14 +580,14 @@ fn a_claimed_delivery_review_files_regression_findings_and_hands_off_the_rest() 
         "the finding records the claim and run that filed it"
     );
 
-    let before = owner.list_tasks().unwrap().len();
+    let before = task::list_tasks(&owner).unwrap().len();
     let prefix = culprit.split('-').next().unwrap();
     let missing = file(&format!("{prefix}-999999")).unwrap_err().to_string();
     assert!(
         missing.contains("not a task in the claimed task's workspace"),
         "a culprit outside the owner's workspace is refused: {missing}"
     );
-    assert_eq!(owner.list_tasks().unwrap().len(), before);
+    assert_eq!(task::list_tasks(&owner).unwrap().len(), before);
 
     let unfiled = json!([{
         "title": "A finding the owner refused",
@@ -807,13 +807,13 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                 );
             }
             "missing_log" => {
-                let artifact = fixture
-                    .pair
-                    .wire
-                    .owner
-                    .get_task_artifact(&fixture.task, "no-diff.json")
-                    .unwrap()
-                    .unwrap();
+                let artifact = task::get_task_artifact(
+                    &fixture.pair.wire.owner,
+                    &fixture.task,
+                    "no-diff.json",
+                )
+                .unwrap()
+                .unwrap();
                 let mut report: Value = serde_json::from_slice(&artifact.content).unwrap();
                 report["validation"][0]["log_artifact"] = json!("missing-validation.json");
                 fixture.attach("no-diff.json", report);
@@ -825,10 +825,12 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                         vec![b' '; 1_048_577],
                     )
                     .unwrap();
-                let error = fixture
-                    .bound
-                    .get_task_artifact(&fixture.task, "implementation-validation.json")
-                    .unwrap_err();
+                let error = task::get_task_artifact(
+                    &fixture.bound,
+                    &fixture.task,
+                    "implementation-validation.json",
+                )
+                .unwrap_err();
                 assert!(error.to_string().contains("inline read limit"), "{error}");
             }
             "wrong_log_run" => fixture.attach(
@@ -854,13 +856,13 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                 let HandoffDelivery::NoDiff { evidence } = &mut handoff.candidate.delivery else {
                     panic!("NoDiff")
                 };
-                let artifact = fixture
-                    .pair
-                    .wire
-                    .owner
-                    .get_task_artifact(&fixture.task, &evidence.path)
-                    .unwrap()
-                    .unwrap();
+                let artifact = task::get_task_artifact(
+                    &fixture.pair.wire.owner,
+                    &fixture.task,
+                    &evidence.path,
+                )
+                .unwrap()
+                .unwrap();
                 let mut report: Value = serde_json::from_slice(&artifact.content).unwrap();
                 report[match changed {
                     "wrong_task" => "task_id",
@@ -868,7 +870,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     _ => "base_sha",
                 }] = json!("another-binding");
                 fixture.attach(&evidence.path, report.clone());
-                evidence.sha256 = sha256_hex(&serde_json::to_vec(&report).unwrap());
+                evidence.sha256 = sha256_hex(serde_json::to_vec(&report).unwrap());
             }
             "removed_tag" => {
                 let owner = &fixture.pair.wire.owner;
@@ -893,9 +895,7 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                     .unwrap();
                 evidence.sha256 = sha256_hex(&content);
                 // Exercise the executor's named inline read too, before owner settlement.
-                let error = fixture
-                    .bound
-                    .get_task_artifact(&fixture.task, &evidence.path)
+                let error = task::get_task_artifact(&fixture.bound, &fixture.task, &evidence.path)
                     .unwrap_err();
                 assert!(error.to_string().contains("inline read limit"), "{error}");
             }
@@ -903,12 +903,9 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
                 let HandoffDelivery::NoDiff { evidence } = &handoff.candidate.delivery else {
                     panic!("NoDiff")
                 };
-                let manifest = fixture
-                    .pair
-                    .wire
-                    .owner
-                    .get_task_artifact_manifest(&fixture.task)
-                    .unwrap();
+                let manifest =
+                    task::get_task_artifact_manifest(&fixture.pair.wire.owner, &fixture.task)
+                        .unwrap();
                 let file = manifest
                     .iter()
                     .find(|file| file.path == evidence.path)
@@ -1008,29 +1005,20 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
     assert!(error.to_string().contains("validation log"), "{error}");
     fixture.assert_status("in-progress");
     for path in ["../no-diff.json", "/no-diff.json"] {
-        let error = fixture
-            .bound
-            .get_task_artifact(&fixture.task, path)
-            .unwrap_err();
+        let error = task::get_task_artifact(&fixture.bound, &fixture.task, path).unwrap_err();
         assert!(
             error.to_string().contains("artifact path"),
             "{path}: {error}"
         );
     }
-    let error = fixture
-        .bound
-        .get_task_artifact("ORB-99999", "no-diff.json")
-        .unwrap_err();
+    let error = task::get_task_artifact(&fixture.bound, "ORB-99999", "no-diff.json").unwrap_err();
     assert!(
         error.to_string().contains("worker task binding mismatch"),
         "{error}"
     );
     fixture.evidence_reads.lock().unwrap().clear();
     *fixture.lose_evidence_read.lock().unwrap() = true;
-    let error = fixture
-        .bound
-        .get_task_artifact(&fixture.task, "no-diff.json")
-        .unwrap_err();
+    let error = task::get_task_artifact(&fixture.bound, &fixture.task, "no-diff.json").unwrap_err();
     assert!(
         matches!(error, OrbitError::OutcomeUnknown { .. }),
         "{error}"
@@ -1041,9 +1029,7 @@ fn claimed_no_diff_requires_a_verifier_checkpoint_and_passing_logs() {
         "an unknown artifact read is neither retried nor replaced by bulk or missing evidence"
     );
     assert!(
-        fixture
-            .bound
-            .get_task_artifact(&fixture.task, "no-diff.json")
+        task::get_task_artifact(&fixture.bound, &fixture.task, "no-diff.json")
             .unwrap()
             .is_some()
     );
@@ -1612,17 +1598,16 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
             run_id: leaf.clone(),
         }),
     );
-    pair.wire
-        .owner
-        .mutate_execution_claim(
-            Some(&context),
-            "foreign-base-log",
-            &ClaimMutation::Evidence(ClaimEvidence {
-                artifacts: vec![artifact],
-                ..Default::default()
-            }),
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        &pair.wire.owner,
+        Some(&context),
+        "foreign-base-log",
+        &ClaimMutation::Evidence(ClaimEvidence {
+            artifacts: vec![artifact],
+            ..Default::default()
+        }),
+    )
+    .unwrap();
     let error = orbit_core::test_support::EngineHost::new(&pair.wire.owner)
         .run_tool_with_context(
             "orbit.drain.claim.settle",
@@ -2044,13 +2029,10 @@ fn overlapping_required_command_and_replay_settle_with_separate_valid_evidence()
             );
 
             let reference = &handoff.validation[1];
-            let artifact = fixture
-                .pair
-                .wire
-                .owner
-                .get_task_artifact(&fixture.task, &reference.path)
-                .unwrap()
-                .unwrap();
+            let artifact =
+                task::get_task_artifact(&fixture.pair.wire.owner, &fixture.task, &reference.path)
+                    .unwrap()
+                    .unwrap();
             let original: Value = serde_json::from_slice(&artifact.content).unwrap();
             let mut invalid = original.clone();
             invalid["run_id"] = json!("another-run");
@@ -2141,13 +2123,10 @@ fn a_report_free_already_resolved_checkpoint_requires_its_replay_log() {
         let handoff = fixture.prepare_handoff();
         let mut missing = handoff.clone();
         missing.validation.retain(|reference| {
-            let artifact = fixture
-                .pair
-                .wire
-                .owner
-                .get_task_artifact(&fixture.task, &reference.path)
-                .unwrap()
-                .unwrap();
+            let artifact =
+                task::get_task_artifact(&fixture.pair.wire.owner, &fixture.task, &reference.path)
+                    .unwrap()
+                    .unwrap();
             let log: HandoffValidationLog = serde_json::from_slice(&artifact.content).unwrap();
             log.command != Replay::host_command()
         });
@@ -2190,13 +2169,10 @@ fn a_report_free_already_resolved_checkpoint_keeps_owner_identity_guards() {
         let HandoffDelivery::NoDiff { evidence } = &mut handoff.candidate.delivery else {
             panic!("expected NoDiff")
         };
-        let artifact = fixture
-            .pair
-            .wire
-            .owner
-            .get_task_artifact(&fixture.task, &evidence.path)
-            .unwrap()
-            .unwrap();
+        let artifact =
+            task::get_task_artifact(&fixture.pair.wire.owner, &fixture.task, &evidence.path)
+                .unwrap()
+                .unwrap();
         let mut checkpoint: Value = serde_json::from_slice(&artifact.content).unwrap();
         checkpoint[field] = json!(value);
         let content = serde_json::to_vec(&checkpoint).unwrap();

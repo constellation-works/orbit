@@ -45,6 +45,7 @@ use std::ffi::OsStr;
 use crate::OrbitRuntime;
 use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::task;
 use crate::runtime::upgrade_handover::{
     ADOPT_RUN_ENV, UPGRADE_QUIESCE_ERROR_CODE, bound_worker_run, pending_switch_for_worker,
 };
@@ -419,7 +420,7 @@ pub(crate) fn is_claimed_execution(rt: &OrbitRuntime, run_id: &str) -> Result<bo
     if rt.stores().jobs().local_pull_for_run(run_id)?.is_some() {
         return Ok(true);
     }
-    Ok(rt.resolve_execution_claims()?.iter().any(|claim| {
+    Ok(task::resolve_execution_claims(rt)?.iter().any(|claim| {
         claim
             .bound_run
             .as_ref()

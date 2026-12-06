@@ -3,6 +3,10 @@
 
 #[path = "source_repair/association.rs"]
 mod association;
+#[path = "source_repair/base_only_merge.rs"]
+mod base_only_merge;
+#[path = "source_repair/board_decision.rs"]
+mod board_decision;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]
@@ -70,6 +74,7 @@ mod reviewers;
 mod unresumable_requeue;
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -79,8 +84,6 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-
-use fixture::{Fixture, git};
 
 use completion::mutation::{
     enabled_completion_refuses_repair_and_mutation_provenance,
@@ -107,6 +110,7 @@ use completion::{
     empty_requirements_still_bind_completion_policy,
     managed_sync_recovery_refuses_unproven_or_changed_evidence,
     moved_base_and_empty_requirements_retry_unchanged_completion,
+    recovered_prepared_base_requires_certified_sync,
     refreshed_preparation_retry_admits_unchanged_and_refuses_drift,
     refused_receipts_stop_before_agent_or_republication,
     repeated_observation_failure_holds_after_one_retry,
@@ -126,6 +130,7 @@ use failed_successors::{
     failed_pre_adoption_chain_rebinds_the_original_publication,
     failed_successor_chain_keeps_every_neighboring_refusal,
 };
+use fixture::{Fixture, git};
 use generations::cancelled_published_repair_accepts_fresh_generation;
 use published_owner::{
     auto_fix_advanced_publication_is_adopted_at_its_recorded_head,
@@ -146,6 +151,8 @@ use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
+    requeue_refuses_a_push_with_no_pr_open_checkpoint,
+    requeue_reports_unreadable_source_definition,
 };
 
 fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
@@ -161,7 +168,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         error.to_string().contains("cancelled"),
         "generic resume retains its terminal-state boundary: {error}"
     );
-    let crew_source = f.runtime.get_task(&f.task).unwrap().crew_source;
+    let crew_source = task::get_task(&f.runtime, &f.task).unwrap().crew_source;
     let input = f.submit(f.inspect());
     let result = f
         .runtime
@@ -179,9 +186,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         json!(crew_source),
         "source recovery must retain normal crew provenance, not invent an explicit override"
     );
-    let reserved = f
-        .runtime
-        .get_task_history(&f.task)
+    let reserved = task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == "source_repair_reserved")
@@ -322,19 +327,19 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
         let input = f.submit(binding);
         match case {
             "scope" | "footprint" => {
-                f.runtime
-                    .update_task_with_identity(
-                        &f.task,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: (case == "scope").then(|| "new work".into()),
-                            context_files: (case == "footprint")
-                                .then(|| vec!["file:source.txt".into()]),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &f.runtime,
+                    &f.task,
+                    orbit_core::app::task::TaskUpdateParams {
+                        description: (case == "scope").then(|| "new work".into()),
+                        context_files: (case == "footprint")
+                            .then(|| vec!["file:source.txt".into()]),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .unwrap();
             }
             "claimed_input" => {
                 f.source.input.as_mut().unwrap()["claimed"] = json!(true);
@@ -418,8 +423,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     "submit {case}: {error}"
                 );
                 assert!(
-                    !f.runtime
-                        .get_task_history(&f.task)
+                    !task::get_task_history(&f.runtime, &f.task)
                         .unwrap()
                         .iter()
                         .any(|e| e.event == "source_repair_reserved"),
@@ -519,8 +523,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             "submit {case}: {error}"
         );
         assert!(
-            !f.runtime
-                .get_task_history(&f.task)
+            !task::get_task_history(&f.runtime, &f.task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == "source_repair_reserved"),
@@ -534,18 +537,18 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         let f = Fixture::with_policy(timing);
         // Explicitly revised canonical remaining work is admitted, rather than
         // replaying the original submitted task or implementation instructions.
-        f.runtime
-            .update_task_with_identity(
-                &f.task,
-                orbit_core::application::task::TaskUpdateParams {
-                    description: Some("New authorized remaining repair specification".into()),
-                    context_files: Some(vec!["file:source.txt".into()]),
-                    ..Default::default()
-                },
-                None,
-                Some("codex".into()),
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            orbit_core::app::task::TaskUpdateParams {
+                description: Some("New authorized remaining repair specification".into()),
+                context_files: Some(vec!["file:source.txt".into()]),
+                ..Default::default()
+            },
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
         let inspection = f
             .runtime
             .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -708,7 +711,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
                 .unwrap_err();
             assert!(error.to_string().contains("review_gate_blocked"), "{error}");
             assert_eq!(
-                f.runtime.get_task(&f.task).unwrap().status,
+                task::get_task(&f.runtime, &f.task).unwrap().status,
                 TaskStatus::Review
             );
         } else {
@@ -755,7 +758,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         .unwrap();
     assert_eq!(replay["run_id"], id);
     assert_eq!(replay["state"], "cancelled");
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     assert_eq!(
         history
             .iter()
@@ -786,8 +789,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
         "{error}"
     );
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")
@@ -846,7 +848,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
             "{error}"
         );
         assert_eq!(
-            f.runtime.get_task(&f.task).unwrap().status,
+            task::get_task(&f.runtime, &f.task).unwrap().status,
             TaskStatus::Review
         );
         f.assert_original();
@@ -884,17 +886,17 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         } else if case == "association" {
             f.replace_refs(Vec::new());
         } else {
-            f.runtime
-                .update_task_with_identity(
-                    &f.task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        context_files: Some(vec!["file:base-advance.txt".into()]),
-                        ..Default::default()
-                    },
-                    None,
-                    Some("codex".into()),
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &f.runtime,
+                &f.task,
+                orbit_core::app::task::TaskUpdateParams {
+                    context_files: Some(vec!["file:base-advance.txt".into()]),
+                    ..Default::default()
+                },
+                None,
+                Some("codex".into()),
+            )
+            .unwrap();
         }
         let error = execute_deterministic_action(
             &orbit_core::test_support::EngineHost::new(&f.runtime),
@@ -955,8 +957,7 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         "{error}"
     );
     assert!(
-        !f.runtime
-            .get_task_history(&f.task)
+        !task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "source_repair_reserved")
@@ -979,6 +980,8 @@ crate::scenario_table!(
 crate::scenario_table!(
     cancelled_source_repair_scenarios_02,
     requeue_refuses_a_publication_candidate_resume_would_refuse,
+    requeue_refuses_a_push_with_no_pr_open_checkpoint,
+    requeue_reports_unreadable_source_definition,
     candidate_resume_identity_refusals_name_their_predicate,
     system_crew_redraws_keep_the_preserved_publication_adoptable,
 );
@@ -1068,6 +1071,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     published_completion_scenarios_retry,
     managed_sync_recovery_refuses_unproven_or_changed_evidence,
+    recovered_prepared_base_requires_certified_sync,
     repeated_observation_failure_holds_after_one_retry,
     refreshed_preparation_retry_admits_unchanged_and_refuses_drift,
     changed_base_gets_fresh_native_validation,

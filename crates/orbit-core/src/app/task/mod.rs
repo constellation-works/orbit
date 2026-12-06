@@ -19,28 +19,110 @@
 //!   [`Command::Record`].
 //!
 //! Decision commands call the flows in `decision` and `decision_channel`.
-//! The tool dispatch shares the tool host's input and JSON helpers.
+//! Its tool-field parsers and JSON projections live in `input.rs` and `json.rs`.
+//!
+//! Tier: core. Names: none.
 
+mod add;
 mod audit;
+mod create;
+mod mutation_audit;
+mod mutation_proposal;
+mod screened;
+mod transition;
+mod update;
+mod write_response;
 
+mod blocked_recovery;
 mod decision;
 mod decision_channel;
 mod decision_dispatch;
+mod desktop;
+mod escalation_triage_step;
+mod external_merge;
+mod final_recovery;
 mod lifecycle;
 mod listing;
 mod operation;
 pub(crate) mod pilot;
 
 mod projection;
+mod provider_limit;
 mod publication;
 mod read;
+mod requeue;
 mod show;
 mod surface;
 mod web;
 
-mod why_stuck;
 mod write;
 
+mod agent_port;
+mod artifact_export;
+pub mod artifact_put_result;
+mod automation_port;
+mod base_revision;
+mod baseline_hold;
+mod baseline_repair;
+mod batch_prepare;
+mod block_cause;
+mod candidate_checkpoint;
+mod ci_sweep_filing;
+mod contention;
+mod context_repair;
+mod context_widening;
+mod corpus_path;
+mod distributed_port;
+mod evolution_port;
+mod executor_host_os_limit;
+mod experiment_port;
+mod finding_verification;
+mod flow;
+mod grant;
+mod handoff_claim;
+mod helpers;
+mod human_format;
+mod input;
+mod job_crew_port;
+mod job_dispatch_port;
+mod job_publication_port;
+mod job_run_read_port;
+mod json;
+mod legacy_decision;
+mod light_delivery;
+mod lint;
+mod list_result;
+mod notice_port;
+mod os_readout;
+mod params;
+mod paths;
+mod plugin_apply_port;
+mod post_deploy;
+mod pr_closure;
+mod proposed;
+mod provider_hold;
+mod pull_request_links;
+mod query;
+mod readiness_waiver;
+mod record_json;
+mod records;
+mod resident_port;
+mod resolve;
+mod retained_candidate;
+mod review_port;
+mod riskiness_port;
+mod row;
+mod schedule;
+mod selector_match;
+mod steering;
+mod sweep_filing_port;
+mod terminal_dates;
+mod transient_infra;
+mod upgrade_readmission;
+mod validation_tool;
+mod workspace_auto_port;
+
+use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -48,7 +130,7 @@ use orbit_store::TaskCompletionByComplexity;
 use orbit_tools::{ActivityBinding, ReservationOwnerContext};
 use orbit_types::identity::HumanCrew;
 use orbit_types::task::{
-    DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskHistoryEntry, TaskStatus, TaskType,
+    DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskStatus, TaskType,
 };
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::JobRun;
@@ -61,17 +143,55 @@ use std::sync::Arc;
 
 use super::exec::{self, App, Operation, SessionAudit};
 use crate::Core;
-use crate::app::codebase::TaskRiskinessModel;
-use crate::app::resident::ResidentActionTicket;
-use crate::application::task::{ScreenedTaskWrite, TaskPage, TaskRow};
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
+#[cfg(not(feature = "test-support"))]
+pub(crate) use crate::runtime::base::path::declared_context::DeclaredContextFiles;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
+pub(crate) use agent_port::TaskAgentPort;
+pub(crate) use automation_port::{SourceGit, TaskAutomationPort};
+pub(crate) use base_revision::{commit_at, read_blob_at};
+pub(crate) use base_revision::{fetched_base_commit, run_base_revision, workspace_base_revision};
+pub(crate) use baseline_hold::refresh_baseline_holds_step;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use baseline_hold::run_baseline_hold_tick;
+pub(crate) use baseline_hold::standing_baseline_hold;
+pub(crate) use baseline_hold::standing_baseline_hold_from_history;
+pub(crate) use baseline_repair::BASELINE_RED_REPAIR_TAG;
+pub(crate) use block_cause::{
+    Anchor, BlockCause, SettledFailure, actor_kind, classify_block, entry_marks_run,
+};
+pub(crate) use blocked_recovery::steps::{
+    apply as apply_blocked_recovery_step, prepare as prepare_blocked_recovery_step,
+};
+pub(crate) use blocked_recovery::{
+    BACKSTOP_DECISIONS, BACKSTOP_LANE_CONTRACT, BLOCKED_TASK_TRIAGED_EVENT,
+    BlockedRecoveryPreparation, LegacyBlockedTriageDisposition, LegacyBlockedTriageOutcome,
+    LegacyBlockedTriageRecord, TriageCandidacy, TriageTarget, block_json,
+    blocked_task_recovery_disabled_reason, blocked_triage_view, create_recovery_checkout,
+    decode_blocked_task_triaged, is_legacy_triage_requeue_binding, recovery_checkout_path,
+    remove_recovery_checkout, run_blocked_task_recovery_tick, triage_candidacy,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use blocked_recovery::{
+    BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
+    blocked_next_step, blocked_recovery_views,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use contention::task_lock_contention;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use context_repair::{
+    plan_context_file_restore, restore_pruned_context_files, sweep_context_repairs,
+};
+pub(crate) use context_widening::widen_context_files_for_paths;
+pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
 pub(crate) use decision::{
-    DecisionHistoryMatches, decision_request_json, is_plugin_decision_holder,
+    DecisionHistoryMatches, DecisionWakeReads, decision_request_json, is_plugin_decision_holder,
     resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
@@ -83,9 +203,10 @@ pub(crate) use decision::{
 };
 pub(crate) use decision::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,
-    has_open_plugin_decision, list_decision_requests_with_warnings, observe_open_decisions_json_in,
-    open_decisions_json_in, raise_plugin_decision, search_decision_history,
-    task_decision_requests_in,
+    find_decision_request, has_open_plugin_decision, list_decision_requests_with_warnings,
+    local_task_decision_requests, observe_local_task_decision_requests_in,
+    open_decision_summaries_json, open_decisions_compact_json, raise_plugin_decision,
+    search_decision_history, task_decision_requests_in,
 };
 pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};
@@ -95,15 +216,298 @@ pub(crate) use decision_channel::{
     register_decision_channel_with_dkim_requirement, revoke_decision_channel,
     rotate_decision_channel_key, submit_decision_via_channel,
 };
-pub use projection::stamp_human_crew;
-// Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::application::task::{
-    CrewUsagePressure, ExternalMergeSettlement, ExternalMergeSettlementProfile, InfraBlockedTask,
-    LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput,
-    ProviderLimitReading, ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter,
-    TaskListQuery, TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority,
-    TaskUpdateParams, TransientInfraBlockedTask, artifact_put_result,
+pub(crate) use desktop::{
+    HandoffPullRequest, bounded_text, criteria, desktop_foreign_execution,
+    desktop_task_snapshot_page, observe_handoff_pull_request, read_pull_request_status,
 };
+#[cfg(not(feature = "test-support"))]
+pub(crate) use desktop::{desktop_task_snapshot, desktop_task_write};
+pub(crate) use distributed_port::TaskDistributedPort;
+pub(crate) use distributed_port::execution_claim_phase_label;
+pub(crate) use escalation_triage_step::prepare as prepare_escalation_triage_step;
+pub(crate) use escalation_triage_step::{
+    PILOT_WARNING_TRIAGED_EVENT, PilotWarningCandidacy, TriageInspectionProof,
+    check_triage_inspection_proof, observe_pilot_warning_candidacy, pilot_warning_candidacy,
+    pilot_warning_candidacy_of, triaged_at,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use escalation_triage_step::{
+    PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
+    record_pilot_warning_triage,
+};
+pub(crate) use evolution_port::TaskEvolutionPort;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use executor_host_os_limit::task_host_fleet_note;
+pub(crate) use executor_host_os_limit::{
+    crew_runs_on_host, crew_runs_on_hosts, crew_runs_on_os, crew_runs_on_serving_host,
+    refuse_unsatisfiable_os_crew,
+};
+pub(crate) use experiment_port::TaskExperimentPort;
+pub(crate) use external_merge::{
+    PullRequestMergeAttribution, audited_delivery_refreshes, audited_forge_merge,
+    audited_private_vcs_merge, delivery_target_branch, open_recorded_pull_requests,
+    preflight_handoff_landing, refresh_run_delivery_pull_request, settle_externally_merged_task_as,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use external_merge::{
+    land_completion_authorized_tasks, land_task_pull_request, refresh_task_pull_request,
+    settle_externally_merged_task, settle_externally_merged_tasks, settle_recovered_claim_merge,
+};
+pub(crate) use final_recovery::{
+    FINAL_RECOVERY_COMPLETED_EVENT, FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
+    apply_classified_final_recovery, recorded_final_recovery, recorded_final_recovery_with,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use final_recovery::{
+    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
+    apply_final_recovery, final_recovery_revision,
+};
+pub(crate) use finding_verification::{
+    AnalyzedFinding, InvalidFinding, VerdictWrite, crew_named_by, finding_fingerprint,
+    latest_verification,
+};
+pub(crate) use finding_verification::{
+    FindingEvidence, REVIEW_FINDING_TAGS, VerdictConfidence, is_review_finding, review_filed,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
+pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
+pub use flow::{Bucket, FlowReport};
+pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
+pub(crate) use handoff_claim::landing_claim;
+pub(crate) use helpers::{
+    SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
+    authoritative_recovery_outcome, effective_actor_label,
+};
+pub(crate) use helpers::{
+    authored_role_value, build_task_comments, crew_assigned_history, describe_optional_field_value,
+    implementation_label, is_automation_actor,
+};
+pub(crate) use human_format::human_task_format_warnings;
+pub(crate) use input::parse_artifacts;
+pub(crate) use job_crew_port::{CrewPools, TaskCrewPoolPort};
+pub(crate) use job_dispatch_port::TaskDispatchPort;
+pub(crate) use job_publication_port::{NativePublicationIdentity, TaskPublicationPort};
+pub(crate) use job_run_read_port::{DeliveryCompletion, TaskPageRunReads, TaskRunReadPort};
+pub(crate) use json::serialize_task;
+pub(crate) use light_delivery::owner_light_delivery;
+pub(crate) use light_delivery::{
+    carries, light_delivery_decision, record_light_delivery, review_skip_decisions,
+};
+pub(crate) use lint::TaskLintReport;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use lint::lint_task;
+pub(crate) use mutation_audit::current_task_write_provenance;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use mutation_audit::{
+    TaskMutationAudit, audit_status_for_task_mutation_error, record_task_mutation_audit,
+    resolve_task_mutation_audit_role, with_task_write_provenance,
+};
+pub(crate) use mutation_proposal::{
+    admit_mutation_proposal, apply_reviewed_mutation_proposals, ensure_mutation_proposals_applied,
+    unapplied_mutation_proposals,
+};
+pub(crate) use notice_port::TaskNoticePort;
+pub(crate) use operation::parse_task_status;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use os_readout::TaskOsReadout;
+pub(crate) use params::TaskRecordUpdateParams;
+pub(crate) use paths::ContextCreationAuthorization;
+pub(crate) use paths::context_workspace_root;
+#[cfg(test)]
+pub(crate) use paths::ensure_context_selectors_exist;
+pub(crate) use paths::{
+    authorize_files_with_existing_parents, authorize_missing_context, context_creation_state,
+    ensure_context_selectors_exist_for_task_write,
+};
+pub(crate) use paths::{
+    canonicalize_context_files_for_read, compute_task_add_warnings,
+    normalize_context_files_for_write,
+};
+pub(crate) use plugin_apply_port::TaskPluginApplyPort;
+pub(crate) use post_deploy::owed_criteria_json;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use post_deploy::record_post_deploy_as_human;
+pub(crate) use post_deploy::{
+    admit_owed_criteria, check_owed_criteria, outstanding_owed_criteria, post_deploy_resolution,
+};
+pub(crate) use pr_closure::unsettled_claim_reason;
+pub(crate) use pr_closure::{
+    accepted_handoff_pull_requests_with_claims, close_task_prs_after_requeue,
+    close_task_prs_after_transition, delivery_authors, live_task_delivery, live_task_delivery_with,
+    live_task_run, unsettled_task_claim_with_claims,
+};
+pub use projection::stamp_human_crew;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use proposed::create_proposed_task;
+pub(crate) use provider_hold::AdmissionProviderPass;
+pub(crate) use provider_hold::{
+    admission_provider_hold, held_claimed_leaf_crew_candidates, held_crew_candidates,
+    provider_backoff_deferral, remember_admission_provider_holds,
+};
+pub use provider_limit::{CrewUsagePressure, ProviderLimitReading, ProviderUsageStatus};
+pub(crate) use provider_limit::{
+    ProviderLimit, ProviderLimitWait, ProviderLimitWaits, UsagePressure, UsagePressureRead,
+    admissible_claimed_leaf_crew_candidates, admissible_crew_candidates, explicit_task_crew,
+    provider_limit_deferral, provider_limit_gate, provider_limit_reassignment_overridden,
+    provider_limit_waits, usage_pressure_read,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use provider_limit::{provider_limits_view, short_time};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pull_request_links::PullRequestLinks;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use query::{
+    browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,
+    get_dependency_task, get_task, get_task_artifact, get_task_artifact_manifest,
+    get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_warning,
+    list_run_tasks, list_task_metadata, list_task_metadata_for_ids,
+    list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags, list_tasks_filtered,
+    observe_dependency_status_index, observe_task_metadata_for_ids, registered_task_workspace,
+    resolve_dependency_task, satisfy_completed_archived_dependencies, search_tasks_filtered,
+    task_completion_by_complexity, task_complexity_by_id, task_defect_filings, task_status_index,
+    task_terminal_transitions, warning_prerequisite_is_done,
+};
+pub(crate) use query::{
+    dependency_task_is_readable, get_task_artifact_inline, get_task_histories,
+    in_task_read_section, observe_task, observe_task_artifact, search_tasks_visit,
+    task_bundle_stamps, task_history_stamps, task_lifecycle_stamps_matching,
+    with_task_comment_write_locked, with_task_write_locked,
+};
+pub(crate) use readiness_waiver::{
+    readiness_waiver_history, refuse_filed_readiness_waiver, refuse_unauthorized_readiness_waiver,
+};
+pub(crate) use record_json::observe_task_show_json;
+pub(crate) use record_json::task_listing_field_json;
+pub(crate) use record_json::task_record_json;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use record_json::task_row_with_sidecars;
+pub(crate) use record_json::task_show_field_json_with_row;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use record_json::task_show_json;
+pub(crate) use records::TaskRecords;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use records::{
+    inspect_execution_claims, inspect_live_execution_claims, inspect_task_execution_claims,
+    mutate_execution_claim, resolve_execution_claims, resolve_task_execution_claims,
+};
+pub(crate) use records::{
+    mutate_execution_claim_guarded, mutate_execution_claim_outcome,
+    record_deferred_branch_observation, verify_worker_claim, worker_claim_steering,
+};
+pub(crate) use requeue::{
+    CandidateRequeue, authenticate_published_backlog_return,
+    authenticate_published_backlog_return_with, current_run_requeue_stands, handoff_receipt,
+    is_requeue_record, preserved_candidate_bound_with, requeue_blocked_task_as_resident,
+    rewrite_strands_candidate, rewrite_strands_candidate_with, run_published_through_pipeline,
+    unsettled_run, unsettled_run_with, write_candidate_requeue,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use requeue::{
+    OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
+};
+pub(crate) use resident_port::{
+    DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort, TaskResidentTicket,
+};
+#[cfg(test)]
+pub(crate) use resolve::FAIL_HISTORY_READ;
+pub(crate) use resolve::{append_system_history, record_resolves_side_effects};
+pub(crate) use resolve::{pending_resolves_history, pull_request_delivery};
+pub(crate) use retained_candidate::RetainedCandidate;
+pub(crate) use retained_candidate::{retained_candidate, retained_patch};
+pub(crate) use review_port::{HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort};
+pub(crate) use riskiness_port::TASK_RISKINESS_ESTIMATOR_VERSION;
+pub(crate) use row::task_bundle_scan_result;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use row::{TaskCandidateKey, TaskCandidateKeys, TaskListHydration, TaskPage, TaskRow};
+pub(crate) use row::{TaskEligibilityQuery, metadata_task};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use row::{
+    get_listed_task_row, get_task_row, observe_listed_task_row, observe_open_task_metadata,
+    observe_task_candidate_key_pages, observe_task_candidate_keys, observe_task_candidates,
+    observe_task_metadata, observe_task_row, observe_task_row_pages, observe_task_rows,
+    query_task_rows, query_task_rows_status_aware, task_candidate_keys, task_candidates,
+    task_status_index_for,
+};
+pub(crate) use row::{listed_task_row, task_eligibility};
+pub(crate) use schedule::schedule_hold_in;
+pub(crate) use schedule::{record_schedule_override, schedule_hold};
+pub use screened::TaskUpdateAuthority;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use screened::{
+    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
+    approve_task_dashboard_screened, approve_task_screened, update_task_screened,
+    update_task_screened_with_note,
+};
+pub(crate) use screened::{
+    add_task_screened_guarded, start_task_screened, transition_task_to_backlog_screened,
+    update_task_screened_for_tool,
+};
+pub(crate) use selector_match::task_selectors_contain_path;
+pub(crate) use steering::{admit_steering_round, steer_task_prompt, steering_gate_reading};
+pub(crate) use sweep_filing_port::TaskSweepFilingPort;
+pub(crate) use sweep_filing_port::{
+    AdmissionClosure, CiSweepAdmission, CiSweepAdmissionDecision, CiSweepAdmissionRequest,
+    CiSweepFilingEvidence, CiSweepFilingSource, PromotionDecision,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use terminal_dates::TerminalTaskDates;
+pub(crate) use terminal_dates::latest_status_entry_at;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use terminal_dates::task_terminal_dates;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use transient_infra::{
+    requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks,
+};
+pub use transition::InfraBlockedTask;
+pub(crate) use transition::{
+    DeferredApprovalEffects, INFRA_BLOCK_CLEARED_EVENT, admit_task_for_workflow_as_system,
+    approve_task_for_dashboard, approve_task_guarded_deferring_effects,
+    approve_task_guarding_run_ownership, approve_task_with_decision, claim_recovery_targets,
+    ensure_claim_recovery_target, ensure_completion_gates, ensure_completion_run_stopped,
+    ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
+    ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
+    ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
+    guard_open_approval_decision, in_progress_transition_requires_plan,
+    is_application_consent_actor, is_operator_rescue_close, live_local_run_owning,
+    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
+    task_status_transition_required_field, transition_task_to_backlog_with_identity,
+    workflow_admissible_statuses,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use transition::{
+    EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, archive_task_as_operator, delete_task_guarded,
+    infra_blocked_in_rows, infra_blocked_tasks, reject_task, requeue_cleared_infra_blocked_tasks,
+    start_task_with_identity_and_crew,
+};
+pub(crate) use update::{
+    TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
+    task_field_writer, update_task, update_task_as_application, update_task_as_decision_automation,
+    update_task_as_precedent, update_task_as_system, update_task_with_owner,
+    validate_and_normalize_task_field_edits,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use update::{
+    force_update_task_with_identity, update_task_as_human, update_task_from_activity,
+    update_task_with_identity,
+};
+pub(crate) use upgrade_readmission::{upgrade_readmission_deferral, upgrade_settled};
+pub(crate) use validation_tool::positive_validation_tools;
+pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use write_response::{
+    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
+    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
+    screened_task_write_response_json, summary_status_transitions,
+    task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
+    task_write_response_json, tasks_in_pilot_preparation,
+};
+pub(crate) use write_response::{
+    TaskFieldProjection, task_fields_response_json_projected,
+    task_fields_response_json_projected_hydrated, task_reference_status_index,
+};
+// Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task_bundle::migration::{
     ExportSelection, ImportAction, ImportConflictPolicy,
 };
@@ -112,10 +516,36 @@ pub use crate::application::task_bundle::publication::{
     PublicationPublishOutcome, PublicationPublishStatus, PublicationRecoveryCompleteness,
     PublicationRenderAuthority, ScannerFailureBehavior,
 };
-pub use crate::unit::backlog_forecast::BacklogForecastHistory;
+pub use artifact_export::TaskArtifactRead;
+pub use contention::LockContentionReport;
+pub use create::TaskCreateInput;
+pub use external_merge::{ExternalMergeSettlement, ExternalMergeSettlementProfile};
+pub use list_result::{TaskListResultPolicy, TaskListResultProfile};
+pub use params::{TaskAddParams, TaskUpdateParams};
+pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
+pub use proposed::ProposedTaskInput;
+pub use riskiness_port::TaskRiskinessEstimator;
+pub use row::{TaskListFilter, TaskListQuery};
+pub use transient_infra::TransientInfraBlockedTask;
 
 #[cfg(feature = "test-support")]
-pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
+#[doc(hidden)]
+pub use add::{TaskAddOptions, add_task, add_task_with_options, validate_required_tools};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use blocked_recovery::{
+    BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
+    RecheckKind, blocked_next_step, blocked_recovery_view, blocked_recovery_views,
+    recheck_blocked_tasks,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use candidate_checkpoint::install_candidate_selection_checkpoint;
+#[cfg(feature = "test-support")]
+pub use decision::answer_checkpoint::{
+    with_decision_answer_checkpoint, with_handoff_landing_lock_probe,
+    with_handoff_landing_merge_checkpoint,
+};
 #[cfg(feature = "test-support")]
 pub use decision::raise::AgentDecisionRaise;
 #[cfg(feature = "test-support")]
@@ -146,12 +576,174 @@ pub use decision_channel::{
     rotate_decision_channel_key, submit_decision_via_channel,
     submit_decision_via_channel_with_resolver,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use desktop::{desktop_task_snapshot, desktop_task_write};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use escalation_triage_step::{
+    PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
+    record_pilot_warning_triage,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use external_merge::{
+    LANDING_FOLLOW_UP_EVENT, LandingFollowUp, land_completion_authorized_tasks,
+    land_task_pull_request, refresh_task_pull_request, settle_externally_merged_task,
+    settle_externally_merged_tasks, settle_recovered_claim_merge,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use final_recovery::{
+    FINAL_RECOVERY_REQUEUED_EVENT, FinalRecoveryCompletion, FinalRecoveryOutcome,
+    FinalRecoveryRequest, FinalRecoveryRequeueBound, apply_final_recovery, final_recovery_revision,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use mutation_audit::{
+    TASK_MUTATION_AUDIT_COMMAND, TaskMutationAudit, audit_status_for_task_mutation_error,
+    record_task_mutation_audit, resolve_task_mutation_audit_role, with_task_write_provenance,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use provider_limit::{provider_limits_view, short_time};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use requeue::{
+    OperatorRequeueDisposition, requeue_task_as_operator, task_has_discardable_candidate,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use screened::{
+    ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteScreen, add_task_screened,
+    approve_task_dashboard_screened, approve_task_screened, update_task_screened,
+    update_task_screened_with_note,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use transition::{
+    EXTERNAL_MERGE_SETTLED_EVENT, TaskStartRequest, approve_task, archive_task_as_operator,
+    delete_task, delete_task_guarded, infra_blocked_in_rows, infra_blocked_tasks, reject_task,
+    requeue_cleared_infra_blocked_tasks, start_task, start_task_with_identity_and_crew,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use update::{
+    force_update_task_with_identity, update_task_as_human, update_task_from_activity,
+    update_task_with_identity,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use write_response::{
+    DashboardPageReads, TaskWriteMetadata, TaskWriteResponsePolicy, active_task_triage_map,
+    job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
+    screened_task_write_response_json, summary_status_transitions,
+    task_detail_with_dashboard_extras, task_write_response_from_tool_answer,
+    task_write_response_json, tasks_in_pilot_preparation,
+};
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use crate::runtime::base::path::declared_context::{
+    DeclaredContextFiles, declared_context_files,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use baseline_hold::{BASELINE_HOLD_REFRESH_JOB, BaselineHoldRefresh};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use baseline_hold::{refresh_baseline_holds, run_baseline_hold_tick};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use contention::task_lock_contention;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use context_repair::{
+    declared_context_surface, plan_context_file_restore, restore_pruned_context_files,
+    sweep_context_repairs,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use executor_host_os_limit::task_host_fleet_note;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use finding_verification::finding_verification;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use finding_verification::{FindingVerdict, VerdictSource};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use lint::lint_task;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use lint::{TaskLintFinding, TaskLintSeverity};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use os_readout::TaskOsReadout;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use pilot::{
     has_resolvable_pilot_admission_hold, task_pilot_blocker_warnings, task_pilot_warning_findings,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use post_deploy::record_post_deploy_as_human;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use proposed::create_proposed_task;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pull_request_links::PullRequestLinks;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use query::{
+    browser_kit_backlog_waits, dependency_history, dependency_status_index, get_dependency_history,
+    get_dependency_task, get_task, get_task_artifact, get_task_artifact_manifest,
+    get_task_artifacts, get_task_comments, get_task_history, host_os_backlog_waits,
+    host_os_backlog_warning, list_run_tasks, list_task_metadata, list_task_metadata_for_ids,
+    list_task_metadata_with_any_tag, list_tasks, list_tasks_by_tags, list_tasks_filtered,
+    observe_dependency_status_index, observe_task_metadata_for_ids, registered_task_workspace,
+    resolve_dependency_task, satisfy_completed_archived_dependencies, search_tasks,
+    search_tasks_filtered, task_completion_by_complexity, task_complexity_by_id,
+    task_defect_filings, task_status_index, task_terminal_transitions,
+    warning_prerequisite_is_done,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use record_json::task_row_with_sidecars;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use record_json::task_show_json;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use records::{
+    inspect_execution_claims, inspect_live_execution_claims, inspect_task_execution_claims,
+    mutate_execution_claim, resolve_execution_claims, resolve_live_execution_claims,
+    resolve_task_execution_claims,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use row::{
+    TaskCandidateKey, TaskCandidateKeys, TaskCandidates, TaskListHydration, TaskPage, TaskRow,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use row::{
+    get_listed_task_row, get_task_row, observe_listed_task_row, observe_open_task_metadata,
+    observe_task_candidate_key_pages, observe_task_candidate_keys, observe_task_candidates,
+    observe_task_metadata, observe_task_row, observe_task_row_pages, observe_task_rows,
+    query_task_row_pages, query_task_rows, query_task_rows_status_aware, task_candidate_keys,
+    task_candidates, task_status_index_for,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use terminal_dates::TerminalTaskDates;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use terminal_dates::task_terminal_dates;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use transient_infra::{requeue_cleared_transient_infra_blocks, transient_infra_blocked_tasks};
 
 macro_rules! outcome_accessors {
     ($($(#[$doc:meta])* $method:ident => $variant:ident($inner:ty)),* $(,)?) => {
@@ -169,6 +761,22 @@ macro_rules! outcome_accessors {
     };
 }
 
+/// What a task write needs from `codebase` [ORB-22625]: the transition into
+/// done records the landed delivery's diff stats. `codebase` owns the landed
+/// rows and sits above `task`, so a direct call from here would climb into
+/// it; `app::codebase` implements this port on a struct holding the runtime,
+/// bound in `app::port`.
+pub(crate) trait TaskCodebasePort {
+    /// On `task`'s transition into done from `previous_status`, record the
+    /// diff stats of the landing its history's receipt names. Never fails
+    /// the write: a missing commit or a store error is logged.
+    fn record_landed_diff_stats_on_done(
+        &self,
+        previous_status: orbit_types::task::TaskStatus,
+        task: &orbit_types::task::Task,
+    );
+}
+
 /// One task command.
 pub enum Command<'a> {
     /// A verb of the task operation registry.
@@ -177,12 +785,18 @@ pub enum Command<'a> {
     Decision(DecisionVerb, Input<'a>),
     /// Archive a task in any status.
     Archive(Archive),
-    /// Every task carrying the tags, each with its history.
+    /// The inflow-versus-outflow report over the tasks carrying the tags.
     Flow {
         /// Tags a task must carry; none selects every task.
         tags: Vec<String>,
         /// Only tasks of this type.
         task_type: Option<TaskType>,
+        /// End of the newest bucket.
+        now: DateTime<Utc>,
+        /// Width of each bucket.
+        width: Duration,
+        /// Number of buckets, oldest first.
+        buckets: usize,
     },
     /// The lock contention across the backlog: `orbit task locks contention`.
     Contention,
@@ -314,7 +928,7 @@ pub(crate) struct ToolCall<'a> {
     pub(crate) operator: bool,
     /// The authenticated resident cycle's action key, when one made the call.
     pub(crate) resident_action_key: Option<&'a str>,
-    pub(crate) resident_ticket: Option<&'a ResidentActionTicket>,
+    pub(crate) resident_ticket: Option<&'a dyn TaskResidentTicket>,
 }
 
 /// Archive one task.
@@ -408,8 +1022,10 @@ pub struct DashboardWrite {
 pub enum DashboardAction {
     /// Create a task.
     Add {
-        /// The task's fields.
-        params: Box<TaskAddParams>,
+        /// The task's creation fields.
+        input: Box<TaskCreateInput>,
+        /// Whether the request carried the retired `comment` field to ignore with a warning.
+        ignored_legacy_comment: bool,
         /// Store context selectors whose targets do not exist yet.
         allow_missing_context: bool,
     },
@@ -521,7 +1137,7 @@ pub enum Read {
         /// A task whose detail the page holding it answers.
         detail: Option<String>,
         /// The riskiness model the rows and the detail are estimated from.
-        riskiness: Option<Arc<TaskRiskinessModel>>,
+        riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         detail_candidate: bool,
     },
@@ -535,9 +1151,11 @@ pub enum Read {
         /// The row.
         read: Box<RowRead>,
         /// The riskiness model the detail is estimated from.
-        riskiness: Option<Arc<TaskRiskinessModel>>,
+        riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
         /// Whether the detail reports a published candidate.
         include_candidate: bool,
+        /// Whether open decisions use deferred board summaries.
+        defer_decision_options: bool,
     },
     /// The dashboard's summary rows of this workspace's tasks, in order.
     Rows(Box<RowsRead>),
@@ -587,8 +1205,8 @@ pub enum Outcome {
     Reservation(Value),
     /// A task's full record, with what the command line shows beside it.
     Shown(Box<Shown>),
-    /// Tasks with their histories.
-    Flow(Vec<(Task, Vec<TaskHistoryEntry>)>),
+    /// The task flow report.
+    Flow(FlowReport),
     /// The backlog's lock contention report.
     Contention(LockContentionReport),
     /// The infra-blocked tasks and the ones requeued.
@@ -716,7 +1334,7 @@ pub struct RowsRead {
     /// The local run branch per task id.
     pub run_branches: BTreeMap<String, String>,
     /// The riskiness model the rows are estimated from.
-    pub riskiness: Option<Arc<TaskRiskinessModel>>,
+    pub riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
 }
 
 /// One task's row.
@@ -737,8 +1355,8 @@ outcome_accessors! {
     into_reservation => Reservation(Value),
     /// The task record the command line shows.
     into_shown => Shown(Box<Shown>),
-    /// The tasks with their histories.
-    into_flow => Flow(Vec<(Task, Vec<TaskHistoryEntry>)>),
+    /// The task flow report.
+    into_flow => Flow(FlowReport),
     /// The lock contention report.
     into_contention => Contention(LockContentionReport),
     /// The rechecked infra-blocked tasks.
@@ -796,36 +1414,20 @@ impl Outcome {
     }
 }
 
-/// Why a task command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The flow that ran the command failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct TaskApp<'a>(PhantomData<&'a ()>);
 
 impl<'a> App for TaskApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command<'a>) -> Operation {
         surface::operation(command)
     }
 
-    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
-        let outcome = match command {
+        match command {
             Command::Operation(verb, input) => match input.request {
                 Request::Tool(fields, call) => operation::dispatch(runtime, *call, verb, fields)
                     .map(|(value, persisted)| Outcome::ToolAnswer(value, persisted)),
@@ -847,10 +1449,16 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => web::write(runtime, *write),
             },
             Command::Archive(archive) => surface::archive(runtime, archive),
-            Command::Flow { tags, task_type } => surface::flow(runtime, &tags, task_type),
-            Command::Contention => runtime
-                .task_lock_contention(&[TaskStatus::Backlog])
-                .map(Outcome::Contention),
+            Command::Flow {
+                tags,
+                task_type,
+                now,
+                width,
+                buckets,
+            } => surface::flow(runtime, &tags, task_type, now, width, buckets),
+            Command::Contention => {
+                task_lock_contention(runtime, &[TaskStatus::Backlog]).map(Outcome::Contention)
+            }
             Command::RecheckBlocked { confirm } => surface::recheck_blocked(runtime, confirm),
             Command::SettleMerged(settle) => surface::settle_merged(runtime, settle),
             Command::Export {
@@ -873,8 +1481,7 @@ impl<'a> App for TaskApp<'a> {
             Command::Publication(command) => publication::run(runtime, command),
             Command::Record(write) => web::write(runtime, write),
             Command::Read(read) => web::read(runtime, read),
-        };
-        outcome.map_err(Error::Flow)
+        }
     }
 
     fn exit_code(outcome: &Outcome) -> i32 {
@@ -908,3 +1515,6 @@ fn unexpected_outcome(expected: &str) -> crate::Error {
 pub fn exec<'a>(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
     exec::run::<TaskApp<'a>>(core, command)
 }
+
+#[cfg(test)]
+mod tests;

@@ -3,21 +3,24 @@
 //! one `resident_authority` decision request quoting the relay verbatim; the
 //! human's `grant` applies it with the request as provenance, `reject` or an
 //! intervening change leaves it unapplied, and any task writer narrows.
-use orbit_core::app::task;
-use std::path::Path;
 
 use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::config::{self, ConfigScope, ConfigWriteInit};
 use orbit_core::app::resident::{
-    self, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
+    self, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams, ResidentGrantCaller,
 };
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::ResidentRight;
 use serde_json::{Value, json};
+use std::path::Path;
 
 const CONFIG: &str =
     "[workflow]\ndefault_crew = \"sol\"\n\n[crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n";
+
 const QUOTE: &str = "you may dispatch in this workspace, not merge";
 
 fn runtime_at(root: &Path) -> OrbitRuntime {
@@ -67,15 +70,17 @@ fn call(
 /// A tagged assignment with a mandate covering this workspace.
 fn mandate(runtime: &OrbitRuntime, deadline: &str) -> (String, String) {
     let workspace = runtime.workspace_id().unwrap();
-    let id = runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "[orchestration]: scribe v2 - opus".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let body = json!({
         "schema": "resident.mandate/v1",
         "goal": "Deliver the remaining scribe v2 slices",
@@ -85,19 +90,19 @@ fn mandate(runtime: &OrbitRuntime, deadline: &str) -> (String, String) {
         "crew": "sol",
         "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
     });
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    body.to_string(),
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        &id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                body.to_string(),
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     (id, workspace)
 }
 
@@ -484,16 +489,16 @@ fn losing_the_resident_tag_clears_effective_authority_but_keeps_history() {
     );
 
     // Remove only the `resident` tag; mandate and authority records stay.
-    runtime
-        .update_task_as_human(
-            &id,
-            TaskUpdateParams {
-                tags: Some(vec![]),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            tags: Some(vec![]),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     let shown = show(&runtime, &id);
     assert_eq!(shown["state"], "invalid");
@@ -593,9 +598,9 @@ fn resident_stale_comment_is_refused_without_writes() {
     // Compare all durable task state, not just the checkpoint read model.
     let snapshot = || {
         (
-            runtime.get_task(&id).unwrap(),
-            runtime.get_task_comments(&id).unwrap(),
-            runtime.get_task_history(&id).unwrap(),
+            task::get_task(&runtime, &id).unwrap(),
+            task::get_task_comments(&runtime, &id).unwrap(),
+            task::get_task_history(&runtime, &id).unwrap(),
         )
     };
     let refuse = |tool: &str, payload: Value, reason: &str| {
@@ -718,7 +723,7 @@ fn resident_stale_comment_is_refused_without_writes() {
         &orchestrator(),
     )
     .unwrap();
-    let comments = runtime.get_task_comments(&id).unwrap();
+    let comments = task::get_task_comments(&runtime, &id).unwrap();
     let stored_answer: Value = serde_json::from_str(&comments.last().unwrap().message).unwrap();
     assert_eq!(
         stored_answer, answer,
@@ -819,9 +824,9 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
         "continuity": "off", "outcome": "idle", "probe": false});
     let snapshot = || {
         (
-            runtime.get_task(&id).unwrap(),
-            runtime.get_task_comments(&id).unwrap(),
-            runtime.get_task_history(&id).unwrap(),
+            task::get_task(&runtime, &id).unwrap(),
+            task::get_task_comments(&runtime, &id).unwrap(),
+            task::get_task_history(&runtime, &id).unwrap(),
         )
     };
     let home = std::env::var("HOME").unwrap();
@@ -849,18 +854,18 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
                     &orchestrator(),
                 )
                 .map(|_| ()),
-                "core-comment" => runtime
-                    .update_task_with_identity(
-                        &id,
-                        TaskUpdateParams {
-                            comment: Some(record.to_string()),
-                            ..Default::default()
-                        },
-                        None,
-                        Some("codex".into()),
-                    )
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
+                "core-comment" => task::update_task_with_identity(
+                    &runtime,
+                    &id,
+                    TaskUpdateParams {
+                        comment: Some(record.to_string()),
+                        ..Default::default()
+                    },
+                    None,
+                    Some("codex".into()),
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
                 "core-checkpoint" => resident::append_resident_checkpoint(
                     &runtime,
                     &id,
@@ -891,7 +896,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
     )
     .unwrap();
     assert_eq!(written["checkpoint"], record);
-    let comments = runtime.get_task_comments(&id).unwrap();
+    let comments = task::get_task_comments(&runtime, &id).unwrap();
     let stored: Value = serde_json::from_str(&comments.last().unwrap().message).unwrap();
     assert_eq!(stored, record, "safe checkpoint text stays verbatim");
 }
@@ -920,7 +925,7 @@ fn relay_returns_comment_and_answer_matching_the_advertised_output() {
     keys.sort_unstable();
     assert_eq!(keys, ["answer", "comment", "task_id"]);
     assert_eq!(relayed["task_id"], id);
-    let comments = runtime.get_task_comments(&id).unwrap();
+    let comments = task::get_task_comments(&runtime, &id).unwrap();
     assert_eq!(relayed["comment"]["index"], comments.len());
     assert!(relayed["comment"]["at"].is_string());
     assert!(relayed["comment"]["by"].is_string());
@@ -1019,27 +1024,29 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
     );
 
     // A task tagged `resident` with an invalid mandate artifact is also excluded.
-    let invalid_artifact_id = runtime
-        .add_task(TaskAddParams {
+    let invalid_artifact_id = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Broken mandate task".into(),
             tags: vec!["resident".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
-    runtime
-        .update_task_as_human(
-            &invalid_artifact_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact::from_text(
-                    "resident/mandate.json",
-                    "{\"schema\": \"resident.mandate/v1\"}",
-                )],
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .id;
+    task::update_task_as_human(
+        &runtime,
+        &invalid_artifact_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                "resident/mandate.json",
+                "{\"schema\": \"resident.mandate/v1\"}",
+            )],
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
 
     // Neither feature task nor the invalid-mandate task appears in resident
     // membership (`orbit.resident.list`), card reads, or the digest.
@@ -1107,6 +1114,313 @@ fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_l
     assert_eq!(cards[0]["state"], "active");
 }
 
+fn default_rights_enforces_widening_rule_and_grants_mandates() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let orbit = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(orbit.join("config.toml"), CONFIG).unwrap();
+
+    // Native operator runtime (human at a terminal, no agent context).
+    let operator_runtime = {
+        let _guard = orbit_common::test_env::scoped([
+            ("ORBIT_OPERATOR", Some("1")),
+            ("ORBIT_ACTOR", Some("human:alice")),
+            ("ORBIT_AGENT_NAME", None::<&str>),
+            ("ORBIT_AGENT_CREW", None::<&str>),
+            ("ORBIT_AGENT_MODEL", None::<&str>),
+            ("ORBIT_RUN_ID", None::<&str>),
+            ("ORBIT_JOB_ID", None::<&str>),
+            ("ORBIT_IS_AGENT", None::<&str>),
+            ("CLAUDECODE", None::<&str>),
+            ("CODEX_THREAD_ID", None::<&str>),
+            ("GEMINI_CLI", None::<&str>),
+        ]);
+        OrbitRuntime::from_roots(&global, &orbit).unwrap()
+    };
+    let operator_core = orbit_core::composition::core_for_command(operator_runtime.clone());
+
+    // 1. Refuse unknown enum values and wrong value shapes.
+    let invalid_right = config::set_key(
+        &operator_runtime,
+        "resident.default_rights",
+        &json!(["invented_right"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .expect_err("unknown right must be refused");
+    assert!(
+        invalid_right
+            .to_string()
+            .contains("resident.default_rights"),
+        "{invalid_right}"
+    );
+    let wrong_shape = config::set_key(
+        &operator_runtime,
+        "resident.default_rights",
+        &json!("dispatch"),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .expect_err("scalar string must be refused");
+    assert!(
+        wrong_shape.to_string().contains("resident.default_rights"),
+        "{wrong_shape}"
+    );
+
+    // 2. Empty key leaves a mandate granted from it observe-only.
+    let (empty_mandate_id, _) = mandate(&operator_runtime, "2030-01-01T00:00:00Z");
+    let empty_grant =
+        resident::grant_resident_authority_from_default_rights(&operator_core, &empty_mandate_id)
+            .unwrap();
+    assert_eq!(empty_grant.outcome, "unchanged");
+    assert!(empty_grant.authority.rights.is_empty());
+    assert_eq!(
+        show(&operator_runtime, &empty_mandate_id)["effective_authority"]["rights"],
+        json!([])
+    );
+
+    // 3. Non-terminal caller adding a right raises a request and changes nothing.
+    let mut non_terminal = ResidentGrantCaller {
+        model: Some("claude".into()),
+        orchestrator: Some("sol".into()),
+        ..Default::default()
+    };
+    non_terminal.session = orchestrator();
+    let requested = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &json!(["dispatch", "promote"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let first_req = requested
+        .request
+        .as_deref()
+        .cloned()
+        .expect("widening from non-terminal caller raises a request");
+    assert_eq!(first_req.gate.as_str(), "resident_authority");
+    assert_eq!(requested.new_value, json!([]));
+    assert!(!requested.deduplicated);
+
+    // Identical ask deduplicates to the open request.
+    let again = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &json!(["dispatch", "promote"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(again.deduplicated);
+    assert_eq!(again.request.as_ref().unwrap().id, first_req.id);
+
+    // Rejecting leaves the key unchanged.
+    task::answer_decision_request_as_human(
+        &operator_runtime,
+        &first_req.id,
+        "reject",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+    let after_reject = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &json!(["dispatch"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let second_req = after_reject.request.expect("new ask opens fresh request");
+    assert_eq!(after_reject.new_value, json!([]));
+
+    // Human answering grant applies the widened key and records the human setter.
+    task::answer_decision_request_as_human(
+        &operator_runtime,
+        &second_req.id,
+        "grant",
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    )
+    .unwrap();
+
+    let (granted_after_decision_id, _) = mandate(&operator_runtime, "2030-01-01T00:00:00Z");
+    let granted_outcome = resident::grant_resident_authority_from_default_rights(
+        &operator_core,
+        &granted_after_decision_id,
+    )
+    .unwrap();
+    assert_eq!(granted_outcome.outcome, "granted");
+    assert_eq!(
+        granted_outcome.authority.rights,
+        vec![ResidentRight::Dispatch]
+    );
+    let decision_entry = &granted_outcome.authority.granted[0];
+    assert_eq!(decision_entry.via, "default_rights");
+    assert_eq!(decision_entry.config_revision, Some(1));
+    assert_eq!(decision_entry.by, "human:daniel");
+
+    // 4. Human at terminal widens immediately without a request.
+    let operator_caller = ResidentGrantCaller::default();
+    let widened = config::set_key_for_caller(
+        &operator_core,
+        &operator_caller,
+        "resident.default_rights",
+        &json!(["dispatch", "promote"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(widened.request.is_none());
+    assert_eq!(widened.new_value, json!(["dispatch", "promote"]));
+
+    let (operator_mandate_id, _) = mandate(&operator_runtime, "2030-01-01T00:00:00Z");
+    let op_grant = resident::grant_resident_authority_from_default_rights(
+        &operator_core,
+        &operator_mandate_id,
+    )
+    .unwrap();
+    assert_eq!(op_grant.outcome, "granted");
+    assert_eq!(
+        op_grant.authority.rights,
+        vec![ResidentRight::Dispatch, ResidentRight::Promote]
+    );
+    let op_entry = &op_grant.authority.granted[0];
+    assert_eq!(op_entry.via, "default_rights");
+    assert_eq!(op_entry.config_revision, Some(2));
+    assert_eq!(op_entry.by, "human:alice");
+    let shown = show(&operator_runtime, &operator_mandate_id);
+    assert_eq!(
+        shown["authority"]["granted"][0]["via"],
+        json!("default_rights")
+    );
+    assert_eq!(
+        shown["authority"]["granted"][0]["config_revision"],
+        json!(2)
+    );
+    assert_eq!(shown["authority"]["granted"][0]["by"], json!("human:alice"));
+
+    // 5. Removing a right narrows immediately even for a non-terminal caller.
+    let narrowed = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &json!(["promote"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(narrowed.request.is_none());
+    assert_eq!(narrowed.new_value, json!(["promote"]));
+
+    // Clearing the key is also narrowing when effective becomes empty.
+    let cleared = config::unset_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        ConfigScope::Workspace,
+    )
+    .unwrap();
+    assert!(cleared.request.is_none());
+    assert_eq!(cleared.new_value, json!([]));
+
+    let (post_clear_id, _) = mandate(&operator_runtime, "2030-01-01T00:00:00Z");
+    let post_clear =
+        resident::grant_resident_authority_from_default_rights(&operator_core, &post_clear_id)
+            .unwrap();
+    assert_eq!(post_clear.outcome, "unchanged");
+    assert!(post_clear.authority.rights.is_empty());
+
+    // 6. Rights already effective from the global file cannot be pinned into
+    // the workspace file by a non-terminal caller, even though the effective
+    // value does not change.
+    let both = json!(["dispatch", "merge"]);
+    config::set_key_for_caller(
+        &operator_core,
+        &operator_caller,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Global,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let workspace_config = orbit.join("config.toml");
+    let workspace_witness = orbit.join("resident-default-rights.json");
+    let config_before = std::fs::read(&workspace_config).unwrap();
+    let witness_before = std::fs::read(&workspace_witness).ok();
+    let pinned = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let pin_req = pinned
+        .request
+        .as_deref()
+        .cloned()
+        .expect("pinning inherited rights raises a request");
+    assert_eq!(pin_req.gate.as_str(), "resident_authority");
+    assert!(!pinned.deduplicated);
+    assert_eq!(std::fs::read(&workspace_config).unwrap(), config_before);
+    assert_eq!(std::fs::read(&workspace_witness).ok(), witness_before);
+    let pinned_again = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(pinned_again.deduplicated);
+    assert_eq!(pinned_again.request.as_ref().unwrap().id, pin_req.id);
+    assert_eq!(std::fs::read(&workspace_config).unwrap(), config_before);
+    assert_eq!(std::fs::read(&workspace_witness).ok(), witness_before);
+
+    // A non-terminal caller still removes rights from a workspace value that
+    // is already set, and a later grant from the key receives the narrower one.
+    config::set_key_for_caller(
+        &operator_core,
+        &operator_caller,
+        "resident.default_rights",
+        &both,
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    let trimmed = config::set_key_for_caller(
+        &operator_core,
+        &non_terminal,
+        "resident.default_rights",
+        &json!(["dispatch"]),
+        ConfigScope::Workspace,
+        ConfigWriteInit::RequireExisting,
+    )
+    .unwrap();
+    assert!(trimmed.request.is_none());
+    assert_eq!(trimmed.new_value, json!(["dispatch"]));
+    let (trimmed_id, _) = mandate(&operator_runtime, "2030-01-01T00:00:00Z");
+    let trimmed_grant =
+        resident::grant_resident_authority_from_default_rights(&operator_core, &trimmed_id)
+            .unwrap();
+    assert_eq!(trimmed_grant.outcome, "granted");
+    assert_eq!(
+        trimmed_grant.authority.rights,
+        vec![ResidentRight::Dispatch]
+    );
+}
+
 crate::scenario_table!(
     resident_authority,
     relay_returns_comment_and_answer_matching_the_advertised_output,
@@ -1120,6 +1434,7 @@ crate::scenario_table!(
     any_task_writer_narrows_and_is_recorded,
     losing_the_resident_tag_clears_effective_authority_but_keeps_history,
     resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_lists,
+    default_rights_enforces_widening_rule_and_grants_mandates,
 );
 
 fn evolution_corroboration_and_suppression(
@@ -1128,12 +1443,14 @@ fn evolution_corroboration_and_suppression(
     original: &Value,
 ) {
     let id = original["id"].as_str().unwrap();
-    let proposal = runtime
-        .add_task(TaskAddParams {
+    let proposal = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Automatic schema checking".into(),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let add = |minutes: u64, slot: u64, mandate: &str| {
         call(runtime, "orbit.evolution.add", json!({"event": {"kind":"manual_step", "what":"Checked the schema", "minutes":minutes, "slot_minutes":slot, "retries":1, "wished":"Automatic schema check", "signature":"manual-schema-check"}, "mandate":mandate}), &orchestrator()).unwrap()
     };

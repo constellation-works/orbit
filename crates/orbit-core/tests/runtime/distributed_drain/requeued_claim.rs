@@ -15,35 +15,38 @@
 //! without a binding, or bound to the failed claim or to another run, are
 //! refused before any step runs.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_types::workflow::{ExecutorSandboxKind, ReviewBudget, ReviewLedger};
+
+use super::*;
 
 /// The owner's required check, which passes only on a checkout carrying the
 /// kept candidate. Its output names the line, so the log shows it ran there.
 const KEPT_CHECK: &str = "grep -n kept src/f0.rs";
+
 const KEPT: &str = "fn work() {\n    kept();\n}\n";
+
 const REQUEUE_REASON: &str = "requeue after the claimed leaf exhausted its review budget";
+
 /// The crew the scripted implementer answers for.
 const IMPLEMENTER_CREW: &str = "default_crew = \"implementer\"\n\n\
                                 [crews.implementer]\nprovider = \"codex\"\nmodel = \"fixture\"\n";
+
 const SUMMARY: &str = "Outcome: success\nContinued the candidate the failed claim kept.";
 
 fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_worker() {
     let owner = OwnerLocal::requiring(KEPT_CHECK, IMPLEMENTER_CREW);
     let task = owner.pair.tasks[0].clone();
-    owner
-        .pair
-        .wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                crew: Some(Some("implementer".into())),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("the task runs on the scripted crew");
+    task::update_task_as_human(
+        &owner.pair.wire.owner,
+        &task,
+        orbit_core::app::task::TaskUpdateParams {
+            crew: Some(Some("implementer".into())),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("the task runs on the scripted crew");
     let base = git(&owner.pair.owner_repo, &["rev-parse", "main"])
         .trim()
         .to_string();
@@ -130,11 +133,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         "the escalation names the owner's requeue, never a resume: {comments}"
     );
     // [ORB-16770] The owner's task records the candidate the claim kept.
-    let recorded = owner
-        .pair
-        .wire
-        .owner
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&owner.pair.wire.owner, &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)
@@ -149,12 +148,14 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The operator runs the requeue the escalation names, once the failed
     // leaf's worker has exited. It reports the candidate it resumes.
     drop(worker);
-    let requeued = owner
-        .pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, REQUEUE_REASON, false)
-        .expect("the owner requeues the blocked task");
+    let requeued = task::requeue_task_as_operator(
+        &owner.pair.wire.owner,
+        &task,
+        REQUEUE_REASON,
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues the blocked task");
     assert_eq!(owner.pair.owner_status(&task), "backlog");
     assert_eq!(requeued["resumes"]["source"], "claim", "{requeued:#}");
     assert_eq!(
@@ -291,11 +292,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         .validation
         .iter()
         .map(|log| {
-            let artifact = owner
-                .pair
-                .wire
-                .owner
-                .get_task_artifact(&task, &log.path)
+            let artifact = task::get_task_artifact(&owner.pair.wire.owner, &task, &log.path)
                 .unwrap()
                 .expect("the owner holds the validation log");
             serde_json::from_slice::<orbit_types::workflow::handoff::HandoffValidationLog>(

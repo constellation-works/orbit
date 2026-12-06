@@ -2,7 +2,7 @@
 //! refused at the tool entry — the operation is registered inactive, and
 //! this preempt keeps that refusal explicit if it is ever reached: an
 //! agent may see that a human is being asked; it may not answer. A resident
-//! cycle granted `answer_triage` reaches the host's answer only through its
+//! cycle reaches the host's triage and peer answer paths only through its
 //! broker, which never passes this entry.
 //! Submitting through a registered channel and the digest that raises
 //! approval requests pass to the host, where core binds the caller to
@@ -10,13 +10,9 @@
 //! and apply-tool allowlist verbs are operator CLI only and refused here
 //! like answering.
 
-use orbit_common::{
-    OrbitError,
-    governance::{
-        decision::DecisionVerb,
-        operation::{OperationInput, ToolOnlyRegistration},
-    },
-};
+use orbit_common::OrbitError;
+use orbit_common::governance::decision::DecisionVerb;
+use orbit_common::governance::operation::ToolOnlyRegistration;
 use serde_json::Value;
 
 use super::operation::GuardedModes;
@@ -39,7 +35,8 @@ impl GuardedModes for DecisionVerb {
                 "answering a decision request is the operator's: use `orbit decision answer` or the dashboard".into(),
             ))),
             Self::Reverse => Some(Err(OrbitError::PolicyDenied(
-                "reversing a precedent answer is the operator's: use `orbit decision reverse`".into(),
+                "reversing a decision answer requires the operator: \
+                    use `orbit decision reverse`".into(),
             ))),
             Self::RuleAuto => Some(Err(OrbitError::PolicyDenied(
                 "setting auto on a decision rule is the operator's: use `orbit decision rule-auto`".into(),
@@ -59,73 +56,6 @@ impl GuardedModes for DecisionVerb {
             .into(),
                 )))
             }
-        }
-    }
-
-    fn guarded_mode(
-        self,
-        _ctx: &ToolContext,
-        _input: &OperationInput,
-    ) -> Option<Result<Value, OrbitError>> {
-        match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Answer
-            | Self::Reverse
-            | Self::RuleAuto
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise
-            | Self::ChannelRegister
-            | Self::ChannelList
-            | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => None,
-        }
-    }
-
-    fn shape_input(self, _ctx: &ToolContext, _input: &mut Value) -> Result<(), OrbitError> {
-        match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Answer
-            | Self::Reverse
-            | Self::RuleAuto
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise
-            | Self::ChannelRegister
-            | Self::ChannelList
-            | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => Ok(()),
-        }
-    }
-
-    fn schema_extension(self) -> Option<fn(&mut Value)> {
-        match self {
-            Self::List
-            | Self::Show
-            | Self::Raise
-            | Self::Answer
-            | Self::Reverse
-            | Self::RuleAuto
-            | Self::Submit
-            | Self::Digest
-            | Self::PluginRaise
-            | Self::ChannelRegister
-            | Self::ChannelList
-            | Self::ChannelRevoke
-            | Self::ChannelRotateKey
-            | Self::ApplyToolAllow
-            | Self::ApplyToolRevoke
-            | Self::ApplyToolList => None,
         }
     }
 }

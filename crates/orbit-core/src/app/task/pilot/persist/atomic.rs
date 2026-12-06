@@ -7,7 +7,8 @@ use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskAutomationPort;
+use crate::app::task;
+use crate::app::task::TaskAutomationPort;
 
 use super::super::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
@@ -52,7 +53,7 @@ pub(super) fn resulting_fingerprint(
     let Some((_, revision)) = &snapshot.material else {
         return Ok(None);
     };
-    let current = runtime.get_task(task_id)?;
+    let current = task::get_task(runtime, task_id)?;
     crate::app::port::TaskAutomation(runtime)
         .task_material_fingerprint(&current, revision, policy)
         .map(Some)

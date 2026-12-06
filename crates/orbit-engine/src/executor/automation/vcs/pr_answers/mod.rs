@@ -4,18 +4,19 @@
 //!
 //! Private operations below this module produce the JSON. This module is the
 //! one reader of that JSON, so it names no PR, check, landing, base, push or
-//! claim module above it. `pr` re-exports the read-model names so older paths
-//! keep compiling; retire those shims once callers import `pr_answers`
-//! directly. Candidate resume reads the identity predicate from here and does
-//! not name `pr`. The order is `pr_answers < candidate_resume < pr`.
+//! claim module above it, and it performs no Git or freshness I/O. Callers
+//! import these names from here; `pr` re-exports none of them. Candidate
+//! resume reads the identity predicate from here and does not name `pr`. The
+//! order is `pr_answers < candidate_resume < pr`.
 
 pub(in crate::executor::automation::vcs) mod answers;
+pub(in crate::executor::automation::vcs) mod current_gate;
 pub(in crate::executor::automation::vcs) mod diagnostics;
 pub(in crate::executor::automation::vcs) mod identity;
 pub(in crate::executor::automation::vcs) mod merge_state;
 mod pin;
 
-pub use answers::{CheckState, PullRequestStatus};
+pub use answers::{CheckState, PullRequestStatus, classify_rollup_context};
 pub(in crate::executor::automation::vcs) use answers::{
     RequiredChecks, ReviewDecision, read_pr_status, read_pr_status_before,
     read_required_checks_observed,

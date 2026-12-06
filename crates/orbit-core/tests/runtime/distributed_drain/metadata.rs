@@ -1,8 +1,11 @@
 //! Bodyless metadata across the public bound-worker/owner boundary.
+
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_types::task::TaskStatus;
+
 use super::claimed_review::{ReviewedLeaf, ToOwner};
 use super::*;
-use orbit_core::application::task::TaskAddParams;
-use orbit_types::task::TaskStatus;
 
 const CEILING: usize = 6000;
 
@@ -26,10 +29,13 @@ impl OwnerCoordinator for MetadataWire {
             && input["_worker_read"] == "task_metadata"
             && !input["metadata_page"]["cursor"].is_null()
         {
-            self.owner.add_task(TaskAddParams {
-                title: "Deterministic scan mutation".into(),
-                ..Default::default()
-            })?;
+            task::add_task(
+                &self.owner,
+                TaskAddParams {
+                    title: "Deterministic scan mutation".into(),
+                    ..Default::default()
+                },
+            )?;
         }
         if input["_worker_read"] == "task_metadata" {
             let (rows, bytes) = *self.limits.lock().unwrap();
@@ -96,8 +102,9 @@ fn metadata_fixture() -> (
     let owner = &leaf.pair.wire.owner;
     let mut ids = BTreeSet::new();
     for n in 0..7 {
-        let task = owner
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            owner,
+            TaskAddParams {
                 title: format!("metadata {n}"),
                 description: "BODY_SECRET".repeat(100),
                 plan: "PLAN_SECRET".repeat(50),
@@ -105,8 +112,9 @@ fn metadata_fixture() -> (
                 context_files: vec!["file:src/hot.rs".into()],
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         ids.insert(task.id);
     }
     let wire = Arc::new(MetadataWire {
@@ -131,12 +139,11 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     let (leaf, wire, bound, ids) = metadata_fixture();
     let owner = &leaf.pair.wire.owner;
     // The legacy route cannot fit these modest bodies through the same wire.
-    assert!(bound.list_tasks().is_err());
+    assert!(task::list_tasks(&bound).is_err());
     wire.requests.lock().unwrap().clear();
-    let metadata = bound
-        .list_task_metadata()
-        .expect("metadata must fit without forwarding bodies");
-    let expected = owner.list_task_metadata().unwrap();
+    let metadata =
+        task::list_task_metadata(&bound).expect("metadata must fit without forwarding bodies");
+    let expected = task::list_task_metadata(owner).unwrap();
     assert_eq!(
         serde_json::to_value(&metadata).unwrap(),
         serde_json::to_value(expected).unwrap()
@@ -170,7 +177,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
         "TSO-99999".into(),
     ]);
     wire.requests.lock().unwrap().clear();
-    let targeted = bound.list_task_metadata_for_ids(&selected).unwrap();
+    let targeted = task::list_task_metadata_for_ids(&bound, &selected).unwrap();
     assert_eq!(targeted.len(), 2);
     assert!(targeted.iter().all(|task| selected.contains(&task.id)));
     assert!(
@@ -180,7 +187,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
             .iter()
             .all(|input| input["metadata_page"]["ids"].is_array())
     );
-    let expected_targeted = owner.list_task_metadata_for_ids(&selected).unwrap();
+    let expected_targeted = task::list_task_metadata_for_ids(owner, &selected).unwrap();
     assert_eq!(
         serde_json::to_value(
             targeted
@@ -199,15 +206,13 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
     wire.requests.lock().unwrap().clear();
     assert!(
-        bound
-            .list_task_metadata_for_ids(&BTreeSet::new())
+        task::list_task_metadata_for_ids(&bound, &BTreeSet::new())
             .unwrap()
             .is_empty()
     );
     assert!(wire.requests.lock().unwrap().is_empty());
     assert!(
-        bound
-            .list_task_metadata_for_ids(&BTreeSet::from(["TSO-99999".into()]))
+        task::list_task_metadata_for_ids(&bound, &BTreeSet::from(["TSO-99999".into()]))
             .unwrap()
             .is_empty()
     );
@@ -216,7 +221,9 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     many_ids.extend((10000..10260).map(|n| format!("TSO-{n}")));
     wire.requests.lock().unwrap().clear();
     assert_eq!(
-        bound.list_task_metadata_for_ids(&many_ids).unwrap().len(),
+        task::list_task_metadata_for_ids(&bound, &many_ids)
+            .unwrap()
+            .len(),
         ids.len()
     );
     assert!(
@@ -230,7 +237,10 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     // Exercise the byte bound independently of the row bound.
     *wire.limits.lock().unwrap() = (128, 1800);
     wire.responses.lock().unwrap().clear();
-    assert_eq!(bound.list_task_metadata().unwrap().len(), metadata.len());
+    assert_eq!(
+        task::list_task_metadata(&bound).unwrap().len(),
+        metadata.len()
+    );
     assert!(
         wire.responses
             .lock()
@@ -240,7 +250,7 @@ fn worker_metadata_is_complete_bodyless_and_bounded() {
     );
 
     // Ordinary full-task reads retain their bodies on the unbounded fixture.
-    let full = leaf.bound.get_task(ids.first().unwrap()).unwrap();
+    let full = task::get_task(&leaf.bound, ids.first().unwrap()).unwrap();
     assert!(
         !full.description.is_empty()
             && !full.plan.is_empty()
@@ -282,7 +292,7 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
         *wire.fault.lock().unwrap() = Some(fault);
         wire.requests.lock().unwrap().clear();
         assert!(
-            bound.list_task_metadata().is_err(),
+            task::list_task_metadata(&bound).is_err(),
             "{fault} cannot return partial metadata"
         );
         assert_eq!(
@@ -291,36 +301,35 @@ fn worker_metadata_failures_never_return_a_partial_scan() {
             "{fault}: no fallback or replay"
         );
         assert!(
-            bound.list_task_metadata_for_ids(&ids).is_err(),
+            task::list_task_metadata_for_ids(&bound, &ids).is_err(),
             "{fault}: targeted metadata fails too"
         );
     }
     *wire.fault.lock().unwrap() = Some("scan-change");
     assert!(
-        bound
-            .list_task_metadata()
+        task::list_task_metadata(&bound)
             .unwrap_err()
             .to_string()
             .contains("scan identity changed")
     );
     *wire.fault.lock().unwrap() = None;
     let owner = &leaf.pair.wire.owner;
-    let oversized = owner
-        .add_task(TaskAddParams {
+    let oversized = task::add_task(
+        owner,
+        TaskAddParams {
             title: "oversized metadata row ".repeat(500),
             description: "small body".into(),
             ..Default::default()
-        })
-        .unwrap();
-    let error = bound.list_task_metadata().unwrap_err().to_string();
+        },
+    )
+    .unwrap();
+    let error = task::list_task_metadata(&bound).unwrap_err().to_string();
     assert!(error.contains("one metadata row"), "{error}");
-    assert!(
-        bound
-            .list_task_metadata_for_ids(&BTreeSet::from([oversized.id]))
-            .is_err()
-    );
+    assert!(task::list_task_metadata_for_ids(&bound, &BTreeSet::from([oversized.id])).is_err());
     assert_eq!(
-        bound.list_task_metadata_for_ids(&ids).unwrap().len(),
+        task::list_task_metadata_for_ids(&bound, &ids)
+            .unwrap()
+            .len(),
         ids.len(),
         "unrelated oversized rows cannot affect keyed reads"
     );
@@ -354,8 +363,9 @@ fn worker_metadata_carries_regression_classifications() {
     let (leaf, _wire, bound, ids) = metadata_fixture();
     let owner = &leaf.pair.wire.owner;
     for (index, target) in ids.iter().take(3).enumerate() {
-        owner
-            .add_task(TaskAddParams {
+        task::add_task(
+            owner,
+            TaskAddParams {
                 title: if index == 2 {
                     format!("{target}: Restore the bounded retry lesson")
                 } else {
@@ -374,12 +384,13 @@ fn worker_metadata_carries_regression_classifications() {
                     }),
                 }],
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     assert_eq!(
-        serde_json::to_value(bound.list_task_metadata().unwrap()).unwrap(),
-        serde_json::to_value(owner.list_task_metadata().unwrap()).unwrap(),
+        serde_json::to_value(task::list_task_metadata(&bound).unwrap()).unwrap(),
+        serde_json::to_value(task::list_task_metadata(owner).unwrap()).unwrap(),
         "all envelope fields, including regression sites and attribution, survive the wire"
     );
 }

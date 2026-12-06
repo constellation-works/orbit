@@ -49,6 +49,7 @@ impl MemberHost for PinningHost<'_> {
     fn head(&self, _: &str) -> Result<(String, SourceRevision), AutomationError> {
         Ok(("fixture-repo".into(), member().source))
     }
+
     fn observe(&self, _: Option<&str>, _: DateTime<Utc>) -> Result<MemberPage, AutomationError> {
         Ok(MemberPage {
             candidates: vec![member()],
@@ -56,6 +57,7 @@ impl MemberHost for PinningHost<'_> {
             next: None,
         })
     }
+
     fn admission(&self, _: &StateMember) -> Result<MemberAdmission, AutomationError> {
         Ok(if self.retired.get() {
             MemberAdmission::Retire("material_changed".into())
@@ -63,12 +65,15 @@ impl MemberHost for PinningHost<'_> {
             MemberAdmission::Admit
         })
     }
+
     fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
         Ok(keys.clone())
     }
+
     fn lookup(&self, _: &MemberAttempt) -> Result<Option<String>, AutomationError> {
         Ok(None)
     }
+
     fn admit(&self, attempt: &MemberAttempt) -> Result<String, AutomationError> {
         self.pins.borrow_mut().insert(attempt.id.clone());
         if self.admit_fails.get() {
@@ -78,6 +83,7 @@ impl MemberHost for PinningHost<'_> {
         }
         Ok(format!("run-{}", attempt.attempt))
     }
+
     fn outcome(&self, attempt: &MemberAttempt) -> Result<MemberOutcome, AutomationError> {
         if self.race.replace(false) {
             let old = self
@@ -115,6 +121,7 @@ impl MemberHost for PinningHost<'_> {
             }),
         })
     }
+
     fn release(&self, attempt: &MemberAttempt) {
         assert!(
             self.store

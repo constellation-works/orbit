@@ -15,7 +15,9 @@ use super::protocol::{
 };
 
 const UNAVAILABLE: &str = RemoteToolCode::PluginBrokerUnavailable.as_str();
+
 const RESPONSE_BYTES: u32 = 4 * 1024 * 1024;
+
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(310);
 
 /// Which side owns the failure audit row for a broker call.

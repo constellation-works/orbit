@@ -1,10 +1,21 @@
 use super::*;
-
-use super::super::edit_contract::RoutineEditOutcome;
+use crate::app::routine::RoutineEnabledOutcome;
+use crate::app::routine::toggle::toggle_enabled;
 
 /// A selected checkout is the entire discovery scope: never another store by
 /// cwd, never a client-supplied path.
-struct SelectedCheckout<'a>(&'a OrbitRuntime);
+pub(crate) struct SelectedCheckout<'a>(pub(crate) &'a OrbitRuntime);
+
+/// Find the selected checkout's disabled cycle definition without building a
+/// full status report. Discovery uses the same role and loader as the report.
+impl SelectedCheckout<'_> {
+    pub(crate) fn disabled_cycle_routine_name(&self) -> Option<String> {
+        let runtime = self.0;
+        let discovered = self.discover_workspaces(&runtime.global_root()).ok()?;
+        let host = collect_host_routines(&discovered);
+        first_disabled_cycle_name(&host.collection.routines, &runtime.paths().orbit_dir)
+    }
+}
 
 impl RoutineWorkspaceProvider for SelectedCheckout<'_> {
     fn discover_workspaces(&self, _: &Path) -> Result<DiscoveredWorkspaces, OrbitError> {
@@ -27,6 +38,28 @@ impl RoutineWorkspaceProvider for SelectedCheckout<'_> {
             runtime.clone(),
         ))
     }
+}
+
+/// The name of the first disabled resident-cycle definition in `routines`
+/// whose canonical source is the checkout at `orbit_dir`. The full-report and
+/// discovery-only cards routes both select through this one predicate.
+pub(crate) fn first_disabled_cycle_name<'a>(
+    routines: impl IntoIterator<Item = &'a LoadedRoutine>,
+    orbit_dir: &Path,
+) -> Option<String> {
+    let orbit_dir = std::fs::canonicalize(orbit_dir).ok()?;
+    routines
+        .into_iter()
+        .find(|routine| {
+            std::fs::canonicalize(&routine.source_orbit_dir)
+                .ok()
+                .as_ref()
+                == Some(&orbit_dir)
+                && routine.definition.target.as_ref_string()
+                    == crate::app::resident::RESIDENT_CYCLE_ROUTINE_TARGET
+                && !routine.definition.enabled
+        })
+        .map(|routine| routine.definition.name.clone())
 }
 
 /// Routine status for one selected checkout, with the same replica rule the
@@ -61,9 +94,10 @@ pub(crate) fn toggle_checkout_routine(
     target: &str,
     expected_enabled: bool,
     enabled: bool,
-) -> Result<RoutineEditOutcome, OrbitError> {
+) -> Result<RoutineEnabledOutcome, OrbitError> {
     let report = checkout_edit_report(runtime)?;
-    Ok(toggle_listed_routine(
+    Ok(toggle_enabled(
+        runtime.clone(),
         &report,
         name,
         None,

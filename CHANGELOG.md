@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+## 0.58.0 — 2026-12-06
+
+### Breaking Changes
+
+- **Upgrade hosts together**: The task registry moves to SQLite schema 103, and resident mandates and source-repair bindings gain persisted fields. Older binaries open upgraded state read-only and refuse the new records. ([ORB-31588])
+  Mixed 0.57 and 0.58 hosts on shared state → upgrade every owner and follower to 0.58.0 together
+- **Search reindex filters**: `orbit search reindex` no longer accepts `--all`, `--kind`, `--limit`, `--status` or `--tag`, which it never applied. Passing one is now an error. ([ORB-31635])
+  Query filters on `search reindex` removed → run `orbit search reindex` without them
+- **Activity directory variable**: The legacy `ORBIT_V2_CATALOG_DIR` fallback is gone. ([ORB-31757])
+  `ORBIT_V2_CATALOG_DIR` removed → use `ORBIT_ACTIVITY_DIR`
+- **Public Rust enums**: `StepFailureCode` gains `ImageNotSeen`, and `orbit_types::task::TaskDecision` gains `pilot_assessment_edited`. ([ORB-31997])
+  Exhaustive matches on either enum → add the new arm or a wildcard
+- **Crew memory retired**: Crew-memory tools, the dreaming job and activity, memory experiment overlays and memory-only readout fields are removed. ([ORB-32886])
+  Crew memory removed → use supported experiment overlays for new arms and stored conclusion events for original readouts
+
+### Highlights
+
+- **Resident seats**: A workspace can keep a standing resident seat. A shift keeper opens each shift and hands its summary to the next, and the dashboard's Residents view shows the seat, its crew, the live shift and the next wake. ([ORB-32069])
+- **Scoped resident rights**: Residents can hold `jobs`, `auto_task` and `config` rights, and `resident.default_rights` sets the rights a new mandate starts with. ([ORB-32074])
+- **Shared Frictions**: Frictions get hub-wide FR identifiers, shared listing and search, applicability tags and rates, and the dashboard's Frictions view reads the shared records. ([ORB-31590])
+- **`orbit ps`**: Lists the live Orbit processes on this machine and marks any that run a different executable, such as before an update takes effect. ([ORB-32469])
+- **Task list during writes**: `orbit task list` keeps answering from the index while a task writer is mid-commit. ([ORB-31415])
+
+## 0.57.0 — 2026-12-04
+
+### Security
+
+This release fixes two low-severity issues. Upgrade to 0.57.0 or later.
+
+- **Sandbox write boundaries on Linux and macOS.** Depending on the workspace policy and host permissions, a sandboxed agent could be granted filesystem write access beyond the intended workspace policy. [GHSA-p258-65g4-55pj](https://github.com/constellation-works/orbit/security/advisories/GHSA-p258-65g4-55pj)
+- **Dashboard write attribution.** Dashboard write history on an operator server could record an unverified originating session. [GHSA-5q3g-fh3q-mppm](https://github.com/constellation-works/orbit/security/advisories/GHSA-5q3g-fh3q-mppm)
+
+### Breaking Changes
+
+- **Operation floor records**: Rust consumers of `INPUT_DEPENDENT_OPERATION_FLOORS` now receive typed records. ([ORB-30754])
+  Three-element tuples removed → read `InputOperationFloor` fields by name and call `applies` to check the trigger
+- **Store admission and routine fire APIs**: Rust consumers must select the admission inputs and routine fire state they need. No direct replacement returns the newest fire of any state. ([ORB-31269])
+  `AdmissionLoadQuery` and `RoutineRepository::latest_fire` removed → use `Snapshot::admission_load()` or `Tx::admission_load()` with explicit inputs, and `blocking_fire` or `latest_non_skip_fire` for the corresponding routine decision
+
+### Highlights
+
+- **Guarded task requests**: Missing acceptance criteria or a review verdict now names the field and tells callers how to use the ordinary task operation where applicable. ([ORB-31303])
+- **Drain start receipts**: MCP preserves the run ID after a drain starts even if the follow-up catalog lookup fails. ([ORB-31111])
+- **Frictions dashboard polling**: The Frictions view updates aggregates without rereading unchanged completed tasks. ([ORB-31172])
+- **Task history readability**: Long history entries wrap below their text, with timestamps kept in a separate column. ([ORB-31305])
+
 ## 0.56.0 — 2026-11-30
 
 ### Breaking Changes

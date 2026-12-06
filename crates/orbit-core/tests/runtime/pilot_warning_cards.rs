@@ -81,7 +81,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
         Some("cli".to_string()),
     )
     .unwrap();
-    let after = fx.runtime.get_task(&task).unwrap();
+    let after = task::get_task(&fx.runtime, &task).unwrap();
     assert_eq!(
         after.status,
         TaskStatus::Backlog,
@@ -91,7 +91,7 @@ fn a_proposal_opens_a_decision_card_and_a_human_answer_approves_the_task() {
         after.acceptance_criteria,
         ["Triaged.", "Only the dashboard assets change."]
     );
-    let comments = fx.runtime.get_task_comments(&task).unwrap();
+    let comments = task::get_task_comments(&fx.runtime, &task).unwrap();
     assert!(
         comments.iter().any(
             |comment| comment.message.contains("Name the surface and approve")

@@ -1,10 +1,10 @@
 // What the Analytics › Forecast tabs share: the selected view with its payload,
-// the labels several tabs read, and the card, table, collapsed-section and
-// info-icon builders.
+// the labels several tabs read, and the card, table and collapsed-section
+// builders.
 
-import { el, pinnedInfoHint, detailsPanel } from './common.js';
+import { el, detailsPanel } from './common.js';
 
-export { el, pinnedInfoHint };
+export { el };
 
 // `render` is set by forecast.js, which owns fetching and the page.
 export const forecastView = {

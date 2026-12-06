@@ -8,9 +8,8 @@
 //! that binding to the owner's task, and the owner judges the handoff's
 //! review evidence against its own copies.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
-
 use orbit_store::contract::{HandoffReviewObservation, ReviewInvocationRecord};
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::WorkerInvocation;
@@ -26,8 +25,11 @@ use orbit_types::workflow::{
 #[cfg(target_os = "linux")]
 use orbit_types::workflow::REVIEW_EVIDENCE_HOLD_ARTIFACT;
 
+use super::*;
+
 /// A crew every runtime's default registry resolves.
 pub(super) const REVIEW_CREW: &str = "sol";
+
 const REPOSITORY: &str = "owner/repository";
 
 pub(super) fn before_pr_owner(crew: &str) -> String {
@@ -550,8 +552,7 @@ impl ReviewedLeaf {
     /// recorded a certificate for `attempt_id`.
     fn owner_evidence(&self, attempt_id: &str) -> (Vec<(String, Vec<u8>)>, bool) {
         let owner = &self.pair.wire.owner;
-        let artifacts = owner
-            .get_task_artifacts(&self.task)
+        let artifacts = task::get_task_artifacts(owner, &self.task)
             .unwrap()
             .into_iter()
             .map(|artifact| (artifact.path, artifact.content))
@@ -571,10 +572,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn owner_artifact(&self, path: &str) -> Option<Vec<u8>> {
-        self.pair
-            .wire
-            .owner
-            .get_task_artifact(&self.task, path)
+        task::get_task_artifact(&self.pair.wire.owner, &self.task, path)
             .unwrap()
             .map(|artifact| artifact.content)
     }
@@ -655,8 +653,8 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
     );
     let typed: orbit_types::workflow::ReviewCertificate =
         serde_json::from_slice(&certificate).unwrap();
-    let history_rows = owner.get_task_history(&leaf.task).unwrap();
-    let comments = owner.get_task_comments(&leaf.task).unwrap();
+    let history_rows = task::get_task_history(owner, &leaf.task).unwrap();
+    let comments = task::get_task_comments(owner, &leaf.task).unwrap();
     let records = orbit_types::task::recorded_review_settlements(&history_rows, &comments);
     assert_eq!(records.len(), 1, "typed and display records count once");
     assert_eq!(
@@ -675,8 +673,14 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
         settled,
         "claimed publication replays"
     );
-    assert_eq!(owner.get_task_history(&leaf.task).unwrap(), history_rows);
-    assert_eq!(owner.get_task_comments(&leaf.task).unwrap(), comments);
+    assert_eq!(
+        task::get_task_history(owner, &leaf.task).unwrap(),
+        history_rows
+    );
+    assert_eq!(
+        task::get_task_comments(owner, &leaf.task).unwrap(),
+        comments
+    );
     let history = leaf
         .owner_artifact(REVIEW_REPORT_HISTORY_ARTIFACT)
         .expect("the report history is on the owner's task");
@@ -771,14 +775,14 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
         failures: vec!["suite::broken".into()],
     });
     leaf.put_report(&report);
-    let local_before = leaf.pair.follower.get_task(&leaf.task);
+    let local_before = task::get_task(&leaf.pair.follower, &leaf.task);
     assert!(local_before.is_err(), "the claimed task has no local row");
     let settled = leaf
         .settle()
         .expect("known red never writes the absent local task");
     assert_eq!(settled["gate"], "passed", "{settled}");
     assert_eq!(leaf.settle().unwrap(), settled, "leaf settlement replays");
-    assert!(leaf.pair.follower.get_task(&leaf.task).is_err());
+    assert!(task::get_task(&leaf.pair.follower, &leaf.task).is_err());
     let certificate: ReviewCertificate =
         serde_json::from_slice(&leaf.owner_artifact(REVIEW_GATE_ARTIFACT).unwrap()).unwrap();
     assert_eq!(certificate.known_red.len(), 1);
@@ -788,7 +792,7 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
     leaf.owner_accepts(evidence.clone(), &head).unwrap();
     leaf.owner_accepts(evidence, &head)
         .expect("owner acceptance replays");
-    let history = leaf.pair.wire.owner.get_task_history(&leaf.task).unwrap();
+    let history = task::get_task_history(&leaf.pair.wire.owner, &leaf.task).unwrap();
     let decisions = history
         .iter()
         .filter(|entry| entry.event == KNOWN_RED_VALIDATION_EVENT)
@@ -800,7 +804,7 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
             certificate.known_red[0].validation.clone(),
         ))]
     );
-    assert!(leaf.pair.follower.get_task(&leaf.task).is_err());
+    assert!(task::get_task(&leaf.pair.follower, &leaf.task).is_err());
 }
 
 /// A reviewer that rejects the candidate stops the leaf before it pushes,
@@ -1031,8 +1035,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "in-progress");
     let owner = &leaf.pair.wire.owner;
-    let latest = owner
-        .get_task_history(&leaf.task)
+    let latest = task::get_task_history(owner, &leaf.task)
         .unwrap()
         .into_iter()
         .rev()
@@ -1095,10 +1098,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         );
         assert_eq!(leaf.pair.owner_status(&leaf.task), "in-progress");
         assert_eq!(
-            leaf.pair
-                .wire
-                .owner
-                .get_task_history(&leaf.task)
+            task::get_task_history(&leaf.pair.wire.owner, &leaf.task)
                 .unwrap()
                 .last()
                 .unwrap()
@@ -1123,8 +1123,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
             .strip_suffix(".json")
             .expect("the evidence artifact is JSON")
     );
-    let log = owner
-        .get_task_artifact(&leaf.task, &log_path)
+    let log = task::get_task_artifact(owner, &leaf.task, &log_path)
         .unwrap()
         .expect("the owner's run log is attached");
     let log: serde_json::Value = serde_json::from_slice(&log.content).unwrap();
@@ -1137,8 +1136,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
     assert_eq!(
-        owner
-            .get_task_history(&leaf.task)
+        task::get_task_history(owner, &leaf.task)
             .unwrap()
             .last()
             .unwrap()
@@ -1183,33 +1181,29 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     type Settle = fn(&ReviewedLeaf);
     let release: Settle = |leaf| {
         let (_, worker) = leaf.claim();
-        leaf.pair
-            .wire
-            .owner
-            .mutate_execution_claim(
-                Some(&worker),
-                "release",
-                &ClaimMutation::Release(ClaimEvidence {
-                    summary: Some("The executor gave the claim back.".into()),
-                    ..ClaimEvidence::default()
-                }),
-            )
-            .expect("the executor releases its claim");
+        task::mutate_execution_claim(
+            &leaf.pair.wire.owner,
+            Some(&worker),
+            "release",
+            &ClaimMutation::Release(ClaimEvidence {
+                summary: Some("The executor gave the claim back.".into()),
+                ..ClaimEvidence::default()
+            }),
+        )
+        .expect("the executor releases its claim");
     };
     let fail: Settle = |leaf| {
         let (_, worker) = leaf.claim();
-        leaf.pair
-            .wire
-            .owner
-            .mutate_execution_claim(
-                Some(&worker),
-                "fail",
-                &ClaimMutation::Fail(ClaimEvidence {
-                    summary: Some("The leaf failed.".into()),
-                    ..ClaimEvidence::default()
-                }),
-            )
-            .expect("the executor fails its claim");
+        task::mutate_execution_claim(
+            &leaf.pair.wire.owner,
+            Some(&worker),
+            "fail",
+            &ClaimMutation::Fail(ClaimEvidence {
+                summary: Some("The leaf failed.".into()),
+                ..ClaimEvidence::default()
+            }),
+        )
+        .expect("the executor fails its claim");
     };
     let revoke: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();

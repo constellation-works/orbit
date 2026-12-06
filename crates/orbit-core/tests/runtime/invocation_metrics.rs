@@ -1,7 +1,8 @@
 //! Orchestrator accounting isolates workspaces sharing the host invocation store.
 
 use chrono::{Duration, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::OrchestratorMetricsBucketKind;
 use orbit_store::contract::{InvocationInsertParams, InvocationQuery};
@@ -60,13 +61,15 @@ fn orchestrator_accounting_excludes_other_workspaces_and_keeps_local_missing_tas
     let b = open("b");
     assert_ne!(a.workspace_id().unwrap(), b.workspace_id().unwrap());
     let task = |runtime: &OrbitRuntime| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            runtime,
+            TaskAddParams {
                 title: "Accounting fixture".to_string(),
                 ..Default::default()
-            })
-            .expect("create task in fixture workspace")
-            .id
+            },
+        )
+        .expect("create task in fixture workspace")
+        .id
     };
     let a_task = task(&a);
     let b_task = task(&b);
@@ -173,13 +176,15 @@ fn linked_token_total_excludes_taskless_invocations() {
         .expect("initialize disposable fixture checkout");
     assert!(git.status.success(), "fixture git init: {git:?}");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Accounting fixture".to_string(),
             ..Default::default()
-        })
-        .expect("create task in fixture workspace")
-        .id;
+        },
+    )
+    .expect("create task in fixture workspace")
+    .id;
     record(&runtime, std::slice::from_ref(&task), 1);
     record(&runtime, &[], 9);
     let tokens = runtime
@@ -198,4 +203,85 @@ fn linked_token_total_excludes_taskless_invocations() {
     );
     let json = serde_json::to_value(&tokens).unwrap();
     assert_eq!(json["linked_normalized_token_total"], 140);
+}
+
+/// A priced model that reported no tokens at all is unmeasured, not a verified
+/// `0`-token, `$0.00` sample: every accounting view counts it as uncovered.
+#[test]
+fn all_zero_token_invocation_is_unmeasured_not_free() {
+    if !isolated("invocation_metrics::all_zero_token_invocation_is_unmeasured_not_free") {
+        return;
+    }
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("a").join(".orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let git = crate::git_test_support::command()
+        .args(["init", "--quiet"])
+        .arg(workspace.parent().unwrap())
+        .output()
+        .expect("initialize disposable fixture checkout");
+    assert!(git.status.success(), "fixture git init: {git:?}");
+    let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("open workspace runtime");
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Accounting fixture".to_string(),
+            ..Default::default()
+        },
+    )
+    .expect("create task in fixture workspace")
+    .id;
+    let tasks = std::slice::from_ref(&task);
+    record(&runtime, tasks, 1);
+    // Same priced model as `record`, but no usage reported.
+    record(&runtime, tasks, 0);
+
+    let tokens = runtime
+        .orchestrator_invocation_metrics(None, None)
+        .unwrap()
+        .normalized_tokens;
+    assert_eq!(tokens.invocation_count, 2);
+    assert_eq!(tokens.covered_invocation_count, 1);
+    assert_eq!(tokens.unknown_input_basis_or_model_count, 1);
+    assert_eq!(tokens.covered_linked_task_count, 0);
+    assert_eq!(tokens.normalized_token_total, 140);
+
+    let totals = runtime.task_token_totals(None).unwrap();
+    let all = &totals[&task].all;
+    assert_eq!(all.invocation_count, 2);
+    assert_eq!(all.uncovered_invocation_count, 1);
+    assert_eq!(all.normalized_token_total, 140);
+
+    let spend = runtime.invocation_spend(None).unwrap();
+    assert_eq!(spend.len(), 2);
+    let measured = spend
+        .iter()
+        .filter(|s| s.normalized_tokens == Some(140))
+        .count();
+    assert_eq!(measured, 1);
+    let unmeasured = spend
+        .iter()
+        .find(|s| s.normalized_tokens.is_none())
+        .expect("the all-zero invocation has no normalized total");
+    assert_eq!(unmeasured.derived_cost_usd, None);
+    assert!(
+        spend
+            .iter()
+            .any(|s| s.normalized_tokens == Some(140) && s.derived_cost_usd.is_some()),
+        "a positive-token invocation keeps its derived cost"
+    );
+
+    let records = runtime
+        .invocation_records(InvocationQuery {
+            limit: 100,
+            ..Default::default()
+        })
+        .unwrap();
+    let zero = records
+        .iter()
+        .find(|r| r.input_tokens == 0 && r.output_tokens == 0)
+        .expect("all-zero record hydrates");
+    assert_eq!(zero.derived_cost_usd, None);
 }

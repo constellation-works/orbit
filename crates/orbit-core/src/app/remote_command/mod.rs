@@ -1,9 +1,10 @@
 //! The remote-command app: execute one explicit-argv command in an explicit
 //! working directory (`orbit.command.exec`).
+//!
+//! Tier: leaf. Names: none.
 
 mod flow;
 
-use orbit_common::OrbitError;
 use serde_json::Value;
 
 use super::exec::{self, App, Operation};
@@ -39,28 +40,12 @@ impl Outcome {
     }
 }
 
-/// Why a remote-command operation failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// Input validation, claim check, authorization, or execution failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct RemoteCommandApp;
 
 impl App for RemoteCommandApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Self::Command) -> Operation {
         match command {
@@ -74,9 +59,7 @@ impl App for RemoteCommandApp {
                 input,
                 agent,
                 model,
-            } => flow::exec(core.runtime(), input, agent, model)
-                .map(Outcome::Value)
-                .map_err(Error::from),
+            } => flow::exec(core.runtime(), input, agent, model).map(Outcome::Value),
         }
     }
 }

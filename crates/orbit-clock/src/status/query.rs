@@ -4,57 +4,8 @@ use orbit_common::OrbitError;
 use std::path::Path;
 
 use super::{ClockStatus, SystemdClockDetails, launchd, manager_error, systemd};
-use crate::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, NativeClockCommandRunner};
-use crate::settings::{ClockSettings, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings};
-
-pub(crate) fn manager_status_command(platform: ClockPlatform) -> ManagerCommand {
-    match platform {
-        ClockPlatform::Launchd => ManagerCommand {
-            program: "launchctl",
-            args: vec!["list".into(), LAUNCHD_LABEL.into()],
-        },
-        ClockPlatform::Systemd => ManagerCommand {
-            program: "systemctl",
-            args: vec![
-                "--user".into(),
-                "is-enabled".into(),
-                format!("{SYSTEMD_UNIT}.timer"),
-            ],
-        },
-    }
-}
-
-pub(crate) fn launchd_manager_probe_command() -> ManagerCommand {
-    ManagerCommand {
-        program: "launchctl",
-        args: vec!["list".into()],
-    }
-}
-
-/// `launchctl list <label>` only says the agent is loaded. The per-service
-/// dump is what reveals a loaded agent that can no longer run.
-pub(super) fn launchd_print_command(uid: u32) -> ManagerCommand {
-    ManagerCommand {
-        program: "launchctl",
-        args: vec!["print".into(), format!("gui/{uid}/{LAUNCHD_LABEL}")],
-    }
-}
-
-pub(super) fn systemd_next_trigger_command() -> ManagerCommand {
-    ManagerCommand {
-        program: "systemctl",
-        args: vec![
-            "--user".into(),
-            "show".into(),
-            format!("{SYSTEMD_UNIT}.timer"),
-            "--property=LoadState".into(),
-            "--property=ActiveState".into(),
-            "--property=NextElapseUSecRealtime".into(),
-            "--property=NextElapseUSecMonotonic".into(),
-            "--property=LastTriggerUSec".into(),
-        ],
-    }
-}
+use crate::manager::{ClockCommandRunner, ClockPlatform, NativeClockCommandRunner};
+use crate::settings::{ClockSettings, load_clock_settings};
 
 /// Read host clock settings and query the native manager for scheduling health.
 pub fn clock_status(global_root: &Path) -> Result<ClockStatus, OrbitError> {
@@ -82,30 +33,12 @@ pub(crate) fn clock_status_with(
     now_usec: Option<u64>,
 ) -> Result<ClockStatus, OrbitError> {
     let settings = load_clock_settings(global_root)?;
-    let status_command = manager_status_command(platform);
-    let status_output = runner.probe(&status_command).map_err(|error| {
-        manager_error::clock_manager_probe_error(platform, &status_command, &error)
-    })?;
-    // A `launchctl print` dump captured while deciding `enabled`, so the
-    // health check below does not ask launchd twice.
-    let mut launchd_dump = None;
-    let enabled = match platform {
-        ClockPlatform::Launchd if !status_output.success => {
-            if launchd::launchd_reports_not_loaded(&status_output) {
-                false
-            } else {
-                let (loaded, dump) = launchd::launchd_loaded_without_list(
-                    runner,
-                    launchd,
-                    &status_command,
-                    &status_output,
-                )?;
-                launchd_dump = dump;
-                loaded
-            }
-        }
-        _ => status_output.success,
-    };
+    let probe =
+        super::probe::probe_unit(platform, runner, super::probe::ProbeMode::Status(launchd))?;
+    let status_command = probe.command;
+    let status_output = probe.output;
+    let enabled = probe.enabled;
+    let launchd_dump = probe.launchd_dump;
     let mut manager_details = None;
     let mut enabled_unschedulable_warning = false;
     let (mut schedulable, mut health_issue) = if platform == ClockPlatform::Systemd {

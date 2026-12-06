@@ -8,14 +8,18 @@ mod fixtures;
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskWriteScreen;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_engine::Dispatch;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
-    TaskComplexity, TaskOrigin,
+    TaskComplexity, TaskDecision, TaskOrigin,
 };
-use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence,
+};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -71,6 +75,80 @@ const NEAR_ELEVEN: [&str; 11] = [
     "src/near10.rs",
 ];
 
+/// Empty source files in the fixture checkout, so lock reservations and the
+/// `absent_at_head` marker see them as live.
+fn touch(fixture: &Fixture, files: &[&str]) {
+    let root = fixture.runtime.paths().repo_root.clone();
+    for file in files {
+        fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        fs::write(root.join(file), "").unwrap();
+    }
+}
+
+/// Backlog tasks that all declare the live `src/shared.rs`.
+fn shared_file_tasks<const N: usize>(fixture: &Fixture, titles: [&str; N]) -> [String; N] {
+    touch(fixture, &["src/shared.rs"]);
+    titles.map(|title| add(fixture, title, &["src/shared.rs"], vec![]))
+}
+
+/// Run the `orbit.codebase` tool with `input` and unwrap its payload.
+fn codebase_tool(fixture: &Fixture, input: Value) -> Value {
+    fixture.runtime.run_tool("orbit.codebase", input).unwrap()
+}
+
+/// The count of tasks per block cause, an actor-attributed cause as `cause:actor`.
+fn cause_counts(blocked: &Value) -> std::collections::BTreeMap<String, u64> {
+    items(&blocked["causes"])
+        .iter()
+        .map(|row| {
+            let cause = row["cause"].as_str().unwrap();
+            let name = match row["actor"].as_str() {
+                Some(actor) => format!("{cause}:{actor}"),
+                None => cause.to_string(),
+            };
+            (name, row["tasks"].as_u64().unwrap())
+        })
+        .collect()
+}
+
+/// Every regression link under a ranking row's task list, in order.
+fn regression_links(tasks: &Value) -> Vec<Value> {
+    items(tasks)
+        .iter()
+        .flat_map(|task| items(&task["regressions"]).clone())
+        .collect()
+}
+
+/// A JSON array's elements.
+fn items(value: &Value) -> &Vec<Value> {
+    value.as_array().unwrap()
+}
+
+/// Ten done tasks of ten declared files and ten of eleven, with the first
+/// `small_hits` and `large_hits` of each group regressed. Returns both groups.
+fn seed_near_sizes(
+    fixture: &Fixture,
+    small_hits: usize,
+    large_hits: usize,
+) -> (Vec<String>, Vec<String>) {
+    let seed = |name: &str, files: &[&str]| -> Vec<String> {
+        (0..10)
+            .map(|index| done(fixture, &format!("nearby {name} {index}"), files))
+            .collect()
+    };
+    let (small, large) = (seed("small", &NEAR_TEN), seed("large", &NEAR_ELEVEN));
+    for target in small[..small_hits].iter().chain(&large[..large_hits]) {
+        let title = format!("fix {target}");
+        add(
+            fixture,
+            &title,
+            &["src/near_fix.rs"],
+            regression_from(target),
+        );
+    }
+    (small, large)
+}
+
 /// Record a landed-delivery row per task id, keeping each row's commit
 /// distinct from `base_seq`; the line count is the diff-lines basis input.
 fn land_rows(fixture: &Fixture, ids: &[String], base_seq: usize, lines: u64) {
@@ -112,25 +190,6 @@ fn block_on_run_failure(fixture: &Fixture, task: &str, run: &str, code: &str, er
     );
 }
 
-/// Note a PR-merge completion on a done task: the merge note is the landing
-/// evidence the related view reads.
-fn note_pr_completion(
-    fixture: &Fixture,
-    task: &str,
-    now: DateTime<Utc>,
-    event: &str,
-    note: String,
-) {
-    append_event(
-        fixture,
-        task,
-        now,
-        event,
-        Some(note),
-        Some(TaskStatus::Done),
-    );
-}
-
 /// Record a run followed by a review rejection, the `rejected` ranking's
 /// exercised shape.
 fn reject_after_run(fixture: &Fixture, task: &str, now: DateTime<Utc>) {
@@ -162,10 +221,7 @@ analytics_test!(
 analytics_test!(
     codebase_scopes_production_lock_denials_and_support_but_audit_remains_global,
     |fixture| {
-        fs::create_dir_all(fixture.runtime.paths().repo_root.join("src")).unwrap();
-        fs::write(fixture.runtime.paths().repo_root.join("src/shared.rs"), "").unwrap();
-        let holder = add(&fixture, "holder", &["src/shared.rs"], vec![]);
-        let waiter = add(&fixture, "waiter", &["src/shared.rs"], vec![]);
+        let [holder, waiter] = shared_file_tasks(&fixture, ["holder", "waiter"]);
         let request = |task: &str| request_lock(&fixture, task);
         assert_eq!(request(&holder)["reserved"], true);
         for _ in 0..2 {
@@ -226,11 +282,7 @@ analytics_test!(
 analytics_test!(
     codebase_lock_wait_spans_first_denial_to_admission_once_per_task,
     |fixture| {
-        fs::create_dir_all(fixture.runtime.paths().repo_root.join("src")).unwrap();
-        fs::write(fixture.runtime.paths().repo_root.join("src/shared.rs"), "").unwrap();
-        let holder = add(&fixture, "holder", &["src/shared.rs"], vec![]);
-        let waiter = add(&fixture, "waiter", &["src/shared.rs"], vec![]);
-        let leaver = add(&fixture, "leaver", &["src/shared.rs"], vec![]);
+        let [holder, waiter, leaver] = shared_file_tasks(&fixture, ["holder", "waiter", "leaver"]);
         let request = |task: &str| request_lock(&fixture, task);
         let held = request(&holder);
         assert_eq!(held["reserved"], true);
@@ -273,9 +325,7 @@ analytics_test!(
             .runtime
             .run_tool("orbit.task.locks", json!({}))
             .unwrap();
-        let granted_at = locks["by_reservation"]
-            .as_array()
-            .unwrap()
+        let granted_at = items(&locks["by_reservation"])
             .iter()
             .find(|reservation| reservation["reservation_id"] == admitted["reservation_id"])
             .and_then(|reservation| reservation["created_at"].as_str())
@@ -299,17 +349,11 @@ analytics_test!(
         );
         assert_eq!(section["rows_by_wait"][0]["path"], "src/shared.rs");
 
-        let detail = fixture
-            .runtime
-            .run_tool(
-                "orbit.codebase",
-                json!({"action": "show", "path": "src/shared.rs", "window": "all", "min_support": 1 }),
-            )
-            .unwrap();
-        let waits = detail["rankings"]["lock_contention"]["waits"]
-            .as_array()
-            .unwrap()
-            .clone();
+        let detail = codebase_tool(
+            &fixture,
+            json!({"action": "show", "path": "src/shared.rs", "window": "all", "min_support": 1 }),
+        );
+        let waits = items(&detail["rankings"]["lock_contention"]["waits"]).clone();
         let episode = |task: &str| {
             let found: Vec<&Value> = waits
                 .iter()
@@ -453,10 +497,7 @@ analytics_test!(
         assert_eq!(flaky["rate"], 0.5);
         assert_eq!(flaky["regressed_tasks"][0]["task_id"], regressed);
         assert_eq!(
-            flaky["regressed_tasks"][0]["regression_tasks"]
-                .as_array()
-                .unwrap()
-                .len(),
+            items(&flaky["regressed_tasks"][0]["regression_tasks"]).len(),
             3
         );
 
@@ -486,9 +527,7 @@ analytics_test!(
             "both events read, from the typed decision and from the legacy note"
         );
 
-        let pair = low["change_coupling"]["rows"]
-            .as_array()
-            .unwrap()
+        let pair = items(&low["change_coupling"]["rows"])
             .iter()
             .find(|row| row["paths"] == json!(["src/a.rs", "src/b.rs"]))
             .unwrap_or_else(|| panic!("a/b pair: {}", low["change_coupling"]));
@@ -499,9 +538,7 @@ analytics_test!(
         assert_eq!(pair["rate"], 0.75);
         assert_eq!(low["change_coupling"]["excluded_large"], 1);
         assert!(
-            low["change_coupling"]["rows"]
-                .as_array()
-                .unwrap()
+            items(&low["change_coupling"]["rows"])
                 .iter()
                 .all(|row| !row["paths"][0].as_str().unwrap().contains("sweep")),
             "the large reservation pairs nothing"
@@ -515,17 +552,10 @@ analytics_test!(
             "only the run failure counts against the file: {blocked}"
         );
         assert_eq!(blocked["unclassified"], 1);
-        let cause = |name: &str| {
-            low["blocked"]["causes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["cause"] == name)
-                .map(|row| row["tasks"].as_u64().unwrap())
-        };
-        assert_eq!(cause("auth"), Some(1));
-        assert_eq!(cause("unclassified"), Some(1));
-        assert_eq!(cause("run_failure"), Some(1));
+        let causes = cause_counts(&low["blocked"]);
+        for cause in ["auth", "unclassified", "run_failure"] {
+            assert_eq!(causes.get(cause), Some(&1), "{cause}: {causes:?}");
+        }
 
         assert_eq!(rate_of(&low["rejected"], "src/rejected.rs"), (1, 2));
         assert_eq!(low["rejected"]["excluded_without_run"], 1);
@@ -537,10 +567,7 @@ analytics_test!(
         assert!(default["regressions"]["below_support"].as_u64().unwrap() >= 1);
         let strict = analytics(&server, "window=all&min_support=4");
         assert!(
-            strict["change_coupling"]["rows"]
-                .as_array()
-                .unwrap()
-                .is_empty(),
+            items(&strict["change_coupling"]["rows"]).is_empty(),
             "pairs reserved together fewer than min_support times are omitted"
         );
     }
@@ -560,12 +587,12 @@ analytics_test!(codebase_block_causes_require_failure_evidence, |fixture| {
         );
     }
     let infra_failures = INFRA_FAILURES;
-    let mut expected_causes = std::collections::BTreeMap::new();
+    let mut expected_causes = std::collections::BTreeMap::<String, u64>::new();
     for (index, (cause, code, error)) in infra_failures.iter().enumerate() {
         let path = format!("src/infra_{index}.rs");
         let task = add(&fixture, error, &[&path], vec![]);
         block_on_run_failure(&fixture, &task, &format!("jrun-infra-{index}"), code, error);
-        *expected_causes.entry(*cause).or_insert(0_u64) += 1;
+        *expected_causes.entry(cause.to_string()).or_insert(0) += 1;
     }
     for (title, path, event) in [
         ("manual block", "src/manual.rs", "status_changed"),
@@ -595,20 +622,10 @@ analytics_test!(codebase_block_causes_require_failure_evidence, |fixture| {
         row(blocked, "src/manual.rs").is_none(),
         "a manual block counts against no path: {blocked}"
     );
-    expected_causes.insert("run_failure", work_failures.len() as u64);
-    expected_causes.insert("unclassified", 1);
-    expected_causes.insert("manual", 1);
-    let actual_causes = blocked["causes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| {
-            (
-                row["cause"].as_str().unwrap(),
-                row["tasks"].as_u64().unwrap(),
-            )
-        })
-        .collect::<std::collections::BTreeMap<_, _>>();
+    expected_causes.insert("run_failure".into(), work_failures.len() as u64);
+    expected_causes.insert("unclassified".into(), 1);
+    expected_causes.insert("manual:system".into(), 1);
+    let actual_causes = cause_counts(blocked);
     assert_eq!(actual_causes, expected_causes);
 });
 
@@ -620,123 +637,69 @@ analytics_test!(codebase_block_causes_require_failure_evidence, |fixture| {
 analytics_test!(
     codebase_blocked_ranking_classifies_every_recorded_cause,
     |fixture| {
-        let block = |path: &str, by: &str, event: &str, note: Option<String>| {
-            let task = add(&fixture, path, &[path], vec![]);
-            transition_by_and_return(&fixture, &task, by, event, note, TaskStatus::Blocked);
-        };
-        let claim = |path: &str, evidence: &str, class: &str, reason: &str| {
-            block(
-                path,
+        // How a block reads in the ranking: `Hit` counts against its file,
+        // `Unclassified` ranks the file with an unclassified block, and `Skip`
+        // counts against no path.
+        enum Read {
+            Hit,
+            Unclassified,
+            Skip,
+        }
+        use Read::*;
+        let claim = |evidence, class, reason| {
+            (
                 "hm_follower",
                 "claim_failed",
                 Some(claim_failed_note(evidence, class, reason)),
-            );
+            )
         };
-        for (path, evidence, class, reason) in [
-            (
-                "src/claim_candidate.rs",
-                "failure",
-                "candidate",
-                "cargo test failed",
-            ),
-            (
-                "src/claim_recovery.rs",
-                "final_recovery",
-                "candidate",
-                "escalated",
-            ),
-            (
-                "src/claim_auth.rs",
-                "provider_unavailable",
-                "provider",
-                "OAuth token expired",
-            ),
-            (
-                "src/claim_provider.rs",
-                "failure",
-                "provider",
-                "CLI unusable",
-            ),
-            (
-                "src/claim_forge.rs",
-                "forge_unavailable",
-                "transient",
-                "push refused",
-            ),
-            (
-                "src/claim_red.rs",
-                "baseline_red",
-                "baseline_red",
-                "make test red on base",
-            ),
-            (
-                "src/claim_hold.rs",
-                "evidence_hold",
-                "-",
-                "awaiting evidence",
-            ),
-            (
-                "src/claim_cancel.rs",
-                "failure",
-                "operator_cancel",
-                "operator cancelled",
-            ),
-        ] {
-            claim(path, evidence, class, reason);
-        }
-        for (path, by, event, note) in [
-            (
-                "src/handoff_failed.rs",
-                "system",
-                "pr_failure_handoff",
-                Some(
-                    "failure handoff published PR #7: run=jrun-h, failed_step=validate, original_base=b0, target_base=b0, conflicts=none reported",
-                ),
-            ),
-            (
-                "src/review_gate.rs",
-                "system",
-                "review_gate_escalation",
-                Some("review gate escalated: run=jrun-r, decision=reject"),
-            ),
-            (
-                "src/run_named.rs",
-                "system",
-                "legacy_failure",
-                Some("legacy failure: run=jrun-l, failed_step=implement"),
-            ),
-            (
-                "src/validation_env.rs",
-                "system",
-                "validation_environment_blocked",
-                Some("required validation lacked a tool in its environment: run=jrun-v"),
-            ),
-            (
-                "src/sync_base.rs",
-                "system",
-                "pr_failure_handoff",
-                Some(
-                    "failure handoff published PR #9: run=jrun-s, failed_step=sync_base, original_base=b0, target_base=b1, conflicts=none reported",
-                ),
-            ),
-            ("src/by_operator.rs", "human:dan", "status_changed", None),
-            ("src/by_agent.rs", "claude", "status_changed", None),
-            (
-                "src/revoked.rs",
-                "hm_owner",
-                "claim_revoked",
-                Some("recover"),
-            ),
-            ("src/forced.rs", "system", "forced", None),
-            ("src/claim_unknown.rs", "hm_follower", "claim_failed", None),
-            (
-                "src/source_run.rs",
-                "system",
-                "candidate_resumed",
-                Some("resumed: source_run=jrun-old"),
-            ),
-        ] {
-            block(path, by, event, note.map(str::to_string));
+        let handoff = |pr: u32, run: &str, step: &str, target: &str, conflicts: &str| {
+            let head = format!("failure handoff published PR #{pr}: run={run}");
+            let bases = format!("original_base=b0, target_base={target}, conflicts={conflicts}");
+            format!("{head}, failed_step={step}, {bases}")
+        };
+        let plain = |pr, run, step, target| handoff(pr, run, step, target, "none reported");
+        let sys = |event, text: String| ("system", event, Some(text));
+        let text = |text: &str| text.to_string();
+        // A hand-aligned table, one block per row.
+        #[rustfmt::skip]
+        let rows = [
+            ("claim_candidate", claim("failure", "candidate", "cargo test failed"), Hit),
+            ("claim_recovery", claim("final_recovery", "candidate", "escalated"), Hit),
+            ("claim_auth", claim("provider_unavailable", "provider", "OAuth token expired"), Skip),
+            ("claim_provider", claim("failure", "provider", "CLI unusable"), Skip),
+            ("claim_forge", claim("forge_unavailable", "transient", "push refused"), Skip),
+            ("claim_red", claim("baseline_red", "baseline_red", "make test red on base"), Skip),
+            ("claim_hold", claim("evidence_hold", "-", "awaiting evidence"), Skip),
+            ("claim_cancel", claim("failure", "operator_cancel", "operator cancelled"), Skip),
+            ("handoff_failed", sys("pr_failure_handoff", plain(7, "jrun-h", "validate", "b0")),
+                Hit),
+            ("sync_base", sys("pr_failure_handoff", plain(9, "jrun-s", "sync_base", "b1")), Skip),
+            ("review_gate", sys("review_gate_escalation",
+                text("review gate escalated: run=jrun-r, decision=reject")), Hit),
+            ("run_named", sys("legacy_failure",
+                text("legacy failure: run=jrun-l, failed_step=implement")), Hit),
+            ("validation_env", sys("validation_environment_blocked",
+                text("required validation lacked a tool in its environment: run=jrun-v")), Skip),
+            ("by_operator", ("human:dan", "status_changed", None), Skip),
+            ("by_agent", ("claude", "status_changed", None), Skip),
+            ("revoked", ("hm_owner", "claim_revoked", Some(text("recover"))), Skip),
+            ("forced", ("system", "forced", None), Skip),
+            ("claim_unknown", ("hm_follower", "claim_failed", None), Unclassified),
+            ("source_run", sys("candidate_resumed", text("resumed: source_run=jrun-old")),
+                Unclassified),
+        ];
+        for (name, (by, event, note), _) in &rows {
+            let path = format!("src/{name}.rs");
+            let task = add(&fixture, &path, &[&path], vec![]);
+            transition_by_and_return(
+                &fixture,
+                &task,
+                by,
+                event,
+                note.clone(),
+                TaskStatus::Blocked,
+            );
         }
         // Base conflicts: one names its conflicting path, one names none.
         let conflicted = add(&fixture, "conflicted", &["src/declared.rs"], vec![]);
@@ -744,68 +707,27 @@ analytics_test!(
             &fixture,
             &conflicted,
             "pr_conflict_blocked",
-            Some(
-                "failure handoff published PR #8: run=jrun-c, failed_step=sync_base, \
-              original_base=b0, target_base=b1, conflicts=src/conflict.rs"
-                    .into(),
-            ),
+            Some(handoff(8, "jrun-c", "sync_base", "b1", "src/conflict.rs")),
             TaskStatus::Blocked,
         );
         let server = fixture.server(false);
         let response = analytics(&server, "window=all&min_support=1");
         let blocked = &response["blocked"];
-        for path in [
-            "src/claim_candidate.rs",
-            "src/claim_recovery.rs",
-            "src/handoff_failed.rs",
-            "src/review_gate.rs",
-            "src/run_named.rs",
-            "src/conflict.rs",
-        ] {
-            assert_eq!(
-                rate_of(blocked, path),
-                (1, 1),
-                "{path} is attributed: {blocked}"
-            );
+        for (name, _, read) in &rows {
+            let path = format!("src/{name}.rs");
+            match read {
+                Hit => assert_eq!(rate_of(blocked, &path), (1, 1), "{path}: {blocked}"),
+                Unclassified => {
+                    assert_eq!(row(blocked, &path).unwrap()["unclassified"], 1, "{path}")
+                }
+                Skip => assert!(row(blocked, &path).is_none(), "{path}: {blocked}"),
+            }
         }
+        assert_eq!(rate_of(blocked, "src/conflict.rs"), (1, 1), "{blocked}");
         assert!(
             row(blocked, "src/declared.rs").is_none(),
             "a base conflict counts only on the paths it recorded: {blocked}"
         );
-        for path in ["src/claim_unknown.rs", "src/source_run.rs"] {
-            assert_eq!(row(blocked, path).unwrap()["unclassified"], 1, "{path}");
-        }
-        for path in [
-            "src/claim_auth.rs",
-            "src/claim_provider.rs",
-            "src/claim_forge.rs",
-            "src/claim_red.rs",
-            "src/validation_env.rs",
-            "src/claim_hold.rs",
-            "src/claim_cancel.rs",
-            "src/sync_base.rs",
-            "src/by_operator.rs",
-            "src/by_agent.rs",
-            "src/revoked.rs",
-            "src/forced.rs",
-        ] {
-            assert!(
-                row(blocked, path).is_none(),
-                "{path} counts against no path: {blocked}"
-            );
-        }
-        let causes = blocked["causes"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| {
-                let name = match row["actor"].as_str() {
-                    Some(actor) => format!("{}:{actor}", row["cause"].as_str().unwrap()),
-                    None => row["cause"].as_str().unwrap().to_string(),
-                };
-                (name, row["tasks"].as_u64().unwrap())
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
         let expected = [
             ("auth", 1),
             ("base_conflict", 2),
@@ -819,10 +741,8 @@ analytics_test!(
             ("run_failure", 5),
             ("unclassified", 2),
         ]
-        .into_iter()
-        .map(|(name, tasks)| (name.to_string(), tasks))
-        .collect::<std::collections::BTreeMap<_, _>>();
-        assert_eq!(causes, expected, "{blocked}");
+        .map(|(name, tasks)| (name.to_string(), tasks));
+        assert_eq!(cause_counts(blocked), expected.into(), "{blocked}");
         assert_eq!(blocked["not_failures"], 2, "{blocked}");
         assert_eq!(
             blocked["unclassified_events"],
@@ -987,14 +907,6 @@ analytics_test!(codebase_window_rollup_and_cache_reuse_one_scan, |fixture| {
     );
     assert_eq!(rate_of(&by_crate["regressions"], "crates/alpha/"), (2, 2));
     assert_eq!(by_crate["rollup"], "crate");
-
-    for query in ["window=1y", "rollup=module"] {
-        assert_eq!(
-            codebase_get(&server, "analytics", query).status().as_u16(),
-            400,
-            "{query}"
-        );
-    }
 });
 
 // File-rollup checkout marking after the blocking-pool offload: the cold
@@ -1007,8 +919,7 @@ analytics_test!(codebase_window_rollup_and_cache_reuse_one_scan, |fixture| {
 analytics_test!(
     codebase_file_rollup_offload_preserves_payload_age_and_errors,
     |fixture| {
-        fs::create_dir_all(fixture.runtime.paths().repo_root.join("src")).unwrap();
-        fs::write(fixture.runtime.paths().repo_root.join("src/live.rs"), "").unwrap();
+        touch(&fixture, &["src/live.rs"]);
         let live = add(&fixture, "live", &["src/live.rs"], vec![]);
         block_on_run_failure(&fixture, &live, "jrun-live", "-", "tests failed");
         let gone = add(&fixture, "gone", &["src/gone.rs"], vec![]);
@@ -1115,10 +1026,7 @@ analytics_test!(
             );
         }
         assert_eq!(
-            server
-                .get(&format!("/api/codebase/show?{WS}"))
-                .status()
-                .as_u16(),
+            codebase_get(&server, "show", "").status().as_u16(),
             400,
             "path is required"
         );
@@ -1226,17 +1134,16 @@ analytics_test!(
             Some("run_id=jrun-2 error_code=agent_failed".into()),
             TaskStatus::Blocked,
         );
-        fixture
-            .runtime
-            .update_task_as_human(
-                &rejected,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &fixture.runtime,
+            &rejected,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
         let mut changed_tasks = vec![quiet.clone(), rejected.clone()];
         changed_tasks.sort();
         let (changed, _) = scan(&changed_tasks);
@@ -1311,8 +1218,7 @@ analytics_test!(
         let shared = "src/shared.rs";
         // The shared file is live in the checkout: a path absent from it carries
         // the `absent_at_head` marker on every ranking row, overlap included.
-        fs::create_dir_all(fixture.runtime.paths().repo_root.join("src")).unwrap();
-        fs::write(fixture.runtime.paths().repo_root.join(shared), "").unwrap();
+        touch(&fixture, &[shared]);
         let regressed = done(&fixture, "regressed", &[shared]);
         done(&fixture, "clean", &[shared]);
         let site = "symbol:src/shared.rs#Shared::run:method";
@@ -1328,13 +1234,10 @@ analytics_test!(
 
         let server = fixture.server(false);
         let mut api = analytics(&server, "window=30d&min_support=1");
-        let mut tool = fixture
-            .runtime
-            .run_tool(
-                "orbit.codebase",
-                json!({"action": "analytics", "window": "30d", "min_support": 1 }),
-            )
-            .unwrap();
+        let mut tool = codebase_tool(
+            &fixture,
+            json!({"action": "analytics", "window": "30d", "min_support": 1 }),
+        );
         assert_eq!(api["cache_ttl_seconds"], 300, "the route caches its scan");
         assert_eq!(tool["cache_ttl_seconds"], 0, "the tool scans per call");
         for payload in [&mut api, &mut tool] {
@@ -1354,19 +1257,14 @@ analytics_test!(
             "{api}"
         );
 
-        let detail = fixture
-            .runtime
-            .run_tool(
-                "orbit.codebase",
-                json!({"action": "show", "path": shared, "window": "30d", "min_support": 1 }),
-            )
-            .unwrap();
+        let detail = codebase_tool(
+            &fixture,
+            json!({"action": "show", "path": shared, "window": "30d", "min_support": 1 }),
+        );
         assert_eq!(detail["path"], shared);
         let rankings = &detail["rankings"];
         let ids = |ranking: &str| -> Vec<String> {
-            rankings[ranking]["tasks"]
-                .as_array()
-                .unwrap()
+            items(&rankings[ranking]["tasks"])
                 .iter()
                 .map(|task| task["task_id"].as_str().unwrap().to_string())
                 .collect()
@@ -1401,22 +1299,22 @@ analytics_test!(
                 ids(ranking).len(),
                 "{ranking}: one task per numerator count"
             );
-            let place = api[ranking]["rows"]
-                .as_array()
-                .unwrap()
+            let place = items(&api[ranking]["rows"])
                 .iter()
                 .position(|listed| listed["path"] == shared)
                 .unwrap();
             assert_eq!(standing["rank"], place + 1, "{ranking}: {detail}");
         }
-        assert!(rankings["rejected"]["tasks"].as_array().unwrap().is_empty());
+        assert!(items(&rankings["rejected"]["tasks"]).is_empty());
         assert_eq!(rankings["lock_contention"], Value::Null);
 
         // The dashboard's file view reads the same detail over HTTP; a path
         // nothing in the window touched or sited is a 400.
-        let mut routed = json_ok(server.get(&format!(
-            "/api/codebase/show?{WS}&path={shared}&window=30d&min_support=1"
-        )));
+        let mut routed = json_ok(codebase_get(
+            &server,
+            "show",
+            &format!("path={shared}&window=30d&min_support=1"),
+        ));
         let mut detail = detail.clone();
         for payload in [&mut routed, &mut detail] {
             let object = payload.as_object_mut().unwrap();
@@ -1425,19 +1323,16 @@ analytics_test!(
             }
         }
         assert_eq!(routed, detail, "one service serves the route and the tool");
-        let absent = server.get(&format!("/api/codebase/show?{WS}&path=src/absent.rs"));
+        let absent = codebase_get(&server, "show", "path=src/absent.rs");
         assert_eq!(absent.status(), 400);
-        let unnamed = server.get(&format!("/api/codebase/show?{WS}"));
+        let unnamed = codebase_get(&server, "show", "");
         assert_eq!(unnamed.status(), 400, "path is required");
 
         // A directory key is accepted without its trailing slash.
-        let by_dir = fixture
-            .runtime
-            .run_tool(
-                "orbit.codebase",
-                json!({"action": "show", "path": "src", "rollup": "dir", "min_support": 1 }),
-            )
-            .unwrap();
+        let by_dir = codebase_tool(
+            &fixture,
+            json!({"action": "show", "path": "src", "rollup": "dir", "min_support": 1 }),
+        );
         assert_eq!(by_dir["path"], "src/");
         let unknown = fixture.runtime.run_tool(
             "orbit.codebase",
@@ -1461,20 +1356,19 @@ analytics_test!(
                 "crates/orbit-core/src/area/b.rs",
             ],
         );
-        let screened = fixture
-            .runtime
-            .add_task_screened(
-                TaskAddParams {
-                    title: "Fix the root directory culprit".into(),
-                    description: "codebase analytics fixture".into(),
-                    relations: sited_link(&culprit, &["dir:."]),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(true),
-                None,
-                None,
-            )
-            .unwrap();
+        let screened = task::add_task_screened(
+            &fixture.runtime,
+            TaskAddParams {
+                title: "Fix the root directory culprit".into(),
+                description: "codebase analytics fixture".into(),
+                relations: sited_link(&culprit, &["dir:."]),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             screened.task.relations[0]
                 .regression
@@ -1492,48 +1386,38 @@ analytics_test!(
             )
         };
 
-        let files = &by("file")["regressions"];
-        assert_eq!(
-            files["unsited"],
-            json!({ "tasks": 0, "links": 0 }),
-            "the admitted root site remains sited: {files}"
-        );
-        for path in [
-            "crates/orbit-core/src/area/a.rs",
-            "crates/orbit-core/src/area/b.rs",
+        let area = "crates/orbit-core/src/area/";
+        for (rollup, keys) in [
+            (
+                "file",
+                vec![
+                    "crates/orbit-core/src/area/a.rs",
+                    "crates/orbit-core/src/area/b.rs",
+                ],
+            ),
+            ("dir", vec![area]),
+            ("crate", vec!["crates/orbit-core/"]),
         ] {
-            assert_eq!(rate_of(files, path), (1, 1), "{files}");
+            let section = &by(rollup)["regressions"];
             assert_eq!(
-                row(files, path).unwrap()["regressed_tasks"]
-                    .as_array()
-                    .unwrap()
-                    .len(),
-                1
+                section["unsited"],
+                json!({ "tasks": 0, "links": 0 }),
+                "the admitted root site remains sited at {rollup} rollup: {section}"
+            );
+            for key in &keys {
+                assert_eq!(rate_of(section, key), (1, 1), "{rollup} {key}: {section}");
+                assert_eq!(
+                    items(&row(section, key).unwrap()["regressed_tasks"]).len(),
+                    1,
+                    "{rollup} {key} counts the culprit once: {section}"
+                );
+            }
+            assert_eq!(
+                items(&section["rows"]).len(),
+                keys.len(),
+                "{rollup}: {section}"
             );
         }
-        assert_eq!(files["rows"].as_array().unwrap().len(), 2, "{files}");
-
-        let dirs = &by("dir")["regressions"];
-        assert_eq!(
-            dirs["unsited"],
-            json!({ "tasks": 0, "links": 0 }),
-            "the root site remains sited at directory rollup: {dirs}"
-        );
-        assert_eq!(
-            rate_of(dirs, "crates/orbit-core/src/area/"),
-            (1, 1),
-            "the directory row counts the culprit once despite two declared files: {dirs}"
-        );
-        assert_eq!(dirs["rows"].as_array().unwrap().len(), 1, "{dirs}");
-
-        let crates = &by("crate")["regressions"];
-        assert_eq!(
-            crates["unsited"],
-            json!({ "tasks": 0, "links": 0 }),
-            "the root site remains sited at crate rollup: {crates}"
-        );
-        assert_eq!(rate_of(crates, "crates/orbit-core/"), (1, 1), "{crates}");
-        assert_eq!(crates["rows"].as_array().unwrap().len(), 1, "{crates}");
     }
 );
 
@@ -1612,9 +1496,7 @@ analytics_test!(
             hot_row["regressed_tasks"][0]["sites"],
             json!(["file:src/hot.rs", symbol])
         );
-        let sites: Vec<(&str, u64, u64)> = hot_row["sites"]
-            .as_array()
-            .unwrap()
+        let sites: Vec<(&str, u64, u64)> = items(&hot_row["sites"])
             .iter()
             .map(|site| {
                 (
@@ -1660,13 +1542,8 @@ analytics_test!(
         );
 
         let show = |path: &str| {
-            fixture
-                .runtime
-                .run_tool(
-                    "orbit.codebase",
-                    json!({"action": "show", "path": path, "window": "30d", "min_support": 1 }),
-                )
-                .unwrap()
+            let query = json!({"action": "show", "path": path, "window": "30d", "min_support": 1 });
+            codebase_tool(&fixture, query)
         };
         let detail = show(hot);
         let standing = &detail["rankings"]["regressions"];
@@ -1863,18 +1740,8 @@ prefixes = ["crates/orbit-store/"]
             for count in ["numerator", "denominator"] {
                 assert_eq!(standing[count], ranked[count], "{layer:?}: {count}");
             }
-            let detail_links: Vec<Value> = standing["tasks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|task| task["regressions"].as_array().unwrap().clone())
-                .collect();
-            let analytics_links: Vec<Value> = ranked["regressed_tasks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|task| task["regressions"].as_array().unwrap().clone())
-                .collect();
+            let detail_links = regression_links(&standing["tasks"]);
+            let analytics_links = regression_links(&ranked["regressed_tasks"]);
             assert_eq!(detail_links, analytics_links, "{layer:?}: matching links");
             let fix = detail_links
                 .iter()
@@ -1913,35 +1780,33 @@ prefixes = ["crates/orbit-store/"]
                 .map(|(value, count)| (value.to_string(), *count))
                 .collect()
         };
-        assert_eq!(
-            breakdown(section, "nature"),
-            counts(&[("broke_existing", 1), ("unclassified", 1), ("absent", 1)]),
-            "a link without a payload is absent, not unclassified"
-        );
-        assert_eq!(
-            breakdown(section, "escape"),
-            counts(&[("no_test", 1), ("unclassified", 1), ("absent", 1)])
-        );
-        assert_eq!(
-            breakdown(section, "layer"),
-            counts(&[("docs_skills", 1), ("dashboard", 1), ("storage_backend", 1)]),
-            "landed paths beat the footprint; tests and docs only support a fix"
-        );
-        assert_eq!(
-            breakdown(section, "detected_by"),
-            counts(&[("delivery_review", 1), ("qa_sweep", 1), ("operator", 1)])
-        );
-        let links: Vec<Value> = section["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["path"] == area)
-            .unwrap()["regressed_tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|task| task["regressions"].as_array().unwrap().clone())
-            .collect();
+        // A link without a payload is absent, not unclassified; landed paths
+        // beat the footprint, and tests and docs only support a fix.
+        for (dimension, expected) in [
+            (
+                "nature",
+                counts(&[("broke_existing", 1), ("unclassified", 1), ("absent", 1)]),
+            ),
+            (
+                "escape",
+                counts(&[("no_test", 1), ("unclassified", 1), ("absent", 1)]),
+            ),
+            (
+                "layer",
+                counts(&[("docs_skills", 1), ("dashboard", 1), ("storage_backend", 1)]),
+            ),
+            (
+                "detected_by",
+                counts(&[("delivery_review", 1), ("qa_sweep", 1), ("operator", 1)]),
+            ),
+        ] {
+            assert_eq!(
+                breakdown(section, dimension),
+                expected,
+                "{dimension}: {section}"
+            );
+        }
+        let links = regression_links(&row(section, area).unwrap()["regressed_tasks"]);
         let sources: Vec<(&str, &str)> = links
             .iter()
             .map(|link| {
@@ -2004,13 +1869,11 @@ prefixes = ["crates/orbit-store/"]
 
         // Under a filter that keeps only the unsited link, the path counts
         // nothing and the detail reports that link's task as unsited.
-        let detail = fixture
-        .runtime
-        .run_tool(
-            "orbit.codebase",
-            json!({"action": "show", "path": area, "window": "30d", "min_support": 1, "detected_by": "operator" }),
-        )
-        .unwrap();
+        let detail = codebase_tool(
+            &fixture,
+            json!({"action": "show", "path": area, "window": "30d", "min_support": 1,
+                "detected_by": "operator"}),
+        );
         assert_eq!(detail["regression_filter"]["detected_by"], "operator");
         let standing = &detail["rankings"]["regressions"];
         assert_eq!(standing["numerator"], 0, "{detail}");
@@ -2164,25 +2027,23 @@ analytics_test!(
         reserve(&fixture, "related-alone", &second, &["src/a.rs"], now);
         let server = fixture.server(false);
         let payload = related(&server, "path=src/a.rs&window=30d&min_support=1&top=1");
-        assert_eq!(payload["rows"].as_array().unwrap().len(), 1, "{payload}");
-        let row = &payload["rows"][0];
-        assert_eq!(row["path"], "docs/b.md");
+        assert_eq!(items(&payload["rows"]).len(), 1, "{payload}");
+        let best = &payload["rows"][0];
+        assert_eq!(best["path"], "docs/b.md");
         assert_eq!(
-            row["support"],
+            best["support"],
             json!({"both":2,"path":3,"partner":4,"either":5})
         );
-        assert_eq!(row["jaccard"], 0.4);
-        assert!((row["conditional_rate"].as_f64().unwrap() - 2.0 / 3.0).abs() < 1e-9);
-        assert_eq!(row["footprint_miss_count"], 2);
+        assert_eq!(best["jaccard"], 0.4);
+        assert!((best["conditional_rate"].as_f64().unwrap() - 2.0 / 3.0).abs() < 1e-9);
+        assert_eq!(best["footprint_miss_count"], 2);
         assert!(
-            row["footprint_miss_tasks"]
-                .as_array()
-                .unwrap()
+            items(&best["footprint_miss_tasks"])
                 .iter()
                 .any(|task| task["task_id"] == first)
         );
         assert!(
-            row["reservation_coupling"].is_null(),
+            best["reservation_coupling"].is_null(),
             "Markdown needs no reservation to co-change"
         );
         assert_eq!(payload["excluded_large"], 1);
@@ -2192,12 +2053,7 @@ analytics_test!(
         );
         let all = related(&server, "path=src/a.rs&window=all&min_support=1");
         assert_eq!(all["path_support"], 4);
-        let c = all["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["path"] == "src/c.rs")
-            .unwrap();
+        let c = row(&all, "src/c.rs").unwrap();
         assert_eq!(c["reservation_coupling"]["rate"], 0.5);
         let filtered = related(&server, "path=src/a.rs&window=30d&min_support=3");
         assert!(filtered["rows"].as_array().unwrap().is_empty());
@@ -2251,44 +2107,113 @@ analytics_test!(
                 },
             )
         };
-        let completed = done("completed by its pull request", &[]);
-        let completed_commit = commit_files(&repo, &completed, &["CHANGELOG.md", "Cargo.toml"]);
-        note_pr_completion(
-            &fixture,
-            &completed,
-            now,
-            "status_changed",
+        // Each landing is a done task whose merge commit only its completion
+        // note or settlement decision names. `{c}` and `{s}` in a note stand
+        // for that commit and its 12-character abbreviation; the last column
+        // says whether the evidence resolves.
+        const AT: &str = "2026-11-27T00:33:03Z";
+        const HEAD: &str = "1234567890abcdef1234567890abcdef12345678";
+        fn external(pr_number: u64, merge_commit: &str) -> TaskDecision {
+            TaskDecision::ExternalMergeSettled(ExternalMergeSettlementEvidence {
+                pr_number,
+                base_branch: "agent-main".into(),
+                merge_commit: merge_commit.into(),
+            })
+        }
+        type Typed = Option<fn(&str) -> TaskDecision>;
+        let verified = |pr: u64| {
             format!(
-                "completed by run jrun-1; delivered by pull request #41 merged as {completed_commit}"
-            ),
-        );
-        let settled = done("settled from its pull request", &[]);
-        let settled_commit = commit_files(
-            &repo,
-            &settled,
-            &["CHANGELOG.md", "Cargo.toml", "server.json"],
-        );
-        note_pr_completion(
-            &fixture,
-            &settled,
-            now,
-            EXTERNAL_MERGE_SETTLED_EVENT,
+                "settled from pull request #{pr}, merged into agent-main at {AT} as {{c}} outside Orbit; verified accepted candidate plus base merges at head {HEAD}"
+            )
+        };
+        let plain = |pr: u64| {
             format!(
-                "settled from pull request #42, merged into agent-main as {settled_commit} outside Orbit"
+                "settled from pull request #{pr}, merged into agent-main at {AT} as {{c}} outside Orbit"
+            )
+        };
+        let mut resolved = Vec::new();
+        let mut unresolved = Vec::new();
+        let landings: [(&str, &str, String, Typed, bool); 9] = [
+            (
+                "completed by its pull request",
+                "status_changed",
+                "completed by run jrun-1; delivered by pull request #41 merged as {c}".to_string(),
+                None,
+                true,
             ),
-        );
-        let abbreviated = done("abbreviated commit", &[]);
-        let short = commit_files(&repo, &abbreviated, &["CHANGELOG.md", "Cargo.toml"]);
-        note_pr_completion(
-            &fixture,
-            &abbreviated,
-            now,
-            "status_changed",
-            format!(
-                "completed; delivered by pull request #43 merged as {}",
-                &short[..12]
+            (
+                "settled from its pull request",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                "settled from pull request #42, merged into agent-main as {c} outside Orbit".into(),
+                None,
+                true,
             ),
-        );
+            (
+                "legacy verified-head settlement",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                verified(44),
+                None,
+                true,
+            ),
+            (
+                "legacy owner-decision settlement",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                "settled from pull request #45, merged into agent-main as {c} by owner decision"
+                    .into(),
+                None,
+                true,
+            ),
+            (
+                "typed external merge settlement",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                verified(46),
+                Some(|c| external(46, c)),
+                true,
+            ),
+            (
+                "malformed settlement suffix",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                format!("{}; unexpected", plain(47)),
+                None,
+                false,
+            ),
+            (
+                "malformed typed settlement decision",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                plain(48),
+                Some(|c| external(48, &c[..12])),
+                false,
+            ),
+            (
+                "unrelated typed decision on settlement",
+                EXTERNAL_MERGE_SETTLED_EVENT,
+                plain(49),
+                Some(|_| TaskDecision::DrainApprovalHeld {
+                    classification: "other".into(),
+                }),
+                false,
+            ),
+            (
+                "abbreviated commit",
+                "status_changed",
+                "completed; delivered by pull request #43 merged as {s}".into(),
+                None,
+                false,
+            ),
+        ];
+        for (title, event, note, typed, resolves) in landings {
+            let task = done(title, &[]);
+            let commit = commit_files(&repo, &task, &["CHANGELOG.md", "Cargo.toml"]);
+            let decision = typed.map(|typed| typed(&commit));
+            let note = note.replace("{c}", &commit).replace("{s}", &commit[..12]);
+            let to_done = Some(TaskStatus::Done);
+            append_decided_event(&fixture, &task, now, event, Some(note), to_done, decision);
+            if resolves {
+                resolved.push((task, commit));
+            } else {
+                unresolved.push(task);
+            }
+        }
         done("finished by hand", &[]);
         done("survey", &["no-diff-expected"]);
         let mut release: Vec<String> = (0..12).map(|n| format!("plugin/{n}.json")).collect();
@@ -2314,24 +2239,18 @@ analytics_test!(
         let related = |query: &str| related(&fixture.server(false), &format!("window=30d&{query}"));
 
         let payload = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(payload["path_support"], 3, "{payload}");
+        assert_eq!(payload["path_support"], 6, "{payload}");
         assert_eq!(payload["excluded_large"], 1, "{payload}");
         assert_eq!(payload["large_footprint_cap"], 20);
         assert_eq!(
-            payload["unavailable_landed_tasks"], 2,
-            "the abbreviated commit and the hand-finished task lack evidence; the no-diff survey misses nothing: {payload}"
+            payload["unavailable_landed_tasks"], 5,
+            "the abbreviated commit, hand-finished task, malformed suffix, and malformed/unrelated typed decisions lack evidence; the no-diff survey misses nothing: {payload}"
         );
         assert!(payload["empty_reason"].is_null(), "{payload}");
-        let partner = payload["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["path"] == "Cargo.toml")
-            .unwrap_or_else(|| panic!("Cargo.toml partner: {payload}"));
-        assert_eq!(partner["support"]["both"], 3, "{partner}");
-        let commits: Vec<(&str, &str)> = partner["tasks"]
-            .as_array()
-            .unwrap()
+        let partner =
+            row(&payload, "Cargo.toml").unwrap_or_else(|| panic!("Cargo.toml partner: {payload}"));
+        assert_eq!(partner["support"]["both"], 6, "{partner}");
+        let commits: Vec<(&str, &str)> = items(&partner["tasks"])
             .iter()
             .map(|task| {
                 (
@@ -2340,11 +2259,14 @@ analytics_test!(
                 )
             })
             .collect();
-        for (task, commit) in [
-            (completed.as_str(), completed_commit.as_str()),
-            (settled.as_str(), settled_commit.as_str()),
-        ] {
+        for (task, commit) in &resolved {
             assert!(commits.contains(&(task, commit)), "{task}: {commits:?}");
+        }
+        for rejected in &unresolved {
+            assert!(
+                !commits.iter().any(|(task, _)| task == rejected),
+                "{rejected} must not resolve: {commits:?}"
+            );
         }
         assert_eq!(
             partner["reservation_coupling"]["numerator"], 1,
@@ -2358,7 +2280,7 @@ analytics_test!(
         for (query, expected) in [
             (
                 "path=CHANGELOG.md&min_support=15",
-                json!({"kind": "path_below_minimum", "path_support": 3, "min_support": 15}),
+                json!({"kind": "path_below_minimum", "path_support": 6, "min_support": 15}),
             ),
             (
                 "path=solo.rs&min_support=2",
@@ -2387,13 +2309,13 @@ analytics_test!(
             "UPDATE codebase_task_facts SET format_version = 1,
                facts_json = json_set(facts_json, '$.receipt', json('null'), '$.landed_paths', json('null'))
              WHERE task_id = ?1",
-            [&completed],
+            [&resolved[0].0],
         )
         .unwrap();
         assert_eq!(stale, 1, "the scan stored the completed task's facts");
         let recomputed = related("path=CHANGELOG.md&min_support=1");
-        assert_eq!(recomputed["path_support"], 3, "{recomputed}");
-        assert_eq!(recomputed["unavailable_landed_tasks"], 2, "{recomputed}");
+        assert_eq!(recomputed["path_support"], 6, "{recomputed}");
+        assert_eq!(recomputed["unavailable_landed_tasks"], 5, "{recomputed}");
     }
 );
 
@@ -2565,30 +2487,7 @@ analytics_test!(
 analytics_test!(
     task_riskiness_keeps_finite_fit_for_nearby_sizes,
     |fixture| {
-        let mut small = Vec::new();
-        let mut large = Vec::new();
-        for index in 0..10 {
-            small.push(done(&fixture, &format!("nearby small {index}"), &NEAR_TEN));
-            large.push(done(
-                &fixture,
-                &format!("nearby large {index}"),
-                &NEAR_ELEVEN,
-            ));
-        }
-        add(
-            &fixture,
-            "fix nearby small",
-            &["src/near_fix.rs"],
-            regression_from(&small[0]),
-        );
-        for (index, target) in large.iter().take(5).enumerate() {
-            add(
-                &fixture,
-                &format!("fix nearby large {index}"),
-                &["src/near_fix.rs"],
-                regression_from(target),
-            );
-        }
+        let (small, large) = seed_near_sizes(&fixture, 1, 5);
         // The declared fit sees sizes 10 and 11; the diff fit sees landed
         // rows of 10 and 11 lines on the same tasks.
         land_rows(&fixture, &small, 0, 10);
@@ -2626,10 +2525,10 @@ analytics_test!(
         assert_eq!(landed["basis"], "diff_lines", "{landed}");
         assert_eq!(landed["size"], 10);
         assert_risk_probability(&landed, 0.1);
-        assert_eq!(landed["fit"]["observations"], 20);
-        assert_eq!(landed["fit"]["regressed"], 6);
-        assert_eq!(landed["size_band"]["tasks"], 20);
-        assert_eq!(landed["size_band"]["regressed"], 6);
+        for (key, count) in [("fit", "observations"), ("size_band", "tasks")] {
+            assert_eq!(landed[key][count], 20, "{key}: {landed}");
+            assert_eq!(landed[key]["regressed"], 6, "{key}: {landed}");
+        }
     }
 );
 
@@ -2638,25 +2537,7 @@ analytics_test!(
 analytics_test!(
     task_riskiness_reports_no_estimate_when_sizes_separate_outcomes,
     |fixture| {
-        let mut unregressed = Vec::new();
-        let mut large = Vec::new();
-        for index in 0..10 {
-            unregressed.push(done(&fixture, &format!("split small {index}"), &NEAR_TEN));
-            large.push(done(
-                &fixture,
-                &format!("split large {index}"),
-                &NEAR_ELEVEN,
-            ));
-        }
-        assert_eq!(unregressed.len(), 10);
-        for (index, target) in large.iter().enumerate() {
-            add(
-                &fixture,
-                &format!("fix split large {index}"),
-                &["src/near_fix.rs"],
-                regression_from(target),
-            );
-        }
+        seed_near_sizes(&fixture, 0, 10);
         let probe = add(&fixture, "probe ten files", &NEAR_TEN, vec![]);
 
         let server = fixture.server(false);

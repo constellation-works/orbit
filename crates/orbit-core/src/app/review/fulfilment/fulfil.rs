@@ -15,18 +15,19 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::codeql::admitted_codeql_args;
-use crate::OrbitRuntime;
-use crate::app::review::evidence::{
-    canonical_requirements, evidence_artifact_path, route_evidence_findings,
-};
-use crate::application::contracts::EngineHostPort;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams, recovery_checkout_path};
-
 use super::tick::{free_mib, fulfilable_hold, hold_key, min_free_mib_of};
 use super::{
     DEFAULT_FULFILMENT_MIN_FREE_MIB, EVIDENCE_FULFILMENT_AUDIT, EvidenceRun, FulfilmentRefusal,
     HOLD_KEY_FIELD,
 };
+use crate::OrbitRuntime;
+use crate::app::review::evidence::{
+    canonical_requirements, evidence_artifact_path, route_evidence_findings,
+};
+use crate::app::task;
+use crate::app::task::recovery_checkout_path;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskUpdateParams};
+use crate::application::contracts::EngineHostPort;
 
 /// Bytes of the findings summary a task comment carries; the artifact has
 /// every summarized result.
@@ -60,7 +61,7 @@ pub(crate) fn fulfil_evidence(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let min_free_mib = min_free_mib_of(input).unwrap_or(DEFAULT_FULFILMENT_MIN_FREE_MIB);
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let hold = fulfilable_hold(rt, &task)?.filter(|hold| hold_key(hold) == key);
     let outcome = match &hold {
         None => Err((FulfilmentRefusal::HoldNotCurrent, String::new())),
@@ -83,7 +84,7 @@ pub(crate) fn fulfil_evidence(
         && refusal != Some(FulfilmentRefusal::HoldNotCurrent)
     {
         attach_fulfilment(rt, &task, hold, run_id, &runs, refusal, &detail)?;
-        requeued = rt.get_task(task_id)?.status == TaskStatus::Backlog;
+        requeued = task::get_task(rt, task_id)?.status == TaskStatus::Backlog;
     }
     let output = json!({
         "task_id": task_id,
@@ -421,7 +422,8 @@ fn attach_fulfilment(
             },
         )),
     };
-    rt.update_task_as_system(
+    task::update_task_as_system(
+        rt,
         &task.id,
         TaskUpdateParams {
             comment,
@@ -442,7 +444,8 @@ fn attach_fulfilment(
     } else {
         "The hold is no longer the task's latest decision, so the task was not requeued."
     };
-    rt.update_task_as_system(
+    task::update_task_as_system(
+        rt,
         &task.id,
         TaskUpdateParams {
             comment: Some(format!(

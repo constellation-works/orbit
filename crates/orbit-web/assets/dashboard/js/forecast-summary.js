@@ -2,7 +2,26 @@
 // card: formatting, why an adjusted forecast is unavailable, the compact
 // summary and its link. Nothing here reads the page's selected view.
 
-import { el, scopedHashHref, relativeTime, formatDate } from './common.js';
+import { el, scopedHashHref, relativeTime, formatDate, fetchJson } from './common.js';
+
+const BACKLOG_FORECAST_ENDPOINT = "/api/diagnostics/backlog_forecast";
+
+// The default history and arrivals off omit the query, matching the stored
+// forecast. `history` is `tasks:<n>` or `days:<n>`; `refresh` computes live.
+export function backlogForecastPath({ history = "default", arrivals = "off", refresh = false } = {}) {
+  const params = new URLSearchParams();
+  const [kind, count] = String(history).split(":");
+  if (kind === "tasks" && count) params.set("history_tasks", count);
+  if (kind === "days" && count && count !== "30") params.set("lookback_days", count);
+  if (arrivals === "on") params.set("arrivals", "on");
+  if (refresh) params.set("refresh", "1");
+  const query = params.toString();
+  return query ? `${BACKLOG_FORECAST_ENDPOINT}?${query}` : BACKLOG_FORECAST_ENDPOINT;
+}
+
+export function fetchBacklogForecast(options) {
+  return fetchJson(backlogForecastPath(options));
+}
 
 export const UNREPORTED_FORECAST_REASON = "Forecast unavailable, reason not reported";
 
@@ -69,9 +88,6 @@ export function quantilePair(quantiles) {
   return num(quantiles?.p50) != null || num(quantiles?.p90) != null;
 }
 
-// Unforecastable dependencies withhold every full total, whatever the history.
-export const SUBSET_REASON = "Not every task can be scheduled.";
-export const UNSUPPORTED_RETURN_TAIL_SUBSET_REASON = "A blocked task has an unsupported return tail, so there is no full total.";
 
 /// Why one adjusted total (`usd` or `tokens`) has no quantiles in the selected
 /// scenario, naming the evidence of that scenario only: per-task coverage, the
@@ -81,9 +97,7 @@ export const UNSUPPORTED_RETURN_TAIL_SUBSET_REASON = "A blocked task has an unsu
 export function forecastMetricReason(scenario, quantiles, metric, arrivals) {
   if (quantiles?.p90 != null) return metric === "tokens" ? "Normalized tokens." : null;
   const { source, coverage = {} } = scenario;
-  if (source?.schedulable_subset) {
-    return hasUnsupportedReturnTail(source, coverage) ? UNSUPPORTED_RETURN_TAIL_SUBSET_REASON : SUBSET_REASON;
-  }
+  if (source?.schedulable_subset) return forecastSubsetReason(source, coverage).text;
   const reasons = [];
   if (metric === "tokens" && num(coverage.uncovered_model)) reasons.push("Some tasks have no token history for the model.");
   if (metric === "usd" && num(coverage.uncosted)) reasons.push("Some tasks have no costed history.");
@@ -325,9 +339,29 @@ export function returnTailUnforecastableCount(forecast) {
 export function hasUnsupportedReturnTail(forecast, coverage = {}) {
   if (returnTailUnforecastableCount(forecast) > 0) return true;
   if (num(coverage?.return_tail_unsupported) > 0) return true;
+  return hasIncludedReturnTail(forecast);
+}
+
+/// Whether a task the forecast still schedules (no `unforecastable` reason)
+/// shows an unsupported return tail. Tasks left out of a schedulable subset
+/// never count: their tail explains the exclusion, not missing subset figures.
+function hasIncludedReturnTail(forecast) {
   return num(forecast?.outcomes?.no_return) > 0
     && taskPredictions(forecast).some((row) => !row?.unforecastable && !row?.drain_hold
       && row?.return_support?.tail_unsupported === true
+      && num(row?.completion_probability) != null
+      && num(row?.completion_probability) < 1
+      && (row?.status === "blocked" || num(forecast?.outcomes?.blocked_attempts) > 0));
+}
+
+/// Whether a task the forecast still schedules may not return within the 90-day
+/// horizon on a supported return wait: non-return attempts are counted and its
+/// completion probability is below one. An unsupported tail is
+/// `hasIncludedReturnTail`'s reason, so those rows never count here.
+function hasIncludedNonReturn(forecast) {
+  return num(forecast?.outcomes?.no_return) > 0
+    && taskPredictions(forecast).some((row) => !row?.unforecastable && !row?.drain_hold
+      && row?.return_support?.tail_unsupported !== true
       && num(row?.completion_probability) != null
       && num(row?.completion_probability) < 1
       && (row?.status === "blocked" || num(forecast?.outcomes?.blocked_attempts) > 0));
@@ -341,6 +375,86 @@ export function hasHorizonCensoringEvidence(forecast, coverage = {}) {
   return (drainProbability != null && drainProbability < 1)
     || (completionProbability != null && completionProbability < 1)
     || (unfinished != null && unfinished > 0);
+}
+
+function subsetHasQuantile(subset) {
+  return Boolean(subset) && (quantilePair(subset.time_to_drain_hours) || quantilePair(subset.usd) || quantilePair(subset.tokens));
+}
+
+/// The schedulable subset's figures: the adjusted subset, or the pre-regression
+/// baseline's when the adjusted forecast withheld regression follow-up (an older
+/// stored snapshot may still copy those figures onto the adjusted scenario, so
+/// they are labelled as the baseline either way). Null without a subset.
+export function schedulableSubsetFigures(forecast) {
+  const adjusted = forecast?.schedulable_subset;
+  if (!adjusted || typeof adjusted !== "object") return null;
+  const baseline = forecast.pre_regression_baseline?.schedulable_subset;
+  const fromBaseline = forecast.regression_rework?.available === false
+    && (subsetHasQuantile(baseline) || subsetHasQuantile(adjusted));
+  return { subset: fromBaseline && subsetHasQuantile(baseline) ? baseline : adjusted, fromBaseline };
+}
+
+function countPhrase(count, one, many) {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function joinPhrases(parts) {
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
+}
+
+/// One explanation of a schedulable-subset forecast, shared by the totals
+/// tiles, the scope line, Data gaps and the Tasks drain card so they cannot
+/// disagree. `exclusion` names every kind of task left out of the full totals;
+/// `missing` says why the other tasks have no figures, or is null when they do.
+/// `text` is the whole sentence pair; `figuresText` is its second sentence.
+export function forecastSubsetReason(forecast, coverage = {}) {
+  const figures = schedulableSubsetFigures(forecast);
+  const of = forecastCount(figures?.subset?.of);
+  const tasks = forecastCount(figures?.subset?.tasks);
+  const left = Math.max(0, of - tasks);
+  const tail = returnTailUnforecastableCount(forecast);
+  const noReturn = taskPredictions(forecast).filter((row) => row?.unforecastable === "return_unsupported").length;
+  const dependency = Math.max(0, left - tail - noReturn);
+  const parts = [
+    dependency > 0 ? `${countPhrase(dependency, "task depends", "tasks depend")} on work the drain cannot start` : null,
+    tail > 0 ? `${countPhrase(tail, "blocked task has", "blocked tasks have")} an unsupported return tail` : null,
+    noReturn > 0 ? `${countPhrase(noReturn, "blocked task has", "blocked tasks have")} no return history` : null,
+  ].filter(Boolean);
+  const exclusion = joinPhrases(parts) || "some tasks cannot be scheduled";
+  let missing = null;
+  if (figures && !subsetHasQuantile(figures.subset)) {
+    // A cut arrivals simulation clears every figure it drew, so it alone
+    // explains the gap. Otherwise only the included tasks can: an excluded
+    // blocked task's tail says why it is left out, not why the rest has none.
+    if (forecast?.unavailable?.simulation_cut || forecast?.simulation_cut) missing = "the arrivals simulation was cut short";
+    else if (hasIncludedReturnTail(forecast)) missing = "a task that may be blocked outlasts every recorded return wait, so its return cannot be simulated";
+    // Supported return waits that run past the horizon are horizon censoring,
+    // not an unreported reason.
+    else if (hasIncludedNonReturn(forecast)) missing = "some blocked tasks may not return within the 90-day horizon";
+    else if (hasHorizonCensoringEvidence(forecast, coverage)) missing = "the simulated backlog may not drain within the 90-day horizon";
+    else missing = "the forecast did not report why";
+  }
+  const figuresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
+  return {
+    exclusion, missing, figuresText, tailOnly: tail > 0 && dependency === 0 && noReturn === 0,
+    text: [`No full total: ${exclusion}.`, figuresText].filter(Boolean).join(" "),
+  };
+}
+
+/// Explain why the selected scenario's p90 drain time is unknown, using only
+/// evidence in that scenario. `scenario` is `{ source, coverage }`.
+export function forecastDrainReason(scenario, quantiles) {
+  if (quantiles?.p90 != null) return null;
+  const { source, coverage } = scenario;
+  const unsupportedTail = hasUnsupportedReturnTail(source, coverage);
+  if (source?.schedulable_subset) return forecastSubsetReason(source, coverage).text;
+  if (quantiles?.p50 != null) {
+    if (unsupportedTail) return "p90 unknown: a blocked task has an unsupported return tail.";
+    return hasHorizonCensoringEvidence(source, coverage) ? "p90 beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
+  }
+  if (coverage.no_history) return "Some tasks have no history.";
+  if (unsupportedTail) return "Unsupported return tail: recorded return waits run out before 90 days.";
+  return hasHorizonCensoringEvidence(source, coverage) ? "Beyond the 90-day horizon." : `${UNREPORTED_FORECAST_REASON}.`;
 }
 
 /// Formatted pre-regression baseline figures; each missing percentile stays
@@ -405,18 +519,20 @@ export function backlogForecastSummary(payload) {
   const info = forecastUnavailableInfo(forecast, payload);
   if (info) {
     const figures = forecastBaselineFigures(forecast.pre_regression_baseline);
-    return { unavailable: true, reasonKind: info.kind, reason: info.label, detail: info.detail, reasons: info.reasons, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, exactCost: null, tokens: null };
+    return { unavailable: true, reasonKind: info.kind, reason: info.label, detail: info.detail, reasons: info.reasons, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, tokens: null };
   }
   if (num(forecast.tasks) === 0) {
-    return { unavailable: true, reasonKind: "empty", reason: "No backlog to forecast", detail: "No backlog or in-progress tasks in this workspace.", baseline: null, baselineText: "", scope, counts, freshness, drain: null, cost: null, exactCost: null, tokens: null };
+    return { unavailable: true, reasonKind: "empty", reason: "No backlog to forecast", detail: "No backlog or in-progress tasks in this workspace.", baseline: null, baselineText: "", scope, counts, freshness, drain: null, cost: null, tokens: null };
   }
   const hours = forecast.time_to_drain_hours;
   if (quantilePair(hours)) {
     const costed = quantilePair(forecast.usd);
+    const drain = num(hours.p50) != null && num(hours.p90) == null
+      ? `${formatForecastHours(hours.p50)} – unknown`
+      : formatForecastQuantileRange(hours, formatForecastHours);
     return {
-      drain: formatForecastQuantileRange(hours, formatForecastHours),
-      cost: costed ? formatForecastQuantileRange(forecast.usd, wholeUsd) : null,
-      exactCost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
+      drain,
+      cost: costed ? formatForecastQuantileRange(forecast.usd, formatForecastUsd) : null,
       tokens: quantilePair(forecast.tokens) ? formatForecastQuantileRange(forecast.tokens, formatForecastTokens) : null,
       bars: backlogBarQuantiles(forecast),
       unknown: unknownMetricReasons(payload, forecast),
@@ -433,17 +549,13 @@ export function backlogForecastSummary(payload) {
   let reasonKind = "unknown";
   let reason = UNREPORTED_FORECAST_REASON;
   let detail = "The forecast did not report why it is unavailable.";
-  if (tasks === 0) { reasonKind = "empty"; reason = "No backlog to forecast"; detail = "No backlog or in-progress tasks in this workspace."; }
-  else if (history === 0 || (tasks != null && tasks > 0 && num(coverage.no_history) != null && num(coverage.no_history) >= tasks)) { reasonKind = "no_history"; reason = "No delivery history to sample"; detail = "There is no delivery history to sample for this backlog."; }
-  else if (forecast.schedulable_subset && unsupportedTail) {
-    const count = returnTailUnforecastableCount(forecast);
-    reasonKind = "return_tail_unsupported";
-    reason = "Unsupported return tail";
-    detail = count > 1
-      ? `${count} blocked tasks have waited past all recorded return history, so there is no full total.`
-      : "A blocked task has waited past all recorded return history, so there is no full total.";
+  if (history === 0 || (tasks != null && tasks > 0 && num(coverage.no_history) != null && num(coverage.no_history) >= tasks)) { reasonKind = "no_history"; reason = "No delivery history to sample"; detail = "There is no delivery history to sample for this backlog."; }
+  else if (forecast.schedulable_subset) {
+    const why = forecastSubsetReason(forecast, coverage);
+    reasonKind = why.tailOnly ? "return_tail_unsupported" : "subset";
+    reason = why.tailOnly ? "Unsupported return tail" : "Not every task can be scheduled";
+    detail = why.text;
   }
-  else if (forecast.schedulable_subset) { reasonKind = "subset"; reason = "Not every task can be scheduled"; detail = "Some tasks depend on work the drain cannot start, so there is no full total."; }
   else if (tasks != null && tasks > 0 && unsupportedTail) {
     reasonKind = "return_tail_unsupported";
     reason = "Unsupported return tail";
@@ -451,7 +563,7 @@ export function backlogForecastSummary(payload) {
   }
   else if (tasks != null && tasks > 0 && hasHorizonCensoringEvidence(forecast, coverage)) { reasonKind = "horizon"; reason = "Beyond the 90-day horizon"; detail = "The simulated backlog did not drain within the 90-day horizon."; }
   const figures = forecastBaselineFigures(forecast.pre_regression_baseline);
-  return { unavailable: true, reasonKind, reason, detail, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, exactCost: null, tokens: null };
+  return { unavailable: true, reasonKind, reason, detail, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, tokens: null };
 }
 
 // The compact forecast's rule: once time to drain is known, a Cost or Tokens
@@ -463,13 +575,19 @@ function unknownMetricReasons(payload, forecast) {
   const scenario = { key: "current", source: forecast, coverage: payload.coverage || {} };
   const reasons = {};
   for (const [key, , field] of BACKLOG_BAR_METRICS) {
-    if (key !== "drain" && !quantilePair(forecast[field])) reasons[key] = forecastMetricReason(scenario, forecast[field], field, payload.arrivals);
+    if (key === "drain") {
+      if (num(forecast[field]?.p50) != null && num(forecast[field]?.p90) == null) {
+        reasons.drain = forecastDrainReason(scenario, forecast[field]);
+      }
+    } else if (!quantilePair(forecast[field])) {
+      reasons[key] = forecastMetricReason(scenario, forecast[field], field, payload.arrivals);
+    }
   }
   return Object.keys(reasons).length ? reasons : null;
 }
 
 // The backlog card's bar rows: key, label, forecast field and figure format.
-// Cost is whole dollars so the row fits; the tooltip keeps the cents.
+// Cost is whole dollars so the row fits; the tooltip gives cents below $100.
 const BACKLOG_BAR_METRICS = [
   ["drain", "Time to drain", "time_to_drain_hours", formatForecastHours],
   ["cost", "Cost", "usd", wholeUsd],
@@ -569,20 +687,37 @@ function backlogBarList(bars, references, caveat, unknown = null) {
   return el("dl", { class: "drain-forecast-peaks drain-backlog-forecast-bars" }, rows);
 }
 
-// Whole dollars, so the dock line fits; the tooltip keeps the cents.
+// Whole dollars, so the dock line fits; the tooltip gives cents below $100.
 function wholeUsd(value) {
   const n = num(value);
   return n == null ? "—" : `$${Math.round(n).toLocaleString()}`;
 }
 
+/// Short visible reason for the unavailable compact link, by class. Empty uses
+/// the Forecast page's own words so the two surfaces agree; a failed read
+/// names the load failure; every other state keeps the summary's reason, so a
+/// model gap stays distinguishable (for example unsupported follow-up work).
+export function drainBacklogUnavailableReason(summary) {
+  if (!summary) return "Couldn't load the backlog forecast";
+  switch (summary.reasonKind) {
+    case "empty": return "Nothing to forecast";
+    case "transport": return "Couldn't load the backlog forecast";
+    case "no_history": return "No delivery history to sample";
+    case "horizon": return "Beyond the 90-day horizon";
+    case "return_tail_unsupported": return "Unsupported return tail";
+    case "subset": return "Not every task can be scheduled";
+    default: return summary.reason || "Backlog forecast unavailable";
+  }
+}
+
 /// Compact link to Analytics › Forecast: time to drain, cost and tokens as
 /// rows (p50 marked on a flat line, shading out to p90, figures beside), with a
-/// freshness label for all the snapshot's figures. Counts and exact cost are
-/// in its tooltip and accessible text. When the adjusted forecast is
-/// unavailable the pre-regression baseline rows are muted without a visible
-/// label, or there are no rows; the reason, the snapshot's freshness (stored
-/// age or live, absent for a transport failure) and the baseline's caveat stay
-/// in the tooltip and accessible text [ORB-20453].
+/// freshness label for all the snapshot's figures. Counts and cost are in its
+/// tooltip and accessible text, with cost to the cent below $100. When the
+/// adjusted forecast is unavailable the link shows that state with the short
+/// visible reason beside it and labels any muted rows as a pre-regression
+/// baseline. The full reason, freshness and baseline caveat remain in the
+/// tooltip and accessible text.
 export function drainBacklogForecastLink(summary) {
   const unavailable = !summary || Boolean(summary.unavailable);
   const link = el("a", { class: unavailable ? "drain-backlog-forecast unavailable" : "drain-backlog-forecast" });
@@ -593,12 +728,13 @@ export function drainBacklogForecastLink(summary) {
     const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, ...(summary?.scope?.lines || [])].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
-    // No visible label or arrow here: with no drawable baseline the row is
-    // blank, and the reason and freshness stay in the tooltip and accessible
-    // text [ORB-20453].
     const bars = backlogBarList(summary?.baselineBars, null, "pre-regression baseline");
+    link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
+    link.append(el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }));
+    link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
+      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: "Pre-regression baseline" }));
       link.append(bars);
     }
     link.append(el("span", { class: "visually-hidden", text: ` ${detail}` }));
@@ -609,10 +745,11 @@ export function drainBacklogForecastLink(summary) {
     summary.freshness, summary.counts, ...(summary.scope?.lines || []),
     summary.boundedGap?.detail,
     summary.drain && `Time to drain ${summary.drain}`, summary.cost && `Cost ${summary.cost}`,
-    summary.tokens && `Tokens ${summary.tokens}`, summary.exactCost && `Exact cost ${summary.exactCost}`,
+    summary.tokens && `Tokens ${summary.tokens}`,
+    summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`,
     summary.unknown?.cost && `Cost unknown: ${summary.unknown.cost}`, summary.unknown?.tokens && `Tokens unknown: ${summary.unknown.tokens}`,
   ].filter(Boolean).join(" · ");
-  const accessibleDetail = [summary.counts, summary.boundedGap?.summary, summary.exactCost && `Exact cost ${summary.exactCost}`].filter(Boolean).join(" · ");
+  const accessibleDetail = [summary.counts, summary.boundedGap?.summary, summary.cost && `Cost ${summary.cost}`, summary.unknown?.drain && `Time to drain p90 unknown: ${summary.unknown.drain}`].filter(Boolean).join(" · ");
   link.title = `p50 – p90 · ${detail}\nAnalytics › Forecast`;
   if (summary.boundedGap) link.dataset.boundedGap = "true";
   const bars = backlogBarList(summary.bars, summary.references, "", summary.unknown);

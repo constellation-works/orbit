@@ -52,21 +52,6 @@ pub struct NewAdmissionReservation {
     pub base_class: String,
 }
 
-/// What one locked admission step reads.
-#[derive(Debug, Clone, Copy)]
-pub struct AdmissionLoadQuery<'a> {
-    /// Stamped on the reservations the decision writes.
-    pub now: DateTime<Utc>,
-    /// The job definitions a delivery is made of.
-    pub delivery_jobs: &'a [&'a str],
-    /// Reservations written before this are deleted, not read.
-    pub reservations_expire_before: DateTime<Utc>,
-    /// Host minutes starting at or after this, and run minutes of every
-    /// workspace starting at or after it, are read for the baseline. `None`
-    /// reads neither.
-    pub resource_minutes_since: Option<DateTime<Utc>>,
-}
-
 /// One `run_resource_minutes` row of any delivery run, as the baseline reads
 /// it: what the run used over the part of the minute it covered.
 #[derive(Debug, Clone, PartialEq)]

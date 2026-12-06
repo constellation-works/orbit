@@ -1,25 +1,28 @@
 //! Production-shaped legacy reservations through the public operator route.
-use super::*;
-use orbit_core::application::task::TaskUpdateParams;
+
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
     SourceRepairAdmission, source_repair_authorizations, source_repair_reservations,
 };
 
+use super::*;
+
 const PLACEHOLDER: &str = "To be authored by executing agent at start time.";
 
 fn plan(f: &Fixture, value: &str) {
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            TaskUpdateParams {
-                plan: Some(value.into()),
-                ..Default::default()
-            },
-            "operator".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        TaskUpdateParams {
+            plan: Some(value.into()),
+            ..Default::default()
+        },
+        "operator".into(),
+    )
+    .unwrap();
 }
 
 fn append(f: &Fixture, event: &str, value: Value) {
@@ -69,7 +72,7 @@ fn legacy(f: &Fixture, missing: &str) -> (Value, Value) {
         authorizer_provenance: "operator-override".into(),
         authorized_at: Utc::now(),
         attempt: orbit_types::workflow::pr_auto_fix_attempts(
-            &f.runtime.get_task_history(&f.task).unwrap(),
+            &task::get_task_history(&f.runtime, &f.task).unwrap(),
             "17",
         )
         .len() as u32
@@ -94,7 +97,8 @@ fn reconcile(f: &Fixture, original: &Value) -> Value {
 }
 
 fn snapshot(f: &Fixture) -> Value {
-    json!({"task":f.runtime.get_task(&f.task).unwrap(), "history":f.runtime.get_task_history(&f.task).unwrap(),
+    json!({"task":task::get_task(&f.runtime, &f.task).unwrap(),
+        "history":task::get_task_history(&f.runtime, &f.task).unwrap(),
         "runs":orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap(),
         "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
@@ -189,7 +193,7 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
                 .len(),
             before_runs.len() + 1
         );
-        let history = f.runtime.get_task_history(&f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
         assert_eq!(
             history
                 .iter()
@@ -296,7 +300,7 @@ fn reconciliation_lost_spawn_answer_does_not_admit_twice() {
         !worker_starts.exists(),
         "a lost-start reply must never spawn a replacement worker"
     );
-    let history = f.runtime.get_task_history(&f.task).unwrap();
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
     for event in ["source_repair_reserved", "source_repair_reconciled"] {
         assert_eq!(history.iter().filter(|e| e.event == event).count(), 1);
     }
@@ -338,7 +342,7 @@ fn reconciliation_refuses_adjacent_identity_and_meaning_drift() {
         changed["source_repair"][field] = json!("changed");
         refuse(&f, changed, field);
     }
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     for params in [
         TaskUpdateParams {
             title: Some("Other task meaning".into()),
@@ -353,24 +357,22 @@ fn reconciliation_refuses_adjacent_identity_and_meaning_drift() {
             ..Default::default()
         },
     ] {
-        f.runtime
-            .update_task_as_human(&f.task, params, "operator".into())
-            .unwrap();
+        task::update_task_as_human(&f.runtime, &f.task, params, "operator".into()).unwrap();
         // Fresh inspection cannot bless unrelated meaning changes.
         let fresh = reconcile(&f, &original);
         refuse(&f, fresh, "unrelated task meaning");
-        f.runtime
-            .update_task_as_human(
-                &f.task,
-                TaskUpdateParams {
-                    title: Some(task.title.clone()),
-                    context_files: Some(task.context_files.clone()),
-                    tags: Some(task.tags.clone()),
-                    ..Default::default()
-                },
-                "operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                title: Some(task.title.clone()),
+                context_files: Some(task.context_files.clone()),
+                tags: Some(task.tags.clone()),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
     }
     plan(&f, "");
     refuse(&f, reconcile(&f, &original), "uncorrected plan");
@@ -436,7 +438,7 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
         refuse(&f, request.clone(), field);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
     }
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     let successor = orbit_core::app::run::show_job_run_observed(
         &f.runtime,
         task.job_run_id.as_deref().unwrap(),

@@ -2,7 +2,8 @@ use chrono::Utc;
 use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::stored::locks::lease;
 use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use orbit_types::task::TaskStatus;
@@ -819,18 +820,19 @@ fn token_task_holder_prebound_reports_truncation_for_requests_and_expansions() {
     std::fs::write(repo.join("a"), "").expect("create shared task context file");
     let mut task_ids: Vec<String> = (0..3)
         .map(|index| {
-            fixture
-                .runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: format!("task context holder {index}"),
                     description: "lease holder fixture".to_string(),
                     context_files: vec![BLOCKED.to_string()],
                     status: Some(TaskStatus::InProgress),
                     ..Default::default()
-                })
-                .expect("add task context holder")
-                .id
-                .to_string()
+                },
+            )
+            .expect("add task context holder")
+            .id
+            .to_string()
         })
         .collect();
     task_ids.sort();

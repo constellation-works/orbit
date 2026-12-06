@@ -5,12 +5,9 @@
 //! required checks pass again requeues only when a base-red failure of the
 //! pull request's current head caused its current block.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
-use super::recovery_fixture::{Fixture, fixture};
 use orbit_common::OrbitError;
-use orbit_core::application::task::RecheckKind;
+use orbit_core::app::task;
+use orbit_core::app::task::RecheckKind;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, TaskPrForge,
 };
@@ -19,6 +16,10 @@ use orbit_engine::{TaskAutomationUpdate, blocked_workflow_failure_update};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed};
 use serde_json::json;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use super::recovery_fixture::{Fixture, fixture};
 
 /// A forge whose only pull request, #17, is merged (or not) as configured.
 struct MergeForge {
@@ -29,12 +30,15 @@ impl TaskPrForge for MergeForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(Vec::new())
     }
+
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         Ok(self.merged.lock().unwrap().iter().cloned().collect())
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }
@@ -67,12 +71,12 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
         merged: Mutex::new(None),
     });
     fx.runtime = fx.runtime.clone().with_task_pr_forge(forge.clone());
-    assert!(fx.runtime.recheck_blocked_tasks().unwrap().is_empty());
+    assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
     assert_eq!(fx.status(&task), "blocked");
 
     // The operator merges the PR outside Orbit.
     *forge.merged.lock().unwrap() = Some(merged_delivery(&task, "main"));
-    let settled = fx.runtime.recheck_blocked_tasks().unwrap();
+    let settled = task::recheck_blocked_tasks(&fx.runtime).unwrap();
     assert_eq!(settled.len(), 1, "{settled:?}");
     assert_eq!(settled[0].task_id, task);
     assert_eq!(settled[0].kind, RecheckKind::ExternalMerge);
@@ -84,7 +88,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     assert_eq!(fx.status(&task), "done");
 
     // The settlement records why in history, once.
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     let rechecked = history
         .iter()
         .filter(|entry| entry.event == "blocked_task_rechecked")
@@ -97,7 +101,7 @@ fn a_blocked_task_whose_pull_request_merged_externally_settles_without_an_agent(
     );
 
     // Nothing is left to settle.
-    assert!(fx.runtime.recheck_blocked_tasks().unwrap().is_empty());
+    assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
 }
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -112,6 +116,7 @@ impl TaskPrForge for GreenForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(Vec::new())
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -133,9 +138,11 @@ impl TaskPrForge for GreenForge {
             requires_status_checks: None,
         }))
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }
@@ -231,7 +238,7 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
         fx.record_pull_request(&task, 17);
         run_blocks(&fx, &task, Some(HEAD), storage);
 
-        let before = fx.runtime.get_task_history(&task).unwrap();
+        let before = task::get_task_history(&fx.runtime, &task).unwrap();
         let held = before
             .iter()
             .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
@@ -241,11 +248,11 @@ fn a_base_red_block_on_the_current_head_requeues_once_the_checks_pass() {
             HEAD,
             "{storage:?}"
         );
-        let settled = fx.runtime.recheck_blocked_tasks().unwrap();
+        let settled = task::recheck_blocked_tasks(&fx.runtime).unwrap();
         assert_eq!(settled.len(), 1, "{settled:?}");
         assert_eq!(settled[0].kind, RecheckKind::ChecksGreen);
         assert_eq!(fx.status(&task), "backlog");
-        let history = fx.runtime.get_task_history(&task).unwrap();
+        let history = task::get_task_history(&fx.runtime, &task).unwrap();
         let retained = history
             .iter()
             .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
@@ -295,7 +302,7 @@ fn a_block_that_base_red_history_did_not_cause_stays_blocked_with_green_checks()
         fx.update(json!({"id": escalated, "status": "backlog"}));
         fx.escalate(&escalated);
 
-        assert!(fx.runtime.recheck_blocked_tasks().unwrap().is_empty());
+        assert!(task::recheck_blocked_tasks(&fx.runtime).unwrap().is_empty());
         for task in [&earlier, &moved, &escalated] {
             assert_eq!(fx.status(task), "blocked", "{task}");
         }

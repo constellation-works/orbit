@@ -387,6 +387,10 @@ pub struct PluginBackendSpec {
     /// these read and execute whatever `PATH` the spawning caller has; a
     /// declared name with no entry here gets no grant (design §4.3).
     pub program_paths: BTreeMap<String, PathBuf>,
+    /// Only these named PATH symlinks can supply a replacement program.
+    pub followed_programs: BTreeMap<String, PathBuf>,
+    /// The host store for installed plugins that follow an executable link.
+    pub program_grant_store: ProgramGrantStore,
     /// The effective `[plugins.<ns>]` section. One resolution serves the
     /// backend's own view of its configuration — `context.config` on both
     /// dispatch surfaces — and the manifest's `{{config.<key>}}` templates,

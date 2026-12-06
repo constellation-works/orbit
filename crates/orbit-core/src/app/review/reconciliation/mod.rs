@@ -39,13 +39,60 @@ use orbit_types::workflow::{
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::task::HandoffPullRequest;
+use crate::app::task::HandoffPullRequest;
 
 pub(crate) use run::{prepare, settle, validate};
 pub(crate) use submit::reconcile_review;
 
 /// Audit command for every reconciliation decision.
 const RECONCILIATION_AUDIT: &str = "review.reconciliation";
+
+/// Attempts a read/modify/write makes against concurrent revision changes.
+const UPDATE_ATTEMPTS: usize = 5;
+
+/// What a reconciliation update decided about the record it just read.
+enum Change {
+    /// The record was modified and must be written.
+    Changed,
+    /// Nothing to write; the record as read is the result.
+    Unchanged,
+}
+
+/// Read the reconciliation, let `change` decide, and write it against its
+/// revision, rereading and retrying when a concurrent writer wins. `change`
+/// runs on every fresh read; an `Err` from it ends the update without a write.
+/// After the last failed write the final write error is returned.
+fn update_reconciliation(
+    runtime: &OrbitRuntime,
+    reconciliation_id: &str,
+    mut change: impl FnMut(&mut ReviewReconciliation) -> Result<Change, OrbitError>,
+) -> Result<ReviewReconciliation, OrbitError> {
+    let workspace_id = runtime.workspace_id()?;
+    let store = runtime.sqlite_store()?;
+    let mut last_error = None;
+    for _ in 0..UPDATE_ATTEMPTS {
+        let mut record = store
+            .read()
+            .and_then(|snapshot| {
+                snapshot
+                    .review()
+                    .reconciliation(&workspace_id, reconciliation_id)
+            })?
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!("reconciliation {reconciliation_id} not found"))
+            })?;
+        if matches!(change(&mut record)?, Change::Unchanged) {
+            return Ok(record);
+        }
+        match store.write(|tx| {
+            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
+        }) {
+            Ok(updated) => return Ok(updated),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| OrbitError::Store("reconciliation update failed".into())))
+}
 
 /// Redact strings in reconciliation reports while keeping the stored command
 /// identity available to the evidence-bound disposition checks.

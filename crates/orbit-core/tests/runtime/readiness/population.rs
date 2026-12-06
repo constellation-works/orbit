@@ -3,17 +3,17 @@
 //! the closed tasks their rules still reach stay visible: an epic root's
 //! closed descendants, and a closed task an explicit request names.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use chrono::Utc;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{DrainAdmissionForecast, JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 use super::dispatch_admission::PressureProbe;
@@ -69,8 +69,9 @@ fn add(
     tags: &[&str],
     context_files: &[&str],
 ) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The task is observable.".into()],
@@ -85,10 +86,11 @@ fn add(
             task_type: Some(orbit_types::task::TaskType::Chore),
             status: Some(status),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn readiness(
@@ -226,7 +228,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
         &["file:src/sibling.rs"],
     );
     // One listing records the envelope stamps a later process accepts.
-    runtime.list_tasks().unwrap();
+    task::list_tasks(&runtime).unwrap();
     drop(runtime);
 
     let runtime = OrbitRuntime::from_roots(&global, &workspace)
@@ -313,7 +315,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
         &[],
         &["file:src/child.rs"],
     );
-    runtime.list_tasks().unwrap();
+    task::list_tasks(&runtime).unwrap();
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(&global),
     )

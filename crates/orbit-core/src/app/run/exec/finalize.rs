@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 
 use super::entry::V2JobRunResult;
 use crate::OrbitRuntime;
-use crate::app::gc;
+use crate::app::port::JobGc;
+use crate::app::run::JobGcPort;
 use crate::app::run::ResumePlan;
 use crate::app::run::log_best_effort;
 use crate::runtime::audit::run::AuditStepOutcome;
@@ -322,7 +323,7 @@ pub(crate) fn finalize_v2_pipeline_run(
 /// visible to `run show`, while the hourly GC routine remains the backstop
 /// for an infrastructure error here.
 fn record_delivered_worktree_cleanup(rt: &OrbitRuntime, run_id: &str) {
-    let cleanup = match gc::cleanup_delivered_worktree(rt, run_id) {
+    let cleanup = match JobGc(rt).cleanup_delivered_worktree(run_id) {
         Ok(Some(result)) => serde_json::to_value(result).unwrap_or_else(|error| {
             json!({
                 "dry_run": false,

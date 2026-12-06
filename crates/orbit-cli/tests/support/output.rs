@@ -1,5 +1,6 @@
 //! Production output modules at the integration rendering boundary.
 #![allow(dead_code, clippy::print_stdout, clippy::print_stderr)]
+
 #[path = "../../src/output/attention.rs"]
 pub mod attention;
 #[path = "../../src/output/common/color.rs"]
@@ -26,8 +27,10 @@ pub mod sink;
 pub mod table;
 #[path = "../../src/output/common/timestamp.rs"]
 pub mod timestamp;
+#[path = "../../src/output/common/wrap.rs"]
+pub mod wrap;
 
 /// Mirrors `crate::output::common` so the production paths resolve here too.
 pub mod common {
-    pub use super::{color, json, payload, pipe, render, sink, table, timestamp};
+    pub use super::{color, json, payload, pipe, render, sink, table, timestamp, wrap};
 }

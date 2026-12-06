@@ -5,13 +5,13 @@
 //! operator decision or a newer assessment without it clears the wait. A
 //! `required_machine` finding holds every machine but the owner it names.
 
-use std::collections::BTreeSet;
-
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::HostOs;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ExecutorDef, ExecutorType};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::{Workspace, runtime_at};
 
@@ -22,9 +22,9 @@ fn on(workspace: &mut Workspace, os: HostOs) {
 }
 
 fn backlog_task(workspace: &Workspace, criteria: &[&str], tags: &[&str]) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: criteria.iter().map(ToString::to_string).collect(),
@@ -34,8 +34,9 @@ fn backlog_task(workspace: &Workspace, criteria: &[&str], tags: &[&str]) -> Task
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Apply one assessment through the routine prepare/apply actions. `required_os`
@@ -85,7 +86,7 @@ fn assess(workspace: &Workspace, task: &Task, required_os: Option<Value>) {
 }
 
 fn tags(workspace: &Workspace, task: &Task) -> Vec<String> {
-    workspace.runtime.get_task(&task.id).unwrap().tags
+    task::get_task(&workspace.runtime, &task.id).unwrap().tags
 }
 
 fn needs_macos(criterion: usize) -> Value {
@@ -169,9 +170,7 @@ fn assert_native_os_wait(workspace: &Workspace, task: &Task, criterion: usize) {
 }
 
 fn resolutions(workspace: &Workspace, task: &Task) -> Vec<String> {
-    workspace
-        .runtime
-        .get_task_history(&task.id)
+    task::get_task_history(&workspace.runtime, &task.id)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "native_os_requirement_resolved")
@@ -189,7 +188,7 @@ fn a_native_os_finding_tags_an_untagged_task_for_that_os() {
     );
     assert_eq!(exclusion(&workspace, &task), None);
     assess(&workspace, &task, Some(needs_macos(2)));
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["requirements"],
@@ -216,17 +215,16 @@ fn a_native_os_finding_tags_an_untagged_task_for_that_os() {
 
     // Removing the tag restores the pilot's wait rather than admitting the
     // Linux host.
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec!["ci".into(), "macos".into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec!["ci".into(), "macos".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     on(&mut workspace, HostOs::Linux);
     assert_native_os_wait(&workspace, &task, 2);
     assert!(resolutions(&workspace, &task).is_empty());
@@ -247,77 +245,72 @@ fn a_native_os_wait_clears_on_a_decision_a_rescope_or_a_newer_assessment() {
             {"criterion": 1, "os": "linux", "evidence": "A native Bubblewrap launch."},
         ]);
         // A decision made before the assessment cannot approve it.
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some(decision.clone()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(decision.clone()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         assess(&workspace, &task, Some(required_os.clone()));
         assert_eq!(tags(&workspace, &task), ["os:linux"], "{clearing}");
         assert_native_os_wait(&workspace, &task, 1);
         // Agent provenance cannot mint the decision, and a decision without
         // evidence is refused.
-        workspace
-            .runtime
-            .update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some(decision.clone()),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                Some("gpt-6.1-sol".into()),
-            )
-            .unwrap();
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    comment: Some("task-pilot-admission: clear".into()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap_err();
+        task::update_task_with_identity(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some(decision.clone()),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            Some("gpt-6.1-sol".into()),
+        )
+        .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                comment: Some("task-pilot-admission: clear".into()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap_err();
         assert_native_os_wait(&workspace, &task, 1);
         assert!(resolutions(&workspace, &task).is_empty());
 
         match clearing {
             "rescope" => {
-                workspace
-                    .runtime
-                    .update_task_as_human(
-                        &task.id,
-                        TaskUpdateParams {
-                            acceptance_criteria: Some(vec![
-                                "A mocked macOS sandbox probe reports the launch.".into(),
-                            ]),
-                            ..Default::default()
-                        },
-                        "human:fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &workspace.runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        acceptance_criteria: Some(vec![
+                            "A mocked macOS sandbox probe reports the launch.".into(),
+                        ]),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                )
+                .unwrap();
             }
             "reassessed" => assess(&workspace, &task, Some(json!([]))),
             _ => {
-                workspace
-                    .runtime
-                    .update_task_as_human(
-                        &task.id,
-                        TaskUpdateParams {
-                            comment: Some(decision),
-                            ..Default::default()
-                        },
-                        "human:fixture".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &workspace.runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        comment: Some(decision),
+                        ..Default::default()
+                    },
+                    "human:fixture".into(),
+                )
+                .unwrap();
             }
         }
         if clearing == "rescope" {
@@ -366,38 +359,36 @@ fn a_native_os_decision_is_superseded_by_changed_findings() {
             );
             assess(&workspace, &task, Some(needs_macos(1)));
             assert_native_os_wait(&workspace, &task, 1);
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        comment: Some(format!(
-                            "task-pilot-admission: {decision}\nThe operator recorded the native launch."
-                        )),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "task-pilot-admission: {decision}\nThe operator recorded the native launch."
+                    )),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
             assert_eq!(exclusion(&workspace, &task), None);
 
             match change {
                 "criteria" => {
-                    workspace
-                        .runtime
-                        .update_task_as_human(
-                            &task.id,
-                            TaskUpdateParams {
-                                acceptance_criteria: Some(vec![
-                                    "A real macOS sandbox-exec launch of the revised fixture succeeds."
-                                        .into(),
-                                    "A native Windows launch succeeds.".into(),
-                                ]),
-                                ..Default::default()
-                            },
-                            "human:fixture".into(),
-                        )
-                        .unwrap();
+                    task::update_task_as_human(
+                        &workspace.runtime,
+                        &task.id,
+                        TaskUpdateParams {
+                            acceptance_criteria: Some(vec![
+                                "A real macOS sandbox-exec launch of the revised fixture succeeds."
+                                    .into(),
+                                "A native Windows launch succeeds.".into(),
+                            ]),
+                            ..Default::default()
+                        },
+                        "human:fixture".into(),
+                    )
+                    .unwrap();
                     assess(&workspace, &task, Some(needs_macos(1)));
                     assert_native_os_wait(&workspace, &task, 1);
                 }
@@ -671,7 +662,7 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
 
     let applied = apply_findings(&workspace, &task, needs_owner("FIXTURE-MACHINE"));
     assert_eq!(applied["applied_count"], 1, "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["machine"],
@@ -697,9 +688,8 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
     );
 
     // An evidenced operator decision releases it.
-    workspace
-        .runtime
-        .update_task_as_human(
+    task::update_task_as_human(&workspace
+        .runtime,
             &task.id,
             TaskUpdateParams {
                 comment: Some(
@@ -713,6 +703,259 @@ fn a_machine_finding_holds_every_machine_but_the_owner() {
         .unwrap();
     assert_eq!(exclusion(&workspace, &task), None);
     assert_eq!(resolutions(&workspace, &task), ["human:fixture"]);
+}
+
+fn an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deploy_stay_clear() {
+    let workspace = Workspace::new();
+    let owner_criterion = "The paired timing protocol (cli, `task list`) is run on the \
+        ws_orbit owner host and its verdict and artifacts are attached; the timing is \
+        informational, not gating.";
+    let task = backlog_task(
+        &workspace,
+        &[
+            "A store test counts bundle reads for a single disagreeing index row.",
+            owner_criterion,
+        ],
+        &[],
+    );
+
+    // An empty or absent `required_machine` is refused at apply when a criterion
+    // explicitly requires execution or measurement on the workspace owner.
+    for findings in [Some(json!({"required_machine": []})), None] {
+        let applied = apply_findings(&workspace, &task, findings);
+        assert_eq!(applied["applied_count"], 0, "{applied}");
+        assert_eq!(applied["repair_count"], 1, "{applied}");
+        let outcome = &applied["task_outcomes"][0];
+        assert_eq!(outcome["outcome"], "invalid", "{applied}");
+        let error = outcome["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("required_machine")
+                && error.contains("criterion 2")
+                && error.contains("fixture-machine"),
+            "explicit owner-host refusal must name required_machine, criterion, and owner: \
+             {applied}"
+        );
+    }
+
+    // Recording the evidenced machine requirement lets the owner run while
+    // withholding every other machine.
+    let owner_evidence = "Criterion 2 runs the paired timing protocol on the ws_orbit owner host.";
+    let applied = apply_findings(
+        &workspace,
+        &task,
+        Some(json!({
+            "required_machine": [{
+                "criterion": 2,
+                "machine": "fixture-machine",
+                "evidence": owner_evidence,
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+    assert_eq!(exclusion(&workspace, &task), None);
+
+    let non_owner = Workspace {
+        root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+        runtime: workspace
+            .runtime
+            .clone()
+            .with_automation_machine_identity(Some("other-machine".into())),
+        repo: workspace.repo.clone(),
+        jobs: workspace.jobs.clone(),
+    };
+    let (reason, detail) = exclusion(&non_owner, &task).expect("non-owner is held");
+    assert_eq!(reason, "native_os_required");
+    assert!(
+        detail.starts_with("Machine requirement: criterion 2"),
+        "{detail}"
+    );
+
+    // Portable bridge-capable criteria and external post-handoff/sign-off wording
+    // are not forced to the owner merely for mentioning it.
+    let portable_criteria = [
+        "A unit test verifies that task reconciliation runs on the workspace owner host.",
+        "List owner tasks and read only this task's artifacts.",
+        "Read this task from the workspace owner through the claimed-workspace bridge.",
+        "Query `orbit.task.list` and `orbit.task.show` on the workspace owner for counts.",
+        "Fetch predecessor artifacts from the workspace owner via `orbit.task.artifact:get`.",
+        "Linux CodeQL evidence is supplied as owner external evidence after handoff; the leaf records the run not_run.",
+        "The owner signs off the retry policy before the task merges.",
+    ];
+    for criterion in portable_criteria {
+        let portable_ws = Workspace::new();
+        let portable = backlog_task(&portable_ws, &[criterion], &[]);
+        let applied = apply_findings(
+            &portable_ws,
+            &portable,
+            Some(json!({"required_machine": []})),
+        );
+        assert_eq!(applied["applied_count"], 1, "{criterion}: {applied}");
+        let comments = task::get_task_comments(&portable_ws.runtime, &portable.id).unwrap();
+        let audit =
+            super::pilot_audit(&portable_ws.runtime, &portable.id, comments.last().unwrap());
+        assert!(audit["native_os_hold"].is_null(), "{criterion}: {audit}");
+        let follower_ws = Workspace {
+            root: tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap(),
+            runtime: portable_ws
+                .runtime
+                .clone()
+                .with_automation_machine_identity(Some("other-machine".into())),
+            repo: portable_ws.repo.clone(),
+            jobs: portable_ws.jobs.clone(),
+        };
+        assert_eq!(exclusion(&follower_ws, &portable), None, "{criterion}");
+    }
+
+    // A deployed release named only as the comparison baseline still needs the
+    // candidate to run on the owner before merge, so an empty finding is refused,
+    // with or without a comparison keyword before `deployed`.
+    for criterion in [
+        "Run the unit test on the workspace owner host that verifies task reconciliation.",
+        "Run the candidate timing protocol on the workspace owner host against the deployed release as the baseline.",
+        "Run the candidate timing protocol on the workspace owner host with the deployed release as the baseline.",
+        "Using the deployed release as the baseline, run the candidate timing protocol on the workspace owner host.",
+        "Measure candidate latency on the owner host and compare it with the deployed release.",
+    ] {
+        let baseline_ws = Workspace::new();
+        let baseline_task = backlog_task(&baseline_ws, &[criterion], &[]);
+        let refused = apply_findings(
+            &baseline_ws,
+            &baseline_task,
+            Some(json!({"required_machine": []})),
+        );
+        assert_eq!(refused["applied_count"], 0, "{criterion}: {refused}");
+        let error = refused["task_outcomes"][0]["error"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            error.contains("required_machine") && error.contains("criterion 1"),
+            "{criterion}: {refused}"
+        );
+    }
+
+    // Measuring the deployed candidate itself is not an owner-host comparison, so an
+    // empty finding applies; the widened baseline window must not capture it.
+    let measured_ws = Workspace::new();
+    let measured_task = backlog_task(
+        &measured_ws,
+        &["Measure the deployed candidate's readiness p95 latency on the workspace owner host."],
+        &[],
+    );
+    let applied = apply_findings(
+        &measured_ws,
+        &measured_task,
+        Some(json!({"required_machine": []})),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+
+    // Measuring the deployed candidate itself stays a typed post-deploy handoff.
+    let deployed_ws = Workspace::new();
+    let deployed_task = backlog_task(
+        &deployed_ws,
+        &["Measure the deployed candidate's readiness p95 latency on the workspace owner host."],
+        &[],
+    );
+    let applied = apply_findings(
+        &deployed_ws,
+        &deployed_task,
+        Some(json!({
+            "required_machine": [],
+            "post_deploy": [{
+                "criterion": 1,
+                "host": "fixture-machine",
+                "command": "orbit-latency --samples 20 /api/readiness",
+                "evidence": "Only the deployed service on the owner serves live readiness.",
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+
+    // Genuine post-deploy criteria mentioning the owner host stay in `post_deploy`
+    // and are not forced into `required_machine`.
+    let post_deploy_ws = Workspace::new();
+    let owed_task = backlog_task(
+        &post_deploy_ws,
+        &["After deployment to the workspace owner host, measure live readiness p95 latency."],
+        &[],
+    );
+    let applied = apply_findings(
+        &post_deploy_ws,
+        &owed_task,
+        Some(json!({
+            "required_machine": [],
+            "post_deploy": [{
+                "criterion": 1,
+                "host": "fixture-machine",
+                "command": "orbit-latency --samples 20 /api/readiness",
+                "evidence": "Only the deployed service on the owner serves live readiness.",
+            }]
+        })),
+    );
+    assert_eq!(applied["applied_count"], 1, "{applied}");
+    let comments = task::get_task_comments(&post_deploy_ws.runtime, &owed_task.id).unwrap();
+    let audit = super::pilot_audit(
+        &post_deploy_ws.runtime,
+        &owed_task.id,
+        comments.last().unwrap(),
+    );
+    assert!(audit["native_os_hold"].is_null(), "{audit}");
+    assert_eq!(
+        audit["post_deploy"]["requirements"],
+        json!([{
+            "criterion": 1,
+            "host": "fixture-machine",
+            "command": "orbit-latency --samples 20 /api/readiness",
+        }]),
+        "{audit}"
+    );
+
+    // Missing owner identity remains an explicit refusal rather than a guessed machine.
+    let mut headless_ws = Workspace::new();
+    headless_ws.runtime = headless_ws
+        .runtime
+        .clone()
+        .with_automation_machine_identity(None);
+    let headless_task = backlog_task(&headless_ws, &[owner_criterion], &[]);
+    let refused_missing_owner = apply_findings(
+        &headless_ws,
+        &headless_task,
+        Some(json!({
+            "required_machine": [{
+                "criterion": 1,
+                "machine": "fixture-machine",
+                "evidence": "Run on owner.",
+            }]
+        })),
+    );
+    assert_eq!(
+        refused_missing_owner["applied_count"], 0,
+        "{refused_missing_owner}"
+    );
+    assert!(
+        refused_missing_owner
+            .to_string()
+            .contains("needs this owner's machine identity, and it has none"),
+        "{refused_missing_owner}"
+    );
+    let empty_missing_owner = apply_findings(
+        &headless_ws,
+        &headless_task,
+        Some(json!({"required_machine": []})),
+    );
+    assert_eq!(
+        empty_missing_owner["applied_count"], 1,
+        "{empty_missing_owner}"
+    );
+    let comments = task::get_task_comments(&headless_ws.runtime, &headless_task.id).unwrap();
+    let audit = super::pilot_audit(
+        &headless_ws.runtime,
+        &headless_task.id,
+        comments.last().unwrap(),
+    );
+    assert!(
+        audit["native_os_hold"].is_null(),
+        "missing owner identity must never synthesize a guessed machine: {audit}"
+    );
 }
 
 /// A workspace whose `muse-wonder` crew is backed by the macOS-only `muse`
@@ -766,9 +1009,9 @@ model = "muse-spark-1.3"
 }
 
 fn muse_task(workspace: &Workspace, tags: &[&str]) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -782,8 +1025,9 @@ fn muse_task(workspace: &Workspace, tags: &[&str]) -> Task {
             context_files: vec!["file:README.md".into()],
             crew: Some("muse-wonder".into()),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn needs_linux(criterion: usize) -> Value {
@@ -813,14 +1057,12 @@ fn assert_unapplied_conflict(workspace: &Workspace, task: &Task, before: &Task, 
         "no assessment is recorded: {applied}"
     );
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap(),
+        task::get_task(&workspace.runtime, &task.id).unwrap(),
         *before,
         "tags, crew, complexity and status are unchanged"
     );
     assert!(
-        workspace
-            .runtime
-            .get_task_history(&task.id)
+        task::get_task_history(&workspace.runtime, &task.id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),
@@ -833,19 +1075,27 @@ fn a_pilot_os_tag_conflicting_with_the_explicit_crew_is_refused_unapplied() {
     on(&mut workspace, HostOs::Macos);
     let task = muse_task(&workspace, &[]);
     assert_eq!(task.crew.as_deref(), Some("muse-wonder"));
-    let before = workspace.runtime.get_task(&task.id).unwrap();
-    let history_len = workspace.runtime.get_task_history(&task.id).unwrap().len();
-    let comments_len = workspace.runtime.get_task_comments(&task.id).unwrap().len();
+    let before = task::get_task(&workspace.runtime, &task.id).unwrap();
+    let history_len = task::get_task_history(&workspace.runtime, &task.id)
+        .unwrap()
+        .len();
+    let comments_len = task::get_task_comments(&workspace.runtime, &task.id)
+        .unwrap()
+        .len();
 
     let applied = apply(&workspace, &task, Some(needs_linux(1)));
 
     assert_unapplied_conflict(&workspace, &task, &before, &applied);
     assert_eq!(
-        workspace.runtime.get_task_history(&task.id).unwrap().len(),
+        task::get_task_history(&workspace.runtime, &task.id)
+            .unwrap()
+            .len(),
         history_len
     );
     assert_eq!(
-        workspace.runtime.get_task_comments(&task.id).unwrap().len(),
+        task::get_task_comments(&workspace.runtime, &task.id)
+            .unwrap()
+            .len(),
         comments_len,
         "no pilot audit or approval comment is written"
     );
@@ -854,9 +1104,9 @@ fn a_pilot_os_tag_conflicting_with_the_explicit_crew_is_refused_unapplied() {
 fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
     let mut workspace = macos_only_workspace();
     on(&mut workspace, HostOs::Macos);
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Native host validation work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec!["A native Linux Bubblewrap launch succeeds.".into()],
@@ -866,14 +1116,15 @@ fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(
         task.crew.as_deref(),
         Some("fixture"),
         "the low pool draw assigns the unrestricted crew"
     );
-    let before = workspace.runtime.get_task(&task.id).unwrap();
+    let before = task::get_task(&workspace.runtime, &task.id).unwrap();
 
     // A medium assessment redraws from the medium pool, whose only member
     // is the macOS-only crew. The existing `os:linux` tag filters it before
@@ -890,7 +1141,7 @@ fn a_pilot_complexity_rerate_falls_back_from_an_incompatible_crew() {
         applied["task_outcomes"][0]["outcome"], "applied",
         "{applied}"
     );
-    let kept = workspace.runtime.get_task(&task.id).unwrap();
+    let kept = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert_eq!(kept.crew.as_deref(), Some("fixture"));
     assert_eq!(
         kept.crew_source
@@ -911,7 +1162,7 @@ fn compatible_and_unrestricted_pilot_assignments_still_apply() {
     // The macOS-only crew intersects the tag the finding adds.
     let muse = muse_task(&workspace, &[]);
     assess(&workspace, &muse, Some(needs_macos(1)));
-    let kept = workspace.runtime.get_task(&muse.id).unwrap();
+    let kept = task::get_task(&workspace.runtime, &muse.id).unwrap();
     assert_eq!(kept.tags, ["os:macos"]);
     assert_eq!(kept.crew.as_deref(), Some("muse-wonder"));
 
@@ -922,13 +1173,15 @@ fn compatible_and_unrestricted_pilot_assignments_still_apply() {
         &[],
     );
     assess(&workspace, &fixture, Some(needs_linux(1)));
-    let kept = workspace.runtime.get_task(&fixture.id).unwrap();
+    let kept = task::get_task(&workspace.runtime, &fixture.id).unwrap();
     assert_eq!(kept.tags, ["os:linux"]);
     assert_eq!(kept.crew.as_deref(), Some("fixture"));
 }
 
 const GATED_FN: &str = "native_tree_attributes_a_build_like_workload";
+
 const GATE_PATH: &str = "crates/fixture/tree.rs";
+
 const GATED_SOURCE: &str = "\
 #[cfg(target_os = \"macos\")]
 #[test]
@@ -986,7 +1239,7 @@ fn a_verified_cfg_gate_on_a_named_test_routes_to_that_os() {
             "evidence": evidence,
         }])),
     );
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["requirements"],
@@ -1117,6 +1370,7 @@ fn a_cfg_gate_citation_is_refused_for_each_neighbouring_miss() {
 }
 
 const GUIDE_PATH: &str = "CLAUDE.md";
+
 const GUIDE_SOURCE: &str = "\
 # Fixture guide
 Run a local CodeQL run when a task is tagged `security` or `security-review`.
@@ -1153,7 +1407,7 @@ fn a_security_task_with_a_guide_cited_codeql_rule_routes_to_linux() {
             "criterion": 2, "os": "linux", "evidence": guide_evidence(),
         }])),
     );
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["native_os_hold"]["requirements"],
@@ -1316,7 +1570,8 @@ crate::scenario_table!(
     tagged_unfounded_and_other_os_tasks_keep_their_admission,
     a_malformed_native_os_finding_is_refused_at_apply,
     a_required_os_finding_on_a_portable_criterion_is_refused_at_apply,
-    a_machine_finding_holds_every_machine_but_the_owner
+    a_machine_finding_holds_every_machine_but_the_owner,
+    an_explicit_owner_host_criterion_requires_machine_while_bridge_and_post_deploy_stay_clear
 );
 
 crate::scenario_table!(

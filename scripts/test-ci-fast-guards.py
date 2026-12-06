@@ -15,6 +15,7 @@ import time
 import unittest
 
 import dependency_guard_fixture
+import self_test_inventory
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -300,16 +301,10 @@ jobs:
         return result
 
     # Real test-* files that ci-guardrails.sh does not run as self-tests
-    # (bench/manual fixtures and a data allowlist), enumerated independently
-    # of the fixture stubs so a dropped run_guard line cannot shrink the
-    # expected set together with the actual set.
-    NON_GUARD_TEST_FILES = {
-        "test-bench-compiler-cache.py",
-        "test-codeql-path-barriers.py", "test-desktop-advisories.py",
-        "test-shell-waits-allowlist.json", "test-child-runner-allowlist.json",
-        "test-state-backup.py",
-        "test-visual-fixture-server.py",
-    }
+    # (bench/manual fixtures and a data allowlist), shared with
+    # check-self-test-registration.py so a dropped run_guard line cannot shrink
+    # the expected set together with the actual set.
+    NON_GUARD_TEST_FILES = self_test_inventory.NON_GUARD_TEST_FILES
 
     def assert_self_tests(self, ran, mode="--guards"):
         expected = {path.name for path in SCRIPTS.glob("test-*")
@@ -433,6 +428,7 @@ exec {shlex.quote(sys.executable)} "$@"
         self.prepare_ci()
         self.init_ci_git()
         for path in ("scripts/new-guard.sh", ".github/new.yml", "Makefile",
+                     "rust-toolchain.toml", "rustfmt.toml", "desktop/rustfmt.toml", "clippy.toml",
                      ".config/nextest.toml",
                      "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
                      "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
@@ -456,6 +452,33 @@ exec {shlex.quote(sys.executable)} "$@"
         result = self.run_guard("ci-guardrails.sh", "--fast")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_self_tests(True)
+
+    def test_release_runbook_change_runs_release_fixture_in_hosted_and_local_routes(self):
+        """RB-15 is an input to the release fixture in both changed-input routes."""
+        self.prepare_ci()
+        runbook = self.root / "docs/runbooks/RB-15-release.md"
+        runbook.parent.mkdir(parents=True)
+        runbook.write_text("release runbook fixture input\n")
+        self.init_ci_git()
+
+        # Compare only the runbook edit; the fixture's committed crates-only
+        # candidate is the selected delivery base for both invocations.
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        runbook.write_text("updated release runbook fixture input\n")
+
+        for mode, overrides in (("--guards-core", {"CI_SELF_TESTS": "changed"}),
+                                ("--fast", {})):
+            with self.subTest(mode=mode):
+                result = self.run_guard("ci-guardrails.sh", mode,
+                                        env_overrides=overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                release_fixture = self.guard_calls / "test-release-promotion.py"
+                self.assertTrue(release_fixture.exists(),
+                                f"{mode} did not invoke the selected release fixture")
+                self.assertEqual(release_fixture.read_text(), "\n")
+                self.assertEqual((self.guard_counts / "test-release-promotion.py.count")
+                                 .read_text().splitlines(), ["call"])
+                self.assert_self_tests(True, mode=mode)
 
     def test_fast_deleted_and_renamed_inputs_run_self_tests(self):
         self.prepare_ci()
@@ -1069,6 +1092,114 @@ qa.main()
                                         text=True, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.log.exists(), "invalid static mode launched Cargo")
+
+    def test_static_dependency_guard_fixture_catches_missing_scan_root(self):
+        """make ci-guards fails with the guard's missing-path line when a scan root drifts."""
+        self.prepare_ci()
+        shutil.copy2(SCRIPTS.parent / "Makefile", self.root / "Makefile")
+        dependency_guard_fixture.create_scan_layout(self.root)
+        (self.root / "Cargo.toml").write_text("[workspace.dependencies]\n")
+        manifest = self.root / "crates/orbit-core/Cargo.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text('[package]\nname = "orbit-core"\n')
+        self.metadata.write_text(json.dumps({
+            "workspace_members": ["orbit-core"],
+            "packages": [{
+                "id": "orbit-core",
+                "name": "orbit-core",
+                "manifest_path": str(manifest),
+                "dependencies": [],
+            }],
+        }))
+        for name in ("check-dependency-guard-fixture.py", "check-dependency-direction.sh",
+                     "dependency_guard_fixture.py", "app_order.py", "rust_source.py"):
+            shutil.copy2(SCRIPTS / name, self.scripts / name)
+
+        clean = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                               env=self.env, text=True, capture_output=True)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertIn("dependency guard fixture passed", clean.stdout)
+
+        # Simulate a PR that adds the directory to the real repo and guards it in
+        # check-dependency-direction.sh, while forgetting dependency_guard_fixture.py.
+        (self.root / "crates/orbit-core/src/app/missing_fixture_root").mkdir(parents=True)
+        guard = self.scripts / "check-dependency-direction.sh"
+        guard.write_text(guard.read_text().replace(
+            'echo "dependency direction guard passed"',
+            'if [[ ! -d "$repo_root/crates/orbit-core/src/app/missing_fixture_root" ]]; then\n'
+            '  echo "dependency scan path missing: $repo_root/crates/orbit-core/src/app/missing_fixture_root" >&2\n'
+            '  exit 1\n'
+            'fi\n'
+            'echo "dependency direction guard passed"',
+        ))
+        drifted = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                 env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(drifted.returncode, 0, drifted.stdout + drifted.stderr)
+        self.assertNotIn("FAILED check-dependency-direction.sh", drifted.stderr)
+        self.assertIn("FAILED check-dependency-guard-fixture.py", drifted.stderr)
+        self.assertIn("dependency scan path missing:", drifted.stderr)
+        self.assertIn("crates/orbit-core/src/app/missing_fixture_root", drifted.stderr)
+
+    def test_static_self_test_registration_catches_unregistered_and_accepts_invoked_or_non_guard(self):
+        """make ci-guards rejects unregistered test-* files and accepts invoked or non-guard ones."""
+        self.prepare_ci()
+        shutil.copy2(SCRIPTS.parent / "Makefile", self.root / "Makefile")
+        for name in ("check-self-test-registration.py", "self_test_inventory.py"):
+            shutil.copy2(SCRIPTS / name, self.scripts / name)
+
+        clean = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                               env=self.env, text=True, capture_output=True)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+        example = self.scripts / "test-example.py"
+        self.write_executable(example, "#!/usr/bin/env python3\n")
+        unregistered = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                      env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(unregistered.returncode, 0, unregistered.stdout + unregistered.stderr)
+        self.assertIn("FAILED check-self-test-registration.py", unregistered.stderr)
+        self.assertIn("scripts/test-example.py", unregistered.stderr)
+
+        guardrails = self.scripts / "ci-guardrails.sh"
+        original_guardrails = guardrails.read_text()
+        guardrails.write_text(original_guardrails.replace(
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"',
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'
+            '  printf \'%s\\n\' \'run_guard "$repo_root/scripts/test-example.py"\'',
+        ))
+        quoted_example = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                        env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(quoted_example.returncode, 0, quoted_example.stdout + quoted_example.stderr)
+        self.assertIn("scripts/test-example.py", quoted_example.stderr)
+
+        inventory = self.scripts / "self_test_inventory.py"
+        original_inventory = inventory.read_text()
+        inventory.write_text(original_inventory.replace(
+            '"test-visual-fixture-server.py",',
+            '"test-visual-fixture-server.py",\n    "test-example.py",',
+        ))
+        listed = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+
+        inventory.write_text(original_inventory)
+        guardrails.write_text(original_guardrails.replace(
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"',
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'
+            '  # run_guard "$repo_root/scripts/test-example.py"',
+        ))
+        commented = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                   env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(commented.returncode, 0, commented.stdout + commented.stderr)
+        self.assertIn("scripts/test-example.py", commented.stderr)
+
+        guardrails.write_text(original_guardrails.replace(
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"',
+            'run_guard "$repo_root/scripts/check-self-test-registration.py"\n'
+            '  run_guard "$repo_root/scripts/test-example.py"',
+        ))
+        invoked = subprocess.run(["make", "ci-guards"], cwd=self.root,
+                                 env=self.env, text=True, capture_output=True)
+        self.assertEqual(invoked.returncode, 0, invoked.stdout + invoked.stderr)
 
     def test_fast_does_not_enumerate_or_compile_tests(self):
         self.prepare_ci()
@@ -2184,6 +2315,15 @@ class DocLinkGuardrailTests(unittest.TestCase):
         return subprocess.run(["python3", str(self.root / "scripts/check-doc-links.py")],
                               env=self.env, text=True, capture_output=True)
 
+    def test_desktop_source_paths_are_checked(self):
+        self.write("docs/guide.md", "# Guide\n`desktop/src/missing.rs`\n")
+        result = self.run_checker()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("desktop/src/missing.rs", result.stderr + result.stdout)
+        self.write("desktop/src/missing.rs", "// exists\n")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_valid_links_slugs_and_examples(self):
         self.write("crates/demo/src/lib.rs", "// fixture source\n")
         self.write("docs/target.md", "# `snake_case` & *Details*\n# Repeat\n# Repeat\n"
@@ -2883,6 +3023,16 @@ class ErrorTranslationGuardTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("defines unregistered translator 'stray_error_to_orbit'", result.stdout)
 
+    def test_checkout_beneath_tests_directory_is_scanned(self):
+        root = self.root / "tests" / "checkout"
+        shutil.copytree(self.root / "crates", root / "crates")
+        bad = root / "crates/orbit-cli/src/stray.rs"
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        bad.write_text("fn stray_error_to_orbit() {}\n")
+        result = subprocess.run(["/bin/bash", str(self.script), str(root)], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("stray_error_to_orbit", result.stdout)
+
     def test_space_root_and_spaced_quoted_filenames_are_scanned(self):
         spaced = self.root / "space root"
         shutil.copytree(self.root / "crates", spaced / "crates")
@@ -2908,6 +3058,20 @@ class ErrorTranslationGuardTests(unittest.TestCase):
         self.assertIn("maps 'AutomationError' to OrbitError ad hoc", result.stdout)
         self.assertIn("maps 'TaskError' to OrbitError ad hoc", result.stdout)
         self.assertNotIn("error translation guard passed", result.stdout)
+
+    def test_failed_rust_discovery_rejects_each_scan_scope(self):
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        find = bindir / "find"
+        env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"])
+        for partial in (False, True):
+            find.write_text("#!/bin/bash\n" + ("printf './orbit-cli/src/partial.rs\\0'\n" if partial else "") + "exit 2\n")
+            find.chmod(0o755)
+            result = subprocess.run(["/bin/bash", str(self.script), str(self.root)], env=env,
+                                    text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertGreaterEqual(result.stderr.count("failed to discover Rust sources"), 3)
+            self.assertNotIn("error translation guard passed", result.stdout)
 
     def test_scan_failure_cannot_yield_success(self):
         broken = self.root / "crates/orbit-cli/src/broken.rs"
@@ -3500,6 +3664,65 @@ class ScriptFailClosedTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / "scripts").mkdir()
 
+    def test_history_note_producers_cannot_use_qualified_or_literal_event(self):
+        guard = self.root / "scripts/check-history-note-size.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        owner = self.root / "crates/orbit-engine/src/context/outcome.rs"
+        owner.parent.mkdir(parents=True)
+        shutil.copy2(SCRIPTS.parent / "crates/orbit-engine/src/context/outcome.rs", owner)
+        other = self.root / "crates/probe/src/lib.rs"
+        other.parent.mkdir(parents=True)
+        for event in ("orbit_engine::WORKFLOW_RUN_FAILED_EVENT", '"workflow_run_failed"'):
+            with self.subTest(event=event):
+                other.write_text(f"let value = Record {{ status_event: Some({event}.to_string()) }};\n")
+                result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("notes must be built", result.stdout)
+
+    def test_ci_failure_patterns_must_be_in_the_report_step(self):
+        guard = self.root / "scripts/check-ci-failure-reporting.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        workflow = self.root / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True)
+        source = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
+        workflow.write_text(source)
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for old, replacement in (("        if: failure()\n        env:", "        if: always()\n        env:"),
+                                 ("          exit 0\n\n  # [ORB-20394]", "          true\n\n  # [ORB-20394]")):
+            with self.subTest(pattern=old):
+                self.assertIn(old, source)
+                workflow.write_text(source.replace(old, replacement, 1) + "\n# if: failure()\n# exit 0\n")
+                result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_ci_failure_final_scan_fails_closed(self):
+        guard = self.root / "scripts/check-ci-failure-reporting.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        workflow = self.root / ".github/workflows/ci.yml"
+        workflow.parent.mkdir(parents=True)
+        source = (SCRIPTS.parent / ".github/workflows/ci.yml").read_text()
+        workflow.write_text(source)
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        rg = bindir / "rg"
+        real_rg = shutil.which("rg")
+        self.assertIsNotNone(real_rg)
+        rg.write_text(f'#!/bin/bash\nif [[ "$1" == "-n" ]]; then echo reader-error >&2; exit 2; fi\nexec "{real_rg}" "$@"\n')
+        rg.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
+        result = subprocess.run(["/bin/bash", str(guard)], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(workflow), result.stderr)
+        self.assertIn("failed to scan", result.stderr)
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        workflow.write_text(source + "\n# github-actions\n")
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must not create", result.stderr)
+
     def test_public_ids_after_test_only_non_module_items_are_rejected(self):
         guard = self.root / "scripts/check-public-artifact-ids.py"
         shutil.copy2(SCRIPTS / guard.name, guard)
@@ -3626,6 +3849,33 @@ mod fixtures {
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("ripgrep", result.stderr)
 
+    def test_crate_guides_reject_failed_discovery_and_link_scans(self):
+        guard = self.root / "scripts/check-crate-agent-guides.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        for name in ("orbit-cli", "orbit-cmd", "orbit-common", "orbit-core", "orbit-engine",
+                     "orbit-mcp", "orbit-runtime", "orbit-store", "orbit-types"):
+            directory = self.root / "crates" / name
+            directory.mkdir(parents=True)
+            (directory / "AGENTS.md").write_text("Guide\n")
+            (directory / "CLAUDE.md").write_text("@AGENTS.md\n")
+        (self.root / "AGENTS.md").write_text("# Guide\n")
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n")
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"])
+        for tool, diagnostic in (("find", "failed to discover guides"), ("rg", "failed to scan links")):
+            stub = bindir / tool
+            stub.write_text("#!/bin/sh\necho partial\nexit 2\n")
+            stub.chmod(0o755)
+            result = subprocess.run(["/bin/bash", str(guard)], env=env, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(diagnostic, result.stderr)
+            stub.unlink()
+        (self.root / "AGENTS.md").write_text("[missing](missing.md)\n")
+        result = subprocess.run(["/bin/bash", str(guard)], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not resolve", result.stdout)
+
     def test_crate_guides_reject_empty_root_guide(self):
         guard = self.root / "scripts/check-crate-agent-guides.sh"
         shutil.copy2(SCRIPTS / guard.name, guard)
@@ -3645,6 +3895,12 @@ mod fixtures {
         result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("crate agent guide guard passed", result.stdout)
+        nested = self.root / "crates/orbit-core/src/nested/AGENTS.md"
+        nested.parent.mkdir(parents=True)
+        nested.write_text("# Nested guide\n")
+        result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("CLAUDE.md", result.stdout + result.stderr)
 
     def test_cache_rejects_unset_or_empty_home_before_any_path_operation(self):
         guard = SCRIPTS / "compiler-cache.sh"
@@ -3807,6 +4063,12 @@ class DoctestFenceGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, "check-doctest-fences: no runnable Rust doc fences\n")
         self.assertEqual(result.stderr, "")
+
+    def test_target_specific_ignore_fences_are_runnable_on_other_targets(self):
+        for info in ("ignore-windows", "ignore-linux", "rust,ignore-windows"):
+            with self.subTest(info=info):
+                self.assert_fence_at(f"/// ```{info}\n/// let value = 1;\n/// ```\n", 1)
+        self.assert_clean("/// ```ignore\n/// ignored\n/// ```\n")
 
     def test_block_doc_runnable_rust_fences_report_path_and_line(self):
         # The observed false negative: a block doc rustdoc runs and the guard missed.
@@ -4056,6 +4318,7 @@ class RemovedDashboardLabelTests(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy2(SCRIPTS / "check-removed-dashboard-labels.py", scripts)
+        shutil.copy2(SCRIPTS / "removal_diff_base.py", scripts)
         (scripts / "removed-dashboard-labels-allowlist.json").write_text("[]\n")
         self.panel = self.root / self.PANEL
         self.panel.parent.mkdir(parents=True)
@@ -4087,6 +4350,54 @@ class RemovedDashboardLabelTests(unittest.TestCase):
     def write_allowlist(self, entries):
         (self.root / "scripts/removed-dashboard-labels-allowlist.json").write_text(
             json.dumps(entries))
+
+    def test_comment_context_in_both_versions(self):
+        for replacement in (f'export const title = "New Panel"; // "{self.LABEL}"\n',
+                            f'/*\n"{self.LABEL}"\n*/\nexport const title = "New Panel";\n'):
+            with self.subTest(replacement=replacement):
+                self.panel.write_text(replacement)
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(self.LABEL, result.stderr)
+        self.panel.write_text(f'export const title = "{self.LABEL}"; // retained\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_first_party_comment_context_is_consistent_by_file_type(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dashboard_labels", self.root / "scripts/check-removed-dashboard-labels.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for path, visible, hidden in (
+            ("panel.js", 'const title = "Old Panel";', '/* hidden\n"Old Panel"\n*/'),
+            ("panel.css", 'a::after { content: "Old Panel"; }', '/* hidden\ncontent: "Old Panel";\n*/'),
+            ("panel.html", '<div aria-label="Old Panel"></div>', '<!-- hidden\n<div aria-label="Old Panel">\n-->'),
+        ):
+            with self.subTest(path=path):
+                self.assertIn("Old Panel", module.file_labels(visible, path))
+                self.assertNotIn("Old Panel", module.file_labels(hidden, path))
+                self.assertNotIn("Old Panel", module.file_labels('visible text ' + hidden, path))
+
+    def test_unreadable_surviving_source_or_doc_fails(self):
+        self.panel.write_text("export const title = 'New Panel';\n")
+        for target in (self.panel, self.doc):
+            with self.subTest(target=target):
+                code = """import pathlib, runpy, sys
+original = pathlib.Path.read_text
+def read(self, *args, **kwargs):
+    if str(self) == sys.argv[2]:
+        raise OSError(13, 'fixture read failure', str(self))
+    return original(self, *args, **kwargs)
+pathlib.Path.read_text = read
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+                result = subprocess.run([sys.executable, "-c", code,
+                                         str(self.root / "scripts/check-removed-dashboard-labels.py"),
+                                         str(target)], env=self.env, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(target), result.stderr)
+                self.assertIn("fixture read failure", result.stderr)
 
     def test_removed_label_still_named_in_doc_fails(self):
         self.panel.write_text("export const title = 'New Panel';\n")
@@ -4268,6 +4579,259 @@ class RemovedDashboardLabelTests(unittest.TestCase):
                 self.git("reset", "-q", "--hard", "HEAD")
                 self.git("clean", "-qfd")
 
+    def test_regex_before_surviving_label_and_comments(self):
+        for pattern in (r'/[/*]/', r'/[\/\*]/g', r'/["/*]/'):
+            with self.subTest(pattern=pattern):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'const pattern = {pattern};\n'
+                                   f'export const heading = "{self.LABEL}";\n',
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_id_continue_only_code_points_do_not_end_keyword(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "dashboard_labels", SCRIPTS / "check-removed-dashboard-labels.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        id_continue_only = (
+            "\u037a",
+            "\u309b", "\u309c",
+            "\ufc5e", "\ufc5f", "\ufc60", "\ufc61", "\ufc62", "\ufc63",
+            "\ufdfa", "\ufdfb",
+            "\ufe70", "\ufe72", "\ufe74", "\ufe76", "\ufe78", "\ufe7a",
+            "\ufe7c", "\ufe7e",
+        )
+        for character in id_continue_only:
+            with self.subTest(code_point=f"U+{ord(character):04X}"):
+                self.assertIsNone(
+                    module.trailing_keyword(character + "in", module.REGEX_KEYWORDS))
+
+        for identifier_prefix in ("α", "℘", "$", "\u200c", "\u200d", r"\u{03b1}"):
+            with self.subTest(identifier_prefix=identifier_prefix):
+                self.assertIsNone(
+                    module.trailing_keyword(identifier_prefix + "in", module.REGEX_KEYWORDS))
+        self.assertEqual(module.trailing_keyword("in", module.REGEX_KEYWORDS), "in")
+        self.assertIsNone(module.trailing_keyword("controls.do", module.REGEX_KEYWORDS))
+
+    def test_id_continue_division_keeps_documented_label_through_guard(self):
+        # `in` after an ID_Continue-only code point is an identifier tail, so the
+        # `/` that follows divides and the label stays rendered.
+        for character in ("\u309b", "\u309c"):
+            with self.subTest(code_point=f"U+{ord(character):04X}"):
+                self.panel.write_text(
+                    f"const x{character}in = 4;\n"
+                    f'x{character}in / 2; node.textContent = "{self.LABEL}"; /* note */\n')
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn(self.LABEL, result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_regex_and_division_do_not_hide_actual_comments(self):
+        for source in (
+            f'const pattern = /[/*]/; /* "{self.LABEL}" */\n',
+            f'const pattern = /[/*]/; // "{self.LABEL}"\n',
+            f'const ratio = total / count; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_regex_in_unbraced_control_body_keeps_visible_label(self):
+        for body in (
+            "if (ready) /[/*]/.test(input) && showWarning();",
+            "if(ready) /[/*]/.test(input) && showWarning();",
+            "while (ready) /[/*]/.test(input) && showWarning();",
+            "if (ready) hide(); else /[/*]/.test(input) && showWarning();",
+            "do /[/*]/.test(input); while (ready);",
+            "if (ready) {hide()}else /[/*]/.test(input) && showWarning();",
+        ):
+            with self.subTest(body=body):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'{body}\n'
+                                   f'node.textContent = "{self.LABEL}";\n',
+                })
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_regex_after_multiline_control_header_keeps_visible_label(self):
+        for header in (
+            "if (ready\n    && pending) /[/*]/.test(input);",
+            "if (ready\n    && pending\n    && open) /[/*]/.test(input);",
+            "while (ready\n    && pending) /[/*]/.test(input) && showWarning();",
+            "for (const item of items\n    .filter(keep)) /[/*]/.test(item);",
+        ):
+            with self.subTest(header=header):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'{header}\n'
+                                   f'node.textContent = "{self.LABEL}";\n',
+                })
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_regex_after_control_header_survives_truncated_earlier_expression(self):
+        # The bounded previous-code buffer can start inside an earlier
+        # parenthesized expression, leaving a `)` with no opener.
+        source = ("consume(\n" + "a" * 2100 + "\n);\n"
+                  "if (ready) /[/*]/.test(input);\n"
+                  f'node.textContent = "{self.LABEL}";\n')
+        result = self.remove_label_keeping({"js/other.js": source})
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_division_after_clipped_quoted_context_keeps_visible_label(self):
+        source = (
+            "const description = '" + "a" * 2100 + ") if (';\n"
+            + r'''const ratio = ("'\"".length
+) / count; node.textContent = "Old Panel Title"; const share = total / 2;'''
+            + "\n"
+        )
+        result = self.remove_label_keeping({"js/retained.js": source})
+        self.git("reset", "-q", "--hard", "HEAD")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_regex_after_clipped_continued_string_keeps_visible_label(self):
+        # A line continuation keeps the string open, so a leading `//` on the
+        # next line is string content, not a comment that drops the closing quote.
+        for continuation in ("'", '"'):
+            with self.subTest(quote=continuation):
+                source = (
+                    f"const note = {continuation}continued\\\n"
+                    f"// text{continuation};\n"
+                    "const filler = 1" + " " * 2100 + ";\n"
+                    "if (ready) /[/*]/.test(input);\n"
+                    f'node.textContent = "{self.LABEL}";\n'
+                )
+                result = self.remove_label_keeping({"js/retained.js": source})
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def nested_quote_diagnostic(self, outer, inner, nested):
+        return f"console.debug({outer}diagnostic: \\\n/* {inner}{nested}{inner} */{outer});\n"
+
+    def test_nested_quotes_in_continued_string_are_not_a_surviving_label(self):
+        # The text after a line continuation is string content, so quotes nested
+        # in it neither render the label elsewhere nor hide the stale doc.
+        for outer, inner in (("'", '"'), ('"', "'")):
+            with self.subTest(outer=outer):
+                result = self.remove_label_keeping({
+                    "js/diagnostic.js": self.nested_quote_diagnostic(outer, inner, self.LABEL),
+                })
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.assertIn(f"{self.DOC}:3", result.stderr)
+
+    def test_editing_continued_string_with_nested_quotes_is_not_a_removal(self):
+        diagnostic = "js/diagnostic.js"
+        for outer, inner in (("'", '"'), ('"', "'")):
+            with self.subTest(outer=outer):
+                path = self.root / self.PANEL.rsplit("/", 2)[0] / diagnostic
+                path.write_text(self.nested_quote_diagnostic(outer, inner, self.LABEL))
+                self.panel.write_text("export const title = 'New Panel';\n")
+                self.doc.write_text("# Overview\n\nThe New Panel lists things.\n")
+                self.git("add", ".")
+                self.git("commit", "-qm", "diagnostic base")
+                self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+                path.write_text(self.nested_quote_diagnostic(outer, inner, "unrelated text"))
+                self.doc.write_text(f"# Overview\n\nThe {self.LABEL} panel lists things.\n")
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_division_across_lines_before_block_comment_does_not_keep_label(self):
+        for source in (
+            f'const ratio = (ready\n    && pending) / 2; /* "{self.LABEL}" */\n',
+            f'const ratio = (ready\n    && pending) / count /* "{self.LABEL}" */;\n',
+            f'if (ready) total = (a\n    + b) / 2; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+
+    def test_division_after_keyword_named_member_or_identifier_keeps_block_comment(self):
+        for expression in (
+            "controls.if(total) / count",
+            "controls?.while(total) / count",
+            "controls.else / count",
+            "controls.do / count",
+            "controls . in / count",
+            "℘in / count",
+            "a・do / count",
+            "\\u{03b1}in / count",
+            "$do / count",
+            "αdo / count",
+            "a\u0301do / count",
+            "a\u200cdo / count",
+        ):
+            with self.subTest(expression=expression):
+                result = self.remove_label_keeping({
+                    "js/other.js": f'const ratio = {expression}; /* "{self.LABEL}" */\n',
+                })
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_division_after_parenthesized_expression_still_reports_comment(self):
+        for source in (
+            f'const ratio = (total) / count; /* "{self.LABEL}" */\n',
+            f'const ratio = foo(total) / count; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_postfix_increment_division_keeps_visible_label(self):
+        source = (
+            f'const rate = count++ / 2; node.textContent = "{self.LABEL}"; '
+            f'const share = total / 2;\n'
+        )
+        result = self.remove_label_keeping({"js/other.js": source})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_postfix_increment_and_split_division_do_not_hide_block_comment(self):
+        for source in (
+            f'const rate = count++ / 2; /* "{self.LABEL}" */\n',
+            'const rate = count\n'
+            f'/ 2; /* "{self.LABEL}" */\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_regex_after_break_or_continue_is_not_a_label(self):
+        for source in (
+            'while (true) {\n'
+            ' break\n'
+            f' /"{self.LABEL}"/.test(value);\n'
+            '}\n',
+            'while (true) {\n'
+            ' continue\n'
+            f' /"{self.LABEL}"/.test(value);\n'
+            '}\n',
+            'outer: while (true) {\n'
+            ' break outer\n'
+            f' /"{self.LABEL}"/.test(value);\n'
+            '}\n',
+        ):
+            with self.subTest(source=source):
+                result = self.remove_label_keeping({"js/other.js": source})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.git("clean", "-qfd")
+
     def test_removed_dashboard_comments_do_not_supply_labels(self):
         comment_labels = (
             ("js-comments.js", '// `JavaScript comment label`\n'),
@@ -4360,6 +4924,7 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
         scripts = self.root / "scripts"
         scripts.mkdir(parents=True)
         shutil.copy2(SCRIPTS / "check-removed-code-identifiers.py", scripts)
+        shutil.copy2(SCRIPTS / "removal_diff_base.py", scripts)
         (scripts / "removed-code-identifiers-allowlist.json").write_text("[]\n")
         self.write(self.SOURCE, f'pub(crate) const {self.CONST}: &str = "task_local_pipeline";\n')
         self.write(self.REEXPORT, "pub use demo_common::fs::resolve_symlinks;\n")
@@ -4397,6 +4962,36 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
     def write_allowlist(self, entries):
         (self.root / "scripts/removed-code-identifiers-allowlist.json").write_text(
             json.dumps(entries))
+
+    def test_unreadable_source_document_and_base_blob_fail(self):
+        self.write(self.SOURCE, "// removed\n")
+        script = self.root / "scripts/check-removed-code-identifiers.py"
+        code = '''import pathlib, runpy, sys
+original = pathlib.Path.read_text
+def read(self, *args, **kwargs):
+    if str(self) == sys.argv[2]:
+        raise OSError(13, "fixture read failure", str(self))
+    return original(self, *args, **kwargs)
+pathlib.Path.read_text = read
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+runpy.run_path(sys.argv[1], run_name="__main__")
+'''
+        for target in (self.root / self.SOURCE, self.root / self.DOC):
+            result = subprocess.run([sys.executable, "-c", code, str(script), str(target)],
+                                    env=self.env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(str(target), result.stderr)
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        real_git = shutil.which("git")
+        shim = bindir / "git"
+        shim.write_text(f'#!/bin/sh\ncase "$*" in *" show "*) echo blob-failure >&2; exit 2;; esac\nexec "{real_git}" "$@"\n')
+        shim.chmod(0o755)
+        env = dict(self.env, PATH=str(bindir) + os.pathsep + self.env["PATH"])
+        result = subprocess.run([sys.executable, str(script)], env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(self.SOURCE, result.stderr)
+        self.assertIn("blob-failure", result.stderr)
 
     def test_removed_const_still_named_in_doc_fails(self):
         self.write(self.SOURCE, "// constant moved out of this module\n")
@@ -4467,6 +5062,16 @@ class RemovedCodeIdentifierTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("insufficient history", result.stderr)
         self.assertNotIn("audit_event", result.stderr)
+        subprocess.run(["git", "-C", str(clone), "update-ref",
+                        "refs/heads/agent-main", base_tip], env=self.env, check=True)
+        env = dict(self.env)
+        env.pop("CI_TEST_BASE", None)
+        fallback = subprocess.run(
+            [sys.executable, str(clone / "scripts/check-removed-code-identifiers.py")],
+            env=env, text=True, capture_output=True)
+        self.assertNotEqual(fallback.returncode, 0, fallback.stdout)
+        self.assertIn("insufficient history", fallback.stderr)
+        self.assertNotIn("cannot resolve agent-main", fallback.stderr)
 
     def test_removed_const_named_through_a_path_prefix_fails(self):
         self.write(self.SOURCE, "// constant moved out of this module\n")

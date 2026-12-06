@@ -23,15 +23,25 @@ required_patterns=(
   'exit 0'
 )
 
+report_step="$(awk '
+  /^        name: Report CI failure for host sweep$/ { in_step=1 }
+  in_step && (/^      - / || /^  [a-zA-Z_][a-zA-Z_0-9-]*:/) { exit }
+  in_step { print }
+' "$workflow")"
 for pattern in "${required_patterns[@]}"; do
-  if ! rg -F -q -- "$pattern" "$workflow"; then
+  if ! rg -F -q -- "$pattern" <<< "$report_step"; then
     echo "CI failure reporting is missing required provenance or fail-open behavior: $pattern" >&2
     exit 1
   fi
 done
 
-if rg -n -- 'Create orbit task on CI failure|orbit\.task\.add|github-actions' "$workflow"; then
+scan_status=0
+rg -n -- 'Create orbit task on CI failure|orbit\.task\.add|github-actions' "$workflow" || scan_status=$?
+if [[ "$scan_status" -eq 0 ]]; then
   echo "CI runners must not create Orbit tasks or claim an unsupported filer identity" >&2
+  exit 1
+elif [[ "$scan_status" -ne 1 ]]; then
+  echo "CI failure reporting: failed to scan $workflow (rg exit $scan_status)" >&2
   exit 1
 fi
 

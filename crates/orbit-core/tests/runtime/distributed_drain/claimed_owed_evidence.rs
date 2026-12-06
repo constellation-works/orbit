@@ -12,10 +12,8 @@
 //! on the landing gate: matching evidence admits `evidence_received` and
 //! settlement reuses the held certificate.
 
-use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::Dispatch;
-
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
     EvidenceHostOs, FindingDisposition, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
@@ -24,12 +22,20 @@ use orbit_types::workflow::{
     ReviewVerdict, ValidationOutcome, ValidationRole,
 };
 
+use super::claimed_review::{REVIEW_CREW, ReviewedLeaf};
+use super::*;
+
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 \
                       codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 const ARTIFACT: &str = "evidence/codeql-rust-linux.json";
+
 const SANDBOX: &str = "cargo test -p orbit-exec --test sandbox linux_sandbox";
+
 const SANDBOX_ARTIFACT: &str = "evidence/sandbox-linux.json";
+
 const CI: &str = "make ci";
+
 const CI_ARTIFACT: &str = "evidence/ci.json";
 
 /// The owner's rule: a change matching `paths` owes a Linux CodeQL run.
@@ -262,17 +268,16 @@ fn a_security_tagged_leaf_owes_a_tag_rule_without_a_matching_path() {
             super::claimed_review::before_pr_owner(REVIEW_CREW)
         );
         let mut leaf = ReviewedLeaf::admit_launched(&owner, "", |pair, drain| {
-            pair.wire
-                .owner
-                .update_task_as_human(
-                    &pair.tasks[0],
-                    orbit_core::application::task::TaskUpdateParams {
-                        tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
-                        ..Default::default()
-                    },
-                    "fixture operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &pair.wire.owner,
+                &pair.tasks[0],
+                orbit_core::app::task::TaskUpdateParams {
+                    tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+                    ..Default::default()
+                },
+                "fixture operator".into(),
+            )
+            .unwrap();
             pair.launched_leaf(drain, 1, std::process::id())
         });
         leaf.bound = leaf.bound.clone().with_host_os(Some(os));
@@ -715,7 +720,7 @@ fn owner_fulfilment_resumes_the_held_mac_candidate_without_rework() {
         "owner_fulfilment_resumes_the_held_mac_candidate_without_rework",
     );
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = owner.get_task_history(&leaf.task).unwrap();
+    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",
@@ -866,18 +871,18 @@ pub(super) fn owner_resumes(leaf: &ReviewedLeaf, timing: ReviewTiming) -> Resume
             "prior_foreign_run": setup["prior_foreign_run"],
         }),
     );
-    owner
-        .update_task_with_identity(
-            &leaf.task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(orbit_types::task::TaskStatus::InProgress),
-                job_run_id: Some(Some(run.clone())),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        owner,
+        &leaf.task,
+        orbit_core::app::task::TaskUpdateParams {
+            status: Some(orbit_types::task::TaskStatus::InProgress),
+            job_run_id: Some(Some(run.clone())),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     let worktree = PathBuf::from(setup["workspace_path"].as_str().unwrap());
     git(&worktree, &["add", "-A"]);
     git(
@@ -1000,29 +1005,29 @@ fn attach_passed_command(
         content,
         created_by: None,
     };
-    owner
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .update_task_with_identity(
-            &leaf.task,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![
-                    attach(
-                        log_artifact,
-                        json!({"tested_head": hold.candidate.commit, "outcome": "passed"})
-                            .to_string()
-                            .into_bytes(),
-                    ),
-                    attach(&required.artifact, serde_json::to_vec(&result).unwrap()),
-                ],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &owner
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &leaf.task,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![
+                attach(
+                    log_artifact,
+                    json!({"tested_head": hold.candidate.commit, "outcome": "passed"})
+                        .to_string()
+                        .into_bytes(),
+                ),
+                attach(&required.artifact, serde_json::to_vec(&result).unwrap()),
+            ],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 /// A Mac before-landing review holds for the Linux CodeQL run its owner's
@@ -1085,8 +1090,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
         "a mismatched command must not release the hold"
     );
     assert!(
-        owner
-            .get_task_history(&leaf.task)
+        task::get_task_history(&owner, &leaf.task)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_evidence_received"),
@@ -1099,7 +1103,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
     owner_checkout(&leaf, &origin);
     attach_result(&leaf, &owner, &hold);
     assert_eq!(leaf.pair.owner_status(&leaf.task), "backlog");
-    let receipt = owner.get_task_history(&leaf.task).unwrap();
+    let receipt = task::get_task_history(&owner, &leaf.task).unwrap();
     assert_eq!(
         receipt.last().unwrap().event,
         "review_evidence_received",

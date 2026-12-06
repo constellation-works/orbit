@@ -5,6 +5,8 @@
 //! The shipped pipeline's half, and the refusal of an unknown culprit, are
 //! in `no_diff`'s clean-leaf scenarios.
 
+use orbit_core::app::task;
+
 use super::*;
 
 /// An owner task outside the backlog, so the drain never claims it.
@@ -98,17 +100,16 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
         vec!["qa-full-sweep", "no-diff-expected"],
     ] {
         let leaf = super::claimed_review::ReviewedLeaf::admit_launched("", "", |pair, drain| {
-            pair.wire
-                .owner
-                .update_task_as_human(
-                    &pair.tasks[0],
-                    orbit_core::application::task::TaskUpdateParams {
-                        tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
-                        ..Default::default()
-                    },
-                    "fixture operator".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &pair.wire.owner,
+                &pair.tasks[0],
+                orbit_core::app::task::TaskUpdateParams {
+                    tags: Some(tags.iter().map(|tag| (*tag).to_string()).collect()),
+                    ..Default::default()
+                },
+                "fixture operator".into(),
+            )
+            .unwrap();
             pair.launched_leaf(drain, 1, std::process::id())
         });
         let owner = &leaf.pair.wire.owner;
@@ -159,24 +160,24 @@ fn claimed_qa_and_area_reviews_file_only_workspace_regressions() {
             leaf.pair.owner_task(filed["id"].as_str().unwrap())["relations"],
             stored
         );
-        let before = owner.list_tasks().unwrap().len();
+        let before = task::list_tasks(owner).unwrap().len();
         let refused = file(&foreign).unwrap_err().to_string();
         assert!(
             refused.contains("not a task in the claimed task's workspace"),
             "{tags:?}: {refused}"
         );
-        assert_eq!(owner.list_tasks().unwrap().len(), before);
+        assert_eq!(task::list_tasks(owner).unwrap().len(), before);
         let (_, worker) = leaf.claim();
-        owner
-            .mutate_execution_claim(
-                Some(&worker),
-                "release",
-                &ClaimMutation::Release(ClaimEvidence {
-                    summary: Some("The QA worker returned its claim.".into()),
-                    ..Default::default()
-                }),
-            )
-            .unwrap();
+        task::mutate_execution_claim(
+            owner,
+            Some(&worker),
+            "release",
+            &ClaimMutation::Release(ClaimEvidence {
+                summary: Some("The QA worker returned its claim.".into()),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
         let stale = file(&culprit).unwrap_err().to_string();
         assert!(stale.contains("stale_claim"), "{stale}");
     }

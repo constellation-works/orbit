@@ -1,7 +1,7 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -43,18 +43,20 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
             .unwrap()
             .with_actor(ActorIdentity::human("codebase-fixture"));
         let add = |title: &str, status: TaskStatus, relations: Vec<TaskRelation>| {
-            runtime
-                .add_task(TaskAddParams {
+            orbit_core::app::task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: title.into(),
                     description: "codebase analytics fixture".into(),
                     context_files: vec!["file:src/lib.rs".into()],
                     relations,
                     status: Some(status),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string()
+                },
+            )
+            .unwrap()
+            .id
+            .to_string()
         };
         let regressed = add("regressed", TaskStatus::Done, vec![]);
         add("clean", TaskStatus::Done, vec![]);
@@ -264,15 +266,17 @@ fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
         let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
             .unwrap()
             .with_actor(ActorIdentity::human("codebase-fixture"));
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "coupled paths".into(),
                 description: "codebase analytics fixture".into(),
                 context_files: vec!["file:src/live.rs".into(), "file:src/gone.rs".into()],
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let reservation = orbit_core::app::run::reserve_task_locks(
             &runtime,
             json!({"task_ids": [task.id.to_string()], "ttl_seconds": 600}),
@@ -556,15 +560,17 @@ fn run_coupling_pairs_analytics(
             .unwrap()
             .with_actor(ActorIdentity::human("codebase-fixture"));
         for (index, (first, second, _, _)) in pairs.iter().enumerate() {
-            let task = runtime
-                .add_task(TaskAddParams {
+            let task = orbit_core::app::task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: format!("coupled paths {index}"),
                     description: "codebase analytics fixture".into(),
                     context_files: vec![format!("file:{first}"), format!("file:{second}")],
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let id = task.id.to_string();
             let reservation = orbit_core::app::run::reserve_task_locks(
                 &runtime,
@@ -721,16 +727,18 @@ fn codebase_related_cli_reports_landed_markdown_partner() {
         let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
             .unwrap()
             .with_actor(ActorIdentity::human("codebase-fixture"));
-        runtime
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "landed fixture".into(),
                 context_files: vec!["file:src/lib.rs".into()],
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     fs::create_dir_all(fixture.repo.join("src")).unwrap();
     fs::write(fixture.repo.join("src/lib.rs"), "pub fn example() {}\n").unwrap();
@@ -913,15 +921,17 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 },
             )
             .unwrap();
-        runtime
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "piloted fixture".into(),
                 status: Some(TaskStatus::Done),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     let before = ["file:src/lib.rs"];
     let after = ["dir:src", "file:docs/unused.md"];
@@ -1065,16 +1075,18 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
         let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
             .unwrap()
             .with_actor(ActorIdentity::human("codebase-fixture"));
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = orbit_core::app::task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 status: Some(status),
                 context_files: vec!["file:src/lib.rs".into()],
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string();
+            },
+        )
+        .unwrap()
+        .id
+        .to_string();
         // No host checkpoint is present: observing the run must still resolve
         // its repository and report unavailable delivery rather than a landing.
         orbit_core::test_support::EngineHost::new(&runtime)

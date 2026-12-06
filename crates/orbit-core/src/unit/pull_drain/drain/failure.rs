@@ -16,7 +16,7 @@ use orbit_types::workflow::{
     REVIEW_LANDING_DECISION_PENDING, ReviewEvidenceHold, TRANSIENT_FAILURE_MARKER,
     UPGRADE_PENDING_MARKER, VALIDATION_ENVIRONMENT_MARKER, is_baseline_red_failure,
     is_forge_unavailable, is_owner_busy, is_provider_limit, is_provider_refusal,
-    is_task_blocked_by_agent,
+    is_task_blocked_by_agent, is_upgrade_pending,
 };
 use std::path::Path;
 
@@ -452,6 +452,16 @@ fn leaf_failure(
     let owner_busy = typed.as_ref().is_some_and(|(class, reason)| {
         *class == ClaimFailureClass::Transient && is_owner_busy(Some(reason))
     });
+    // [ORB-32026] An upgrade's refusal of the agent is read off its typed
+    // code or marker before the reason drops it, so the owner can count it
+    // in the task's readmission episode.
+    let upgrade_pending = typed.as_ref().is_some_and(|(class, reason)| {
+        *class == ClaimFailureClass::Transient
+            && (is_upgrade_pending(None, Some(reason))
+                || last_failed.is_some_and(|step| {
+                    is_upgrade_pending(step.error_code.as_deref(), step.error_message.as_deref())
+                }))
+    });
     let operator_stopped = orbit_types::workflow::is_operator_stopped(
         run.state,
         diagnostic
@@ -474,9 +484,17 @@ fn leaf_failure(
             Some(FinalRecoveryDecision::Reject { .. } | FinalRecoveryDecision::Archive { .. })
         ) {
             ClaimFailureClass::TaskInput
-        } else if stopped_at == Some(SYNC_BASE_STEP) {
+        } else if stopped_at == Some(SYNC_BASE_STEP)
+            && !matches!(
+                final_recovery,
+                Some(FinalRecoveryDecision::CompleteNoDiff { .. })
+            )
+        {
             // The committed candidate is intact; only the base moved under
             // it, and the step's conflict recovery could not carry it over.
+            // A verified no-diff settlement is no conflict: the base already
+            // carries the change, so the failure stays blocking and carries
+            // the decision for the owner to apply.
             ClaimFailureClass::BaseConflict
         } else {
             ClaimFailureClass::Candidate
@@ -560,6 +578,7 @@ fn leaf_failure(
         owner_busy,
         delivery_hold: is_stale_branch_hold(run, diagnostic),
         os_requirement,
+        upgrade_pending,
     }
 }
 
@@ -885,6 +904,7 @@ pub(crate) fn operator_cancel_release(
         owner_busy: false,
         delivery_hold: false,
         os_requirement: None,
+        upgrade_pending: false,
     };
     let mut evidence =
         release_evidence(record, &format!("{why}{}", candidate_note(&failure)), false);

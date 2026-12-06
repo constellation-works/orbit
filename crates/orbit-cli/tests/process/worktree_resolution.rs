@@ -55,17 +55,20 @@ impl Fixture {
         mkdir(&repo);
         Self { temp, home, repo }
     }
+
     fn seeded(repo_name: &str) -> Self {
         let fixture = Self::new(repo_name);
         Self::seed_repo(&fixture.repo);
         fixture
     }
+
     fn seed_repo(repo: &Path) {
         crate::git_repo::SeededRepo::new(repo)
             .host_default_branch()
             .readme("# orbit\n")
             .build();
     }
+
     fn linked_worktree(&self, linked: &Path, branch: Option<&str>) {
         let mut args = vec!["worktree", "add"];
         if let Some(branch) = branch {
@@ -74,33 +77,41 @@ impl Fixture {
         args.push(linked.to_str().expect("worktree path"));
         crate::git_repo::run(&self.repo, &args);
     }
+
     fn init_worktree(&self, name: &str, branch: Option<&str>) -> PathBuf {
         let linked = self.temp.path().join(name);
         self.linked_worktree(&linked, branch);
         self.init(&self.repo);
         fs::canonicalize(linked).expect("linked worktree")
     }
+
     fn init(&self, repo: &Path) {
         self.success(repo, &["workspace", "init"]);
     }
+
     fn command(&self, cwd: &Path, args: &[&str]) -> AssertCommand {
         orbit_command(cwd, &self.home, args, None)
     }
+
     fn success(&self, cwd: &Path, args: &[&str]) {
         self.command(cwd, args).assert().success();
     }
+
     fn json(&self, cwd: &Path, args: &[&str]) -> Value {
         self.json_with_root(cwd, args, None)
     }
+
     fn json_with_root(&self, cwd: &Path, args: &[&str], root: Option<&Path>) -> Value {
         let assert = orbit_command(cwd, &self.home, args, root)
             .assert()
             .success();
         serde_json::from_slice(&assert.get_output().stdout).expect("orbit json output")
     }
+
     fn output(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
         self.output_with_root(cwd, args, None)
     }
+
     fn output_with_root(
         &self,
         cwd: &Path,
@@ -111,6 +122,7 @@ impl Fixture {
             .output()
             .expect("run orbit")
     }
+
     fn assert_workspace_commands_use_named_id(&self, repo: &Path, data_dir: &Path, id: &str) {
         let data_dir_arg = arg(data_dir);
         let root: &[&str] = &["--root", &data_dir_arg];
@@ -129,9 +141,11 @@ impl Fixture {
             &[root, &["auto-task", "list", "--format", "json"]].concat(),
         );
     }
+
     fn auto_task(&self, cwd: &Path, name: &str) -> Value {
         self.json(cwd, &["auto-task", "show", name, "--json"])
     }
+
     fn selected_auto_task(&self, cwd: &Path, selector: &str) -> Value {
         self.json(
             cwd,
@@ -145,6 +159,7 @@ impl Fixture {
             ],
         )
     }
+
     fn auto_tasks(&self, cwd: &Path, all: bool) -> Value {
         let mut args = vec!["auto-task", "list", "--format", "json"];
         if all {
@@ -152,12 +167,15 @@ impl Fixture {
         }
         self.json(cwd, &args)
     }
+
     fn config_show(&self, cwd: &Path) -> Value {
         self.json(cwd, &["config", "show", "--json"])
     }
+
     fn workspace_list(&self, cwd: &Path) -> Value {
         self.json(cwd, &["workspace", "list", "--format", "json"])
     }
+
     fn first_workspace_name(&self, cwd: &Path) -> String {
         let listed = self.workspace_list(cwd);
         listed
@@ -167,6 +185,7 @@ impl Fixture {
             .unwrap_or_else(|| panic!("registered workspace name in {listed}"))
             .to_string()
     }
+
     fn auto_task_add(
         &self,
         cwd: &Path,
@@ -193,6 +212,7 @@ impl Fixture {
         args.push("--json");
         self.json(cwd, &args)
     }
+
     fn first_workspace_id(&self, cwd: &Path) -> String {
         let listed = self.workspace_list(cwd);
         listed
@@ -202,6 +222,7 @@ impl Fixture {
             .unwrap_or_else(|| panic!("registered workspace ID in {listed}"))
             .to_string()
     }
+
     fn set_base_branch(&self, cwd: &Path, value: &str, fresh: bool) {
         let mut args = vec!["config", "set"];
         if fresh {
@@ -210,6 +231,7 @@ impl Fixture {
         args.extend(["workflow.base_branch", value]);
         self.success(cwd, &args);
     }
+
     fn set_base_branch_selected(&self, cwd: &Path, id: &str, value: &str) {
         self.success(
             cwd,
@@ -223,6 +245,7 @@ impl Fixture {
             ],
         );
     }
+
     /// Every local-write verb must refuse with one of `needles` in stderr.
     fn assert_local_writes_refused(
         &self,
@@ -613,7 +636,7 @@ fn restore_permissions_guard_restores_the_mode_when_the_test_panics() {
 }
 
 #[cfg(unix)]
-fn workspace_list_skips_unchanged_registry_lock_and_refuses_unpersisted_validation() {
+fn workspace_list_reads_without_the_registry_lock_or_persisting_validation() {
     let fixture = Fixture::seeded("repo");
     let home = fixture.home.as_path();
     let repo = fixture.repo.as_path();
@@ -643,18 +666,19 @@ fn workspace_list_skips_unchanged_registry_lock_and_refuses_unpersisted_validati
         .args(["workspace", "list", "--format", "json"]);
     clear_inherited_authority_env(&mut command);
     set_orbit_root_env(&mut command, None);
-    let failed = command.assert().failure();
-    let stderr = stderr_of(failed.get_output());
-    assert!(
-        stderr.contains("Read-only file system") || stderr.contains("Permission denied"),
-        "validation write must fail closed: {stderr}"
+    let validated = command.assert().success();
+    let validated: Value =
+        serde_json::from_slice(&validated.get_output().stdout).expect("workspace list JSON");
+    assert_eq!(
+        validated[0]["status"], "invalid",
+        "the listing reports the validated status without saving it"
     );
     assert_eq!(
-        fs::read(&registry).expect("registry after failure"),
+        fs::read(&registry).expect("registry after listing"),
         before,
-        "failed validation must not drop or partially persist the edit"
+        "a listing never persists validation"
     );
-    not_exists(&lock, "failed validation must not leave a lock file");
+    not_exists(&lock, "a listing never takes the registry lock");
     drop(_restore_global);
     write(&lock, b"");
     let _restore_global = RestorePermissions::set_mode(&global, 0o555);
@@ -2535,7 +2559,7 @@ fn checkout_routing_contracts_1() {
         #[cfg(unix)]
         linked_worktree_gitfile_fallback_checks_the_common_directory,
         #[cfg(unix)]
-        workspace_list_skips_unchanged_registry_lock_and_refuses_unpersisted_validation,
+        workspace_list_reads_without_the_registry_lock_or_persisting_validation,
         auto_task_show_keeps_alternate_extension_candidates_local,
         auto_task_show_reports_and_honors_the_selected_definition_source,
     }

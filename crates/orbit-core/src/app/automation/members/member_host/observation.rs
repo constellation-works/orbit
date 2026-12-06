@@ -68,7 +68,7 @@ impl Host<'_> {
                 })?;
                 filter.select_ordered_snapshot(&snapshot, 50)
             }
-            _ => self.runtime.task_candidates(&filter, 50)?,
+            _ => task::task_candidates(self.runtime, &filter, 50)?,
         };
 
         let next = if tasks.total > tasks.items.len() {
@@ -119,9 +119,9 @@ impl Host<'_> {
         for envelope in tasks.items {
             let task = match self.inspection_cache {
                 Some(cache) if self.dry_run => cache.task(&workspace_key, &envelope.id, || {
-                    self.runtime.get_task(&envelope.id)
+                    task::get_task(self.runtime, &envelope.id)
                 })?,
-                _ => self.runtime.get_task(&envelope.id)?,
+                _ => task::get_task(self.runtime, &envelope.id)?,
             };
 
             match self.trigger.kind {
@@ -307,15 +307,12 @@ impl Host<'_> {
             ..Default::default()
         };
         if !self.dry_run {
-            return Ok(self.runtime.task_candidates(&filter, usize::MAX)?.items);
+            return Ok(task::task_candidates(self.runtime, &filter, usize::MAX)?.items);
         }
         if let Some(envelopes) = self.indexed_snapshot(cache, workspace_key)? {
             return Ok(envelopes);
         }
-        Ok(self
-            .runtime
-            .observe_task_candidates(&filter, usize::MAX)?
-            .items)
+        Ok(task::observe_task_candidates(self.runtime, &filter, usize::MAX)?.items)
     }
 
     /// Snapshot envelopes selected through the cached status index alone, or
@@ -328,7 +325,7 @@ impl Host<'_> {
         workspace_key: &str,
     ) -> Result<Option<Vec<TaskEnvelopeV2>>, OrbitError> {
         let index = cache.status_index(workspace_key, || {
-            self.runtime.task_status_index_for(&BTreeSet::new())
+            task::task_status_index_for(self.runtime, &BTreeSet::new())
         })?;
         if index.is_empty() {
             return Ok(None);

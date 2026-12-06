@@ -4,7 +4,7 @@ Usage: orbit friction update [OPTIONS] <ID>
 
 Arguments:
   <ID>
-          Friction record ID, e.g. FYYYY-MM-NNN
+          Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this workspace
 
 Options:
       --status <STATUS>

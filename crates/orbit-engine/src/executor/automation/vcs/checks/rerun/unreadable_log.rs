@@ -12,8 +12,12 @@ use super::super::{
     jobs::{answers, concluded_stopped, job_label, unsuccessful},
     log::job_log,
 };
-use super::{CiRerunStep, RerunPlanRequest, authenticated_plan, send::send_reserved_rerun};
+use super::send::send_reserved_rerun;
+use super::step::CiRerunStep;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::checks::rerun_request::{
+    PlanError, RerunPlanRequest, authenticated_plan,
+};
 
 pub(super) const UNREADABLE_LOG_RERUN_PENDING: &str =
     "CI retry was reserved for the unreadable failed-job log; observing without resending";
@@ -124,8 +128,10 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
     };
     // The adapter authenticates the entire failed set. A readable sibling can
     // join only through the existing authenticated dependency proof.
-    let Ok(plan) = authenticated_plan(host, &request)? else {
-        return Ok(None);
+    let plan = match authenticated_plan(host, &request)? {
+        Ok(plan) => plan,
+        Err(PlanError::Mismatch) => return Ok(None),
+        Err(PlanError::Unreadable(error)) => return Err(error),
     };
     if plan.run_attempt != run_attempt {
         return Ok(None);
@@ -145,7 +151,9 @@ pub(super) fn retry_unreadable_log<H: RunLifecycle + ReviewGate + HostEnvironmen
                     .iter()
                     .any(|root| root.classification == CI_UNREADABLE_LOG_CLASSIFICATION) =>
         {
-            Ok(Some(CiRerunStep::Wait(UNREADABLE_LOG_RERUN_PENDING.into())))
+            Ok(Some(CiRerunStep::ReservedWait(
+                UNREADABLE_LOG_RERUN_PENDING.into(),
+            )))
         }
         // A spent budget keeps the unreadable-log stop from this poll.
         _ => Ok(None),

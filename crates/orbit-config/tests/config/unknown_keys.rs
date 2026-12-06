@@ -9,8 +9,9 @@ fn unknown_config_keys_warn_once_per_file_and_suggest_known_keys() {
         directory.path().join("global"),
         directory.path().join("workspace"),
     );
-    let body =
-        "[workflow]\nbase_branc = 'main'\n[task.approval]\ndelegate_approval = true\n[future]\n";
+    // `[routines]` is a retired table with no recognition window: an unknown table.
+    let body = "[workflow]\nbase_branc = 'main'\n[task.approval]\ndelegate_approval = true\n\
+                [future]\n[routines]\nrole = 'source'\n";
     for root in [roots.global(), roots.workspace()] {
         fs::create_dir_all(root).expect("config directory");
         fs::write(root.join("config.toml"), body).expect("config file");
@@ -33,13 +34,13 @@ fn unknown_config_keys_warn_once_per_file_and_suggest_known_keys() {
         .collect();
     assert_eq!(
         warnings.len(),
-        6,
+        8,
         "one warning per file and unknown path: {logs}"
     );
     for root in [roots.global(), roots.workspace()] {
         let path = redact_home_dir(&root.join("config.toml").display().to_string());
         // `[task]` has no registered keys left, so the unknown table is reported whole.
-        for key in ["workflow.base_branc", "task", "future"] {
+        for key in ["workflow.base_branc", "task", "future", "routines"] {
             assert_eq!(
                 warnings
                     .iter()
@@ -57,6 +58,62 @@ fn unknown_config_keys_warn_once_per_file_and_suggest_known_keys() {
             .all(|line| line.contains("workflow.base_branch")),
         "typo warnings name the nearest known key: {logs}"
     );
+}
+
+#[test]
+fn retired_workflow_setting_uses_the_unknown_key_path() {
+    if !isolated("retired_workflow_setting_uses_the_unknown_key_path") {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("config roots");
+    let roots = ConfigRoots::new(
+        directory.path().join("global"),
+        directory.path().join("workspace"),
+    );
+    fs::create_dir_all(roots.workspace()).expect("workspace config directory");
+    let path = roots.workspace().join("config.toml");
+    let retired_key = ["auto", "ship"].join("_");
+    let dotted_key = format!("workflow.{retired_key}");
+    let body = format!("[workflow]\n{retired_key} = true\nbase_branch = \"agent-main\"\n");
+    fs::write(&path, body).expect("config file");
+
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Capture(buffer.clone()))
+        .with_ansi(false)
+        .finish();
+    let config = tracing::subscriber::with_default(subscriber, || {
+        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+    })
+    .expect("unknown workflow key does not prevent loading");
+    assert_eq!(config.snapshot.workflow_base_branch, "agent-main");
+
+    let logs = String::from_utf8(buffer.lock().expect("logs").clone()).expect("utf8");
+    assert!(
+        logs.lines()
+            .any(|line| line.contains("unknown config key") && line.contains(&dotted_key)),
+        "the retired setting uses the ordinary unknown-key warning: {logs}"
+    );
+    assert!(
+        !logs.contains("DEPRECATED_CONFIG_KEY_WARNING"),
+        "the retired setting no longer has a compatibility warning: {logs}"
+    );
+
+    let keys = orbit_config::unknown_config_keys_at(&path).expect("unknown-key diagnosis");
+    assert_eq!(
+        keys.iter().map(|key| key.key.as_str()).collect::<Vec<_>>(),
+        [dotted_key.as_str()]
+    );
+    for error in [
+        admit_config_key(&dotted_key).expect_err("config get refuses unknown key"),
+        admit_settable_config_key(&dotted_key).expect_err("config set refuses unknown key"),
+    ] {
+        assert!(
+            error.to_string().contains("unknown config key"),
+            "ordinary unknown-key refusal: {error}"
+        );
+    }
+    assert!(admit_config_key("workflow.base_branch").is_ok());
 }
 
 #[test]

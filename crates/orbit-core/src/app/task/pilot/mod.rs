@@ -69,6 +69,7 @@ mod post_deploy;
 mod prepare;
 mod promotion;
 mod recheck;
+mod request;
 mod skip;
 mod source;
 
@@ -80,13 +81,14 @@ use orbit_types::task::{CommentReceipt, TaskComment, TaskDecision, TaskHistoryEn
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::legacy_decisions;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::legacy_decision;
 use admission::pilot_native_hold_ignoring_pilot_skip;
 use assessment::{
-    SelectorCheck, ValidatedSelectors, contract_conflicts, normalize_evidence_gaps,
-    required_machine, required_os, retained_review_evidence, review_filed, reviewed_evidence_drops,
-    routing_os, unauthorized_missing_targets, user_facing_ui, validate_after_selectors,
+    OwnerMachineCheck, SelectorCheck, ValidatedSelectors, contract_conflicts, criteria_label,
+    explicit_owner_host_criteria, normalize_evidence_gaps, require_explicit_owner_machine,
+    required_machine, required_os, retained_review_evidence, reviewed_evidence_drops, routing_os,
+    unauthorized_missing_targets, user_facing_ui, validate_after_selectors,
     validate_recommendations,
 };
 use audit::persist_pilot_audit;
@@ -100,10 +102,11 @@ use reuse::task_pilot_scheduling_assessment;
 
 pub(crate) use admission::{
     HostOperationalHold, MachineRequirement, NativeOsHold, NativeOsRequirement,
-    OperatorValidationHold, OperatorValidationRequirement, PilotAdmissionHold,
-    load_backlog_handoff_rows, operator_validation_requirements, pilot_admission_hold,
-    pilot_admission_hold_from_row, pilot_admission_hold_in, pilot_admission_hold_with_audit,
-    pilot_hold_resolution, record_backlog_pilot_operator_handoffs, record_host_operational_hold,
+    OperatorValidationHold, OperatorValidationRequirement, OwnerHostClaimContext,
+    PilotAdmissionHold, explicit_owner_host_claim_hold, load_backlog_handoff_rows,
+    operator_validation_requirements, pilot_admission_hold, pilot_admission_hold_from_row,
+    pilot_admission_hold_in, pilot_admission_hold_with_audit, pilot_hold_resolution,
+    record_backlog_pilot_operator_handoffs, record_host_operational_hold,
     record_operator_validation_hold, record_pilot_admission_as_human,
     record_pilot_handoffs_from_rows, task_pilot_assessed,
 };
@@ -139,6 +142,10 @@ pub(crate) use promotion::{
     held_pilot_warnings, observe_held_pilot_warnings, observe_task_pilot_warning_findings,
     promotion_findings, recommendation_has_evidence, resident_promotion_assessment,
     warning_hold_findings,
+};
+pub(crate) use request::PilotRequestMode;
+pub use request::{
+    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
 };
 pub(crate) use reuse::{
     pilot_context_files_edit_history, pilot_requirement_edit_history,
@@ -240,20 +247,11 @@ pub(super) const PILOT_NORMALIZATIONS: &str = "pilot_normalizations";
 /// undecided. The note keeps the JSON text history views have always shown;
 /// readers take the run from the typed decision.
 pub(crate) fn unresolved_pilot_entry(run_id: &str, at: DateTime<Utc>) -> TaskHistoryEntry {
-    TaskHistoryEntry {
-        at,
-        by: SYSTEM_ACTOR_LABEL.to_string(),
-        event: UNRESOLVED_PILOT_EVENT.to_string(),
-        note: Some(json!({ "pilot_run_id": run_id }).to_string()),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::PilotUnresolved {
+    TaskHistoryEntry::new(at, SYSTEM_ACTOR_LABEL, UNRESOLVED_PILOT_EVENT)
+        .with_note(Some(json!({ "pilot_run_id": run_id }).to_string()))
+        .with_decision(Some(TaskDecision::PilotUnresolved {
             pilot_run_id: run_id.to_string(),
-        }),
-        surface: None,
-        caller: None,
-    }
+        }))
 }
 
 /// The run an undecided-pilot record names: its typed decision, or the JSON
@@ -267,7 +265,7 @@ pub(crate) fn unresolved_pilot_run_id(entry: &TaskHistoryEntry) -> Option<Cow<'_
             Some(Cow::Borrowed(pilot_run_id.as_str()))
         }
         Some(_) => None,
-        None => legacy_decisions::unresolved_pilot_note_run_id(entry).map(Cow::Owned),
+        None => legacy_decision::unresolved_pilot_note_run_id(entry).map(Cow::Owned),
     }
 }
 
@@ -299,14 +297,6 @@ pub(crate) fn latest_pilot_operation_id(comments: &[TaskComment]) -> Option<&str
     pilot_receipts(comments)
         .next()
         .map(|(_, receipt)| receipt.operation_id)
-}
-
-/// Whether `value` is 64 ASCII hex digits.
-///
-/// That is the shape of a pilot operation id. The no-target assessment
-/// marker stores its fingerprint in the same shape and uses this check.
-fn is_operation_id(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// Superseded task outcome whose object is `{task_id, outcome, reason, status, detail}`.

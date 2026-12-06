@@ -8,7 +8,8 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::agent::{AgentFacts, AgentQuery, AgentRole, Owner, Problem, agent_scorecard};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
@@ -167,9 +168,9 @@ fn unverified_finding(
     title: &str,
     relations: Vec<TaskRelation>,
 ) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "a defect the review job found".into(),
             task_type: Some(TaskType::Bug),
@@ -184,26 +185,26 @@ fn unverified_finding(
             .chain(relations)
             .collect(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 /// Move a fixture task to `status`, as its lifecycle would.
 fn settle_task(fixture: &Fixture, task_id: &str, status: TaskStatus) {
-    fixture
-        .runtime
-        .force_update_task_with_identity(
-            task_id,
-            TaskUpdateParams {
-                status: Some(status),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &fixture.runtime,
+        task_id,
+        TaskUpdateParams {
+            status: Some(status),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 /// A finding a review job filed from `filer`, with finding verification's

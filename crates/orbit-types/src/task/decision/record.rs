@@ -10,6 +10,7 @@ use super::{
     RecordedCrewAssignment, RecordedFinalRecovery,
 };
 use crate::task::{ContextFilesWidening, RegressionRiskMarks, TagsChanged};
+use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
 };
@@ -67,6 +68,14 @@ pub enum TaskDecision {
         operation_id: String,
         /// The typed hold handed off; the event names its kind.
         hold: Value,
+    },
+    /// An ordinary writer's edit to requirements or `context_files` that
+    /// followed a pilot assessment, recorded on the `pilot_requirements_edited`
+    /// or `pilot_context_files_edited` event. The event names the edited
+    /// field; freshness and re-pilot selection match the receipt id.
+    PilotAssessmentEdited {
+        /// Operation id of the pilot receipt the edit followed.
+        assessment_operation_id: String,
     },
     /// A task-pilot run finished without deciding about the task, recorded
     /// on the `task_pilot_unresolved` event. It holds the task until the
@@ -184,6 +193,11 @@ pub enum TaskDecision {
     /// [`CiRerunPlan::from_reservation_entry`](crate::workflow::CiRerunPlan::from_reservation_entry),
     /// which decodes entries written before it from their note.
     CiRerunReserved(Box<crate::workflow::CiRerunPlan>),
+    /// Verified merge evidence recorded on the `external_merge_settled` event
+    /// when a task settles to `done` from a merged pull request. Read it
+    /// through [`ExternalMergeSettlementEvidence::from_history_entry`], which
+    /// decodes legacy notes only when no decision is recorded.
+    ExternalMergeSettled(ExternalMergeSettlementEvidence),
 }
 
 /// Creation receipt of a task an auto-task job step minted.

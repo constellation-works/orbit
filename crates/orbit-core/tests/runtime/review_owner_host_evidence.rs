@@ -2,19 +2,23 @@
 //! settlement does, without accepting sandbox deferrals as execution.
 #![cfg(target_os = "linux")]
 
-use std::os::unix::fs::PermissionsExt;
-
+use orbit_core::app::task;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{HostEvidenceReason, REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 
 use super::review_before_landing::published;
 use super::review_gate_audit::Fixture;
 
 const COMMAND: &str = "cargo test -p orbit-exec --test probe confined::probe";
+
 const BROAD: &str = "cargo test -p orbit-exec --test probe confined";
+
 const ARTIFACT: &str = "evidence/owner-host.json";
+
 const LOG: &str = "evidence/owner-host.log.json";
+
 const PASS: &str = "echo \"OWNER_HOST_RAN $(git rev-parse HEAD)\"\n\
     echo 'test confined::probe ... ok'\n\
     echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n";
@@ -64,9 +68,7 @@ fn report(fixture: &Fixture) -> Value {
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
     serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -95,9 +97,7 @@ fn an_owner_landing_review_replays_its_bubblewrap_deferred_test() {
     assert!(ran.passed, "{ran:?}");
     assert_eq!(ran.command, COMMAND);
     let log: Value = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, LOG)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
             .unwrap()
             .unwrap()
             .content,
@@ -112,7 +112,9 @@ fn an_owner_landing_review_replays_its_bubblewrap_deferred_test() {
         "{log}"
     );
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Review
     );
 }
@@ -163,9 +165,7 @@ fn owner_landing_host_replay_preserves_refusals() {
             "{case}: nothing runs"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, LOG)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
                 .unwrap()
                 .is_none(),
             "{case}"
@@ -209,9 +209,7 @@ fn owner_landing_host_replay_preserves_refusals() {
         assert_eq!(refused.reason, Some(reason), "{command}: {refused:?}");
         assert!(refused.host_command.is_none(), "{command}: nothing runs");
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, LOG)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
                 .unwrap()
                 .is_none()
         );
@@ -255,21 +253,19 @@ fn owner_landing_host_runs_must_execute_and_pass() {
         assert!(!ran.passed, "{ran:?}");
         assert_eq!(ran.reason, Some(reason), "{ran:?}");
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, ARTIFACT)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, ARTIFACT)
                 .unwrap()
                 .is_none()
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, LOG)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
                 .unwrap()
                 .is_some()
         );
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             TaskStatus::Review
         );
     }
@@ -287,18 +283,17 @@ fn owner_landing_host_replay_refuses_candidate_and_task_drift() {
         let (fixture, _bin) = fixture(PASS);
         fixture.put_report(&report(&fixture));
         if case == "meaning" {
-            fixture
-                .runtime
-                .update_task_with_identity(
-                    &fixture.task_id,
-                    orbit_core::application::task::TaskUpdateParams {
-                        description: Some("The operator changed the task's intent".into()),
-                        ..Default::default()
-                    },
-                    Some("codex".into()),
-                    None,
-                )
-                .unwrap();
+            orbit_core::app::task::update_task_with_identity(
+                &fixture.runtime,
+                &fixture.task_id,
+                orbit_core::app::task::TaskUpdateParams {
+                    description: Some("The operator changed the task's intent".into()),
+                    ..Default::default()
+                },
+                Some("codex".into()),
+                None,
+            )
+            .unwrap();
         } else {
             if case == "tree" {
                 std::fs::write(
@@ -325,17 +320,13 @@ fn owner_landing_host_replay_refuses_candidate_and_task_drift() {
         };
         assert!(refused.contains(reason), "{case}: {refused}");
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, LOG)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
                 .unwrap()
                 .is_none(),
             "{case}"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, ARTIFACT)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, ARTIFACT)
                 .unwrap()
                 .is_none(),
             "{case}"

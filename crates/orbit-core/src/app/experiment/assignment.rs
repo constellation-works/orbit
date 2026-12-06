@@ -2,8 +2,9 @@
 //! so concurrent admissions and reweights cannot mix segments or surfaces.
 
 use super::definition::{ExperimentOverlay, PopulationFilter};
-use super::record::assign_experiments;
+use super::record::{AssignmentMode, assign_experiments};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::crew_pool;
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -26,7 +27,11 @@ pub(crate) fn admit_task_experiments(
     rt: &OrbitRuntime,
     task: &Task,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-    let enabled = rt.current_experiments_enabled();
+    let mode = if rt.current_experiments_enabled() {
+        AssignmentMode::AdmitEnabled
+    } else {
+        AssignmentMode::AdmitDisabled
+    };
     // Read before the store transaction: recovering a legacy crew's
     // provenance reads the task's history.
     let explicit_crew = task
@@ -40,8 +45,7 @@ pub(crate) fn admit_task_experiments(
             tx,
             &workspace,
             &task.id,
-            true,
-            enabled,
+            mode,
             &|records, existing, admitted| {
                 // The first enabled admission decided the population, even
                 // when nothing matched; the store keeps the same rule.
@@ -141,7 +145,7 @@ pub fn force_experiment_assignment(
     task_id: &str,
     arm: &str,
 ) -> Result<Vec<ExperimentAssignment>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status.is_terminal() {
         return Err(OrbitError::InvalidInput(
             "cannot assign an experiment to a terminal task".into(),
@@ -158,8 +162,7 @@ pub fn force_experiment_assignment(
             tx,
             &workspace,
             &task.id,
-            false,
-            true,
+            AssignmentMode::Forced,
             &|records, existing, _| {
                 let record = records
                     .iter()
@@ -268,9 +271,6 @@ fn experiment_surfaces(record: &ExperimentRecord) -> Result<BTreeSet<&'static st
         }
         if overlay.config.is_some() {
             surfaces.insert("config");
-        }
-        if overlay.memory.is_some() {
-            surfaces.insert("memory");
         }
     }
     Ok(surfaces)

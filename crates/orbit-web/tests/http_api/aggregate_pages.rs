@@ -1,5 +1,6 @@
 use chrono::Utc;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::TaskStatus;
@@ -23,14 +24,16 @@ fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, Path
     let runtime = OrbitRuntime::from_roots(global_root, &orbit_dir)
         .expect("build runtime")
         .with_actor(ActorIdentity::human("human"));
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &runtime,
+        TaskAddParams {
             title: format!("{name} task"),
             description: "seed".to_string(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
-        })
-        .expect("add task");
+        },
+    )
+    .expect("add task");
     (orbit_dir, repo_root)
 }
 
@@ -116,8 +119,9 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
                 .unwrap()
                 .with_actor(ActorIdentity::human("fixture"));
             std::fs::write(bravo_repo.join("ready.rs"), "fixture").unwrap();
-            bravo
-                .add_task(TaskAddParams {
+            task::add_task(
+                &bravo,
+                TaskAddParams {
                     title: "Idle ready work".into(),
                     description: "Ready work must remain visible without a drain".into(),
                     acceptance_criteria: vec!["The work is visible".into()],
@@ -126,8 +130,9 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
                     complexity: orbit_types::task::TaskComplexity::Medium,
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let mut drain = seed_run(
                 &alpha,
                 "jrun-fleet",
@@ -206,14 +211,16 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
             }
             // A waiting task gets a reason in the fleet, rather than looking
             // identical to an empty workspace.
-            bravo
-                .add_task(TaskAddParams {
+            task::add_task(
+                &bravo,
+                TaskAddParams {
                     title: "Needs preparation".into(),
                     description: "Incomplete task waits for preparation".into(),
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let waiting = json_ok(server.get("/api/fleet/drains"));
             let row = waiting["items"]
                 .as_array()
@@ -377,16 +384,13 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
                     ..Default::default()
                 }
             };
-            let blocker = bravo
-                .add_task(ready_task("Blocker", &bravo_repo, Vec::new()))
-                .unwrap();
-            alpha
-                .add_task(ready_task(
-                    "Dependent",
-                    &alpha_repo,
-                    vec![blocker.id.clone()],
-                ))
-                .unwrap();
+            let blocker =
+                task::add_task(&bravo, ready_task("Blocker", &bravo_repo, Vec::new())).unwrap();
+            task::add_task(
+                &alpha,
+                ready_task("Dependent", &alpha_repo, vec![blocker.id.clone()]),
+            )
+            .unwrap();
             let drain = seed_run(
                 &alpha,
                 "jrun-fleet-read-only",
@@ -432,17 +436,17 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
 
             // No read cache stands between the dependency's change and the row.
             for status in [TaskStatus::InProgress, TaskStatus::Review, TaskStatus::Done] {
-                bravo
-                    .update_task_as_human(
-                        &blocker.id,
-                        orbit_core::application::task::TaskUpdateParams {
-                            status: Some(status),
-                            execution_summary: Some("Fixture work finished".into()),
-                            ..Default::default()
-                        },
-                        "test operator".into(),
-                    )
-                    .unwrap();
+                task::update_task_as_human(
+                    &bravo,
+                    &blocker.id,
+                    orbit_core::app::task::TaskUpdateParams {
+                        status: Some(status),
+                        execution_summary: Some("Fixture work finished".into()),
+                        ..Default::default()
+                    },
+                    "test operator".into(),
+                )
+                .unwrap();
             }
             let released = json_ok(server.get("/api/fleet/drains"));
             assert_rows_match_readiness(&released);
@@ -868,18 +872,20 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
                 .expect("alpha runtime")
                 .with_actor(ActorIdentity::human("human"));
             for title in ["alpha newer", "alpha newest"] {
-                alpha
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &alpha,
+                    TaskAddParams {
                         title: title.to_string(),
                         description: "page".to_string(),
                         ..Default::default()
-                    })
-                    .expect("add task");
+                    },
+                )
+                .expect("add task");
             }
             let bravo = OrbitRuntime::from_roots(&global_root, &bravo_repo.join(".orbit"))
                 .expect("bravo runtime");
             let off_page = [&alpha, &bravo].map(|runtime| {
-                let tasks = runtime.list_tasks().expect("list tasks");
+                let tasks = task::list_tasks(runtime).expect("list tasks");
                 let seeded = tasks.iter().find(|task| task.description == "seed");
                 seeded.expect("seeded task").id.clone()
             });
@@ -971,15 +977,17 @@ fn aggregate_rows_classify_human_crews_per_owning_workspace() {
                 let runtime = OrbitRuntime::from_roots(&global, orbit_dir)
                     .expect("runtime")
                     .with_actor(ActorIdentity::human("human"));
-                let task = runtime
-                    .add_task(TaskAddParams {
+                let task = task::add_task(
+                    &runtime,
+                    TaskAddParams {
                         title: "ops backlog".into(),
                         description: "assigned to ops".into(),
                         status: Some(TaskStatus::Backlog),
                         crew: Some("ops".into()),
                         ..Default::default()
-                    })
-                    .expect("add ops task");
+                    },
+                )
+                .expect("add ops task");
                 ids.push(task.id);
             }
             write_registry(&global, &[("alpha", &alpha_repo), ("bravo", &bravo_repo)]);
@@ -1142,17 +1150,19 @@ fn task_detail_under_all_resolves_the_owning_workspace() {
             let (alpha_orbit, alpha_repo) = seed_workspace(&global, tmp.path(), "alpha");
             let (bravo_orbit, bravo_repo) = seed_workspace(&global, tmp.path(), "bravo");
             let add = |orbit_dir: &Path, title: &str, status: TaskStatus| {
-                OrbitRuntime::from_roots(&global, orbit_dir)
-                    .expect("runtime")
-                    .with_actor(ActorIdentity::human("human"))
-                    .add_task(TaskAddParams {
+                task::add_task(
+                    &OrbitRuntime::from_roots(&global, orbit_dir)
+                        .expect("runtime")
+                        .with_actor(ActorIdentity::human("human")),
+                    TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),
                         status: Some(status),
                         ..Default::default()
-                    })
-                    .expect("add task")
-                    .id
+                    },
+                )
+                .expect("add task")
+                .id
             };
             let alpha_id = add(&alpha_orbit, "alpha backlog", TaskStatus::Backlog);
             let bravo_done = add(&bravo_orbit, "bravo finished", TaskStatus::Done);
@@ -1223,7 +1233,7 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
             // workspace then needs a logical owner. Create the identity before
             // any task is minted so the owned and replica stores agree with
             // the host's task prefix.
-            orbit_registry::ensure_machine_identity(&global, || {
+            orbit_registry::ensure_machine_identity(&orbit_common::Env::capture(), &global, || {
                 Ok(orbit_registry::NewMachineIdentity {
                     name: "http-fixture".into(),
                     task_prefix: "HF".into(),
@@ -1315,18 +1325,22 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     .iter()
                     .find(|checkout| checkout.workspace_id == workspace_id)
                     .expect("checkout");
-                orbit_cmd::test_support::open_registered_checkout(&global, workspace, checkout)
+                task::add_task(
+                    &orbit_cmd::test_support::open_registered_checkout(
+                        &global, workspace, checkout,
+                    )
                     .map(orbit_core::composition::Opening::into_runtime)
                     .expect("open registered checkout")
-                    .with_actor(ActorIdentity::human("human"))
-                    .add_task(TaskAddParams {
+                    .with_actor(ActorIdentity::human("human")),
+                    TaskAddParams {
                         title: title.into(),
                         description: "owned by one workspace".into(),
                         status: Some(TaskStatus::Backlog),
                         ..Default::default()
-                    })
-                    .expect("add task")
-                    .id
+                    },
+                )
+                .expect("add task")
+                .id
             };
             let alpha_id = add(&registry, "alpha", "alpha backlog");
             let replica_id = add(&registry, "bravo", "replica only");

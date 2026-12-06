@@ -28,6 +28,8 @@ import tomllib
 from collections import namedtuple
 from pathlib import Path
 
+from rust_source import mask_source
+
 SCHEMA_VERSION = 1
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "scripts/too-many-arguments-baseline.json"
@@ -39,68 +41,10 @@ ALLOW_DIRECTIVES = frozenset(("allow", "expect"))
 # Rust attributes, since Cargo's `[lints.rust] warnings` does not reach Clippy.
 COVERING_LINT_NAMES = frozenset(("too_many_arguments", "complexity", "all"))
 
-TOKEN = re.compile(r"//|/\*|(?<!\w)[bc]?r(#*)\"|\"|'")
-CHAR_LITERAL = re.compile(r"'(?:\\(?:u\{[^}\n]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
-STRING_CLOSE = re.compile(r"\\[\s\S]|\"")
-BLOCK_DELIMITER = re.compile(r"/\*|\*/")
 ATTR_TOKEN = re.compile(r"[A-Za-z_]\w*|::|[()\[\],=]|\S")
 
 AttributeHit = namedtuple("AttributeHit", "path line directive lint inner")
 ManifestViolation = namedtuple("ManifestViolation", "path table lint")
-
-
-def _blank(text):
-    return re.sub(r"[^\n]", " ", text)
-
-
-def _block_comment_end(text, start):
-    depth = 0
-    for match in BLOCK_DELIMITER.finditer(text, start):
-        depth += 1 if match.group() == "/*" else -1
-        if depth == 0:
-            return match.end()
-    return len(text)
-
-
-def _string_end(text, start):
-    for match in STRING_CLOSE.finditer(text, start):
-        if match.group() == '"':
-            return match.end()
-    return len(text)
-
-
-def mask_source(text):
-    """Blank comments and literals, keeping every offset and newline."""
-    pieces = []
-    pos = 0
-    while True:
-        match = TOKEN.search(text, pos)
-        if match is None:
-            break
-        pieces.append(text[pos:match.start()])
-        token = match.group(0)
-        if token == "//":
-            end = text.find("\n", match.end())
-            end = len(text) if end == -1 else end
-        elif token == "/*":
-            end = _block_comment_end(text, match.start())
-        elif match.group(1) is not None:
-            terminator = '"' + match.group(1)
-            close = text.find(terminator, match.end())
-            end = len(text) if close == -1 else close + len(terminator)
-        elif token == '"':
-            end = _string_end(text, match.end())
-        else:
-            char = CHAR_LITERAL.match(text, match.start())
-            if char is None:
-                pieces.append("'")
-                pos = match.end()
-                continue
-            end = char.end()
-        pieces.append(_blank(text[match.start():end]))
-        pos = end
-    pieces.append(text[pos:])
-    return "".join(pieces)
 
 
 def _find_closing_bracket(text, open_index):

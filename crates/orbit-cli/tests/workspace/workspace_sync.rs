@@ -98,11 +98,11 @@ fn workspace_sync_upgrades_previous_release_automation_with_provenance_intact() 
         let old_auto: Value = serde_json::from_slice(&read(&auto_manifest)).unwrap();
         assert_eq!(
             old_routine["assets"]["task_pilot"],
-            sha256_hex(&read(&routine))
+            sha256_hex(read(&routine))
         );
         assert_eq!(
             old_auto["assets"]["friction-curation"],
-            sha256_hex(&read(&auto_task))
+            sha256_hex(read(&auto_task))
         );
         if operator_edit {
             // Routine opt-in and an auto-task's handwritten schedule are
@@ -168,7 +168,7 @@ fn workspace_sync_upgrades_previous_release_automation_with_provenance_intact() 
             old_routine["routineProvenance"]["task_pilot"]["templateDigest"],
             "upgrade records the new template provenance"
         );
-        assert_eq!(provenance["renderedDigest"], sha256_hex(&read(&routine)));
+        assert_eq!(provenance["renderedDigest"], sha256_hex(read(&routine)));
         assert_eq!(
             migrated["assets"]["task_pilot"],
             provenance["renderedDigest"]
@@ -186,7 +186,7 @@ fn workspace_sync_upgrades_previous_release_automation_with_provenance_intact() 
             );
             assert_eq!(
                 migrated_auto["assets"]["friction-curation"],
-                sha256_hex(&read(&auto_task)),
+                sha256_hex(read(&auto_task)),
                 "migration records the current managed body's digest"
             );
             assert!(
@@ -229,7 +229,7 @@ fn workspace_sync_upgrades_previous_release_automation_with_provenance_intact() 
             );
             assert_eq!(
                 migrated_auto["assets"]["friction-curation"],
-                sha256_hex(&read(&auto_task))
+                sha256_hex(read(&auto_task))
             );
         }
         assert!(

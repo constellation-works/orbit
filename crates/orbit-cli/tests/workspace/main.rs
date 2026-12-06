@@ -23,7 +23,13 @@ mod isolated_test;
 #[path = "../support/routine_runs.rs"]
 mod routine_runs;
 /// The CLI's short UTC time form, so expected human text follows the clock.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "host_routing, the only short_utc_str caller, is Unix-only"
+    )
+)]
 #[path = "../../src/output/common/timestamp.rs"]
 mod short_time;
 #[cfg(unix)]

@@ -2,17 +2,16 @@
 //! leaves the index and worktree as they are [ORB-15314].
 
 use orbit_common::OrbitError;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::super::git::{git_output, git_output_with_env};
 use super::author::{GitAuthor, reviewer_author};
 use super::scope::{
     NewPathPolicy, exact_delivery_paths, irregular_candidate_paths, task_candidate_paths,
     validate_claim_new_paths,
 };
-
-/// Name of the scratch index, under the worktree's private Git directory.
-const SCRATCH_INDEX: &str = "orbit-detached-repair.index";
+use crate::executor::automation::vcs::git::{
+    git_output, git_output_with_env, working_tree_snapshot,
+};
 
 /// Commit every uncommitted change in `workspace_path`, new files included,
 /// as one commit whose sole parent is `HEAD`, authored by the reviewer of
@@ -95,6 +94,44 @@ fn commit_detached(
     message: &str,
     paths: Option<&[String]>,
 ) -> Result<Option<String>, OrbitError> {
+    let tree = working_tree_snapshot(process_env, workspace_path, paths)?;
+    commit_tree_detached(
+        process_env,
+        workspace_path,
+        author,
+        message,
+        &tree,
+        paths.is_some(),
+    )
+}
+
+/// [`commit_worktree_detached`] for a caller that already built the working
+/// tree's snapshot tree (see
+/// [`working_tree_snapshot`](super::super::git::working_tree_snapshot)), so
+/// the worktree is not staged a second time.
+pub(in crate::executor::automation::vcs) fn commit_snapshot_detached(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    reviewer_model: Option<&str>,
+    message: &str,
+    tree: &str,
+) -> Result<Option<String>, OrbitError> {
+    let author = reviewer_model
+        .map(reviewer_author)
+        .unwrap_or_else(GitAuthor::orbit);
+    commit_tree_detached(process_env, workspace_path, &author, message, tree, false)
+}
+
+/// Commit `tree` over `HEAD` as a detached commit; `None` when it is
+/// `HEAD`'s own tree. `claimed` re-checks the immutable snapshot's new paths.
+fn commit_tree_detached(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+    author: &GitAuthor,
+    message: &str,
+    tree: &str,
+    claimed: bool,
+) -> Result<Option<String>, OrbitError> {
     let head = git_output(
         process_env,
         workspace_path,
@@ -105,49 +142,19 @@ fn commit_detached(
         workspace_path,
         &["rev-parse", "--verify", "HEAD^{tree}"],
     )?;
-    let index = scratch_index(process_env, workspace_path)?;
-    let index_env = index.to_string_lossy().into_owned();
-    let staged = (|| {
-        let scratch = [("GIT_INDEX_FILE", index_env.as_str())];
-        git_output_with_env(
-            process_env,
-            workspace_path,
-            &["read-tree", "HEAD"],
-            &scratch,
-        )?;
-        if let Some(paths) = paths {
-            let mut args = vec!["--literal-pathspecs", "add", "--all", "--"];
-            args.extend(paths.iter().map(String::as_str));
-            git_output_with_env(process_env, workspace_path, &args, &scratch)?;
-        } else {
-            git_output_with_env(
-                process_env,
-                workspace_path,
-                &["add", "--all", "--", "."],
-                &scratch,
-            )?;
-        }
-        git_output_with_env(process_env, workspace_path, &["write-tree"], &scratch)
-    })();
-    if let Err(error) = std::fs::remove_file(&index)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(index = %index.display(), %error, "scratch index left behind");
-    }
-    let tree = staged?;
     if tree == head_tree {
         return Ok(None);
     }
-    if paths.is_some() {
+    if claimed {
         // Re-check the immutable snapshot: even a path that changed type
         // during staging must never publish a symlink or gitlink.
-        validate_claim_new_paths(process_env, workspace_path, &[], &head, &tree)?;
+        validate_claim_new_paths(process_env, workspace_path, &[], &head, tree)?;
     }
     let committer = GitAuthor::orbit();
     let commit = git_output_with_env(
         process_env,
         workspace_path,
-        &["commit-tree", &tree, "-p", &head, "-m", message],
+        &["commit-tree", tree, "-p", &head, "-m", message],
         &[
             ("GIT_AUTHOR_NAME", author.name()),
             ("GIT_AUTHOR_EMAIL", author.email()),
@@ -156,22 +163,4 @@ fn commit_detached(
         ],
     )?;
     Ok(Some(commit))
-}
-
-/// The scratch index path, absolute: `--git-path` answers relative to the
-/// worktree when its Git directory is inside it.
-fn scratch_index(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-) -> Result<PathBuf, OrbitError> {
-    let path = PathBuf::from(git_output(
-        process_env,
-        workspace_path,
-        &["rev-parse", "--git-path", SCRATCH_INDEX],
-    )?);
-    Ok(if path.is_absolute() {
-        path
-    } else {
-        workspace_path.join(path)
-    })
 }

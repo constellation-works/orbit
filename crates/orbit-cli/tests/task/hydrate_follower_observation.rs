@@ -20,7 +20,9 @@ use std::time::Duration;
 use super::isolated_test;
 
 const LEAF_RUN: &str = "jrun-hydrate-orphan";
+
 const DRAIN_RUN: &str = "follower-drain";
+
 const REQUEST_ID: &str = "hydrate-observation";
 
 struct ObservingSsh {
@@ -408,6 +410,7 @@ fn federated(
     FederatedMcpHost::new(
         vec![Destination::ssh("owner-ssh", owner_machine)],
         std::sync::Arc::new(SshDestinationProbe::new(
+            &orbit_common::Env::capture(),
             follower_machine.to_string(),
             Duration::from_secs(60),
             Duration::from_secs(60),

@@ -16,6 +16,7 @@ use super::crew_window::{
 };
 use super::entries::{PullLeafClaim, RefusedPullSettlement};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::{ClaimedLeafStage, DrainClaimedLeaf};
 
 /// The admissions a pull drain carries that still hold a slot: every one
@@ -419,7 +420,7 @@ pub(crate) fn crew_window_from(
         .and_then(|run| run.input)
         .unwrap_or(serde_json::Value::Null);
     let allowlist = rt.crew_allowlist_from_input(&input)?;
-    let gate = rt.provider_limit_gate(now);
+    let gate = task::provider_limit_gate(rt, now);
     for crew in rt.settings().crews().values() {
         if excluded.iter().any(|exclusion| exclusion.crew == crew.name) {
             continue;
@@ -495,7 +496,7 @@ pub(crate) fn crew_window_from(
     // `static` nothing is reported, so admission and offer order are
     // unchanged.
     let usage_pressure = if rt.provider_limit_policy().usage_pressure.applies() {
-        let read = rt.usage_pressure_read(now);
+        let read = task::usage_pressure_read(rt, now);
         let mut crews: Vec<_> = rt
             .settings()
             .crews()

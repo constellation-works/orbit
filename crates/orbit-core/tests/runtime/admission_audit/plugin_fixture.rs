@@ -1,14 +1,12 @@
 //! Shared plugin fixtures: a real Orbit root, and plugin directories written
 //! outside it so `add` exercises the ordinary global-install path.
 
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-
-use orbit_types::tool::{McpCapability, ToolSessionContext};
 use tempfile::TempDir;
-
-use orbit_core::runtime::OrbitRuntime;
 
 const ISOLATED_CHILD_ENV: &str = "ORBIT_TEST_PLUGIN_FIXTURE_CHILD";
 

@@ -3,15 +3,10 @@
 //! ordinary failure handling instead of leaving it in an unresumable hold.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_core::app::run::JobRunListParams;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
@@ -20,10 +15,16 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::{DeliveryRefusal, PipelineState};
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::dispatch_admission::{PressureProbe, isolated};
 
 const JOB: &str = "origin_fetch_fixture";
+
 const ORIGIN_UNAVAILABLE_CODE: &str = "delivery_origin_unavailable";
 
 #[test]
@@ -127,7 +128,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         JobRunState::Success
     );
     assert_eq!(
-        runtime.get_task(&admitted[0].0).unwrap().status,
+        task::get_task(&runtime, &admitted[0].0).unwrap().status,
         TaskStatus::InProgress
     );
 
@@ -148,7 +149,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        runtime.get_task(&admitted[0].0).unwrap().status,
+        task::get_task(&runtime, &admitted[0].0).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -163,7 +164,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        runtime.get_task(&auth_task).unwrap().status,
+        task::get_task(&runtime, &auth_task).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -179,7 +180,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         Some(ORIGIN_UNAVAILABLE_CODE)
     );
     assert_eq!(
-        runtime.get_task(&missing_task).unwrap().status,
+        task::get_task(&runtime, &missing_task).unwrap().status,
         TaskStatus::Backlog
     );
 
@@ -304,17 +305,19 @@ fn write_setup_job(path: &Path) {
 }
 
 fn add_backlog_task(runtime: &OrbitRuntime, index: usize) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    orbit_core::app::task::add_task(
+        runtime,
+        TaskAddParams {
             title: format!("Origin outage fixture {index}"),
             description: "A task admitted through worktree setup.".into(),
             plan: "1. Set up the task worktree.".into(),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn submit_setup_run(runtime: &OrbitRuntime, task_id: &str, run_id: &str, base: &str) -> String {
@@ -350,7 +353,7 @@ fn assert_origin_hold(
         run.steps[0]
     );
     assert_eq!(
-        runtime.get_task(task_id).unwrap().status,
+        task::get_task(runtime, task_id).unwrap().status,
         TaskStatus::Backlog
     );
     run

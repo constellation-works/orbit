@@ -5,51 +5,10 @@ use orbit_types::workflow::{
     PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure, PrAutoFixReadDeferral,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 use super::super::super::push::record_published_pr_head;
-use super::super::super::retry_lineage::{LineageStep, LineageStop, RetryLineage};
 use super::{admission, verdict};
 use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
-
-/// A resume has a new execution identity while successful push checkpoints
-/// retain the source head. Only the host's durable, same-job retry ancestry
-/// transfers repair authority; input/checkpoint claims do not supply it.
-/// Direct activity calls without a stored run retain current-run authority.
-pub(super) fn repair_ledger_runs<H: RunLifecycle + ?Sized>(
-    host: &H,
-    run_id: &str,
-) -> Result<BTreeSet<String>, OrbitError> {
-    let mut runs = BTreeSet::from([run_id.to_string()]);
-    let Some(current) = host.get_job_run(run_id)? else {
-        return Ok(runs);
-    };
-    if current.run_id != run_id {
-        return Err(OrbitError::Execution(
-            "auto_fix: execution identity differs; refusing inherited repair authority".into(),
-        ));
-    }
-    let mut lineage = RetryLineage::same_job(&current).checking_identity();
-    let refusal = loop {
-        match lineage.step(host)? {
-            LineageStep::Ancestor(parent_id, _) => {
-                if !runs.insert(parent_id) {
-                    break "cyclic retry lineage";
-                }
-            }
-            LineageStep::Stop(LineageStop::Root) => return Ok(runs),
-            LineageStep::Stop(LineageStop::Cycle) => break "cyclic retry lineage",
-            LineageStep::Stop(LineageStop::Missing(_)) => break "retry ancestor is missing",
-            LineageStep::Stop(LineageStop::CrossJob { .. } | LineageStop::IdentityMismatch) => {
-                break "retry ancestor identity differs";
-            }
-            LineageStep::Stop(LineageStop::Bound) => break "retry lineage exceeds its bound",
-        }
-    };
-    Err(OrbitError::Execution(format!(
-        "auto_fix: {refusal}; refusing inherited repair authority"
-    )))
-}
 
 /// Retain the failed and passing exact-head evidence before refreshing.
 pub(in crate::executor::automation::vcs::pr) fn record_landed_repair<

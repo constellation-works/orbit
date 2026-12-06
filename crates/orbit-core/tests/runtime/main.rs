@@ -45,6 +45,7 @@ macro_rules! scenario_table {
         }
     };
 }
+
 pub(crate) use scenario_table;
 
 // Every top-level module in this directory, declared by hand. The guard test below
@@ -80,7 +81,6 @@ mod codebase_regressions;
 mod codebase_related;
 mod config_settings;
 mod crew_accounts;
-mod crew_memory;
 mod decision_channel;
 mod decision_precedent;
 mod decision_raise;
@@ -157,6 +157,7 @@ mod resident_authority;
 mod resident_cycle;
 mod resident_digest;
 mod resident_metrics;
+mod resident_seat;
 mod resource_profiles;
 mod resume_ownership;
 mod retired_stubs;

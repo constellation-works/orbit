@@ -6,6 +6,17 @@ mod managed_run;
 
 mod posting;
 
+use orbit_core::adapter::command::ToolEntryPoint;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::Recovery;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::ExecutionLocation;
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::tool::{McpCapability, ToolSessionContext, WorkerInvocation};
+use serde_json::{Value, json};
 use std::path::Path;
 
 #[cfg(unix)]
@@ -16,20 +27,10 @@ use managed_run::{
     managed_notice_mutations_follow_the_host_attested_activity,
     managed_run_notice_authority_preserves_fail_closed_rejections,
 };
-use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
-use orbit_engine::Dispatch;
-use orbit_engine::Recovery;
-use orbit_engine::RunLifecycle;
-use orbit_types::task::ExecutionLocation;
-use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::tool::{McpCapability, ToolSessionContext, WorkerInvocation};
 use posting::{
     lost_reply_retries_bypass_a_reached_post_rate_only_for_the_latest_request,
     lost_reply_retries_preserve_editor_and_corroborator_state, post_parse_refusals_come_from_core,
 };
-use serde_json::{Value, json};
 
 /// Synthetic worker credential. The macOS guard refuses `claude` unless
 /// `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` reaches the provider
@@ -77,6 +78,20 @@ fn activity_resolved_tools(
 }
 
 #[cfg(unix)]
+/// `runtime` with the synthetic worker credential in its caller snapshot. A
+/// runtime reads its child environment from the snapshot it was built with, so
+/// a variable set in the process environment afterwards never reaches the
+/// macOS guard. The process environment itself is left alone.
+fn runtime_with_worker_credential(runtime: &OrbitRuntime) -> OrbitRuntime {
+    let caller = orbit_common::Env::capture();
+    let env = orbit_common::Env::from_vars(caller.vars().chain([(
+        std::ffi::OsStr::new("CLAUDE_CODE_OAUTH_TOKEN"),
+        std::ffi::OsStr::new(FIXTURE_CLAUDE_WORKER_TOKEN),
+    )]));
+    orbit_core::test_support::with_runtime_env(runtime.clone(), env)
+}
+
+#[cfg(unix)]
 /// The deny list the child of one shipped activity receives from the real CLI
 /// dispatcher. A fixture provider records the `ORBIT_ACTIVITY_TOOLS_DENY` it
 /// was launched with, so the claimed-mode additions, granted-tool lifts and
@@ -84,13 +99,11 @@ fn activity_resolved_tools(
 fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> Vec<String> {
     use std::os::unix::fs::PermissionsExt as _;
 
-    // The fixture carries its own synthetic worker credential, so the macOS
-    // tokenless-Claude guard passes with neither real variable in the parent
-    // environment. Same class as ORB-15247; the production guard is unchanged.
-    let _credential = orbit_common::test_env::scoped([(
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        Some(FIXTURE_CLAUDE_WORKER_TOKEN),
-    )]);
+    // The fixture carries its own synthetic worker credential in the runtime's
+    // caller snapshot, so the macOS tokenless-Claude guard passes with neither
+    // real variable in the parent environment. Same class as ORB-15247; the
+    // production guard is unchanged.
+    let runtime = &runtime_with_worker_credential(runtime);
     let recorded = root.join(format!("{activity}.deny"));
     let bin = root.join(format!("{activity}-provider"));
     std::fs::write(
@@ -110,12 +123,7 @@ fn dispatched_deny_list(runtime: &OrbitRuntime, root: &Path, activity: &str) -> 
     executor.spec.command = Some(bin.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let yaml = std::fs::read_to_string(assets.join(format!("activities/{activity}.yaml"))).unwrap();
     let asset = orbit_engine::activity_job::load_activity_asset(&yaml).unwrap();
@@ -228,14 +236,16 @@ fn refused(result: Result<Value, String>, code: &str) {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn notice_audit(runtime: &OrbitRuntime, status: AuditEventStatus) -> usize {

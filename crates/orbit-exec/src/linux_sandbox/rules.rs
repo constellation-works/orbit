@@ -1,7 +1,12 @@
+use orbit_common::OrbitError;
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use regex::Regex;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 
-use super::*;
+use super::write_grants::{compile_rule_regex, render_glob_path};
 
 /// The existing paths each glob rule body matches, keyed by that body.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,10 +42,11 @@ pub(super) type GlobMatches<'a> = BTreeMap<&'a str, BTreeSet<GlobMatch>>;
 pub(super) fn positive_mount_roots(
     profile: &ResolvedFsProfile,
     expanded: &GlobMatches<'_>,
+    scope: Option<&WorkspaceWriteScope>,
 ) -> Result<Vec<PathBuf>, OrbitError> {
     let mut roots = BTreeSet::new();
     for rule in profile.modify.iter().filter(|rule| !rule.starts_with('!')) {
-        for root in mount_paths_for_rule(rule, false, expanded)? {
+        for root in mount_paths_for_rule(rule, false, expanded, scope)? {
             roots.insert(root);
         }
     }
@@ -53,13 +59,18 @@ pub(super) fn mount_paths_for_rule(
     rule: &str,
     require_match: bool,
     expanded: &GlobMatches<'_>,
+    scope: Option<&WorkspaceWriteScope>,
 ) -> Result<Vec<PathBuf>, OrbitError> {
+    let scoped = scope.filter(|scope| scope.contains_rule(rule));
     if is_exact_or_subtree(rule) {
         let root = rule.strip_suffix("/**").unwrap_or(rule);
         if !Path::new(root).exists() && !require_match {
             return Ok(Vec::new());
         }
         let path = canonical_existing(Path::new(root), "sandbox mount")?;
+        if let Some(scope) = scoped {
+            validate_write_resolution(scope, Path::new(root), &path)?;
+        }
         return Ok(vec![path]);
     }
     let matches = expanded.get(rule).ok_or_else(|| {
@@ -72,16 +83,62 @@ pub(super) fn mount_paths_for_rule(
             "linux-bwrap modify rule `{rule}` has no existing path to mount"
         )));
     }
-    let paths: Vec<PathBuf> = matches
-        .iter()
-        .filter_map(|entry| entry.target.resolved().map(Path::to_path_buf))
-        .collect();
+    let mut paths = Vec::new();
+    let matcher = scoped.map(|_| compile_rule_regex(rule)).transpose()?;
+    for entry in matches {
+        let Some(path) = entry.target.resolved() else {
+            continue;
+        };
+        if let Some(scope) = scoped {
+            validate_write_resolution(scope, &entry.entry, path)?;
+            if matcher
+                .as_ref()
+                .is_some_and(|regex| !regex.is_match(&render_glob_path(path)))
+            {
+                return Err(OrbitError::PolicyDenied(format!(
+                    "workspace write grant `{rule}` does not cover `{}`",
+                    path.display()
+                )));
+            }
+        }
+        paths.push(path.to_path_buf());
+    }
     if require_match && paths.is_empty() {
         return Err(OrbitError::InvalidInput(format!(
             "linux-bwrap modify rule `{rule}` matches only dangling links, so it has no existing path to mount"
         )));
     }
     Ok(paths)
+}
+
+pub(super) fn validate_workspace_write_prefixes(
+    profile: &ResolvedFsProfile,
+    scope: &WorkspaceWriteScope,
+) -> Result<(), OrbitError> {
+    for rule in profile
+        .modify
+        .iter()
+        .filter(|rule| scope.contains_rule(rule))
+    {
+        let prefix = static_prefix(rule);
+        let physical = orbit_common::fs::physical::resolve_symlinks(&prefix)?;
+        validate_write_resolution(scope, &prefix, &physical)?;
+    }
+    Ok(())
+}
+
+fn validate_write_resolution(
+    scope: &WorkspaceWriteScope,
+    entry: &Path,
+    physical: &Path,
+) -> Result<(), OrbitError> {
+    if scope.allows_resolution(entry, physical) {
+        return Ok(());
+    }
+    Err(OrbitError::PolicyDenied(format!(
+        "workspace write grant `{}` does not retain its authorized physical path",
+        entry.display()
+    )))
 }
 
 pub(super) fn is_narrow_reallow(prior_rules: &[String], rule: &str) -> bool {

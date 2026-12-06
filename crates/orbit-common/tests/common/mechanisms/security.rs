@@ -9,7 +9,8 @@ use orbit_common::security::operator_env::{
     SecretFileError, parse_env_text, read_env_file, read_secret_file,
 };
 use orbit_common::security::redaction::{
-    is_high_confidence_single_token_credential, redact_all, redact_all_json_with_keys,
+    argv_redactor, is_high_confidence_single_token_credential, redact_all,
+    redact_all_json_with_keys, redact_secret_values_text, redact_secret_values_with_redactor,
     redact_sensitive_env_text,
 };
 use orbit_common::security::release::{TrustedReleaseKey, verify_checksum_signature};
@@ -382,6 +383,411 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
             redact_sensitive_env_text("prefix realistic-credential-value-a8b92c6d suffix"),
             "prefix [REDACTED_ENV] suffix",
             "credential still scrubbed: {name}"
+        );
+    }
+}
+
+#[test]
+fn explicit_values_cover_overlapping_original_spans() {
+    for values in [vec!["abcd", "cdef"], vec!["cdef", "abcd", "abcd"]] {
+        let secrets: Vec<String> = values.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            redact_secret_values_text("before abcdef after", &secrets),
+            "before [REDACTED] after"
+        );
+    }
+
+    assert_eq!(
+        redact_secret_values_text("before éééé after", &["ééé".to_owned()]),
+        "before [REDACTED] after"
+    );
+
+    let value = "line\nquote\"\u{7}";
+    let json = serde_json::to_string(value).unwrap();
+    let debug = format!("{value:?}");
+    for form in [value, &json[1..json.len() - 1], &debug[1..debug.len() - 1]] {
+        assert_eq!(
+            redact_secret_values_text(&format!("before {form} after"), &[value.to_owned()]),
+            "before [REDACTED] after"
+        );
+    }
+}
+
+#[test]
+fn explicit_values_keep_adjacent_matches_as_separate_markers() {
+    let secrets = ["abc".to_owned(), "def".to_owned()];
+    assert_eq!(
+        redact_secret_values_text("abcdef", &secrets),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("xabcdefy", &secrets),
+        "x[REDACTED][REDACTED]y"
+    );
+}
+
+#[test]
+fn explicit_values_collapse_dense_overlaps_across_variants() {
+    // Every offset in the run starts an occurrence of each variant.
+    let text = format!("x{}y", "a".repeat(64));
+    let secrets: Vec<String> = ["a", "aa", "aaaa"].into_iter().map(str::to_owned).collect();
+    assert_eq!(redact_secret_values_text(&text, &secrets), "x[REDACTED]y");
+}
+
+#[test]
+fn explicit_values_advance_past_multibyte_characters_when_overlapping() {
+    assert_eq!(
+        redact_secret_values_text("a€€€b", &["€€".to_owned()]),
+        "a[REDACTED]b"
+    );
+}
+
+#[test]
+fn explicit_value_masking_exposes_adjacent_credential_boundary() {
+    let secrets = ["prefix".to_owned()];
+    let long_key = format!("sk-{}", "a".repeat(24));
+    let stdout = format!("prefix{long_key}");
+    assert_eq!(
+        redact_secret_values_text(&stdout, &secrets),
+        "[REDACTED][REDACTED_SECRET]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor("prefixsk-short99", &secrets, argv_redactor()),
+        "[REDACTED][REDACTED_API_KEY]"
+    );
+}
+
+#[test]
+fn explicit_value_masking_masks_boundary_exposed_credentials_containing_inner_literals() {
+    let api_key_secrets = ["prefix".to_owned(), "foo".to_owned()];
+    for raw in [
+        "prefixapi_key=foosecret99",
+        "prefixapiKey=abc_foo_secret99",
+        "prefixserviceApiKey=secretfoo",
+    ] {
+        let key = raw
+            .strip_prefix("prefix")
+            .unwrap()
+            .split('=')
+            .next()
+            .unwrap();
+        assert_eq!(
+            redact_secret_values_text(raw, &api_key_secrets),
+            format!("[REDACTED]{key}=[REDACTED]"),
+            "boundary-exposed assignment with inner literal: {raw}"
+        );
+    }
+    assert_eq!(
+        redact_secret_values_text("prefix[api_key=abcfoosecret99] after", &api_key_secrets),
+        "[REDACTED][api_key=[REDACTED]] after"
+    );
+    assert_eq!(
+        redact_secret_values_text(r#"{"msg":"prefixapi_key=foosecret99"}"#, &api_key_secrets),
+        r#"{"msg":"[REDACTED]api_key=[REDACTED]"}"#
+    );
+    assert_eq!(
+        redact_secret_values_text("xapi_key=xsecret99", &["x".to_owned()]),
+        "[REDACTED]api_key=[REDACTED]"
+    );
+
+    let sk_secrets = ["prefix".to_owned(), "secret".to_owned()];
+    let sk_input = "prefixsk-abcde_secret_123456789012345";
+    assert_eq!(
+        redact_secret_values_text(sk_input, &sk_secrets),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor(sk_input, &sk_secrets, argv_redactor()),
+        "[REDACTED][REDACTED]"
+    );
+
+    // A long inner literal still satisfies the 20-char http_default floor on
+    // the original token, while a short token expanded by `[REDACTED]` does not.
+    assert_eq!(
+        redact_secret_values_text(
+            "prefixsk-secret12345678901234_tail",
+            &["prefix".to_owned(), "secret12345678901234".to_owned()],
+        ),
+        "[REDACTED][REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("xsk-abcde_x_123456789012345", &["x".to_owned()]),
+        "[REDACTED][REDACTED]"
+    );
+    let short_sk = "prefixsk-a_b_c_12345";
+    let short_secrets = ["prefix".to_owned(), "a".to_owned(), "b".to_owned()];
+    assert_eq!(
+        redact_secret_values_text(short_sk, &short_secrets),
+        "[REDACTED]sk-[REDACTED]_[REDACTED]_c_12345"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor(short_sk, &short_secrets, argv_redactor()),
+        "[REDACTED][REDACTED]"
+    );
+}
+
+#[test]
+fn explicit_value_masking_ignores_literal_marker_text_in_original_input() {
+    let secrets = ["other".to_owned()];
+    let short_sk = "[REDACTED]sk-[REDACTED]_[REDACTED]_c_12345";
+    assert_eq!(
+        redact_secret_values_text(&format!("other {short_sk}"), &secrets),
+        format!("[REDACTED] {short_sk}")
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor("other sk-[REDACTED]", &secrets, argv_redactor()),
+        "[REDACTED] sk-[REDACTED]"
+    );
+}
+
+#[test]
+fn explicit_value_masking_does_not_bridge_inner_literals_with_delimiters() {
+    let argv = argv_redactor();
+    let http = |text: &str, secret: &str| redact_secret_values_text(text, &[secret.to_owned()]);
+    let via_argv = |text: &str, secret: &str| {
+        redact_secret_values_with_redactor(text, &[secret.to_owned()], argv)
+    };
+
+    assert_eq!(
+        http("prefix sk-foo\npublic_next_line_1234567890", "foo\n"),
+        "prefix sk-[REDACTED]public_next_line_1234567890"
+    );
+    assert_eq!(
+        via_argv("prefix sk-foo\npublic_next_line_1234567890", "foo\n"),
+        "prefix [REDACTED]public_next_line_1234567890"
+    );
+    assert_eq!(via_argv("sk-foo bar", "foo "), "[REDACTED]bar");
+    assert_eq!(http("sk-foo bar", "foo "), "sk-[REDACTED]bar");
+    assert_eq!(via_argv("sk-foo&bar", "foo&"), "[REDACTED]bar");
+    assert_eq!(via_argv("(sk-foo)bar", "foo)"), "([REDACTED]bar");
+    assert_eq!(
+        http("api_key=foo\nnext_line_token", "foo\n"),
+        "api_key=[REDACTED]next_line_token"
+    );
+    assert_eq!(http("apiKey=foo bar", "foo "), "apiKey=[REDACTED]bar");
+    assert_eq!(
+        http("https://example.test/?key=foo&alt=sse", "foo&"),
+        "https://example.test/?key=[REDACTED]alt=sse"
+    );
+    assert_eq!(
+        http("https://example.test/?key=foo]alt=sse", "foo]"),
+        "https://example.test/?key=[REDACTED]alt=sse"
+    );
+}
+
+#[test]
+fn explicit_value_masking_does_not_count_non_ascii_inner_literals_toward_sk_floor() {
+    let secrets = ["prefix".to_owned(), "ééééééé".to_owned()];
+    let text = "prefixsk-ééééééé_123456";
+    let expected = "[REDACTED]sk-[REDACTED]_123456";
+    assert_eq!(redact_secret_values_text(text, &secrets), expected);
+    // The argv redactor has no tail floor; the non-ASCII span still must not bridge.
+    assert_eq!(
+        redact_secret_values_with_redactor(text, &secrets, argv_redactor()),
+        expected
+    );
+}
+
+#[test]
+fn explicit_values_do_not_duplicate_empty_json_credential_markers() {
+    let cases = [
+        (
+            r#"{"authorization": ""}"#,
+            r#"{"authorization":"[REDACTED_AUTH]"}"#,
+        ),
+        (r#"{"x-api-key": ""}"#, r#"{"x-api-key":"[REDACTED_AUTH]"}"#),
+        (r#"{"api_key": ""}"#, r#"{"api_key":"[REDACTED_AUTH]"}"#),
+        (
+            r#"{"aws_secret_access_key": ""}"#,
+            r#"{"aws_secret_access_key": "[REDACTED_SECRET]"}"#,
+        ),
+    ];
+    let secrets = ["other".to_owned()];
+
+    for (field, expected_field) in cases {
+        let text = format!("other {field}");
+        let expected = format!("[REDACTED] {expected_field}");
+        assert_eq!(redact_secret_values_text(&text, &secrets), expected);
+        assert_eq!(
+            redact_secret_values_with_redactor(&text, &secrets, argv_redactor()),
+            expected
+        );
+    }
+}
+
+#[test]
+fn explicit_values_and_credential_patterns_merge_overlapping_spans_in_either_direction() {
+    let argv = argv_redactor();
+
+    // Literal strictly contains an argv credential shape.
+    assert_eq!(
+        redact_secret_values_with_redactor(
+            "orchid sk-meadow-5521 quartz",
+            &["orchid sk-meadow-5521 quartz".to_owned()],
+            argv,
+        ),
+        "[REDACTED]"
+    );
+
+    // Literal sits strictly inside a larger argv credential span, with and
+    // without a non-secret boundary prefix.
+    assert_eq!(
+        redact_secret_values_with_redactor("sk-cedar-4410", &["cedar".to_owned()], argv),
+        "[REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor("--token=sk-cedar-4410", &["cedar".to_owned()], argv),
+        "--token=[REDACTED]"
+    );
+
+    // Partial overlaps in both directions mask the full union span.
+    assert_eq!(
+        redact_secret_values_with_redactor(
+            "saffron sk-amber-7720",
+            &["saffron sk-amber".to_owned()],
+            argv,
+        ),
+        "[REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor(
+            "sk-cobalt-8830 velvet",
+            &["cobalt-8830 velvet".to_owned()],
+            argv,
+        ),
+        "[REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_with_redactor(
+            "--flag=sk-cobalt-8830",
+            &["--flag=sk-cobalt".to_owned()],
+            argv,
+        ),
+        "[REDACTED]"
+    );
+
+    // A literal bridging two separate credentials merges across both.
+    assert_eq!(
+        redact_secret_values_with_redactor(
+            "sk-first-11 sk-second-22",
+            &["first-11 sk-second".to_owned()],
+            argv,
+        ),
+        "[REDACTED]"
+    );
+
+    // Adjacent non-overlapping literal and credential keep separate markers.
+    assert_eq!(
+        redact_secret_values_with_redactor(
+            "orchid=sk-plainkey-9988",
+            &["orchid=".to_owned()],
+            argv
+        ),
+        "[REDACTED][REDACTED_API_KEY]"
+    );
+
+    // Default HTTP pattern redaction also merges overlapping literals inside
+    // provider tokens, Bearer headers, and JSON auth fields.
+    assert_eq!(
+        redact_secret_values_text("glpat-abcmeadowxyz1234567890", &["meadow".to_owned()]),
+        "[REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("Bearer my-meadow-token", &["meadow".to_owned()]),
+        "Bearer [REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text("Bearer my-meadow-token", &["Bearer my".to_owned()]),
+        "[REDACTED]"
+    );
+    assert_eq!(
+        redact_secret_values_text(
+            r#"{"authorization": "secret-val"}"#,
+            &["authorization".to_owned()],
+        ),
+        r#"{"[REDACTED]": "[REDACTED_AUTH]"}"#
+    );
+    assert_eq!(
+        redact_secret_values_text(
+            r#"{"authorization": "secret-val"}"#,
+            &["secret-val".to_owned()],
+        ),
+        r#"{"authorization":"[REDACTED]"}"#
+    );
+    assert_eq!(
+        redact_secret_values_text(r#"{"authorization": ""}"#, &["other".to_owned()]),
+        r#"{"authorization":"[REDACTED_AUTH]"}"#
+    );
+}
+
+#[test]
+fn segment_tracking_pattern_redactor_matches_apply_str_across_all_rule_shapes() {
+    let argv = argv_redactor();
+    let long_sk = format!("sk-{}", "a".repeat(24));
+    let google = format!("AIza{}", "A".repeat(35));
+    let gitlab = format!("glpat-{}", "B".repeat(20));
+    let github_fg = format!("github_pat_{}", "C".repeat(22));
+    let github_classic = format!("ghp_{}", "D".repeat(36));
+    let aws_key = format!("AKIA{}", "1".repeat(16));
+    let npm = format!("npm_{}", "E".repeat(36));
+    let orbl = format!("orbl_{}", "F".repeat(32));
+    let ssh_fp = format!("SHA256:{}", "A".repeat(43));
+    let ssh_key = format!("ssh-ed25519 {} user@host", "A".repeat(32));
+    let ssh_keygen = format!("256 {ssh_fp} user@host (ED25519)");
+    let ssh_offer = format!("debug1: Offering public key: /home/user/.ssh/id ED25519 {ssh_fp}");
+
+    let samples = [
+        r#"{"authorization" : "tok123"}"#,
+        r#"{"x-api-key" : "tok\"123"}"#,
+        r#"{"api-key" : "tok123"}"#,
+        "{\"my_api_key\":\n  \"tok123\"}",
+        "{\"serviceApiKey\":\n  \"tok123\"}",
+        "api_key=\"tok123\" after",
+        "api_key='tok123' after",
+        "api_key='tok\\' after",
+        "serviceApiKey=\"tok123\" after",
+        "serviceApiKey='tok123' after",
+        "serviceApiKey='tok\\' after",
+        "api_key=tok123 after",
+        "serviceApiKey=tok123 after",
+        "bearer tok123",
+        "Authorization: tok123",
+        "X-Api-Key: tok123",
+        "Api_Key: tok123",
+        "https://example.test/?key=tok123&alt=1",
+        &ssh_keygen,
+        &ssh_offer,
+        &ssh_key,
+        "Connecting to host.example [127.0.0.1] port 22.  ",
+        "Authenticating to host.example as user",
+        "Authenticated to host.example (via proxy).",
+        &format!("{ssh_fp}="),
+        &ssh_fp,
+        &long_sk,
+        &google,
+        &gitlab,
+        &github_fg,
+        &github_classic,
+        &aws_key,
+        r#"{"aws_secret_access_key": "tok123"}"#,
+        "aws_secret_access_key=tok123 after",
+        &npm,
+        "postgres://orbit_user:pass123@db.example.test/orbit",
+        "xoxb-1234567890-abcdef",
+        &orbl,
+        "sk-short99",
+    ];
+
+    for sample in samples {
+        let with_sentinel = format!("sentinel-literal\n{sample}");
+        assert_eq!(
+            redact_secret_values_with_redactor(
+                &with_sentinel,
+                &["sentinel-literal".to_owned()],
+                argv,
+            ),
+            format!("[REDACTED]\n{}", argv.apply_str(sample)),
+            "segment tracking diverged from apply_str on {sample:?}"
         );
     }
 }

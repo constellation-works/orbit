@@ -4,7 +4,9 @@
 // tags; the metadata card and the body use the task detail's classes; Resolve
 // sits in the sticky action footer.
 
-import { captureWorkspaceVisit, el, formatDateTime, makeCopyButton, patchJson, postJson, syncNodes } from './common.js';
+import {
+  captureWorkspaceVisit, el, formatDateTime, makeCopyButton, patchJson, postJson, syncNodes, workspaceDisplayName,
+} from './common.js';
 import { buildInlineFieldEditor } from './field-editor.js';
 import { TASK_FIELD_EDITORS, markdownView, taskMarkdownPanel } from './task-fields.js';
 import { buildStatusSelectCell } from './task-status-controls.js';
@@ -15,10 +17,35 @@ export const FRICTION_STATUSES = ["open", "triaged", "resolved"];
 
 const TAGS_SPEC = TASK_FIELD_EDITORS.tags;
 
+// The id a friction is shown and copied by: its canonical `FR-` id, or the
+// workspace-scoped monthly id of a record not yet given one.
+export function frictionDisplayId(friction) {
+  return friction.canonical_id || friction.id;
+}
+
+// What tells two cards apart in the shared list. Monthly ids repeat across
+// workspaces, so a record without a canonical id is keyed by its origin too.
+export function frictionKey(friction) {
+  return friction.canonical_id || `${friction.workspace_id || ""}/${friction.id}`;
+}
+
+// The display name of the workspace a friction was observed in.
+export function frictionOriginName(friction) {
+  const id = friction.workspace_id;
+  if (friction.origin_workspace_name) return friction.origin_workspace_name;
+  return id ? workspaceDisplayName(id) : "";
+}
+
+// The workspaces a friction is tagged as specific to, by display name.
+export function frictionApplicableNames(friction) {
+  const ids = Array.isArray(friction.applicable_workspace_ids) ? friction.applicable_workspace_ids : [];
+  return ids.map((id) => workspaceDisplayName(id));
+}
+
 /* Paint `friction` into `detail`. `ctx`:
      knownTags      the tags the workspace already uses (shown as the editor's hint)
      openTask(id)   open a task from the During task link
-     onChanged(id)  a write landed: reselect `id` and reload the list */
+     onChanged(key) a write landed: reselect the friction `key` names and reload the list */
 export function paintFrictionDetail(detail, friction, ctx) {
   // An open tag editor holds text the operator is still typing. Keep that
   // cell mounted and still repaint the rest of the pane from the saved
@@ -27,7 +54,7 @@ export function paintFrictionDetail(detail, friction, ctx) {
   // friction from before the write, and cancelling the editor does not
   // paint again. Both the wide detail pane and a mounted accordion section
   // take this path.
-  const draftCell = frictionTagsDraftCell(detail, friction.id);
+  const draftCell = frictionTagsDraftCell(detail, frictionKey(friction));
   if (draftCell) {
     // Keep the open editor DOM mounted so the draft survives, while updating
     // the saved record it displays on Cancel/Escape and seeds on reopen.
@@ -35,7 +62,7 @@ export function paintFrictionDetail(detail, friction, ctx) {
     if (repaintFrictionAroundTagsDraft(detail, friction, ctx)) return;
   }
 
-  detail.dataset.frictionId = friction.id;
+  detail.dataset.frictionId = frictionKey(friction);
   detail.classList.add("friction-pane");
 
   // The write handlers report a failure on the content card, under the head.
@@ -46,10 +73,10 @@ export function paintFrictionDetail(detail, friction, ctx) {
     frictionStatusCell(friction, write),
     el("div", { class: "task-levers-tags" }, [draftCell || buildFrictionTagsEditor(friction, ctx)]),
   ]);
-  const title = el("h2", { class: "task-pane-title", text: friction.title || friction.id });
+  const title = el("h2", { class: "task-pane-title", text: friction.title || frictionDisplayId(friction) });
   const head = el("div", { class: "task-pane-head" }, [
     el("div", { class: "task-pane-bar" }, [
-      makeCopyButton(friction.id, { class: "id mono", description: "Copy friction ID" }),
+      makeCopyButton(frictionDisplayId(friction), { class: "id mono", description: "Copy friction ID" }),
     ]),
     title,
     levers,
@@ -79,7 +106,7 @@ function frictionWrite(content, friction, ctx) {
 function frictionStatusCell(friction, write) {
   const status = friction.status || "open";
   const targets = FRICTION_STATUSES.filter((value) => value !== status);
-  const label = `Update status for ${friction.id}`;
+  const label = `Update status for ${frictionDisplayId(friction)}`;
   return buildStatusSelectCell({
     status,
     label,
@@ -106,7 +133,7 @@ function repaintFrictionAroundTagsDraft(detail, friction, ctx) {
 
   const write = frictionWrite(content, friction, ctx);
   for (const node of content.querySelectorAll(".action-error")) node.remove();
-  title.textContent = friction.title || friction.id;
+  title.textContent = friction.title || frictionDisplayId(friction);
   oldStatus.replaceWith(frictionStatusCell(friction, write));
   oldCard.replaceWith(buildMetaCard(friction, ctx));
   oldPanel.replaceWith(taskMarkdownPanel(markdownView(friction.body || friction.title || "_No body._")));
@@ -135,26 +162,34 @@ function buildFrictionTagsEditor(friction, ctx) {
     multiline: false,
     placeholder: TAGS_SPEC.placeholder,
     hint: knownHint,
-    editTitle: `Edit tags for ${friction.id}`,
+    editTitle: `Edit tags for ${frictionDisplayId(friction)}`,
     save: (text) => {
       const payload = TAGS_SPEC.toPayload(text);
       if (payload.tags.length === 0) return Promise.reject(new Error("A friction needs at least one tag."));
       return patchJson(frictionPath(visit, currentFriction), payload);
     },
-    onSaved: (updated) => {
-      if (visit.isCurrent()) currentCtx.onChanged(updated?.id || currentFriction.id);
+    onSaved: () => {
+      if (visit.isCurrent()) currentCtx.onChanged(frictionKey(currentFriction));
     },
   }));
   return wrap;
 }
 
-// Model, when it was reported (and resolved) and the task it happened during:
-// the task detail's property rows. The id, status and tags live in the head.
+// Origin, model, when it was reported (and resolved), the workspaces it is
+// tagged as specific to and the task it happened during: the task detail's
+// property rows. The id, status and tags live in the head.
 function buildMetaCard(friction, ctx) {
   const row = (kind, text, value) =>
     el("div", { class: `property-row fact task-delivery-row ${kind}` }, [el("span", { class: "label", text }), value]);
   const textValue = (text) => el("span", { class: "value", text });
   const rows = [];
+  const origin = frictionOriginName(friction);
+  if (origin) rows.push(row("origin", "Origin", textValue(origin)));
+  const applies = frictionApplicableNames(friction);
+  if (applies.length > 0) rows.push(row("applies-to", "Applies to", textValue(applies.join(", "))));
+  if (friction.canonical_id && friction.id && friction.id !== friction.canonical_id) {
+    rows.push(row("legacy-id", "Legacy ID", el("span", { class: "value mono", text: friction.id })));
+  }
   if (friction.model) rows.push(row("model", "Model", textValue(friction.model)));
   rows.push(row("reported", "Reported", textValue(formatDateTime(friction.created_at))));
   if (friction.resolved_at) rows.push(row("resolved", "Resolved", textValue(formatDateTime(friction.resolved_at))));
@@ -178,7 +213,7 @@ function buildResolveFooter(friction, write) {
   const resolve = el("button", {
     class: "action approve",
     text: "resolve",
-    "aria-description": `Resolve ${friction.id}`,
+    "aria-description": `Resolve ${frictionDisplayId(friction)}`,
   });
   resolve.type = "button";
   resolve.disabled = friction.status === "resolved";
@@ -196,8 +231,13 @@ function buildResolveFooter(friction, write) {
   return el("div", { class: "task-action-footer", role: "region", "aria-label": "Friction actions" }, [actions]);
 }
 
+// The canonical id names the same record from any workspace. A record not yet
+// given one falls back to its monthly id, which only means something inside
+// its origin workspace, so the call names that workspace.
 function frictionPath(visit, friction, suffix = "") {
-  return visit.path(`/api/frictions/${encodeURIComponent(friction.id)}${suffix}`);
+  if (friction.canonical_id) return visit.path(`/api/frictions/${encodeURIComponent(friction.canonical_id)}${suffix}`);
+  const path = `/api/frictions/${encodeURIComponent(friction.id)}${suffix}`;
+  return visit.path(friction.workspace_id ? `${path}?workspace=${encodeURIComponent(friction.workspace_id)}` : path);
 }
 
 // One write from the pill or the footer: clear the last failure, run it, then
@@ -207,9 +247,9 @@ async function runFrictionWrite(content, friction, ctx, request, restore) {
   const visit = captureWorkspaceVisit();
   for (const node of content.querySelectorAll(".action-error")) node.remove();
   try {
-    const updated = await request(visit);
+    await request(visit);
     if (!visit.isCurrent()) return;
-    await ctx.onChanged(updated?.id || friction.id);
+    await ctx.onChanged(frictionKey(friction));
   } catch (error) {
     if (!visit.isCurrent()) return;
     content.prepend(el("div", { class: "action-error", text: error.message || "friction update failed" }));

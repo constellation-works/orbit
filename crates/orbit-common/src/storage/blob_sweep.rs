@@ -31,8 +31,11 @@ use crate::fs::io::{
 };
 
 const BLOBS_DIR: &str = "blobs";
+
 const PENDING_DIR: &str = "pending";
+
 const QUARANTINE_DIR: &str = "sweep";
+
 const SWEEP_LOCK: &str = "sweep.lock";
 
 /// One stored blob or pending marker.
@@ -213,10 +216,7 @@ pub fn pending_root(audit_root: &Path) -> PathBuf {
 
 /// A lowercase SHA-256 digest, the only name a stored blob or marker has.
 pub fn is_blob_hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    orbit_types::identity::is_lower_sha256_hex(value)
 }
 
 /// Call `f` with every blob hash token in `text`: a maximal run of hex digits

@@ -4,13 +4,15 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::RunStateSelector;
 use orbit_core::app::run::{Command, exec};
+use orbit_core::app::workspace::{available_workers, fan_out};
 use orbit_types::workflow::JobRun;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
 use super::super::{HISTORY_DEFAULT_LIMIT, bad_request, blocking, bounded_limit};
-use super::fan_out::{fan_out, read_opened};
+use super::MAX_AGGREGATE_FAN_OUT;
+use super::fan_out::read_opened;
 use super::list::entry_is_owned;
 use crate::api::jobs::{
     JobRunScope, job_run_list_params, parse_dashboard_state, resolve_job_run_scope,
@@ -105,15 +107,19 @@ pub(super) fn all_job_runs_json(
     // Phase tracing on a 13-workspace fixture showed that discarded
     // candidates' state reads, not the index-covered page or count,
     // dominated the failed-runs tail.
-    let opened = fan_out(entries.len(), |index| {
-        let entry = &entries[index];
-        if !entry.active {
-            return Err("workspace is unavailable".to_string());
-        }
-        pinned
-            .core_for(&entry.id)
-            .map_err(|_| "failed to open workspace".to_string())
-    });
+    let opened = fan_out(
+        entries.len(),
+        available_workers(MAX_AGGREGATE_FAN_OUT),
+        |index| {
+            let entry = &entries[index];
+            if !entry.active {
+                return Err("workspace is unavailable".to_string());
+            }
+            pinned
+                .core_for(&entry.id)
+                .map_err(|_| "failed to open workspace".to_string())
+        },
+    );
     let params = job_run_list_params(scope, state_filter, Some(limit));
     let selections = read_opened(opened, |first, others| {
         exec(first, Command::fleet_candidates(params, others)).map(|outcome| outcome.value)

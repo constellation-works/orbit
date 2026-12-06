@@ -389,7 +389,9 @@ fn install_plugin_inner(
             &global_root,
             &plugin,
             runtime.execution_env_policy().process_env(),
-        );
+            &[],
+            None,
+        )?;
         program_warnings = warnings;
         record_authorization(
             &global_root,
@@ -472,8 +474,10 @@ fn install_plugin_inner(
         &stored,
         Some(&plugin),
         status,
-        &global_root,
+        &runtime.global_root(),
         runtime.execution_env_policy().process_env(),
+        &runtime.paths().repo_root,
+        &runtime.shared_root(),
     );
     summary.diagnostic = if grants_reset {
         Some(permission_widening_message(

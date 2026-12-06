@@ -1,5 +1,7 @@
 //! The tool app: tool registry management (`orbit tool list|show|add|remove|enable|disable|doctor`)
 //! and the generic JSON tool entry shared by `orbit tool run`, plugin CLI groups and MCP.
+//!
+//! Tier: leaf. Names: none.
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -193,28 +195,12 @@ impl Outcome {
     }
 }
 
-/// Why a tool command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The underlying tool operation failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct ToolApp;
 
 impl App for ToolApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -272,7 +258,7 @@ impl App for ToolApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         let outcome = match command {
             Command::List { all } => Outcome::Listed(if all {

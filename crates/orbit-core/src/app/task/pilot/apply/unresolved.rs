@@ -9,10 +9,9 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::ProviderFailureClass;
 use serde_json::Value;
 
+use crate::app::task;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
 use crate::application::contracts::INSPECTION_CREW_UNAVAILABLE;
-use crate::application::task::{
-    SYSTEM_ACTOR_LABEL, TaskJobPort, TaskRecordUpdateParams, TaskRecords,
-};
 
 use super::super::persist::{superseded_with_current, with_task_locks};
 use super::admission::{PreparedTaskSnapshot, PromotionAuthority};
@@ -69,11 +68,11 @@ pub(super) fn record_failed_repilots(
                     continue;
                 }
                 with_task_locks(runtime, task_id, &[task_id.to_string()], 0, &mut || {
-                    let current = runtime.get_task(task_id)?;
+                    let current = task::get_task(runtime, task_id)?;
                     if !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog) {
                         return Ok(());
                     }
-                    let history = runtime.get_task_history(task_id)?;
+                    let history = task::get_task_history(runtime, task_id)?;
                     if superseded_with_current(
                         runtime,
                         &current,

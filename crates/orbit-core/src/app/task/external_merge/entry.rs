@@ -1,0 +1,157 @@
+use orbit_common::OrbitError;
+use orbit_types::task::{Task, TaskStatus};
+use std::cell::OnceCell;
+
+use super::candidate::{
+    delivery_merge, delivery_target_branch, settlement_candidate, settlement_candidate_with_claims,
+};
+use super::model::{BacklogDelivery, ExternalMergeSettlement, SETTLEABLE_STATUSES};
+use super::persistence::{write_settlement, write_settlement_as};
+use super::{candidate, refusal};
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskWorkspaceAutoPort;
+use crate::app::task::{TaskListFilter, TaskPublicationPort};
+
+/// Settle every task whose delivery PR is among the forge's most recently
+/// merged ones (the owner pass; see the module docs). One task that cannot
+/// be written is logged and skipped; the others still settle.
+pub fn settle_externally_merged_tasks(
+    rt: &OrbitRuntime,
+) -> Result<Vec<ExternalMergeSettlement>, OrbitError> {
+    rt.ensure_coordination_task_write_permitted()?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
+    let mut candidates = Vec::new();
+    let mut claims_cache = None;
+    for status in SETTLEABLE_STATUSES {
+        for task in settleable_tasks(rt, status)? {
+            if let Ok(candidate) =
+                settlement_candidate_with_claims(rt, task, &carried, &mut claims_cache)
+            {
+                candidates.push(candidate);
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let repo_root = rt.paths().repo_root.clone();
+    let forge = rt.task_pr_forge();
+    let merged = forge.merged_pull_requests(&repo_root)?;
+    let authors = OnceCell::new();
+    let mut settled = Vec::new();
+    for candidate in candidates {
+        match delivery_merge(rt, &candidate, &merged, &authors).and_then(|landing| {
+            landing
+                .map(|landing| write_settlement(rt, &candidate, &landing))
+                .transpose()
+        }) {
+            Ok(Some(settlement)) => settled.push(settlement),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(
+                target: "orbit.core.external_merge",
+                task_id = %candidate.task.id,
+                error = %error,
+                "could not settle a task from its merged delivery pull request"
+            ),
+        }
+    }
+    Ok(settled)
+}
+
+/// Settle task `id` from its merged delivery PR, reading each PR Orbit
+/// recorded for it (the operator command). Refuses, naming why, a task
+/// that cannot settle.
+pub fn settle_externally_merged_task(
+    rt: &OrbitRuntime,
+    id: &str,
+) -> Result<ExternalMergeSettlement, OrbitError> {
+    settle_externally_merged_task_as(rt, id, None)
+}
+
+/// Like [`settle_externally_merged_task`], recording `actor` in task
+/// history instead of the system label (the dashboard passes its own label).
+pub(crate) fn settle_externally_merged_task_as(
+    rt: &OrbitRuntime,
+    id: &str,
+    actor: Option<&str>,
+) -> Result<ExternalMergeSettlement, OrbitError> {
+    rt.ensure_coordination_task_write_permitted()?;
+    let carried = crate::app::port::TaskWorkspaceAuto(rt).live_leaf_task_ids()?;
+    let task = task::get_task(rt, id)?;
+    let candidate =
+        settlement_candidate(rt, task, &carried).map_err(|reason| refusal::refused(id, &reason))?;
+
+    let repo_root = rt.paths().repo_root.clone();
+    let forge = rt.task_pr_forge();
+    let mut fetched = Vec::new();
+    for number in candidate.pr_numbers() {
+        fetched.extend(forge.merged_pull_request(&repo_root, number)?);
+    }
+    let Some(landing) = delivery_merge(rt, &candidate, &fetched, &OnceCell::new())? else {
+        let reason = match (&candidate.revoked, candidate.backlog_delivery) {
+            (Some(revoked), _) => candidate::revoked_handoff_unmerged(
+                &rt.settings().pr_settings().conventions.branch_name,
+                revoked,
+                fetched.first(),
+                id,
+            ),
+            (None, Some(BacklogDelivery::OwnerPublication(number))) => {
+                format!("pull request #{number} has no merge matching its preserved publication")
+            }
+            (None, _) => format!(
+                "none of its delivery pull requests is merged into its target branch {}",
+                delivery_target_branch(rt, &candidate.task)
+            ),
+        };
+        return Err(refusal::refused(id, &reason));
+    };
+    write_settlement_as(rt, &candidate, &landing, actor)
+}
+
+pub(super) fn backlog_delivery(
+    rt: &OrbitRuntime,
+    task: &Task,
+) -> Result<BacklogDelivery, OrbitError> {
+    // The indexed envelope is enough to skip owner runs without a recorded
+    // PR. The preservation check hydrates only tasks with a matching record.
+    if task.github_pr_number().is_some()
+        && let Some(number) = crate::app::port::TaskJob(rt).preserved_owner_settlement_pr(task)?
+    {
+        return Ok(BacklogDelivery::OwnerPublication(number));
+    }
+    if let Some(receipt) = task::handoff_receipt(rt, task)?
+        && task::current_run_requeue_stands(task, &task::get_task_history(rt, &task.id)?)
+        && task::get_task(rt, &task.id)?.spec_digest_matches(&receipt.task_spec_digest)
+        && let Ok(number) = receipt.pull_request.parse()
+    {
+        return Ok(BacklogDelivery::FailureHandoff(number));
+    }
+    Err(OrbitError::InvalidInput(
+        "backlog task has no preserved delivery requeue".into(),
+    ))
+}
+
+/// Tasks in `status` that external-merge settlement may consider.
+///
+/// Backlog is the whole drain population, and a backlog task settles only
+/// when a requeue preserved its delivery. Listing it through the index
+/// envelopes avoids a bundle read per backlog task on every admission
+/// pass; the body is read later, and only when preservation evidence exists.
+/// The other settleable statuses stay on the hydrated list: each is a
+/// task a run is already touching, and settlement reads fields the
+/// envelope does not carry.
+fn settleable_tasks(rt: &OrbitRuntime, status: TaskStatus) -> Result<Vec<Task>, OrbitError> {
+    if status != TaskStatus::Backlog {
+        return rt
+            .stores()
+            .tasks()
+            .list_tasks_filtered(Some(status), None, None, None, None, None);
+    }
+    let filter = TaskListFilter {
+        statuses: Some(vec![TaskStatus::Backlog]),
+        ..TaskListFilter::default()
+    };
+    crate::runtime::stored::task_access::list_task_metadata_matching(rt.stores().tasks(), &filter)
+}

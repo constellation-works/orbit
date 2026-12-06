@@ -2,7 +2,7 @@
 //! ship-selection and readiness boundaries, with assessment-scoped decisions.
 
 use orbit_core::app::task::{self, DecisionSubmitCaller, DecisionSubmitParams};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::RunLifecycle;
 use orbit_store::contract::TaskHistoryUpdateParams;
 use orbit_types::task::{
@@ -21,11 +21,9 @@ fn backlog_task(workspace: &Workspace) -> Task {
 pub(super) fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     hu_by(workspace, task, params, "human:fixture");
 }
+
 fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str) {
-    workspace
-        .runtime
-        .update_task_as_human(&task.id, params, by.into())
-        .unwrap();
+    task::update_task_as_human(&workspace.runtime, &task.id, params, by.into()).unwrap();
 }
 
 fn hu_err(
@@ -33,11 +31,10 @@ fn hu_err(
     task: &Task,
     params: TaskUpdateParams,
 ) -> orbit_common::OrbitError {
-    workspace
-        .runtime
-        .update_task_as_human(&task.id, params, "human:fixture".into())
+    task::update_task_as_human(&workspace.runtime, &task.id, params, "human:fixture".into())
         .unwrap_err()
 }
+
 fn human_comment(workspace: &Workspace, task: &Task, comment: String) {
     hu(
         workspace,
@@ -48,6 +45,7 @@ fn human_comment(workspace: &Workspace, task: &Task, comment: String) {
         },
     );
 }
+
 fn human_comment_err(
     workspace: &Workspace,
     task: &Task,
@@ -62,17 +60,18 @@ fn human_comment_err(
         },
     )
 }
+
 fn agent_update(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            params,
-            Some("codex".into()),
-            Some("gpt-6.1-sol".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        params,
+        Some("codex".into()),
+        Some("gpt-6.1-sol".into()),
+    )
+    .unwrap();
 }
+
 fn agent_comment(workspace: &Workspace, task: &Task, comment: String) {
     agent_update(
         workspace,
@@ -83,6 +82,7 @@ fn agent_comment(workspace: &Workspace, task: &Task, comment: String) {
         },
     );
 }
+
 fn bump_priority(workspace: &Workspace, task: &Task) {
     hu(
         workspace,
@@ -93,29 +93,36 @@ fn bump_priority(workspace: &Workspace, task: &Task) {
         },
     );
 }
+
 fn hist(workspace: &Workspace, task: &Task) -> Vec<TaskHistoryEntry> {
-    workspace.runtime.get_task_history(&task.id).unwrap()
+    task::get_task_history(&workspace.runtime, &task.id).unwrap()
 }
+
 fn has_event(workspace: &Workspace, task: &Task, event: &str) -> bool {
     hist(workspace, task)
         .iter()
         .any(|entry| entry.event == event)
 }
+
 fn event_count(workspace: &Workspace, task: &Task, event: &str) -> usize {
     hist(workspace, task)
         .iter()
         .filter(|entry| entry.event == event)
         .count()
 }
+
 fn assert_event(workspace: &Workspace, task: &Task, event: &str) {
     assert!(has_event(workspace, task, event), "{event}");
 }
+
 fn assert_no_event(workspace: &Workspace, task: &Task, event: &str) {
     assert!(!has_event(workspace, task, event), "{event}");
 }
+
 fn task_comments(workspace: &Workspace, task: &Task) -> Vec<TaskComment> {
-    workspace.runtime.get_task_comments(&task.id).unwrap()
+    task::get_task_comments(&workspace.runtime, &task.id).unwrap()
 }
+
 fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
     super::pilot_audit(
         &workspace.runtime,
@@ -125,8 +132,9 @@ fn last_audit(workspace: &Workspace, task: &Task) -> serde_json::Value {
 }
 
 fn got(workspace: &Workspace, task: &Task) -> Task {
-    workspace.runtime.get_task(&task.id).unwrap()
+    task::get_task(&workspace.runtime, &task.id).unwrap()
 }
+
 fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
     hist(workspace, task)
         .into_iter()
@@ -136,6 +144,7 @@ fn verdicts(workspace: &Workspace, task: &Task) -> Vec<PilotAdmissionVerdict> {
         })
         .collect()
 }
+
 fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
     assert_eq!(
         RunLifecycle::admit_task_for_workflow(
@@ -148,6 +157,7 @@ fn assert_workflow_admitted(workspace: &Workspace, task: &Task) {
         TaskStatus::InProgress
     );
 }
+
 fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
     RunLifecycle::admit_task_for_workflow(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
@@ -157,6 +167,7 @@ fn workflow_refusal(workspace: &Workspace, task: &Task) -> String {
     .unwrap_err()
     .to_string()
 }
+
 fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUpdateParams) {
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
@@ -164,7 +175,7 @@ fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUp
         ),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         workspace.runtime.workspace_id().unwrap(),
         workspace.runtime.sqlite_store().unwrap(),
@@ -175,6 +186,7 @@ fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUp
     .update_task_history(&task.id, params)
     .unwrap();
 }
+
 fn seed_legacy(workspace: &Workspace, task: &Task, audit: &serde_json::Value, operation: &str) {
     let note = if operation == "legacy-host-pilot" {
         "host_operational (operation_id=legacy-host-pilot)".to_string()
@@ -209,6 +221,7 @@ fn seed_legacy(workspace: &Workspace, task: &Task, audit: &serde_json::Value, op
         },
     );
 }
+
 fn answer_req(
     workspace: &Workspace,
     request_id: &str,
@@ -225,6 +238,7 @@ fn answer_req(
     )
     .unwrap()
 }
+
 fn assert_answered(request: &DecisionRequest, answer: &str) {
     assert_eq!(request.state, DecisionRequestState::Answered);
     assert_eq!(request.resolution.as_ref().unwrap().answer_id, answer);
@@ -240,6 +254,7 @@ pub(super) fn to_backlog(workspace: &Workspace, task: &Task) {
         },
     );
 }
+
 fn priority_comment(workspace: &Workspace, task: &Task, comment: &'static str) {
     hu(
         workspace,
@@ -251,11 +266,13 @@ fn priority_comment(workspace: &Workspace, task: &Task, comment: &'static str) {
         },
     );
 }
+
 fn event_note(workspace: &Workspace, task: &Task, event: &str) -> serde_json::Value {
     let history = hist(workspace, task);
     let entry = history.iter().find(|entry| entry.event == event).unwrap();
     serde_json::from_str(entry.note.as_deref().unwrap()).unwrap()
 }
+
 fn assert_proposed_to_backlog(workspace: &Workspace, task: &Task) {
     assert!(
         hist(workspace, task)
@@ -265,6 +282,7 @@ fn assert_proposed_to_backlog(workspace: &Workspace, task: &Task) {
                 && entry.by == "human:fixture")
     );
 }
+
 fn assert_event_by(workspace: &Workspace, task: &Task, event: &str) {
     assert!(
         hist(workspace, task)
@@ -273,9 +291,11 @@ fn assert_event_by(workspace: &Workspace, task: &Task, event: &str) {
         "{event}"
     );
 }
+
 fn assert_open(request: &DecisionRequest) {
     assert_eq!(request.state, DecisionRequestState::Open);
 }
+
 fn attach_passed_eval(workspace: &Workspace, task: &Task) {
     hu(
         workspace,
@@ -290,6 +310,7 @@ fn attach_passed_eval(workspace: &Workspace, task: &Task) {
         },
     );
 }
+
 fn answer_req_refused(
     workspace: &Workspace,
     request_id: &str,
@@ -308,6 +329,7 @@ fn answer_req_refused(
     .expect_err(msg)
     .to_string()
 }
+
 fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
     hu(
         workspace,
@@ -318,12 +340,14 @@ fn set_deps(workspace: &Workspace, task: &Task, deps: Vec<String>) {
         },
     );
 }
+
 fn tool_update(workspace: &Workspace, value: serde_json::Value) {
     workspace
         .runtime
         .run_tool("orbit.task.update", value)
         .unwrap();
 }
+
 fn add_fixture_task(
     workspace: &Workspace,
     title: &str,
@@ -333,9 +357,9 @@ fn add_fixture_task(
     complexity: TaskComplexity,
     context: &str,
 ) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: title.into(),
             description: description.into(),
             acceptance_criteria: vec![criterion.into()],
@@ -343,9 +367,11 @@ fn add_fixture_task(
             complexity,
             context_files: vec![context.into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
+
 fn answer_ids(request: &DecisionRequest) -> Vec<&str> {
     request
         .answers
@@ -353,6 +379,7 @@ fn answer_ids(request: &DecisionRequest) -> Vec<&str> {
         .map(|answer| answer.id.as_str())
         .collect()
 }
+
 fn channel_held(field: &str, reason: &str) -> (Workspace, Task, DecisionRequest) {
     let workspace = decision_channel_workspace();
     let task = backlog_task(&workspace);
@@ -361,6 +388,7 @@ fn channel_held(field: &str, reason: &str) -> (Workspace, Task, DecisionRequest)
     let request = decision_requests(&workspace, &task).pop().unwrap();
     (workspace, task, request)
 }
+
 fn assert_snapshot_unchanged(
     workspace: &Workspace,
     task: &Task,
@@ -378,14 +406,17 @@ fn assert_snapshot_unchanged(
         "a refused answer writes no resolution or answered marker"
     );
 }
+
 fn assert_req0(requirements: &serde_json::Value, criterion: u64) {
     assert_eq!(requirements[0]["criterion"], criterion);
     assert_eq!(requirements[0]["tool"], "orbit.pipeline.invoke");
 }
+
 fn last_comment_record(workspace: &Workspace, task: &Task) -> serde_json::Value {
     let comments = task_comments(workspace, task);
     serde_json::from_str(comments.last().unwrap().message.split_once('\n').unwrap().1).unwrap()
 }
+
 fn channel_token(workspace: &Workspace, request_id: &str) -> String {
     task::register_decision_channel(
         &workspace.runtime,
@@ -397,16 +428,19 @@ fn channel_token(workspace: &Workspace, request_id: &str) -> String {
     .unwrap();
     task::mint_decision_token(&workspace.runtime, "email", request_id).unwrap()
 }
+
 fn fresh_backlog() -> (Workspace, Task) {
     let workspace = Workspace::new();
     let task = backlog_task(&workspace);
     (workspace, task)
 }
+
 fn fresh_validation(criterion: &str) -> (Workspace, Task) {
     let workspace = Workspace::new();
     let task = human_approved_validation_task(&workspace, criterion);
     (workspace, task)
 }
+
 fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
     hu(
         workspace,
@@ -419,9 +453,9 @@ fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
 }
 
 pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Directly filed backlog work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec!["The fixture repair is observable.".into()],
@@ -430,8 +464,9 @@ pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task 
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Drive the same default, non-promoting prepare/apply actions that routine
@@ -911,9 +946,9 @@ fn human_approved_validation_task_with_criteria(
         serde_yaml::to_string(&policy).unwrap(),
     )
     .unwrap();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             required_tools,
             title: "Human-approved validation work".into(),
             description: "Repair the README fixture.".into(),
@@ -923,8 +958,9 @@ fn human_approved_validation_task_with_criteria(
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     to_backlog(workspace, &task);
     task
 }
@@ -1023,18 +1059,14 @@ fn operator_validation_holds_human_approved_work_and_requires_an_evidenced_decis
             ..Default::default()
         };
         if decision == "clear" {
-            workspace
-                .runtime
-                .update_task_with_identity(&task.id, resolution, None, None)
+            task::update_task_with_identity(&workspace.runtime, &task.id, resolution, None, None)
                 .unwrap();
         } else {
             hu(&workspace, &task, resolution);
         }
         if decision == "evaluated" {
             assert!(
-                workspace
-                    .runtime
-                    .get_task_artifact(&task.id, "operator-evaluation.json")
+                task::get_task_artifact(&workspace.runtime, &task.id, "operator-evaluation.json")
                     .unwrap()
                     .is_some()
             );
@@ -1340,33 +1372,153 @@ fn legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit() 
     session
         .effective_capabilities
         .insert(orbit_types::tool::McpCapability::Operator);
-    let revision = workspace
-        .runtime
-        .desktop_task_snapshot(&task.id, &session)
+    let revision = task::desktop_task_snapshot(&workspace.runtime, &task.id, &session)
         .unwrap()
         .revision;
-    workspace
-        .runtime
-        .desktop_task_write(
-            orbit_types::desktop::DesktopTaskRequest {
-                request_id: "legacy-requirements-rescope".into(),
-                operation: orbit_types::desktop::DesktopTaskOperation::Edit {
-                    id: task.id.clone(),
-                    expected_revision: revision,
-                    fields: orbit_types::desktop::DesktopTaskFields {
-                        acceptance_criteria: Some(vec!["The fixture repair is observable.".into()]),
-                        ..Default::default()
-                    },
+    task::desktop_task_write(
+        &workspace.runtime,
+        orbit_types::desktop::DesktopTaskRequest {
+            request_id: "legacy-requirements-rescope".into(),
+            operation: orbit_types::desktop::DesktopTaskOperation::Edit {
+                id: task.id.clone(),
+                expected_revision: revision,
+                fields: orbit_types::desktop::DesktopTaskFields {
+                    acceptance_criteria: Some(vec!["The fixture repair is observable.".into()]),
+                    ..Default::default()
                 },
             },
-            None,
-            None,
-            &session,
-        )
-        .unwrap();
+        },
+        None,
+        None,
+        &session,
+    )
+    .unwrap();
     assert_admission(&workspace, &task, Some("pilot_assessment_stale"));
+    let edit = hist(&workspace, &task)
+        .into_iter()
+        .find(|entry| entry.event == "pilot_requirements_edited")
+        .unwrap();
+    assert_eq!(
+        edit.decision,
+        Some(TaskDecision::PilotAssessmentEdited {
+            assessment_operation_id: "legacy-pilot".into(),
+        })
+    );
     assess(&workspace, &task, None);
     assert_admission(&workspace, &task, None);
+}
+
+/// A requirements edit makes a legacy receipt, one that sealed no
+/// requirements, stale only when its recorded edit names that receipt: by its
+/// typed decision, or by its note when it has none.
+fn recorded_requirements_edit_stales_only_the_receipt_it_names() {
+    let operation = "legacy-pilot";
+    let note = |id: &str| json!({"pilot_operation_id": id}).to_string();
+    let typed = |id: &str| TaskDecision::PilotAssessmentEdited {
+        assessment_operation_id: id.into(),
+    };
+    let cases: [(&str, String, Option<TaskDecision>, bool); 7] = [
+        (
+            // typed
+            "pilot_requirements_edited",
+            note(operation),
+            Some(typed(operation)),
+            true,
+        ),
+        (
+            // typed decision outranks a stale note
+            "pilot_requirements_edited",
+            "not json".into(),
+            Some(typed(operation)),
+            true,
+        ),
+        (
+            // typed for another receipt
+            "pilot_requirements_edited",
+            note(operation),
+            Some(typed("other-pilot")),
+            false,
+        ),
+        (
+            // note only
+            "pilot_requirements_edited",
+            note(operation),
+            None,
+            true,
+        ),
+        (
+            // note only for another receipt
+            "pilot_requirements_edited",
+            note("other-pilot"),
+            None,
+            false,
+        ),
+        (
+            // malformed note
+            "pilot_requirements_edited",
+            "pilot_operation_id=legacy-pilot".into(),
+            None,
+            false,
+        ),
+        (
+            // unrelated event
+            "pilot_note_recorded",
+            note(operation),
+            None,
+            false,
+        ),
+    ];
+    let audit = json!({"assessment": {"duplicate_of": null, "already_landed": null}});
+    for (event, note, decision, stale) in cases {
+        let (workspace, task) = fresh_backlog();
+        seed_legacy(&workspace, &task, &audit, operation);
+        assert_admission(&workspace, &task, None);
+        update_task_history(
+            &workspace,
+            &task,
+            TaskHistoryUpdateParams {
+                actor: "human:fixture".into(),
+                append_history: vec![TaskHistoryEntry {
+                    at: chrono::Utc::now(),
+                    by: "human:fixture".into(),
+                    event: event.into(),
+                    note: Some(note),
+                    from_status: None,
+                    to_status: None,
+                    operation_id: None,
+                    decision,
+                    surface: None,
+                    caller: None,
+                }],
+                ..Default::default()
+            },
+        );
+        assert_admission(&workspace, &task, stale.then_some("pilot_assessment_stale"));
+    }
+}
+
+/// A history entry written before the decision existed, with only its JSON
+/// note, loads without a decision and keeps rendering its note.
+fn note_only_requirements_edit_entry_loads_with_its_note() {
+    let record = json!({
+        "at": "2026-01-02T03:04:05Z",
+        "by": "human:fixture",
+        "event": "pilot_requirements_edited",
+        "note": "{\"pilot_operation_id\":\"legacy-pilot\"}",
+    });
+    let entry: TaskHistoryEntry = serde_json::from_value(record).unwrap();
+    assert_eq!(entry.decision, None);
+    assert_eq!(
+        entry.note.as_deref(),
+        Some("{\"pilot_operation_id\":\"legacy-pilot\"}")
+    );
+    let typed = TaskDecision::PilotAssessmentEdited {
+        assessment_operation_id: "legacy-pilot".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(&typed).unwrap(),
+        json!({"kind": "pilot_assessment_edited", "assessment_operation_id": "legacy-pilot"})
+    );
 }
 
 fn operator_validation_hold_is_retained_when_warnings_exceed_cap() {
@@ -1696,9 +1848,9 @@ fn a_changed_pilot_hold_supersedes_its_request_without_a_new_request() {
 
 fn resolving_one_typed_hold_raises_a_fresh_request_for_the_next_hold() {
     let workspace = decision_channel_workspace();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Layered pilot holds work".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -1709,8 +1861,9 @@ fn resolving_one_typed_hold_raises_a_fresh_request_for_the_next_hold() {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assess_disposition(&workspace, &task, None, "host_operational");
     let audit = last_audit(&workspace, &task);
     assert!(
@@ -2066,9 +2219,7 @@ fn only_an_operator_skips_an_assessed_pilot_and_the_skip_is_audited() {
         json!({"id": fresh.id, "model": "codex", "tags": ["no-pilot"]}),
     );
     for id in [&task.id, &fresh.id] {
-        let skips = workspace
-            .runtime
-            .get_task_history(id)
+        let skips = task::get_task_history(&workspace.runtime, id)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "pilot_skipped")
@@ -2154,9 +2305,9 @@ fn no_pilot_keeps_every_other_admission_rule() {
     unready(&task);
     assert_eq!(readiness_reason(&task), "context_lock_conflict");
 
-    let unassessed = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let unassessed = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Unassessed skip".into(),
             description: "Filed without a size.".into(),
             acceptance_criteria: vec!["The repair is observable.".into()],
@@ -2165,8 +2316,9 @@ fn no_pilot_keeps_every_other_admission_rule() {
             tags: vec!["no-pilot".into()],
             context_files: vec!["file:docs/unassessed.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     unready(&unassessed);
     // Readiness reports the unassessed-complexity exclusion as a missing pilot.
     assert_eq!(
@@ -2194,6 +2346,8 @@ crate::scenario_table!(
     owner_sign_off_criterion_is_flagged_as_operator_only,
     changed_criteria_make_the_pilot_validation_assessment_stale,
     legacy_operator_warning_is_backfilled_once_at_admission_and_stales_on_edit,
+    recorded_requirements_edit_stales_only_the_receipt_it_names,
+    note_only_requirements_edit_entry_loads_with_its_note,
     operator_validation_hold_is_retained_when_warnings_exceed_cap,
     operator_tool_named_as_the_change_subject_does_not_hold,
     operator_tool_the_criterion_must_invoke_still_holds,

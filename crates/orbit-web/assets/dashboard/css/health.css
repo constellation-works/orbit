@@ -375,12 +375,6 @@ td .rel-rate { font-size: var(--text-sm); }
   #diag-count .diag-count-compact { display: inline; }
 }
 
-/* Narrow viewports: the Audit tool-health cards keep their labels readable. */
-@media (max-width: 720px) {
-  .health-card .card-header { flex-wrap: wrap; align-items: flex-start; }
-  .health-card .tool-name { white-space: normal; overflow-wrap: anywhere; }
-}
-
 /* Errors: one card per failed event on phones (see `.card-table`). */
 .diag-cell-label, .diag-empty-phone { display: none; }
 @media (max-width: 600px) {
@@ -411,11 +405,6 @@ td .rel-rate { font-size: var(--text-sm); }
 }
 
 .agent-diagnostics summary { cursor: pointer; padding: var(--space-12) var(--space-14); color: var(--fg-dim); }
-#diag-implement-one-body .card-title { overflow-wrap: anywhere; }
-#diag-implement-one-body .summary-table { table-layout: auto; }
-#diag-implement-one-body .summary-table th:first-child { width: auto; }
-#diag-implement-one-body .summary-table td:not(.num) { min-width: 12ch; white-space: normal; overflow-wrap: anywhere; }
-#diag-implement-one-body .card-body { overflow-x: auto; }
 .diag-table td.c-target { overflow-wrap: anywhere; }
 .diag-table td.c-recovered { color: var(--state-success); white-space: normal; }
 
@@ -825,9 +814,7 @@ td .rel-rate { font-size: var(--text-sm); }
    with one cursor and tooltip. Complexity series keep the Metrics colours;
    the rarer ones and a template's single series add their own. */
 .resources-body {
-  --mx-xhard: var(--chart-violet);
   --mx-unassessed: var(--state-success);
-  --mx-unset: var(--fg);
   --mx-template: var(--accent);
   --rp-gutter: 52px;
 }

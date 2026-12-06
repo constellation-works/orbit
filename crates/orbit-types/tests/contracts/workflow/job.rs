@@ -101,3 +101,82 @@ fn skipped_runs_are_terminal_and_reject_further_events() {
         assert!(JobRunState::Skipped.try_transition(event).is_err());
     }
 }
+
+/// A stored step as its JSON record carries it, with `error_code` and
+/// `failure_code` as given and the runner's canary-miss diagnostic.
+fn canary_step(extra: serde_json::Value) -> orbit_types::workflow::JobRunStep {
+    let mut step = serde_json::json!({
+        "step_index": 0,
+        "target_type": "activity",
+        "target_id": "implement",
+        "started_at": null,
+        "finished_at": null,
+        "duration_ms": null,
+        "exit_code": null,
+        "agent_response_json": null,
+        "state": "failed",
+        "error_code": null,
+        "error_message": "[image_not_seen] provider `codex` finished without returning the canary \
+                          code in `result.canary` (it returned none)",
+    });
+    if let (Some(step), Some(extra)) = (step.as_object_mut(), extra.as_object()) {
+        step.extend(extra.clone());
+    }
+    serde_json::from_value(step).unwrap()
+}
+
+#[test]
+fn verified_canary_miss_round_trips_as_image_not_seen() {
+    use orbit_types::workflow::StepFailureCode;
+
+    let step = canary_step(serde_json::json!({
+        "error_code": "image_not_seen",
+        "failure_code": "image_not_seen",
+    }));
+    assert_eq!(step.failure_code, Some(StepFailureCode::ImageNotSeen));
+    let wire = serde_json::to_value(&step).unwrap();
+    assert_eq!(wire["failure_code"], "image_not_seen");
+    let reread: orbit_types::workflow::JobRunStep = serde_json::from_value(wire).unwrap();
+    assert_eq!(reread, step);
+    assert_eq!(
+        StepFailureCode::parse("image_not_seen"),
+        StepFailureCode::ImageNotSeen
+    );
+    assert_eq!(StepFailureCode::ImageNotSeen.as_str(), "image_not_seen");
+    assert_eq!(
+        reread.failure_code_with_legacy_markers(),
+        Some(StepFailureCode::ImageNotSeen)
+    );
+}
+
+#[test]
+fn legacy_marker_only_step_reads_as_image_not_seen_and_coded_steps_keep_their_code() {
+    use orbit_types::workflow::StepFailureCode;
+
+    let legacy = canary_step(serde_json::json!({}));
+    assert_eq!(legacy.failure_code, None);
+    assert_eq!(legacy.typed_failure_code(), None);
+    assert_eq!(
+        legacy.failure_code_with_legacy_markers(),
+        Some(StepFailureCode::ImageNotSeen),
+        "a code-less record keeps its historical canary diagnosis"
+    );
+
+    let unrelated = canary_step(serde_json::json!({
+        "error_code": "AGENT_INVOCATION_FAILED",
+        "error_message": "agent exited 1",
+    }));
+    assert_eq!(
+        unrelated.failure_code_with_legacy_markers(),
+        Some(StepFailureCode::Other(
+            "AGENT_INVOCATION_FAILED".to_string()
+        ))
+    );
+
+    let neutralized = canary_step(serde_json::json!({
+        "error_message": orbit_types::workflow::neutralize_control_plane_markers(
+            "child said [image_not_seen]"
+        ),
+    }));
+    assert_eq!(neutralized.failure_code_with_legacy_markers(), None);
+}

@@ -44,6 +44,10 @@ fn operator_only_calls(task: &str, run: &str, workspace: &str) -> Vec<(&'static 
             json!({"job_id": "task_pilot_pipeline", "input": {"task_ids": [task]},
                    "workspace": workspace}),
         ),
+        (
+            "orbit.pipeline.cancel",
+            json!({"run_id": run, "confirm": true, "workspace": workspace}),
+        ),
     ]
 }
 
@@ -150,12 +154,12 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
         assert!(error.contains("resident_scope_refused"), "{error}");
         assert_eq!(pilot_runs(&fx), 0, "a refused re-pilot submits nothing");
         assert_eq!(
-            fx.runtime.get_task(&held).unwrap().status,
+            task::get_task(&fx.runtime, &held).unwrap().status,
             TaskStatus::Blocked
         );
 
-        let task_before = fx.runtime.get_task(&held).unwrap();
-        let history_before = fx.runtime.get_task_history(&held).unwrap();
+        let task_before = task::get_task(&fx.runtime, &held).unwrap();
+        let history_before = task::get_task_history(&fx.runtime, &held).unwrap();
         let error = requeue_discarding_candidate(&fx, &held, &workspace)
             .expect_err("resident requeues cannot discard a candidate");
         assert!(
@@ -163,14 +167,75 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             "the typed refusal names the rejected parameter: {error}"
         );
         assert_eq!(
-            fx.runtime.get_task(&held).unwrap(),
+            task::get_task(&fx.runtime, &held).unwrap(),
             task_before,
             "a refused discard does not change the task"
         );
         assert_eq!(
-            fx.runtime.get_task_history(&held).unwrap(),
+            task::get_task_history(&fx.runtime, &held).unwrap(),
             history_before,
             "a refused discard leaves no requeue history"
+        );
+
+        // Even on a non-blocked review task with a stopped published candidate,
+        // resident discard stays refused and non-discard stays blocked-only.
+        let review_id = fx.task("Review candidate stays protected from resident");
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
+            .apply_task_automation_update(
+                &review_id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Review),
+                    ..TaskAutomationUpdate::default()
+                },
+            )
+            .expect("move task to review");
+        let stopped_run = fx
+            .jobs
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_id": review_id, "task_ids": [review_id]})),
+                None,
+            )
+            .unwrap();
+        orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+            &fx.runtime,
+            &stopped_run.run_id,
+            JobRunState::Interrupted,
+            Utc::now(),
+            Some(1),
+            orbit_store::TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+        let mut pipeline = orbit_types::workflow::PipelineState::new(
+            stopped_run.run_id.clone(),
+            stopped_run.job_id.clone(),
+            json!({"task_id": review_id, "task_ids": [review_id]}),
+        );
+        pipeline.pipeline["push"] = json!({"branch": "orbit/resident-review", "head_sha": "abc"});
+        orbit_core::app::run::write_run_state(&fx.runtime, &stopped_run.run_id, &pipeline).unwrap();
+        let review_before = task::get_task(&fx.runtime, &review_id).unwrap();
+        let review_history_before = task::get_task_history(&fx.runtime, &review_id).unwrap();
+        let error = requeue_discarding_candidate(&fx, &review_id, &workspace)
+            .expect_err("resident discard stays refused on review tasks with candidates");
+        assert!(
+            error.contains("capability denied:") && error.contains("discard_candidate"),
+            "{error}"
+        );
+        let error = requeue(&fx, &review_id, &workspace)
+            .expect_err("resident non-discard requeue stays blocked-only");
+        assert!(
+            error.contains("only a blocked task can be requeued"),
+            "{error}"
+        );
+        assert_eq!(
+            task::get_task(&fx.runtime, &review_id).unwrap(),
+            review_before
+        );
+        assert_eq!(
+            task::get_task_history(&fx.runtime, &review_id).unwrap(),
+            review_history_before
         );
 
         let repiloted = repilot(&fx, &proposed, &workspace).expect("dispatch re-pilots");
@@ -180,7 +245,7 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
         let requeued = requeue(&fx, &held, &workspace).expect("dispatch requeues");
         assert_ledgered(&requeued, &mandate);
         assert_eq!(
-            fx.runtime.get_task(&held).unwrap().status,
+            task::get_task(&fx.runtime, &held).unwrap().status,
             TaskStatus::Backlog,
             "{requeued}"
         );
@@ -192,13 +257,13 @@ fn a_cycle_with_dispatch_repilots_and_requeues_and_nothing_else_is_widened() {
             process_actor, "codex",
             "the host's actor is a separate identity"
         );
-        let history = fx.runtime.get_task_history(&held).unwrap();
+        let history = task::get_task_history(&fx.runtime, &held).unwrap();
         let entry = history
             .iter()
             .find(|entry| entry.event == "operator_requeued")
             .expect("requeue history entry");
         assert_eq!(entry.by, "codex", "{history:?}");
-        let comments = fx.runtime.get_task_comments(&held).unwrap();
+        let comments = task::get_task_comments(&fx.runtime, &held).unwrap();
         let comment = comments
             .iter()
             .find(|comment| comment.message.starts_with("resident requeue"))
@@ -286,7 +351,7 @@ fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
     both("requires the `operator` capability");
 
     assert_eq!(
-        fx.runtime.get_task(&held).unwrap().status,
+        task::get_task(&fx.runtime, &held).unwrap().status,
         TaskStatus::Blocked
     );
     assert_eq!(pilot_runs(&fx), 0, "no refused re-pilot submitted a pilot");
@@ -305,7 +370,7 @@ fn environment_only_cycle_cannot_exercise_operator_rights() {
     fx.grant(&mandate, &["dispatch", "merge"]);
     let run = fx.cycle_run(&mandate, "resident-scope-only");
     fx.begin_cycle(&run, Utc::now());
-    let history = fx.runtime.get_task_history(&mandate).unwrap();
+    let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
     fx.as_cycle_agent(&run, || {
         // No target is needed. Authorization must refuse before validating the
         // operation's input, submitting work, or opening a ledger entry.
@@ -319,7 +384,10 @@ fn environment_only_cycle_cannot_exercise_operator_rights() {
             assert_operator_refusal(&error, tool);
         }
     });
-    assert_eq!(fx.runtime.get_task_history(&mandate).unwrap(), history);
+    assert_eq!(
+        task::get_task_history(&fx.runtime, &mandate).unwrap(),
+        history
+    );
 }
 
 #[cfg(unix)]
@@ -360,9 +428,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     fx.grant(&mandate, &["recover"]);
     let run = fx.cycle_run(&mandate, "authorized-recovery");
     fx.begin_cycle(&run, Utc::now());
-    let episode = fx
-        .runtime
-        .get_task_history(&task)
+    let episode = task::get_task_history(&fx.runtime, &task)
         .unwrap()
         .into_iter()
         .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -425,19 +491,21 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     assert_eq!(still_open.state, DecisionRequestState::Open);
     assert!(still_open.resolution.is_none());
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Blocked
     );
 
     // A second mandate covers the other workspace. Its recovery reaches the
     // exact target there and accounts for the attempt on the home mandate.
-    let foreign_task = other_runtime
-        .add_task(TaskAddParams {
+    let foreign_task = task::add_task(
+        &other_runtime,
+        TaskAddParams {
             title: "Foreign workspace's held task".into(),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     orbit_core::test_support::EngineHost::new(&other_runtime)
         .apply_task_automation_update(
             &foreign_task,
@@ -501,9 +569,7 @@ fn delivery_recovery_refuses_reversible_archive_but_allows_other_options() {
             },
         );
         fx.begin_cycle(&run, Utc::now());
-        let episode = fx
-            .runtime
-            .get_task_history(&task)
+        let episode = task::get_task_history(&fx.runtime, &task)
             .unwrap()
             .into_iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))

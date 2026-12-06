@@ -9,6 +9,7 @@ use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFai
 
 use super::refusal;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::unit::crew_pool;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
@@ -59,7 +60,9 @@ pub fn serve_claim_settle(
     // identity, so it must not become new mutation authority on replay.
     // Snapshot the task crew before the mutation so a delayed write also
     // cannot overwrite a crew recorded after this snapshot.
-    let recorded_crew = rt.get_task(&claim.task_id).ok().and_then(|task| task.crew);
+    let recorded_crew = task::get_task(rt, &claim.task_id)
+        .ok()
+        .and_then(|task| task.crew);
     let context = ClaimInvocation::trusted_worker(
         claim.task_id.clone(),
         claim.claim_id.clone(),
@@ -80,7 +83,8 @@ pub fn serve_claim_settle(
                 );
             let final_recovery = evidence.final_recovery.clone();
             let carry = evidence.claimed_review.clone();
-            let outcome = rt.mutate_execution_claim_outcome(
+            let outcome = task::mutate_execution_claim_outcome(
+                rt,
                 Some(&context),
                 &fail_mutation_id(&claim.claim_id),
                 &ClaimMutation::Fail(evidence),
@@ -111,7 +115,8 @@ pub fn serve_claim_settle(
                 Some(hold) => context.with_provider_hold(hold),
                 None => context,
             };
-            let outcome = rt.mutate_execution_claim_outcome(
+            let outcome = task::mutate_execution_claim_outcome(
+                rt,
                 Some(&context),
                 &release_mutation_id(&claim.claim_id),
                 &ClaimMutation::Release(evidence),
@@ -193,7 +198,7 @@ fn refused_release_hold(
         .as_ref()
         .filter(|failure| failure.class == ClaimFailureClass::Provider)
         .filter(|failure| failure.provider_refusal)?;
-    let hold = rt.get_task(&claim.task_id).and_then(|task| {
+    let hold = task::get_task(rt, &claim.task_id).and_then(|task| {
         rt.claimed_provider_failure_hold(
             &task,
             run_id.unwrap_or(&claim.claim_id),

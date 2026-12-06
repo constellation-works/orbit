@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Orbit Web host forward — another registered host's dashboard API through this one"
-last_validated: 2026-11-29
+last_validated: 2026-11-30
 tags: [remote-access, host-registry]
 ---
 
@@ -37,16 +37,23 @@ Each step runs before the next, and every refusal happens before any SSH process
 
 ## Forwarding
 
-- The method, the still-encoded path, the query string (verbatim) and the body are passed through.
-- Request headers sent: `Accept`, `Accept-Encoding`, `Content-Type`, `Last-Event-ID`. `Host` and `Origin` are set to the remote's own loopback authority (`localhost:<remote-port>`), so the remote's origin guard admits the request as same-origin. Cookies and other headers are not sent.
-- Response headers returned from the remote: `Content-Encoding`, `Vary`, `Cache-Control`, and `x-audit-next-before`, the continuation cursor of the audit listing (present only when the remote sends it, including on a short page from a capped scan). Hop-by-hop headers are dropped.
-- Local response policy. The remote's identity check authenticates the destination, not its bytes, so the serving dashboard decides on its own what a forwarded response may do in a browser, whatever the remote sent or omitted:
+- For ordinary API requests, the method, still-encoded path, query string (verbatim) and body are passed through.
+- Request headers sent for ordinary requests: `Accept`, `Accept-Encoding`, `Content-Type` and `Last-Event-ID`. `Host` and `Origin` are set to the remote's own loopback authority (`localhost:<remote-port>`), so the remote's origin guard admits the request as same-origin. Cookies and other client headers are not sent.
+- Response headers returned for ordinary requests: `Content-Encoding`, `Vary`, `Cache-Control` and `x-audit-next-before`, the continuation cursor of the audit listing (present only when the remote sends it, including on a short page from a capped scan). Hop-by-hop headers are dropped.
+- Local response policy for ordinary responses. The remote's identity check authenticates the destination, not its bytes, so the serving dashboard decides on its own what a forwarded response may do in a browser, whatever the remote sent or omitted:
   - `Content-Security-Policy: sandbox; default-src 'none'` and `X-Content-Type-Options: nosniff` are always set. The remote's CSP is never forwarded.
   - A response whose `Content-Type` is inline-safe keeps the remote's `Content-Type` and `Content-Disposition`. Inline-safe is `text/event-stream` and the shared artifact allowlist the local artifact route uses (JSON, TOML, YAML, CSV, plain text, and PNG, JPEG, GIF and WebP images), compared case-insensitively without parameters.
   - Any other response, including HTML, SVG, XML, an unknown type and a missing `Content-Type`, is delivered as `Content-Type: application/octet-stream` with `Content-Disposition: attachment`. The bytes pass unchanged; the browser downloads them instead of rendering them on the dashboard's origin.
   - An artifact from a remote therefore downloads under the same sandbox policy as a local one, and JSON, event streams and safe artifacts work as before.
 - The remote status and decoded payload are preserved. Already-encoded bodies pass through unchanged; identity JSON may be gzip-encoded on the browser leg. Bodies are streamed, never buffered.
 - One loopback HTTP/1.1 connection per request, to the tunnel's local port.
+
+A framed `GET plugins/<namespace>/pages/<page>/` with valid IDs is handled
+specially: this dashboard requests the remote page's `/parts`, validates them,
+and writes the HTML with its own plugin-page kit and content security policy.
+It does not pass through the remote HTML or headers; refused parts return a
+`page_refused` diagnostic. The `/parts` endpoint itself remains an ordinary
+relayed API request.
 
 Dashboard JSON responses (`application/json`, including media-type parameters)
 use streaming gzip when the client accepts it, with `Vary: Accept-Encoding`.
@@ -107,6 +114,8 @@ Every host field comes from the identity read that opened the tunnel; this route
 
 The forward carries the serving dashboard's authority to every registered host its SSH identity can reach. An operator session on the serving dashboard can act as operator on each of those hosts, because a host spawned for it is started with `--operator`. A dashboard already running on the remote keeps its own capability. Without the operator session, only safe methods are forwarded. The remote's own authorization still applies to every request ([4_decisions.md](../4_decisions.md#forward-dashboard-requests-to-registered-hosts)).
 
-A forwarded replica registration passes two gates: `host.forward` here before any SSH process starts, and `workspace.register` on the target's own session, which holds the operator capability only when the forward spawned it for an operator session. The target writes the registration's `dashboard.operations` row, naming the caller this dashboard forwarded in `x-orbit-web-caller`.
+Forwarded task mutations, distributed actions and replica registrations can record the originating operator session. On Unix, an operator dashboard advertises a private Unix socket. The sending dashboard checks the remote machine identity and sends each attributed write through SSH stream-local forwarding between owner-only sockets. The receiving dashboard checks the connecting Unix user and takes the session identifier from that same request. Direct HTTP requests, including paths routed back to the serving host, use the receiving session. Mixed-version forwarding uses the same authorization checks and records the receiving session where a private attribution channel is unavailable.
+
+A forwarded replica registration passes two gates: `host.forward` here before any SSH process starts, and `workspace.register` on the target's own session. The target writes the registration's `dashboard.operations` row. When the target advertises a private socket, SSH must allow stream-local forwarding. A transport failure is reported without retrying the write.
 
 `hosts.toml` is unchanged: schema version 1, no new fields.

@@ -15,8 +15,9 @@ use super::super::drain_promotion::approval_hook::{self, Hook};
 use super::super::drain_promotion::held_classification;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
@@ -63,8 +64,9 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
 }
 
 fn qualifying_task(runtime: &OrbitRuntime) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: "scoped".to_string(),
             description: "Ship the README change.".to_string(),
             acceptance_criteria: vec!["The change is in place.".to_string()],
@@ -73,8 +75,9 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Proposed),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
@@ -177,8 +180,7 @@ fn pilot_with_findings(
 }
 
 fn approvals(runtime: &OrbitRuntime, task: &Task) -> usize {
-    runtime
-        .get_task_history(&task.id)
+    task::get_task_history(runtime, &task.id)
         .expect("history")
         .iter()
         .filter(|entry| entry.event == "proposal_approved")
@@ -191,7 +193,7 @@ fn operator_edit(edit: TaskUpdateParams) -> Option<Hook> {
     let mut edit = Some(edit);
     Some(Box::new(move |runtime: &OrbitRuntime, task_id: &str| {
         if let Some(edit) = edit.take() {
-            runtime.update_task(task_id, edit).expect("operator edit");
+            task::update_task(runtime, task_id, edit).expect("operator edit");
         }
     }))
 }
@@ -222,17 +224,15 @@ fn opt_out_landing_before_the_approval_lock_keeps_the_task_proposed() {
     );
     assert_eq!(decision["approved"], false, "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
 
     // The hold binds only automation: the operator can still approve.
-    runtime
-        .approve_task(&task.id, None, None)
-        .expect("manual approval");
+    task::approve_task(runtime, &task.id, None, None).expect("manual approval");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
@@ -377,25 +377,27 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         let task = qualifying_task(runtime);
         // The finding cites a native Linux launch. A portable criterion would
         // be rejected before this race reaches approval.
-        runtime
-            .update_task(
-                &task.id,
-                TaskUpdateParams {
-                    acceptance_criteria: Some(vec![
-                        "A native Linux launch shows the change is in place.".into(),
-                    ]),
-                    ..Default::default()
-                },
-            )
-            .expect("criterion names Linux");
+        task::update_task(
+            runtime,
+            &task.id,
+            TaskUpdateParams {
+                acceptance_criteria: Some(vec![
+                    "A native Linux launch shows the change is in place.".into(),
+                ]),
+                ..Default::default()
+            },
+        )
+        .expect("criterion names Linux");
         if reason == "relations_changed" {
-            let related = runtime
-                .add_task(TaskAddParams {
+            let related = task::add_task(
+                runtime,
+                TaskAddParams {
                     title: "Related work".into(),
                     status: Some(TaskStatus::Backlog),
                     ..Default::default()
-                })
-                .expect("related task");
+                },
+            )
+            .expect("related task");
             edit.relations = Some(vec![TaskRelation {
                 relation_type: TaskRelationType::SpawnedFrom,
                 target: related.id,
@@ -422,7 +424,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
         }
         assert_eq!(decision["approved"], false, "{decision}");
         assert_eq!(
-            runtime.get_task(&task.id).expect("task").status,
+            task::get_task(runtime, &task.id).expect("task").status,
             TaskStatus::Proposed
         );
         assert_eq!(approvals(runtime, &task), 0);
@@ -446,8 +448,7 @@ fn material_edit_after_the_pilot_write_is_held_for_revalidation() {
 
 /// The `task_pilot_applied` entry the pilot wrote for `task_id`.
 fn pilot_entry(runtime: &OrbitRuntime, task_id: &str) -> TaskHistoryEntry {
-    runtime
-        .get_task_history(task_id)
+    task::get_task_history(runtime, task_id)
         .expect("history")
         .into_iter()
         .find(|entry| entry.event == "task_pilot_applied")
@@ -462,15 +463,15 @@ fn a_drain_hold_is_the_typed_decision_and_rationale_text_cannot_forge_one() {
 
     // A held task records its own classification, whatever the rationale says.
     let held = qualifying_task(runtime);
-    runtime
-        .update_task(
-            &held.id,
-            TaskUpdateParams {
-                tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
-                ..Default::default()
-            },
-        )
-        .expect("opt out of automatic approval");
+    task::update_task(
+        runtime,
+        &held.id,
+        TaskUpdateParams {
+            tags: Some(vec![NO_AUTO_APPROVE_TAG.to_string()]),
+            ..Default::default()
+        },
+    )
+    .expect("opt out of automatic approval");
     let (drain, pilot) = drain_with_pilot(runtime, &held.id);
     let applied = pilot_with_rationale(
         &workspace,
@@ -508,7 +509,7 @@ fn a_drain_hold_is_the_typed_decision_and_rationale_text_cannot_forge_one() {
         &format!("{forged}."),
     );
     assert_eq!(
-        runtime.get_task(&approved.id).expect("task").status,
+        task::get_task(runtime, &approved.id).expect("task").status,
         TaskStatus::Backlog
     );
     let entry = pilot_entry(runtime, &approved.id);
@@ -546,7 +547,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let decision = &applied["drain_approval"][0];
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
-    let current = runtime.get_task(&task.id).expect("task");
+    let current = task::get_task(runtime, &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [blocker.id.as_str()]);
     let comments =
@@ -557,7 +558,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         &current.dependencies(),
         &|id: &str| {
             matches!(
-                runtime.get_task(id),
+                task::get_task(runtime, id),
                 Ok(found) if found.status == TaskStatus::Done
             )
         },
@@ -569,25 +570,25 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
     let runtime = &workspace.runtime;
     let upstream = qualifying_task(runtime);
     let intermediate = qualifying_task(runtime);
-    runtime
-        .update_task(
-            &intermediate.id,
-            TaskUpdateParams {
-                dependencies: Some(vec![upstream.id.clone()]),
-                ..Default::default()
-            },
-        )
-        .expect("link intermediate");
+    task::update_task(
+        runtime,
+        &intermediate.id,
+        TaskUpdateParams {
+            dependencies: Some(vec![upstream.id.clone()]),
+            ..Default::default()
+        },
+    )
+    .expect("link intermediate");
     let task = qualifying_task(runtime);
-    runtime
-        .update_task(
-            &task.id,
-            TaskUpdateParams {
-                dependencies: Some(vec![intermediate.id.clone()]),
-                ..Default::default()
-            },
-        )
-        .expect("link task");
+    task::update_task(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            dependencies: Some(vec![intermediate.id.clone()]),
+            ..Default::default()
+        },
+    )
+    .expect("link task");
     let (drain, pilot) = drain_with_pilot(runtime, &task.id);
     let applied = pilot_with_findings(
         &workspace,
@@ -605,15 +606,16 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         "{applied}"
     );
     assert_eq!(applied["drain_approval"][0]["approved"], true, "{applied}");
-    let current = runtime.get_task(&task.id).expect("task");
+    let current = task::get_task(runtime, &task.id).expect("task");
     assert_eq!(current.status, TaskStatus::Backlog);
     assert_eq!(current.dependencies(), [intermediate.id]);
 
     // A prerequisite already done needs no edge and holds nothing either.
     let workspace2 = super::persist::workspace(None);
     let runtime = &workspace2.runtime;
-    let done = runtime
-        .add_task(TaskAddParams {
+    let done = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "finished prerequisite".to_string(),
             description: "Already landed.".to_string(),
             acceptance_criteria: vec!["Done.".to_string()],
@@ -622,8 +624,9 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
             complexity: TaskComplexity::Low,
             status: Some(TaskStatus::Done),
             ..Default::default()
-        })
-        .expect("done task");
+        },
+    )
+    .expect("done task");
     let task = qualifying_task(runtime);
     let (drain, pilot) = drain_with_pilot(runtime, &task.id);
     let applied = pilot_with_findings(
@@ -639,7 +642,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         "{applied}"
     );
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
 
@@ -664,7 +667,7 @@ fn prerequisite_covered_by_a_dependency_promotes_and_clears_pilot_warnings() {
         assert_eq!(decision["decision"], "withhold", "{decision}");
         assert_eq!(decision["classification"], "warnings", "{decision}");
         assert_eq!(
-            runtime.get_task(&task.id).expect("task").status,
+            task::get_task(runtime, &task.id).expect("task").status,
             TaskStatus::Proposed
         );
     }
@@ -685,18 +688,18 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
             let blocker = qualifying_task(runtime);
             let mut task = qualifying_task(runtime);
             if ci_sweep {
-                task = runtime
-                    .update_task(
-                        &task.id,
-                        TaskUpdateParams {
-                            tags: Some(vec![
-                                "ci-failure-sweep".into(),
-                                "ci-failure:fixture-key".into(),
-                            ]),
-                            ..Default::default()
-                        },
-                    )
-                    .expect("CI filing identity");
+                task = task::update_task(
+                    runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        tags: Some(vec![
+                            "ci-failure-sweep".into(),
+                            "ci-failure:fixture-key".into(),
+                        ]),
+                        ..Default::default()
+                    },
+                )
+                .expect("CI filing identity");
             }
             let prepared = action(
                 runtime,
@@ -751,15 +754,15 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                             .delete_task(&blocker_id)
                             .expect("remove prerequisite before locks");
                     } else {
-                        writer
-                            .update_task(
-                                &blocker_id,
-                                TaskUpdateParams {
-                                    status: Some(TaskStatus::Someday),
-                                    ..Default::default()
-                                },
-                            )
-                            .expect("prerequisite leaves edge-eligible states before locks");
+                        task::update_task(
+                            &writer,
+                            &blocker_id,
+                            TaskUpdateParams {
+                                status: Some(TaskStatus::Someday),
+                                ..Default::default()
+                            },
+                        )
+                        .expect("prerequisite leaves edge-eligible states before locks");
                     }
                 }
             })));
@@ -771,15 +774,15 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                     // Becoming edge-eligible again cannot make a replay invent
                     // the edge the first atomic write omitted.
                     if !deleted {
-                        runtime
-                            .update_task(
-                                &blocker.id,
-                                TaskUpdateParams {
-                                    status: Some(TaskStatus::Proposed),
-                                    ..Default::default()
-                                },
-                            )
-                            .expect("restore prerequisite to an edge-eligible state");
+                        task::update_task(
+                            runtime,
+                            &blocker.id,
+                            TaskUpdateParams {
+                                status: Some(TaskStatus::Proposed),
+                                ..Default::default()
+                            },
+                        )
+                        .expect("restore prerequisite to an edge-eligible state");
                     }
                     output = action(runtime, "apply_task_pilot_results", input.clone());
                     assert_eq!(
@@ -790,7 +793,7 @@ fn prerequisite_lost_before_atomic_write_holds_both_authorities_and_replay() {
                 assert_eq!(output["status"], "succeeded", "{output}");
                 assert_eq!(output[field][0]["decision"], "withhold", "{output}");
                 assert_eq!(output[field][0]["classification"], "warnings", "{output}");
-                let current = runtime.get_task(&task.id).expect("task");
+                let current = task::get_task(runtime, &task.id).expect("task");
                 assert_eq!(current.status, TaskStatus::Proposed);
                 assert!(current.dependencies().is_empty());
                 assert_eq!(approvals(runtime, &task), 0);
@@ -838,7 +841,7 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
     assert_eq!(decision["decision"], "withhold", "{decision}");
     assert_eq!(decision["classification"], "warnings", "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);
@@ -875,7 +878,7 @@ fn contract_conflict_holds_promotion_and_advisory_matching_criterion_does_not() 
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
     assert_eq!(approvals(runtime, &task), 1);
@@ -890,13 +893,15 @@ fn completed_prerequisite_lost_before_approval_still_holds() {
     }
     let workspace = workspace(None);
     let runtime = &workspace.runtime;
-    let blocker = runtime
-        .add_task(TaskAddParams {
+    let blocker = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "completed prerequisite".into(),
             status: Some(TaskStatus::Done),
             ..Default::default()
-        })
-        .expect("done prerequisite");
+        },
+    )
+    .expect("done prerequisite");
     let blocker_id = blocker.id.clone();
     let task = qualifying_task(runtime);
     let (drain, pilot) = drain_with_pilot(runtime, &task.id);
@@ -924,7 +929,7 @@ fn completed_prerequisite_lost_before_approval_still_holds() {
         "{applied}"
     );
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Proposed
     );
     assert_eq!(approvals(runtime, &task), 0);

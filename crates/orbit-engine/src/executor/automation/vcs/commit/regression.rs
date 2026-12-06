@@ -3,7 +3,8 @@
 
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
 use orbit_types::workflow::handoff::{
-    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_COMPLETED_EVENT, LandingCompletedNote,
+    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT,
+    LandingCompletedNote,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -77,8 +78,9 @@ fn commit_subject(process_env: &orbit_common::Env, workspace: &Path, sha: &str) 
 }
 
 /// The landed commit a target's history records: an owner
-/// `landing_completed` note, else the latest transition into `done` whose
-/// note records a pull-request merge commit.
+/// `landing_completed` note, else the latest transition into `done` with
+/// verified pull-request merge evidence (`external_merge_settled` typed
+/// decision or legacy note, else an owner PR completion note).
 fn landed_commit_from_history(history: &[TaskHistoryEntry]) -> Option<String> {
     history.iter().rev().find_map(|entry| {
         if entry.event == LANDING_COMPLETED_EVENT {
@@ -89,32 +91,18 @@ fn landed_commit_from_history(history: &[TaskHistoryEntry]) -> Option<String> {
         if entry.to_status != Some(TaskStatus::Done) {
             return None;
         }
-        let note = entry.note.as_deref()?;
         if entry.event == EXTERNAL_MERGE_SETTLED_EVENT {
-            settled_merge_commit(note).map(ToOwned::to_owned)
-        } else {
-            pull_request_delivery(note).map(ToOwned::to_owned)
+            return ExternalMergeSettlementEvidence::from_history_entry(entry)
+                .map(|evidence| evidence.merge_commit);
         }
+        let note = entry.note.as_deref()?;
+        pull_request_delivery(note).map(ToOwned::to_owned)
     })
 }
 
 fn pull_request_delivery(note: &str) -> Option<&str> {
     let (_, delivery) = note.rsplit_once("; delivered by pull request #")?;
     let (_, commit) = delivery.split_once(" merged as ")?;
-    let commit = commit.trim();
-    (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
-}
-
-/// The full merge commit of a settlement note written for a pull request merged
-/// outside Orbit (`... outside Orbit`) or settled by owner decision (`... by
-/// owner decision`), as the core parser reads both.
-fn settled_merge_commit(note: &str) -> Option<&str> {
-    let landed = note.strip_prefix("settled from pull request #")?;
-    let (_, merged) = landed.split_once(", merged into ")?;
-    let merged = merged
-        .strip_suffix(" outside Orbit")
-        .or_else(|| merged.strip_suffix(" by owner decision"))?;
-    let (_, commit) = merged.rsplit_once(" as ")?;
     let commit = commit.trim();
     (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
 }

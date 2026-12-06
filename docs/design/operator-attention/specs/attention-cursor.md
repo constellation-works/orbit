@@ -41,7 +41,7 @@ sorted keys and no insignificant whitespace.
 | `review_waiting` | `waiting_on` and the settling review's id, or for a hold the run id, the delivery code or completion rule, and the matched value |
 | `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `run_failed` | run id and state |
-| `run_stuck` | run id and whether the cause is a dead owner or the wall-clock bound |
+| `run_stuck` | run id, whether the cause is a dead owner or the wall-clock bound, owner liveness, and the current step id, status and source |
 | `claim_stale` | claim id, phase and the set of diagnostics that hold |
 | `delivery_stale_base` | the detail object: base, ahead/behind counts, owner and origin commit ids, owner-only commits, and tracked changes |
 | `ci_red` | the failing run's id, per workflow |
@@ -135,7 +135,7 @@ No polling schedule, session hook, notification or live configuration change is 
 
 ### Waiting from a shell without a model turn
 
-A session spends a turn per poll. To spend none, mint a wait grant on a read and block in the shell
+A session spends a turn per poll. To spend none ([ORB-25277]), mint a wait grant on a read and block in the shell
 ([decision](../4_decisions.md#a-shell-waits-on-attention-only-through-a-grant-its-own-session-mints)):
 
 1. In the session, call `orbit.attention` with `wait_grant: true` (and the scope and filters of

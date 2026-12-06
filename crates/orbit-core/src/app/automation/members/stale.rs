@@ -2,6 +2,7 @@
 
 use super::super::source::Source;
 use crate::OrbitRuntime;
+use crate::app::task;
 use orbit_automation::automation_error_to_orbit;
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::members::*;
@@ -144,7 +145,7 @@ pub(crate) fn stale_tasks(
     let mut stale_tasks = BTreeMap::new();
     for id in task_ids {
         let mut selectors = material.get(id).cloned().unwrap_or_default();
-        match runtime.get_task(id) {
+        match task::get_task(runtime, id) {
             Ok(task) => selectors.extend(task.context_files),
             // The write boundary reports a deleted task stale on its own.
             Err(OrbitError::NotFound { .. }) => {}

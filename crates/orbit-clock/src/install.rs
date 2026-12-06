@@ -6,17 +6,22 @@ use orbit_common::fs::path::home_dir;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::converge::clear_clock_reload_pending;
+use super::clock_settings::{ClockSettings, load_clock_settings};
 use super::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, NativeClockCommandRunner};
+use super::path::SYSTEMD_UNIT;
+use super::path::{
+    clear_clock_reload_pending, launchd_plist_path, systemd_service_path, systemd_timer_path,
+};
 use super::program::split_systemd_exec_start;
-use super::settings::{ClockSettings, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings};
 use super::status::{
     monotonic_usec, query_systemd_clock_details, systemd_schedulability_with_health,
     systemd_unschedulable_error,
 };
 
 const LAUNCHD_PLIST_TEMPLATE: &str = include_str!("../assets/clock/com.orbit.sweep.plist");
+
 const SYSTEMD_SERVICE_TEMPLATE: &str = include_str!("../assets/clock/orbit-sweep.service");
+
 const SYSTEMD_TIMER_TEMPLATE: &str = include_str!("../assets/clock/orbit-sweep.timer");
 
 const CLOCK_ENV_TEMPLATE: &str = "\
@@ -51,15 +56,6 @@ pub struct ClockInstallReport {
     pub env_file: PathBuf,
     /// True when this install created the (comment-only) file.
     pub env_file_created: bool,
-}
-
-/// Path launchd redirects `orbit clock tick` stdout/stderr to on macOS, and the
-/// file `run_sweep` rotates so it stays bounded on an always-on host. Single
-/// source of truth shared by the installer and the sweep
-/// pass so the writer and the rotator never disagree. (Linux logs to the
-/// journal, which rotates on its own, so only macOS needs this file.)
-pub fn sweep_log_path(global_root: &Path) -> PathBuf {
-    global_root.join("logs").join("sweep.log")
 }
 
 /// Resolve the launchd log beneath the canonical global root.
@@ -401,21 +397,6 @@ pub(super) fn render_systemd_timer(settings: ClockSettings) -> String {
 
 fn systemd_user_unit_dir(home: &Path) -> PathBuf {
     home.join(".config/systemd/user")
-}
-
-/// Per-user launchd agent path written by [`install_clock`].
-pub(crate) fn launchd_plist_path(home: &Path) -> PathBuf {
-    home.join("Library/LaunchAgents")
-        .join(format!("{LAUNCHD_LABEL}.plist"))
-}
-
-/// Per-user systemd service path written by [`install_clock`].
-pub(crate) fn systemd_service_path(home: &Path) -> PathBuf {
-    systemd_user_unit_dir(home).join(format!("{SYSTEMD_UNIT}.service"))
-}
-
-pub(super) fn systemd_timer_path(home: &Path) -> PathBuf {
-    systemd_user_unit_dir(home).join(format!("{SYSTEMD_UNIT}.timer"))
 }
 
 pub(super) fn systemd_daemon_reload_command() -> ManagerCommand {

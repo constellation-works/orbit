@@ -1,9 +1,12 @@
 //! Branch divergence and commit/ref lookup.
+
 use orbit_common::OrbitError;
 use std::path::Path;
 
-use super::super::git::{BaseSyncMode, git_output, resolve_worktree_start_point};
 use super::super::remote_probe::{exact_remote_branch_sha, remote_ref_output};
+use crate::executor::automation::vcs::git::{
+    BaseSyncMode, commit_sha, git_output, resolve_worktree_start_point,
+};
 
 #[derive(Debug, Clone)]
 pub(in crate::executor::automation::vcs) struct BranchFreshness {
@@ -87,20 +90,6 @@ pub(in crate::executor::automation::vcs) fn branch_freshness_against_ref(
         commits_behind,
         commits_ahead,
     })
-}
-
-pub(in crate::executor::automation::vcs) fn commit_sha(
-    process_env: &orbit_common::Env,
-    repo_root: &Path,
-    reference: &str,
-) -> Result<String, OrbitError> {
-    Ok(git_output(
-        process_env,
-        repo_root,
-        &["rev-parse", "--verify", &format!("{reference}^{{commit}}")],
-    )?
-    .trim()
-    .to_string())
 }
 
 pub(in crate::executor::automation::vcs) fn remote_branch_sha(

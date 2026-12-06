@@ -3,9 +3,8 @@ use orbit_types::identity::Crew;
 use orbit_types::workflow::automation::members::PreparationFreshness;
 use orbit_types::workflow::{
     COMMIT_ORCHESTRATED_BY_TRAILER, COMMIT_REGRESSION_TRAILERS, ConventionTemplate, CrewPurpose,
-    DeliveryConventions, MissingSectionPolicy, PR_DRAFT, PR_FRESHNESS_SECTION,
-    PR_ORCHESTRATION_TRAILER, PR_SCREENSHOT_SECTION, PR_SIGNATURE, PrBodyTemplateSource,
-    TemplateSurface,
+    DeliveryConventions, PR_DRAFT, PR_FRESHNESS_SECTION, PR_ORCHESTRATION_TRAILER,
+    PR_SCREENSHOT_SECTION, PR_SIGNATURE, PrBodyTemplateSource, TemplateSurface,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -76,6 +75,27 @@ pub struct ExperimentSettings {
     pub config_keys: Vec<String>,
 }
 
+/// Admitted `resident.seats`, `resident.shift_start`, and `resident.keeper.enabled`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidentSeatSettings {
+    /// `resident.seats` (default empty): owned workspace names mapped to crew references.
+    pub seats: BTreeMap<String, String>,
+    /// `resident.shift_start` (default `"07:00"`): local 24-hour time `HH:MM`.
+    pub shift_start: String,
+    /// `resident.keeper.enabled` (default `false`).
+    pub keeper_enabled: bool,
+}
+
+impl Default for ResidentSeatSettings {
+    fn default() -> Self {
+        Self {
+            seats: BTreeMap::new(),
+            shift_start: super::resolve::DEFAULT_RESIDENT_SHIFT_START.to_string(),
+            keeper_enabled: false,
+        }
+    }
+}
+
 /// Which document an admission sees: a layered load (both files merged, or
 /// one effective layer), or one file read alone, whose cross-layer
 /// references the layered load checks instead.
@@ -88,15 +108,21 @@ pub(crate) enum AdmissionScope {
     File,
 }
 
+/// Memory threshold used by an admission view.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum AutoConcurrencyMemoryThreshold {
+    EffectiveLayer,
+    Global(u8),
+    Skip,
+}
+
 /// How one admission view checks the snapshot it builds.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AdmissionOptions {
     /// Whether the view requires a default-crew selection from this layer.
     pub(crate) require_default_crew: bool,
-    /// Whether the view checks the host-wide auto-concurrency memory mark.
-    pub(crate) validate_auto_memory: bool,
-    /// Host-wide memory high-water mark, when the caller supplies one.
-    pub(crate) global_memory_high_percent: Option<u8>,
+    /// Host-wide auto-concurrency memory check.
+    pub(crate) auto_memory_threshold: AutoConcurrencyMemoryThreshold,
     /// Which document the admission sees.
     pub(crate) scope: AdmissionScope,
 }
@@ -193,6 +219,13 @@ impl ConfigSnapshot {
             env_default,
             require_default_crew,
         )?;
+        for (seat, crew_ref) in &mut self.resident_seats {
+            let resolved =
+                orbit_types::identity::resolve_crew(crew_ref, crews).map_err(|error| {
+                    OrbitError::InvalidInput(format!("resident.seats.{seat}: {error}"))
+                })?;
+            *crew_ref = resolved.name;
+        }
         crate::provider_limit::validate_budget_crews(&self.workflow_provider_limit_budgets, crews)?;
         crate::provider_limit::validate_override_crews(
             &self.workflow_provider_limit_overrides,
@@ -244,8 +277,7 @@ impl ConfigSnapshot {
 
     /// The admitted `review.timing`.
     pub fn review_timing(&self) -> crate::operation::ReviewTimingSetting {
-        crate::operation::ReviewTimingSetting::parse(&self.review_timing)
-            .unwrap_or(crate::operation::ReviewTimingSetting::Off)
+        self.review_timing
     }
 
     /// The admitted `workflow.purpose_crews.<purpose>` pools.
@@ -317,11 +349,8 @@ impl ConfigSnapshot {
 
     /// The admitted `machine.worker_*` limits.
     pub fn worker_containment(&self) -> WorkerContainmentSettings {
-        let mode = crate::alias::WorkerContainmentMode::parse(&self.machine_worker_containment)
-            .unwrap_or(crate::alias::WorkerContainmentMode::Warn);
         WorkerContainmentSettings {
-            enabled: mode != crate::alias::WorkerContainmentMode::Off,
-            strict: mode == crate::alias::WorkerContainmentMode::Strict,
+            mode: self.machine_worker_containment,
             memory_high: self.machine_worker_memory_high,
             memory_max: self.machine_worker_memory_max,
             tasks_max: self.machine_worker_tasks_max,
@@ -333,12 +362,16 @@ impl ConfigSnapshot {
 impl Default for ConfigSnapshot {
     fn default() -> Self {
         let document = toml::Value::Table(toml::map::Map::new());
-        ConfigSnapshot::admit_with_env(
+        ConfigSnapshot::admit(
             &document,
             Path::new("<built-in defaults>"),
             &default_admission_crews(),
             None,
-            true,
+            AdmissionOptions {
+                require_default_crew: true,
+                auto_memory_threshold: AutoConcurrencyMemoryThreshold::EffectiveLayer,
+                scope: AdmissionScope::Layered,
+            },
         )
         .unwrap_or_else(|error| panic!("built-in configuration defaults must admit: {error}"))
     }
@@ -356,7 +389,7 @@ impl ConfigSnapshot {
     /// The admitted host-wide `[machine.auto_concurrency]` thresholds.
     pub fn auto_concurrency(&self) -> AutoConcurrencySettings {
         AutoConcurrencySettings {
-            mode: self.machine_auto_concurrency_mode.clone(),
+            mode: self.machine_auto_concurrency_mode,
             admit_cpu_percent: self.machine_auto_concurrency_admit_cpu_percent,
             min_profile_deliveries: self.machine_auto_concurrency_min_profile_deliveries,
         }
@@ -405,6 +438,16 @@ impl ConfigSnapshot {
         }
     }
 
+    /// The admitted `resident.seats`, `resident.shift_start`, and
+    /// `resident.keeper.enabled` settings.
+    pub fn resident_seats(&self) -> ResidentSeatSettings {
+        ResidentSeatSettings {
+            seats: self.resident_seats.clone(),
+            shift_start: self.resident_shift_start.clone(),
+            keeper_enabled: self.resident_keeper_enabled,
+        }
+    }
+
     /// Admitted host resource thresholds, shared by dashboard and admission consumers.
     pub fn resource_throttle(&self) -> ResourceThrottleSettings {
         ResourceThrottleSettings {
@@ -438,8 +481,7 @@ impl ConfigSnapshot {
                 .and_then(|raw| PrBodyTemplateSource::parse("pr.body_template", raw).ok()),
             agent_sections: self.pr_agent_sections.clone(),
             required_sections: self.pr_required_sections.clone(),
-            missing_section: MissingSectionPolicy::parse(&self.pr_missing_required_section)
-                .unwrap_or_default(),
+            missing_section: self.pr_missing_required_section,
             screenshot_section: PR_SCREENSHOT_SECTION,
             freshness_section: PR_FRESHNESS_SECTION,
             signature: PR_SIGNATURE,

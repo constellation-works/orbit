@@ -1,7 +1,6 @@
 //! Reconciliation freezes worker-exit evidence in the claim outbox before
 //! the owner receives it. Late supervisor observations amend only the run.
 
-use super::*;
 use orbit_core::test_support::deliver_recorded_pull_settlements;
 use orbit_core::test_support::{
     WorkerReapPhase, install_substitute_pipeline_worker, install_worker_reap_hook,
@@ -10,6 +9,8 @@ use orbit_core::test_support::{
 use orbit_types::workflow::ClaimFailureClass;
 use std::sync::mpsc;
 use std::time::Instant;
+
+use super::*;
 
 const DEADLINE: Duration = Duration::from_secs(30);
 

@@ -1,7 +1,5 @@
 //! Reserve a review attempt and publish its bound manifest.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::review_gate::candidate_identity;
@@ -11,6 +9,7 @@ use orbit_types::workflow::{
     ReviewAdmission, ReviewGateAdmissionOutput, ReviewGateAdmitted, ReviewGateDecision,
     ReviewManifest, ReviewReservation,
 };
+use std::collections::BTreeMap;
 
 use super::super::context::GateContext;
 use super::super::host_gates::recorded_host_gates;
@@ -26,6 +25,7 @@ use crate::app::review::evidence::{
     EvidenceCarry, carried_external_evidence, evidence_carry,
     satisfied_external_evidence as satisfied_external_evidence_on,
 };
+use crate::app::task;
 
 pub(super) fn admit(
     runtime: &OrbitRuntime,
@@ -148,9 +148,10 @@ pub(super) fn admit(
         }
     };
 
-    let previous_report = runtime
-        .get_task_artifact(&context.task_ids[0], REVIEW_REPORT_ARTIFACT)?
-        .and_then(|artifact| orbit_types::workflow::ReviewReport::parse(&artifact.content).ok());
+    let previous_report =
+        task::get_task_artifact(runtime, &context.task_ids[0], REVIEW_REPORT_ARTIFACT)?.and_then(
+            |artifact| orbit_types::workflow::ReviewReport::parse(&artifact.content).ok(),
+        );
     let mut satisfied_external_evidence = carried_external_evidence(
         runtime,
         &context.task_ids[0],
@@ -168,7 +169,7 @@ pub(super) fn admit(
     // claimed-worker evidence cannot carry a proposal.
     let mut mutation_proposals = Vec::new();
     for task_id in context.task_ids.iter().filter(|_| !context.claimed) {
-        mutation_proposals.extend(runtime.unapplied_mutation_proposals(task_id)?);
+        mutation_proposals.extend(task::unapplied_mutation_proposals(runtime, task_id)?);
     }
     let manifest = ReviewManifest {
         mutation_proposals,

@@ -28,6 +28,5 @@ mod transport;
 
 pub use config::{LeaseListenerConfig, LeaseListenerSettings, LeaseListenerTlsSettings};
 pub use limits::LeaseListenerLimits;
-pub(crate) use limits::retain_response_allowance;
 pub use router::lease_listener_router;
 pub use startup::serve_lease_listener_on;

@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
+use crate::app::task;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, emit_expired_reservation_events,
     merge_task_lock_conflicts, parse_task_ids, prepare_reserve_with_index,
@@ -278,9 +279,9 @@ pub(super) fn dependency_admission_for_input(
     let task_ids = parse_task_ids(&serde_json::json!({ "task_ids": raw_task_ids }))?;
     let tasks = task_ids
         .iter()
-        .map(|task_id| runtime.get_task(task_id))
+        .map(|task_id| task::get_task(runtime, task_id))
         .collect::<Result<Vec<_>, _>>()?;
-    let status_by_id = runtime.dependency_status_index(&tasks)?;
+    let status_by_id = task::dependency_status_index(runtime, &tasks)?;
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
     let mut waiting_on = BTreeSet::new();
     let mut unsatisfiable = Vec::new();

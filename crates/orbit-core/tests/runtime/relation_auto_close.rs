@@ -3,6 +3,7 @@
 
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::RunLifecycle;
@@ -49,6 +50,7 @@ fn add_test_friction(runtime: &OrbitRuntime) -> String {
             tags: vec!["tooling".to_string()],
             status: orbit_types::record::FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc.with_ymd_and_hms(2026, 5, 17, 4, 5, 0).unwrap(),
         })
         .expect("add friction");
@@ -239,7 +241,7 @@ fn approving_proposed_task_does_not_resolve_friction_scenario() {
     assert_eq!(stored.record.resolved_at, None);
     assert_eq!(stored.record.resolved_by_task, None);
 
-    let task = runtime.get_task(&task_id).expect("get task");
+    let task = task::get_task(&runtime, &task_id).expect("get task");
     assert_eq!(task.status, TaskStatus::Backlog);
 }
 
@@ -319,7 +321,9 @@ fn cross_workspace_resolves_update_to_done_is_rejected_scenario() {
     assert_friction_not_local(&error, &friction_id, &owner);
     assert_friction_still_open(&runtime_a, &friction_id);
     assert_eq!(
-        runtime_b.get_task(&task_id).expect("get task").status,
+        task::get_task(&runtime_b, &task_id)
+            .expect("get task")
+            .status,
         TaskStatus::Review
     );
 }
@@ -342,7 +346,9 @@ fn cross_workspace_resolves_automation_update_is_rejected_scenario() {
     assert_friction_not_local(&error, &friction_id, &owner);
     assert_friction_still_open(&runtime_a, &friction_id);
     assert_eq!(
-        runtime_b.get_task(&task_id).expect("get task").status,
+        task::get_task(&runtime_b, &task_id)
+            .expect("get task")
+            .status,
         TaskStatus::Backlog
     );
 }
@@ -434,25 +440,24 @@ fn writes_to_a_done_task_do_not_re_resolve_a_friction_a_human_reopened_scenario(
     assert_friction_still_open(&runtime, &friction_id);
 
     let session = ToolSessionContext::default();
-    let revision = runtime
-        .desktop_task_snapshot(&task_id, &session)
+    let revision = task::desktop_task_snapshot(&runtime, &task_id, &session)
         .expect("desktop snapshot")
         .revision;
-    runtime
-        .desktop_task_write(
-            DesktopTaskRequest {
-                request_id: "comment-on-done-task".to_string(),
-                operation: DesktopTaskOperation::Comment {
-                    id: task_id.clone(),
-                    expected_revision: revision,
-                    comment: "Looks good from the desktop.".to_string(),
-                },
+    task::desktop_task_write(
+        &runtime,
+        DesktopTaskRequest {
+            request_id: "comment-on-done-task".to_string(),
+            operation: DesktopTaskOperation::Comment {
+                id: task_id.clone(),
+                expected_revision: revision,
+                comment: "Looks good from the desktop.".to_string(),
             },
-            None,
-            Some("codex".to_string()),
-            &session,
-        )
-        .expect("desktop comment on done task");
+        },
+        None,
+        Some("codex".to_string()),
+        &session,
+    )
+    .expect("desktop comment on done task");
     assert_friction_still_open(&runtime, &friction_id);
 }
 
@@ -524,8 +529,7 @@ fn manual_done_settles_a_text_target_without_resolving_it_scenario() {
     assert_friction_still_open(&runtime, &text);
     let settled = format!("target={text}");
     assert!(
-        runtime
-            .get_task_history(&task)
+        task::get_task_history(&runtime, &task)
             .expect("task history")
             .iter()
             .any(|entry| entry.event == "resolves_side_effect_recovered"
@@ -540,42 +544,52 @@ crate::scenario_table!(
     review_approval_resolves_related_friction_and_surfaces_json_fields,
     review_approval_resolves_related_friction_and_surfaces_json_fields_scenario
 );
+
 crate::scenario_table!(
     automation_update_to_done_resolves_related_friction,
     automation_update_to_done_resolves_related_friction_scenario
 );
+
 crate::scenario_table!(
     approving_task_with_dangling_friction_relation_succeeds,
     approving_task_with_dangling_friction_relation_succeeds_scenario
 );
+
 crate::scenario_table!(
     approving_task_does_not_overwrite_existing_friction_resolution,
     approving_task_does_not_overwrite_existing_friction_resolution_scenario
 );
+
 crate::scenario_table!(
     approving_proposed_task_does_not_resolve_friction,
     approving_proposed_task_does_not_resolve_friction_scenario
 );
+
 crate::scenario_table!(
     cross_workspace_resolves_update_to_done_is_rejected,
     cross_workspace_resolves_update_to_done_is_rejected_scenario
 );
+
 crate::scenario_table!(
     cross_workspace_resolves_automation_update_is_rejected,
     cross_workspace_resolves_automation_update_is_rejected_scenario
 );
+
 crate::scenario_table!(
     same_workspace_resolves_still_wins_when_another_workspace_shares_the_id,
     same_workspace_resolves_still_wins_when_another_workspace_shares_the_id_scenario
 );
+
 crate::scenario_table!(
     writes_to_a_done_task_do_not_re_resolve_a_friction_a_human_reopened,
     writes_to_a_done_task_do_not_re_resolve_a_friction_a_human_reopened_scenario
 );
+
 crate::scenario_table!(
     a_resolves_side_effect_that_failed_at_done_is_retried_by_a_later_write,
     a_resolves_side_effect_that_failed_at_done_is_retried_by_a_later_write_scenario
 );
+
 crate::scenario_table!(
     manual_done_settles_a_text_target_without_resolving_it,
     manual_done_settles_a_text_target_without_resolving_it_scenario

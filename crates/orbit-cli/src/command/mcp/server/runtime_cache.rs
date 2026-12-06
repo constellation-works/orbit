@@ -16,11 +16,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// opens": the MCP integration test enables this target and counts the lines
 /// across calls, so both strings are matched there literally.
 pub(super) const RUNTIME_OPEN_LOG_TARGET: &str = "orbit.mcp.runtime";
+
 pub(super) const OPENED_WORKSPACE_RUNTIME_LOG: &str = "opened a workspace runtime";
 
 /// The runtimes this process has built, keyed by logical workspace ID.
 ///
-/// [`orbit_core::app::run::HostLifetime::LongLived`] promises the host keeps what it opens, but the
+/// The host keeps what it opens, but the
 /// server used to drop each runtime at the end of the call that built it — so
 /// every workspace-scoped call re-parsed the host identity, reopened the task
 /// registry and all workspace stores, and started a fresh embed worker. An

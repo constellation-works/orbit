@@ -3,7 +3,7 @@
 // The form is a native modal <dialog>: it paints in the top layer, so opening,
 // resizing or dismissing it never changes the board's or dock's layout, and
 // dismissing it never cancels a request already sent.
-import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, labelEscClose, onWorkspaceChange, taskHref, withHost } from './common.js';
+import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, trapDialogFocus, onWorkspaceChange, taskHref, withHost } from './common.js';
 
 const STORAGE = 'orbit.proposed-task.v1';
 const $ = name => document.getElementById(`task-create-${name}`);
@@ -12,6 +12,10 @@ export function initTaskCreate({ getWorkspaces }) {
   let saved = null;
   let pending = false;
   let storageError = '';
+  // The Workspace the user last picked by hand in this form. The scope's
+  // default is written in code and never lands here, so a fresh form opened in
+  // one workspace does not carry that default into All workspaces.
+  let picked = '';
   try { saved = JSON.parse(sessionStorage.getItem(STORAGE) || 'null'); }
   catch { storageError = 'Saved submission is unavailable. Restore browser storage before creating a task.'; }
   const host = () => getHost() || getServingHost()?.name || null;
@@ -34,19 +38,6 @@ export function initTaskCreate({ getWorkspaces }) {
     $('submit').disabled = pending || foreign || Boolean(saved?.receipt) || Boolean(storageError);
     $('submit').textContent = pending ? 'Creating…' : saved ? 'Retry saved submission' : 'Create proposed task';
     $('form').setAttribute('aria-busy', String(pending));
-    // Before a receipt the control discards the draft, so it stays Cancel.
-    // Once the task is saved it only closes the dialog, which Esc also does.
-    const cancel = $('cancel');
-    if (saved) {
-      cancel.classList.remove('action', 'cancel');
-      labelEscClose(cancel, 'Close new task (Esc)');
-    } else {
-      cancel.classList.remove('esc-close');
-      cancel.classList.add('action', 'cancel');
-      cancel.textContent = 'Cancel';
-      cancel.removeAttribute('aria-label');
-      cancel.removeAttribute('title');
-    }
     $('success').hidden = !saved?.receipt || foreign;
     $('new').hidden = !saved?.receipt || foreign;
     if (foreign) {
@@ -67,9 +58,9 @@ export function initTaskCreate({ getWorkspaces }) {
     if (pending) feedback('Creating proposed task…');
     else if (!saved.receipt) feedback('The saved submission may already exist. Retry to recover its original receipt.');
   };
+  $('workspace').addEventListener('change', () => { picked = $('workspace').value; });
   $('open').addEventListener('click', () => {
     const select = $('workspace');
-    const chosen = $('title').value ? select.value : '';
     select.replaceChildren();
     const placeholder = document.createElement('option');
     placeholder.value = ''; placeholder.textContent = 'Select a workspace';
@@ -79,37 +70,26 @@ export function initTaskCreate({ getWorkspaces }) {
       option.value = workspace.id; option.textContent = workspace.name;
       select.append(option);
     }
-    // An aggregate-scope pick survives only with a dismissed, unsent draft.
-    select.value = getWorkspace() || chosen;
+    // Escape keeps a dismissed draft's Workspace that the user picked, whatever
+    // Title holds. A scope default is not a pick, so it never carries over; the
+    // header esc control resets the form first and clears the pick.
+    select.value = getWorkspace() || picked;
     feedback('');
     fill(); paint();
     if (!$('panel').open) $('panel').showModal();
     $('open').setAttribute('aria-expanded', 'true');
     (saved ? $('feedback') : $('title')).focus();
   });
-  // Escape and Cancel both land here: the native dialog closes, then focus
-  // returns to New task. Only Cancel discards an unsent draft.
+  // Escape and the header dismiss control close the native dialog, then focus
+  // returns to New task. The header control discards an unsent draft.
   $('panel').addEventListener('close', () => {
     $('open').setAttribute('aria-expanded', 'false');
     const active = document.activeElement;
     if (!active || active === document.body || $('panel').contains(active)) $('open').focus();
   });
-  // A modal dialog does not wrap Tab by itself: past its last control focus
-  // would leave for the browser's own chrome, so wrap it here.
-  $('panel').addEventListener('keydown', event => {
-    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const controls = [...$('panel').querySelectorAll('select, input, textarea, button, a[href]')]
-      .filter(node => !node.matches(":disabled") && !node.closest('[hidden]') && node.getClientRects().length);
-    if (!controls.length) return;
-    const active = document.activeElement;
-    // Shift+Tab also leaves from the focusable feedback line when every field above it is disabled.
-    const atStart = active === controls[0] || !controls.some(node => node.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING);
-    if (event.shiftKey ? !atStart : active !== controls[controls.length - 1]) return;
-    event.preventDefault();
-    (event.shiftKey ? controls[controls.length - 1] : controls[0]).focus();
-  });
+  $('panel').addEventListener('keydown', event => trapDialogFocus($('panel'), event));
   $('cancel').addEventListener('click', () => {
-    if (!saved) $('form').reset();
+    if (!saved) { $('form').reset(); picked = ''; }
     close();
   });
   // Following the success link, or leaving Tasks, must not leave a modal over
@@ -121,7 +101,7 @@ export function initTaskCreate({ getWorkspaces }) {
   $('new').addEventListener('click', () => {
     if (!saved?.receipt) return;
     try { persist(null); } catch (error) { feedback(error.message); return; }
-    $('form').reset(); $('workspace').value = getWorkspace() || '';
+    $('form').reset(); $('workspace').value = getWorkspace() || ''; picked = '';
     feedback(''); paint(); $('title').focus();
   });
   $('form').addEventListener('submit', async event => {

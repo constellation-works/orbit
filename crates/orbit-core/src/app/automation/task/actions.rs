@@ -3,6 +3,7 @@
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
+use crate::app::task;
 use crate::runtime::run_input::recorded_task_ids;
 use chrono::{DateTime, Utc};
 use orbit_automation::{
@@ -74,9 +75,15 @@ pub(crate) fn mint(
         ));
     }
 
-    runtime
-        .add_task_admitted(params, None, None, Some(&attempt.action_key))
-        .map(|task| task.id)
+    task::add_task_with_options(
+        runtime,
+        params,
+        task::TaskAddOptions {
+            action_key: Some(&attempt.action_key),
+            ..Default::default()
+        },
+    )
+    .map(|(task, _)| task.id)
 }
 
 /// The admitted task's outcome as settlement sees it.
@@ -101,7 +108,7 @@ fn task_outcome(
         return Ok(ActionOutcome::Pending);
     };
 
-    let task = match runtime.get_task(id) {
+    let task = match task::get_task(runtime, id) {
         Ok(task) => task,
         Err(OrbitError::NotFound {
             kind: NotFoundKind::Task,
@@ -115,10 +122,10 @@ fn task_outcome(
         Err(error) => return Err(error.into()),
     };
     let stopped = task.status.is_terminal() || blocked_run_stopped(runtime, &task)?;
-    let artifact = runtime.get_task_artifact(id, COVERAGE_ARTIFACT)?;
+    let artifact = task::get_task_artifact(runtime, id, COVERAGE_ARTIFACT)?;
 
     if let Some(artifact) = artifact {
-        let manifest = runtime.get_task_artifact_manifest(id)?;
+        let manifest = task::get_task_artifact_manifest(runtime, id)?;
         let provenance = manifest.iter().find(|file| file.path == COVERAGE_ARTIFACT);
 
         if let Some(provenance) = provenance {
@@ -190,7 +197,7 @@ fn blocked_run_stopped(runtime: &OrbitRuntime, task: &Task) -> Result<bool, Auto
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(false);
     };
-    if !blocked_by_failed_run(&runtime.get_task_history(&task.id)?, run_id) {
+    if !blocked_by_failed_run(&task::get_task_history(runtime, &task.id)?, run_id) {
         return Ok(false);
     }
     if !runtime.task_run_is_local(task) {
@@ -430,7 +437,8 @@ fn evidence_owner(
     task: &Task,
     artifact_digest: &str,
 ) -> Result<Option<String>, AutomationError> {
-    let Some(artifact) = runtime.get_task_artifact(&task.id, EVIDENCE_AUTHORITY_ARTIFACT)? else {
+    let Some(artifact) = task::get_task_artifact(runtime, &task.id, EVIDENCE_AUTHORITY_ARTIFACT)?
+    else {
         return Ok(None);
     };
     let Ok(submission) = serde_json::from_slice::<EvidenceSubmission>(&artifact.content) else {

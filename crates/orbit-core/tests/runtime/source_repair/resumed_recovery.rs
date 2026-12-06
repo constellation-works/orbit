@@ -1,14 +1,17 @@
 //! A generic resume's final-recovery repair, refused at the commit boundary
 //! and then published by the failure hook, is recovered under its original
 //! checkpoint owner through the explicit operator path.
-use super::failed_publication::{provider_refusals, refused_without_writes};
-use super::*;
+
+use orbit_core::app::task;
 use orbit_engine::{
     FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
     FinalRecoveryApplied,
 };
 use orbit_engine::{Recovery, RunLifecycle};
 use orbit_types::workflow::{FinalRecoveryDecision, FinalRecoveryRepairCommit, PipelineState};
+
+use super::failed_publication::{provider_refusals, refused_without_writes};
+use super::*;
 
 struct Resumed {
     f: Fixture,
@@ -274,7 +277,10 @@ fn stopped_resumed_repair_is_recovered_under_its_checkpoint_owner() {
     let r = resumed_fixture();
     let f = &r.f;
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().job_run_id.as_deref(),
+        task::get_task(&f.runtime, &f.task)
+            .unwrap()
+            .job_run_id
+            .as_deref(),
         Some(r.owner.as_str()),
         "generic resume leaves the task bound to the checkpoint owner"
     );
@@ -481,30 +487,30 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
         )
         .unwrap();
     provider_refusals(f, &source, &binding);
-    let task = f.runtime.get_task(&f.task).unwrap();
-    f.runtime
-        .update_task_with_identity(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("changed mandate".into()),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    task::update_task_with_identity(
+        &f.runtime,
+        &f.task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some("changed mandate".into()),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
     refused_without_writes(f, &source, &binding, "task meaning");
-    f.runtime
-        .update_task_with_identity(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some(task.description.clone()),
-                ..Default::default()
-            },
-            None,
-            Some("codex".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &f.runtime,
+        &f.task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some(task.description.clone()),
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
 
     // The owner's checkpoints are bound: a change after inspection is stale.
     let binding = f.inspect();
@@ -523,8 +529,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
         "{error}"
     );
     assert!(
-        !f.runtime
-            .get_task_history(&f.task)
+        !task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|e| e.event == "source_repair_reserved"),
@@ -552,8 +557,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
         f.wait(id);
     }
     assert_eq!(
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .filter(|e| e.event == "source_repair_reserved")

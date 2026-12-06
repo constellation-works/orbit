@@ -1,16 +1,15 @@
 //! A peer scan cut short by the tick deadline must defer scoped routines.
 
-use std::cell::Cell;
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 struct SlowPeerScan {
     runtime: OrbitRuntime,

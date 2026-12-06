@@ -1,6 +1,7 @@
 //! Public proposed-only capture, retry and live authority guarantees.
 
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::test_support::fixture_store;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
@@ -56,6 +57,110 @@ fn workspace_listing_revalidates_removed_checkout_without_persisting_status() {
             let restored = json_ok(server.get("/api/workspaces"));
             assert_eq!(restored[0]["status"], "active");
             assert_eq!(std::fs::read(&registry_path).unwrap(), before);
+        },
+    );
+}
+
+/// The listing used to persist a pending registry migration on every reload.
+/// It lists one row per local checkout (replicas included, checkoutless
+/// catalog entries omitted) with each status validated in memory.
+#[test]
+fn workspace_listing_keeps_bindings_and_never_migrates_the_registry() {
+    isolated(
+        "task_create::workspace_listing_keeps_bindings_and_never_migrates_the_registry",
+        || {
+            let fixture = Fixture::new();
+            let registry_path = fixture.global.join("workspaces.json");
+            let mut registry: Value =
+                serde_json::from_slice(&std::fs::read(&registry_path).unwrap()).unwrap();
+            let owner = registry["workspaces"][0].clone();
+            let replica_dir = fixture.path("replica/.orbit");
+            orbit_common::fs::io::create_private_dir_all(&replica_dir).unwrap();
+            orbit_common::fs::io::atomic_write_text(
+                &replica_dir.join("config.yaml"),
+                "schema_version: 1\nworkspace_id: ws_replica\n",
+            )
+            .unwrap();
+            let gone = fixture.path("gone");
+            for (id, owner_machine_id) in [
+                ("replica", json!("hm_remote_owner")),
+                ("catalog", json!("hm_remote_owner")),
+                ("gone", owner["owner_machine_id"].clone()),
+            ] {
+                let mut row = owner.clone();
+                row["id"] = json!(format!("ws_{id}"));
+                row["name"] = json!(id);
+                row["owner_machine_id"] = owner_machine_id;
+                registry["workspaces"].as_array_mut().unwrap().push(row);
+            }
+            let checkouts = registry["checkouts"].as_array_mut().unwrap();
+            checkouts.push(json!({
+                "workspace_id": "ws_replica", "repo_root": fixture.path("replica"),
+                "orbit_dir": replica_dir, "role": "replica", "owner_machine_id": "hm_remote_owner",
+            }));
+            checkouts.push(json!({
+                "workspace_id": "ws_gone", "repo_root": gone,
+                "orbit_dir": gone.join(".orbit"), "role": "owner",
+            }));
+            // A legacy owner row without its owner id, which a migrating load
+            // would canonicalize and save.
+            registry["workspaces"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("owner_machine_id");
+            let before = serde_json::to_vec_pretty(&registry).unwrap();
+            orbit_common::fs::io::atomic_write_bytes(&registry_path, &before).unwrap();
+
+            let server = fixture.server(true);
+            let listed = json_ok(server.get("/api/workspaces"));
+            let rows = listed.as_array().unwrap();
+            let ids = rows.iter().map(|row| row["id"].clone()).collect::<Vec<_>>();
+            assert_eq!(
+                ids,
+                [
+                    json!("ws_http_fixture"),
+                    json!("ws_replica"),
+                    json!("ws_gone")
+                ]
+            );
+            let mut keys = rows[0]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>();
+            keys.sort();
+            assert_eq!(
+                keys,
+                [
+                    "checkout_role",
+                    "creation_binding",
+                    "id",
+                    "is_default",
+                    "lease_enabled",
+                    "name",
+                    "orbit_dir",
+                    "owner_machine_id",
+                    "root",
+                    "status",
+                ]
+            );
+            assert_eq!(rows[0]["owner_machine_id"], json!(fixture.machine_id()));
+            assert_eq!(rows[0]["checkout_role"], "owner");
+            assert_eq!(rows[1]["checkout_role"], "replica");
+            assert_eq!(rows[1]["owner_machine_id"], "hm_remote_owner");
+            for (row, status) in rows.iter().zip(["active", "active", "invalid"]) {
+                assert_eq!(row["status"], status, "{listed}");
+            }
+            assert!(
+                std::fs::read(&registry_path).unwrap() == before,
+                "listing must leave workspaces.json byte-for-byte unchanged"
+            );
+
+            // A malformed registry is reported, never served as an empty list:
+            // the dashboard keeps the snapshot it already validated.
+            orbit_common::fs::io::atomic_write_text(&registry_path, "{").unwrap();
+            assert_eq!(json_ok(server.get("/api/workspaces")), listed);
         },
     );
 }
@@ -128,22 +233,21 @@ fn receipt_recovery_does_not_read_or_repair_damaged_sidecars() {
             assert_eq!(server.get(&detail).status().as_u16(), 500);
             assert_eq!(std::fs::read(&comments).unwrap(), damaged);
             std::fs::write(&comments, original).unwrap();
-            fixture
-                .runtime
-                .update_task_as_human(
-                    id,
-                    TaskUpdateParams {
-                        upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                            path: "receipt-evidence.txt".into(),
-                            media_type: "text/plain".into(),
-                            content: b"original evidence".to_vec(),
-                            created_by: None,
-                        }],
-                        ..Default::default()
-                    },
-                    "human".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &fixture.runtime,
+                id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                        path: "receipt-evidence.txt".into(),
+                        media_type: "text/plain".into(),
+                        content: b"original evidence".to_vec(),
+                        created_by: None,
+                    }],
+                    ..Default::default()
+                },
+                "human".into(),
+            )
+            .unwrap();
             let manifest: orbit_types::task::ArtifactManifestV2 = serde_yaml::from_str(
                 &std::fs::read_to_string(binding.canonical_path.join("artifacts/manifest.yaml"))
                     .unwrap(),
@@ -197,11 +301,11 @@ fn receipt_recovery_requires_committed_matching_identity_and_reuses_reservation(
             )
             .unwrap();
             body["request_id"] = json!("interrupted-proposal");
-            let mut input: orbit_core::application::task::ProposedTaskInput =
+            let mut input: orbit_core::app::task::ProposedTaskInput =
                 serde_json::from_value(body.clone()).unwrap();
             input.task_type = Some(orbit_types::task::TaskType::Chore);
             let digest =
-                orbit_common::security::release::sha256_hex(&serde_json::to_vec(&input).unwrap());
+                orbit_common::security::release::sha256_hex(serde_json::to_vec(&input).unwrap());
             let id = registry.allocate_task_id("ws_http_fixture").unwrap();
             let connection = rusqlite::Connection::open(
                 fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
@@ -352,17 +456,16 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
             assert_eq!(task["created_by"], "human");
             assert_eq!(task["complexity"], "low");
             assert_eq!(task["acceptance_criteria"], body["acceptance_criteria"]);
-            fixture
-                .runtime
-                .update_task_as_human(
-                    id,
-                    TaskUpdateParams {
-                        title: Some("Changed after original creation".into()),
-                        ..Default::default()
-                    },
-                    "human".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &fixture.runtime,
+                id,
+                TaskUpdateParams {
+                    title: Some("Changed after original creation".into()),
+                    ..Default::default()
+                },
+                "human".into(),
+            )
+            .unwrap();
             let mut changed = body.clone();
             changed["title"] = json!("Another task");
             assert!(!server.send("POST", ACTION, changed).status().is_success());
@@ -374,19 +477,18 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
                 "fixture",
                 orbit_types::workflow::JobRunState::Success,
             );
-            fixture
-                .runtime
-                .force_update_task_with_identity(
-                    id,
-                    TaskUpdateParams {
-                        status: Some(orbit_types::task::TaskStatus::Review),
-                        job_run_id: Some(Some("proposal-projection".into())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task::force_update_task_with_identity(
+                &fixture.runtime,
+                id,
+                TaskUpdateParams {
+                    status: Some(orbit_types::task::TaskStatus::Review),
+                    job_run_id: Some(Some("proposal-projection".into())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
             let run_store = fixture.runtime.sqlite_store().unwrap();
             let connection = run_store.connection();
             connection.lock().unwrap().execute(
@@ -421,7 +523,7 @@ fn proposed_creation_is_atomic_and_receipt_survives_mutation_and_restart() {
                 json_ok(restarted.send("POST", ACTION, body.clone())),
                 *receipt
             );
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 1);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
         },
     );
 }
@@ -512,7 +614,7 @@ fn proposed_creation_refuses_invalid_selection_authority_and_input_without_write
                 registry.checkouts[0].repo_root = fixture.path("missing-checkout")
             });
             assert!(!server.send("POST", ACTION, body).status().is_success());
-            assert!(fixture.runtime.list_tasks().unwrap().is_empty());
+            assert!(task::list_tasks(&fixture.runtime).unwrap().is_empty());
         },
     );
 }
@@ -528,7 +630,7 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
             // First attempt commits; discarding this receipt models the lost
             // response that leaves the browser with only its frozen key.
             let receipt = json_ok(server.send("POST", ACTION, body.clone()));
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 1);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
             // The workspace becomes unavailable before the uncertain retry.
             // The refusal is environmental (live registry state, checked
             // before the idempotent key lookup), so it stays a 400 but must
@@ -547,7 +649,7 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
                 "workspace_unavailable",
             );
             assert!(refused.get("id").is_none(), "{refused}");
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 1);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
             // A fresh first attempt while unavailable is likewise refused
             // before any write, so clearing it on the client loses nothing.
             let mut fresh = body.clone();
@@ -558,16 +660,16 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
                 "workspace_unavailable",
             );
             assert!(fresh_refused.get("id").is_none(), "{fresh_refused}");
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 1);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
             // After reactivation the retained frozen submission (same
             // request_id and payload) returns the original receipt, and the
             // fresh attempt can still be submitted as its own proposal.
             std::fs::write(&registry_path, &original_registry).unwrap();
             assert_eq!(json_ok(server.send("POST", ACTION, body.clone())), receipt);
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 1);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
             let fresh_receipt = json_ok(server.send("POST", ACTION, fresh));
             assert_ne!(fresh_receipt["id"], receipt["id"]);
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 2);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 2);
             // A genuinely body-definitive refusal (changed payload under a
             // committed key) stays a plain 400 without the environmental
             // code, so the client may clear and correct it.
@@ -591,7 +693,7 @@ fn uncertain_retry_workspace_unavailable_is_typed_and_recovers_original_receipt(
                 .send()
                 .unwrap();
             assert_eq!(unsupported.status().as_u16(), 415);
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 2);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 2);
         },
     );
 }
@@ -674,7 +776,7 @@ fn replay_rechecks_live_permission_owner_role_binding_and_registry() {
             std::fs::write(&registry_path, &original).unwrap();
             assert_eq!(json_ok(server.send("POST", ACTION, body)), receipt);
             std::fs::write(&comments, original_comments).unwrap();
-            assert_eq!(fixture.runtime.list_tasks().unwrap().len(), 1);
+            assert_eq!(task::list_tasks(&fixture.runtime).unwrap().len(), 1);
         },
     );
 }

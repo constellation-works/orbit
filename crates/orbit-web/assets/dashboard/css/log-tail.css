@@ -5,9 +5,11 @@
   #log-statusbar { display: none; }
 }
 
+:root { --log-statusbar-height: 34px; }
+
 .log-statusbar {
   flex: 0 0 auto;
-  height: 34px;
+  height: var(--log-statusbar-height);
   border-top: 1px solid var(--border);
   background: var(--bg-chrome);
   display: flex;

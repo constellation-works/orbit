@@ -38,15 +38,20 @@ use std::time::{Duration, Instant};
 
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;
-use super::host::{FederatedMcpHost, confirm_pinned_identity, tool_on_surface};
+use super::host::{
+    FederatedMcpHost, confirm_pinned_identity, tool_on_surface, unsupported_arguments,
+};
 use super::probe::{DestinationProbe, DestinationSnapshot};
 
 const ATTENTION_TOOL: &str = "orbit.attention";
+
 /// Routing identity of a destination that did not answer, timed out, or
 /// answered under another `machine_id` than its pin.
 const UNREACHABLE: &str = "unreachable_destination";
+
 /// Routing identity of a reachable destination whose binary lacks the tool.
 const TOOL_MISSING: &str = "tool_not_on_this_host";
+
 /// A destination answered, but refused the read's input (including its scope).
 const READ_REFUSED: &str = "attention_read_refused";
 
@@ -628,10 +633,10 @@ fn read_destination(
     }
     // A destination whose schema predates the candidate read gets the public
     // arguments; completeness then judges its body.
-    if !session
-        .supports_tool_argument(ATTENTION_TOOL, "candidate_read")
-        .unwrap_or(false)
-        && let Some(object) = hop.as_object_mut()
+    if !matches!(
+        unsupported_arguments(session.as_mut(), ATTENTION_TOOL, ["candidate_read"]),
+        Ok(unsupported) if unsupported.is_empty()
+    ) && let Some(object) = hop.as_object_mut()
     {
         object.remove("candidate_read");
     }

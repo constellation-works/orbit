@@ -24,7 +24,9 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 const LOW: &str = "workflow.low_complexity_crews";
+
 const MEDIUM: &str = "workflow.medium_complexity_crews";
+
 const HARD: &str = "workflow.hard_complexity_crews";
 
 /// `medium` is left empty so a draw from it falls back to the default crew.

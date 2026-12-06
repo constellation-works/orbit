@@ -8,17 +8,13 @@
 //! `output_schema` before the caller sees it.
 
 use orbit_common::OrbitError;
-use orbit_common::process::OwnedChild;
-use orbit_exec::{
-    EnvironmentMode, ExecRequest, Sandbox, StdinMode, spawn_owned_supervised_cancellable,
-};
+use orbit_exec::{StdinMode, spawn_owned_supervised_cancellable};
 use orbit_types::plugin::{PluginExecutionKind, PluginProvenance};
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::Value;
 use std::sync::Arc;
 
 use super::backend::PluginBackendSpec;
-use super::callback::PluginCallbackSession;
 use super::envelope::{
     CallSecrets, apply_secret_updates, exec_envelope, parse_response_json, response_output,
     validate_output,
@@ -151,6 +147,8 @@ impl PluginTool {
         input: Value,
         secrets: &CallSecrets,
     ) -> Result<Value, OrbitError> {
+        let prepared = spec.prepared_program_spec(ctx)?;
+        let spec = prepared.as_ref();
         let cwd = ctx.cwd.clone().ok_or_else(|| {
             OrbitError::InvalidInput(format!(
                 "plugin tool '{}' requires ToolContext.cwd",
@@ -162,54 +160,20 @@ impl PluginTool {
             OrbitError::Execution(format!("serialize plugin envelope: {error}"))
         })?;
         let timeout_ms = spec.timeout_ms();
-        let mut environment = spec.child_environment(ctx, &cwd, Some(&self.name))?;
-        // Minted before the profile is compiled: the child is granted a read
-        // rule on this one record, and a Landlock rule binds the inode that
-        // exists when it is compiled.
-        //
-        // The session carries *this* caller's intersection, which is what
-        // bounds the child's callbacks — one process per call, so one
-        // ceiling per call [ORB-12801].
-        let mut callback = PluginCallbackSession::mint(
-            &spec.global_root,
-            &spec.provenance,
-            &spec.allowed_tools(ctx),
+        let mut launch = spec.prepare_launch(
+            ctx,
+            &cwd,
+            Some(&self.name),
+            Some(timeout_ms),
+            StdinMode::Bytes(stdin.clone()),
         )?;
-        callback.stamp_env(&mut environment);
-        callback.bind_application(ctx.session_context.application.as_deref())?;
-        // A call the broker runs for an agent is held to that agent's
-        // profile as well as the plugin's (design
-        // `docs/design/plugins/specs/agent-call-broker.md` §5).
-        let profile = match &ctx.brokered_caller {
-            Some(caller) => spec.brokered_sandbox_profile(&ctx.env, caller)?,
-            None => spec.sandbox_profile(&ctx.env, ctx.workspace_root.as_deref())?,
-        };
-        callback.bind_spawn_context(ctx, profile.unsandboxed)?;
-        // The decision-channel callbacks read a store no plugin child may
-        // read, so the child reaches them through this host.
-        callback.open_host_route(ctx.orbit_host.as_ref())?;
-        let sandbox = profile.with_callback_session(&callback);
-        let request = ExecRequest {
-            program: spec.command.to_string_lossy().into_owned(),
-            args: spec.args.clone(),
-            current_dir: Some(cwd.clone()),
-            timeout_ms: Some(timeout_ms),
-            stdin_mode: StdinMode::Bytes(stdin.clone()),
-            environment_mode: EnvironmentMode::ClearAndSet(environment),
-            debug: false,
-        };
-        sandbox.validate(&request)?;
         secrets.record_delivery();
         // Signals are intercepted before the spawn and stay pending through
         // `bind_pid`: a SIGTERM there would otherwise exit the host on its
         // default disposition and orphan the backend's process group.
         let output = spawn_owned_supervised_cancellable(
             &ctx.env,
-            || {
-                let child = OwnedChild::from_spawned(sandbox.spawn(&request)?);
-                callback.bind_pid(child.pid())?;
-                Ok(child)
-            },
+            || launch.spawn_bound(),
             Some(timeout_ms),
             Some(stdin),
             ctx.broker_call.as_ref().map(|call| call.cancelled.as_ref()),

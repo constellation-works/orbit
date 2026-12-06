@@ -1,15 +1,13 @@
 use clap::{Args, ValueEnum};
-use orbit_cmd::mcp_clients::{McpClient, McpClientScope};
+use orbit_cmd::mcp_client::{
+    McpAction, McpActionContext, McpClient, McpClientScope, ProviderSelection, ServerLaunch,
+    WorkspaceLayout, env_home_dir, resolve_workspace_layout, run_action,
+};
 use orbit_common::Env;
 use orbit_common::OrbitError;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::dispatch::{
-    ConfigTarget, McpActionContext, action_payload, auto_detected_providers, run_action,
-};
-use super::providers::ServerLaunch;
-use super::workspace::{WorkspaceLayout, env_home_dir, resolve_workspace_layout};
+use super::output::action_payload;
 use crate::command::CommandOut;
 use crate::entry::resolved::Resolved;
 
@@ -47,10 +45,6 @@ impl McpProvider {
             Self::Windsurf => McpClient::Windsurf,
         }
     }
-
-    pub(super) fn label(self) -> &'static str {
-        self.client().label()
-    }
 }
 
 impl ScopeArg {
@@ -58,26 +52,6 @@ impl ScopeArg {
         match self {
             Self::Home => McpClientScope::Home,
             Self::Workspace => McpClientScope::Workspace,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) enum McpAction<'a> {
-    /// [`ServerLaunch`] is the argv identity written into the generated server
-    /// entry: its authority flag and its workspace binding. Carrying it on the
-    /// variant (rather than as separate `run_action` parameters) makes every
-    /// call site state both explicitly instead of inheriting a default.
-    Init(ServerLaunch<'a>),
-    Remove,
-    RemoveFederated,
-}
-
-impl McpAction<'_> {
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Init(_) => "init",
-            Self::Remove | Self::RemoveFederated => "remove",
         }
     }
 }
@@ -120,19 +94,7 @@ pub struct ProviderSelectionArgs {
 }
 
 impl ProviderSelectionArgs {
-    fn any_explicit_provider(&self) -> bool {
-        !self.clients.is_empty()
-            || self.claude
-            || self.codex
-            || self.gemini
-            || self.antigravity
-            || self.grok
-            || self.cursor
-            || self.vscode
-            || self.windsurf
-    }
-
-    pub(super) fn resolve_mode(&self) -> Result<ProviderSelectionMode, OrbitError> {
+    pub(super) fn resolve_mode(&self) -> Result<ProviderSelection, OrbitError> {
         if self.auto && (self.any_explicit_provider() || self.all) {
             return Err(OrbitError::InvalidInput(
                 "--auto cannot be combined with --client, --claude, --codex, --gemini, --antigravity, --grok, --cursor, --vscode, --windsurf, or --all".to_string(),
@@ -144,19 +106,10 @@ impl ProviderSelectionArgs {
             ));
         }
         if self.auto || (!self.any_explicit_provider() && !self.all) {
-            return Ok(ProviderSelectionMode::Auto);
+            return Ok(ProviderSelection::Auto);
         }
         if self.all {
-            return Ok(ProviderSelectionMode::Explicit(vec![
-                McpProvider::Claude,
-                McpProvider::Codex,
-                McpProvider::Gemini,
-                McpProvider::Antigravity,
-                McpProvider::Grok,
-                McpProvider::Cursor,
-                McpProvider::Vscode,
-                McpProvider::Windsurf,
-            ]));
+            return Ok(ProviderSelection::Explicit(McpClient::ALL.to_vec()));
         }
 
         let mut providers = Vec::new();
@@ -171,10 +124,22 @@ impl ProviderSelectionArgs {
             McpProvider::Windsurf,
         ] {
             if self.explicit_provider_requested(provider) {
-                providers.push(provider);
+                providers.push(provider.client());
             }
         }
-        Ok(ProviderSelectionMode::Explicit(providers))
+        Ok(ProviderSelection::Explicit(providers))
+    }
+
+    fn any_explicit_provider(&self) -> bool {
+        !self.clients.is_empty()
+            || self.claude
+            || self.codex
+            || self.gemini
+            || self.antigravity
+            || self.grok
+            || self.cursor
+            || self.vscode
+            || self.windsurf
     }
 
     fn explicit_provider_requested(&self, provider: McpProvider) -> bool {
@@ -190,11 +155,6 @@ impl ProviderSelectionArgs {
                 McpProvider::Windsurf => self.windsurf,
             }
     }
-}
-
-pub(super) enum ProviderSelectionMode {
-    Auto,
-    Explicit(Vec<McpProvider>),
 }
 
 #[derive(Args, Debug, Clone, Default)]
@@ -246,7 +206,7 @@ impl InitArgs {
                 repo_root: layout.as_ref().map(|layout| layout.repo_root.as_path()),
                 orbit_root: layout_orbit_root(layout.as_ref()),
                 home_dir: home_dir.as_deref(),
-                scope: self.scope,
+                scope: self.scope.client_scope(),
                 global_orbit_dir,
             },
             env,
@@ -256,7 +216,7 @@ impl InitArgs {
             &providers,
             layout.as_ref().map(|layout| layout.repo_root.as_path()),
             home_dir.as_deref(),
-            self.scope,
+            self.scope.client_scope(),
             reported_workspace_id(self.federated, layout.as_ref()),
             env,
         )
@@ -305,7 +265,7 @@ impl RemoveArgs {
                 repo_root: layout.as_ref().map(|layout| layout.repo_root.as_path()),
                 orbit_root: layout_orbit_root(layout.as_ref()),
                 home_dir: home_dir.as_deref(),
-                scope: self.scope,
+                scope: self.scope.client_scope(),
                 global_orbit_dir,
             },
             env,
@@ -315,7 +275,7 @@ impl RemoveArgs {
             &providers,
             layout.as_ref().map(|layout| layout.repo_root.as_path()),
             home_dir.as_deref(),
-            self.scope,
+            self.scope.client_scope(),
             reported_workspace_id(self.federated, layout.as_ref()),
             env,
         )
@@ -355,81 +315,4 @@ fn reported_workspace_id(federated: bool, layout: Option<&WorkspaceLayout>) -> O
     } else {
         layout_workspace_id(layout)
     }
-}
-
-pub(crate) fn init_auto_for_workspace(
-    repo_root: &Path,
-    orbit_root: &Path,
-    workspace_id: &str,
-    global_orbit_dir: Option<&Path>,
-    env: &Env,
-) -> Result<(Vec<String>, Vec<PathBuf>), OrbitError> {
-    // `orbit workspace init` is a per-workspace setup, so its auto-MCP path
-    // writes repo-local files. `orbit mcp init` defaults to workspace scope
-    // as well; pass `--scope home` for a user-level registration.
-    //
-    // This is the operator-facing orchestrator connection (ORB-10960): the
-    // explicit `--mcp` request from `orbit workspace init` is treated as
-    // deliberate operator setup, so the registered server is authorized for
-    // governed operations such as `orbit.workflow` ship and `orbit.command.exec`.
-    //
-    // The workspace being registered is known here, so the generated server is
-    // bound to it directly rather than re-derived from the checkout.
-    let home_dir = env_home_dir(env);
-    let providers = auto_detected_providers(Some(repo_root), home_dir.as_deref());
-    let mut files = BTreeSet::new();
-    let mut legacy_before = Vec::new();
-    for provider in &providers {
-        let target = ConfigTarget::resolve(
-            ScopeArg::Workspace,
-            provider,
-            Some(repo_root),
-            home_dir.as_deref(),
-            env,
-        )?;
-        files.insert(target.mcp_path);
-        if let Some(settings_path) = target.settings_path {
-            files.insert(settings_path);
-        }
-        if let Some(legacy_path) = target.legacy_mcp_path.filter(|path| path.exists()) {
-            let before = std::fs::read(&legacy_path).map_err(|error| {
-                OrbitError::Io(format!(
-                    "failed to read '{}': {error}",
-                    legacy_path.display()
-                ))
-            })?;
-            legacy_before.push((legacy_path, before));
-        }
-    }
-    let configured = run_action(
-        McpAction::Init(ServerLaunch::local(true, Some(workspace_id))),
-        ProviderSelectionMode::Explicit(providers),
-        &McpActionContext {
-            repo_root: Some(repo_root),
-            orbit_root,
-            home_dir: home_dir.as_deref(),
-            scope: ScopeArg::Workspace,
-            global_orbit_dir,
-        },
-        env,
-    )?;
-    // Legacy paths are reported only when reconciliation actually changed a
-    // surviving file. A deleted Orbit-only file is no longer a checkout file.
-    for (path, before) in legacy_before {
-        if path.exists() {
-            let after = std::fs::read(&path).map_err(|error| {
-                OrbitError::Io(format!("failed to read '{}': {error}", path.display()))
-            })?;
-            if after != before {
-                files.insert(path);
-            }
-        }
-    }
-    Ok((
-        configured
-            .into_iter()
-            .map(|provider| provider.label().to_string())
-            .collect(),
-        files.into_iter().collect(),
-    ))
 }

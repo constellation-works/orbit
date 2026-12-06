@@ -58,8 +58,7 @@ use crate::app::run::log_best_effort;
 #[cfg(test)]
 pub(crate) use admission::record_run_trigger;
 pub(crate) use admission::{
-    input_hash, submit_keyed_pipeline_run, submit_persisted_pipeline_run,
-    write_run_definition_snapshot,
+    submit_keyed_pipeline_run, submit_persisted_pipeline_run, write_run_definition_snapshot,
 };
 pub(crate) use claude_credential::{
     claude_crews_without_recorded_credential, configured_crew_env_sources,
@@ -68,6 +67,8 @@ pub(crate) use claude_credential::{
 pub use notices::submission_notices;
 pub use notices::{SubmissionKind, SubmissionNotices};
 pub(crate) use parked::wake_parked_job_runs;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use submit::auto_drain_submission_receipt;
 pub use submit::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
     AutoDrainSubmissionSource, ShipModeResolutionProfile, ShipRunRequest, ShipSubmissionProfile,
@@ -76,19 +77,19 @@ pub use submit::{
 pub(crate) use submit::{ChildPipelineAdmission, ChildSubmission};
 pub(crate) use submit::{PipelineSubmission, SubmittedDefinition};
 pub(crate) use submit::{
-    auto_drain_submission_receipt, canonical_allowed_crews, in_flight_ship_run_for_tasks,
-    resolve_ship_mode, ship_submission_receipt, submit_automation_pipeline_run,
-    submit_catalog_job_run, submit_child_pipeline_run, submit_no_input_catalog_job_run,
-    submit_pipeline_run_with_trigger,
+    canonical_allowed_crews, in_flight_ship_run_for_tasks, resolve_ship_mode,
+    ship_submission_receipt, submit_automation_pipeline_run, submit_catalog_job_run,
+    submit_child_pipeline_run, submit_no_input_catalog_job_run, submit_pipeline_run_with_trigger,
 };
 pub use submit::{submit_job_run, submit_pipeline_run, submit_ship_run, submit_workspace_auto_run};
 #[cfg(test)]
 pub(crate) use wait::PipelineWaitClock;
 pub use wait::wait_pipeline_runs;
-#[cfg(test)]
-pub(crate) use wait::wait_pipeline_runs_with_clock;
 pub use wait::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
-pub(crate) use wait::{normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout};
+pub(crate) use wait::{
+    normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout,
+    wait_pipeline_runs_readout,
+};
 pub(crate) use worker::command::mark_process_as_pipeline_worker_binary;
 pub(crate) use worker::command::workspace_auto_run_input;
 #[cfg(test)]
@@ -107,6 +108,8 @@ pub(crate) use worker::{
     worker_resource_limit_evidence,
 };
 
+#[cfg(feature = "test-support")]
+pub use submit::auto_drain_submission_receipt;
 #[cfg(feature = "test-support")]
 pub use wait::{pipeline_worker_observer_completed, pipeline_workers_spawned};
 #[cfg(feature = "test-support")]

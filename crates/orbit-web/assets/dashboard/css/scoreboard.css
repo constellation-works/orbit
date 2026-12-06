@@ -190,13 +190,6 @@
   padding: 0;
 }
 
-#scoreboard-orchestration-panel {
-  align-self: start;
-}
-#scoreboard-orchestration-panel > .body {
-  padding: 0;
-}
-
 .cost-body {
   display: flex;
   flex-direction: column;

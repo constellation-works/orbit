@@ -20,8 +20,10 @@ policy in `crates/orbit-web/src/heap.rs`.
 - A Linux host. The harness reads `/proc/<pid>/status` and `/proc/<pid>/maps` and exits 2
   elsewhere.
 - `python3` and `git` on `PATH`, and about 1 GB free disk for the fixture.
-- The harness strips `ORBIT_*` and `GIT_*` variables and points `HOME` at the fixture, so
-  it never reads or writes the operator's Orbit state.
+- The harness drops inherited `ORBIT_*` and `GIT_*` variables and points `HOME` at the
+  fixture. `--server-env` is applied after that filtering and can override these values, so
+  use it only for non-authority tuning such as `MALLOC_ARENA_MAX`; do not pass `ORBIT_*`,
+  `GIT_*`, `HOME` or `XDG_CONFIG_HOME` through it.
 
 ## Procedure
 

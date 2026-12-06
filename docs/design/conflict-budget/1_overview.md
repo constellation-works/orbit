@@ -22,7 +22,7 @@ The conflict budget lets an operator set how much expected conflict-repair work 
 
 Bearing: admission holds a context lock for every declared `context_files` selector and defers a
 candidate on any overlap with a held claim, reservation or wave member
-(`footprints_block`, defined in [`lock_mode.rs`](../../../crates/orbit-common/src/fs/lock_mode.rs), is consulted by [`coordination/admission/footprint.rs`](../../../crates/orbit-store/src/boundary/coordination/admission/footprint.rs),
+(`footprints_block`, defined in [`lock_mode.rs`](../../../crates/orbit-common/src/fs/lock_mode.rs), is consulted by [`claim/admission/footprint.rs`](../../../crates/orbit-store/src/claim/admission/footprint.rs),
 via the `overlaps` closure in `selection.rs`, and by `owner_wave.rs` and the runtime lock index;
 a footprint-less editing task was treated as a whole-tree lock in multi-slot drains by [ORB-15191]). Three settings already
 relax that per path: [`workflow.unlocked_context_paths`](../../config/03-workflow.md#unlocked-context-paths)
@@ -50,7 +50,7 @@ static allow-list.
 
 On 2026-10-24 eleven `auto-task-catalog-2026-10-24` tasks entered ws_orbit's backlog. Each adds
 one shipped auto-task: a YAML file of its own, one line in the `DEFAULT_AUTO_TASK_FILES` list in
-`crates/orbit-core/src/app/auto_task/mod.rs`, and a regenerated
+`crates/orbit-core/src/app/plugin/seed.rs`, and a regenerated
 `crates/orbit-core/assets/auto_tasks/body-history.json`. Their own files never overlap, yet they
 run one at a time, because all eleven declare those two shared files. The same happens wherever
 work fans into a registry, a generated index or a hub config such as
@@ -71,7 +71,7 @@ Orbit has no way to express that trade today:
 
   | Outcome | Where the conflicting paths are recorded | Read by codebase facts |
   |---|---|---|
-  | Conflict recovery failed, local run (`pr_conflict_blocked`, or `pr_failure_handoff` with `failed_step=sync_base`) | Task history note text (`conflicts=a, b`) | Yes, `BlockCause::BaseConflict(paths)` in [`block_cause.rs`](../../../crates/orbit-core/src/application/task/block_cause.rs) (read by codebase facts through `app/codebase/fact/block_cause.rs`, which reads the claim settlements and re-exports the classifier) |
+  | Conflict recovery failed, local run (`pr_conflict_blocked`, or `pr_failure_handoff` with `failed_step=sync_base`) | Task history note text (`conflicts=a, b`) | Yes, `BlockCause::BaseConflict(paths)` in [`block_cause.rs`](../../../crates/orbit-core/src/app/task/block_cause.rs) (read by codebase facts through `app/codebase/fact/block_cause.rs`, which reads the claim settlements and re-exports the classifier) |
   | Conflict recovery failed, claimed leaf (`ClaimFailureClass::BaseConflict`) | Nowhere on the owner: the settlement carries the class only | As a conflict with no paths |
   | Conflict recovered by `pr_conflict_recovery` | The run's `PipelineState::rebase_recovery_checkpoints` (`RebaseRecoveryCheckpoint::conflicting_paths`), on the host that ran it | No |
   | Overlapping work that rebased cleanly | Nowhere directly; derivable from landed paths and in-flight intervals | No |

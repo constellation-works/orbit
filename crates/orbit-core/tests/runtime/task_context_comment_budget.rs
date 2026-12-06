@@ -3,7 +3,8 @@
 //! assessment JSON must not push steering out of the agent's context, and
 //! only the latest assessment is carried, as its summary line [ORB-23676].
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use serde_json::{Value, json};
@@ -25,16 +26,16 @@ fn pilot_comment(runtime: &OrbitRuntime, task: &str, rationale: &str) {
 }
 
 fn comment_as(runtime: &OrbitRuntime, task: &str, message: &str, actor: &str) {
-    runtime
-        .update_task_as_human(
-            task,
-            TaskUpdateParams {
-                comment: Some(message.into()),
-                ..Default::default()
-            },
-            actor.into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        runtime,
+        task,
+        TaskUpdateParams {
+            comment: Some(message.into()),
+            ..Default::default()
+        },
+        actor.into(),
+    )
+    .unwrap();
 }
 
 fn runtime_at(global: &std::path::Path, workspace: &std::path::Path) -> OrbitRuntime {
@@ -55,15 +56,17 @@ fn human_comments_outrank_superseded_pilot_assessments_in_the_comment_budget() {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = runtime_at(&global, &workspace);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Budget fixture".into(),
             description: "A task re-piloted several times.".into(),
             acceptance_criteria: vec!["Human comments survive.".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
 
     comment_as(
         &runtime,
@@ -120,15 +123,17 @@ fn pilot_summary_replacement_marks_comments_truncated_without_omitting_a_comment
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
     let runtime = runtime_at(&global, &workspace);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Oversized pilot comment budget fixture".into(),
             description: "A large pilot receipt follows a human comment.".into(),
             acceptance_criteria: vec!["The envelope marks the replacement.".into()],
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
 
     comment_as(
         &runtime,

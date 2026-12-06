@@ -75,6 +75,17 @@ struct RollupPage {
     null_rollup: bool,
 }
 
+enum RollupPageError {
+    HeadMoved,
+    Other(OrbitError),
+}
+
+impl From<OrbitError> for RollupPageError {
+    fn from(error: OrbitError) -> Self {
+        Self::Other(error)
+    }
+}
+
 /// Fill `statusCheckRollup` when the view did not carry one.
 ///
 /// A view that already has the field, including an explicit null, is left
@@ -138,10 +149,10 @@ fn graphql_rollup(
         }
         let page = match parse_rollup_page(&body, head) {
             Ok(page) => page,
-            Err(error) if error.to_string().contains(HEAD_MOVED) => {
+            Err(RollupPageError::HeadMoved) => {
                 return Ok(GraphqlRollup::Replace("rollup head moved"));
             }
-            Err(error) => return Err(error),
+            Err(RollupPageError::Other(error)) => return Err(error),
         };
         if page.null_rollup {
             if !contexts.is_empty() {
@@ -161,23 +172,23 @@ fn graphql_rollup(
     Ok(GraphqlRollup::Replace("truncated rollup"))
 }
 
-fn parse_rollup_page(body: &Value, head: &str) -> Result<RollupPage, OrbitError> {
+fn parse_rollup_page(body: &Value, head: &str) -> Result<RollupPage, RollupPageError> {
     let pull = body
         .pointer("/data/repository/pullRequest")
         .filter(|pull| pull.is_object())
         .ok_or_else(|| unreadable("pull request"))?;
     if commit_sha(pull.get("headRefOid")) != Some(head) {
-        return Err(head_moved());
+        return Err(RollupPageError::HeadMoved);
     }
     let commit = pull
         .pointer("/commits/nodes/0/commit")
         .filter(|commit| commit.is_object())
         .ok_or_else(|| unreadable("head commit"))?;
     if commit_sha(commit.get("oid")) != Some(head) {
-        return Err(head_moved());
+        return Err(RollupPageError::HeadMoved);
     }
     let Some(rollup) = commit.get("statusCheckRollup") else {
-        return Err(unreadable("status check rollup"));
+        return Err(unreadable("status check rollup").into());
     };
     if rollup.is_null() {
         return Ok(RollupPage {

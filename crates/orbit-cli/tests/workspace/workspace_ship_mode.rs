@@ -13,6 +13,7 @@ use std::process::Command as StdCommand;
 use tempfile::{TempDir, tempdir};
 
 const LOCAL_TAG: &str = "delivery:task_local_pipeline";
+
 const REBIND: &str = "orbit workspace ship-mode local";
 
 struct Fixture {

@@ -63,9 +63,8 @@
 //! the consent itself, not a claim checked against the row, so they are not
 //! in the digest: they live only in this host-owned file, which a confined
 //! backend cannot write, and the sandbox grants them read and execute
-//! whatever `PATH` the spawning caller has. Changing one means writing this
-//! file again, which only an enabling command does — a changed resolution is
-//! a re-consent event.
+//! whatever `PATH` the spawning caller has. Explicit follow consent also
+//! records one link whose validated target the host may refresh and audit.
 //!
 //! # Page actions
 //!
@@ -76,12 +75,16 @@
 //! replacement that requires fresh page-action consent (STD-05 §R21).
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
+use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
+use orbit_store::Store;
+use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
 use orbit_tools::plugin::{
-    LoadedPlugin, LoadedPluginPage, ResolvedPluginTool, physical_with_missing_tail,
+    LoadedPlugin, LoadedPluginPage, PluginBackendSpec, PluginProgramGrantStore,
+    PluginProgramGrants, PluginSandboxProfile, ResolvedPluginTool, physical_with_missing_tail,
 };
 use orbit_types::identity::lower_hex;
 use orbit_types::plugin::{InstalledPlugin, is_valid_namespace};
+use orbit_types::telemetry::AuditEventStatus;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -95,6 +98,7 @@ use super::paths::{plugin_install_root, plugin_namespace_dir};
 /// decides who may read it: the directory is denied to every confined backend,
 /// which is granted its own witness file and no other.
 const GRANT_WITNESS_DIR: &str = orbit_tools::plugin::PLUGIN_GRANT_WITNESS_DIR;
+
 /// Reserved leaf for invalid row names. A leading dot cannot be a valid
 /// namespace, which must start with a lowercase letter.
 const INVALID_GRANT_WITNESS_FILE: &str = ".invalid.json";
@@ -116,11 +120,8 @@ struct GrantAuthorization {
     /// [`plugin_grants_digest`] over the authorized set.
     grants_digest: String,
     authorized_at: String,
-    /// Declared program name → the canonical path it resolved to at consent.
-    /// Absent from witnesses written before programs were resolved, which
-    /// therefore grant no program (see the module docs).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    programs: BTreeMap<String, PathBuf>,
+    #[serde(flatten)]
+    program_grants: PluginProgramGrants,
     // A separate field lets old name-only witnesses keep ordinary grants
     // while requiring fresh page-action consent.
     #[serde(default, skip_serializing_if = "PageActionConsent::is_empty")]
@@ -192,6 +193,127 @@ impl PageActionConsent {
 
     fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+/// Refresh a followed executable using the same namespace lock as enable,
+/// disable and replacement. Only the canonical targets can change here.
+pub(super) struct HostProgramGrants {
+    pub(super) store: Store,
+}
+
+impl HostProgramGrants {
+    fn audit_changes(
+        &self,
+        spec: &PluginBackendSpec,
+        previous: &BTreeMap<String, PathBuf>,
+        current: &BTreeMap<String, PathBuf>,
+    ) -> Result<(), OrbitError> {
+        self.store.write(|tx| {
+            for (program, new_path) in current {
+                let Some(old_path) = previous.get(program).filter(|old| *old != new_path) else {
+                    continue;
+                };
+                let params = AuditEventInsertParams {
+                    execution_id: orbit_common::observability::audit_id::audit_execution_id(
+                        "plugin-program",
+                    ),
+                    command: "plugin.program_follow".to_string(),
+                    subcommand: None,
+                    tool_name: None,
+                    target_type: Some("plugin".to_string()),
+                    target_id: Some(spec.provenance.name.clone()),
+                    role: "system".to_string(),
+                    status: AuditEventStatus::Success,
+                    exit_code: 0,
+                    duration_ms: 0,
+                    working_directory: ".".to_string(),
+                    arguments_json: Some(
+                        serde_json::json!({
+                            "plugin": spec.provenance.name,
+                            "program": program,
+                            "old_path": old_path.to_string_lossy(),
+                            "new_path": new_path.to_string_lossy(),
+                        })
+                        .to_string(),
+                    ),
+                    stdout_truncated: None,
+                    stderr_truncated: None,
+                    error_message: None,
+                    host: None,
+                    pid: std::process::id(),
+                    session_id: None,
+                    workspace_id: None,
+                    caller_machine_id: None,
+                    caller_machine_name: None,
+                    process_machine_id: None,
+                    process_machine_name: None,
+                    transport: None,
+                    effective_capabilities: Default::default(),
+                    origin_session_id: None,
+                    mcp_call_id: None,
+                    lease_id: None,
+                    task_id: None,
+                    job_run_id: None,
+                    activity_id: None,
+                    step_index: None,
+                };
+                tx.audit_event().insert_with_invocation(
+                    &params,
+                    AuditInvocationFields {
+                        plugin: Some(&spec.provenance),
+                        ..Default::default()
+                    },
+                )?;
+            }
+            Ok(())
+        })
+    }
+}
+
+impl PluginProgramGrantStore for HostProgramGrants {
+    fn refresh(
+        &self,
+        spec: &PluginBackendSpec,
+        profile: &PluginSandboxProfile,
+    ) -> Result<BTreeMap<String, PathBuf>, OrbitError> {
+        let name = &spec.provenance.name;
+        let path = plugin_grant_witness_path(&spec.global_root, name);
+        let _lock = orbit_common::fs::io::acquire_exclusive_file_lock(
+            &path.with_extension("lock"),
+            "plugin namespace",
+            orbit_common::fs::io::FileLockOptions::default(),
+        )
+        .map_err(|error| OrbitError::Io(format!("lock plugin '{name}': {error}")))?;
+        let refuse = || {
+            OrbitError::PolicyDenied(format!(
+                "plugin '{name}' program consent changed; reload Orbit or run `orbit plugin enable {name}` to review its grants"
+            ))
+        };
+        let installed = self.store.read()?.plugin().get(name)?.ok_or_else(refuse)?;
+        let mut witness = read_witness(&spec.global_root, name).ok_or_else(refuse)?;
+        if !installed.enabled
+            || installed.manifest_digest != spec.provenance.manifest_digest
+            || verify_install_path(&spec.global_root, &installed).is_err()
+            || Path::new(&installed.install_path)
+                .canonicalize()
+                .ok()
+                .as_ref()
+                != Some(&spec.plugin_root)
+            || witness.grants_digest != plugin_grants_digest(name, true, &installed.grants)
+            || witness.grants_digest != plugin_grants_digest(name, true, &spec.provenance.grants)
+            || !spec.matches_program_grants(&witness.program_grants)
+        {
+            return Err(refuse());
+        }
+        let paths = spec.resolve_followed_programs(profile, &witness.program_grants)?;
+        if paths != witness.program_grants.programs {
+            self.audit_changes(spec, &witness.program_grants.programs, &paths)?;
+            witness.program_grants.programs.clone_from(&paths);
+            write_witness(&path, &witness)?;
+        }
+        spec.publish_program_paths(&paths)?;
+        Ok(paths)
     }
 }
 
@@ -289,7 +411,7 @@ pub fn record_authorized_grants(
         name,
         enabled,
         grants,
-        &BTreeMap::new(),
+        &PluginProgramGrants::default(),
         &PageActionConsent::default(),
     )
 }
@@ -302,7 +424,7 @@ pub fn record_authorization(
     name: &str,
     enabled: bool,
     grants: &[String],
-    programs: &BTreeMap<String, PathBuf>,
+    programs: &PluginProgramGrants,
     page_action_consent: &PageActionConsent,
 ) -> Result<(), OrbitError> {
     if !is_valid_namespace(name) {
@@ -316,17 +438,21 @@ pub fn record_authorization(
         plugin: name.to_string(),
         grants_digest: plugin_grants_digest(name, enabled, grants),
         authorized_at: chrono::Utc::now().to_rfc3339(),
-        programs: programs.clone(),
+        program_grants: programs.clone(),
         page_action_consent: page_action_consent.clone(),
     };
-    let body = serde_json::to_string_pretty(&witness).map_err(|error| {
+    write_witness(&path, &witness)
+}
+
+fn write_witness(path: &Path, witness: &GrantAuthorization) -> Result<(), OrbitError> {
+    let body = serde_json::to_string_pretty(witness).map_err(|error| {
         OrbitError::Execution(format!("serialize grant authorization: {error}"))
     })?;
     // Rename-into-place, so a crash mid-write leaves either the previous
     // witness or the new one, never a truncated file that refuses the plugin
     // until an operator notices and re-runs `orbit plugin enable`. Creates
     // `dir` as needed, same as the old explicit `create_dir_all`.
-    atomic_write_text(&path, &format!("{body}\n"))
+    atomic_write_text(path, &format!("{body}\n"))
         .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
     Ok(())
 }
@@ -336,9 +462,9 @@ pub fn record_authorization(
 ///
 /// Read without judging the grant set: a row whose grants do not match its
 /// witness is refused whole by the loader, so no backend is built from it.
-pub fn recorded_program_paths(global_root: &Path, name: &str) -> BTreeMap<String, PathBuf> {
+pub fn recorded_program_grants(global_root: &Path, name: &str) -> PluginProgramGrants {
     read_witness(global_root, name)
-        .map(|witness| witness.programs)
+        .map(|witness| witness.program_grants)
         .unwrap_or_default()
 }
 
@@ -368,12 +494,21 @@ pub fn witnessed_page_actions(
         .unwrap_or_default()
 }
 
+/// Read a host-owned witness without following a final symlink, so a planted
+/// link is refused as unreadable instead of read.
+pub(super) fn read_witness_text(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut raw = String::new();
+    open_read_only_no_follow(path)?.read_to_string(&mut raw)?;
+    Ok(raw)
+}
+
 /// The readable witness written for `name`, at this schema.
 fn read_witness(global_root: &Path, name: &str) -> Option<GrantAuthorization> {
     if !is_valid_namespace(name) {
         return None;
     }
-    std::fs::read_to_string(plugin_grant_witness_path(global_root, name))
+    read_witness_text(&plugin_grant_witness_path(global_root, name))
         .ok()
         .and_then(|raw| serde_json::from_str::<GrantAuthorization>(&raw).ok())
         .filter(|witness| {
@@ -384,16 +519,16 @@ fn read_witness(global_root: &Path, name: &str) -> Option<GrantAuthorization> {
 /// Program paths from a readable witness matching the current row's consent.
 /// `Some(empty)` still means a grant decision was recorded for a plugin that
 /// requests no programs; `None` requires explicit CLI consent.
-pub fn witnessed_program_paths(
+pub fn witnessed_program_grants(
     global_root: &Path,
     installed: &InstalledPlugin,
-) -> Option<BTreeMap<String, PathBuf>> {
+) -> Option<PluginProgramGrants> {
     read_witness(global_root, &installed.name)
         .filter(|witness| {
             witness.grants_digest
                 == plugin_grants_digest(&installed.name, installed.enabled, &installed.grants)
         })
-        .map(|witness| witness.programs)
+        .map(|witness| witness.program_grants)
 }
 
 /// The programs `name` may spawn from a call no agent chose — a
@@ -409,7 +544,7 @@ pub fn call_time_program_grants(
     global_root: &Path,
     name: &str,
     installed: Option<&InstalledPlugin>,
-) -> Result<BTreeMap<String, PathBuf>, String> {
+) -> Result<PluginProgramGrants, String> {
     let Some(installed) = installed.filter(|installed| installed.name == name) else {
         return Err(format!(
             "plugin '{name}' is no longer installed on this host"
@@ -421,7 +556,7 @@ pub fn call_time_program_grants(
         ));
     }
     verify_recorded_grants(global_root, installed)?;
-    Ok(witnessed_program_paths(global_root, installed).unwrap_or_default())
+    Ok(witnessed_program_grants(global_root, installed).unwrap_or_default())
 }
 
 /// Drop the witness when the install goes away, so a later reinstall of the
@@ -466,7 +601,7 @@ pub fn verify_recorded_grants(
     }
     let path = plugin_grant_witness_path(global_root, &installed.name);
     let expected = plugin_grants_digest(&installed.name, installed.enabled, &installed.grants);
-    let raw = match std::fs::read_to_string(&path) {
+    let raw = match read_witness_text(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if installed.grants.is_empty() {

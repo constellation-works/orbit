@@ -34,6 +34,16 @@ cover renamed, ignored and fixed-bound keys and what each becomes.
 | Retired activity-backend repair | `orbit doctor --fix-retired-activity-backends` is gone. A schemaVersion 2 `agent_loop` activity file declaring scalar `spec.backend: http` or `spec.backend: auto` warns on `orbit doctor`, naming the file and value. | None; see [Retired activity backends](#retired-activity-backends). | No window stated; removed in 0.50.0. |
 | Executor type `cli_command` | `spec.executor_type: cli_command` in an Executor definition. Verify the change with `orbit doctor providers` (a subcommand of `orbit doctor`): it lists each executor and fails on a definition that does not load. | `spec.executor_type: local_shell`, the deterministic action; `command`, `args`, `env` and `timeout_seconds` are unchanged. | Not recognized: a definition with this value fails to load until the value changes. |
 
+### Workspace-agent corpus
+
+The workspace-agent corpus runtime is removed. Activity prompts no longer
+receive corpus guidance, corpus entries are no longer appended automatically,
+and `orbit decision consolidate` is gone. Existing `[workflow.agent_corpus]`
+tables still load with a deprecation warning. Only legacy workspace-local
+pilot audits that locate their issue corpus through this mapping still read it;
+there is no replacement for the removed runtime. See [deprecated-key cleanup](maintenance-deprecated-keys.md#deprecated-workflowagent_corpus)
+for removal and verification steps.
+
 ### Retired seeded routines
 
 These retired templates let Orbit recognize routines it seeded earlier.
@@ -45,7 +55,7 @@ Orbit tell the two apart.
 |---|---|---|
 | `auto_task_scheduler` | Each clock tick evaluates auto-task definitions directly; this routine has no job to fire. | Retires the unchanged seeded copy; the retained template distinguishes it from an operator-authored routine. |
 | `blocked_task_triage` | Replaced the retired `blocked-task-triage` auto-task. Final recovery handles blocked tasks; `escalation_triage_pipeline` remains for pilot-warning triage via the dashboard's Triage action or `orbit run job escalation_triage_pipeline`. | Retires the unchanged seeded routine, separately from the predecessor auto-task; does not enable it. |
-| `crew_memory_dream` | No longer seeded weekly. The `crew_memory_dream_pipeline` job still ships and can run via an optional routine or explicit job run. | Retires the unchanged seeded copy; the retained template distinguishes it from an operator-authored routine. |
+| `crew_memory_dream` | The dreaming job and activity have been retired. | Sync retires the unchanged seeded routine. Retarget or delete custom schedules for this job. |
 | `crew_performance_refresh` | This hourly snapshot routine and crew-performance weighting were removed. Route by task type with `workflow.type_complexity_crews`. | Retires the unchanged seeded copy. |
 | `evolution_pass` | Weekly proposal routine removed; declines use a fixed 14-day cost baseline, suppression defaults to 30 days and can be set per decline. | Retires the unchanged seeded copy. |
 | `finding_verification` | Removed; the task pilot's `finding_invalid` result and an implementer's `finding-invalid.json` still reject an invalid finding. | Retires the unchanged seeded copy. |

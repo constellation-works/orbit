@@ -431,6 +431,72 @@ fn guarded_missing_envelope_names_selector_and_remedy() {
 }
 
 #[test]
+fn guarded_writes_name_missing_required_non_string_fields_before_dispatch() {
+    if crate::isolated_test::run_in_child(
+        "required_inputs::guarded_writes_name_missing_required_non_string_fields_before_dispatch",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let refuse = |tool: &str, input: Value| -> String {
+        let output = fixture
+            .command(&["tool", "run", tool, "--input", &input.to_string(), "--json"])
+            .assert()
+            .code(1)
+            .get_output()
+            .clone();
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "invalid_input", "{error}");
+        error["error"].as_str().unwrap().to_string()
+    };
+
+    let create = refuse(
+        "orbit.task.add",
+        json!({
+            "workspace": fixture.repo, "request_id": "missing-guarded-criteria",
+            "title": "Guarded", "description": "Guarded",
+        }),
+    );
+    for expected in [
+        "missing `acceptance_criteria`",
+        "'request_id' selects guarded creation",
+        "which requires 'workspace', 'request_id', 'title', 'description', 'acceptance_criteria'",
+        "drop 'request_id' for an ordinary create",
+    ] {
+        assert!(
+            create.contains(expected),
+            "guarded create missing acceptance_criteria must mention {expected}: {create}"
+        );
+    }
+    assert!(
+        !create.contains("invalid desktop operation"),
+        "guarded create missing acceptance_criteria must be refused before the host: {create}"
+    );
+
+    let update = refuse(
+        "orbit.task.update",
+        json!({
+            "workspace": fixture.repo, "id": "T", "request_id": "missing-guarded-verdict",
+            "expected_revision": "test-revision", "complete": true,
+        }),
+    );
+    for expected in [
+        "missing `verdict`",
+        "guarded update",
+        "which requires 'workspace', 'request_id', 'id', 'expected_revision', 'verdict'",
+    ] {
+        assert!(
+            update.contains(expected),
+            "guarded update missing verdict must mention {expected}: {update}"
+        );
+    }
+    assert!(
+        !update.contains("invalid desktop operation"),
+        "guarded update missing verdict must be refused before the host: {update}"
+    );
+}
+
+#[test]
 fn guarded_writes_reject_mistyped_known_fields_before_dispatch() {
     if crate::isolated_test::run_in_child(
         "required_inputs::guarded_writes_reject_mistyped_known_fields_before_dispatch",

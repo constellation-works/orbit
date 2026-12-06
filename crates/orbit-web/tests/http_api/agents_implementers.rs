@@ -5,7 +5,8 @@ use orbit_config::TaskTypeDefinition;
 use orbit_core::app::agent::{
     AgentQuery, AgentRole, agent_by_type_scorecard, agent_detail, agent_scorecard,
 };
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{DefectSeverity, RegressionEscape, RegressionNature, TaskComplexity};
 use serde_json::{Value, json};
@@ -391,9 +392,9 @@ fn by_type_cells_classify_n_and_shrink_empty_cells_to_the_crew_mean() {
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
             for (crew, tagged) in [("alpha", true), ("beta", false)] {
                 for index in 0..3 {
-                    let id = fixture
-                        .runtime
-                        .add_task(TaskAddParams {
+                    let id = task::add_task(
+                        &fixture.runtime,
+                        TaskAddParams {
                             title: "by-type fixture".into(),
                             description: "by-type fixture".into(),
                             complexity: TaskComplexity::Low,
@@ -403,10 +404,11 @@ fn by_type_cells_classify_n_and_shrink_empty_cells_to_the_crew_mean() {
                                 Vec::new()
                             },
                             ..Default::default()
-                        })
-                        .unwrap()
-                        .id
-                        .to_string();
+                        },
+                    )
+                    .unwrap()
+                    .id
+                    .to_string();
                     implementation_run(
                         &fixture,
                         &format!("jrun-{crew}-{index}"),
@@ -480,19 +482,20 @@ fn landed_in_tier(
 ) -> String {
     let now = Utc::now();
     let start = now - Duration::hours(3);
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "no-diff exclusion fixture".into(),
             description: "no-diff exclusion fixture".into(),
             complexity,
             status: Some(TaskStatus::Done),
             tags,
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     implementation_run(
         fixture,
         run,

@@ -29,7 +29,7 @@
 //! supersedes it. While it stands, admission draws the task's crew from the
 //! crews it does not exclude — its own crew or pool, then its complexity
 //! pool, then the workspace default — and defers the task when every one is
-//! excluded (`application::task::provider_hold`).
+//! excluded (`app::task::provider_hold`).
 //!
 //! [ORB-17288] A crew that sets `env` is its own provider account. A failure
 //! names that account when its crew is one (`account=<crew>` after the
@@ -374,6 +374,7 @@ impl RuntimeKernel {
         Ok((hold, failure))
     }
 }
+
 /// How long a hold's first exclusion lasts, by class. Each consecutive hold
 /// within `BACKOFF_MEMORY` doubles it, up to `max_backoff`. A refusal is
 /// not transient: another provider may take the task at once, and the

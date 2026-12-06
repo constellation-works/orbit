@@ -1,10 +1,7 @@
-use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge,
 };
@@ -12,6 +9,9 @@ use orbit_engine::{Dispatch, ReviewGate, RunLifecycle, execute_deterministic_act
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, SKIP_REVIEW_TAG};
 use orbit_types::workflow::{JobRunState, ReviewTiming};
 use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{Fixture, candidate_reviewed, git, published};
 
@@ -100,18 +100,17 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
                 Default::default(),
             )
         };
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    tags: Some(vec![SKIP_REVIEW_TAG.into()]),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                tags: Some(vec![SKIP_REVIEW_TAG.into()]),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         let untagged = gate(&fixture, &fixture.input).unwrap();
         assert_eq!(untagged["applies"], false);
         assert_eq!(
@@ -123,21 +122,20 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
             }
         );
 
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    tags: Some(vec![
-                        SECURITY_STATE_REVIEW_TAG.into(),
-                        SKIP_REVIEW_TAG.into(),
-                    ]),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                tags: Some(vec![
+                    SECURITY_STATE_REVIEW_TAG.into(),
+                    SKIP_REVIEW_TAG.into(),
+                ]),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
 
         let err = gate(
             &fixture,
@@ -197,9 +195,7 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
             host.finalize_job_run(run_id, JobRunState::Success, Utc::now(), None)
                 .unwrap();
             fixture.runtime = fixture.runtime.clone().with_task_pr_forge(forge.clone());
-            let refused = fixture
-                .runtime
-                .land_task_pull_request(&fixture.task_id, None)
+            let refused = task::land_task_pull_request(&fixture.runtime, &fixture.task_id, None)
                 .unwrap_err()
                 .to_string();
             assert!(refused.contains("required pre-landing review"), "{refused}");
@@ -241,15 +237,13 @@ pub(super) fn security_state_review_is_required_at_the_captured_delivery_layer()
         assert_eq!(gate(&fixture, &other_layer).unwrap()["applies"], false);
         assert_eq!(candidate_reviewed(&fixture).0.attempts.len(), 1);
         let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
-        let task = fixture.runtime.get_task(&fixture.task_id).unwrap();
+        let task = task::get_task(&fixture.runtime, &fixture.task_id).unwrap();
         assert!(host.security_state_review_ready(&task, &head).unwrap());
         let base = git(&fixture.repo, &["rev-parse", "main"]);
         assert!(!host.security_state_review_ready(&task, &base).unwrap());
         if timing != ReviewTiming::BeforePr {
-            let landing = fixture
-                .runtime
-                .land_task_pull_request(&fixture.task_id, None)
-                .unwrap();
+            let landing =
+                task::land_task_pull_request(&fixture.runtime, &fixture.task_id, None).unwrap();
             assert_eq!(landing.merge_commit, head);
             assert!(forge.merged.load(Ordering::Relaxed));
         }

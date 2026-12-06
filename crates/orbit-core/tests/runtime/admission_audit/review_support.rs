@@ -4,10 +4,10 @@
 //! capture, the gate's Git evidence and ledger budgets exercise the production
 //! paths [ORB-11333].
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::Utc;
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{ReviewReleaseRequest, ReviewerInvocationRequest};
 use orbit_types::task::{Task, TaskArtifact, TaskPriority, TaskStatus, TaskType};
@@ -18,12 +18,11 @@ use orbit_types::workflow::{
     ValidationRole,
 };
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::engine_support::runtime_with_workspace_config;
-use orbit_core::runtime::OrbitRuntime;
-
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 
 /// Workspace config with a before-PR reviewer crew distinct from the
 /// implementer; tests append further `[review]` keys.
@@ -85,8 +84,9 @@ pub(super) fn git(current_dir: &Path, args: &[&str]) -> String {
 
 /// A task in progress whose scope is the seeded source file.
 fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}"),
             acceptance_criteria: vec!["The fixture outcome is observable.".to_string()],
@@ -96,8 +96,9 @@ fn seed_task(runtime: &OrbitRuntime, title: &str) -> Task {
             task_type: Some(TaskType::Chore),
             status: Some(TaskStatus::InProgress),
             ..TaskAddParams::default()
-        })
-        .expect("seed task")
+        },
+    )
+    .expect("seed task")
 }
 
 /// Persist a delivery run for `job` carrying the captured review admission,
@@ -150,20 +151,20 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
 /// Point the tasks at `run_id`, as admitting them to a delivery run does.
 fn bind_tasks(runtime: &OrbitRuntime, task_ids: &[String], run_id: &str) {
     for task_id in task_ids {
-        runtime
-            .force_update_task_with_identity(
-                task_id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run_id.to_string())),
-                    execution_summary: Some(
-                        "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
-                    ),
-                    ..TaskUpdateParams::default()
-                },
-                None,
-                None,
-            )
-            .expect("bind task to run");
+        task::force_update_task_with_identity(
+            runtime,
+            task_id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run_id.to_string())),
+                execution_summary: Some(
+                    "Outcome: success\n\nChanges:\n- Updated src.txt.".to_string(),
+                ),
+                ..TaskUpdateParams::default()
+            },
+            None,
+            None,
+        )
+        .expect("bind task to run");
     }
 }
 
@@ -253,22 +254,22 @@ pub(super) fn write_report(runtime: &OrbitRuntime, task_id: &str, report: &Revie
 
 /// Persist report bytes exactly as given, drifted or malformed.
 pub(super) fn write_report_bytes(runtime: &OrbitRuntime, task_id: &str, content: Vec<u8>) {
-    runtime
-        .force_update_task_with_identity(
-            task_id,
-            TaskUpdateParams {
-                upsert_artifacts: vec![TaskArtifact {
-                    path: REVIEW_REPORT_ARTIFACT.to_string(),
-                    content,
-                    media_type: "application/json".to_string(),
-                    created_by: None,
-                }],
-                ..TaskUpdateParams::default()
-            },
-            None,
-            None,
-        )
-        .expect("write review report");
+    task::force_update_task_with_identity(
+        runtime,
+        task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: REVIEW_REPORT_ARTIFACT.to_string(),
+                content,
+                media_type: "application/json".to_string(),
+                created_by: None,
+            }],
+            ..TaskUpdateParams::default()
+        },
+        None,
+        None,
+    )
+    .expect("write review report");
 }
 
 /// Fixture with a task bundle, its admitted run, and a checked-out
@@ -436,9 +437,7 @@ impl Gated {
 
     /// The task's comments, oldest first.
     pub(super) fn comments(&self) -> Vec<String> {
-        self.fixture
-            .runtime
-            .get_task_comments(&self.task_id)
+        task::get_task_comments(&self.fixture.runtime, &self.task_id)
             .expect("read comments")
             .into_iter()
             .map(|comment| comment.message)
@@ -497,12 +496,10 @@ impl Gated {
     }
 
     pub(super) fn certificate(&self) -> ReviewCertificate {
-        let artifact = self
-            .fixture
-            .runtime
-            .get_task_artifact(&self.task_id, REVIEW_GATE_ARTIFACT)
-            .expect("read")
-            .expect("certificate artifact");
+        let artifact =
+            task::get_task_artifact(&self.fixture.runtime, &self.task_id, REVIEW_GATE_ARTIFACT)
+                .expect("read")
+                .expect("certificate artifact");
         serde_json::from_slice(&artifact.content).expect("certificate json")
     }
 }
@@ -519,6 +516,7 @@ pub(super) fn review_gate_admit(
         orbit_tools::ToolContext::default(),
     )
 }
+
 fn review_gate_settle(
     runtime: &OrbitRuntime,
     action: &str,
@@ -531,6 +529,7 @@ fn review_gate_settle(
         orbit_tools::ToolContext::default(),
     )
 }
+
 pub(super) fn record_reviewer_invocation(
     runtime: &OrbitRuntime,
     request: &ReviewerInvocationRequest,
@@ -540,12 +539,14 @@ pub(super) fn record_reviewer_invocation(
         request,
     )
 }
+
 fn release_review_attempt(
     runtime: &OrbitRuntime,
     request: &ReviewReleaseRequest,
 ) -> Result<(), orbit_common::OrbitError> {
     ReviewGate::release_review_attempt(&orbit_core::test_support::EngineHost::new(runtime), request)
 }
+
 pub(super) fn review_report_correction(
     runtime: &OrbitRuntime,
     request: &orbit_engine::ReviewReportCorrectionRequest,
@@ -555,6 +556,7 @@ pub(super) fn review_report_correction(
         request,
     )
 }
+
 // The persisted lineage key used when preparing a hostile pre-admission ledger.
 pub(super) fn lineage_key(workspace: &str, tasks: &[String], base: &str, run: &str) -> String {
     let mut tasks = tasks.to_vec();

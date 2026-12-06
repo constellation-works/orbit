@@ -7,11 +7,12 @@ use orbit_types::telemetry::incident::classify_failure;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, Transaction, TransactionBehavior};
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use super::ledger as schema;
 use super::read_pool::{ReadGuard, ReadPool};
-use super::schema;
 use crate::contract::ForwardCompatibleOpen;
 
 /// SQL name of [`unicode_lower`]. The bundled SQLite `lower()` folds ASCII
@@ -43,6 +44,42 @@ pub struct Store {
     /// this handle makes (reservations, claims, admission) applies. A handle
     /// opened without them treats every overlap as blocking.
     footprint_lock_modes: FootprintLockModes,
+    /// `(workspace_id, files_root)` pairs whose one-time legacy friction import
+    /// has already been verified complete on this store handle. Shared across
+    /// clones so repeated reads skip the `friction_import_state` check.
+    prepared_frictions: Arc<Mutex<HashSet<(String, PathBuf)>>>,
+}
+
+impl Store {
+    /// Prove the store database is open-able *and writable by this binary*.
+    ///
+    /// Callers use this before work that must write (the pipeline worker's
+    /// pre-claim pre-flight). A database newer than this binary opens read-only
+    /// under the forward-compatibility contract (ORB-12434), which is not
+    /// readiness for those callers — fail here rather than mid-run.
+    /// Supported schemas must also pass a write-lock probe with rollback, so
+    /// observational read-only opens cannot pass readiness.
+    // A readiness probe opens its own handle; it hands none out.
+    #[allow(clippy::disallowed_methods)]
+    pub fn ensure_sqlite_store_ready(
+        database: &std::path::Path,
+    ) -> Result<(), orbit_common::OrbitError> {
+        let store = Store::open(database)?;
+        if let Some(forward) = store
+            .forward_compatible_open()
+            .filter(|forward| !forward.writable)
+        {
+            return Err(orbit_common::OrbitError::Migration(format!(
+                "store database '{}' records {} version {} and this orbit binary supports {}, \
+             so it opened read-only; work that writes needs a newer orbit",
+                database.display(),
+                forward.component,
+                forward.state_version,
+                forward.supported_version
+            )));
+        }
+        store.check_writable()
+    }
 }
 
 pub struct StoreTx<'a> {
@@ -116,6 +153,7 @@ impl Store {
             readers: (!read_only).then(|| Arc::new(ReadPool::new(path.to_path_buf()))),
             forward_compatible: forward_compatible.map(Arc::new),
             footprint_lock_modes: FootprintLockModes::default(),
+            prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
@@ -136,6 +174,31 @@ impl Store {
     /// supports, in additive-only read-only mode (ORB-12434).
     pub fn forward_compatible_open(&self) -> Option<&ForwardCompatibleOpen> {
         self.forward_compatible.as_deref()
+    }
+
+    /// Run the one-time friction import for `(workspace_id, files_root)` once
+    /// across this handle and its clones. `prepare` returns `true` when the
+    /// import check completed and can be memoized, or `false` when it should
+    /// be retried on a later open. Returns whether the check has completed.
+    pub(crate) fn prepare_friction_workspace_once(
+        &self,
+        workspace_id: &str,
+        files_root: &Path,
+        prepare: impl FnOnce() -> Result<bool, OrbitError>,
+    ) -> Result<bool, OrbitError> {
+        let mut prepared = self
+            .prepared_frictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = (workspace_id.to_string(), files_root.to_path_buf());
+        if prepared.contains(&key) {
+            return Ok(true);
+        }
+        let complete = prepare()?;
+        if complete {
+            prepared.insert(key);
+        }
+        Ok(complete)
     }
 
     /// The scoped refusal for a write attempted against a forward-compatible
@@ -185,6 +248,10 @@ impl Store {
         }
 
         readers.clear_idle()?;
+        self.prepared_frictions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         Ok(())
     }
 
@@ -202,6 +269,7 @@ impl Store {
             readers: None,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
+            prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
@@ -215,6 +283,7 @@ impl Store {
             readers: None,
             forward_compatible: None,
             footprint_lock_modes: FootprintLockModes::default(),
+            prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
@@ -283,13 +352,25 @@ impl Store {
     /// connections do not share state. Callers must therefore treat the
     /// connection as read-only on every backend and must not re-enter this
     /// Store from the callback.
+    ///
+    /// Tests receive `&mut` so they can install per-connection configuration
+    /// (such as a `trace_v2` profile callback) on the pooled reader that
+    /// `Store::read()` checks out; data access itself must stay read-only.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_read_connection<T, F>(&self, op: F) -> Result<T, OrbitError>
     where
-        F: FnOnce(&Connection) -> Result<T, OrbitError>,
+        F: FnOnce(&mut Connection) -> Result<T, OrbitError>,
     {
-        let conn = self.read_connection()?;
-        op(&conn)
+        let mut guard = self.read_connection()?;
+        match &mut guard {
+            ReadGuard::Pooled { conn, .. } => match conn.as_mut() {
+                Some(reader) => op(reader),
+                // The Option is only vacated inside Drop, after which no
+                // read callback can run.
+                None => unreachable!("pooled reader checked out"),
+            },
+            ReadGuard::Writer(writer) => op(writer),
+        }
     }
 
     #[cfg(not(any(test, feature = "test-support")))]

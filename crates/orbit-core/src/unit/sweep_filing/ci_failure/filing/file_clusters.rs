@@ -24,8 +24,8 @@ use super::assess::ClusterOwners;
 use super::branch::retain_compiler_observations;
 use super::snapshot::FilingSnapshot;
 use crate::OrbitRuntime;
+use crate::app::task::{CiSweepFilingEvidence, TaskAddParams};
 use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::{CiSweepFilingEvidence, TaskAddParams};
 use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
 use crate::unit::sweep_filing::{bounded_error, digest, display};
@@ -285,8 +285,8 @@ where
                     description.push_str(&format!(
                         "- Aggregate job `{}` in run `{}` ({}) failed only on this job.\n",
                         display(&folded_cluster.job),
-                        value_string(run, "run_id"),
-                        display(&value_string(run, "url")),
+                        value_string(&run.row, "run_id"),
+                        display(&value_string(&run.row, "url")),
                     ));
                 }
             }

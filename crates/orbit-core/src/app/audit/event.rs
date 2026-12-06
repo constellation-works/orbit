@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
-    AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditEventInsertParams,
-    AuditInvocationFields, AuditToolAggregate, AuditToolModelAggregate, FailureIncidentQuery,
-    FailureIncidentReport,
+    AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditToolAggregate,
+    AuditToolModelAggregate, FailureIncidentQuery, FailureIncidentReport,
 };
 use orbit_types::identity::{infer_agent_family_from_model, normalize_attribution_label};
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus, AuditStats};
@@ -561,13 +560,6 @@ pub fn audit_event_count(
         .count(since.as_ref())
 }
 
-pub fn record_audit_event(
-    rt: &OrbitRuntime,
-    params: &AuditEventInsertParams,
-) -> Result<(), OrbitError> {
-    rt.record_audit_event_with_invocation(params, AuditInvocationFields::default())
-}
-
 /// Hourly count buckets `(rfc3339_hour_start, count)` for audit events at or
 /// after `since`. Empty hours are NOT in the result; callers must zero-fill
 /// when rendering a sparkline that needs every bucket.
@@ -588,11 +580,18 @@ pub fn audit_denials_by_operation(
     rt: &OrbitRuntime,
     since: Option<&DateTime<Utc>>,
 ) -> Result<Vec<(String, i64)>, OrbitError> {
+    const EXCLUDED_TOOLS: &[&str] = &[
+        "orbit.task.locks.reserve",
+        "orbit.workspace.claim.acquire",
+        "orbit.workspace.claim.release",
+        "orbit.drain.claim.settle",
+        "orbit.drain.claim.effort",
+    ];
     rt.stores()
         .host_store()
         .read()?
         .audit_event()
-        .denials_by_operation(since)
+        .denials_by_operation(since, EXCLUDED_TOOLS)
 }
 
 /// Shared policy-denial population for the dashboard and audit CLI.

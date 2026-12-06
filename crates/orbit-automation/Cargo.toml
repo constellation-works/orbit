@@ -15,7 +15,6 @@ workspace = true
 doctest = false
 
 [dependencies]
-orbit-clock = { path = "../orbit-clock" }
 orbit-common = { path = "../orbit-common" }
 orbit-types = { path = "../orbit-types" }
 orbit-store = { path = "../orbit-store" }
@@ -26,7 +25,6 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
-sha2.workspace = true
 
 [dev-dependencies]
 orbit-store = { path = "../orbit-store", features = ["test-support"] }

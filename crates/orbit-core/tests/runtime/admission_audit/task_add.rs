@@ -1,4 +1,5 @@
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 
 use super::task_support::{enter_isolated_child, test_runtime};
 
@@ -21,16 +22,18 @@ fn task_add_redacts_secrets_in_stored_fields() {
 
     let sk_key = "sk-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd";
     let bearer_token = "abc123def456ghi789SECRETTOKEN";
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: format!("Fix auth using {sk_key}"),
             description: format!("Header pasted: Authorization: Bearer {bearer_token}"),
             acceptance_criteria: vec![format!("no leak of {sk_key}")],
             plan: format!("call the API with {sk_key}"),
             comment: Some(format!("context: reproduce with {sk_key}")),
             ..Default::default()
-        })
-        .expect("task add succeeds");
+        },
+    )
+    .expect("task add succeeds");
 
     let check = |task: &orbit_types::task::Task, label: &str| {
         assert!(
@@ -63,11 +66,11 @@ fn task_add_redacts_secrets_in_stored_fields() {
     // The returned (just-created) record is redacted...
     check(&task, "returned");
     // ...and so is the persisted record read back from the store.
-    let reloaded = runtime.get_task(&task.id).expect("get task");
+    let reloaded = task::get_task(&runtime, &task.id).expect("get task");
     check(&reloaded, "reloaded");
 
     // The creation comment is persisted separately — it must be redacted too.
-    let comments = runtime.get_task_comments(&task.id).expect("get comments");
+    let comments = task::get_task_comments(&runtime, &task.id).expect("get comments");
     assert!(
         !comments.iter().any(|c| c.message.contains(sk_key)),
         "creation comment leaked key: {comments:?}"

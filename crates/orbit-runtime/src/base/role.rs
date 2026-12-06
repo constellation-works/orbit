@@ -182,18 +182,6 @@ impl RuntimeKernel {
         self.base().role()
     }
 
-    /// Attach or clear the declared remote owner for a replica checkout.
-    /// Supplied by the registry-owning composition layer or fixtures; never
-    /// inferred by Core.
-    pub fn with_coordination_write_owner(mut self, owner_machine_id: Option<String>) -> Self {
-        let role = self.base().role().with_replica_owner_override(
-            self.base().workspace_binding.as_deref(),
-            owner_machine_id,
-        );
-        self.stored_mut().set_role(role);
-        self
-    }
-
     /// The owner machine id when this runtime is a replica checkout, so a
     /// surface can tell that owner-only drain controls are not offered here.
     pub fn replica_owner_machine(&self) -> Option<&str> {

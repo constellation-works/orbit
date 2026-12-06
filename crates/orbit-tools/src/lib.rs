@@ -45,6 +45,7 @@ pub mod tool_suggestions;
 
 mod artifact_materialize;
 mod context;
+mod data_root;
 mod fs_audit;
 mod gh_request;
 mod github_run_log_cache;
@@ -60,6 +61,8 @@ pub use context::{
     ActivityBinding, DeterministicStepPrograms, PROC_SPAWN_MAX_TIMEOUT_MINUTES, ProcSpawnBudget,
     ToolCaller, ToolContext, WitnessedProgramGrant,
 };
+pub use family::is_preloaded_artifact_payload;
+pub use family::validate_family_action;
 pub use fs_audit::{FsAuditLogger, FsCallEvent, FsCallEventKind};
 pub use github_run_log_cache::{GITHUB_RUN_LOG_CACHE_DIR, remove_legacy_github_run_log_cache};
 pub use host::{

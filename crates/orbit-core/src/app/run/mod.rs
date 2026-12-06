@@ -1,5 +1,8 @@
-//! Run commands and their typed results. Only this module and its flows can
+//! Run commands and their typed results. Only this module, its flows and
+//! `app::drain`, whose commands compose the drain units above this app, can
 //! construct a command, pairing its operation with the work it authorizes.
+//!
+//! Tier: core. Names: task.
 
 mod activity_tool_requirements;
 mod admission_port;
@@ -17,7 +20,9 @@ mod drain_port;
 mod exec;
 mod experiment_port;
 mod final_recovery;
+mod forecast_delivery;
 mod forge_hold_resume;
+mod gc_port;
 mod orphan_adoption;
 mod pilot_submit;
 mod review_hold;
@@ -26,9 +31,14 @@ mod run_stage;
 mod run_worktree;
 mod script_step;
 mod standing_drain_keeper;
+mod task_crew_port;
+mod task_dispatch_port;
 mod task_port;
+mod task_publication_port;
+mod task_run_read_port;
 mod triage_submit;
 mod upgrade_resume;
+mod why_stuck;
 
 mod catalog;
 
@@ -39,8 +49,6 @@ mod dashboard;
 mod dashboard_drain;
 
 mod detail;
-
-mod drain;
 
 mod failure;
 
@@ -78,6 +86,8 @@ mod read;
 
 mod record;
 
+mod reliability;
+
 mod resume;
 
 mod script;
@@ -85,6 +95,8 @@ mod script;
 mod show;
 
 mod submission;
+
+mod summary;
 
 mod task_labels;
 
@@ -96,14 +108,16 @@ use super::exec::{self as app_exec, App, DashboardRow, Operation};
 use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
-    auto_drain_submission_receipt, normalize_pipeline_wait_poll_interval,
-    normalize_pipeline_wait_timeout, resolve_ship_mode, ship_submission_receipt,
-    unset_crew_env_warning, worker_resource_limit_evidence,
+    normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout, resolve_ship_mode,
+    ship_submission_receipt, unset_crew_env_warning, worker_resource_limit_evidence,
 };
 use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids, submit_completion_repair_run};
 
+pub use crate::app::task::pilot::{
+    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
+};
 #[cfg(test)]
 pub(crate) use activity_tool_requirements::set_grant_classification_override;
 pub(crate) use activity_tool_requirements::{
@@ -138,12 +152,11 @@ pub(crate) use delivery::{
     task_delivery_job_ids,
 };
 pub(crate) use delivery_attention::{
-    LANDING_REVIEW_SETTLE_STEP, StalledReviewDelivery, landing_review_gate_facts,
-    newest_single_task_delivery_run, stalled_review_deliveries,
+    LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery,
+    landing_review_gate_facts, newest_single_task_delivery_run, stalled_review_deliveries,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
-pub(crate) use drain::prepare_input;
 pub(crate) use drain_leaf_port::JobDrainLeafPort;
 pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
 pub use exec::V2JobRunResult;
@@ -156,7 +169,9 @@ pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
 pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
 pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
+pub(crate) use forecast_delivery::is_forecast_delivery_run;
 pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
+pub(crate) use gc_port::JobGcPort;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
@@ -176,13 +191,9 @@ pub use metrics::{
 pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pilot_submit::submit_explicit_task_pilot;
-pub(crate) use pilot_submit::{
-    PilotRequestMode, check_decision_task_pilot, check_explicit_task_pilot, live_task_pilot_run,
-    submit_explicit_task_pilot_in_mode, validate_pilot_string_task_ids_input,
-};
-pub use pilot_submit::{
-    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
-};
+pub(crate) use pilot_submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pipeline::auto_drain_submission_receipt;
 #[cfg(all(test, unix))]
 pub(crate) use pipeline::pipeline_worker_log_test_hook;
 pub use pipeline::{
@@ -201,13 +212,10 @@ pub(crate) use pipeline::{
     spawn_claimed_leaf_worker, submit_automation_pipeline_run, submit_catalog_job_run,
     submit_child_pipeline_run, submit_keyed_pipeline_run, submit_no_input_catalog_job_run,
     submit_persisted_pipeline_run, submit_pipeline_run_with_trigger, unset_crew_env,
-    wake_parked_job_runs, write_run_definition_snapshot,
+    wait_pipeline_runs_readout, wake_parked_job_runs, write_run_definition_snapshot,
 };
 #[cfg(test)]
-pub(crate) use pipeline::{
-    PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
-    wait_pipeline_runs_with_clock,
-};
+pub(crate) use pipeline::{PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger};
 pub use pipeline::{
     execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
     submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
@@ -217,6 +225,7 @@ pub(crate) use pipeline_action::{
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
+pub(crate) use pipeline_command::validate_resident_job_call;
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
@@ -283,6 +292,11 @@ pub(crate) use record::{
     run_outcome_reason, run_owner_liveness, running_run_has_verified_owner,
     running_run_owner_is_stale, stat_value, validate_step_recovery_mutation,
 };
+// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) use record::{
+    SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
+};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use resume::submit_resume_run;
 pub(crate) use resume::{
@@ -330,7 +344,6 @@ pub(crate) use upgrade_resume::{
     yield_run_at_step_boundary,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
-pub use crate::app::workspace::workspace_live_run_ids;
 pub use crate::application::change_watch::{RunStateStamp, TaskChangeStamp};
 pub use crate::application::contracts::{
     ClaimedLeafStage, DrainClaimedLeaf, PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome,
@@ -338,12 +351,6 @@ pub use crate::application::contracts::{
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
-pub use crate::unit::distributed::{
-    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PULL_START_CONFLICT_ARG_IDS,
-    PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,
-    pull_start_review_refusal,
-};
-pub use orbit_runtime::HostLifetime;
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,
 };
@@ -359,8 +366,10 @@ pub use orbit_runtime::host_resource::profile::{
 };
 pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
-pub use orbit_store::contract::LandedDiffStats;
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::auto_drain_submission_receipt;
 #[cfg(all(feature = "test-support", unix))]
 #[doc(hidden)]
 pub use pipeline::with_pipeline_worker_log_open_hook;
@@ -391,7 +400,12 @@ pub use pilot_submit::submit_explicit_task_pilot;
 #[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
+pub(crate) use record::delivery_repository_reads;
+#[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resume::submit_resume_run;
@@ -417,7 +431,10 @@ pub struct Command<'a, T> {
 }
 
 impl<'a, T> Command<'a, T> {
-    fn new(operation: Operation, flow: impl FnOnce(&Core) -> Result<T, Error> + 'a) -> Self {
+    pub(crate) fn new(
+        operation: Operation,
+        flow: impl FnOnce(&Core) -> Result<T, Error> + 'a,
+    ) -> Self {
         Self {
             operation,
             flow: Box::new(move |core| {

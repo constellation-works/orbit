@@ -36,7 +36,8 @@ use serde::Serialize;
 
 use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
-use crate::application::task::TaskCodebasePort;
+use crate::app::task;
+use crate::app::task::TaskCodebasePort;
 
 /// Done tasks one backfill diffs and records at most.
 pub const DIFF_STATS_BACKFILL_DEFAULT_LIMIT: usize = 500;
@@ -161,7 +162,7 @@ impl TaskCodebasePort for TaskPort<'_> {
             return;
         }
         let result = (|| -> Result<(), OrbitError> {
-            let history = self.rt.get_task_history(&task.id)?;
+            let history = task::get_task_history(self.rt, &task.id)?;
             let Some((commit, landed_at)) = super::landed::receipt(&history) else {
                 return Ok(());
             };
@@ -303,7 +304,7 @@ fn try_record_direct_landing(
         )?,
     };
     for (task_id, attributed) in per_task {
-        let task = rt.get_task(&task_id)?;
+        let task = task::get_task(rt, &task_id)?;
         write_row(
             rt,
             &task,
@@ -342,8 +343,7 @@ pub fn backfill_landed_diff_stats(
         .read()?
         .landed_diff()
         .task_ids(&rt.workspace_id()?)?;
-    let mut done: Vec<Task> = rt
-        .list_task_metadata()?
+    let mut done: Vec<Task> = task::list_task_metadata(rt)?
         .into_iter()
         .filter(|task| task.status == TaskStatus::Done && !recorded.contains(task.id.as_str()))
         .collect();
@@ -361,7 +361,7 @@ pub fn backfill_landed_diff_stats(
             break;
         }
         report.examined += 1;
-        let history = match rt.get_task_history(&task.id) {
+        let history = match task::get_task_history(rt, &task.id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "backfill: task history unreadable");

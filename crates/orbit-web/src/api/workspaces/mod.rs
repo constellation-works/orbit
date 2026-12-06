@@ -21,3 +21,6 @@ pub(crate) use list::entry_is_owned;
 pub(super) use list::{abbreviate_home, list_workspaces};
 pub(super) use register::register_workspace;
 pub(super) use replica_report::replica_readiness;
+
+/// Bound concurrent workspace reads for one aggregate request.
+pub(super) const MAX_AGGREGATE_FAN_OUT: usize = 8;

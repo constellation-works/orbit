@@ -11,10 +11,9 @@ use orbit_types::workflow::automation::members::{
 };
 use serde_json::json;
 
+use crate::app::automation::AutomationNoticePort;
 use crate::app::automation::members::Host;
-use crate::app::notice::{
-    NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
-};
+use crate::app::port::AutomationNotice;
 
 /// Why a retained notice member is admitted or released.
 ///
@@ -207,16 +206,9 @@ impl Host<'_> {
         {
             return Ok(notices.clone());
         }
-        let filter = NoticeListFilter {
-            status: NoticeStatusFilter::All,
-            include_global: true,
-            all_workspaces: false,
-            limit: None,
-            ..Default::default()
-        };
-        let listing = list_notices(self.runtime, &filter)?;
-        *self.notice_scan.borrow_mut() = Some((now, listing.notices.clone()));
-        Ok(listing.notices)
+        let notices = AutomationNotice(self.runtime).effective_notices()?;
+        *self.notice_scan.borrow_mut() = Some((now, notices.clone()));
+        Ok(notices)
     }
 
     fn disposition(
@@ -239,7 +231,10 @@ impl Host<'_> {
             EffectiveStatus::Closed => NoticeDisposition::Closed,
             EffectiveStatus::Expired => NoticeDisposition::Expired,
             EffectiveStatus::Open => {
-                if !select_standing_notices(vec![notice], now, Some(wait)).is_empty() {
+                if !AutomationNotice(self.runtime)
+                    .standing_notices(vec![notice], now, Some(wait))
+                    .is_empty()
+                {
                     NoticeDisposition::Standing
                 } else {
                     NoticeDisposition::NotStanding
@@ -253,7 +248,7 @@ impl Host<'_> {
             return Ok(Vec::new());
         };
         let now = self.notice_clock(now);
-        Ok(select_standing_notices(
+        Ok(AutomationNotice(self.runtime).standing_notices(
             self.effective_notices(now)?,
             now,
             Some(wait),

@@ -85,6 +85,7 @@ impl BaselineCheck {
                 .as_ref()
                 .is_ok_and(|base| !base.timed_out && !base.host_coverage_refused)
     }
+
     /// Whether a comparable completed base run confirms every failure the
     /// candidate names. Full replays require the same exit status; exact test
     /// replays can differ because they run only part of the selection. Runs
@@ -663,10 +664,14 @@ pub(in super::super) fn candidate_failure(
     logs: &str,
 ) -> OrbitError {
     if let Some(reason) = check.and_then(BaselineCheck::infrastructure_failure) {
+        let network = run
+            .network_inconclusive_clause()
+            .map_or_else(String::new, |clause| format!(" Candidate: {clause}"));
         return OrbitError::Execution(format!(
-            "{VALIDATION_ENVIRONMENT_MARKER} {} {}",
+            "{VALIDATION_ENVIRONMENT_MARKER} {} {}{}",
             run.failure_summary(candidate, "inconclusive: base infrastructure stopped", logs),
             bounded_validation_text(reason, 2048),
+            network,
         ));
     }
     let baseline = match check {

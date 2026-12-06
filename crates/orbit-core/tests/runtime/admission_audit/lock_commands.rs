@@ -1,7 +1,8 @@
+use serde_json::{Value, json};
+
 use super::tool_support::{
     invalid_input_message, run_tool_as_operator, test_runtime, unmanaged_tool_env_guard,
 };
-use serde_json::{Value, json};
 
 #[test]
 fn files_shape_reservations_reject_outside_workspace_before_persisting() {

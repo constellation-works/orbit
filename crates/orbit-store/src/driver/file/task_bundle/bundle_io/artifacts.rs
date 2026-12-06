@@ -11,8 +11,10 @@ use orbit_types::task::{
 use std::fs::{self};
 use std::path::Path;
 
-use crate::fs::path_safety::read_contained_artifact_blob;
-use crate::fs::yaml::parse_yaml_with;
+use crate::driver::file::task_bundle::artifact_blob::{
+    BlobReadError, read_contained_artifact_blob,
+};
+use crate::driver::file::yaml::parse_yaml_with;
 
 /// Whether a bundle read must hash every `artifacts/files/**` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,19 +33,20 @@ pub(crate) enum ManifestBlobReadFailure {
     Missing,
     SizeMismatch,
     DigestMismatch,
-    Error(OrbitError),
+    Error(BlobReadError),
 }
 
 pub(super) fn read_artifact_manifest(
     bundle_dir: &Path,
     payloads: ArtifactPayloadCheck,
-) -> Result<Option<ArtifactManifestV2>, OrbitError> {
+) -> Result<Option<ArtifactManifestV2>, BlobReadError> {
     let artifact_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
     if !artifact_dir.is_dir() {
         return Err(OrbitError::Store(format!(
             "missing artifact directory {}",
             artifact_dir.display()
-        )));
+        ))
+        .into());
     }
 
     let manifest_path = artifact_dir.join(TASK_ARTIFACT_MANIFEST_FILE_NAME);
@@ -55,14 +58,14 @@ pub(super) fn read_artifact_manifest(
                     manifest_path.display()
                 ))
             })?;
-            manifest.validate()?;
+            manifest.validate().map_err(OrbitError::from)?;
             if payloads == ArtifactPayloadCheck::Verify {
                 validate_artifact_manifest_files(&artifact_dir, &manifest)?;
             }
             Ok(Some(manifest))
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(OrbitError::Io(err.to_string())),
+        Err(err) => Err(OrbitError::Io(err.to_string()).into()),
     }
 }
 
@@ -88,15 +91,10 @@ pub(crate) fn read_verified_manifest_blob(
 
 /// Copy every blob referenced by `manifest` from `source_bundle_dir` into
 /// `dest_bundle_dir`, validating source content against the manifest as it
-/// goes. Used by `orbit task import` to round-trip `artifacts/files/**`
-/// alongside the manifest — [`write_bundle_at`] intentionally writes only the
-/// manifest so callers can decide where blob bytes come from (a fresh
-/// `TaskBundleV2` has none; import staging supplies them from the extracted
-/// archive).
-///
-/// This is also the primitive to reach for when backfilling blobs onto an
-/// already-landed bundle whose files were lost (see the module-level docs on
-/// backfill in `task_migration::mod`).
+/// goes. Staged bundle publication calls it to copy `artifacts/files/**`
+/// alongside the manifest — [`super::write_bundle_with_artifacts_at`] supplies
+/// the source bundle for those blobs. [`super::write_bundle_at`] supplies no
+/// artifact source and refuses to stage a nonempty artifact manifest.
 pub(crate) fn copy_artifact_blobs(
     source_bundle_dir: &Path,
     dest_bundle_dir: &Path,
@@ -129,7 +127,7 @@ pub(crate) fn copy_artifact_blobs(
                         "artifact source sha256 mismatch for {}",
                         source.display()
                     )),
-                    ManifestBlobReadFailure::Error(error) => error,
+                    ManifestBlobReadFailure::Error(error) => error.into(),
                 },
             )?;
         let dest = dest_artifact_dir.join(&file.blob);
@@ -141,22 +139,25 @@ pub(crate) fn copy_artifact_blobs(
 fn validate_artifact_manifest_files(
     artifact_dir: &Path,
     manifest: &ArtifactManifestV2,
-) -> Result<(), OrbitError> {
+) -> Result<(), BlobReadError> {
     for file in &manifest.files {
         let blob_path = artifact_dir.join(&file.blob);
         read_verified_manifest_blob(artifact_dir, file).map_err(|failure| match failure {
             ManifestBlobReadFailure::Missing => OrbitError::Store(format!(
                 "artifact manifest references missing file {}",
                 blob_path.display()
-            )),
+            ))
+            .into(),
             ManifestBlobReadFailure::SizeMismatch => OrbitError::Store(format!(
                 "artifact manifest size mismatch for {}",
                 blob_path.display()
-            )),
+            ))
+            .into(),
             ManifestBlobReadFailure::DigestMismatch => OrbitError::Store(format!(
                 "artifact manifest sha256 mismatch for {}",
                 blob_path.display()
-            )),
+            ))
+            .into(),
             ManifestBlobReadFailure::Error(error) => error,
         })?;
     }

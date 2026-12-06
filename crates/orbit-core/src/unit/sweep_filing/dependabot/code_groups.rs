@@ -23,6 +23,7 @@
 //! widening a task somebody may already be running.
 
 use orbit_types::task::{
+    CODE_SCANNING_DISPOSITIONS_ARTIFACT, CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION,
     CodeScanningAlertEvidence, CodeScanningGroupEvidence, TaskComplexity, TaskDecision,
     TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
@@ -35,8 +36,8 @@ use super::filing::{
     append_collection_bounds, field, line_suffix, priority_for_rank, repository_name,
     severity_rank,
 };
+use crate::app::task::TaskAddParams;
 use crate::application::contracts::CODE_SCANNING_TAG;
-use crate::application::task::TaskAddParams;
 use crate::unit::sweep_filing::{digest, display, seeded_file_selectors, truncate_chars};
 
 /// One leaf task has to stay executable, so a group is bounded both by how
@@ -49,6 +50,8 @@ const MAX_GROUP_PATHS: usize = 5;
 /// How many alert locations an acceptance criterion names inline before it
 /// defers to the ledger in the description.
 const MAX_INLINE_LOCATIONS: usize = 5;
+
+const ARTIFACT_ATTACHMENT_TOOL: &str = "orbit.task.artifact:put";
 
 /// A set of Code scanning alerts that the collected evidence says share one
 /// repair.
@@ -233,7 +236,7 @@ pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> Task
         acceptance_criteria: group_acceptance_criteria(&rule, request.group),
         relations: covering_relations(request.covered_siblings),
         tags,
-        required_tools: Vec::new(),
+        required_tools: vec![ARTIFACT_ATTACHMENT_TOOL.to_string()],
         context_files,
         priority: priority_for_rank(highest_severity_rank(alerts)),
         complexity: TaskComplexity::Unassessed,
@@ -395,7 +398,10 @@ fn group_acceptance_criteria(rule: &str, group: &CodeAlertGroup) -> Vec<String> 
     vec![
         remediate,
         "Preserve the intended behavior while removing the data flow or unsafe construct identified in the inline alert evidence.".to_string(),
-        "Record one disposition for every alert listed in the task description: `fixed`, `already-covered`, or `not-reproducible-in-source`. An `already-covered` disposition must name the covering commit, show that commit is an ancestor of the HEAD you validated, and cite the current source carrying the repair; never present another task's commit as this task's own change.".to_string(),
+        format!(
+            "Attach one `{CODE_SCANNING_DISPOSITIONS_ARTIFACT}` report as specified in the task \
+             description, with a disposition and source evidence for every listed alert."
+        ),
         "Run the repository's documented validation and security checks and confirm the identified rule no longer reports at the affected locations. Use the repository's documented local CodeQL procedure for confirmation; a result based on incomplete semantic extraction is not acceptance evidence. Report source-side coverage and hosted alert closure separately: do not record a hosted alert as closed without a hosted rescan.".to_string(),
     ]
 }
@@ -526,14 +532,16 @@ fn append_alert_ledger(out: &mut String, alerts: &[Value]) {
 /// is a real outcome; manufacturing a commit for it, or claiming another
 /// task's commit, is not (F2026-09-097, F2026-09-101, F2026-09-105).
 fn append_disposition_contract(out: &mut String) {
-    out.push_str(
+    out.push_str(&format!(
         "\n## Per-alert disposition\n\n\
-         Record one outcome for every alert listed above before handoff:\n\n\
+         Attach one `{CODE_SCANNING_DISPOSITIONS_ARTIFACT}` JSON report before handoff. Set `schema_version` to `{CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION}` and put one object per listed alert in the `dispositions` array. Each object has a unique positive integer `alert_number`, a `disposition` from the list below, and a non-empty `evidence` string citing the source location and what you verified.\n\n\
          - `fixed` — this task changed the source and the rule no longer reports at that location.\n\
-         - `already-covered` — the repair already landed. Name the covering commit, show it is an ancestor of the HEAD you validated, and cite the current source that carries it. Do not present another task's commit as this task's own change, and do not manufacture an empty or unrelated commit to satisfy delivery.\n\
+         - `already-covered` — the repair already landed. Set `covering_revision` to the full covering commit SHA, show it is an ancestor of the HEAD you validated, and cite the current source that carries it. Do not present another task's commit as this task's own change, and do not manufacture an empty or unrelated commit to satisfy delivery.\n\
          - `not-reproducible-in-source` — the reported location does not match the current source (a stale path, line, or message). Record what that location holds today.\n\n\
-         Source-side coverage and hosted alert closure are separate outcomes: do not record a hosted alert as closed without a hosted rescan.\n",
-    );
+         Omit `covering_revision` for `fixed` unless the covering commit is already known. Omit it for `not-reproducible-in-source`.\n\n\
+         Write the file under `.orbit/tmp/` and call `orbit.task.artifact` with `action` set to `put`, `id` set to this task, `path` set to `{CODE_SCANNING_DISPOSITIONS_ARTIFACT}`, and `source_path` set to the local file. For an owner-delivered claim, include the same file in the handoff's task artifacts. Keep the execution summary in plain text.\n\n\
+         Source-side coverage and hosted alert closure are separate outcomes: do not record a hosted alert as closed without a hosted rescan.\n"
+    ));
 }
 
 fn append_covered_siblings(out: &mut String, covered: &[CoveredAlert]) {

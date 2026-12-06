@@ -15,21 +15,24 @@
 //! the consumer and its identity change, so a retuned definition is visible
 //! without anyone having to act on it.
 //!
-//! The `dedupe-key` line in the body is the durable identity. A preliminary
-//! read can miss when two evaluations race; the store repeats that lookup
-//! and the insert in one immediate transaction so both resolve to one id.
+//! The typed `automatic_dedupe_key` column is the durable identity (the
+//! `dedupe-key` line stays in the body for compatibility with older
+//! consumers). A preliminary read can miss when two evaluations race; the
+//! store repeats that lookup and the insert in one immediate transaction so
+//! both resolve to one id.
 
-use super::consumer_states;
-use crate::OrbitRuntime;
 use chrono::{DateTime, Utc};
 use orbit_automation::delivery::adopt::AdoptionReport;
 use orbit_automation::delivery::stall::StallReport;
 use orbit_common::OrbitError;
-use orbit_store::contract::{FrictionAddParams, FrictionListFilter};
-use orbit_types::record::FrictionStatus;
+use orbit_store::contract::FrictionAddParams;
+use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::automation::recovery::{AutomationStall, CrewOsHold};
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
+
+use super::consumer_states;
+use crate::OrbitRuntime;
 
 /// Tag every automation stall record carries.
 const AUTOMATION_TAG: &str = "automation";
@@ -59,7 +62,7 @@ pub(super) fn report(
     runtime: &OrbitRuntime,
     report: &StallReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
-    let key = dedupe_key(report);
+    let key = dedupe_key(report)?;
     let mut wanted = vec![AUTOMATION_TAG];
     if report.divergence.is_some() {
         wanted.push(DIVERGENCE_TAG);
@@ -67,7 +70,7 @@ pub(super) fn report(
 
     file(
         runtime,
-        key.clone(),
+        &key,
         title(report),
         body(report, &key),
         &wanted,
@@ -89,10 +92,10 @@ pub(super) fn report_adoption(
     runtime: &OrbitRuntime,
     report: &AdoptionReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
-    let key = format!(
+    let key = FrictionDedupeKey::new(format!(
         "automation-settings-adopted:{}:{}->{}",
         report.consumer, report.previous_epoch, report.epoch
-    );
+    ))?;
     let definition = definition_name(report.consumer);
     let changes = report.changes.join(", ");
 
@@ -125,7 +128,7 @@ pub(super) fn report_adoption(
 
     file(
         runtime,
-        key,
+        &key,
         format!("Delivery automation adopted changed settings for {definition}: {changes}"),
         body,
         &[AUTOMATION_TAG],
@@ -134,10 +137,10 @@ pub(super) fn report_adoption(
     )
 }
 
-/// Find the friction whose body carries `key`, or insert one.
+/// Find the friction matching `key`, or insert one with that key.
 fn file(
     runtime: &OrbitRuntime,
-    key: String,
+    key: &FrictionDedupeKey,
     title: String,
     body: String,
     wanted: &[&str],
@@ -146,25 +149,17 @@ fn file(
 ) -> Result<Option<String>, OrbitError> {
     let frictions = crate::runtime::stored::friction::store_for(runtime)?;
 
-    let existing = frictions.list(&FrictionListFilter {
-        q: Some(key.clone()),
-        limit: Some(1),
-        ..FrictionListFilter::default()
-    })?;
-    if let Some(found) = existing
-        .iter()
-        .find(|row| body_marks_dedupe(&row.record.body, &key))
-    {
-        return Ok(Some(found.record.id.clone()));
+    if let Some(found) = frictions.find_by_dedupe_key(key)? {
+        return Ok(Some(found.record.id));
     }
 
-    // Two reporters can both miss the list above. `add_or_reuse` looks again
-    // under the write lock before inserting.
+    // Two reporters can both miss the read above. `add_or_reuse_with_key`
+    // looks again under the write lock before inserting.
     #[cfg(test)]
     dedupe_miss_hook::run();
 
-    let stored = frictions.add_or_reuse(
-        &key,
+    let stored = frictions.add_or_reuse_with_key(
+        key,
         FrictionAddParams {
             model: "system".to_string(),
             title: Some(title),
@@ -172,6 +167,7 @@ fn file(
             tags: tags(wanted, &frictions.tags()?),
             status,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: at,
         },
     )?;
@@ -212,10 +208,10 @@ pub fn stalled_consumers(runtime: &OrbitRuntime) -> Result<Vec<StalledConsumer>,
     Ok(stalled)
 }
 
-/// The stable substring that identifies this divergence across consumers,
-/// ticks and hosts. It is written into the body as a `dedupe-key` line, and
-/// that exact line is the identity a later report matches.
-fn dedupe_key(report: &StallReport<'_>) -> String {
+/// The stable key that identifies this divergence across consumers, ticks and
+/// hosts. Persisted in `automatic_dedupe_key` and echoed in the body's
+/// `dedupe-key` line for older consumers.
+fn dedupe_key(report: &StallReport<'_>) -> Result<FrictionDedupeKey, OrbitError> {
     let mut key = format!(
         "automation-stall:{}:{}:{}",
         report.repository, report.branch, report.reason
@@ -227,7 +223,7 @@ fn dedupe_key(report: &StallReport<'_>) -> String {
         let _ = write!(key, ":{}", divergence.observed.commit);
     }
 
-    key
+    Ok(FrictionDedupeKey::new(key)?)
 }
 
 /// The record's tags, narrowed to the vocabulary this workspace validates.
@@ -269,7 +265,7 @@ fn title(report: &StallReport<'_>) -> String {
     )
 }
 
-fn body(report: &StallReport<'_>, key: &str) -> String {
+fn body(report: &StallReport<'_>, key: &FrictionDedupeKey) -> String {
     let definition = definition_name(report.consumer);
     let mut body = String::new();
 
@@ -418,11 +414,6 @@ fn os_and_model_replacement(os_tags: &[String]) -> String {
         "whose executor can run on one of {} and whose model is not refused on this host and account",
         os_tags.join(", ")
     )
-}
-
-fn body_marks_dedupe(body: &str, key: &str) -> bool {
-    let marker = format!("dedupe-key: {key}");
-    body.lines().any(|line| line == marker)
 }
 
 /// The definition name inside a `<machine>/<workspace>/<kind>/<name>` key.

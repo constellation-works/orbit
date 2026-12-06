@@ -17,6 +17,7 @@ use super::candidate::{
 use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, sole_candidate};
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::{CrewCandidate, HostProviderHold};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
@@ -323,7 +324,7 @@ fn provider_unlimited_candidates(
     source: String,
     now: DateTime<Utc>,
 ) -> (Vec<CrewCandidate>, String) {
-    let gate = rt.provider_limit_gate(now);
+    let gate = task::provider_limit_gate(rt, now);
     let (limited, unlimited): (Vec<_>, Vec<_>) = candidates
         .iter()
         .cloned()

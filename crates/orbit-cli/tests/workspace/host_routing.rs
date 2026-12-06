@@ -5,10 +5,9 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -268,20 +267,21 @@ fn owner_runtime(home: &Path, repo: &Path) -> OrbitRuntime {
 }
 
 fn add_task(runtime: &OrbitRuntime, title: &str) -> String {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.into(),
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("fixture task")
-        .id
-        .to_string()
+        },
+    )
+    .expect("fixture task")
+    .id
+    .to_string()
 }
 
 fn comments_in(runtime: &OrbitRuntime, id: &str) -> Vec<String> {
-    runtime
-        .get_task_comments(id)
+    task::get_task_comments(runtime, id)
         .expect("owning task comments")
         .into_iter()
         .map(|comment| comment.message)
@@ -292,18 +292,17 @@ fn task_show_projections_match_the_owning_host() {
     let routed = Routed::new();
     let remote = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
-    routed
-        .remote_runtime
-        .update_task_with_identity(
-            remote,
-            TaskUpdateParams {
-                comment: Some("a comment for the array projection".into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("owning runtime fixture comment");
+    task::update_task_with_identity(
+        &routed.remote_runtime,
+        remote,
+        TaskUpdateParams {
+            comment: Some("a comment for the array projection".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("owning runtime fixture comment");
 
     let local_json = |fields: &str| {
         let args = ["task", "show", remote, "--fields", fields, "--json"];
@@ -414,26 +413,26 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
             },
         )
         .unwrap();
-    let task = runtime.get_task(id).unwrap();
-    let observed = runtime.final_recovery_revision(&task).unwrap();
-    let outcome = runtime
-        .apply_final_recovery(
-            &FinalRecoveryRequest {
-                task_id: id.to_string(),
-                run_id: run_id.to_string(),
-                observed,
-                repo_root: repo.to_path_buf(),
-                base_ref: "main".into(),
-                completion: FinalRecoveryCompletion::Review,
-                requeue_bound: Default::default(),
-            },
-            Some(&json!({
-                "decision": "escalate",
-                "diagnosis": "the failure needs an operator",
-                "human_action": "move the task back to backlog after fixing the cause",
-            })),
-        )
-        .unwrap();
+    let task = task::get_task(runtime, id).unwrap();
+    let observed = task::final_recovery_revision(runtime, &task).unwrap();
+    let outcome = task::apply_final_recovery(
+        runtime,
+        &FinalRecoveryRequest {
+            task_id: id.to_string(),
+            run_id: run_id.to_string(),
+            observed,
+            repo_root: repo.to_path_buf(),
+            base_ref: "main".into(),
+            completion: FinalRecoveryCompletion::Review,
+            requeue_bound: Default::default(),
+        },
+        Some(&json!({
+            "decision": "escalate",
+            "diagnosis": "the failure needs an operator",
+            "human_action": "move the task back to backlog after fixing the cause",
+        })),
+    )
+    .unwrap();
     assert_eq!(outcome, FinalRecoveryOutcome::Escalated { reason: None });
 }
 
@@ -511,9 +510,9 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
     const FIRST_PARAGRAPH: &str = "The routed description is long enough to wrap on every checked terminal width, so each field has prose to fold.";
     const CRITERION: &str = "The routed criterion is one long sentence naming several observable outcomes, so it must wrap onto continuation lines at every width the command supports.";
     let routed = Routed::new();
-    let id = routed
-        .remote_runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &routed.remote_runtime,
+        TaskAddParams {
             title: "Wrapped routed task show".into(),
             description: format!(
                 "{FIRST_PARAGRAPH}\nA second paragraph keeps its own explicit line break."
@@ -521,10 +520,11 @@ fn routed_task_show_prose_wraps_on_terminals_and_preserves_pipe_plain_and_json()
             acceptance_criteria: vec![CRITERION.into()],
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("fixture task")
-        .id
-        .to_string();
+        },
+    )
+    .expect("fixture task")
+    .id
+    .to_string();
     let id = id.as_str();
     let selector = routed.bravo_selector();
     // The id's prefix alone, a host-qualified `--workspace`, and `--host`.
@@ -942,8 +942,8 @@ fn a_write_through_a_mirror_selector_is_refused_by_that_hosts_sole_writer_rule()
 fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() {
     let routed = Routed::new();
     let selector = routed.bravo_selector();
-    let local_before = routed.local_runtime.list_tasks().expect("local tasks");
-    let remote_before = routed.remote_runtime.list_tasks().expect("remote tasks");
+    let local_before = task::list_tasks(&routed.local_runtime).expect("local tasks");
+    let remote_before = task::list_tasks(&routed.remote_runtime).expect("remote tasks");
     assert!(local_before.iter().any(|task| task.id == routed.local_task));
     assert!(
         remote_before
@@ -1003,12 +1003,12 @@ fn local_task_commands_refuse_remote_selection_without_delivering_or_mutating() 
         "refused local commands never contact the remote host"
     );
     assert_eq!(
-        routed.local_runtime.list_tasks().expect("local tasks"),
+        task::list_tasks(&routed.local_runtime).expect("local tasks"),
         local_before,
         "refused commands leave the local tasks unchanged"
     );
     assert_eq!(
-        routed.remote_runtime.list_tasks().expect("remote tasks"),
+        task::list_tasks(&routed.remote_runtime).expect("remote tasks"),
         remote_before,
         "refused commands leave the remote tasks unchanged"
     );
@@ -1028,7 +1028,7 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
     let routed = Routed::new();
     let id = routed.remote_task.as_str();
     let selector = routed.bravo_selector();
-    let before = routed.remote_runtime.get_task(id).unwrap();
+    let before = task::get_task(&routed.remote_runtime, id).unwrap();
     for route in [
         vec!["--workspace", selector.as_str()],
         vec!["--host", "bravo", "--workspace", "bravo-ws"],
@@ -1039,7 +1039,7 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         let (code, message) = routed.refused(&args);
         assert_eq!(code, "invalid_input", "{message}");
         assert!(message.contains("unknown PR status 'aproved'"), "{message}");
-        assert_eq!(routed.remote_runtime.get_task(id).unwrap(), before);
+        assert_eq!(task::get_task(&routed.remote_runtime, id).unwrap(), before);
         // The qualified selector needs no discovery call. Starting an MCP
         // session here proves the CLI did not refuse the typo before routing.
         assert!(
@@ -1091,7 +1091,9 @@ fn routed_task_update_refusals_offer_a_command_that_works() {
         ]);
         let expected = (!value.trim().is_empty()).then(|| value.trim().to_string());
         assert_eq!(
-            routed.remote_runtime.get_task(id).unwrap().pr_status,
+            task::get_task(&routed.remote_runtime, id)
+                .unwrap()
+                .pr_status,
             expected,
             "{value:?}"
         );
@@ -1394,26 +1396,25 @@ fn routed_artifact_export_writes_the_same_bytes_as_the_holders_export() {
             &[0x00, 0x9f, 0x92, 0x96, 0xff],
         ),
     ];
-    routed
-        .remote_runtime
-        .update_task_with_identity(
-            remote,
-            TaskUpdateParams {
-                upsert_artifacts: cases
-                    .iter()
-                    .map(|(path, media_type, content)| TaskArtifact {
-                        path: (*path).into(),
-                        media_type: (*media_type).into(),
-                        content: content.to_vec(),
-                        created_by: None,
-                    })
-                    .collect(),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("owning runtime fixture artifacts");
+    task::update_task_with_identity(
+        &routed.remote_runtime,
+        remote,
+        TaskUpdateParams {
+            upsert_artifacts: cases
+                .iter()
+                .map(|(path, media_type, content)| TaskArtifact {
+                    path: (*path).into(),
+                    media_type: (*media_type).into(),
+                    content: content.to_vec(),
+                    created_by: None,
+                })
+                .collect(),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("owning runtime fixture artifacts");
     let exports = routed.fleet.temp.path().join("exports");
     fs::create_dir_all(&exports).expect("export directory");
     let without = |mut doc: Value, keys: &[&str]| {
@@ -1618,10 +1619,7 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     };
     let owner_task = |added: &Value| {
         let id = added["id"].as_str().expect("routed task id");
-        routed
-            .remote_runtime
-            .get_task(id)
-            .expect("task on the owning host")
+        task::get_task(&routed.remote_runtime, id).expect("task on the owning host")
     };
 
     // Flag: the same attribution the owner records for a local `--model`.
@@ -1725,7 +1723,7 @@ fn routed_status_notes_use_owner_validation() {
         &note,
         "--json",
     ]);
-    let history = routed.remote_runtime.get_task_history(id).unwrap();
+    let history = task::get_task_history(&routed.remote_runtime, id).unwrap();
     assert!(
         history
             .iter()
@@ -1881,17 +1879,16 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
     fs::write(routine_path,
         "schemaVersion: 1\nname: artifact-cycle\nenabled: false\ntrigger:\n  cron: '0 * * * *'\ntarget: job:resident_cycle_pipeline\n",
     ).unwrap();
-    routed
-        .remote_runtime
-        .update_task_as_human(
-            &routed.remote_task,
-            TaskUpdateParams {
-                tags: Some(vec!["resident".into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &routed.remote_runtime,
+        &routed.remote_task,
+        TaskUpdateParams {
+            tags: Some(vec!["resident".into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let source = routed.bravo.repo().join(".orbit/tmp/mandate.json");
     fs::create_dir_all(source.parent().unwrap()).unwrap();
     fs::write(
@@ -1993,4 +1990,345 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
     );
     assert_eq!(mcp["redactions_applied"], false, "{mcp}");
     assert_eq!(mcp["redactions"], json!([]), "{mcp}");
+}
+
+#[cfg(unix)]
+#[test]
+fn routed_operator_requeue_shares_discard_admission() {
+    use chrono::Utc;
+    use orbit_core::app::run as core_run;
+    use orbit_types::task::{ExternalRef, TaskStatus};
+    use orbit_types::workflow::{JobRunState, PipelineState};
+    use std::os::unix::fs::PermissionsExt;
+
+    let routed = Routed::new();
+    let remote_rt = &routed.remote_runtime;
+
+    let add_remote_with_status = |title: &str, status: TaskStatus| -> String {
+        let initial = if status == TaskStatus::Archived {
+            TaskStatus::Backlog
+        } else {
+            status
+        };
+        let id = task::add_task(
+            remote_rt,
+            TaskAddParams {
+                title: title.into(),
+                description: "Routed requeue parity fixture".into(),
+                complexity: TaskComplexity::Low,
+                status: Some(initial),
+                ..Default::default()
+            },
+        )
+        .expect("seed remote task")
+        .id;
+        if status == TaskStatus::Archived {
+            task::archive_task_as_operator(remote_rt, &id, false).expect("archive remote task");
+        }
+        id
+    };
+    let seed_remote_candidate = |id: &str, state: JobRunState, pr_number: Option<&str>| {
+        let run = remote_rt
+            .stores()
+            .jobs()
+            .insert_job_run(
+                "task_pr_pipeline",
+                1,
+                Utc::now(),
+                Some(json!({"task_id": id, "task_ids": [id]})),
+                None,
+            )
+            .expect("insert remote run");
+        if state == JobRunState::Running {
+            remote_rt
+                .stores()
+                .jobs()
+                .mark_job_run_running(
+                    &run.run_id,
+                    Utc::now() - chrono::Duration::seconds(60),
+                    std::process::id(),
+                )
+                .expect("mark live remote run");
+        } else {
+            remote_rt
+                .stores()
+                .jobs()
+                .finalize_job_run(&run.run_id, state, Utc::now(), Some(1))
+                .expect("finalize remote run");
+        }
+        let mut pipeline = PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            json!({"task_id": id, "task_ids": [id]}),
+        );
+        pipeline.pipeline["push"] =
+            json!({"branch": format!("orbit/{id}-aaaa1111"), "head_sha": "abc"});
+        core_run::write_run_state(remote_rt, &run.run_id, &pipeline)
+            .expect("write remote pipeline state");
+        if let Some(pr) = pr_number {
+            orbit_core::test_support::EngineHost::new(remote_rt)
+                .apply_task_automation_update(
+                    id,
+                    TaskAutomationUpdate {
+                        job_run_id: Some(run.run_id),
+                        external_refs: vec![ExternalRef::github_pr(pr.to_string()).unwrap()],
+                        ..Default::default()
+                    },
+                )
+                .expect("record remote PR ref");
+        }
+    };
+
+    let review_id = add_remote_with_status("Routed stopped review candidate", TaskStatus::Review);
+    seed_remote_candidate(&review_id, JobRunState::Interrupted, Some("17"));
+
+    let live_owner_id = add_remote_with_status("Routed live owner review", TaskStatus::Review);
+    seed_remote_candidate(&live_owner_id, JobRunState::Running, None);
+
+    let live_parent_id = add_remote_with_status("Routed live parent review", TaskStatus::Review);
+    seed_remote_candidate(&live_parent_id, JobRunState::Interrupted, None);
+    let parent = remote_rt
+        .stores()
+        .jobs()
+        .insert_job_run(
+            "task_auto_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({"task_ids": [live_parent_id]})),
+            None,
+        )
+        .expect("insert remote parent");
+    remote_rt
+        .stores()
+        .jobs()
+        .mark_job_run_running(
+            &parent.run_id,
+            Utc::now() - chrono::Duration::seconds(60),
+            std::process::id(),
+        )
+        .expect("mark live remote parent");
+
+    let done_id = add_remote_with_status("Routed done candidate", TaskStatus::Done);
+    seed_remote_candidate(&done_id, JobRunState::Interrupted, None);
+    let archived_id = add_remote_with_status("Routed archived candidate", TaskStatus::Archived);
+    seed_remote_candidate(&archived_id, JobRunState::Interrupted, None);
+    let empty_review_id =
+        add_remote_with_status("Routed review without candidate", TaskStatus::Review);
+    let blocked_id = add_remote_with_status("Routed blocked plain requeue", TaskStatus::Blocked);
+
+    // Plant stub `gh` in the fleet's shared bin directory (first on PATH for bravo too).
+    let closed_pr = routed.fleet.temp.path().join("routed-closed-pr");
+    let script = format!(
+        r##"#!/bin/sh
+case "$1 $2" in
+ 'pr list') printf '%s\n' '[{{"number":17,"headRefName":"orbit/{review_id}-aaaa1111","body":"Delivers {review_id}.","author":{{"login":"orbit-bot"}}}}]' ;;
+ 'api user') echo orbit-bot ;;
+ 'pr close') printf '%s\n' "$3" > '{closed}' ;;
+ 'pr view') echo '{{"number":17,"state":"OPEN"}}' ;;
+ *) exit 1 ;;
+esac
+"##,
+        closed = closed_pr.display()
+    );
+    fs::write(routed.fleet.bin.join("gh"), script).expect("write routed gh stub");
+    fs::set_permissions(
+        routed.fleet.bin.join("gh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .expect("chmod routed gh");
+
+    let operator_json = |args: &[&str]| -> Value {
+        let output = routed
+            .fleet
+            .orbit_in(&routed.fleet.local.home, &routed.fleet.local_repo, args)
+            .env("ORBIT_OPERATOR", "1")
+            .output()
+            .expect("spawn routed operator command");
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        parse(&output.stdout, args)
+    };
+
+    // An agent session stays refused on bravo even with ORBIT_OPERATOR set.
+    let review_history_before = task::get_task_history(remote_rt, &review_id).unwrap();
+    let (agent_code, agent_msg) = routed.refused_with(
+        &[
+            "task",
+            "requeue",
+            &review_id,
+            "--discard-candidate",
+            "--reason",
+            "agent attempt",
+            "--json",
+        ],
+        &[("ORBIT_OPERATOR", "1"), ("ORBIT_AGENT_NAME", "codex")],
+    );
+    assert!(
+        ["capability_denied", "capability_refused"].contains(&agent_code.as_str()),
+        "agent must be refused: {agent_code}: {agent_msg}"
+    );
+    assert_eq!(
+        task::get_task_history(remote_rt, &review_id).unwrap().len(),
+        review_history_before.len()
+    );
+
+    // Blank reason hits the shared core reason invariant without changing history.
+    let (blank_code, blank_msg) = routed.refused_with(
+        &[
+            "task",
+            "requeue",
+            &review_id,
+            "--discard-candidate",
+            "--reason",
+            "   ",
+            "--json",
+        ],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert_eq!(blank_code, "invalid_input", "{blank_msg}");
+    assert!(
+        blank_msg.contains(orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE),
+        "{blank_msg}"
+    );
+    assert_eq!(
+        task::get_task_history(remote_rt, &review_id).unwrap().len(),
+        review_history_before.len()
+    );
+
+    // Non-discard requeue stays blocked-only.
+    let (no_discard_code, no_discard_msg) = routed.refused_with(
+        &[
+            "task",
+            "requeue",
+            &review_id,
+            "--reason",
+            "resume review",
+            "--json",
+        ],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert_eq!(no_discard_code, "invalid_input", "{no_discard_msg}");
+    assert!(
+        no_discard_msg.contains("only a blocked task can be requeued"),
+        "{no_discard_msg}"
+    );
+    assert_eq!(
+        task::get_task(remote_rt, &review_id).unwrap().status,
+        TaskStatus::Review
+    );
+    assert_eq!(
+        task::get_task_history(remote_rt, &review_id).unwrap().len(),
+        review_history_before.len()
+    );
+
+    // Routed operator discard on the stopped review candidate succeeds on bravo and closes PR #17.
+    let discarded = operator_json(&[
+        "task",
+        "requeue",
+        &review_id,
+        "--discard-candidate",
+        "--reason",
+        "discard stale review remotely",
+        "--json",
+    ]);
+    assert_eq!(discarded["id"], json!(review_id));
+    assert_eq!(discarded["status"], json!("backlog"));
+    assert_eq!(discarded["candidate_discarded"], json!(true));
+    assert_eq!(discarded["discard_closure"], json!("settled"));
+    assert!(discarded["resumes"].is_null(), "{discarded}");
+    assert!(
+        discarded["next_step"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("implements fresh"),
+        "{discarded}"
+    );
+    assert_eq!(fs::read_to_string(&closed_pr).unwrap().trim(), "17");
+    let task_after = task::get_task(remote_rt, &review_id).unwrap();
+    assert_eq!(task_after.status, TaskStatus::Backlog);
+    assert!(!task::task_has_discardable_candidate(remote_rt, &task_after).unwrap());
+    let history_after = task::get_task_history(remote_rt, &review_id).unwrap();
+    assert!(
+        history_after
+            .iter()
+            .any(|e| e.event == "candidate_discarded")
+    );
+    assert!(history_after.iter().any(|e| {
+        e.event == "operator_requeued"
+            && e.note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("discard stale review remotely")
+    }));
+    assert!(
+        history_after
+            .iter()
+            .any(|e| e.event == "pull_request_closed")
+    );
+    assert!(
+        routed
+            .comments_on_bravo(&review_id)
+            .iter()
+            .any(|c| c.contains("discard stale review remotely"))
+    );
+
+    // Live owners, terminal tasks, and non-blocked tasks with no candidate are
+    // refused on bravo without changing history.
+    for (id, expected_status, expected_phrase) in [
+        (&live_owner_id, TaskStatus::Review, "cannot be requeued yet"),
+        (
+            &live_parent_id,
+            TaskStatus::Review,
+            "cannot be requeued yet",
+        ),
+        (&done_id, TaskStatus::Done, "only a blocked task"),
+        (&archived_id, TaskStatus::Archived, "only a blocked task"),
+        (
+            &empty_review_id,
+            TaskStatus::Review,
+            "no candidate to discard",
+        ),
+        (&review_id, TaskStatus::Backlog, "no candidate to discard"),
+    ] {
+        let before_history = task::get_task_history(remote_rt, id).unwrap();
+        let (code, message) = routed.refused_with(
+            &[
+                "task",
+                "requeue",
+                id,
+                "--discard-candidate",
+                "--reason",
+                "should refuse",
+                "--json",
+            ],
+            &[("ORBIT_OPERATOR", "1")],
+        );
+        assert_eq!(code, "invalid_input", "{id}: {message}");
+        assert!(message.contains(expected_phrase), "{id}: {message}");
+        assert_eq!(
+            task::get_task(remote_rt, id).unwrap().status,
+            expected_status
+        );
+        assert_eq!(
+            task::get_task_history(remote_rt, id).unwrap().len(),
+            before_history.len()
+        );
+    }
+
+    // Routed blocked requeue without discard keeps its existing behavior.
+    let blocked = operator_json(&[
+        "task",
+        "requeue",
+        &blocked_id,
+        "--reason",
+        "retry blocked remotely",
+        "--json",
+    ]);
+    assert_eq!(blocked["status"], json!("backlog"));
+    assert_eq!(blocked["candidate_discarded"], json!(false));
+    assert!(blocked["discard_closure"].is_null());
 }

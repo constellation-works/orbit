@@ -38,6 +38,7 @@ mod simulated_probe {
 
 use orbit_common::env_vars;
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
+use orbit_types::identity::lower_hex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -137,10 +138,7 @@ pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) ->
     hasher.update([0]);
     hasher.update(credential.as_bytes());
     let digest = hasher.finalize();
-    let fingerprint = digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let fingerprint = lower_hex(&digest[..8]);
     format!("{host}-{fingerprint}")
 }
 

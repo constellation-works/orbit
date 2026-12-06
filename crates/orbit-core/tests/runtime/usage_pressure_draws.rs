@@ -17,7 +17,8 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ShipMode;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -151,8 +152,9 @@ impl Fixture {
         tags: &[&str],
     ) -> Task {
         std::fs::write(self.root.path().join("repo").join(name), "fixture\n").unwrap();
-        self.runtime()
-            .add_task(TaskAddParams {
+        orbit_core::app::task::add_task(
+            &self.runtime(),
+            TaskAddParams {
                 title: format!("Usage pressure fixture {name}"),
                 description: "A task whose crew draw weighs usage pressure.".into(),
                 acceptance_criteria: vec!["Delivered.".into()],
@@ -164,8 +166,9 @@ impl Fixture {
                 tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
                 crew: crew.map(ToOwned::to_owned),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     /// Record a weekly reading of `provider`: `used_percent` used, resetting
@@ -214,8 +217,7 @@ impl Fixture {
 
     /// The task's `crew_redrawn` history notes, oldest first.
     fn redraws(&self, task: &str) -> Vec<String> {
-        self.runtime()
-            .get_task_history(task)
+        task::get_task_history(&self.runtime(), task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "crew_redrawn")
@@ -305,13 +307,13 @@ fn static_selection_draws_and_records_as_before() {
                 "[{extra}] configured weights, no pressure fields: {admitted}"
             );
         }
-        let current = fx.runtime().get_task(&assigned.id).unwrap();
+        let current = task::get_task(&fx.runtime(), &assigned.id).unwrap();
         assert_eq!(
             current.crew, assigned.crew,
             "[{extra}] the record is not rewritten"
         );
         assert_eq!(current.crew_source, assigned.crew_source, "[{extra}]");
-        let current = fx.runtime().get_task(&unpooled.id).unwrap();
+        let current = task::get_task(&fx.runtime(), &unpooled.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some(drawn.as_str()), "[{extra}]");
         assert!(
             current.crew_source == unpooled.crew_source
@@ -379,7 +381,7 @@ fn usage_pressure_weighs_the_admission_draw_and_redraws_a_pool_assignment() {
     );
 
     let drawn = admitted["crew"].as_str().unwrap();
-    let current = fx.runtime().get_task(&task.id).unwrap();
+    let current = task::get_task(&fx.runtime(), &task.id).unwrap();
     assert_eq!(
         current.crew.as_deref(),
         Some(drawn),
@@ -463,7 +465,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
         ] {
             let admitted = fx.admit(json!({ "task_ids": [task.id] }));
             assert_eq!(admitted["crew"], "opus", "{admitted}");
-            let current = fx.runtime().get_task(&task.id).unwrap();
+            let current = task::get_task(&fx.runtime(), &task.id).unwrap();
             assert_eq!(current.crew.as_deref(), Some("opus"));
             assert_eq!(
                 current
@@ -503,7 +505,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
             );
             assert_eq!(admitted["crew_selection"]["source"], "explicit");
         }
-        let current = fx.runtime().get_task(&explicit.id).unwrap();
+        let current = task::get_task(&fx.runtime(), &explicit.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some("sol"));
         assert_eq!(
             current
@@ -516,7 +518,7 @@ fn a_redraw_keeps_the_automatic_source_and_never_moves_an_explicit_crew() {
         assert!(fx.redraws(&explicit.id).is_empty());
         // The task records the run crew it ran [ORB-19416] under an automatic
         // source, so a later admission draws the pool again.
-        let current = fx.runtime().get_task(&pooled.id).unwrap();
+        let current = task::get_task(&fx.runtime(), &pooled.id).unwrap();
         assert_eq!(current.crew.as_deref(), Some("sol"));
         assert_eq!(
             current
@@ -561,7 +563,7 @@ fn a_complexity_rerate_of_a_pool_task_draws_with_usage_pressure() {
                 json!({"id": task.id, "complexity": "hard", "model": "codex"}),
             )
             .expect("complexity re-rate");
-        let rerated = fx.runtime().get_task(&task.id).unwrap();
+        let rerated = task::get_task(&fx.runtime(), &task.id).unwrap();
         assert_eq!(
             rerated.crew.as_deref(),
             Some("opus"),

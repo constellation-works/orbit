@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::{Delivery, verdict_comment, write_artifact};
-use crate::application::task::TaskUpdateParams;
+use crate::app::task::TaskUpdateParams;
 
 /// Give every task the certificate artifact and verdict comment, writing
 /// only what is missing so a replay after a partial publish neither loses
@@ -28,7 +28,7 @@ pub(super) fn publish_certificate(
         // [ORB-15130] A before-landing comment states the PR and the status
         // the store holds when it is written, not the before-PR template.
         let delivery = if landing {
-            let current = runtime.get_task(&task.id)?;
+            let current = crate::app::task::get_task(runtime, &task.id)?;
             let merged = super::external_merge::merged_outside_orbit(runtime, context, &current);
             Delivery::before_landing(&current, merged)
         } else {
@@ -43,7 +43,7 @@ pub(super) fn publish_certificate(
                 ReviewSettlementGate::BeforePr
             },
         );
-        let current = runtime.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?;
+        let current = crate::app::task::get_task_artifact(runtime, &task.id, REVIEW_GATE_ARTIFACT)?;
         let current_matches = current
             .as_ref()
             .is_some_and(|artifact| artifact.content == certificate_bytes);
@@ -70,8 +70,8 @@ pub(super) fn publish_certificate(
         // The status line may differ on a replay, so a comment already
         // posted for this attempt and verdict counts as disclosed.
         let disclosed = task::recorded_review_settlements(
-            &runtime.get_task_history(&task.id)?,
-            &runtime.get_task_comments(&task.id)?,
+            &crate::app::task::get_task_history(runtime, &task.id)?,
+            &crate::app::task::get_task_comments(runtime, &task.id)?,
         )
         .iter()
         .any(|(_, held)| held.same_publication(&settlement));
@@ -108,7 +108,8 @@ fn post_comment(
         )?;
         return Ok(());
     }
-    runtime.update_task_as_system(
+    crate::app::task::update_task_as_system(
+        runtime,
         task_id,
         TaskUpdateParams {
             comment: Some(comment.to_string()),

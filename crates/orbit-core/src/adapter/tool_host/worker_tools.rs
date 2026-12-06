@@ -21,7 +21,7 @@ use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::app::experiment;
+use crate::app::task;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
 /// classification, so a new tool family or verb must be placed here before the
@@ -61,12 +61,13 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
         | OrbitBuiltinAction::DesktopTaskSnapshot
         | OrbitBuiltinAction::DesktopTaskWrite
         | OrbitBuiltinAction::Experiment(_)
+        | OrbitBuiltinAction::ConfigSet
         | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::Notice(_)
         | OrbitBuiltinAction::Resident(_)
-        | OrbitBuiltinAction::Evolution(_)
-        | OrbitBuiltinAction::Memory(_) => None,
+        | OrbitBuiltinAction::Evolution(_) => None,
         OrbitBuiltinAction::Drain(verb) => match verb {
             DrainVerb::Probe
             | DrainVerb::ReceiptLookup
@@ -228,12 +229,12 @@ fn worker_friction_add(
     let model = claimed_friction_model(runtime, binding);
     let (mut params, substitutions) = crate::app::friction::add_params(&parsed, Some(model))?;
     params.during_task = Some(binding.task_id.clone());
-    let taxonomy = crate::runtime::stored::friction::store_for(runtime)?
-        .tags()?
-        .into_iter()
-        .collect();
-    params.tags =
-        orbit_common::governance::friction::normalize_friction_tags(params.tags, &taxonomy)?;
+    let taxonomy = crate::runtime::stored::friction::store_for(runtime)?.tags()?;
+    crate::app::friction::resolve_applicability(runtime, &mut params, &taxonomy)?;
+    params.tags = orbit_common::governance::friction::normalize_friction_tags(
+        params.tags,
+        &taxonomy.into_iter().collect(),
+    )?;
     apply(
         runtime,
         session,
@@ -269,7 +270,7 @@ fn claimed_friction_model(runtime: &OrbitRuntime, binding: &WorkerInvocation) ->
     {
         return model;
     }
-    if let Ok(task) = runtime.get_task(&binding.task_id)
+    if let Ok(task) = task::get_task(runtime, &binding.task_id)
         && let Ok(Some(projection)) = runtime.resolved_crew_projection(&task)
         && let Some(model) = trimmed(&projection.model)
     {
@@ -294,11 +295,12 @@ fn worker_task_add(
                 .into(),
         ));
     }
-    let findings =
-        orbit_types::workflow::files_regression_findings(&runtime.get_task(&binding.task_id)?.tags);
+    let findings = orbit_types::workflow::files_regression_findings(
+        &task::get_task(runtime, &binding.task_id)?.tags,
+    );
     let culprits = binding.validate_spawned_relations(input, findings)?;
     for culprit in culprits {
-        match runtime.get_task(&culprit) {
+        match task::get_task(runtime, &culprit) {
             Ok(_) => {}
             Err(OrbitError::NotFound { .. }) => {
                 return Err(OrbitError::PolicyDenied(format!(
@@ -322,21 +324,22 @@ fn worker_read(
 ) -> Result<Value, OrbitError> {
     let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
     let value = match projection {
-        "tags" => serde_json::to_value(runtime.list_tasks_by_tags(
+        "tags" => serde_json::to_value(task::list_tasks_by_tags(
+            runtime,
             &optional_field::<Vec<String>>(input, "tags")?.unwrap_or_default(),
         )?),
-        "search" => serde_json::to_value(
-            runtime.search_tasks_filtered(
-                input
-                    .get("query")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                &optional_field::<Vec<String>>(input, "tags")?.unwrap_or_default(),
-            )?,
-        ),
+        "search" => serde_json::to_value(task::search_tasks_filtered(
+            runtime,
+            input
+                .get("query")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            &optional_field::<Vec<String>>(input, "tags")?.unwrap_or_default(),
+        )?),
         "filtered" => {
             let job_run_id = input.get("job_run_id").and_then(Value::as_str);
-            let mut tasks = runtime.list_tasks_filtered(
+            let mut tasks = task::list_tasks_filtered(
+                runtime,
                 optional_field(input, "status")?,
                 optional_field(input, "priority")?,
                 input.get("parent_id").and_then(Value::as_str),
@@ -356,7 +359,7 @@ fn worker_read(
             }
             serde_json::to_value(tasks)
         }
-        "tasks" => serde_json::to_value(runtime.list_tasks()?),
+        "tasks" => serde_json::to_value(task::list_tasks(runtime)?),
         "task_metadata" => {
             return runtime.owner_task_metadata_page(input);
         }
@@ -364,49 +367,43 @@ fn worker_read(
         // on an earlier build asks for them at each prompt; answer "no
         // marks" until 2026-12-07 so it stays quiet, then delete the arm.
         "regression_risk" => Ok(Value::Null),
-        // Whether the owner still has a running memory experiment, crew
-        // memory's one switch. A bool only: the
-        // leaf already holds the captured block and must not receive
-        // another copy of the notes, or this workspace's memory tables.
-        "crew_memory_policy" => Ok(serde_json::json!({
-            "enabled": experiment::crew_memory_experiment_running(runtime),
-        })),
-        "status_index" => serde_json::to_value(runtime.task_status_index()?),
+        "status_index" => serde_json::to_value(task::task_status_index(runtime)?),
         "completion_by_complexity" => serde_json::to_value(
-            runtime
-                .task_completion_by_complexity()?
+            task::task_completion_by_complexity(runtime)?
                 .into_iter()
                 .map(|row| (row.complexity, row.total, row.by_status))
                 .collect::<Vec<_>>(),
         ),
-        "complexity_by_id" => serde_json::to_value(runtime.task_complexity_by_id()?),
-        "terminal_transitions" => serde_json::to_value(
-            runtime.task_terminal_transitions(optional_field(input, "since")?)?,
-        ),
-        "defect_filings" => {
-            serde_json::to_value(runtime.task_defect_filings(optional_field(input, "since")?)?)
-        }
-        "task" => serde_json::to_value(runtime.get_task(id)?),
+        "complexity_by_id" => serde_json::to_value(task::task_complexity_by_id(runtime)?),
+        "terminal_transitions" => serde_json::to_value(task::task_terminal_transitions(
+            runtime,
+            optional_field(input, "since")?,
+        )?),
+        "defect_filings" => serde_json::to_value(task::task_defect_filings(
+            runtime,
+            optional_field(input, "since")?,
+        )?),
+        "task" => serde_json::to_value(task::get_task(runtime, id)?),
         // Lightweight row for a show whose canonical bundle read failed.
         // `null` when the id has no settled bundle.
-        "listed_task" => match runtime.get_listed_task_row(id)? {
+        "listed_task" => match task::get_listed_task_row(runtime, id)? {
             Some(row) => serde_json::to_value(row),
             None => Ok(Value::Null),
         },
-        "artifacts" => serde_json::to_value(runtime.get_task_artifacts(id)?),
-        "manifest" => serde_json::to_value(runtime.get_task_artifact_manifest(id)?),
+        "artifacts" => serde_json::to_value(task::get_task_artifacts(runtime, id)?),
+        "manifest" => serde_json::to_value(task::get_task_artifact_manifest(runtime, id)?),
         // Compatibility from 2026-11-09: pre-artifact followers decode
         // inline pilot audits. Keep this projection for at least 30 days
         // and until no supported follower needs the old receipt body.
         "comments" => serde_json::to_value(
             if input["pilot_artifacts"] == true && id == binding.task_id {
-                runtime.get_task_comments(id)?
+                task::get_task_comments(runtime, id)?
             } else {
                 crate::app::task::pilot::get_task_pilot_comments(runtime, id)?
             },
         ),
-        "history" => serde_json::to_value(runtime.get_task_history(id)?),
-        "dependency_history" => serde_json::to_value(runtime.dependency_history(id)?),
+        "history" => serde_json::to_value(task::get_task_history(runtime, id)?),
+        "dependency_history" => serde_json::to_value(task::dependency_history(runtime, id)?),
         // Mid-run steering's records for this worker's own claim, never
         // another task's: its promotion gate certifies only what the
         // owner holds.
@@ -416,9 +413,9 @@ fn worker_read(
                     "worker task binding mismatch".into(),
                 ));
             }
-            serde_json::to_value(runtime.worker_claim_steering(&worker_auth(binding))?)
+            serde_json::to_value(task::worker_claim_steering(runtime, &worker_auth(binding))?)
         }
-        "dependency" => match runtime.resolve_dependency_task(id)? {
+        "dependency" => match task::resolve_dependency_task(runtime, id)? {
             orbit_store::RegisteredTaskResolution::Resolved(task) => {
                 serde_json::to_value(Some(task))
             }
@@ -461,7 +458,8 @@ fn worker_artifact_read(
         object.remove("_worker_read");
     }
     let parsed = TaskVerb::ArtifactGet.spec().parse_input(request)?;
-    let artifact = runtime.get_task_artifact_inline(
+    let artifact = task::get_task_artifact_inline(
+        runtime,
         &parsed.required_string("id")?,
         &parsed.required_string("path")?,
     )?;
@@ -538,14 +536,14 @@ fn worker_update(
             "fields",
         ],
     )?;
-    let mut artifacts = super::input::parse_artifacts(input)?;
+    let mut artifacts = crate::app::task::parse_artifacts(input)?;
     // A worker on its owner's machine reaches this boundary in
     // process, past any broker, so the reserved review namespace is
     // enforced here for every route. Only the host's own channel —
     // the review gate writing its records — is the system writer.
     if !session.worker_host_call {
         for artifact in &mut artifacts {
-            crate::application::task::admit_agent_artifact(artifact)?;
+            crate::app::task::admit_agent_artifact(artifact)?;
         }
     }
     let mutation = ClaimMutation::Update(ClaimWorkerUpdate {
@@ -612,9 +610,8 @@ fn require_active_claim(
         .worker_invocation
         .as_ref()
         .ok_or_else(|| OrbitError::PolicyDenied("worker binding missing".into()))?;
-    runtime
-        .verify_worker_claim(&worker_auth(binding))
-        .map_err(|error| match error.claim_refusal() {
+    task::verify_worker_claim(runtime, &worker_auth(binding)).map_err(|error| {
+        match error.claim_refusal() {
             Some(ClaimRefusalKind::StaleClaim) => OrbitError::PolicyDenied(
                 "stale_claim: the owner no longer holds this worker's claim as active (it was \
                  released, failed, revoked, landed or superseded, or is bound to another run), \
@@ -623,7 +620,8 @@ fn require_active_claim(
                     .into(),
             ),
             _ => error,
-        })
+        }
+    })
 }
 
 fn apply(
@@ -637,20 +635,27 @@ fn apply(
         .as_ref()
         .ok_or_else(|| OrbitError::PolicyDenied("worker binding missing".into()))?;
     let auth = worker_auth(binding);
-    let mut identity = mutation.clone();
-    if let ClaimMutation::Friction(params) = &mut identity {
-        params.created_at = chrono::DateTime::UNIX_EPOCH;
-    }
-    let bytes = serde_json::to_vec(&identity)
-        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-    let mutation_id = blake3::hash(&bytes).to_hex().to_string();
-    let result = runtime.mutate_execution_claim(Some(&auth), &mutation_id, &mutation)?;
+    let mutation_id = if matches!(&mutation, ClaimMutation::Friction(_)) {
+        // A filing is an occurrence, even if the same claim sends the same text.
+        orbit_common::observability::audit_id::audit_execution_id("friction")
+    } else {
+        let bytes = serde_json::to_vec(&mutation)
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        blake3::hash(&bytes).to_hex().to_string()
+    };
+    let result = task::mutate_execution_claim(runtime, Some(&auth), &mutation_id, &mutation)?;
     if let Some(record) = result.friction {
-        return crate::app::friction::record_to_json_with_tag_normalizations(
-            orbit_store::contract::StoredFrictionRecord { record, path: None },
+        let store = crate::runtime::stored::friction::store_for(runtime)?;
+        let stored = store.show(&record.id)?.ok_or_else(|| {
+            OrbitError::not_found(orbit_common::NotFoundKind::Friction, &record.id)
+        })?;
+        return crate::app::friction::submitted_record_json(
+            runtime,
+            &store,
+            stored,
             friction_tag_substitutions,
         );
     }
-    let task = runtime.get_task(&binding.task_id)?;
-    super::json::serialize_task(runtime, &task)
+    let task = task::get_task(runtime, &binding.task_id)?;
+    crate::app::task::serialize_task(runtime, &task)
 }

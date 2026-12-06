@@ -15,7 +15,8 @@
 //! A mandate is due when such a qualifying change happened since the last
 //! checkpoint's observation, its planned next wake (clamped between the
 //! floor and the heartbeat) or its heartbeat came, its deadline passed since
-//! the last cycle, it never cycled, its last cycle died, or a manager's
+//! the last cycle, no model cycle started for its `sweep_minutes` (when
+//! set), it never cycled, its last cycle died, or a manager's
 //! `wake`, `resume` or `release` came after the last cycle started; and only
 //! once the cadence floor since the last cycle start allows it and no cycle
 //! is live. A mandate is stalled when it has not checkpointed for twice its
@@ -25,6 +26,7 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_runtime::Stored;
 use orbit_types::record::{EffectiveStatus, Notice, NoticeKind, NoticeScope};
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
@@ -101,6 +103,8 @@ impl ResidentDue {
             format!("wake:{}", at.to_rfc3339())
         } else if self.reasons.iter().any(|reason| reason == "heartbeat") {
             "heartbeat".to_string()
+        } else if self.reasons.iter().any(|reason| reason == "sweep") {
+            "sweep".to_string()
         } else if self.reasons.iter().any(|reason| reason == "next_wake") {
             "next_wake".to_string()
         } else if self.reasons.iter().any(|reason| reason == "digest_changed") {
@@ -162,18 +166,13 @@ pub(super) fn resident_watched_tasks(
     if let Some(last) = last {
         ids.extend(last.actions.iter().map(|action| action.subject.clone()));
     }
-    let mut tasks = Vec::new();
-    if !mandate.watch.tags.is_empty() {
-        for task in rt.list_task_metadata()? {
-            if task.tags.iter().any(|tag| mandate.watch.tags.contains(tag)) {
-                ids.remove(task.id.as_str());
-                tasks.push(task);
-            }
-        }
+    let mut tasks = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    for task in &tasks {
+        ids.remove(task.id.as_str());
     }
     for id in ids {
         // A subject may name a run or a missing task; it simply does not count.
-        if let Ok(task) = rt.get_task(&id) {
+        if let Ok(task) = task::get_task(rt, &id) {
             tasks.push(task);
         }
     }
@@ -187,25 +186,21 @@ pub(super) fn resident_watched_tasks(
 /// mandate's `watch` names it (by id or tag): explicitly watched tasks
 /// first, then the last checkpoint's subjects, then the still-open tasks
 /// `baseline` carried from earlier cycles; capped.
-fn resident_wake_tasks(
+pub(super) fn resident_wake_tasks(
     rt: &OrbitRuntime,
     mandate: &ResidentMandate,
     last: Option<&ResidentCheckpoint>,
     baseline: Option<&ResidentWakeObservation>,
+    inherited: &[&str],
 ) -> Result<Vec<(Task, bool)>, OrbitError> {
-    let mut explicit = Vec::new();
     let mut ids: BTreeSet<String> = mandate.watch.tasks.iter().cloned().collect();
-    if !mandate.watch.tags.is_empty() {
-        for task in rt.list_task_metadata()?.iter() {
-            if task.tags.iter().any(|tag| mandate.watch.tags.contains(tag)) {
-                ids.remove(task.id.as_str());
-                explicit.push(task.clone());
-            }
-        }
+    let mut explicit = resident_watch_tag_tasks(rt.stored(), &mandate.watch.tags)?;
+    for task in &explicit {
+        ids.remove(task.id.as_str());
     }
     for id in ids {
         // A subject may name a run or a missing task; it simply does not count.
-        if let Ok(task) = rt.get_task(&id) {
+        if let Ok(task) = task::get_task(rt, &id) {
             explicit.push(task);
         }
     }
@@ -227,19 +222,41 @@ fn resident_wake_tasks(
         .filter(|(_, class)| !class.is_closed())
         .map(|(id, _)| id.to_owned())
         .collect();
-    for id in subjects.into_iter().chain(carried) {
+    for id in subjects
+        .iter()
+        .map(String::as_str)
+        .chain(inherited.iter().copied())
+        .chain(carried.iter().map(String::as_str))
+    {
         if tasks.len() >= MAX_WATCHED_TASKS {
             break;
         }
-        if !seen.insert(id.clone()) {
+        if !seen.insert(id.to_owned()) {
             continue;
         }
-        if let Ok(task) = rt.get_task(&id) {
+        if let Ok(task) = task::get_task(rt, id) {
             tasks.push((task, false));
         }
     }
     tasks.truncate(MAX_WATCHED_TASKS);
     Ok(tasks)
+}
+
+/// Workspace tasks carrying at least one exact tag in `tags`, skipping the
+/// metadata scan when `tags` is empty.
+pub(super) fn resident_watch_tag_tasks(
+    stored: &Stored,
+    tags: &[String],
+) -> Result<Vec<Task>, OrbitError> {
+    if tags.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(stored
+        .task()
+        .metadata()?
+        .into_iter()
+        .filter(|task| task.tags.iter().any(|tag| tags.contains(tag)))
+        .collect())
 }
 
 /// One watched task's wake item: its state class, review decision and
@@ -290,7 +307,7 @@ pub(crate) fn record_resident_wake_settled(
     task_id: &str,
     cycle: &str,
 ) -> Result<(), OrbitError> {
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let Some(checkpoint) = checkpoints(task_id, &comments)
         .into_iter()
         .rev()
@@ -308,7 +325,7 @@ pub(crate) fn record_resident_wake_settled(
         .collect();
     let mut observation = ResidentWakeObservation::default();
     for id in subjects {
-        let Ok(task) = rt.get_task(id) else {
+        let Ok(task) = task::get_task(rt, id) else {
             continue;
         };
         // A task `watch` names is part of the `watch` hash, which keeps
@@ -363,15 +380,21 @@ pub(crate) fn resident_due(
     history: &[TaskHistoryEntry],
     now: DateTime<Utc>,
 ) -> Result<ResidentDue, OrbitError> {
-    let comments = rt.get_task_comments(&task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     let checkpoints = checkpoints(&task.id, &comments);
     let last = checkpoints.last();
     let cycles = started_cycles(history);
     let last_cycle = cycles.last().cloned();
     let live = live_cycle_from_history(history)?;
 
+    let previous =
+        super::shift_handoff::ShiftHandoffs(rt).previous_shift(task, mandate.seat.as_deref())?;
+    let inherited = previous
+        .as_ref()
+        .map(|shift| shift.acted_on())
+        .unwrap_or_default();
     let baseline = last.and_then(|last| resident_wake_baseline(history, &last.cycle));
-    let watched = resident_wake_tasks(rt, &mandate, last, baseline.as_ref())?;
+    let watched = resident_wake_tasks(rt, &mandate, last, baseline.as_ref(), &inherited)?;
     let (notices, notice_error) = match resident_notices(rt, &mandate) {
         Ok(notices) => (notices, None),
         Err(error) => (Vec::new(), Some(error.to_string())),
@@ -397,6 +420,35 @@ pub(crate) fn resident_due(
         ResidentWakeItemKey::Assignment,
         settled_decisions(&task::get_task_decision_requests(rt, &task.id)?),
     );
+    if let Some(seat) = &mandate.seat {
+        let addressed = super::ConsensusReader(rt).addressed(seat, now)?;
+        if !addressed.is_empty() {
+            let requests: Vec<_> = addressed
+                .iter()
+                .map(|item| (&item.request.id, item.term))
+                .collect();
+            wake_observation.insert(
+                ResidentWakeItemKey::AddressedDecisions(seat.clone()),
+                digest_of(&json!(requests)),
+            );
+        }
+    }
+    if let (Some(seat), Some(previous)) = (&mandate.seat, previous) {
+        let answers: Vec<_> = previous
+            .requests
+            .iter()
+            .filter_map(|request| {
+                request
+                    .answer
+                    .as_ref()
+                    .map(|answer| (&request.reference, answer))
+            })
+            .collect();
+        wake_observation.insert(
+            ResidentWakeItemKey::ShiftAnswers(seat.trim().to_owned()),
+            digest_of(&json!(answers)),
+        );
+    }
     // Tasks `watch` names never leave the set, so one hash keeps the
     // grant small; any change to one of them wakes.
     let mut explicit_items = Vec::new();
@@ -471,6 +523,13 @@ pub(crate) fn resident_due(
     if now - since >= Duration::minutes(i64::from(mandate.cadence.heartbeat_minutes)) {
         reasons.push("heartbeat".into());
     }
+    if let Some(sweep) = mandate.cadence.sweep_minutes {
+        let model_since =
+            last_model_cycle_at(&cycles, &checkpoints, history).unwrap_or(task.created_at);
+        if now - model_since >= Duration::minutes(i64::from(sweep)) {
+            reasons.push("sweep".into());
+        }
+    }
     if let Some(cycle) = &last_cycle {
         let planned = planned_wake_at(&mandate, cycle, last);
         let heartbeat_at =
@@ -530,6 +589,40 @@ pub(crate) fn started_cycles(history: &[TaskHistoryEntry]) -> Vec<StartedCycle> 
             Ok(ResidentCycleChange::Cleared) | Err(_) => None,
         })
         .collect()
+}
+
+/// Use explicit launch records for new cycles; older cycles retain their
+/// historical checkpoint-based interpretation for persisted compatibility.
+fn last_model_cycle_at(
+    cycles: &[StartedCycle],
+    checkpoints: &[ResidentCheckpoint],
+    history: &[TaskHistoryEntry],
+) -> Option<DateTime<Utc>> {
+    cycles
+        .iter()
+        .filter_map(|cycle| {
+            let matches =
+                |entry: &&TaskHistoryEntry| entry.note.as_deref() == Some(&cycle.live.cycle);
+            if history
+                .iter()
+                .filter(|entry| entry.event == "resident_model_launch_tracked")
+                .any(|entry| matches(&entry))
+            {
+                history
+                    .iter()
+                    .filter(|entry| entry.event == "resident_model_launched")
+                    .filter(matches)
+                    .map(|entry| entry.at)
+                    .max()
+            } else if checkpoints.iter().any(|checkpoint| {
+                checkpoint.cycle == cycle.live.cycle && checkpoint.outcome == "unchanged"
+            }) {
+                None
+            } else {
+                Some(cycle.at)
+            }
+        })
+        .max()
 }
 
 /// The grant recorded for `cycle`, if observe recorded one.
@@ -655,7 +748,7 @@ fn wake_comments(comments: &[TaskComment], cycles: &[StartedCycle]) -> Vec<serde
 /// between the floor and the heartbeat, or the heartbeat when the last
 /// cycle left no checkpoint of its own or ended `incomplete` (a synthesized
 /// or failed cycle's plan is not the resident's).
-fn planned_wake_at(
+pub(super) fn planned_wake_at(
     mandate: &ResidentMandate,
     started: &StartedCycle,
     last: Option<&ResidentCheckpoint>,

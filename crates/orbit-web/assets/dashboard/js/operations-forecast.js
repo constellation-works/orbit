@@ -1,9 +1,9 @@
-import { backlogForecastFailureSummary, backlogForecastSummary, drainBacklogForecastLink, fetchBacklogForecast } from './forecast.js';
+import { backlogForecastFailureSummary, backlogForecastSummary, drainBacklogForecastLink, fetchBacklogForecast } from './forecast-summary.js';
 import { getHost, getServingHost, getWindow, getWorkspaceRevision, isAggregateView, el, scopedHashHref } from './common.js';
 import { sparkline, svg } from './sparkline.js';
 import { $, autoDrainNumber, operationsState, registerOperationsReset, selectedWorkspace, taskLink, time } from './operations-shared.js';
 
-// The backlog forecast summary under the admission block. Keyed by workspace
+// The backlog forecast summary at the foot of the drain card. Keyed by workspace
 // revision so a late response cannot paint another workspace. Pending omits
 // the node; a settled miss is one muted line.
 let backlogForecastCache = { revision: null, status: "pending", summary: null };
@@ -304,13 +304,15 @@ function clearBacklogForecastCache() {
   backlogForecastFlight = null;
 }
 
-// Paint the settled summary into the admission section. Pending, and a
-// revision that is not the one on screen, leave the slot empty so the card
-// does not shift while the read is in flight.
-function placeBacklogForecast(section) {
-  if (!section) return;
-  const focus = captureBacklogForecastFocus(section);
-  section.querySelector(":scope > .drain-backlog-forecast")?.remove();
+// Paint the settled summary at the foot of the card, after the queued windows.
+// Pending, and a revision that is not the one on screen, leave the foot empty.
+// The summary is the card's last child, so its arrival (or failure) moves no
+// region above it: the Stop footer and the queued windows keep their place
+// (STD-07 R5) [ORB-31466].
+export function placeBacklogForecast(card) {
+  if (!card) return;
+  const focus = captureBacklogForecastFocus(card);
+  card.querySelector(":scope > .drain-backlog-forecast")?.remove();
   if (backlogForecastCache.revision !== getWorkspaceRevision() || backlogForecastCache.status === "pending") return;
   const summary = backlogForecastCache.status === "failed" ? backlogForecastFailureSummary()
     : backlogForecastCache.status === "ready" || backlogForecastCache.status === "unavailable" ? backlogForecastCache.summary : null;
@@ -321,19 +323,22 @@ function placeBacklogForecast(section) {
   // owner's backlog is not read as the follower's.
   link.dataset.drainScope = "rail";
   link.dataset.workspaceRevision = String(getWorkspaceRevision());
-  const follower = section.closest("[data-drain-follower]")?.dataset.drainFollower;
+  const follower = card.closest("[data-drain-follower]")?.dataset.drainFollower;
   const owner = getHost() || getServingHost()?.name;
   if (follower) {
     const note = `Backlog of ${owner || "this host"}, not ${follower}`;
     link.prepend(el("span", { class: "drain-forecast-meta drain-backlog-forecast-owner", text: note }));
     link.title = `${note}\n${link.title}`;
   }
-  section.append(link);
-  restoreBacklogForecastFocus(section, focus);
+  card.append(link);
+  restoreBacklogForecastFocus(card, focus);
 }
 
 function paintBacklogForecast() {
-  placeBacklogForecast($("auto-drain-body")?.querySelector(".drain-forecast"));
+  const card = $("auto-drain-body");
+  // Only a card showing its readiness body takes the summary; a loading or
+  // error body keeps its own text.
+  if (card?.querySelector(":scope > .drain-forecast")) placeBacklogForecast(card);
 }
 
 // The default backlog forecast, independent of the drain refresh. A failure or a
@@ -381,7 +386,8 @@ function retainedWindowNote(payload, forecast) {
 // `capacity.admission_forecast` and the last forecast that was actually built
 // on `capacity.last_admission_forecast`. A pass that built none says so, unless
 // a retained forecast stands in and this pass decided nothing of its own.
-// The backlog summary, when settled, is the last child of this section.
+// The backlog summary is not part of this section: placeBacklogForecast paints
+// it at the card's foot.
 export function autoDrainForecast(payload, { link = true } = {}) {
   const capacity = payload?.capacity || {};
   const current = asForecast(capacity.admission_forecast);
@@ -392,7 +398,6 @@ export function autoDrainForecast(payload, { link = true } = {}) {
   if (currentBuilt && !currentRetained) {
     section.dataset.forecastState = "built";
     section.append(forecastBlock(current, { retained: false, link }));
-    placeBacklogForecast(section);
     return section;
   }
   const retainedForecast = currentRetained ? current : last;
@@ -412,14 +417,14 @@ export function autoDrainForecast(payload, { link = true } = {}) {
       link,
     }));
   }
-  placeBacklogForecast(section);
   return section;
 }
 
 // The status card reads top to bottom: the live window's figures (if any),
 // the slots it competes for and why nothing more starts, any provider or crew
-// hold, the last admission forecast, the backlog forecast summary under it,
-// then the run and Stop. Its deadline sits
-// in the header. Start a window is its own card, hidden in a read-only view.
+// hold, the last admission forecast, the run and Stop, the queued windows, then
+// the backlog forecast summary, which is read last so it moves nothing above it
+// [ORB-31466]. Its deadline sits in the header. Start a window is its own card,
+// hidden in a read-only view.
 
 registerOperationsReset(clearBacklogForecastCache);

@@ -1,10 +1,21 @@
-use super::*;
+use orbit_common::OrbitError;
+#[cfg(target_os = "linux")]
+use orbit_types::policy::WorkspaceWriteScope;
+use std::fs::{File, OpenOptions};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-/// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
-const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
+use super::spawn::prepare_mount_source;
+#[cfg(target_os = "linux")]
+use super::types::LinuxBwrapPlan;
+use super::types::{LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT};
+use super::write_grants::CompiledModifyRules;
 
-/// `$CARGO_HOME` lock files that serialize concurrent writers of those caches.
-const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] = &[".package-cache", ".package-cache-mutate"];
+pub(super) use crate::credential_paths::{
+    CARGO_PACKAGE_CACHE_LOCK_FILES, CARGO_WRITABLE_CACHE_SUBDIRS, profile_grants_write,
+};
 
 pub(super) fn cwd_is_writable_root(cwd: &Path, writable_roots: &[PathBuf]) -> bool {
     // A writable descendant cannot justify binding the entire cwd writable
@@ -16,22 +27,17 @@ pub(super) fn cwd_is_writable_root(cwd: &Path, writable_roots: &[PathBuf]) -> bo
 /// paths inside this sandbox's private tmpfs. Toolchain wrappers can rewrite
 /// absolute paths onto those mounts so compiler caches hit across worktrees
 /// without sharing a mutable Cargo target directory. [ORB-11259]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "Cargo target is build output, outside Orbit state ownership"
-)]
 pub(super) fn append_stable_toolchain_mounts(
     out: &mut Vec<String>,
     cwd: &Path,
-) -> Result<(), OrbitError> {
+    rules: &CompiledModifyRules<'_>,
+) -> Result<Option<Arc<File>>, OrbitError> {
     let target = cwd.join("target");
-    std::fs::create_dir_all(&target).map_err(|error| {
-        OrbitError::Execution(format!(
-            "create managed-worktree target dir `{}` for stable build mount: {error}",
-            target.display()
-        ))
-    })?;
-    let target = canonical_existing(&target, "stable build mount")?;
+    let build_source = if rules.grants_write(&target) {
+        open_build_cache(cwd)?
+    } else {
+        None
+    };
     // Bind sources are host paths: a second bind does not inherit the first
     // destination's policy overlays. Replay the ordered mounts through both
     // aliases, clipping a containing restriction to the alias root itself.
@@ -47,16 +53,19 @@ pub(super) fn append_stable_toolchain_mounts(
         "--bind".to_string(),
         cwd.display().to_string(),
         LINUX_STABLE_WORKSPACE_MOUNT.to_string(),
-        "--dir".to_string(),
-        LINUX_STABLE_BUILD_MOUNT.to_string(),
-        "--bind".to_string(),
-        target.display().to_string(),
-        LINUX_STABLE_BUILD_MOUNT.to_string(),
     ]);
-    for (root, alias) in [
-        (cwd, Path::new(LINUX_STABLE_WORKSPACE_MOUNT)),
-        (target.as_path(), Path::new(LINUX_STABLE_BUILD_MOUNT)),
-    ] {
+    let workspace_mount = (cwd, Path::new(LINUX_STABLE_WORKSPACE_MOUNT));
+    let build_mount = build_source.as_ref().map(|_| {
+        out.extend([
+            "--dir".to_string(),
+            LINUX_STABLE_BUILD_MOUNT.to_string(),
+            "--bind".to_string(),
+            target.display().to_string(),
+            LINUX_STABLE_BUILD_MOUNT.to_string(),
+        ]);
+        (target.as_path(), Path::new(LINUX_STABLE_BUILD_MOUNT))
+    });
+    for (root, alias) in std::iter::once(workspace_mount).chain(build_mount) {
         for (option, source) in &policy_mounts {
             let (source, destination) = if let Ok(relative) = source.strip_prefix(root) {
                 (source.as_path(), alias.join(relative))
@@ -72,14 +81,105 @@ pub(super) fn append_stable_toolchain_mounts(
             ]);
         }
     }
+    Ok(build_source)
+}
+
+/// Open the build cache relative to the worktree descriptor. Creating one
+/// directory and opening it without following links keeps both operations in
+/// the admitted tree. A non-directory entry simply disables the cache alias.
+#[cfg(unix)]
+fn open_build_cache(cwd: &Path) -> Result<Option<Arc<File>>, OrbitError> {
+    use std::os::fd::FromRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let error = |error| {
+        OrbitError::Execution(format!(
+            "prepare managed-worktree build cache in `{}`: {error}",
+            cwd.display()
+        ))
+    };
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(cwd)
+        .map_err(error)?;
+    #[cfg(target_os = "linux")]
+    check_mount_object(cwd, &directory)?;
+    let name = c"target";
+    // SAFETY: directory and name are valid for both relative operations.
+    if unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), 0o777) } != 0 {
+        let cause = std::io::Error::last_os_error();
+        if cause.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(error(cause));
+        }
+    }
+    // SAFETY: openat borrows the directory descriptor and returns an owned fd.
+    let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | flags) };
+    if fd < 0 {
+        let cause = std::io::Error::last_os_error();
+        return match cause.raw_os_error() {
+            Some(libc::ENOTDIR | libc::ELOOP) => Ok(None),
+            _ => Err(error(cause)),
+        };
+    }
+    // SAFETY: fd is newly opened and is owned by this File.
+    let source = unsafe { File::from_raw_fd(fd) };
+    prepare_mount_source(Arc::new(source)).map(Some)
+}
+
+#[cfg(target_os = "linux")]
+fn check_mount_object(path: &Path, file: &File) -> Result<(), OrbitError> {
+    let physical = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+    if physical != path || file.metadata()?.file_type().is_symlink() {
+        return Err(OrbitError::PolicyDenied(format!(
+            "workspace mount source `{}` changed during sandbox preparation",
+            path.display()
+        )));
+    }
     Ok(())
 }
 
-/// Whether the effective profile grants any write at all. A profile whose
-/// `modify` rules are all negated confines the child to a read-only host, and
-/// no convenience grant may quietly turn it into a writer.
-pub(super) fn profile_grants_write(profile: &ResolvedFsProfile) -> bool {
-    profile.modify.iter().any(|rule| !rule.starts_with('!'))
+/// Keep the checked workspace objects live through Bubblewrap setup, including
+/// ordered overlays and the mounts replayed at stable toolchain paths.
+#[cfg(target_os = "linux")]
+pub(super) fn pin_workspace_mounts(
+    plan: &mut LinuxBwrapPlan,
+    scope: &WorkspaceWriteScope,
+) -> Result<(), OrbitError> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let options_end = plan
+        .args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(plan.args.len());
+    for index in 0..options_end.saturating_sub(2) {
+        let option = match plan.args[index].as_str() {
+            "--bind" => "--bind-fd",
+            "--ro-bind" => "--ro-bind-fd",
+            _ => continue,
+        };
+        let path = Path::new(&plan.args[index + 1]);
+        if !path.starts_with(scope.root()) {
+            continue;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)?;
+        check_mount_object(path, &file)?;
+        let source = prepare_mount_source(Arc::new(file))?;
+        plan.args[index] = option.to_string();
+        plan.args[index + 1] = source.as_raw_fd().to_string();
+        plan.mount_sources.push(source);
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn open_build_cache(_cwd: &Path) -> Result<Option<Arc<File>>, OrbitError> {
+    Ok(None)
 }
 
 /// Resolve Cargo's home directory the way cargo itself does: `$CARGO_HOME`

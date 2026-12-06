@@ -12,8 +12,6 @@
 //! implementer nor the before-PR reviewer runs again — this host has no
 //! provider CLI, so either would fail the run.
 
-use super::claimed_review::ToOwner;
-use super::*;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
 use orbit_engine::{
     V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
@@ -22,7 +20,11 @@ use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::activity_job::JobV2StepBody;
 use orbit_types::workflow::{JobRunState, PipelineState};
 
+use super::claimed_review::ToOwner;
+use super::*;
+
 const ORIGIN_URL: &str = "https://github.com/owner/repository.git";
+
 const PULL_REQUEST_URL: &str = "https://github.com/owner/repository/pull/7";
 
 /// What GitHub printed for every push during the outage.

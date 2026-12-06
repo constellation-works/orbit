@@ -2,25 +2,28 @@
 //! through one audited call, and cannot call a task done while its pull request
 //! is open: a cycle once marked a task done with its PR still open.
 
-use orbit_core::app::resident;
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::resident;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
     PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_types::task::{ExternalRef, TaskComplexity};
 use orbit_types::workflow::{RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
 
 use super::*;
 
 const BOT: &str = "orbit-bot";
+
 const HEAD: &str = "0dbd8e2000000000000000000000000000000000";
+
 const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
 const PR: u64 = 205;
 
 #[derive(Default)]
@@ -181,8 +184,9 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (
 
 /// A delivered task in review, with `prs` recorded the way delivery records them.
 fn review_task(fx: &Fixture, prs: &[u64]) -> String {
-    fx.runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "Delivered leaf".into(),
             description: "A delivered leaf.".into(),
             acceptance_criteria: vec!["The leaf is observable.".into()],
@@ -195,10 +199,11 @@ fn review_task(fx: &Fixture, prs: &[u64]) -> String {
                 .map(|number| ExternalRef::github_pr(number.to_string()).unwrap())
                 .collect(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn land(fx: &Fixture, task: &str) -> Result<Value, String> {
@@ -237,15 +242,13 @@ fn mark_done(fx: &Fixture, task: &str) -> Result<Value, String> {
 }
 
 fn status(fx: &Fixture, task: &str) -> TaskStatus {
-    fx.runtime.get_task(task).unwrap().status
+    task::get_task(&fx.runtime, task).unwrap().status
 }
 
 /// The ledger rows the cycle recorded for `tool`, latest state per key.
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in fx
-        .runtime
-        .get_task_history(mandate)
+    for row in task::get_task_history(&fx.runtime, mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -508,17 +511,17 @@ fn a_cycle_cannot_call_a_task_done_while_its_pull_request_is_open() {
     assert_eq!(status(&fx, &no_pr), TaskStatus::Done);
 
     // An operator is not held to it.
-    fx.runtime
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Delivered.".into()),
-                ..Default::default()
-            },
-            "human:daniel".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Delivered.".into()),
+            ..Default::default()
+        },
+        "human:daniel".into(),
+    )
+    .unwrap();
     assert_eq!(status(&fx, &task), TaskStatus::Done);
 }
 

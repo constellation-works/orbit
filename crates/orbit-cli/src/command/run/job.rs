@@ -16,7 +16,33 @@ use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  orbit run job task_auto_pipeline\n  orbit run job task_auto_pipeline --input mode=local\n  orbit run job task_pilot_pipeline --wait\n  orbit run job task_pilot_pipeline --input crew=luna --json\n\nThere is no `--crew` flag: crew selection is a run input, `--input crew=<name>`.\nThat picks this run's resolved crew; an activity with an explicit `crew` or\n`crew_config_key` pool still routes there instead. Check `activity_provenance` in\n`orbit run show <RUN_ID> --json` for what actually dispatched.\n\nThe run is submitted to a detached worker and the command returns as soon as it is durable.\nInspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`."
+    after_help = concat!(
+        "Runs are submitted to a detached worker; insp",
+        "ect with `orbit run show <RUN_ID>`.\n\nExamples",
+        ":\n  orbit run job task_auto_pipeline\n  orbit ",
+        "run job task_auto_pipeline --input mode=local",
+        "\n  orbit run job task_pilot_pipeline --wait\n ",
+        " orbit run job task_pilot_pipeline --input cr",
+        "ew=luna --json",
+    ),
+    after_long_help = concat!(
+        "Examples:\n  orbit run job task_auto_pipeline\n",
+        "  orbit run job task_auto_pipeline --input mo",
+        "de=local\n  orbit run job task_pilot_pipeline ",
+        "--wait\n  orbit run job task_pilot_pipeline --",
+        "input crew=luna --json\n\nThere is no `--crew` ",
+        "flag: crew selection is a run input, `--input",
+        " crew=<name>`.\nThat picks this run's resolved",
+        " crew; an activity with an explicit `crew` or",
+        "\n`crew_config_key` pool still routes there in",
+        "stead. Check `activity_provenance` in\n`orbit ",
+        "run show <RUN_ID> --json` for what actually d",
+        "ispatched.\n\nBy default the run is submitted to a detached worker and the command ret",
+        "urns as soon as it is durable.\n`--wait` blocks until the run reaches a terminal ",
+        "outcome or the wait deadline (`--timeout-seconds`, 3600 seconds by default).\n",
+        "Inspect it with `orbit run history -j <JOB_ID>` and `orbit run show <RUN_ID>`.\n\n",
+        "Details: the installed orbit skill reference `cli-command-details.md`.",
+    )
 )]
 pub struct JobRunArgs {
     /// Job ID from the catalog, or a direct path to a schemaVersion 2 job YAML.
@@ -52,7 +78,10 @@ impl JobRunArgs {
 }
 
 #[derive(Args)]
-#[command(after_help = "Examples:\n  orbit job replay jrun-task_auto_pipeline-20260505T061300.000")]
+#[command(after_help = concat!(
+        "Examples:\n  orbit job replay jrun-task_auto_p",
+        "ipeline-20260505T061300.000",
+    ))]
 pub struct JobReplayArgs {
     /// Source job run ID to replay from step 0.
     pub run_id: String,
@@ -99,7 +128,15 @@ impl ExecuteCore for JobReplayArgs {
 
 #[derive(Args)]
 #[command(
-    after_help = "Examples:\n  orbit job resume jrun-20260704-0710\n  orbit job resume jrun-20260704-0710 --wait\n\nSubmits a new linked run to a detached worker and returns its run ID.\nCompleted top-level checkpoints are reused. Use `orbit run show <RUN_ID>`\nto inspect it, or `--wait` to block and exit with its terminal outcome."
+    after_help = concat!(
+        "Examples:\n  orbit job resume jrun-20260704-07",
+        "10\n  orbit job resume jrun-20260704-0710 --wa",
+        "it\n\nSubmits a new linked run to a detached wo",
+        "rker and returns its run ID.\nCompleted top-le",
+        "vel checkpoints are reused. Use `orbit run sh",
+        "ow <RUN_ID>`\nto inspect it, or `--wait` to bl",
+        "ock and exit with its terminal outcome.",
+    )
 )]
 pub struct JobResumeArgs {
     /// Source job run ID to resume from its persisted step checkpoints.

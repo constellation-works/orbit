@@ -22,7 +22,7 @@ use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, GovernedOperation, OperationSurface,
     TASK_GRANT_TOOLS_OPERATION_ID, authorize, governed_command, governed_tool,
 };
-use orbit_common::observability::audit_id::audit_execution_id;
+use orbit_common::observability::audit_id::{audit_execution_id, current_dispatch_execution_id};
 use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
@@ -89,25 +89,18 @@ impl RuntimeKernel {
         self.decide(operation, &ToolSessionContext::default())
     }
 
-    fn decide(
-        &self,
-        operation: &'static GovernedOperation,
-        session_context: &ToolSessionContext,
-    ) -> Result<(), OrbitError> {
-        self.decide_with_envelope(
-            operation,
-            CallerEnvelope::from_process_env(self.env(), session_context),
-        )
-    }
-
-    pub(crate) fn decide_with_envelope(
+    /// Decide an operation. `record_success: false` still records a denial;
+    /// it leaves the success row to the decision that owns it.
+    pub(crate) fn decide_recording(
         &self,
         operation: &'static GovernedOperation,
         envelope: CallerEnvelope,
+        record_success: bool,
     ) -> Result<(), OrbitError> {
         let caller = CallerCapabilities::resolve_for_operation(&envelope, operation);
 
         match authorize(operation, &caller) {
+            Ok(()) if !record_success => Ok(()),
             Ok(()) => {
                 if caller.is_override() {
                     // The CLI already owns the terminal surface and the audit
@@ -178,6 +171,25 @@ impl RuntimeKernel {
         }
     }
 
+    fn decide(
+        &self,
+        operation: &'static GovernedOperation,
+        session_context: &ToolSessionContext,
+    ) -> Result<(), OrbitError> {
+        self.decide_with_envelope(
+            operation,
+            CallerEnvelope::from_process_env(self.env(), session_context),
+        )
+    }
+
+    pub(crate) fn decide_with_envelope(
+        &self,
+        operation: &'static GovernedOperation,
+        envelope: CallerEnvelope,
+    ) -> Result<(), OrbitError> {
+        self.decide_recording(operation, envelope, true)
+    }
+
     /// Persist the authorization decision.
     ///
     /// A failed write is logged and swallowed rather than converted into the
@@ -235,13 +247,25 @@ impl RuntimeKernel {
             // server forwarded, and it never contributed to this decision
             // [ORB-12564]. `effective_capabilities` below stays the resolved
             // set every existing query reads.
-            arguments_json: caller.remote_caller_machine_id().map(|caller_machine_id| {
-                serde_json::json!({
-                    "caller_machine_id": caller_machine_id,
-                    "effective_capabilities": caller.grants(),
-                })
-                .to_string()
-            }),
+            arguments_json: {
+                let dispatch_id = if matches!(surface, OperationSurface::Tool) {
+                    current_dispatch_execution_id()
+                } else {
+                    None
+                };
+                let mut fields = serde_json::Map::new();
+                if let Some(machine) = caller.remote_caller_machine_id() {
+                    fields.insert("caller_machine_id".into(), machine.into());
+                    fields.insert(
+                        "effective_capabilities".into(),
+                        serde_json::json!(caller.grants()),
+                    );
+                }
+                if let Some(id) = dispatch_id {
+                    fields.insert("dispatch_execution_id".into(), id.into());
+                }
+                (!fields.is_empty()).then(|| serde_json::Value::Object(fields).to_string())
+            },
             stdout_truncated: None,
             stderr_truncated: None,
             error_message,

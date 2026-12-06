@@ -15,7 +15,8 @@ use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
 use super::{resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
-use crate::application::task::TaskUpdateParams;
+use crate::app::task;
+use crate::app::task::TaskUpdateParams;
 
 const MAX_CHECKPOINT_REFUSAL_CHARS: usize = 500;
 
@@ -57,9 +58,9 @@ pub(crate) fn validate_resident_comment_write(
         ));
     }
     ensure_resident_comment_assignment(rt, task)?;
-    let comments = rt.get_task_comments(&task.id)?;
+    let comments = task::get_task_comments(rt, &task.id)?;
     if let Some(cycle) = record.cycle() {
-        let live = live_cycle_from_history(&rt.get_task_history(&task.id)?)?;
+        let live = live_cycle_from_history(&task::get_task_history(rt, &task.id)?)?;
         let live = live
             .as_ref()
             .filter(|live| live.cycle == cycle && live.expires_at > Utc::now())
@@ -151,8 +152,8 @@ fn try_append_resident_checkpoint(
         return Err(invalid("checkpoint requires a resident.checkpoint record"));
     };
     if let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt, task_id) {
-        let history = rt.get_task_history(task_id)?;
-        let comments = rt.get_task_comments(task_id)?;
+        let history = task::get_task_history(rt, task_id)?;
+        let comments = task::get_task_comments(rt, task_id)?;
         let prior = super::due::checkpoints(task_id, &comments);
         let forced_continuity = match mandate.continuity {
             orbit_types::workflow::ResidentContinuity::Off => Some("off"),
@@ -198,7 +199,8 @@ fn try_append_resident_checkpoint(
     ) {
         return Err(invalid("checkpoint requires a resident.checkpoint record"));
     }
-    rt.update_task_with_identity(
+    crate::app::task::update_task_with_identity(
+        rt,
         task_id,
         TaskUpdateParams {
             comment: Some(message),
@@ -217,17 +219,17 @@ fn resolve_live_cycle_for_refusal(
     record: Option<&Value>,
     require_unwritten: bool,
 ) -> Option<orbit_types::workflow::ResidentLiveCycle> {
-    let task = rt.get_task(task_id).ok()?;
+    let task = task::get_task(rt, task_id).ok()?;
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) || resident_mandate_ended(task.status) {
         return None;
     }
-    let history = rt.get_task_history(task_id).ok()?;
+    let history = task::get_task_history(rt, task_id).ok()?;
     let live = live_cycle_from_history(&history)
         .ok()
         .flatten()
         .filter(|live| live.expires_at > Utc::now())?;
     if require_unwritten {
-        let comments = rt.get_task_comments(task_id).ok()?;
+        let comments = task::get_task_comments(rt, task_id).ok()?;
         if checkpoints(task_id, &comments)
             .iter()
             .any(|checkpoint| checkpoint.cycle == live.cycle)

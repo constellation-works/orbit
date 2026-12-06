@@ -12,6 +12,14 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parent.parent
+GIT_LOCATION_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
 HEADER = """\
 //! Declaration-order fixture.
 
@@ -79,6 +87,25 @@ TESTS_LAST = "clippy::items_after_test_module"
 LITERAL = "clippy::inconsistent_struct_constructor"
 
 
+def fixture_git_env(source=None):
+    """Isolate fixture Git from inherited repository locators and config."""
+    environment = dict(os.environ if source is None else source)
+    for name in GIT_LOCATION_ENV:
+        environment.pop(name, None)
+    for name in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"):
+        environment.pop(name, None)
+    for name in tuple(environment):
+        if name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            environment.pop(name, None)
+    environment.update(
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_CONFIG_SYSTEM=os.devnull,
+        GIT_ATTR_NOSYSTEM="1",
+    )
+    return environment
+
+
 def create_order_fixture(repo):
     package = repo / "crates/demo"
     (package / "src").mkdir(parents=True)
@@ -120,6 +147,26 @@ macro_rules! late_constant {
 
 
 class RustSourceOrderTests(unittest.TestCase):
+    def test_fixture_git_environment_is_isolated(self):
+        inherited = {name: "redirected" for name in GIT_LOCATION_ENV}
+        inherited.update({
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": "/redirected/hooks",
+            "GIT_CONFIG_PARAMETERS": "'commit.gpgsign=true'",
+        })
+
+        environment = fixture_git_env(inherited)
+
+        for name in GIT_LOCATION_ENV:
+            self.assertNotIn(name, environment)
+        for name in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+                     "GIT_CONFIG_PARAMETERS"):
+            self.assertNotIn(name, environment)
+        self.assertEqual(environment["GIT_CONFIG_GLOBAL"], os.devnull)
+        self.assertEqual(environment["GIT_CONFIG_NOSYSTEM"], "1")
+        self.assertEqual(environment["GIT_CONFIG_SYSTEM"], os.devnull)
+
     def test_pr_can_shrink_the_baseline_but_cannot_grow_it(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -136,12 +183,22 @@ class RustSourceOrderTests(unittest.TestCase):
             for args in (["init", "-q"], ["add", "."],
                          ["-c", "user.name=Probe", "-c", "user.email=probe@example.com",
                           "commit", "-qm", "baseline"]):
-                subprocess.run(["git", *args], cwd=repo, check=True)
+                subprocess.run(["git", *args], cwd=repo, env=fixture_git_env(), check=True)
+            subprocess.run(["git", "branch", "agent-main"], cwd=repo,
+                           env=fixture_git_env(), check=True)
+            baseline.write_text(row + "3\n")
+            env = dict(os.environ)
+            env.pop("CI_TEST_BASE", None)
+            result = subprocess.run([checker, "--check-baseline"], cwd=repo,
+                                    env=fixture_git_env(env), capture_output=True,
+                                    text=True, check=False)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("added literal debt", result.stderr)
             for count, status in ((1, 0), (2, 0), (3, 1)):
                 with self.subTest(count=count):
                     baseline.write_text(row + f"{count}\n")
                     result = subprocess.run([checker, "--check-baseline"], cwd=repo,
-                                            env=dict(os.environ, CI_TEST_BASE="HEAD"),
+                                            env=fixture_git_env(dict(os.environ, CI_TEST_BASE="HEAD")),
                                             capture_output=True, text=True, check=False)
                     self.assertEqual(result.returncode, status, result.stderr)
                     if status:
@@ -283,13 +340,15 @@ class RustSourceOrderTests(unittest.TestCase):
         base = self.git(repo, "rev-parse", "HEAD").stdout.strip()
 
         def guard():
-            return subprocess.run([checker], cwd=repo, env=dict(os.environ, CI_TEST_BASE=base),
+            return subprocess.run([checker], cwd=repo,
+                                  env=fixture_git_env(dict(os.environ, CI_TEST_BASE=base)),
                                   capture_output=True, text=True, check=False)
 
         return guard
 
     def git(self, repo, *args):
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True)
+        return subprocess.run(["git", "-C", repo, *args], env=fixture_git_env(),
+                              capture_output=True, text=True, check=True)
 
     def commit(self, repo):
         self.git(repo, "add", "--all")

@@ -1,7 +1,10 @@
 //! Fresh admission authority is separate from immutable enrollment.
-use super::*;
+
 use orbit_core::app::experiment;
+use orbit_core::app::task;
 use orbit_types::workflow::JobRunState;
+
+use super::*;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -10,6 +13,7 @@ struct Fixture {
     experiment: String,
     task: String,
 }
+
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
@@ -60,16 +64,18 @@ enabled = true
         .id;
         experiment::change_experiment(&runtime, &experiment, ExperimentChange::Start, actor())
             .unwrap();
-        let task = runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: "Fresh admission after experiment or operator changes".into(),
                 complexity: TaskComplexity::Medium,
                 task_type: Some(TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         Self {
             _root: root,
             runtime,
@@ -78,6 +84,7 @@ enabled = true
             task,
         }
     }
+
     fn admit(&self, crew: Option<&str>) -> orbit_types::workflow::JobRun {
         let mut input = json!({"task_id":self.task});
         if let Some(crew) = crew {
@@ -100,19 +107,21 @@ enabled = true
         .unwrap();
         orbit_core::app::run::show_job_run_observed(&self.runtime, &submitted.run_id).unwrap()
     }
+
     fn pin(&self) {
-        self.runtime
-            .update_task_as_human(
-                &self.task,
-                TaskUpdateParams {
-                    crew: Some(Some("normal".into())),
-                    ..Default::default()
-                },
-                "fixture operator".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &self.runtime,
+            &self.task,
+            TaskUpdateParams {
+                crew: Some(Some("normal".into())),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
     }
 }
+
 fn actor() -> ExperimentActor {
     ExperimentActor {
         actor: "fixture operator".into(),
@@ -266,8 +275,7 @@ fn explicit_same_crew_does_not_count_as_experiment_treatment() {
                 tx,
                 &f.runtime.workspace_id().unwrap(),
                 &f.task,
-                true,
-                true,
+                orbit_core::app::experiment::AssignmentMode::AdmitEnabled,
                 &|records, _, _| {
                     let record = records
                         .iter()

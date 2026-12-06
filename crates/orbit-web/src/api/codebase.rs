@@ -30,10 +30,8 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use super::{bad_request, blocking_join, map_runtime_error};
-#[cfg(doc)]
-use crate::runtime_memo::CODEBASE_ANALYTICS_STALE_LIMIT;
-use crate::runtime_memo::CODEBASE_ANALYTICS_TTL;
-use crate::state::{CodebaseWs, DashboardState};
+use crate::runtime_memo::{CODEBASE_ANALYTICS_STALE_LIMIT, CODEBASE_ANALYTICS_TTL};
+use crate::state::{CachedWs, DashboardState};
 
 /// Query string for `GET /api/codebase/analytics` and `/show`.
 #[derive(Debug, Default, Deserialize)]
@@ -94,7 +92,7 @@ fn codebase_selection(
 ) -> Result<CodebaseQuery, Box<Response>> {
     let layers = || match codebase_app::exec(core, Command::RegressionLayers)? {
         Outcome::RegressionLayers(layers) => Ok(layers),
-        Outcome::Value(_) | Outcome::Facts(_) => Err(mismatched("regression layers")),
+        _ => Err(mismatched("regression layers")),
     };
     let selection = CodebaseQuery::parse(
         query.window.as_deref(),
@@ -122,10 +120,18 @@ fn codebase_selection(
 /// analytics payload, with its `Age` header.
 async fn cached_codebase_scan(
     state: &DashboardState,
-    ws: &CodebaseWs,
+    ws: &CachedWs,
 ) -> Result<crate::runtime_memo::Served<CodebaseFacts>, Box<Response>> {
     let core = Arc::clone(&ws.core);
-    ws.cached_scan(state, move || facts(&core, Command::Scan))
+    state
+        .codebase_memo()
+        .get_or_refresh(
+            ws.runtime(),
+            None,
+            CODEBASE_ANALYTICS_TTL,
+            CODEBASE_ANALYTICS_STALE_LIMIT,
+            move || facts(&core, Command::Scan),
+        )
         .await
         .map_err(|error| Box::new(map_runtime_error(error)))
 }
@@ -145,13 +151,13 @@ fn facts(
 ) -> Result<CodebaseFacts, orbit_common::OrbitError> {
     match codebase_app::exec(core, command)? {
         Outcome::Facts(facts) => Ok(facts),
-        Outcome::Value(_) | Outcome::RegressionLayers(_) => Err(mismatched("scan")),
+        _ => Err(mismatched("scan")),
     }
 }
 
 pub(super) async fn codebase_analytics(
     State(state): State<DashboardState>,
-    ws: CodebaseWs,
+    ws: CachedWs,
     Query(query): Query<CodebaseAnalyticsQuery>,
 ) -> Response {
     let query = match codebase_selection(&ws.core, &query) {
@@ -184,7 +190,7 @@ pub(super) async fn codebase_analytics(
 /// it; a path nothing in the window touched or sited is a 400.
 pub(super) async fn codebase_show(
     State(state): State<DashboardState>,
-    ws: CodebaseWs,
+    ws: CachedWs,
     Query(query): Query<CodebaseAnalyticsQuery>,
 ) -> Response {
     let selection = match codebase_selection(&ws.core, &query) {
@@ -222,7 +228,7 @@ pub(super) async fn codebase_show(
 
 pub(super) async fn codebase_related(
     State(state): State<DashboardState>,
-    ws: CodebaseWs,
+    ws: CachedWs,
     Query(query): Query<CodebaseRelatedQuery>,
 ) -> Response {
     let selection = match RelatedQuery::parse(query.window.as_deref(), query.min_support, query.top)
@@ -236,10 +242,14 @@ pub(super) async fn codebase_related(
     };
     let core = Arc::clone(&ws.core);
     let scan_query = selection.codebase_query();
-    let facts = match ws
-        .cached_related_scan(&state, selection.window().to_owned(), move || {
-            facts(&core, Command::RelatedScan(scan_query))
-        })
+    let facts = match state
+        .codebase_memo()
+        .get_or_compute(
+            ws.runtime(),
+            Some(selection.window().to_owned()),
+            CODEBASE_ANALYTICS_TTL,
+            move || facts(&core, Command::RelatedScan(scan_query)),
+        )
         .await
     {
         Ok(served) => served.body,

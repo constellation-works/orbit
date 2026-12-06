@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 
 use crate::policy::fs_rules::CompiledFsRules;
 use crate::policy::glob::validate_glob_rule;
@@ -60,6 +60,42 @@ impl ResolvedFsProfile {
             rules,
             &format!("fsProfile `{}` {}", self.name, operation.as_str()),
         )
+    }
+}
+
+/// Identifies positive write rules that came from the workspace policy before
+/// the host appended runtime grants. These rules cannot authorize a different
+/// path when a workspace entry redirects during filesystem resolution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceWriteScope {
+    root: PathBuf,
+    rules: BTreeSet<String>,
+}
+
+impl WorkspaceWriteScope {
+    pub fn new(root: PathBuf, profile: &ResolvedFsProfile) -> Self {
+        Self {
+            root,
+            rules: profile
+                .modify
+                .iter()
+                .filter(|rule| !rule.starts_with('!'))
+                .cloned()
+                .collect(),
+        }
+    }
+
+    pub fn contains_rule(&self, rule: &str) -> bool {
+        self.rules.contains(rule)
+    }
+
+    /// Canonical workspace root from which the policy was resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn allows_resolution(&self, entry: &Path, physical: &Path) -> bool {
+        entry == physical && physical.starts_with(&self.root)
     }
 }
 

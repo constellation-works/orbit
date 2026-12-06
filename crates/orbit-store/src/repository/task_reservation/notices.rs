@@ -4,12 +4,13 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::overlaps;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::rows::{LEASE_ROWS, parse_string_list, reservation_scope_clause};
+use crate::Store;
 use crate::contract::TaskReservationScope;
-use crate::{Store, StoreTx};
+use crate::store::Tx;
 
 /// A holder's new surface. A landing additionally binds its base and time.
 pub(crate) struct LeaseOverlapNotice<'a> {
@@ -23,6 +24,29 @@ pub(crate) struct LeaseOverlapNotice<'a> {
     pub(crate) landing: Option<(&'a str, &'a str)>,
 }
 
+pub(crate) struct TaskLeaseNotice {
+    pub(crate) orbit_dir: String,
+    pub(crate) workspace_id: String,
+    pub(crate) task_id: String,
+    pub(crate) paths: Vec<String>,
+    pub(crate) event_key: String,
+}
+
+impl TaskLeaseNotice {
+    pub(crate) fn lease_overlap_event(&self) -> LeaseOverlapNotice<'_> {
+        LeaseOverlapNotice {
+            orbit_dir: &self.orbit_dir,
+            workspace_id: Some(&self.workspace_id),
+            holder: &self.task_id,
+            paths: &self.paths,
+            kind: "overlap",
+            payload: json!({"task_id": self.task_id}),
+            event_key: &self.event_key,
+            landing: None,
+        }
+    }
+}
+
 impl Store {
     /// Idempotently record overlaps a task envelope publication discovered.
     /// Only active leases receive them.
@@ -30,20 +54,18 @@ impl Store {
         &self,
         event: &LeaseOverlapNotice<'_>,
     ) -> Result<(), OrbitError> {
-        self.with_transaction_behavior(TransactionBehavior::Immediate, |tx| {
-            append_lease_overlaps(tx, event)
-        })
+        self.write(|tx| append_lease_overlaps(tx, event))
     }
 }
 
 pub(super) fn append_lease_notice(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     lease_id: &str,
     kind: &str,
     payload: &Value,
     event_key: &str,
 ) -> Result<(), OrbitError> {
-    tx.tx.execute(
+    tx.connection().execute(
         "INSERT INTO lease_notices(workspace_id, workspace_orbit_dir, lease_id, kind, payload_json, event_key)
          SELECT workspace_id, workspace_orbit_dir, reservation_id, ?2, ?3, ?4
          FROM task_reservations WHERE reservation_id = ?1 AND kind = 'lease'
@@ -54,7 +76,7 @@ pub(super) fn append_lease_notice(
 }
 
 pub(crate) fn append_lease_overlaps(
-    tx: &StoreTx<'_>,
+    tx: &Tx<'_>,
     event: &LeaseOverlapNotice<'_>,
 ) -> Result<(), OrbitError> {
     let now = crate::now_string();
@@ -64,7 +86,7 @@ pub(crate) fn append_lease_overlaps(
          AND reservation_id != ?4 ORDER BY reservation_id",
         reservation_scope_clause(TaskReservationScope::Files, event.workspace_id),
     );
-    let mut stmt = tx.tx.prepare(&sql).map_err(sqlite_store_error)?;
+    let mut stmt = tx.connection().prepare(&sql).map_err(sqlite_store_error)?;
     let rows = stmt
         .query_map(
             params![event.workspace_id, event.orbit_dir, now, event.holder],

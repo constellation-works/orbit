@@ -1876,7 +1876,7 @@ observed and added to the narrow list.
 `crates/orbit-engine/src/executor/automation/vcs/pr/auto_fix/inherited_refresh.rs`
 `refresh_inherited_failure`;
 `crates/orbit-engine/src/executor/automation/vcs/pr/complete/inherited_refresh.rs`
-`PollDriver::adopt_inherited_refresh`;
+`adopt_inherited_refresh`;
 `crates/orbit-core/src/application/task/external_merge/refresh.rs`
 `OrbitRuntime::refresh_open_delivery_head` and
 `OrbitRuntime::refresh_run_delivery_pull_request`

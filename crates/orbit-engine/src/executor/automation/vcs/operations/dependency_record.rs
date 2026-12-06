@@ -1,5 +1,7 @@
 //! Bounded dependency-only evidence from a trusted source checkout.
+
 use orbit_common::OrbitError;
+use orbit_types::workflow::{CiDependencyEvidenceField, CiDependencyEvidenceRecord};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -60,42 +62,35 @@ pub(super) fn authenticate_dependency_record(
             if record.len() > 8192 {
                 Err(unreadable("oversized dependency record"))
             } else {
-                serde_json::from_str::<Value>(&record).map_err(|_| unreadable("dependency JSON"))
+                CiDependencyEvidenceRecord::parse(&record)
+                    .map_err(|_| unreadable("dependency JSON"))
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let [record] = records.as_slice() else {
-        return Err(unreadable("missing or ambiguous dependency record"));
-    };
-    if record["schema_version"] != 1 || record["kind"] != "dependency_failed" {
+    let [record]: [_; 1] = records
+        .try_into()
+        .map_err(|_| unreadable("missing or ambiguous dependency record"))?;
+    if !record.is_dependency_failure_v1() {
         return Err(unreadable("legacy dependency record"));
     }
-    for (left, right, label) in [
-        (
-            &record["repository"],
-            &json!(snapshot.repository),
-            "dependency repository",
-        ),
-        (&record["run_id"], &run["id"], "dependency run"),
-        (
-            &record["run_attempt"],
-            &run["run_attempt"],
-            "dependency attempt",
-        ),
-        (&record["head_sha"], &run["head_sha"], "dependency head"),
-        (
-            &record["source"]["job_id"],
-            &job["id"],
-            "dependency source job",
-        ),
-        (
-            &record["source"]["job_name"],
-            &job["name"],
-            "dependency source name",
-        ),
-    ] {
-        same(left, right, label, unreadable)?;
-    }
+    same_record_field(
+        &record.repository,
+        &json!(snapshot.repository),
+        "dependency repository",
+    )?;
+    same_record_field(&record.run_id, &run["id"], "dependency run")?;
+    same_record_field(
+        &record.run_attempt,
+        &run["run_attempt"],
+        "dependency attempt",
+    )?;
+    same_record_field(&record.head_sha, &run["head_sha"], "dependency head")?;
+    same_record_field(&record.source.job_id, &job["id"], "dependency source job")?;
+    same_record_field(
+        &record.source.job_name,
+        &job["name"],
+        "dependency source name",
+    )?;
     let steps = job["steps"]
         .as_array()
         .ok_or_else(|| unreadable("dependency steps"))?;
@@ -106,22 +101,25 @@ pub(super) fn authenticate_dependency_record(
     let [step] = bad.as_slice() else {
         return Err(unreadable("independent waiter failure"));
     };
-    same(
+    same_record_field(
+        &record.source.step_name,
         &step["name"],
-        &record["source"]["step_name"],
         "dependency step name",
-        unreadable,
     )?;
-    same(
+    same_record_field(
+        &record.source.step_number,
         &step["number"],
-        &record["source"]["step_number"],
         "dependency step number",
-        unreadable,
     )?;
     // Other failed steps or unknown results were already vetoed by the adapter.
     let workflow: Value =
         serde_yaml::from_str(source).map_err(|_| unreadable("dependency workflow"))?;
-    let key = text(&record["source"], "job_key", unreadable)?;
+    let key = record
+        .source
+        .job_key
+        .as_deref()
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| unreadable("job_key"))?;
     let source_job = &workflow["jobs"][key];
     if super::workflow_dependency::job_names(key, source_job)?
         != vec![text(job, "name", unreadable)?.to_string()]
@@ -223,11 +221,10 @@ pub(super) fn authenticate_dependency_record(
         "producer isolated source contract",
         unreadable,
     )?;
-    same(
-        &record["execution_contract"],
+    same_record_field(
+        &record.execution_contract,
         &producer["env"]["ORBIT_DEPENDENCY_EXECUTION"],
         "dependency execution contract",
-        unreadable,
     )?;
     same(
         &producer["env"]["ORBIT_DEPENDENCY_PRODUCER_SHA"],
@@ -235,7 +232,11 @@ pub(super) fn authenticate_dependency_record(
         "producer source revision binding",
         unreadable,
     )?;
-    let execution = text(record, "execution_sha", unreadable)?;
+    let execution = record
+        .execution_sha
+        .as_deref()
+        .filter(|sha| !sha.is_empty())
+        .ok_or_else(|| unreadable("execution_sha"))?;
     if !super::input::valid_expected_remote_sha(Some(execution)) {
         return Err(unreadable("workflow execution revision"));
     }
@@ -255,11 +256,10 @@ pub(super) fn authenticate_dependency_record(
         "event base remains current",
         unreadable,
     )?;
-    same(
-        &record["producer_sha"],
+    same_record_field(
+        &record.producer_sha,
         &json!(event_base),
         "producer source tree revision",
-        unreadable,
     )?;
     deadline.execute(
         process_env,
@@ -296,11 +296,10 @@ pub(super) fn authenticate_dependency_record(
         "{}/{workflow_path}@refs/pull/{}/merge",
         snapshot.repository, snapshot.pr["number"]
     );
-    same(
-        &record["workflow_ref"],
+    same_record_field(
+        &record.workflow_ref,
         &json!(expected_ref),
         "dependency workflow ref",
-        unreadable,
     )?;
     let mut helper_blob = None;
     for revision in [
@@ -374,13 +373,17 @@ pub(super) fn authenticate_dependency_record(
     if helper_blob.as_deref() != Some(local_blob.trim()) || helper_source.len() > 64 * 1024 {
         return Err(unreadable("unavailable trusted helper source"));
     }
-    let dependencies = record["dependencies"]
-        .as_array()
+    let dependencies = record
+        .dependencies
+        .as_deref()
         .filter(|items| !items.is_empty() && items.len() <= 100)
         .ok_or_else(|| unreadable("dependency identities"))?;
     let mut ids = BTreeSet::new();
     for dependency in dependencies {
-        let id = number(dependency, "job_id", unreadable)?;
+        let id = dependency
+            .job_id
+            .filter(|id| *id > 0)
+            .ok_or_else(|| unreadable("job_id"))?;
         if id == number(job, "id", unreadable)? || !ids.insert(id) {
             return Err(unreadable("ambiguous dependency graph"));
         }
@@ -388,26 +391,39 @@ pub(super) fn authenticate_dependency_record(
             .iter()
             .find(|job| job["id"].as_u64() == Some(id))
             .ok_or_else(|| unreadable("dependency is not a failed job of this attempt"))?;
-        for field in ["status", "conclusion"] {
-            same(
-                &dependency[field],
-                &actual[field],
-                "dependency outcome",
-                unreadable,
-            )?;
-        }
-        same(
-            &dependency["job_name"],
-            &actual["name"],
-            "dependency name",
-            unreadable,
+        same_record_field(&dependency.status, &actual["status"], "dependency outcome")?;
+        same_record_field(
+            &dependency.conclusion,
+            &actual["conclusion"],
+            "dependency outcome",
         )?;
+        same_record_field(&dependency.job_name, &actual["name"], "dependency name")?;
         // A step-only wait cannot prove the entire dependency failure in v1.
-        if !dependency["step"].is_null() {
+        if dependency.has_step_evidence {
             return Err(unreadable(
                 "step-only dependency is not a job failure proof",
             ));
         }
     }
-    Ok(json!({"job_id":job["id"],"dependency_ids":ids,"record":record,"helper_blob":helper_blob}))
+    Ok(json!({
+        "job_id": job["id"],
+        "dependency_ids": ids,
+        "record": record.into_wire(),
+        "helper_blob": helper_blob,
+    }))
+}
+
+fn same_record_field<T>(
+    record: &CiDependencyEvidenceField<T>,
+    provider: &Value,
+    label: &str,
+) -> Result<(), OrbitError>
+where
+    Value: PartialEq<T>,
+{
+    if record.matches_json(provider) {
+        Ok(())
+    } else {
+        Err(unreadable(&format!("foreign or changed {label}")))
+    }
 }

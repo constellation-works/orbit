@@ -3,6 +3,8 @@
 //! until the reading lapses, then runs them again in the same drain.
 
 use chrono::{Duration, SubsecRound};
+use orbit_core::app::task;
+use orbit_store::contract::{AdmissionCrewCapability, ExecutorCapability, ExecutorCensusEntry};
 use orbit_types::task::HostOs;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 
@@ -530,7 +532,7 @@ fn age_backlog_tasks(pair: &Pair) {
             &orbit_store::maintenance::task_registry::task_registry_path(&owner.global_root()),
         )
         .unwrap();
-        let backends = orbit_store::compose::workspace_coordinated_backends(
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
             owner.workspace_id().unwrap(),
             owner.sqlite_store().unwrap(),
@@ -552,6 +554,167 @@ fn age_backlog_tasks(pair: &Pair) {
             )
             .unwrap();
     }
+}
+
+/// Record a local drain's runnable declaration while its run is active. This
+/// mirrors the row the owner records during an auto drain pass.
+fn record_owner_drain_census(pair: &Pair) -> String {
+    let owner = &pair.wire.owner;
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        owner.sqlite_store().unwrap(),
+        owner.workspace_id().unwrap(),
+    );
+    let run = jobs
+        .insert_job_run(
+            "workspace_auto_pipeline",
+            1,
+            Utc::now(),
+            Some(json!({})),
+            None,
+        )
+        .unwrap();
+    orbit_core::app::run::write_run_state(
+        owner,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
+    )
+    .unwrap();
+    jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+        .unwrap();
+    owner
+        .stores()
+        .tasks()
+        .record_executor_census(&ExecutorCensusEntry {
+            machine_id: OWNER.into(),
+            capability: ExecutorCapability {
+                crews: Some(AdmissionCrewCapability {
+                    runnable: Some(vec!["sol".into()]),
+                    default_crew: Some("sol".into()),
+                    excluded: Vec::new(),
+                    usage_pressure: Vec::new(),
+                }),
+                ..Default::default()
+            },
+            run_id: run.run_id.clone(),
+            seen_at: Utc::now(),
+        })
+        .unwrap();
+    run.run_id
+}
+
+/// A stopped owner's fresh row no longer suppresses its current reading.
+/// The same row still describes the owner while its drain runs, and the
+/// readiness and attention observations leave the run, task and census
+/// untouched.
+fn a_stopped_owner_census_row_falls_back_to_local_provider_limits() {
+    let pair = Pair::with_configs(CREWS, CREWS, &[Some("sol")]);
+    let owner = &pair.wire.owner;
+    age_backlog_tasks(&pair);
+    let resets_at = (Utc::now() + Duration::hours(3)).trunc_subsecs(6);
+    let run_id = record_owner_drain_census(&pair);
+    owner
+        .record_provider_limit(&codex_reading(95.0, resets_at))
+        .unwrap();
+    let jobs = orbit_core::runtime::JobRuns::shared(
+        owner.sqlite_store().unwrap(),
+        owner.workspace_id().unwrap(),
+    );
+    let census = owner.stores().tasks().recorded_executor_census().unwrap();
+    assert_eq!(census.len(), 1, "one owner declaration: {census:#?}");
+    let owner_row = &census[0];
+    assert_eq!(owner_row.machine_id, OWNER);
+    assert_eq!(owner_row.run_id, run_id);
+    assert_eq!(
+        jobs.get_job_run(&run_id).unwrap().unwrap().state,
+        JobRunState::Running
+    );
+
+    let running =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+            .unwrap();
+    let running_task = running["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["task_id"] == pair.tasks[0])
+        .unwrap();
+    assert!(
+        running_task.get("provider_limit").is_none(),
+        "a running owner row keeps its existing behavior: {running_task:#}"
+    );
+
+    jobs.finalize_job_run(&run_id, JobRunState::Success, Utc::now(), None)
+        .unwrap();
+    // A new local reading arrives after the owner drain stopped.
+    owner
+        .record_provider_limit(&codex_reading(95.0, resets_at))
+        .unwrap();
+    let task_before = task::get_task(owner, &pair.tasks[0]).unwrap();
+    let history_before = task::get_task_history(owner, &pair.tasks[0]).unwrap();
+    let census_before = owner.stores().tasks().recorded_executor_census().unwrap();
+    let run_before = jobs.get_job_run(&run_id).unwrap().unwrap();
+
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+            .unwrap();
+    let entry = readiness["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["task_id"] == pair.tasks[0])
+        .unwrap();
+    assert_eq!(entry["eligible"], false, "{entry:#}");
+    assert_eq!(entry["reason"], "provider_limit", "{entry:#}");
+    let wait = &entry["provider_limit"];
+    assert_eq!(wait["crew"], "sol", "{entry:#}");
+    assert_eq!(wait["provider"], "codex", "{entry:#}");
+    assert_eq!(wait["host"], OWNER, "{entry:#}");
+    assert_eq!(
+        serde_json::from_value::<chrono::DateTime<Utc>>(wait["resets_at"].clone()).unwrap(),
+        resets_at,
+        "{entry:#}"
+    );
+
+    let operator = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let attention = owner
+        .execute_tool_command_dispatch_with_session_context(
+            "orbit.attention",
+            json!({"kind": ["provider_limit_wait"]}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            operator,
+        )
+        .unwrap()
+        .value;
+    let item = attention["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["refs"]["task_id"] == pair.tasks[0])
+        .unwrap_or_else(|| panic!("attention includes the local wait: {attention:#}"));
+    assert_eq!(item["kind"], "provider_limit_wait", "{item:#}");
+    assert_eq!(item["detail"]["host"], OWNER, "{item:#}");
+    assert_eq!(
+        serde_json::from_value::<chrono::DateTime<Utc>>(item["detail"]["resets_at"].clone())
+            .unwrap(),
+        resets_at,
+        "{item:#}"
+    );
+
+    assert_eq!(task::get_task(owner, &pair.tasks[0]).unwrap(), task_before);
+    assert_eq!(
+        task::get_task_history(owner, &pair.tasks[0]).unwrap(),
+        history_before
+    );
+    assert_eq!(
+        owner.stores().tasks().recorded_executor_census().unwrap(),
+        census_before
+    );
+    assert_eq!(jobs.get_job_run(&run_id).unwrap().unwrap(), run_before);
 }
 
 /// Different model windows expose the first usable pool member while a pin
@@ -964,6 +1127,7 @@ crate::scenario_table!(
     distinct_pool_resets_drive_readiness_and_attention,
     an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner,
     distinct_local_pool_resets_select_the_earliest_member,
+    a_stopped_owner_census_row_falls_back_to_local_provider_limits,
     a_crew_the_follower_lacks_is_still_crew_unavailable,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,

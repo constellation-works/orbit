@@ -5,17 +5,15 @@
 //! the cause) and by origin (the provenance tag of whatever filed it).
 
 use axum::extract::{Query, State};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::Response;
 use orbit_core::Core;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::TaskType;
 use serde_json::{Map, Value, json};
-use std::sync::Arc;
 
-use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
-use super::trend::{TrendWindow, trend_range};
-use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use super::trend::{TrendWindow, memoized_trend_response};
+use crate::api::DiagnosticsQuery;
 use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
@@ -88,22 +86,16 @@ pub(in crate::api) async fn diagnostics_defects(
     Ws(runtime): Ws,
     Query(q): Query<DiagnosticsQuery>,
 ) -> Response {
-    let range = match trend_range(&q) {
-        Ok(range) => range,
-        Err(error) => return map_runtime_error(error),
-    };
-    let key = ("defects".to_string(), range.key.clone());
-    let compute_runtime = Arc::clone(&runtime);
-    match state
-        .metrics_trends_memo()
-        .get_or_compute(&runtime, key, DASHBOARD_POLL_MEMO_TTL, move || {
-            defect_trend(&compute_runtime, &range)
-        })
-        .await
-    {
-        Ok(served) => (served.age_header(), Json((*served.body).clone())).into_response(),
-        Err(error) => map_runtime_error(error),
-    }
+    memoized_trend_response(
+        &state,
+        runtime,
+        "defects",
+        (q.since, q.month),
+        (),
+        |range, _| Ok(range.key.clone()),
+        |runtime, range, _| defect_trend(runtime, range),
+    )
+    .await
 }
 
 /// What a defect's `regression_from` relations say caused it.

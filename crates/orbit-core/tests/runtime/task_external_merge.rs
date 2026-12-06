@@ -8,19 +8,22 @@ mod pr_supersession;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_core::app::task;
+use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use orbit_core::runtime::task_pr_forge::ForgePullRequest;
 use orbit_core::unit::landing;
 use orbit_store::contract::HandoffObservation;
 use orbit_store::contract::{ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
-use orbit_types::task::ExternalRef;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{ExternalRef, TaskDecision, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
-use orbit_types::workflow::handoff::{HandoffDelivery, LandingAttemptState, LandingStartState};
+use orbit_types::workflow::handoff::{
+    ExternalMergeSettlementEvidence, HandoffDelivery, LandingAttemptState, LandingStartState,
+};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
 use crate::external_merge_fixture::*;
+
 pub(crate) use crate::external_merge_fixture::{Fixture, Handoff};
 
 crate::scenario_table!(
@@ -29,12 +32,14 @@ crate::scenario_table!(
     released_claim_pull_requests_require_a_merge_naming_the_task_into_the_captured_branch,
     a_live_leaf_carrying_a_released_claim_task_prevents_settlement
 );
+
 crate::scenario_table!(
     eligible_and_blocked,
     external_merge_settlement_refuses_every_ineligible_status,
     a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_its_files,
     the_operator_settles_one_task_from_a_merge_older_than_the_listing
 );
+
 crate::scenario_table!(
     handoff_claims,
     a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_orbit,
@@ -44,12 +49,14 @@ crate::scenario_table!(
     the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neither,
     a_template_body_without_a_task_placeholder_still_settles_an_external_merge
 );
+
 crate::scenario_table!(
     clock_ticks,
     clock_tick_settles_blocked_and_review_tasks_without_a_drain,
     clock_tick_leaves_guarded_tasks_and_follower_hosts_unsettled,
     clock_tick_forge_failure_does_not_fail_the_tick
 );
+
 crate::scenario_table!(
     stopped_handoff,
     stopped_handoff_settles_a_deleted_branch_after_two_operator_updates
@@ -114,9 +121,7 @@ fn released_claim_pull_requests_require_a_merge_naming_the_task_into_the_capture
                     let unrelated = fx.add_task("Unrelated", TaskStatus::Blocked, &[]);
                     fx.merge(103, &unrelated, BOT, "captured-landing");
                     assert!(
-                        fx.runtime
-                            .settle_externally_merged_task(&unrelated)
-                            .is_err(),
+                        task::settle_externally_merged_task(&fx.runtime, &unrelated).is_err(),
                         "{case}"
                     );
                     fx.assert_status(&unrelated, TaskStatus::Blocked, &case);
@@ -136,7 +141,7 @@ fn released_claim_pull_requests_require_a_merge_naming_the_task_into_the_capture
                 _ => unreachable!(),
             }
             assert!(
-                fx.runtime.settle_externally_merged_task(&task).is_err(),
+                task::settle_externally_merged_task(&fx.runtime, &task).is_err(),
                 "{case}"
             );
             assert!(fx.settle_all().is_empty(), "{case}");
@@ -191,7 +196,7 @@ fn external_merge_settlement_refuses_every_ineligible_status() {
             &[105],
         );
         if status == TaskStatus::Archived {
-            fx.runtime.archive_task_as_operator(&task, false).unwrap();
+            task::archive_task_as_operator(&fx.runtime, &task, false).unwrap();
         }
         fx.merge(105, &task, BOT, &fx.base.clone());
         let error = fx.settle_err(&task, "ineligible status refuses");
@@ -262,7 +267,7 @@ fn a_blocked_task_settles_from_its_merged_delivery_pr_while_another_task_claims_
         (TaskStatus::Blocked, &MERGE_COMMIT.to_string()),
         "blocked settlement identity"
     );
-    let task = fx.runtime.get_task(&merged).unwrap();
+    let task = task::get_task(&fx.runtime, &merged).unwrap();
     assert_eq!(task.status, TaskStatus::Done, "merged task done");
     assert!(
         task.execution_summary.contains("#4937") && task.execution_summary.contains(MERGE_COMMIT),
@@ -355,14 +360,13 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
         known_red: vec![],
         light_delivery: vec![],
     };
-    let refusal = fx
-        .runtime
-        .mutate_execution_claim(
-            Some(&worker.with_handoff_observation(observation)),
-            "refused-handoff",
-            &ClaimMutation::AcceptHandoff(handoff),
-        )
-        .expect_err("the owner's newly required validation was not in the follower handoff");
+    let refusal = task::mutate_execution_claim(
+        &fx.runtime,
+        Some(&worker.with_handoff_observation(observation)),
+        "refused-handoff",
+        &ClaimMutation::AcceptHandoff(handoff),
+    )
+    .expect_err("the owner's newly required validation was not in the follower handoff");
     assert!(refusal.to_string().contains("validation"), "{refusal}");
     orbit_core::app::review::recover_claim_as_operator(
         &fx.runtime,
@@ -376,7 +380,10 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
     .unwrap();
     fx.merge(4940, &task, BOT, LANDING);
     assert!(
-        fx.runtime.get_task(&task).unwrap().external_refs.is_empty(),
+        task::get_task(&fx.runtime, &task)
+            .unwrap()
+            .external_refs
+            .is_empty(),
         "recovered: no task PR ref"
     );
     assert!(
@@ -403,25 +410,25 @@ fn a_recovered_claim_with_an_unrecorded_rescued_pr_can_settle() {
             _ => wrong.head_sha.clear(),
         }
         fx.forge.0.lock().unwrap().recent[0] = wrong;
-        fx.runtime
-            .settle_recovered_claim_merge(
-                &task,
-                &claim_id,
-                4940,
-                "42bfe17000000000000000000000000000000000",
-            )
-            .expect_err(case);
-        fx.assert_status(&task, TaskStatus::Blocked, case);
-    }
-    fx.forge.0.lock().unwrap().recent[0] = merged;
-    fx.runtime
-        .settle_recovered_claim_merge(
+        task::settle_recovered_claim_merge(
+            &fx.runtime,
             &task,
             &claim_id,
             4940,
             "42bfe17000000000000000000000000000000000",
         )
-        .expect("an operator can settle the recovered delivery without force");
+        .expect_err(case);
+        fx.assert_status(&task, TaskStatus::Blocked, case);
+    }
+    fx.forge.0.lock().unwrap().recent[0] = merged;
+    task::settle_recovered_claim_merge(
+        &fx.runtime,
+        &task,
+        &claim_id,
+        4940,
+        "42bfe17000000000000000000000000000000000",
+    )
+    .expect("an operator can settle the recovered delivery without force");
     fx.assert_done(&task, "recovered settles");
     fx.assert_phase(
         &claim_id,
@@ -502,7 +509,7 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             ),
             "revoked settlement"
         );
-        let settled = fx.runtime.get_task(task).unwrap();
+        let settled = task::get_task(&fx.runtime, task).unwrap();
         assert_eq!(settled.status, TaskStatus::Done, "revoked task done");
         assert!(
             settled
@@ -518,9 +525,27 @@ fn a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_o
             "revoked history",
         );
         fx.note_has(task, &["#4930", MERGE_COMMIT, LANDING], "revoked note");
+        let entry = fx.settled_entry(task);
+        let expected_evidence = ExternalMergeSettlementEvidence {
+            pr_number: 4930,
+            base_branch: LANDING.into(),
+            merge_commit: MERGE_COMMIT.into(),
+        };
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::ExternalMergeSettled(
+                expected_evidence.clone()
+            )),
+            "revoked settlement attaches typed decision"
+        );
+        assert_eq!(
+            ExternalMergeSettlementEvidence::from_history_entry(&entry),
+            Some(expected_evidence),
+            "revoked settlement resolves through shared reader"
+        );
 
         // The claim settled in the same write and protects nothing.
-        let claims = fx.runtime.inspect_execution_claims().unwrap();
+        let claims = task::inspect_execution_claims(&fx.runtime).unwrap();
         for state in claims.iter().filter(|state| state.claim.task_id == task) {
             assert!(!state.claim.phase.is_unsettled(), "{state:?}");
             assert!(!state.claim.phase.protects_footprint(), "{state:?}");
@@ -544,9 +569,7 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
         let fx = Fixture::new();
         let handoff = fx.handed_off(4939, authority);
         let before = landing::landing_attempts(&fx.runtime).unwrap();
-        let error = fx
-            .runtime
-            .land_task_pull_request(&handoff.task, None)
+        let error = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
             .unwrap_err()
             .to_string();
         assert!(
@@ -682,7 +705,8 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
             handoff.claim_id.clone(),
             "operator".into(),
         );
-        fx.runtime.mutate_execution_claim(
+        task::mutate_execution_claim(
+            &fx.runtime,
             Some(&operator),
             mutation_id,
             &ClaimMutation::SettleExternalMerge {
@@ -742,7 +766,29 @@ fn the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neithe
         ExecutionClaimPhase::Revoked,
         "owner store claim revoked",
     );
+    let entry = fx.settled_entry(&revoked.task);
+    let expected = ExternalMergeSettlementEvidence {
+        pr_number: 4934,
+        base_branch: LANDING.into(),
+        merge_commit: MERGE_COMMIT.into(),
+    };
+    assert_eq!(
+        entry.note.as_deref(),
+        Some("settled from pull request #4934"),
+        "owner store keeps display note byte-identical"
+    );
+    assert_eq!(
+        entry.decision,
+        Some(TaskDecision::ExternalMergeSettled(expected.clone())),
+        "owner store claim settlement attaches typed evidence"
+    );
+    assert_eq!(
+        ExternalMergeSettlementEvidence::from_history_entry(&entry),
+        Some(expected),
+        "owner store claim settlement resolves typed evidence"
+    );
 }
+
 /// Template body without a placeholder settles via the identity comment;
 /// another author/branch, no token, or a longer id does not.
 fn a_template_body_without_a_task_placeholder_still_settles_an_external_merge() {
@@ -820,7 +866,7 @@ fn a_template_body_without_a_task_placeholder_still_settles_an_external_merge() 
         (&lookalike, "the body names only a longer id"),
     ] {
         assert!(
-            fx.runtime.settle_externally_merged_task(id).is_err(),
+            task::settle_externally_merged_task(&fx.runtime, id).is_err(),
             "{why}"
         );
         fx.assert_status(id, TaskStatus::Review, why);
@@ -846,7 +892,7 @@ fn external_merge_does_not_settle_a_sibling_delivery_named_in_an_external_ref() 
         &fx.base.clone(),
     );
     assert!(
-        fx.runtime.settle_externally_merged_task(&sibling).is_err(),
+        task::settle_externally_merged_task(&fx.runtime, &sibling).is_err(),
         "sibling does not settle"
     );
     fx.assert_status(&sibling, TaskStatus::Review, "sibling stays in review");
@@ -887,9 +933,21 @@ fn clock_tick_settles_blocked_and_review_tasks_without_a_drain() {
             .all(|r| r.source == "tick-workspace"),
         "tick source"
     );
-    for task in [&blocked, &reviewed] {
+    for (task, pr_number) in [(&blocked, 601), (&reviewed, 602)] {
         fx.history_to(task, TaskStatus::Done, "tick history");
         fx.note_has(task, &[MERGE_COMMIT], "tick note");
+        let entry = fx.settled_entry(task);
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::ExternalMergeSettled(
+                ExternalMergeSettlementEvidence {
+                    pr_number,
+                    base_branch: fx.base.clone(),
+                    merge_commit: MERGE_COMMIT.into(),
+                }
+            )),
+            "ordinary settlement attaches typed evidence"
+        );
     }
 }
 
@@ -1010,14 +1068,41 @@ fn stopped_handoff_settles_a_deleted_branch_after_two_operator_updates() {
                 LandingStartState::Completed,
                 "stopped request completed"
             );
+            let settled_entry = task::get_task_history(&fx.runtime, &handoff.task)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.event == EXTERNAL_MERGE_SETTLED_EVENT)
+                .expect("stopped history records external_merge_settled");
+            let note = settled_entry.note.as_deref().expect("stopped note");
             assert!(
-                fx.runtime
-                    .get_task_history(&handoff.task)
-                    .unwrap()
-                    .iter()
-                    .any(|r| r.event == EXTERNAL_MERGE_SETTLED_EVENT
-                        && r.note.as_ref().is_some_and(|n| n.contains(&head))),
-                "stopped history names head"
+                note.ends_with(&format!(
+                    " outside Orbit; verified accepted candidate plus base merges at head {head}"
+                )),
+                "stopped history keeps byte-identical verified-head suffix: {note}"
+            );
+            let expected = ExternalMergeSettlementEvidence {
+                pr_number: 4938,
+                base_branch: LANDING.into(),
+                merge_commit: merge.clone(),
+            };
+            assert_eq!(
+                settled_entry.decision,
+                Some(TaskDecision::ExternalMergeSettled(expected.clone())),
+                "stopped verified-head settlement attaches typed evidence"
+            );
+            assert_eq!(
+                ExternalMergeSettlementEvidence::from_history_entry(&settled_entry),
+                Some(expected.clone()),
+                "typed reader resolves verified-head settlement"
+            );
+            let legacy_entry = orbit_types::task::TaskHistoryEntry {
+                decision: None,
+                ..settled_entry
+            };
+            assert_eq!(
+                ExternalMergeSettlementEvidence::from_history_entry(&legacy_entry),
+                Some(expected),
+                "legacy compatibility reader resolves historical verified-head suffix"
             );
         }
     }
@@ -1032,8 +1117,7 @@ crate::scenario_table!(
 );
 
 fn land_err(fx: &Fixture, task: &str, case: &str) -> String {
-    fx.runtime
-        .land_task_pull_request(task, Some("operator"))
+    task::land_task_pull_request(&fx.runtime, task, Some("operator"))
         .expect_err(case)
         .to_string()
 }
@@ -1049,9 +1133,7 @@ fn land_waits_out_unknown_mergeability_then_merges() {
         MergeabilityAnswer::Mergeable,
     );
     let started = Instant::now();
-    let landed = fx
-        .runtime
-        .land_task_pull_request(&task, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
         .expect("unknown mergeability yields to a later mergeable read");
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -1145,9 +1227,7 @@ fn land_refuses_a_pull_request_retargeted_before_merge() {
     fx.assert_status(&task, TaskStatus::Review, "retargeted PR stays review");
 
     forge.script_base_answers(&[], &stable);
-    let landed = fx
-        .runtime
-        .land_task_pull_request(&task, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
         .expect("a stable eligible target still lands");
     assert_eq!(landed.status, TaskStatus::Done);
     assert_eq!(forge.merges(), vec![(LAND_PR, LAND_HEAD.to_string())]);

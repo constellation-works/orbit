@@ -27,6 +27,7 @@ use super::paths::{decision_channel_store_dir, plugin_secret_store_dir, plugin_s
 /// global root. It sits in the broker's host-owned root, which no agent
 /// profile grants writes to.
 pub const PLUGIN_MASK_SENTINEL_DIR: &str = "state/plugin-broker/masked";
+
 /// The one file the sentinel directory holds. Its presence at the top of a
 /// plugin tree means the tree is the sentinel, not the host's directory.
 pub const PLUGIN_MASK_SENTINEL_FILE: &str = ".orbit-brokered";

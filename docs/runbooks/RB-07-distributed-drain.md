@@ -4,10 +4,9 @@ type: runbook
 summary: Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges.
 tags: [operations, distributed-drain, multi-host, recovery]
 paths:
-  - "crates/orbit-tools/src/builtin/orbit/drain/**"
   - "crates/orbit-core/src/unit/distributed/**"
   - "crates/orbit-cli/src/command/task/lint.rs"
-  - "crates/orbit-core/src/application/task/context_repair.rs"
+  - "crates/orbit-core/src/app/task/context_repair.rs"
   - "crates/orbit-web/src/api/distributed.rs"
 related_features: [distributed-drain, federated-mcp, host-registry, remote-access]
 related_artifacts: [ORB-15639, ORB-14260, ORB-14194, ORB-13908, ORB-13941, ORB-14149, ORB-13663, ORB-13642, ORB-13625, ORB-12968, ORB-12516, ORB-12515, ORB-12500, ORB-12495, ORB-12564, ORB-12491, ORB-12490]
@@ -909,6 +908,14 @@ live drain's restriction, if any. All three JSON responses include `replica`
 and `validation_env_warning` (null when no warning applies). CLI text prints
 that warning when present. Selection never reserves work or starts a drain.
 
+Readiness and automatic admission batch the Git history lookup for completed
+prerequisites. A running process can reuse that evidence for the same base
+commit and prerequisites. A result that also depended on commits outside the
+base is reused only while those Git refs can be verified unchanged. Readiness
+uses the current task and run state on each request, and reads the local
+tracking ref without fetching. Admission can refresh the tracking ref when
+the dependency check would hold work.
+
 Readiness reports this machine's active `orbit host offline` marks under
 `acknowledged`, with one entry per host and its reason and optional deadline.
 This is an observation. Registered routes, lockstep and pull admission still apply.
@@ -1563,11 +1570,14 @@ reason text [ORB-21840].
 `review_decision_hold` (a failed `candidate` settlement awaiting a recorded
 landing decision), `evidence_hold`, `operator_cancel`, `upgrade_paused` (a
 `transient` settlement whose leaf recorded `upgrade_quiesce`), `delivery_hold` (an
-`environment` settlement whose leaf recorded `delivery_stale_branch`) and `provider_limit_hold`
+`environment` settlement whose leaf recorded `delivery_stale_branch`), `provider_limit_hold`
 (a `provider` release with `provider_unavailable` evidence and a recorded `provider_limit`
-root code) are held, not failed;
-`failure`, `baseline_red` and legacy `unrecorded` count. The flag on any other
-settlement stays a `failure` with reason
+root code), and `baseline_red` (a `release` with `failure_class: baseline_red` and
+`evidence: baseline_red`; the base is red and the owner holds the task until it passes)
+are held, not failed;
+`failure` and legacy `unrecorded` count. Baseline-red evidence on any other settlement,
+such as a failed one or one with a missing or mismatched kind or class, is malformed and
+counts as a `failure`. The pending flag on any other settlement stays a `failure` with reason
 `review_decision_pending_without_candidate_failure`. Accounting is read-only:
 the claim stays failed and the task blocked.
 
@@ -1861,7 +1871,21 @@ one. From then on:
   the run (`delivery_forge_observation_unavailable`) with the candidate in
   review instead of failing; the owner waiting-gate sweep re-observes the
   forge and opens the next attempt automatically within its retry budget (or
-  an operator can use **Retry landing** / `orbit task retry-handoff`). Other
+  an operator can use **Retry landing** / `orbit task retry-handoff`).
+  Exhausted GitHub quota holds the same way, without in-run retries: a
+  rate-limited read (core or GraphQL), or a merge the host's quota guard
+  refused before sending it. A refused merge never reached GitHub, so its
+  intent resolves as unmerged before the hold. The waiting-gate sweep keeps
+  the gate closed while the host's quota record still shows `core` or
+  `graphql` exhausted; the next attempt rechecks the accepted head and every
+  gate before its one merge. If the owner's task store stays locked past its
+  deadline while the hold's stop is written, no stopped attempt or typed
+  waiting gate exists. The run still holds with the candidate in review and
+  nothing merged, but its diagnostic says no stop or waiting gate was recorded
+  and does not promise the sweep's re-observation. The attempt stays
+  `dispatched` behind a terminal job, which the owner's landing outbox reopens
+  as the next attempt without the waiting-gate probe or retry backoff; use
+  **Retry landing** or `orbit task retry-handoff` to retry sooner. Other
   failures record the attempt `stopped` with the error, so the dashboard and
   `orbit.drain.claims` show the stop instead of an attempt left `dispatched`
   behind a finished job. A failure after the merge request was sent is never
@@ -2653,8 +2677,8 @@ ship-sweep`, and `workflow.auto_ship` were removed. Owner-side dispatch is an
 `orbit run auto` drain or an explicit `orbit run ship`; follower dispatch is a
 pull drain. A workspace that still holds a `ship_sweep` routine loads it,
 reports it retired, and never fires it; `orbit workspace sync` retires the
-seeded copy. A config that still sets `workflow.auto_ship` loads with a
-deprecation warning. Do not enable a dark routine to "turn on" distributed
+seeded copy. A config that still sets `workflow.auto_ship` loads with the
+ordinary unknown-key warning. Do not enable a dark routine to "turn on" distributed
 drain.
 
 ```bash

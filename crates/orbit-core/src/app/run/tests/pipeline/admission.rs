@@ -1,4 +1,5 @@
 use crate::app::run::run_definition_snapshot_path;
+use crate::app::task;
 
 use crate::OrbitRuntime;
 
@@ -551,7 +552,7 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
     use orbit_types::workflow::JobRunTrigger;
     use serde_json::json;
 
-    use crate::application::task::TaskAddParams;
+    use crate::app::task::TaskAddParams;
 
     let root = tempfile::tempdir().expect("create tempdir");
     let global = root.path().join("global");
@@ -578,15 +579,17 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
 
     write_pool("medium_complexity_crews = [\"luna\"]");
     let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Keyed delivery crew fixture".into(),
             complexity: TaskComplexity::Medium,
             status: Some(orbit_types::task::TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task")
-        .id;
+        },
+    )
+    .expect("add task")
+    .id;
     let keyed = |runtime: &OrbitRuntime| {
         crate::app::run::submit_automation_pipeline_run(
             runtime,
@@ -597,12 +600,11 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
         )
     };
     let crew_of = |runtime: &OrbitRuntime| {
-        let task = runtime.get_task(&task).expect("read task");
+        let task = task::get_task(runtime, &task).expect("read task");
         (task.crew, task.crew_source)
     };
     let assigned = |runtime: &OrbitRuntime| {
-        runtime
-            .get_task_history(&task)
+        task::get_task_history(runtime, &task)
             .expect("read task history")
             .iter()
             .filter(|entry| entry.event == "crew_assigned")

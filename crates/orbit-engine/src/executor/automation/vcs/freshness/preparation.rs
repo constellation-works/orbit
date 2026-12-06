@@ -2,6 +2,7 @@
 //!
 //! A preparation is immutable. Only this host boundary observes a new base,
 //! issues a different certificate, and retries with materially different inputs.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
@@ -14,17 +15,22 @@ use super::super::handoff::{
     record_failed_handoff,
 };
 use super::checkpoint::{recorded_workspace_matches, recovery_run_id};
-use super::divergence::{commit_sha, remote_branch_sha};
+use super::divergence::remote_branch_sha;
 use super::rebase::prepare_pr_handoff_inner;
 use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recovered_rewrite};
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::git::commit_sha;
 
 const PREPARE: &str = "prepare_branch";
+
 const REFRESH: &str = "sync_base_preparation";
+
 const MAX_REFRESHES: usize = 2;
+
 const REFRESH_BUDGET_MS: u64 = 120_000;
+
 const FIELDS: &[&str] = &[
     "head",
     "head_sha",
@@ -243,36 +249,43 @@ pub(super) fn synchronize<
                         latest = Some(next);
                     }
                     Err(reason) => {
-                        let detail = format!(
-                            "{reason}; original stale preparation error: {}; attempt trace: {}",
-                            latest
-                                .as_ref()
-                                .map(|value| &value["original_error"])
-                                .unwrap_or(&json!(error.to_string())),
-                            latest
-                                .as_ref()
-                                .map(|value| &value["attempt_trace"])
-                                .unwrap_or(&Value::Null),
-                        );
-                        return Err(match reason {
-                            OrbitError::DeliveryRefused {
-                                refusal: DeliveryRefusal::BaseChaseExhausted,
-                                ..
-                            } => exhausted(detail),
-                            OrbitError::Execution(ref message)
-                                if latest.is_some()
-                                    && message
-                                        == "prepared_base_refresh_refused: fresh preparation deadline exhausted" =>
-                            {
-                                exhausted(detail)
-                            }
-                            _ => refusal(detail),
-                        });
+                        return Err(refresh_failure(reason, latest.as_ref(), &error));
                     }
                 }
             }
             Err(error) => return Err(error),
         }
+    }
+}
+
+fn refresh_failure(
+    reason: OrbitError,
+    latest: Option<&Value>,
+    original: &OrbitError,
+) -> OrbitError {
+    let (is_exhausted, reason) = match reason {
+        error @ OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::BaseChaseExhausted,
+            ..
+        } => (true, error.to_string()),
+        OrbitError::GitDeadlineExhausted => {
+            (true, "fresh preparation deadline exhausted".to_string())
+        }
+        other => (false, other.to_string()),
+    };
+    let detail = format!(
+        "{reason}; original stale preparation error: {}; attempt trace: {}",
+        latest
+            .map(|value| &value["original_error"])
+            .unwrap_or(&json!(original.to_string())),
+        latest
+            .map(|value| &value["attempt_trace"])
+            .unwrap_or(&Value::Null),
+    );
+    if is_exhausted {
+        exhausted(detail)
+    } else {
+        refusal(detail)
     }
 }
 

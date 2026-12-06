@@ -1,3 +1,4 @@
+use orbit_store::migrate::task::reindex_workspace;
 use orbit_types::task::{TaskRelation, TaskRelationType};
 
 use super::*;
@@ -49,7 +50,14 @@ pub(super) fn bound_store_at(
             repo_fingerprint: None,
         })
         .expect("bind workspace");
-    workspace_task_backends(registry.clone(), binding.partition_id)
+    let store = Store::open(&root.join("orbit.db")).expect("open store");
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry.clone(),
+        binding.partition_id,
+        store,
+    )
+    .expect("compose coordinated backends")
+    .task
 }
 
 /// The live ORB-14171 shape: a done task in this workspace keeps
@@ -180,4 +188,99 @@ fn rebuild_refusal_names_the_canonical_source_edge() {
         )],
         "only the locally known task edge is unresolved, and the index lacks it"
     );
+}
+
+#[test]
+fn reindex_reaps_verified_residue_and_retains_lock_bearing_bundles() {
+    if !support::isolated(
+        "repair_gate::reindex_reaps_verified_residue_and_retains_lock_bearing_bundles",
+    ) {
+        return;
+    }
+    let temp = TempDir::new().expect("tempdir");
+    let registry = TaskRegistryStore::open(&task_registry_path(&std::env::current_dir().unwrap()))
+        .expect("open registry");
+    let store = bound_store(&registry, &temp, WORKSPACE, "repo");
+    let create = |title: &str| {
+        store
+            .task
+            .create_task(create_params(title, TaskStatus::Backlog))
+            .expect("create task")
+            .id
+    };
+    let healthy = create("Healthy neighbor");
+    let empty = create("Empty residue");
+    let zero_lock = create("Zero-byte lock residue");
+    let data_lock = create("Data-bearing lock residue");
+    let directory_lock = create("Directory lock residue");
+
+    let bundle_of = |id: &str| {
+        registry
+            .find_task_binding(id)
+            .expect("lookup binding")
+            .expect("binding present")
+            .canonical_path
+    };
+    let (empty_dir, zero_dir, data_dir, directory_dir) = (
+        bundle_of(&empty),
+        bundle_of(&zero_lock),
+        bundle_of(&data_lock),
+        bundle_of(&directory_lock),
+    );
+    // Reduce each partial bundle to exactly the residue under test, so the
+    // lock entry alone decides whether reindex may reap it.
+    for dir in [&empty_dir, &zero_dir, &data_dir, &directory_dir] {
+        std::fs::remove_dir_all(dir).expect("clear bundle");
+        std::fs::create_dir(dir).expect("recreate bundle directory");
+    }
+    let lock = ".task.yaml.lock";
+    std::fs::write(zero_dir.join(lock), b"").expect("zero-byte lock");
+    std::fs::write(data_dir.join(lock), b"holder 4242\n").expect("data-bearing lock");
+    std::fs::create_dir(directory_dir.join(lock)).expect("directory named as lock");
+
+    let error = reindex_workspace(&registry, WORKSPACE)
+        .expect_err("retained residue keeps the reindex incomplete");
+    let message = error.to_string();
+    for id in [&data_lock, &directory_lock] {
+        assert!(
+            message.contains(id.as_str()),
+            "retained bundle {id} must be reported: {message}"
+        );
+    }
+
+    assert!(!empty_dir.exists(), "an empty bundle is reaped");
+    assert!(!zero_dir.exists(), "a zero-byte lock bundle is reaped");
+    for id in [&empty, &zero_lock] {
+        assert!(
+            registry.find_task_binding(id).expect("lookup").is_none(),
+            "reaped bundle {id} is unregistered"
+        );
+    }
+    assert_eq!(
+        std::fs::read(data_dir.join(lock)).expect("data-bearing lock survives"),
+        b"holder 4242\n",
+        "nonempty lock bytes are retained"
+    );
+    assert!(
+        directory_dir.join(lock).is_dir(),
+        "a directory named as the lock is retained"
+    );
+    for id in [&data_lock, &directory_lock] {
+        assert!(
+            registry.find_task_binding(id).expect("lookup").is_some(),
+            "retained bundle {id} keeps its binding"
+        );
+    }
+
+    let connection =
+        rusqlite::Connection::open(task_registry_path(&std::env::current_dir().unwrap()))
+            .expect("open index");
+    let healthy_rows: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM task_bundle_index WHERE task_id = ?1",
+            [&healthy],
+            |row| row.get(0),
+        )
+        .expect("count healthy index rows");
+    assert_eq!(healthy_rows, 1, "the healthy neighbor stays indexed");
 }

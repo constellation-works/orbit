@@ -9,8 +9,9 @@
 use std::path::Path;
 
 use crate::OrbitRuntime;
-use crate::bootstrap::browser_kit::{KIT_HOME_RELATIVE, KitLayout, WORKER_ENV_NAMES};
+use crate::app::task;
 use orbit_common::Env;
+use orbit_exec::browser_kit::{KIT_HOME_RELATIVE, KitLayout, WORKER_ENV_NAMES};
 use orbit_types::task::BROWSER_KIT_INSTALL_COMMAND;
 
 use super::command::Probe;
@@ -27,7 +28,7 @@ pub(super) fn browser_kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> 
 /// its OS satisfies them and its kit is not verified. `None` when nothing
 /// waits for it.
 fn backlog_row(runtime: &OrbitRuntime) -> Option<WorkspaceDoctorResult> {
-    let waiting = match runtime.browser_kit_backlog_waits() {
+    let waiting = match task::browser_kit_backlog_waits(runtime) {
         Ok(waiting) => waiting,
         Err(error) => {
             return Some(row(

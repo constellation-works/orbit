@@ -1,6 +1,7 @@
 //! Admission and operator interleavings through the composed runtime.
 
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskComplexity;
 
@@ -57,17 +58,16 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
     ]
     .map(|title| workspace.task(title));
     for task in &tasks[..2] {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
     }
     let ids = tasks
         .iter()
@@ -79,38 +79,36 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
             .admit_task_for_workflow(&task.id, "worktree_setup")
             .unwrap();
     }
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &tasks[1].id,
-            TaskUpdateParams {
-                plan: Some("The admitted implementer's concrete plan.".into()),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &tasks[1].id,
+        TaskUpdateParams {
+            plan: Some("The admitted implementer's concrete plan.".into()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        None,
+    )
+    .unwrap();
     for (task, status) in tasks[2..].iter().zip([
         TaskStatus::Rejected,
         TaskStatus::Archived,
         TaskStatus::Someday,
     ]) {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
     }
     let before = ids
         .iter()
-        .map(|id| workspace.runtime.get_task(id).unwrap())
+        .map(|id| task::get_task(&workspace.runtime, id).unwrap())
         .collect::<Vec<_>>();
     let mut input = apply_input(&workspace, &prepared);
     // The operator's rejection can also make the agent's reported snapshot
@@ -120,11 +118,9 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
     assert_superseded(&workspace, &output, tasks.len());
     assert_eq!(output["applied_count"], 0);
     for task in &before {
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), *task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), *task);
         assert!(
-            workspace
-                .runtime
-                .get_task_history(&task.id)
+            task::get_task_history(&workspace.runtime, &task.id)
                 .unwrap()
                 .iter()
                 .all(|entry| entry.event != "task_pilot_applied")
@@ -137,17 +133,16 @@ fn human_material_edits_supersede_preparation_without_writes() {
     for admitted in [false, true] {
         for field in ["description", "plan", "context"] {
             let task = workspace.task(&format!("edit {field} admitted {admitted}"));
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "fixture".into(),
+            )
+            .unwrap();
             let prepared = workspace.prepare(&[&task.id]);
             if admitted {
                 orbit_core::test_support::EngineHost::new(&workspace.runtime)
@@ -168,10 +163,9 @@ fn human_material_edits_supersede_preparation_without_writes() {
                     ..Default::default()
                 },
             };
-            let edited = workspace
-                .runtime
-                .update_task_as_human(&task.id, params, "fixture".into())
-                .unwrap();
+            let edited =
+                task::update_task_as_human(&workspace.runtime, &task.id, params, "fixture".into())
+                    .unwrap();
             let mut input = apply_input(&workspace, &prepared);
             if field == "context" {
                 input["results"][0]["tasks"][0]["context_files_before"] =
@@ -179,7 +173,10 @@ fn human_material_edits_supersede_preparation_without_writes() {
             }
             let output = workspace.action("apply_task_pilot_results", input);
             assert_superseded(&workspace, &output, 1);
-            assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), edited);
+            assert_eq!(
+                task::get_task(&workspace.runtime, &task.id).unwrap(),
+                edited
+            );
         }
     }
 }
@@ -194,17 +191,16 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
         ("omitted", None),
     ] {
         let task = workspace.task(case);
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    context_files: Some(vec!["file:README.md".into(), "dir:src".into()]),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                context_files: Some(vec!["file:README.md".into(), "dir:src".into()]),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
         let prepared = workspace.prepare(&[&task.id]);
         let mut input = apply_input(&workspace, &prepared);
         let assessment = &mut input["results"][0]["tasks"][0];
@@ -223,9 +219,9 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
             output["tasks"][0]["context_files_before"],
             prepared["tasks"][0]["context_files_before"]
         );
-        let applied = workspace.runtime.get_task(&task.id).unwrap();
+        let applied = task::get_task(&workspace.runtime, &task.id).unwrap();
         assert_eq!(applied.context_files, ["file:README.md"]);
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         let mut replay = apply_input(&workspace, &prepared);
         replay["results"][0]["tasks"][0]["context_files_before"] = json!(["a different echo"]);
         let replayed = workspace.action("apply_task_pilot_results", replay);
@@ -235,9 +231,12 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
             replayed["tasks"][0]["operation_id"],
             output["tasks"][0]["operation_id"]
         );
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), applied);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task(&workspace.runtime, &task.id).unwrap(),
+            applied
+        );
+        assert_eq!(
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
     }
@@ -246,20 +245,19 @@ fn agent_before_echo_is_advisory_and_replays_use_the_prepared_snapshot() {
 fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     let workspace = Workspace::new();
     let task = workspace.task("promoting CI-sweep replay");
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec![
-                    "ci-failure-sweep".into(),
-                    "ci-failure:fixture-key".into(),
-                ]),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec![
+                "ci-failure-sweep".into(),
+                "ci-failure:fixture-key".into(),
+            ]),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     let mut input = apply_input(&workspace, &prepared);
     input["ci_sweep_filing"] = json!({
@@ -274,10 +272,10 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     assert_eq!(output["status"], "succeeded", "{output}");
     assert_eq!(output["tasks"][0]["outcome"], "applied", "{output}");
     assert_eq!(output["ci_sweep_admission"][0]["decision"], "promote");
-    let applied = workspace.runtime.get_task(&task.id).unwrap();
+    let applied = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert_eq!(applied.status, TaskStatus::Backlog);
     assert_eq!(applied.context_files, ["file:README.md"]);
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
 
     // The atomic promotion landed, but the step checkpoint was lost. The
     // engine retries the identical input against the now-backlog task.
@@ -296,9 +294,12 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
         workspace.action("pipeline_success_guard", json!({"result": replayed}))["succeeded"],
         true
     );
-    assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), applied);
     assert_eq!(
-        workspace.runtime.get_task_history(&task.id).unwrap(),
+        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        applied
+    );
+    assert_eq!(
+        task::get_task_history(&workspace.runtime, &task.id).unwrap(),
         history
     );
 
@@ -311,9 +312,12 @@ fn promoting_ci_sweep_replay_settles_already_applied_without_writes() {
     assert_eq!(changed["applied_count"], 0, "{changed}");
     assert_eq!(changed["ci_sweep_admission"], json!([]), "{changed}");
     assert_eq!(changed["task_outcomes"][0]["reason"], "promoted_elsewhere");
-    assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), applied);
     assert_eq!(
-        workspace.runtime.get_task_history(&task.id).unwrap(),
+        task::get_task(&workspace.runtime, &task.id).unwrap(),
+        applied
+    );
+    assert_eq!(
+        task::get_task_history(&workspace.runtime, &task.id).unwrap(),
         history
     );
 }
@@ -327,17 +331,16 @@ fn superseded_sibling_survives_targeted_repair_and_a_valid_sibling_applies() {
             .map(|task| task.id.as_str())
             .collect::<Vec<_>>(),
     );
-    workspace
-        .runtime
-        .update_task_as_human(
-            &tasks[0].id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Rejected),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &tasks[0].id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Rejected),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     let mut input = apply_input(&workspace, &prepared);
     input["results"][0]["tasks"][1]["recommended_complexity"] = json!("invalid");
     let first = workspace.action("apply_task_pilot_results", input);
@@ -355,19 +358,18 @@ fn superseded_sibling_survives_targeted_repair_and_a_valid_sibling_applies() {
 fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     let workspace = Workspace::new();
     let task = workspace.task("ready to deliver");
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                context_files: Some(vec!["file:README.md".into()]),
-                complexity: Some(TaskComplexity::Low),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            context_files: Some(vec!["file:README.md".into()]),
+            complexity: Some(TaskComplexity::Low),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
     let holder = workspace.hold(&[&task.id]);
     if let Ok(binary) = std::env::var("ORBIT_TEST_CANDIDATE") {
         let output = std::process::Command::new(binary)
@@ -524,19 +526,18 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     let held = workspace.task("pilot held");
     let eligible = workspace.task("eligible sibling");
     for task in [&held, &eligible] {
-        workspace
-            .runtime
-            .update_task_as_human(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    context_files: Some(vec!["file:README.md".into()]),
-                    complexity: Some(TaskComplexity::Low),
-                    ..Default::default()
-                },
-                "fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &workspace.runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                context_files: Some(vec!["file:README.md".into()]),
+                complexity: Some(TaskComplexity::Low),
+                ..Default::default()
+            },
+            "fixture".into(),
+        )
+        .unwrap();
     }
     let holder = workspace.hold(&[&held.id]);
     let resources = workspace.runtime.global_root().join("resources");

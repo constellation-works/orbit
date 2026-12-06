@@ -1,13 +1,16 @@
 //! Admission crew redraws after a final-recovery requeue preserved a publication.
-use super::published_owner::{checkpoint, next, publication, requeue, save_run};
-use super::*;
-use orbit_core::application::task::TaskUpdateParams;
+
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskHistoryUpdateParams};
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{
     CrewAssignmentState, RecordedCrewAssignment, TaskComplexity, TaskDecision, TaskEnvelopeV2,
     TaskHistoryEntry,
 };
+
+use super::published_owner::{checkpoint, next, publication, requeue, save_run};
+use super::*;
 
 const REFUSAL: &str = "published source is live, discarded, changed, or lacks an applied requeue";
 
@@ -24,7 +27,7 @@ enum Recorded {
 /// [ORB-17770]: the crew moves under its unchanged automatic source, beside a
 /// system `crew_redrawn` entry naming both crews.
 fn redraw_crew(f: &Fixture, to: &str, recorded: Recorded) {
-    let task = f.runtime.get_task(&f.task).unwrap();
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
     let from = task.crew.clone().expect("an assigned crew");
     let source = task.crew_source.clone().expect("an automatic crew source");
     let stores = f.runtime.stores();
@@ -98,10 +101,10 @@ pub(super) fn system_crew_redraws_keep_the_preserved_publication_adoptable() {
     let mut f = Fixture::new();
     publication(&mut f);
     requeue(&mut f);
-    let preserved = f.runtime.get_task(&f.task).unwrap();
+    let preserved = task::get_task(&f.runtime, &f.task).unwrap();
     redraw_crew(&f, "sol", Recorded::LegacyNote);
     redraw_crew(&f, "sonnet", Recorded::Typed);
-    let redrawn = f.runtime.get_task(&f.task).unwrap();
+    let redrawn = task::get_task(&f.runtime, &f.task).unwrap();
     assert_eq!(redrawn.crew.as_deref(), Some("sonnet"));
     assert_eq!(redrawn.crew_source, preserved.crew_source);
 
@@ -141,8 +144,7 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
         requeue(&mut f);
         redraw_crew(&f, "sol", Recorded::LegacyNote);
         let human = |params: TaskUpdateParams| {
-            f.runtime
-                .update_task_as_human(&f.task, params, "human".into())
+            task::update_task_as_human(&f.runtime, &f.task, params, "human".into())
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
         };
         match case {
@@ -173,12 +175,12 @@ pub(super) fn crew_redraws_keep_every_other_adoption_refusal() {
                 envelope.required_tools = vec!["orbit.task.add".into()];
                 std::fs::write(&path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
                 assert_eq!(
-                    f.runtime.get_task(&f.task).unwrap().required_tools,
+                    task::get_task(&f.runtime, &f.task).unwrap().required_tools,
                     vec!["orbit.task.add".to_string()]
                 );
             }
             "complexity" => {
-                let current = f.runtime.get_task(&f.task).unwrap().complexity;
+                let current = task::get_task(&f.runtime, &f.task).unwrap().complexity;
                 human(TaskUpdateParams {
                     complexity: Some(if current == Some(TaskComplexity::Hard) {
                         TaskComplexity::Low

@@ -6,7 +6,7 @@ use super::partition::settle_partition;
 use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskAutomationPort, TaskJobPort};
+use crate::app::task::{TaskAutomationPort, TaskRunReadPort};
 use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

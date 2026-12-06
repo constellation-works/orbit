@@ -3,10 +3,11 @@
 // history, and every check with its definition behind Details.
 
 import {
-  el, forecastView, forecastCard, pinnedInfoHint, forecastMoreSection, reportsReviewMode,
+  el, forecastView, forecastCard, forecastMoreSection, reportsReviewMode,
 } from './forecast-shared.js';
+import { pinnedInfoHint } from './common.js';
 import {
-  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
+  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastSubsetReason, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
   hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,
   regressionGapReasonPhrase, regressionHistoryIsAbsent,
 } from './forecast-summary.js';
@@ -212,17 +213,21 @@ function withheldTotalsSentence(forecast) {
   const subset = forecast.schedulable_subset;
   const excluded = subset && typeof subset === "object" ? forecastCount(subset.of) - forecastCount(subset.tasks) : 0;
   if (excluded > 0) {
-    const lead = `Full totals are withheld because ${excluded} task${excluded === 1 ? "" : "s"} cannot be scheduled.`;
+    const why = forecastSubsetReason(forecast, forecastView.payload.coverage);
+    const lead = `Full totals are withheld: ${why.exclusion}.`;
     const figures = [
       quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastQuantileRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
       quantilePair(subset.usd) ? `cost ${formatForecastQuantileRange(subset.usd, formatForecastUsd)}` : null,
       quantilePair(subset.tokens) ? `tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
-    if (!figures.length) return lead;
+    if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
     return `${lead} The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
   }
   if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
   if (forecastCount(forecastView.payload.coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
+  // A subset with no figures and no exclusion names the reason the tiles give.
+  const subsetMissing = forecastSubsetReason(forecast, forecastView.payload.coverage).missing;
+  if (subsetMissing) return `Full totals are unknown because ${subsetMissing}.`;
   return "The full totals are unknown: the forecast did not report why.";
 }
 

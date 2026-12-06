@@ -2,15 +2,15 @@
 title: Operations as Data — Design
 owner: claude
 created_date: 2026-07-26
-updated_date: 2026-11-27
-last_validated: 2026-11-04
+updated_date: 2026-12-04
+last_validated: 2026-12-04
 status: Accepted
 feature: operations-as-data
 doc_role: design
 type: design
 summary: The operation spec kernel v2, generic MCP/CLI adapters, and tool-entry validation are implemented for friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase, agent scorecard, resident checkpoint and evolution operations. The original migration phases are complete, with explicit verdicts for the remaining single-surface or wider CLI contracts.
 tags: [operations-as-data, architecture]
-paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-tools/src/builtin/orbit/codebase.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs", "crates/orbit-core/src/adapter/tool_host/codebase_tools.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-core/src/adapter/tool_host/friction_tools.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-core/src/adapter/tool_host/workflow_tools.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-tools/src/builtin/orbit/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/adapter/tool_host/agents_tools.rs", "crates/orbit-core/src/application/agents/**"]
+paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/operation/spec.rs", "crates/orbit-cli/src/command/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs", "crates/orbit-core/src/adapter/tool_host/worker_tools.rs", "crates/orbit-common/src/protocol/tool_input.rs", "crates/orbit-web/src/api/frictions.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-tools/src/builtin/orbit/task/operation.rs", "crates/orbit-core/src/app/task/**", "crates/orbit-tools/src/builtin/orbit/task/guarded.rs", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/app/agent/**"]
 related_features: [operations-as-data, orbit-core]
 related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15939, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248]
 ---
@@ -49,7 +49,7 @@ verb fails to compile in every surface table that has not decided what to do
 with it. A wildcard arm (`_ =>`) in a surface table defeats that and is not
 allowed for a migrated noun. Friction's tables in `app/friction/mod.rs`,
 `worker_tools.rs`, `artifact_redaction/policy.rs` and `command/friction/command.rs` follow it,
-as do auto-task's in `auto_task_tools.rs`, the same two core tables,
+as do auto-task's in `dispatch.rs`, the same two core tables,
 `builtin/orbit/auto_task.rs` (MCP guarded modes) and `command/auto_task/`.
 The task read verbs' tables are `app/task/operation.rs` (the handler
 table; `list` and `eligible` are in `app/task/listing.rs`, `show` in
@@ -121,7 +121,8 @@ redaction class, an **optional** MCP description, and an **optional** CLI
 binding. Both sides are optional independently, so a parameter can be MCP-only,
 CLI-only, or both. The CLI binding carries its own help text because MCP and CLI
 wording legitimately differ: `show`'s `id` is `friction ID` over MCP and
-`Friction record ID, e.g. FYYYY-MM-NNN` on the command line.
+`Friction ID: FR-NNNN, <workspace>:FYYYY-MM-NNN, or FYYYY-MM-NNN in this
+workspace` on the command line.
 
 `Description` is either `Static(&'static str)` or `Computed(fn() -> String)`.
 The computed form exists because some descriptions interpolate live
@@ -351,6 +352,8 @@ dispatch: `parse_input_fields` canonicalizes and checks shapes, then
 `Tool::execute_with_input_check` hook with its family required-field diagnostic
 between those phases. Unknown fields, with their structured suggestions, are
 therefore refused before missing family fields, without a second shape check.
+When there is no close match, the shared refusal lists the schema's accepted
+fields in declaration order ([ORB-29169]).
 Other tool implementations use the hook's default check before execution. After
 host preparation and any guarded-mode preemption, the noun's `normalize_input`
 hook preserves accepted legacy shapes before strict spec parsing: task writes
@@ -374,6 +377,11 @@ actor), then runs the call. The field stays in the input during warn mode, so
 behaviour that already read it, such as a claimed worker's argument binding
 check, is unchanged. See
 [Declare effect, aliases, and redaction in the spec, and validate input once at the tool entry](./4_decisions.md#declare-effect-aliases-and-redaction-in-the-spec-and-validate-input-once-at-the-tool-entry).
+
+The claimed-worker artifact-put route removes the family action before parsing
+the nested operation input ([ORB-24753]). Friction refusal is still pending:
+the compatibility window expired on 2026-11-12, [ORB-15934] remains archived,
+and backlog task [ORB-31428] tracks the warning audit and refusal.
 
 ## 5. Effect-derived runtime wiring
 
@@ -476,7 +484,7 @@ exhaustive match on `AutoTaskVerb` that `OperationTool::execute` consults after
 host action instead of the handler: `list` with `view: "bounded"` (bounded
 read), `update` with `expected_enabled` (operator-checked toggle) and `mint`
 with `acknowledge_unconditional` (operator-acknowledged mint). Every other verb,
-every friction verb, and every drain/workspace-claim verb return no mode.
+every friction verb, and every drain/workspace-claim verb keep the default of no mode.
 The task table in
 [task/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/task/operation.rs)
 does the same for `show` (`view: "bounded"`, and `snapshot: true` for the
@@ -516,6 +524,8 @@ second per-tool table can drift from it. A value's wire spelling is its
 CLI). The schema emits no `default` keyword: a `default` affects only the CLI,
 as before. `ParamType::Enum` maps to the `string` tool type. This change
 re-blesses the MCP `tools/list` snapshot.
+The migration cookbook's corresponding schema guidance was corrected in
+[ORB-28277].
 
 ## 7. CLI adapter
 
@@ -654,7 +664,9 @@ other nouns.
 ## 9. Migration plan
 
 **Implemented:** phases 0a and 1–5 and phase 0b's warn mode are complete.
-The separately scheduled unknown-field refusal remains planned. This replaces
+The friction unknown-field refusal remains planned. Its compatibility window
+expired on 2026-11-12; [ORB-15934] is archived and backlog task [ORB-31428] tracks
+the warning audit and refusal. This replaces
 the touch-it-move-it ratchet; see
 [Migrate the remaining nouns on a plan, not on contact](./4_decisions.md#migrate-the-remaining-nouns-on-a-plan-not-on-contact).
 
@@ -665,6 +677,7 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 |---|---|---|
 | 0a (done) | Kernel v2 structure, ported onto friction: noun spec, `cli_path`, `effect`, parameter groups, `redact`, the registry macro, generic tool and CLI adapters, CLI surface tables | Proves v2 against existing goldens with no new noun at stake; the only behaviour change is §5's read-only runtime for three verbs |
 | 0b (warn mode done) | Kernel v2 input validation on friction: `parse_input`, aliases, retired fields, `at_least_one_of`, unknown-field warnings | Moves the friction handlers onto canonical names and the warn-then-refuse rollout onto the one migrated noun |
+| 0c (planned; [ORB-31428] in backlog) | Audit the full friction warning window, then refuse undeclared fields | Preserves the 30-day compatibility window and resolves legitimate callers before tightening the tool contract |
 | 1 (done) | auto-task: 5 tools (`show` inactive), 10 CLI verbs | Second pilot. First noun whose CLI calls core directly; exercises `Enum`, `default`, parameter groups, CLI-only verbs (`toggle`, `delete`, `restore`, `recover`, `reset` with `mcp_scope: None`) and the tool-path rule |
 | 2 (done) | drain (6 tools) and workspace claim (3 inactive tools) | Tool-only, mechanical; collapses nine `OrbitBuiltinAction` variants; drain verbs keep their agent-floor rows in `GOVERNED_OPERATIONS` |
 | 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `flow`, `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
@@ -672,8 +685,9 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 | 5 (done) | `search` with `orbit search`; the remaining builtin tools judged individually below | Routine pause/resume is host-local state, not a definition toggle. Wider agent/job CLIs and tool-only operations retain their contracts |
 
 Tasks: phase 0a is [ORB-15932] (kernel v2 structure, done); phase 0b is
-[ORB-15933] (input validation, warn mode, done) and [ORB-15934] (refuse unknown
-fields after the window); phase 1
+[ORB-15933] (input validation, warn mode, done); phase 0c was assigned to
+[ORB-15934] (archived without implementation) and is now tracked by backlog
+[ORB-31428]; phase 1
 [ORB-15935] (done); phase 2 [ORB-15936] (done); phase 3 [ORB-15937] (reads, done), [ORB-15938]
 (add/update, done), [ORB-15939] (artifact and locks, done), [ORB-15940] (review and
 lifecycle, done); phase 4 [ORB-15941] (done); phase 5 [ORB-15942] (done). [ORB-15943] verifies the
@@ -894,7 +908,7 @@ added tool would move the all-tools authorization golden.
 `orbit.run` action `resume` and `orbit.workflow` action `auto` are declared in
 [governance/workflow.rs](../../../crates/orbit-common/src/governance/workflow.rs)
 and served by `OperationTool<WorkflowVerb>`. The handler table in
-[workflow_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/workflow_tools.rs)
+[dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs)
 matches exhaustively on the verb; `auto` delegates to the drain control it
 always reached. The noun is tool-only, like drain: every operation has an
 empty `cli_path`, and no CLI or dashboard surface is derived from it. Run list
@@ -959,13 +973,13 @@ the registry pattern ([ORB-16787], [ORB-16957]). The `codebase` operations `anal
 rendered by the CLI adapter in
 [command/codebase.rs](../../../crates/orbit-cli/src/command/codebase.rs), and
 dispatched by Orbit Core in
-[codebase_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/codebase_tools.rs).
+[dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs).
 Each operation has `Effect::Read` and a workspace-required MCP scope. The
 `agents` operations `scorecard` and `show` use `AgentsVerb` in
 [governance/agents.rs](../../../crates/orbit-common/src/governance/agents.rs),
 the CLI renderer in [command/agents/](../../../crates/orbit-cli/src/command/agents/),
 and the handler table in
-[agents_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/agents_tools.rs).
+[dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs).
 They are read-only and workspace-scoped over MCP. The deprecated
 `orchestrator` `scorecard` and `show` aliases that once shared this registry
 were removed with the orchestrators role ([ORB-23582]). The resident
@@ -1034,7 +1048,10 @@ migration phase.
   it.
 - [ORB-15933] — phase 0b: built input validation at the tool entry in warn
   mode, with aliases, retired fields and `at_least_one_of`.
-- [ORB-15934] — phase 0b: unknown-field refusal after the compatibility window.
+- [ORB-15934] — phase 0c: assigned the unknown-field refusal after the
+  compatibility window; archived without implementing it.
+- [ORB-31428] — backlog phase 0c follow-up to audit warning history and
+  refuse undeclared friction fields.
 - [ORB-15935] — phase 1: migrated auto-task and built the switch, enum, object
   and CLI-only parameter kinds.
 - [ORB-15936] — phase 2, drain and workspace claim.
@@ -1049,6 +1066,12 @@ migration phase.
 - [ORB-15942] — phase 5, routine control and search.
 - [ORB-15943] — verifies the authorization golden still catches placement and
   permission drift.
+- [ORB-24753] — fixed claimed-worker artifact-put routing after strict
+  operation parsing rejected the family-only action field.
+- [ORB-28222] — derived MCP enum values from operation declarations rather
+  than a separate per-tool table.
+- [ORB-28277] — corrected the migration cookbook's generated enum guidance.
+- [ORB-29169] — added declared schema fields to unknown-field refusals when no close match exists.
 - [ORB-16787] — declared the read-only codebase noun in the registry after
   phase 5, with its CLI and MCP surfaces derived from it.
 - [ORB-16957] — declared the agent scorecard registry behind the

@@ -3,10 +3,9 @@
 //! whole. Its recorded bytes stay the same, and an output recorded before
 //! its later fields existed still settles.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
@@ -17,6 +16,7 @@ use orbit_types::workflow::{
     ReviewTiming,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::review_gate_audit::Fixture;
 
@@ -291,18 +291,17 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
                 None,
             )
             .unwrap();
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &fixture.task_id,
-                TaskUpdateParams {
-                    job_run_id: Some(Some(run.run_id.clone())),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                None,
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &fixture.runtime,
+            &fixture.task_id,
+            TaskUpdateParams {
+                job_run_id: Some(Some(run.run_id.clone())),
+                ..Default::default()
+            },
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
         fixture.input["job_run_id"] = json!(run.run_id);
 
         fixture.admit();
@@ -329,10 +328,12 @@ crate::scenario_table!(
     admitted_output_keeps_its_recorded_shape_and_an_older_one_settles,
     admitted_output_keeps_its_recorded_shape_and_an_older_one_settles_scenario
 );
+
 crate::scenario_table!(
     not_applicable_and_preflight_outputs_keep_their_recorded_shape,
     not_applicable_and_preflight_outputs_keep_their_recorded_shape_scenario
 );
+
 crate::scenario_table!(
     a_run_captured_under_the_deprecated_switches_gates_as_it_captured,
     a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario

@@ -26,6 +26,7 @@
 //! rejected review never pushed, the failure hook carries the reviewer-fixed
 //! tip to the durable ref, and the next claim on another host resumes it.
 
+use orbit_core::app::task;
 use orbit_core::runtime::JobRuns;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
@@ -35,9 +36,13 @@ use orbit_types::workflow::{BaselineRedHold, CANDIDATE_HELD_EVENT};
 use super::*;
 
 const BRANCH: &str = "orbit/carried-candidate";
+
 const ORIGIN_URL: &str = "https://github.com/owner/repository.git";
+
 const SECOND: &str = "hm_second";
+
 const CARRIED: &str = "fn work() { carried(); }\n";
+
 /// The candidate an unrelated owner run under the follower leaf's id
 /// preserved; resuming it would be reading the wrong machine's run.
 const UNRELATED: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -330,7 +335,7 @@ fn an_uncarried_candidate_is_fresh_elsewhere_with_a_typed_reason() {
         claim_candidate(&second, &next).is_none(),
         "another host cannot fetch the candidate, so it implements fresh"
     );
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     let fresh = history
         .iter()
         .rev()
@@ -356,17 +361,16 @@ fn an_uncarried_candidate_is_fresh_elsewhere_with_a_typed_reason() {
 /// On-call returns a task its claim's failure blocked to the backlog, as the
 /// documented procedure for a follower's review failure does.
 fn returned_to_backlog(pair: &Pair, task: &str) {
-    pair.wire
-        .owner
-        .update_task_as_human(
-            task,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:on-call".into(),
-        )
-        .expect("back to the backlog");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task,
+        orbit_core::app::task::TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:on-call".into(),
+    )
+    .expect("back to the backlog");
 }
 
 fn owner_jobs(pair: &Pair) -> Arc<JobRuns> {
@@ -408,7 +412,7 @@ fn owner_run_named(pair: &Pair, run_id: &str, task: &str) {
             "task_id": task,
             "branch": "orbit/unrelated",
             "head_sha": UNRELATED,
-            "task_spec_digest": owner.get_task(task).unwrap().spec_digest(),
+            "task_spec_digest": task::get_task(owner, task).unwrap().spec_digest(),
         }),
     );
     orbit_core::app::run::write_run_state(owner, run_id, &state).unwrap();
@@ -463,10 +467,14 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
     let follower = host_checkout(&pair, &pair);
     let (_, leaf, head, carry) = committed_then_stopped(&pair, &follower, &base, true);
     assert_eq!(carry["carry"], "durable", "{carry}");
-    pair.wire
-        .owner
-        .requeue_blocked_task(&task, "keep claim A", false)
-        .unwrap();
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep claim A",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .unwrap();
 
     // B stamps its owner-local binding, then stops before candidate_resume.
     let (local, _) = owner_local_setup(&pair, &task);
@@ -483,11 +491,14 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
             },
         )
         .unwrap();
-    let report = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "local attempt stopped without a candidate", false)
-        .unwrap();
+    let report = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "local attempt stopped without a candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .unwrap();
 
     // C actually starts fresh; its source must agree with the public report.
     let (setup, resumed) = owner_local_run(&pair, &task);
@@ -527,10 +538,14 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
             },
         )
         .unwrap();
-    pair.wire
-        .owner
-        .requeue_blocked_task(&task, "use the claim route", false)
-        .unwrap();
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "use the claim route",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .unwrap();
     let drain = pair.run_drain();
     let next = pair.running_leaf(&drain, 1);
     let offered = claim_candidate(&pair, &next).expect("claim admission retains A");
@@ -540,9 +555,7 @@ fn a_candidateless_local_attempt_reports_distinct_requeue_routes() {
 
 /// The note of the owner's latest `candidate_resume` event for `task`.
 fn resume_note(pair: &Pair, task: &str) -> String {
-    pair.wire
-        .owner
-        .get_task_history(task)
+    task::get_task_history(&pair.wire.owner, task)
         .unwrap()
         .iter()
         .rev()
@@ -726,7 +739,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
     assert_eq!(handoff["decision"], "held_baseline_red", "{handoff}");
     assert_eq!(handoff["head_sha"], head.as_str(), "{handoff}");
     assert_eq!(pair.owner_status(task), "backlog", "the task is held");
-    let history = owner.get_task_history(task).unwrap();
+    let history = task::get_task_history(owner, task).unwrap();
     let entry = history
         .iter()
         .rev()
@@ -742,7 +755,7 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
         Some(held.text()),
         "the note is unchanged beside the decision"
     );
-    let comments = owner.get_task_comments(task).unwrap();
+    let comments = task::get_task_comments(owner, task).unwrap();
     let comment = comments
         .iter()
         .find(|comment| {
@@ -764,17 +777,16 @@ fn owner_run_held_on_red_base(pair: &Pair, task: &str, base: &str) -> (String, S
 /// red-base hold so admission hands the task out again.
 fn hold_superseded(pair: &Pair, task: &str) {
     for status in [TaskStatus::Blocked, TaskStatus::Backlog] {
-        pair.wire
-            .owner
-            .update_task_as_human(
-                task,
-                orbit_core::application::task::TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                "human:on-call".into(),
-            )
-            .expect("operator status change");
+        task::update_task_as_human(
+            &pair.wire.owner,
+            task,
+            orbit_core::app::task::TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            "human:on-call".into(),
+        )
+        .expect("operator status change");
     }
 }
 
@@ -889,7 +901,7 @@ fn a_red_base_hold_whose_push_is_refused_stays_host_local() {
         claim_candidate(&second, &next).is_none(),
         "another host cannot fetch the held candidate, so it implements fresh"
     );
-    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
     let fresh = history
         .iter()
         .rev()
@@ -960,10 +972,7 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
     );
     // [ORB-16770] The owner's task records the kept candidate, and the
     // owner's requeue reports that its next run continues it.
-    let recorded = pair
-        .wire
-        .owner
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&pair.wire.owner, &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == orbit_types::task::CLAIM_CANDIDATE_KEPT_EVENT)
@@ -973,11 +982,14 @@ fn a_requeued_claim_continues_its_published_branch_and_pull_request() {
         recorded.contains(&head) && recorded.contains(&branch) && recorded.contains("#41"),
         "the record names the commit, its branch and pull request: {recorded}"
     );
-    let requeued = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the reviewed candidate", false)
-        .expect("the owner requeues the blocked task");
+    let requeued = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the reviewed candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues the blocked task");
     let resumes = &requeued["resumes"];
     assert_eq!(resumes["source"], "claim", "{requeued:#}");
     assert_eq!(resumes["head_sha"], head.as_str(), "{requeued:#}");

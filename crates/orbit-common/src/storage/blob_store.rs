@@ -117,10 +117,7 @@ impl BlobStore {
     /// a lowercase SHA-256 digest is refused rather than sliced mid-character
     /// or joined into a path outside the store.
     fn blob_path(&self, sha256: &str) -> io::Result<PathBuf> {
-        let is_digest = sha256.len() == 64
-            && sha256
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let is_digest = orbit_types::identity::is_lower_sha256_hex(sha256);
         if !is_digest {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

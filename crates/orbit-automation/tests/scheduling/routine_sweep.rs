@@ -100,12 +100,15 @@ impl RoutineDispatch for FlakyDispatch {
         }
         self.delegate.submit(dir, job, actor, slot)
     }
+
     fn run_state(&self, dir: &Path, run_id: &str) -> Option<JobRunState> {
         self.delegate.run_state(dir, run_id)
     }
+
     fn run_owner_liveness(&self, dir: &Path, run_id: &str) -> RunOwnerLiveness {
         self.delegate.run_owner_liveness(dir, run_id)
     }
+
     fn host_orbit_build(&self) -> Option<String> {
         Some(self.build.borrow().clone())
     }
@@ -132,12 +135,15 @@ impl RoutineDispatch for InterleavingDispatch {
     fn submit(&self, dir: &Path, job: &str, actor: &str, slot: &str) -> Result<String, OrbitError> {
         self.delegate.submit(dir, job, actor, slot)
     }
+
     fn run_state(&self, dir: &Path, run_id: &str) -> Option<JobRunState> {
         self.delegate.run_state(dir, run_id)
     }
+
     fn run_owner_liveness(&self, dir: &Path, run_id: &str) -> RunOwnerLiveness {
         self.delegate.run_owner_liveness(dir, run_id)
     }
+
     fn host_orbit_build(&self) -> Option<String> {
         if !self.done.get() {
             self.done.set(true);
@@ -259,11 +265,9 @@ fn a_dispatch_that_exhausts_the_deadline_defers_the_following_workspace() {
         &store,
         &collection(vec![first, next]),
         &dispatch,
-        SweepOptions {
-            deadline: Some(deadline),
-            ..SweepOptions::default()
-        },
+        SweepOptions::default(),
         ts(2026, 1, 1, 0, 1, 0),
+        deadline,
     )
     .unwrap();
     assert_eq!(
@@ -347,6 +351,7 @@ fn interrupted_run_still_executing_keeps_the_forbid_slot_held() {
         &dispatch,
         SweepOptions::default(),
         ts(2026, 1, 1, 0, 6, 20),
+        super::sweep_deadline(),
     )
     .unwrap();
 
@@ -380,6 +385,7 @@ fn interrupted_run_that_genuinely_stopped_releases_the_forbid_slot() {
         &dispatch,
         SweepOptions::default(),
         ts(2026, 1, 1, 0, 6, 20),
+        super::sweep_deadline(),
     )
     .unwrap();
 
@@ -424,7 +430,15 @@ fn interrupted_run_with_unprobeable_owner_is_reclaimed_at_the_policy_timeout() {
             [recent.to_rfc3339()],
         )
         .expect("move cursor near now");
-    let reports = run_sweep_core(&store, &coll, &dispatch, SweepOptions::default(), now).unwrap();
+    let reports = run_sweep_core(
+        &store,
+        &coll,
+        &dispatch,
+        SweepOptions::default(),
+        now,
+        super::sweep_deadline(),
+    )
+    .unwrap();
 
     assert_eq!(reports[0].action, "fired");
     let seeded = fires(&store, "job")
@@ -546,6 +560,7 @@ fn catch_up_once_fires_one_makeup_and_skip_records_each_missed_slot() {
         &dispatch,
         SweepOptions::default(),
         now,
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(
@@ -610,6 +625,7 @@ fn catch_up_once_fires_one_makeup_and_skip_records_each_missed_slot() {
         &dispatch,
         SweepOptions::default(),
         now,
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(dispatch.submit_count(), 1);
@@ -664,6 +680,7 @@ fn overlap_forbid_holds_across_newer_skipped_slots() {
         &dispatch,
         SweepOptions::default(),
         ts(2026, 1, 1, 0, 20, 0),
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(dispatch.submit_count(), 0);
@@ -728,6 +745,7 @@ fn failed_fire_with_retry_budget_survives_skipped_slots() {
         &dispatch,
         SweepOptions::default(),
         ts(2026, 1, 1, 3, 30, 0),
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(reports[0].action, "retry_fired");
@@ -783,6 +801,7 @@ fn failed_fire_with_retry_budget_survives_skipped_slots() {
         &dispatch,
         SweepOptions::default(),
         ts(2026, 1, 1, 3, 30, 0),
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(dispatch.submit_count(), 0);
@@ -818,6 +837,7 @@ fn skip_records_a_bounded_batch_before_the_next_natural_fire() {
         &dispatch,
         SweepOptions::default(),
         now,
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(dispatch.submit_count(), 0);
@@ -852,6 +872,7 @@ fn skip_records_a_bounded_batch_before_the_next_natural_fire() {
         &dispatch,
         SweepOptions::default(),
         now,
+        super::sweep_deadline(),
     )
     .unwrap();
     assert_eq!(dispatch.submit_count(), 1);
@@ -925,6 +946,7 @@ fn temporal_and_same_kind_state_routines_on_one_target_still_skip_as_duplicates(
             &FakeDispatch::default(),
             SweepOptions::default(),
             ts(2026, 1, 1, 0, 0, 0),
+            super::sweep_deadline(),
         )
         .unwrap();
 
@@ -972,6 +994,7 @@ fn repeated_identical_failures_open_the_routine_breaker_until_a_trial_succeeds()
             &dispatch,
             SweepOptions::default(),
             at(minutes),
+            super::sweep_deadline(),
         )
         .expect("sweep");
         reports.into_iter().next().expect("one routine row")
@@ -1120,7 +1143,15 @@ fn in_flight_fire_prevents_trip_until_its_outcome_is_known() {
         .borrow_mut()
         .insert("in-flight".into(), RunOwnerLiveness::Alive);
 
-    run_sweep_core(&store, &coll, &dispatch, SweepOptions::default(), now).expect("sweep");
+    run_sweep_core(
+        &store,
+        &coll,
+        &dispatch,
+        SweepOptions::default(),
+        now,
+        super::sweep_deadline(),
+    )
+    .expect("sweep");
 
     assert!(
         store
@@ -1199,6 +1230,7 @@ fn bypass_fires_an_hourly_routine_between_slots_without_consuming_a_slot() {
             &dispatch,
             SweepOptions::default(),
             at(minutes),
+            super::sweep_deadline(),
         )
         .expect("sweep")
         .into_iter()
@@ -1352,6 +1384,7 @@ fn operator_reset_committed_mid_sweep_is_not_undone_by_the_stale_pass() {
         &dispatch,
         SweepOptions::default(),
         base + Duration::minutes(31),
+        super::sweep_deadline(),
     )
     .expect("sweep");
     assert!(dispatch.done.get(), "the interleave actually happened");
@@ -1389,6 +1422,7 @@ fn operator_bypass_committed_mid_sweep_still_fires_once_now() {
         &dispatch,
         SweepOptions::default(),
         base + Duration::minutes(31),
+        super::sweep_deadline(),
     )
     .expect("sweep");
     assert!(dispatch.done.get(), "the interleave actually happened");

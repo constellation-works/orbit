@@ -6,10 +6,9 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskActivityUpdate;
@@ -26,13 +25,15 @@ use serde_json::{Value, json};
 use super::Workspace;
 
 const HOST: &str = "dk-server-2";
+
 const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
+
 const RUN: &str = "jrun-post-deploy-fixture";
 
 fn backlog_task(workspace: &Workspace) -> Task {
-    workspace
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Readiness latency".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -44,8 +45,9 @@ fn backlog_task(workspace: &Workspace) -> Task {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 /// Apply one assessment carrying `post_deploy` through the routine
@@ -135,17 +137,16 @@ fn show(workspace: &Workspace, task: &Task) -> Value {
 }
 
 fn record(workspace: &Workspace, task: &Task, comment: &str) -> Result<(), OrbitError> {
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some(comment.into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .map(|_| ())
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some(comment.into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .map(|_| ())
 }
 
 fn a_post_deploy_finding_is_recorded_without_holding_admission() {
@@ -153,7 +154,7 @@ fn a_post_deploy_finding_is_recorded_without_holding_admission() {
     let task = backlog_task(&workspace);
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["post_deploy"]["requirements"],
@@ -184,9 +185,9 @@ fn a_post_deploy_finding_is_recorded_without_holding_admission() {
 
 fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
     let workspace = Workspace::new();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Dashboard routing".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -202,8 +203,9 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let typed = json!([{
         "criterion": 1, "host": HOST, "command": COMMAND,
         "evidence": "Only the deployed dashboard on the host can route to a second host.",
@@ -235,7 +237,7 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
     ]);
     let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["post_deploy"]["requirements"],
@@ -255,9 +257,9 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
 
 fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
     let workspace = Workspace::new();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Dashboard host routing".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -275,8 +277,9 @@ fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let typed = json!([{
         "criterion": 1, "host": HOST, "command": COMMAND,
         "evidence": "Only the deployed dashboard on the host can route to a second host.",
@@ -298,7 +301,7 @@ fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
     ]);
     let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     let warnings = audit["assessment"]["utility_warnings"].to_string();
     assert!(
@@ -313,9 +316,9 @@ fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
 
 fn a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delivery_criterion() {
     let workspace = Workspace::new();
-    let task = workspace
-        .runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
             title: "Dashboard host routing".into(),
             description: "Repair the README fixture.".into(),
             acceptance_criteria: vec![
@@ -338,8 +341,9 @@ fn a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delive
             complexity: TaskComplexity::Low,
             context_files: vec!["file:README.md".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let typed = json!([
         {
             "criterion": 1, "host": HOST, "command": COMMAND,
@@ -376,7 +380,7 @@ fn a_mixed_multi_host_warning_with_oxford_comma_keeps_holding_for_its_pre_delive
     ]);
     let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
     assert_eq!(applied["status"], "succeeded", "{applied}");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     let warnings = audit["assessment"]["utility_warnings"].to_string();
     assert!(
@@ -421,23 +425,19 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
     )
     .unwrap();
 
-    let refused = workspace
-        .runtime
-        .settle_externally_merged_task(&task.id)
+    let refused = task::settle_externally_merged_task(&workspace.runtime, &task.id)
         .expect_err("an external merge cannot discharge an owed host measurement");
     assert!(
         refused.to_string().contains("post-deploy met record"),
         "{refused}"
     );
     assert!(
-        workspace
-            .runtime
-            .settle_externally_merged_tasks()
+        task::settle_externally_merged_tasks(&workspace.runtime)
             .unwrap()
             .is_empty()
     );
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Review
     );
 
@@ -461,18 +461,17 @@ fn an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it(
 
     // An agent's comment of the same shape records nothing; an operator's
     // record needs evidence and an owed criterion.
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                comment: Some("post-deploy: met 2\nThe agent says it is fast.".into()),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some("gpt-6.1-sol".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            comment: Some("post-deploy: met 2\nThe agent says it is fast.".into()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("gpt-6.1-sol".into()),
+    )
+    .unwrap();
     assert!(record(&workspace, &task, "post-deploy: met 2").is_err());
     assert!(record(&workspace, &task, "post-deploy: met 1\nMeasured.").is_err());
     assert_eq!(show(&workspace, &task)["owed_criteria"][0]["state"], "owed");
@@ -590,7 +589,7 @@ fn unreadable_newest_post_deploy_history_refuses_completion_and_show() {
         );
     }
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Review
     );
 }
@@ -599,20 +598,19 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
     let workspace = Workspace::new();
     let task = backlog_task(&workspace);
     let post_deploy = "After deploy, run the live evaluation with `orbit.pipeline.invoke`.";
-    let task = workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                acceptance_criteria: Some(vec![
-                    "The readiness handler issues one store read.".into(),
-                    post_deploy.into(),
-                ]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    let task = task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            acceptance_criteria: Some(vec![
+                "The readiness handler issues one store read.".into(),
+                post_deploy.into(),
+            ]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
     RunLifecycle::admit_task_for_workflow(
@@ -633,21 +631,20 @@ fn post_deploy_operator_measurements_do_not_hold_candidate_admission() {
     // The same operator tool in an ordinary criterion must still hold the
     // candidate: typing criterion 2 never exempts criterion 1. Successful
     // admission moved this task in progress; return it for reassessment.
-    let task = workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                acceptance_criteria: Some(vec![
-                    "Run the live evaluation with `orbit.pipeline.invoke`.".into(),
-                    post_deploy.into(),
-                ]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    let task = task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            acceptance_criteria: Some(vec![
+                "Run the live evaluation with `orbit.pipeline.invoke`.".into(),
+                post_deploy.into(),
+            ]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     let applied = apply(&workspace, &task, latency_after_deploy());
     assert_eq!(applied["status"], "succeeded", "{applied}");
     let error = RunLifecycle::admit_task_for_workflow(
@@ -703,21 +700,18 @@ fn stopped_delivery_owing_measurement(workspace: &Workspace) -> Task {
         .jobs
         .finalize_job_run(&run.run_id, JobRunState::Success, Utc::now(), None)
         .unwrap();
-    let task = workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                job_run_id: Some(Some(run.run_id.clone())),
-                execution_summary: Some(
-                    "Candidate delivered; host measurement remains owed.".into(),
-                ),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some("gpt-6.1-sol".into()),
-        )
-        .unwrap();
+    let task = task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            job_run_id: Some(Some(run.run_id.clone())),
+            execution_summary: Some("Candidate delivered; host measurement remains owed.".into()),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("gpt-6.1-sol".into()),
+    )
+    .unwrap();
     HostEnvironment::admit_owed_criteria(
         &orbit_core::test_support::EngineHost::new(&workspace.runtime),
         &task.id,
@@ -746,44 +740,46 @@ fn attempt_completion(
                 }),
             )
             .map(|_| ()),
-        CompletionBoundary::Approval => runtime.approve_task(&task.id, None, None).map(|_| ()),
+        CompletionBoundary::Approval => {
+            task::approve_task(runtime, &task.id, None, None).map(|_| ())
+        }
         CompletionBoundary::Desktop => {
             let mut session = ToolSessionContext::default();
             session
                 .effective_capabilities
                 .insert(McpCapability::Operator);
-            let revision = runtime.desktop_task_snapshot(&task.id, &session)?.revision;
-            runtime
-                .desktop_task_write(
-                    DesktopTaskRequest {
-                        request_id: format!("complete-{revision}"),
-                        operation: DesktopTaskOperation::Review {
-                            id: task.id.clone(),
-                            expected_revision: revision,
-                            verdict: DesktopReviewVerdict {
-                                decision: DesktopReviewDecision::Accept,
-                                rationale: "Candidate reviewed.".into(),
-                                criteria: task
-                                    .acceptance_criteria
-                                    .iter()
-                                    .map(|criterion| DesktopCriterionOutcome {
-                                        criterion: criterion.clone(),
-                                        met: true,
-                                        evidence: vec!["execution_summary".into()],
-                                    })
-                                    .collect(),
-                                evidence: vec!["execution_summary".into()],
-                                expected_run_id: task.job_run_id.clone(),
-                                expected_head: None,
-                            },
-                            complete: true,
+            let revision = task::desktop_task_snapshot(runtime, &task.id, &session)?.revision;
+            task::desktop_task_write(
+                runtime,
+                DesktopTaskRequest {
+                    request_id: format!("complete-{revision}"),
+                    operation: DesktopTaskOperation::Review {
+                        id: task.id.clone(),
+                        expected_revision: revision,
+                        verdict: DesktopReviewVerdict {
+                            decision: DesktopReviewDecision::Accept,
+                            rationale: "Candidate reviewed.".into(),
+                            criteria: task
+                                .acceptance_criteria
+                                .iter()
+                                .map(|criterion| DesktopCriterionOutcome {
+                                    criterion: criterion.clone(),
+                                    met: true,
+                                    evidence: vec!["execution_summary".into()],
+                                })
+                                .collect(),
+                            evidence: vec!["execution_summary".into()],
+                            expected_run_id: task.job_run_id.clone(),
+                            expected_head: None,
                         },
+                        complete: true,
                     },
-                    None,
-                    None,
-                    &session,
-                )
-                .map(|_| ())
+                },
+                None,
+                None,
+                &session,
+            )
+            .map(|_| ())
         }
         CompletionBoundary::Activity => RunLifecycle::update_task_from_activity(
             &orbit_core::test_support::EngineHost::new(runtime),
@@ -810,11 +806,11 @@ fn attempt_completion(
         )
         .map(|_| ()),
         CompletionBoundary::FinalRecovery => {
-            let current = runtime.get_task(&task.id)?;
+            let current = task::get_task(runtime, &task.id)?;
             let request = FinalRecoveryRequest {
                 task_id: task.id.clone(),
                 run_id: task.job_run_id.clone().unwrap(),
-                observed: runtime.final_recovery_revision(&current)?,
+                observed: task::final_recovery_revision(runtime, &current)?,
                 repo_root: workspace.repo.clone(),
                 base_ref: "main".into(),
                 completion: FinalRecoveryCompletion::Done,
@@ -825,7 +821,7 @@ fn attempt_completion(
                 "evidence_commit": workspace.git(&["rev-parse", "HEAD"]),
                 "rationale": "Delivered on base.",
             });
-            let outcome = runtime.apply_final_recovery(&request, Some(&decision))?;
+            let outcome = task::apply_final_recovery(runtime, &request, Some(&decision))?;
             assert!(
                 matches!(
                     outcome,
@@ -848,8 +844,8 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
         if state == "failed" {
             record(&workspace, &task, "post-deploy: failed 2\np95 was 180 ms.").unwrap();
         }
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
-        let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
         let error = attempt_completion(&workspace, &task, boundary)
             .expect_err("completion must preserve owed or failed criteria");
         assert!(
@@ -860,11 +856,11 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
         assert_eq!(shown["status"], "review", "{boundary:?}");
         assert_eq!(shown["owed_criteria"][0]["state"], state);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
         assert_eq!(
-            workspace.runtime.get_task_comments(&task.id).unwrap(),
+            task::get_task_comments(&workspace.runtime, &task.id).unwrap(),
             comments
         );
     }
@@ -882,18 +878,23 @@ fn completion_requires_operator_measurement(boundary: CompletionBoundary) {
 fn agent_done_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::AgentTool);
 }
+
 fn approval_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Approval);
 }
+
 fn desktop_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Desktop);
 }
+
 fn activity_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Activity);
 }
+
 fn automation_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::Automation);
 }
+
 fn final_recovery_completion_requires_operator_measurement() {
     completion_requires_operator_measurement(CompletionBoundary::FinalRecovery);
 }
@@ -914,46 +915,44 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
         "agents cannot request the human force override"
     );
     assert!(
-        workspace
-            .runtime
-            .force_update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Done),
-                    ..Default::default()
-                },
-                Some("codex".into()),
-                Some("gpt-6.1-sol".into())
-            )
-            .is_err(),
-        "an agent identity cannot bypass the measurement precondition"
-    );
-    workspace
-        .runtime
-        .force_update_task_with_identity(
+        task::force_update_task_with_identity(
+            &workspace.runtime,
             &task.id,
             TaskUpdateParams {
                 status: Some(TaskStatus::Done),
                 ..Default::default()
             },
-            None,
-            None,
+            Some("codex".into()),
+            Some("gpt-6.1-sol".into())
         )
-        .unwrap();
+        .is_err(),
+        "an agent identity cannot bypass the measurement precondition"
+    );
+    task::force_update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(show(&workspace, &task)["status"], "done");
     assert_eq!(show(&workspace, &task)["owed_criteria"][0]["state"], "owed");
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     assert!(history.iter().any(|entry| entry.event == "forced"
         && entry.from_status == Some(TaskStatus::Review)
         && entry.to_status == Some(TaskStatus::Done)));
 
     // Recovery must record the terminal refusal even though the forced task
     // still owes the measurement. It must not attempt completion again.
-    let current = workspace.runtime.get_task(&task.id).unwrap();
+    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
     let request = FinalRecoveryRequest {
         task_id: task.id.clone(),
         run_id: "jrun-terminal-owed-recovery".into(),
-        observed: workspace.runtime.final_recovery_revision(&current).unwrap(),
+        observed: task::final_recovery_revision(&workspace.runtime, &current).unwrap(),
         repo_root: workspace.repo.clone(),
         base_ref: "main".into(),
         completion: FinalRecoveryCompletion::Done,
@@ -964,17 +963,15 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
         "evidence_commit": workspace.git(&["rev-parse", "HEAD"]),
         "rationale": "Delivered on base.",
     });
-    let outcome = workspace
-        .runtime
-        .apply_final_recovery(&request, Some(&decision))
-        .unwrap();
+    let outcome =
+        task::apply_final_recovery(&workspace.runtime, &request, Some(&decision)).unwrap();
     assert!(
         matches!(outcome, FinalRecoveryOutcome::Refused { ref reason } if reason.contains("already done")),
         "{outcome:?}"
     );
     assert_eq!(show(&workspace, &task)["status"], "done");
     assert_eq!(show(&workspace, &task)["owed_criteria"][0]["state"], "owed");
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     assert!(
         comments
             .iter()
@@ -982,14 +979,11 @@ fn human_force_completion_is_audited_without_fabricating_a_measurement() {
                 && comment.message.contains("outcome=refused")
                 && comment.message.contains("already done"))
     );
-    let history = workspace.runtime.get_task_history(&task.id).unwrap();
+    let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
     assert!(history.iter().any(|entry| matches!(&entry.decision,
         Some(orbit_types::task::TaskDecision::FinalRecovery { run_id, .. }) if run_id == &request.run_id)));
     assert_eq!(
-        workspace
-            .runtime
-            .apply_final_recovery(&request, Some(&decision))
-            .unwrap(),
+        task::apply_final_recovery(&workspace.runtime, &request, Some(&decision)).unwrap(),
         outcome
     );
 }

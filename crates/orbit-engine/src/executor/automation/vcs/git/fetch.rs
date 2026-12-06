@@ -36,12 +36,31 @@ struct WorktreeSetupFetchLimits {
 
 enum WorktreeFetchLockError {
     Lock(io::Error),
-    Fetch(OrbitError),
+    Fetch(Box<FetchError>),
 }
 
 impl From<io::Error> for WorktreeFetchLockError {
     fn from(error: io::Error) -> Self {
         Self::Lock(error)
+    }
+}
+
+enum FetchError {
+    Transient(OrbitError),
+    Other(OrbitError),
+}
+
+impl FetchError {
+    fn into_error(self) -> OrbitError {
+        match self {
+            Self::Transient(error) | Self::Other(error) => error,
+        }
+    }
+}
+
+impl From<OrbitError> for FetchError {
+    fn from(error: OrbitError) -> Self {
+        Self::Other(error)
     }
 }
 
@@ -83,13 +102,18 @@ pub(crate) fn fetch_remote_base_within(
         )?;
         let remaining = deadline
             .checked_duration_since(Instant::now())
-            .ok_or_else(|| {
-                OrbitError::Execution(
-                    "prepared_base_refresh_refused: fresh preparation deadline exhausted"
-                        .to_string(),
-                )
-            })?;
+            .ok_or_else(|| OrbitError::GitDeadlineExhausted)?;
         let options = orbit_common::fs::file_lock::FileLockOptions::default();
+        #[cfg(feature = "test-support")]
+        let options = WORKTREE_SETUP_FETCH_LIMITS.with(|slot| match slot.get() {
+            Some(limits) => FileLockOptions {
+                timeout: limits.lock_wait,
+                ..options
+            },
+            None => options,
+        });
+        let deadline_caps_wait = remaining <= options.timeout;
+        let entered = Cell::new(false);
         // Use the very same shared fetch lock, with its acquisition also
         // capped by the preparation's remaining deadline.
         return orbit_common::fs::io::with_exclusive_file_lock_options(
@@ -99,11 +123,26 @@ pub(crate) fn fetch_remote_base_within(
                 timeout: remaining.min(options.timeout),
                 ..options
             },
-            || fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit.min(remaining)),
-        );
+            || {
+                entered.set(true);
+                fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit.min(remaining))
+                    .map_err(FetchError::into_error)
+            },
+        )
+        .map_err(|error| {
+            if !entered.get()
+                && deadline_caps_wait
+                && matches!(error, OrbitError::FileLockTimeout(_))
+            {
+                OrbitError::GitDeadlineExhausted
+            } else {
+                error
+            }
+        });
     }
     with_git_fetch_lock(process_env, repo_root, || {
         fetch_remote_base_locked(process_env, repo_root, &branch, hold_limit)
+            .map_err(FetchError::into_error)
     })
 }
 
@@ -112,7 +151,7 @@ fn fetch_remote_base_locked(
     repo_root: &Path,
     branch: &str,
     hold_limit: Duration,
-) -> Result<(), OrbitError> {
+) -> Result<(), FetchError> {
     let spec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
     let held_since = Instant::now();
     let mut last_stderr = String::new();
@@ -126,18 +165,18 @@ fn fetch_remote_base_locked(
                         "{TRANSIENT_FAILURE_MARKER} remote base fetch hit the {}ms fetch-lock hold limit after {attempt} attempts: {error}",
                         hold_limit.as_millis()
                     );
-                    match error {
+                    FetchError::Transient(match error {
                         OrbitError::ExecutionTimeout { timeout_ms, .. } => {
                             timeout_recovery_error(timeout_ms, message)
                         }
                         _ => OrbitError::Execution(message),
-                    }
+                    })
                 }
-                None => OrbitError::Execution(format!(
+                None => FetchError::Other(OrbitError::Execution(format!(
                     "failed to fetch remote base 'origin/{branch}' in '{}': fetch-lock hold limit of {}ms reached: {last_stderr}",
                     repo_root.display(),
                     hold_limit.as_millis()
-                )),
+                ))),
             });
         }
         let outcome = {
@@ -176,11 +215,11 @@ fn fetch_remote_base_locked(
                     "{TRANSIENT_FAILURE_MARKER} remote base fetch failed after {} attempts: {error}",
                     attempt + 1
                 );
-                return Err(if outcome.timed_out {
+                return Err(FetchError::Transient(if outcome.timed_out {
                     timeout_recovery_error(outcome.timeout_ms, message)
                 } else {
                     OrbitError::Execution(message)
-                });
+                }));
             }
             tracing::warn!(attempt, branch, %error, "retrying remote base fetch after transport failure");
             last_transport_error = Some(error);
@@ -204,10 +243,10 @@ fn fetch_remote_base_locked(
         break;
     }
 
-    Err(OrbitError::Execution(format!(
+    Err(FetchError::Other(OrbitError::Execution(format!(
         "failed to fetch remote base 'origin/{branch}' in '{}': {last_stderr}",
         repo_root.display()
-    )))
+    ))))
 }
 
 /// Match transport diagnostics narrowly: an access refusal may also mention
@@ -346,15 +385,15 @@ fn fetch_remote_base_for_worktree_setup(
     options.warn_after = options.warn_after.min(lock_wait);
     let result = with_exclusive_file_lock_options(&lock_target, "git fetch", options, || {
         fetch_remote_base_locked(process_env, repo_root, branch, hold_limit)
-            .map_err(WorktreeFetchLockError::Fetch)
+            .map_err(|error| WorktreeFetchLockError::Fetch(Box::new(error)))
     });
 
     match result {
         Ok(()) => Ok(()),
-        Err(WorktreeFetchLockError::Fetch(error)) if is_marked_transient_fetch_error(&error) => {
-            Err(origin_unavailable_refusal(error))
-        }
-        Err(WorktreeFetchLockError::Fetch(error)) => Err(error),
+        Err(WorktreeFetchLockError::Fetch(error)) => match *error {
+            FetchError::Transient(error) => Err(origin_unavailable_refusal(error)),
+            FetchError::Other(error) => Err(error),
+        },
         Err(WorktreeFetchLockError::Lock(error))
             if is_git_fetch_lock_timeout(&error)
                 && origin_probe_confirms_transport_failure(process_env, repo_root, branch) =>
@@ -399,15 +438,6 @@ fn origin_probe_confirms_transport_failure(
         Ok(outcome) if outcome.success => false,
         Ok(outcome) => is_git_transport_failure(&outcome.stderr),
         Err(_) => false,
-    }
-}
-
-fn is_marked_transient_fetch_error(error: &OrbitError) -> bool {
-    match error {
-        OrbitError::Execution(message) | OrbitError::ExecutionTimeout { message, .. } => {
-            message.contains(TRANSIENT_FAILURE_MARKER)
-        }
-        _ => false,
     }
 }
 

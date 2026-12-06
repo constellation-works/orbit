@@ -70,6 +70,7 @@ pub const RESOURCE_HISTORY_DELIVERIES_PER_KEY: usize = 200;
 
 /// Cores above which a no-diff delivery's minute looks like build work.
 pub const BUILD_LIKE_CORES: f64 = 1.0;
+
 /// Consecutive minutes above [`BUILD_LIKE_CORES`] that flag a no-diff delivery.
 pub const BUILD_LIKE_MINUTES: usize = 2;
 

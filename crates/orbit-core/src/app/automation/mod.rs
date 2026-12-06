@@ -14,6 +14,8 @@
 //!
 //! The flows beside those commands are the Core composition of source facts,
 //! existing lifecycle actions and evidence.
+//!
+//! Tier: core. Names: task, run.
 
 mod after_landing;
 
@@ -41,6 +43,8 @@ mod job_port;
 
 pub(crate) mod members;
 
+mod notice_port;
+
 mod operation;
 
 mod ownership;
@@ -62,6 +66,8 @@ mod read;
 mod recovery;
 
 mod reset;
+
+mod resident_port;
 
 mod review_port;
 
@@ -104,6 +110,7 @@ pub(crate) use inspect::{
     wedged_delivery_consumers,
 };
 pub(crate) use job_port::JobPort;
+pub(crate) use notice_port::AutomationNoticePort;
 pub(crate) use ownership::resolve as resolve_delivery_ownership;
 pub(crate) use pilot_presence::task_pilot_warning;
 pub(crate) use pilot_reservation::reserve as reserve_pilot_run_tasks;
@@ -115,6 +122,9 @@ pub(crate) use provider::{
 pub(crate) use recovery::recover_auto_task;
 pub(crate) use reset::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
+};
+pub(crate) use resident_port::{
+    AutomationResidentPort, DueMandate, MandateDue, MandateEvaluationMode,
 };
 pub(crate) use review_port::AutomationReviewPort;
 pub(crate) use source_cache::SourceCache;
@@ -200,29 +210,12 @@ impl Outcome {
     }
 }
 
-/// Why an automation command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct AutomationApp;
 
 impl App for AutomationApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         match command {
@@ -235,7 +228,7 @@ impl App for AutomationApp {
         }
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Operation(verb, input) => Outcome::Value(tool_call::run(
                 core,

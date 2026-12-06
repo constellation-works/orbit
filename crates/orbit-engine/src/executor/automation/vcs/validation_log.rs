@@ -28,8 +28,7 @@ pub(super) struct FailureLog<'a> {
     /// Every failing test also fails on the base.
     pub(super) known_red: bool,
     /// A failure that never reached the network is typed `transient` rather
-    /// than falling through to the run's own kind. Only a claimed leaf
-    /// applies the branch.
+    /// than falling through to the run's own kind.
     pub(super) network_transient: bool,
 }
 
@@ -68,6 +67,7 @@ impl FailureLog<'_> {
                 }))),
             ),
             ("network_retries".to_string(), json!(run.network_retries)),
+            ("network_evidence".to_string(), json!(run.network_evidence)),
             ("timing".to_string(), json!(run.timing)),
             ("summary".to_string(), json!(run.summary)),
             (

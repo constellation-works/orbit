@@ -64,19 +64,24 @@ printed as file:line: rule: message, and any breach exits 1.
 Fixes (`--fix`): each PATH is a file, or a directory that stands for the `.rs`
 files `tracked_sources()` selects beneath it (tracked or new, not ignored, not
 under `target/`). A PATH that is neither exits 2 with a one-line error naming
-it, before any file is rewritten. Each file-scope use block is rewritten into the R27 groups,
-in order, one blank line apart, each group sorted as rustfmt (style edition
-2024) sorts a run; each item keeps its comments and attributes. A block with
-a comment that a blank line parts from every item is left alone and named on
-stderr. A block with a shared declaration line, an outer doc comment that
-trails a declaration (it documents the item after it) or a multiline comment
-crossing a declaration boundary is also left intact and named on stderr; a
-multiline comment within one item is not such a crossing. With `--mod-block`,
-each run of `mod x;` declarations that only blank lines part is closed up and sorted by name, as rustfmt sorts it; a run with a
-`#[macro_use]` module is left alone. Nothing else changes, a second run
-changes nothing, and a file that says @generated is skipped. A file is replaced
-only after its fixed text is written in full, with its permissions kept; when
-the write fails the file is unchanged and the run exits 1.
+it, before any file is rewritten. Each file-scope use block is rewritten into
+the R27 groups, in order, one blank line apart, each group sorted as rustfmt
+(style edition 2024) sorts a run; each item keeps its comments and attributes.
+A rewritten block with a non-blank line directly above it (an item, a `mod x;`
+line or module documentation) gets one blank line between them, so the regroup
+leaves no R12 finding on the block's first line. A block with a comment that a
+blank line parts from every item is left alone and named on stderr. A block
+with a shared declaration line, an outer doc comment that trails a declaration
+(it documents the item after it) or a multiline comment crossing a declaration
+boundary is also left intact and named on stderr; a multiline comment within
+one item is not such a crossing. With `--mod-block`, each run of `mod x;`
+declarations that only blank lines part is closed up and sorted by name, as
+rustfmt sorts it; a run with a `#[macro_use]` module is left alone. Apart from
+that blank line, nothing else changes: a block the fixer leaves unchanged gets
+no blank line, a second run changes nothing, and a file that says @generated is
+skipped. A file is replaced only after its fixed text is written in full, with
+its permissions kept; when the write fails the file is unchanged and the run
+exits 1.
 
 Known limits, left to review:
 - R1 reads names, so it cannot tell an irregular plural (`children`) from a
@@ -119,6 +124,9 @@ FN_HEAD = re.compile(
 IMPL_HEAD = re.compile(r"^((unsafe|default)\s+)*impl\b")
 MOD_HEAD = re.compile(r"^(pub(\([^)]*\))?\s+)?mod\s+(r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
 USE_HEAD = re.compile(r"^(pub(\([^)]*\))?\s+)?use\b")
+RAW_STRING = re.compile(r'(?:b|c)?r(#*)"')
+PLAIN_STRING = re.compile(r'(?:b|c)?"')
+CHAR_LITERAL = re.compile(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 
 
 class Line:
@@ -227,7 +235,7 @@ def lex(text):
             pos = scan
             continue
         boundary = pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_")
-        raw = re.match(r'(?:b|c)?r(#*)"', text[pos:]) if boundary else None
+        raw = RAW_STRING.match(text, pos) if boundary else None
         if raw:
             hashes = raw.group(1)
             close = text.find('"' + hashes, pos + len(raw.group(0)))
@@ -238,7 +246,7 @@ def lex(text):
                     emit('"' if at in (pos, end - 1) else " ", at)
             pos = end
             continue
-        plain = re.match(r'(?:b|c)?"', text[pos:]) if boundary or char == '"' else None
+        plain = PLAIN_STRING.match(text, pos) if boundary or char == '"' else None
         if plain:
             scan = pos + len(plain.group(0))
             while scan < length and text[scan] != '"':
@@ -252,7 +260,7 @@ def lex(text):
             continue
         if char == "'" or (char == "b" and nxt == "'" and boundary):
             start = pos + (1 if char == "b" else 0)
-            char_lit = re.match(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'", text[start:])
+            char_lit = CHAR_LITERAL.match(text, start)
             if char_lit:
                 end = start + len(char_lit.group(0))
                 for at in range(pos, end):
@@ -907,6 +915,10 @@ def fix_text(path, text, mod_block):
             print(f"{path}:{block[0][0] + 1}: R27: not fixed; a comment stands apart from the "
                   "use items", file=sys.stderr)
             continue
+        if block[0][0] and not lines[block[0][0] - 1].is_blank():
+            # The regroup changes the block's first line, which the diff gate keys recorded
+            # R12 debt on. A blank line above leaves no R12 finding there to re-key.
+            replacement = [""] + replacement
         edits.append((block[0][0], block[-1][2], replacement))
     if mod_block:
         for run in mod_runs(lines):

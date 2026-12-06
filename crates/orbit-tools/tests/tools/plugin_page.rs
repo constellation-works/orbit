@@ -1,8 +1,6 @@
 //! `spec.web.pages[]` at load: what `orbit plugin validate` and install
 //! refuse by page, what the digest covers, and how the serving loader keeps
 //! a failed page on the page (docs/design/plugin-pages/2_design.md §1).
-#![allow(missing_docs)]
-#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use orbit_tools::plugin::{
     MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_NAME_BYTES,

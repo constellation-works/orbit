@@ -1,21 +1,16 @@
 use orbit_common::{OrbitError, tracing};
-use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
 use orbit_types::workflow::Provider;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::credential_paths::{
-    USER_KEYCHAINS_SUBPATH, cargo_home_dir, credential_read_denies, non_empty_env_path,
+    CARGO_PACKAGE_CACHE_LOCK_FILES, CARGO_WRITABLE_CACHE_SUBDIRS, USER_KEYCHAINS_SUBPATH,
+    cargo_home_dir, credential_read_denies, non_empty_env_path, profile_grants_write,
 };
 
 /// Host scratch trees every confined process may write.
 const HOST_SCRATCH_WRITE_ROOTS: [&str; 3] = ["/tmp", "/private/tmp", "/private/var/folders"];
-
-/// Subdirectories of `$CARGO_HOME` a sandboxed build must be able to write.
-const CARGO_WRITABLE_CACHE_SUBDIRS: &[&str] = &["registry", "git"];
-
-/// `$CARGO_HOME` lock files a sandboxed build must be able to create and take.
-const CARGO_PACKAGE_CACHE_LOCK_FILES: &[&str] = &[".package-cache", ".package-cache-mutate"];
 
 /// Env inputs that influence per-provider state-directory allowances in the
 /// compiled SBPL profile. The public compiler resolves them from the host
@@ -121,9 +116,21 @@ pub fn compile_macos_sandbox_profile(
     rules: &ResolvedFsProfile,
     provider: &str,
 ) -> Result<String, OrbitError> {
+    compile_macos_scoped_sandbox_profile(env, rules, provider, None)
+}
+
+/// Compile a Seatbelt profile with workspace policy grants checked separately
+/// from host-owned grants.
+pub fn compile_macos_scoped_sandbox_profile(
+    env: &orbit_common::Env,
+    rules: &ResolvedFsProfile,
+    provider: &str,
+    scope: Option<&WorkspaceWriteScope>,
+) -> Result<String, OrbitError> {
     compile_macos_sandbox_profile_with_env(
         rules,
         provider,
+        scope,
         SandboxCompileEnv {
             home: env.home(),
             codex_home: env.codex_home(),
@@ -138,9 +145,49 @@ pub fn compile_macos_sandbox_profile(
     )
 }
 
+/// Implicit write locations in a Seatbelt profile for a plugin backend.
+pub fn macos_plugin_implicit_write_paths(
+    env: &orbit_common::Env,
+    candidate: &Path,
+    grants_write: bool,
+) -> Vec<PathBuf> {
+    let home = env.home();
+    let mut paths = HOST_SCRATCH_WRITE_ROOTS.map(PathBuf::from).to_vec();
+    paths.push(PathBuf::from("/dev"));
+    if let Some(home_path) = non_empty_env_path(home) {
+        paths.push(home_path.join("Library/Caches"));
+        paths.push(home_path.join(".orbit/state/logs"));
+        if non_empty_env_path(env.claude_config_dir()).is_none()
+            && let Ok(relative) = candidate.strip_prefix(&home_path)
+            && relative.parent() == Some(Path::new(""))
+            && let Some(name) = relative.to_str()
+            && (matches!(name, ".claude.json" | ".claude.json.lock")
+                || name.starts_with(".claude.json.tmp."))
+        {
+            paths.push(candidate.to_path_buf());
+        }
+    }
+    paths.extend(super::provider_dirs::provider_state_dirs(
+        home,
+        env.codex_home(),
+        env.claude_config_dir(),
+        env.grok_home(),
+    ));
+    if grants_write && let Some(cargo_home) = cargo_home_dir(home, env.cargo_home()) {
+        paths.extend(
+            CARGO_WRITABLE_CACHE_SUBDIRS
+                .iter()
+                .chain(CARGO_PACKAGE_CACHE_LOCK_FILES)
+                .map(|name| cargo_home.join(name)),
+        );
+    }
+    paths
+}
+
 fn compile_macos_sandbox_profile_with_env(
     rules: &ResolvedFsProfile,
     provider: &str,
+    scope: Option<&WorkspaceWriteScope>,
     env: SandboxCompileEnv<'_>,
 ) -> Result<String, OrbitError> {
     let SandboxCompileEnv {
@@ -278,7 +325,7 @@ fn compile_macos_sandbox_profile_with_env(
         }
         out.push_str(&format!(
             "(allow file-write* {})\n",
-            super::sbpl_filter::sbpl_filter_for_allow_rule(rule)
+            super::sbpl_filter::sbpl_filter_for_allow_rule(rule, scope)?
         ));
     }
     emit_denied_ancestor_pins(rules, &mut out)?;
@@ -395,7 +442,8 @@ fn emit_provider_credential_read_reallow(provider: &str, home: Option<&OsStr>, o
     let Some(home) = non_empty_env_path(home) else {
         return;
     };
-    let keychains = crate::physical_with_missing_tail(&home.join(USER_KEYCHAINS_SUBPATH));
+    let keychains =
+        crate::path_identity::physical_with_missing_tail(&home.join(USER_KEYCHAINS_SUBPATH));
     out.push_str(&format!(
         "(allow file-read* (subpath \"{}\"))\n",
         super::sbpl_filter::sbpl_escape(&keychains.display().to_string())
@@ -411,7 +459,7 @@ fn emit_default_credential_read_denies(
     out: &mut String,
 ) {
     for deny in credential_read_denies(home, cargo_home) {
-        let path = crate::physical_with_missing_tail(&deny.path)
+        let path = crate::path_identity::physical_with_missing_tail(&deny.path)
             .display()
             .to_string();
         if deny.file {
@@ -420,13 +468,6 @@ fn emit_default_credential_read_denies(
             emit_read_deny_subpath(&path, out);
         }
     }
-}
-
-/// Whether the resolved profile grants any write at all. A profile whose
-/// `modify` rules are all negated confines the CLI to a read-only filesystem,
-/// and no convenience grant may quietly turn it into a writer.
-fn profile_grants_write(rules: &ResolvedFsProfile) -> bool {
-    rules.modify.iter().any(|rule| !rule.starts_with('!'))
 }
 
 /// Deny writes to each existing writable ancestor entry of a `modify` deny.
@@ -695,7 +736,7 @@ pub fn append_macos_network_access(profile: &mut String, access: MacosNetworkAcc
 /// `/private/var` path even when a caller supplied `/var`.
 pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
     for path in subpaths {
-        let physical = crate::physical_with_missing_tail(path);
+        let physical = crate::path_identity::physical_with_missing_tail(path);
         profile.push_str(&format!(
             "(deny file-read* file-write* (subpath \"{0}\"))\n\
              (deny network-outbound (remote unix-socket (subpath \"{0}\")))\n",
@@ -713,7 +754,7 @@ pub fn append_macos_subpath_mask(profile: &mut String, subpaths: &[PathBuf]) {
 /// physically first, as for the subpath mask.
 pub fn append_macos_file_mask(profile: &mut String, files: &[PathBuf]) {
     for path in files {
-        let physical = crate::physical_with_missing_tail(path);
+        let physical = crate::path_identity::physical_with_missing_tail(path);
         profile.push_str(&format!(
             "(deny file-read* file-write* (literal \"{}\"))\n",
             super::sbpl_filter::sbpl_escape(&physical.display().to_string())
@@ -746,7 +787,7 @@ pub fn append_macos_read_boundary(
 ) {
     let denied: Vec<PathBuf> = denied_subpaths
         .iter()
-        .map(|path| crate::physical_with_missing_tail(path))
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
     for path in &denied {
         profile.push_str(&format!(
@@ -756,11 +797,11 @@ pub fn append_macos_read_boundary(
     }
     let readable_trees: Vec<PathBuf> = readable_subpaths
         .iter()
-        .map(|path| crate::physical_with_missing_tail(path))
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
     let readable_leaves: Vec<PathBuf> = readable_files
         .iter()
-        .map(|path| crate::physical_with_missing_tail(path))
+        .map(|path| crate::path_identity::physical_with_missing_tail(path))
         .collect();
     let mut metadata_ancestors = std::collections::BTreeSet::new();
     for path in readable_trees.iter().chain(&readable_leaves) {

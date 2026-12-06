@@ -70,8 +70,9 @@ use super::plugin_raise::{
 use super::precedent::auto_answer_from_precedent;
 use super::query::get_task_decision_requests;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
-use crate::application::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 
 /// Most open agent-raised decision requests one workspace holds.
 const MAX_OPEN_AGENT_DECISIONS_PER_WORKSPACE: usize = 20;
@@ -188,7 +189,7 @@ pub fn raise_agent_decision_request(
                 }
                 Ok(())
             };
-            check_target(&rt.get_task(&task_id)?)?;
+            check_target(&task::get_task(rt, &task_id)?)?;
             // The workspace scan reads every task, so both caps are
             // judged on the same snapshot. It runs before the target
             // task lock is taken (see the lock order above).
@@ -204,7 +205,7 @@ pub fn raise_agent_decision_request(
             rt.stores()
                 .tasks()
                 .with_task_write_lock(&task_id, &mut || {
-                    let task = rt.get_task(&task_id)?;
+                    let task = task::get_task(rt, &task_id)?;
                     check_target(&task)?;
                     // Only this task's own requests are re-read under
                     // its lock: dedupe and the one-open-request rule
@@ -359,7 +360,7 @@ pub(crate) fn raise_plugin_decision(
     let lock = rt.paths().orbit_dir.join("plugin-decision-raise");
     with_exclusive_file_lock(&lock, "plugin decision raise", || {
         let task = match input.task_id.as_deref() {
-            Some(id) => Some(rt.get_task(id)?),
+            Some(id) => Some(task::get_task(rt, id)?),
             None => plugin_decision_holder(rt, plugin)?,
         };
         let actor = format!("plugin:{plugin}");
@@ -429,7 +430,7 @@ pub(super) fn refresh_plugin_decision_states(
 }
 
 pub(crate) fn has_open_plugin_decision(rt: &OrbitRuntime, task: &Task) -> Result<bool, OrbitError> {
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     Ok(!open_plugin_decisions_in(rt, task, &history)?.is_empty())
 }
 
@@ -455,7 +456,7 @@ fn record_plugin_raise(
             create_plugin_decision_holder(rt, &raise.apply.plugin)?
         }
     };
-    rt.with_task_write_locked(&task.id, || {
+    task::with_task_write_locked(rt, &task.id, || {
         let current = current_plugin_decisions(rt, &task.id)?;
         let existing = matching_request(&current, &raise.apply.plugin, &raise.apply.subject);
         if let Some(request) = existing
@@ -525,7 +526,7 @@ fn withdraw_plugin_decision(
     let Some(task) = task else {
         return Ok(json!({"withdrawn": false}));
     };
-    rt.with_task_write_locked(&task.id, || {
+    task::with_task_write_locked(rt, &task.id, || {
         let current = current_plugin_decisions(rt, &task.id)?;
         let Some(request) = matching_request(&current, plugin, subject) else {
             return Ok(json!({"withdrawn": false, "task_id": task.id}));
@@ -644,11 +645,11 @@ fn current_plugin_decisions(
     rt: &OrbitRuntime,
     id: &str,
 ) -> Result<Vec<DecisionRequest>, OrbitError> {
-    let task = rt.get_task(id)?;
+    let task = task::get_task(rt, id)?;
     if task.status.is_terminal() {
         return Err(refuse(Refusal::RequestSuperseded, "the task is closed"));
     }
-    open_plugin_decisions_in(rt, &task, &rt.get_task_history(id)?)
+    open_plugin_decisions_in(rt, &task, &task::get_task_history(rt, id)?)
 }
 
 fn open_plugin_decisions_in(
@@ -665,21 +666,23 @@ fn open_plugin_decisions_in(
 }
 
 fn plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Option<Task>, OrbitError> {
-    Ok(rt
-        .list_task_metadata()?
+    Ok(task::list_task_metadata(rt)?
         .into_iter()
         .find(|task| !task.status.is_terminal() && is_plugin_decision_holder(task, plugin)))
 }
 
 fn create_plugin_decision_holder(rt: &OrbitRuntime, plugin: &str) -> Result<Task, OrbitError> {
-    rt.add_task(TaskAddParams {
-        title: holder_title(plugin),
-        description: format!("Holds human decision requests raised by plugin {plugin}."),
-        tags: vec![format!("plugin-request:{plugin}")],
-        status: Some(TaskStatus::Someday),
-        system_created: true,
-        ..TaskAddParams::default()
-    })
+    crate::app::task::add_task(
+        rt,
+        TaskAddParams {
+            title: holder_title(plugin),
+            description: format!("Holds human decision requests raised by plugin {plugin}."),
+            tags: vec![format!("plugin-request:{plugin}")],
+            status: Some(TaskStatus::Someday),
+            system_created: true,
+            ..TaskAddParams::default()
+        },
+    )
 }
 
 fn write_plugin_decision_event(

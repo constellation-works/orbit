@@ -276,6 +276,21 @@ pub(crate) async fn security_headers(mut response: Response) -> Response {
 /// Build the axum app and block on the tokio runtime until graceful shutdown.
 fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Result<(), OrbitError> {
     check_bindable_host(args.host, args.port)?;
+    #[cfg(unix)]
+    let write_socket = if state.operator_session() {
+        match crate::forward_socket::bind() {
+            Ok((listener, directory, path)) => {
+                state.set_write_socket(path);
+                Some((listener, directory))
+            }
+            Err(error) => {
+                tracing::warn!(%error, "private dashboard forwarding is unavailable");
+                None
+            }
+        }
+    } else {
+        None
+    };
     // Before the TCP bind, so a refused intake peer user stops startup.
     let mut lease_intake = bind_lease_intake(state.global_root())?;
     let intake_state = state.clone();
@@ -287,8 +302,11 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
     let handover_target = Arc::clone(&handover);
     let host_tunnels = Arc::clone(state.host_tunnels());
     let close_host_streams = Arc::clone(&host_tunnels);
+    #[cfg(unix)]
+    let mut write_shutdown = host_tunnels.closing();
     let remote_access = state.remote_access();
     let app = build_app(state)?;
+    let lifecycle_env = env.clone();
 
     let tokio_runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -359,7 +377,7 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
         let shutdown = async move {
             tokio::select! {
                 () = signal => {}
-                target = lifecycle_boundary() => {
+                target = lifecycle_boundary(lifecycle_env) => {
                     if let Ok(mut slot) = handover_target.lock() {
                         *slot = target;
                     }
@@ -374,9 +392,26 @@ fn run_server(args: &ServeArgs, state: state::DashboardState, env: &Env) -> Resu
             notify_on_signal.notify_one();
         };
         let app = heap::trim_after_requests(app);
+        #[cfg(unix)]
+        let private_app = app.clone().layer(axum::Extension(api::AuthenticatedForward));
+        #[cfg(unix)]
+        let private = async move {
+            let Some((listener, _directory)) = write_socket else {
+                return Ok(());
+            };
+            let listener = tokio::net::UnixListener::from_std(listener)?;
+            axum::serve(crate::forward_socket::OwnerListener(listener), private_app)
+                .with_graceful_shutdown(async move {
+                    let _ = write_shutdown.wait_for(|closing| *closing).await;
+                })
+                .await
+        };
         let drain = axum::serve(listener, app)
             .with_graceful_shutdown(shutdown)
             .into_future();
+
+        #[cfg(unix)]
+        let drain = async { tokio::try_join!(drain, private).map(|_| ()) };
 
         let drained = drain_with_grace_period(drain, shutdown_notify, SHUTDOWN_GRACE_PERIOD).await;
         #[cfg(unix)]
@@ -444,17 +479,16 @@ pub(crate) fn teardown_runtime(runtime: tokio::runtime::Runtime) {
 /// executable to hand over to when a newer one replaced it, or `None` to
 /// exit so a pending breaking upgrade can proceed (a supervisor restarts it
 /// under the new binary).
-async fn lifecycle_boundary() -> Option<std::path::PathBuf> {
+async fn lifecycle_boundary(env: Env) -> Option<std::path::PathBuf> {
     use orbit_common::fs::generation;
     let mut interval = tokio::time::interval(LIFECYCLE_INTERVAL);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        let decision = tokio::task::spawn_blocking(|| {
+        let env = env.clone();
+        let decision = tokio::task::spawn_blocking(move || {
             generation::process_participation()?;
-            if let Some(executable) =
-                generation::handover_target(&orbit_core::app::host::composition_env(), None)
-            {
+            if let Some(executable) = generation::handover_target(&env, None) {
                 return Some(Some(executable));
             }
             generation::pending_switch_for_this_process().map(|_| None)

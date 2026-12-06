@@ -8,9 +8,13 @@ use crate::fs::physical;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 pub(super) const ADMISSION_LOCK: &str = ".generation-admission.lock";
+
 pub(super) const GENERATION_LOCK: &str = ".generation.lock";
+
 pub(super) const COMPAT_RECORD: &str = ".generation-compat.json";
+
 pub(super) const IMAGE_DIGEST_CACHE: &str = ".generation-image-digest.json";
+
 pub(super) const CLOCK_HOLD: &str = ".generation-clock-hold.json";
 
 fn generation_record_name(name: &str) -> Result<&'static str, OrbitError> {

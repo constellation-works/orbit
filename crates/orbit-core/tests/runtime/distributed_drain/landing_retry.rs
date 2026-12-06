@@ -1,10 +1,12 @@
 //! Public operator retry of the existing authorized landing.
 
-use super::*;
 use orbit_common::env_vars::{HOME, ORBIT_MANAGED_RUN_CONTEXT, ORBIT_RUN_ID};
+use orbit_core::app::task;
 use orbit_core::unit::landing;
 use orbit_engine::HostEnvironment;
 use orbit_engine::ReviewGate;
+
+use super::*;
 
 /// Reproduces the missing public same-handoff retry seam. The old stopped
 /// attempt survives, the normal landing action completes, and replay keeps
@@ -203,16 +205,16 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                     prior.claim_id.clone(),
                     "operator".into(),
                 );
-                runtime
-                    .mutate_execution_claim(
-                        Some(&auth),
-                        "fixture-open",
-                        &ClaimMutation::DispatchLanding {
-                            handoff_id: request.handoff_id.clone(),
-                            job_run_id: None,
-                        },
-                    )
-                    .unwrap();
+                task::mutate_execution_claim(
+                    runtime,
+                    Some(&auth),
+                    "fixture-open",
+                    &ClaimMutation::DispatchLanding {
+                        handoff_id: request.handoff_id.clone(),
+                        job_run_id: None,
+                    },
+                )
+                .unwrap();
                 let foreign = jobs
                     .insert_job_run(
                         orbit_core::unit::landing::LANDING_JOB,
@@ -224,16 +226,16 @@ fn dispatched_retry_requires_exact_terminal_owner_evidence() {
                     .unwrap();
                 jobs.finalize_job_run(&foreign.run_id, JobRunState::Cancelled, Utc::now(), None)
                     .unwrap();
-                runtime
-                    .mutate_execution_claim(
-                        Some(&auth),
-                        "fixture-attach",
-                        &ClaimMutation::DispatchLanding {
-                            handoff_id: request.handoff_id.clone(),
-                            job_run_id: Some(foreign.run_id),
-                        },
-                    )
-                    .unwrap();
+                task::mutate_execution_claim(
+                    runtime,
+                    Some(&auth),
+                    "fixture-attach",
+                    &ClaimMutation::DispatchLanding {
+                        handoff_id: request.handoff_id.clone(),
+                        job_run_id: Some(foreign.run_id),
+                    },
+                )
+                .unwrap();
                 prior = landing::landing_attempts(runtime).unwrap().remove(0);
                 request.expected_latest_attempt = prior.attempt;
             }
@@ -299,8 +301,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
         publish_retry_intent(&owner, &prior);
         retry_tool(runtime, &request, McpCapability::Operator).unwrap();
         assert_eq!(
-            runtime
-                .resolve_execution_claims()
+            task::resolve_execution_claims(runtime)
                 .unwrap()
                 .into_iter()
                 .find(|c| c.claim.claim_id == prior.claim_id)
@@ -321,8 +322,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
             );
             assert!(owner.land(&task).is_err());
             assert_eq!(
-                runtime
-                    .resolve_execution_claims()
+                task::resolve_execution_claims(runtime)
                     .unwrap()
                     .into_iter()
                     .find(|c| c.claim.claim_id == prior.claim_id)
@@ -346,8 +346,7 @@ fn terminal_job_retry_reconciles_external_intent_before_landing() {
             request.expected_candidate_commit
         );
         assert!(
-            runtime
-                .resolve_execution_claims()
+            task::resolve_execution_claims(runtime)
                 .unwrap()
                 .into_iter()
                 .find(|c| c.claim.claim_id == prior.claim_id)
@@ -406,7 +405,7 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     let result = retry_tool(runtime, &request, McpCapability::Operator);
 
     // Read the durable outcome even if the tool loses its successful reply.
-    let boundary = orbit_store::TaskCommitBoundary::new(
+    let boundary = orbit_store::TaskCoordination::open(
         runtime.sqlite_store().unwrap(),
         orbit_store::maintenance::task_registry::TaskRegistryStore::open(
             &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
@@ -673,13 +672,13 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
         });
         // The same public coordination transaction used by the operator boundary,
         // interrupted before a job is submitted, with no timing or load injection.
-        runtime
-            .mutate_execution_claim(
-                Some(&context),
-                "landing-retry:operator-retry-1",
-                &ClaimMutation::RetryLanding(request.clone()),
-            )
-            .unwrap();
+        task::mutate_execution_claim(
+            runtime,
+            Some(&context),
+            "landing-retry:operator-retry-1",
+            &ClaimMutation::RetryLanding(request.clone()),
+        )
+        .unwrap();
         assert_eq!(
             landing::landing_attempts(runtime).unwrap()[0].job_run_id,
             None

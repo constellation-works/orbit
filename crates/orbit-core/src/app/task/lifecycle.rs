@@ -1,11 +1,11 @@
-use super::ToolCaller;
+use super::json::serialize_task_lint_report;
 use super::listing::statuses;
 use super::write::{TaskWriteOutput, write_response_fields};
+use super::{TaskRunReadPort, ToolCaller};
 use crate::OrbitRuntime;
-use crate::adapter::tool_host::json::{serialize_error, serialize_task_lint_report};
-use crate::application::task::{
-    TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_json,
-};
+use crate::app::task;
+use crate::app::task::{TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_json};
+use crate::app::tool_fields::serialize_error;
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_types::task::{TASK_SHOW_DELIVERY_FIELD, TaskStatus};
@@ -19,10 +19,18 @@ pub(super) fn block_triage(
     caller: ToolCaller<'_>,
     input: &OperationInput,
 ) -> Result<(Value, Option<String>), OrbitError> {
-    use crate::application::task::escalation_triage_steps::TriageInspectionProof;
-    use crate::application::task::{PilotWarningDecision, PilotWarningTriageRequest};
+    use crate::app::task::TriageInspectionProof;
+    use crate::app::task::{PilotWarningDecision, PilotWarningTriageRequest};
 
+    let unknown_action = |other: &str| {
+        OrbitError::InvalidInput(format!(
+            "pilot warning triage action `{other}` is not one of candidates, propose or report"
+        ))
+    };
     let action = input.required_string("action")?;
+    if !matches!(action.as_str(), "candidates" | "propose" | "report") {
+        return Err(unknown_action(&action));
+    }
     match input.optional_string("subject")?.as_deref() {
         None | Some("pilot_warning") => {}
         Some("block") => {
@@ -39,7 +47,7 @@ pub(super) fn block_triage(
         }
     }
     if action == "candidates" {
-        return Ok((runtime.pilot_warning_candidates_json()?, None));
+        return Ok((task::pilot_warning_candidates_json(runtime)?, None));
     }
     let id = input.required_string("id")?;
     let reason = || {
@@ -62,18 +70,15 @@ pub(super) fn block_triage(
                 recommended,
             }
         }
-        other => {
-            return Err(OrbitError::InvalidInput(format!(
-                "pilot warning triage action `{other}` is not one of candidates, propose or report"
-            )));
-        }
+        other => return Err(unknown_action(other)),
     };
     let requested_by = runtime
         .actor()
         .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
     // The decision is validated in full before the inspection proof, so a
     // malformed call reports its own error and spends no `git` process.
-    runtime.check_triage_inspection_proof(
+    task::check_triage_inspection_proof(
+        runtime,
         &id,
         &TriageInspectionProof {
             source_revision: input.optional_string("source_revision")?,
@@ -81,11 +86,14 @@ pub(super) fn block_triage(
             observed_tree: input.optional_string("observed_tree")?,
         },
     )?;
-    let response = runtime.record_pilot_warning_triage(&PilotWarningTriageRequest {
-        task_id: id.clone(),
-        decision,
-        requested_by,
-    })?;
+    let response = task::record_pilot_warning_triage(
+        runtime,
+        &PilotWarningTriageRequest {
+            task_id: id.clone(),
+            decision,
+            requested_by,
+        },
+    )?;
     Ok((response, Some(id)))
 }
 
@@ -142,7 +150,8 @@ pub(super) fn reject(
     let id = input.required_string("id")?;
     let note = input.required_string("note")?;
     let response_fields = write_response_fields(input.as_value())?;
-    let task = runtime.reject_task_with_identity(
+    let task = task::reject_task_with_identity(
+        runtime,
         &id,
         note,
         input.optional_string("comment")?,
@@ -165,7 +174,7 @@ pub(super) fn reject(
 pub(super) fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
     let id = input.required_string("id")?;
     let force = input.optional_bool("force")?.unwrap_or(false);
-    runtime.delete_task_guarded(&id, force)?;
+    task::delete_task_guarded(runtime, &id, force)?;
     Ok(json!({ "id": id, "deleted": true }))
 }
 
@@ -185,7 +194,8 @@ pub(super) fn delivery(
         )));
     }
     let run_id = input.optional_string("run_id")?;
-    let observation = crate::app::run::observe_task_delivery(runtime, id, run_id.as_deref())?;
+    let observation =
+        crate::app::port::TaskJob(runtime).delivery_observation(id, run_id.as_deref())?;
     serde_json::to_value(observation).map_err(serialize_error("serialize task delivery"))
 }
 
@@ -204,11 +214,11 @@ pub(super) fn lint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Val
         ));
     }
     let restoration = if restore {
-        Some(runtime.restore_pruned_context_files(&id)?.1)
+        Some(task::restore_pruned_context_files(runtime, &id)?.1)
     } else {
         None
     };
-    let mut value = serialize_task_lint_report(&runtime.lint_task(&id)?)?;
+    let mut value = serialize_task_lint_report(&task::lint_task(runtime, &id)?)?;
     if let (Some(restoration), Some(object)) = (restoration, value.as_object_mut()) {
         object.insert("restored".to_string(), json!(restoration.restored));
         object.insert("unrestorable".to_string(), json!(restoration.unrestorable));
@@ -221,7 +231,7 @@ fn sweep(
     statuses: &[TaskStatus],
     restore: bool,
 ) -> Result<Value, OrbitError> {
-    let candidates = runtime.sweep_context_repairs(statuses, restore)?;
+    let candidates = task::sweep_context_repairs(runtime, statuses, restore)?;
     let tasks: Vec<Value> = candidates
         .iter()
         .map(|candidate| {

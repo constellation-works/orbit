@@ -550,6 +550,8 @@ pub enum PrivateVcsFailureClass {
     CompletionObservationUnavailable,
     /// The local GitHub quota guard refused a merge before dispatch.
     LocalMergeQuotaRefused,
+    /// The local GitHub quota guard refused a delivery PR list before dispatch.
+    LocalGraphqlPrListQuotaRefused,
     /// Any other failure.
     Other,
 }
@@ -558,7 +560,10 @@ impl PrivateVcsFailureClass {
     /// Whether the provider failure was transient, whatever completion then
     /// decided about it.
     pub fn is_transient(self) -> bool {
-        !matches!(self, Self::Other | Self::LocalMergeQuotaRefused)
+        !matches!(
+            self,
+            Self::Other | Self::LocalMergeQuotaRefused | Self::LocalGraphqlPrListQuotaRefused
+        )
     }
 }
 
@@ -660,6 +665,8 @@ pub enum DecisionRefusalCode {
     PluginUnavailable,
     /// This runtime does not own coordination writes for the task.
     HostNotOwner,
+    /// A resident's consensus text names a crew, model or provider.
+    SeatIdentityInText,
 }
 
 impl DecisionRefusalCode {
@@ -685,6 +692,7 @@ impl DecisionRefusalCode {
             Self::DecisionChannelDisabled => "decision_channel_disabled",
             Self::PluginUnavailable => "plugin_unavailable",
             Self::HostNotOwner => "host_not_owner",
+            Self::SeatIdentityInText => "seat_identity_in_text",
         }
     }
 
@@ -708,6 +716,7 @@ impl DecisionRefusalCode {
                 | Self::DecisionChannelDisabled
                 | Self::PluginUnavailable
                 | Self::HostNotOwner
+                | Self::SeatIdentityInText
         )
     }
 }

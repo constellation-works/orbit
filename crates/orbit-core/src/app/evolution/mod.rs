@@ -9,12 +9,13 @@
 //! checks the fields against the spec, decides the tool row and reaches the
 //! evolution tool handler. The handler calls [`exec`] again from inside that
 //! entry, and that call runs the flow.
+//!
+//! Tier: composing. Names: task.
 
 mod ledger;
 
 mod operation;
 
-use orbit_common::OrbitError;
 use orbit_common::governance::evolution::EvolutionVerb;
 use serde_json::Value;
 
@@ -63,36 +64,19 @@ impl Outcome {
     }
 }
 
-/// Why an evolution command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// A flow, or the tool entry in front of it, refused or failed the
-    /// command.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
-}
-
 struct EvolutionApp;
 
 impl App for EvolutionApp {
     type Command = Command;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
         // The generic tool entry decides the tool row.
         Operation::of(command.verb, &command.input.fields).without_tool_row()
     }
 
-    fn run(core: &Core, command: Command) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let Command { verb, input } = command;
         let value = tool_call::run(core, verb, input, |runtime, input, _caller| {
             operation::dispatch(runtime, verb, input)

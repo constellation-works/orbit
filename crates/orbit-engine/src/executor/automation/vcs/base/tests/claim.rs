@@ -22,7 +22,7 @@ use super::super::super::baseline::{cached_base_check, known_red};
 use super::super::super::required::command::{VALIDATION_TIMEOUT_MS, run_required_command};
 use super::super::claim::failure_identities;
 #[cfg(unix)]
-use super::super::claim::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
+use crate::review_gate::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
 #[cfg(unix)]
 use crate::test_support::impl_test_host;
 
@@ -32,6 +32,17 @@ use crate::test_support::impl_test_host;
 // Git preparation, subsequent base runs and cleanup still use real time.
 #[cfg(unix)]
 const COMPARISON_WINDOW: Duration = Duration::from_secs(60);
+
+#[cfg(unix)]
+const GUIDE_DIAGNOSTIC: &str =
+    "crates/orbit-store/AGENTS.md and its CLAUDE.md are 4237 bytes; the budget is 4000";
+
+#[cfg(unix)]
+const RATCHET_DIAGNOSTIC: &str = "orbit_runtime_ref_param_fns 2803 below baseline 2804";
+
+#[cfg(unix)]
+const INDEX_DIAGNOSTIC: &str =
+    "error: docs/design/FEATURES.md is stale; run scripts/generate-doc-indexes.sh";
 
 #[cfg(unix)]
 #[cfg(unix)]
@@ -570,6 +581,18 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
             Some("unknown failure"),
             "reproduced",
         ),
+        (
+            "complete-truncated-diagnostic",
+            "error: release archive is truncated",
+            Some("error: release archive is truncated"),
+            "reproduced",
+        ),
+        (
+            "output-omission-marker",
+            "[stderr truncated: 120 bytes omitted]",
+            Some("[stderr truncated: 120 bytes omitted]"),
+            "inconclusive",
+        ),
     ] {
         let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
         let repo = root.path().join("repo");
@@ -634,12 +657,18 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
                     },
                     "{case}"
                 ),
-                "inconclusive" => assert!(
-                    matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
-                    if reason.contains("failure identities are missing")),
-                    "{case}: {:?}",
-                    check.verdict
-                ),
+                "inconclusive" => {
+                    assert!(
+                        matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
+                        if reason.contains("failure identities are missing")),
+                        "{case}: {:?}",
+                        check.verdict
+                    );
+                    if case == "output-omission-marker" {
+                        assert!(check.candidate_log["diagnostic_fingerprint"].is_null());
+                        assert!(check.base_log["diagnostic_fingerprint"].is_null());
+                    }
+                }
                 "reproduced" => {
                     let BaseFailureVerdict::Reproduced { failures } = &check.verdict else {
                         panic!("{case}: {:?}", check.verdict);
@@ -656,6 +685,12 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
                         check.candidate_log["diagnostic_fingerprint"],
                         check.base_log["diagnostic_fingerprint"]
                     );
+                    if case == "complete-truncated-diagnostic" {
+                        assert_eq!(
+                            check.candidate_log["exit_code"], check.base_log["exit_code"],
+                            "the identity-less diagnostic reproduces at equal exit status"
+                        );
+                    }
                 }
                 "contradicted" => assert!(
                     matches!(check.verdict, BaseFailureVerdict::Contradicted(_)),
@@ -1080,4 +1115,305 @@ fn lint_base_replays_confirm_only_the_same_warning() {
             );
         }
     }
+}
+
+/// The stderr `scripts/ci-guardrails.sh` prints: per guard its own lines, its
+/// timing line and, when it failed, the FAILED line; then the phase records.
+#[cfg(unix)]
+fn guard_stderr(guards: &[(&str, &str, &str, bool)]) -> String {
+    let mut text = String::new();
+    for (name, diagnostic, seconds, failed) in guards {
+        if !diagnostic.is_empty() {
+            text.push_str(diagnostic);
+            text.push('\n');
+        }
+        text.push_str(&format!("ci-guardrails: {name} {seconds} s\n"));
+        if *failed {
+            text.push_str(&format!("ci-guardrails: FAILED {name} (exit 1)\n"));
+        }
+    }
+    text.push_str("ci-guardrails-phase: guard-pool wall_seconds=12 exit=1\n");
+    text.push_str("ci-guardrails-phase: repository-guards wall_seconds=13 exit=1\n");
+    text
+}
+
+// Compare real command captures and the cached base, including guard output
+// that varies independently of the failing guard.
+#[test]
+#[cfg(unix)]
+fn named_guard_failure_requires_matching_complete_diagnostics() {
+    let guide = "check-crate-agent-guides.sh";
+    let ratchet = "check-architecture-ratchet.py";
+    let index = "generate-doc-indexes.sh";
+    let base_guide = guard_stderr(&[
+        ("check-a.sh", "", "0.111", false),
+        (guide, GUIDE_DIAGNOSTIC, "0.222", true),
+    ]);
+    let base_index = guard_stderr(&[
+        ("check-a.sh", "", "0.111", false),
+        (index, INDEX_DIAGNOSTIC, "1.234", true),
+    ]);
+    let incomplete_guard_failure = format!(
+        "{GUIDE_DIAGNOSTIC}\nci-guardrails: FAILED {guide} (exit 1)\n\
+         ci-guardrails-phase: guard-pool wall_seconds=12 exit=1\n"
+    );
+    for (case, base_stderr, candidate_stderr, candidate_stdout, reproduced) in [
+        (
+            "same guard and diagnostic, other successful guards",
+            base_guide.clone(),
+            guard_stderr(&[
+                ("check-a.sh", "", "0.432", false),
+                ("check-b.py", "warning: unrelated", "9.876", false),
+                (guide, GUIDE_DIAGNOSTIC, "0.333", true),
+            ]),
+            "checked 42 changed files",
+            true,
+        ),
+        (
+            "feature index",
+            base_index.clone(),
+            guard_stderr(&[
+                ("check-a.sh", "", "0.432", false),
+                (index, INDEX_DIAGNOSTIC, "2.345", true),
+            ]),
+            "checked 42 changed files",
+            true,
+        ),
+        (
+            "mixed scope",
+            base_guide.clone(),
+            guard_stderr(&[
+                (guide, GUIDE_DIAGNOSTIC, "0.222", true),
+                (ratchet, RATCHET_DIAGNOSTIC, "0.5", true),
+            ]),
+            "",
+            false,
+        ),
+        (
+            "different guard",
+            base_guide.clone(),
+            guard_stderr(&[(ratchet, RATCHET_DIAGNOSTIC, "0.5", true)]),
+            "",
+            false,
+        ),
+        (
+            "different diagnostic",
+            base_guide.clone(),
+            guard_stderr(&[(
+                guide,
+                "crates/orbit-store/AGENTS.md and its CLAUDE.md are 4300 bytes; the budget is 4000",
+                "0.222",
+                true,
+            )]),
+            "",
+            false,
+        ),
+        (
+            "truncated",
+            base_guide.clone(),
+            format!(
+                "[stderr truncated: kept 1+2 of 9 bytes, 6 omitted]\n{}",
+                guard_stderr(&[(guide, GUIDE_DIAGNOSTIC, "0.222", true)])
+            ),
+            "",
+            false,
+        ),
+        (
+            "failed guard without a diagnostic",
+            guard_stderr(&[(guide, "", "0.222", true)]),
+            guard_stderr(&[(guide, "", "0.222", true)]),
+            "",
+            false,
+        ),
+        (
+            "failure line without its guard's timing",
+            incomplete_guard_failure.clone(),
+            incomplete_guard_failure,
+            "checked 3 changed files",
+            false,
+        ),
+    ] {
+        let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+        fs::write(repo.join("base.err"), &base_stderr).unwrap();
+        fs::write(repo.join("candidate.err"), &candidate_stderr).unwrap();
+        fs::write(repo.join("candidate.out"), format!("{candidate_stdout}\n")).unwrap();
+        fs::write(repo.join("base.out"), "checked 3 changed files\n").unwrap();
+        let script = r##"#!/bin/sh
+if [ -f candidate.txt ]; then
+  cat candidate.out
+  cat candidate.err >&2
+else
+  cat base.out
+  cat base.err >&2
+fi
+exit 1
+"##;
+        fs::write(repo.join("check.sh"), script).unwrap();
+        fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        git_ok(&repo, &["add", "."]);
+        git_ok(&repo, &["commit", "-q", "-m", "base"]);
+        let base = String::from_utf8(
+            crate::git_test_support::command()
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        fs::write(repo.join("candidate.txt"), "candidate\n").unwrap();
+        git_ok(&repo, &["add", "candidate.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
+        for _ in 0..2 {
+            let check = verify_base_failure(
+                &Host,
+                &repo,
+                base.trim(),
+                "make ci-guards",
+                &[],
+                "jrun-guard-fixture",
+                ReplayBudget::new(COMPARISON_WINDOW),
+            )
+            .unwrap();
+            if case == "failure line without its guard's timing" {
+                assert!(check.candidate_log["diagnostic_fingerprint"].is_null());
+                assert!(check.base_log["diagnostic_fingerprint"].is_null());
+            }
+            assert_eq!(
+                matches!(check.verdict, BaseFailureVerdict::Reproduced { .. }),
+                reproduced,
+                "{case}: {:?}",
+                check.verdict
+            );
+        }
+    }
+    assert_named_guard_cache_ignores_stale_evidence();
+    assert_named_guard_failure_names_guard_and_first_diagnostic();
+}
+
+// Cached base evidence from an older cache version or another base commit is
+// never reused for a named guard failure.
+#[cfg(unix)]
+fn assert_named_guard_cache_ignores_stale_evidence() {
+    let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git_ok(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+    let stderr = guard_stderr(&[("check-crate-agent-guides.sh", GUIDE_DIAGNOSTIC, "0.2", true)]);
+    fs::write(repo.join("guard.err"), stderr).unwrap();
+    fs::write(
+        repo.join("check.sh"),
+        "#!/bin/sh\ncat guard.err >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    git_ok(&repo, &["add", "."]);
+    git_ok(&repo, &["commit", "-q", "-m", "base"]);
+    let head = |repo: &Path| {
+        String::from_utf8(
+            crate::git_test_support::command()
+                .args(["rev-parse", "HEAD"])
+                .current_dir(repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string()
+    };
+    let base = head(&repo);
+    fs::write(repo.join("candidate.txt"), "candidate\n").unwrap();
+    git_ok(&repo, &["add", "candidate.txt"]);
+    git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
+    let candidate = head(&repo);
+    let command = "make ci-guards";
+    let check = verify_base_failure(
+        &Host,
+        &repo,
+        &base,
+        command,
+        &[],
+        "jrun-guard-fixture",
+        ReplayBudget::new(COMPARISON_WINDOW),
+    )
+    .unwrap();
+    assert!(matches!(
+        check.verdict,
+        BaseFailureVerdict::Reproduced { .. }
+    ));
+    let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+    assert!(
+        run.diagnostic_fingerprint.is_some(),
+        "a named guard failure has a fingerprint"
+    );
+    let cached = cached_base_check(&Host, &repo, &base, command, None).unwrap();
+    assert!(cached.reproduces(&run), "current evidence is reused");
+    assert!(
+        cached_base_check(&Host, &repo, &candidate, command, None).is_none(),
+        "another base commit has no cached result"
+    );
+    let dir = repo.join(".git/orbit-baseline");
+    let result = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.extension().is_some_and(|ext| ext == "json")
+                && !path.to_string_lossy().contains("inconclusive")
+        })
+        .unwrap();
+    let mut recorded: serde_json::Value =
+        serde_json::from_slice(&fs::read(&result).unwrap()).unwrap();
+    let version = recorded["schema_version"].as_u64().unwrap();
+    recorded["schema_version"] = json!(version - 1);
+    fs::write(&result, serde_json::to_vec(&recorded).unwrap()).unwrap();
+    assert!(
+        cached_base_check(&Host, &repo, &base, command, None).is_none(),
+        "an older cache version is not reused"
+    );
+}
+
+// The step error names each failed guard and its first diagnostic line, not
+// the last guards' timings.
+#[cfg(unix)]
+fn assert_named_guard_failure_names_guard_and_first_diagnostic() {
+    let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("Makefile"), "ci-guards:\n\t@./check.sh\n").unwrap();
+    let stderr = guard_stderr(&[
+        (
+            "check-architecture-ratchet.py",
+            &format!("{RATCHET_DIAGNOSTIC}\nsecond ratchet line"),
+            "0.5",
+            true,
+        ),
+        ("check-z.sh", "", "0.1", false),
+    ]);
+    fs::write(repo.join("guard.err"), stderr).unwrap();
+    fs::write(
+        repo.join("check.sh"),
+        "#!/bin/sh\ncat guard.err >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::set_permissions(repo.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let run =
+        run_required_command(&Host, &repo, "make ci-guards", None, VALIDATION_TIMEOUT_MS).unwrap();
+    assert!(!run.passed);
+    let message = run
+        .failure("candidate-sha", "base verdict", "logs")
+        .to_string();
+    assert!(
+        message.contains(&format!(
+            "failed guards: check-architecture-ratchet.py (exit 1): {RATCHET_DIAGNOSTIC}"
+        )),
+        "{message}"
+    );
+    assert!(!message.contains("second ratchet line"), "{message}");
 }

@@ -16,6 +16,7 @@ use super::purpose::purpose_pool_candidates;
 use super::purpose::task_crew_purpose;
 use super::task_type::{task_type_pool_route, type_pool_candidates};
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::{CreationCrewAssignment, CrewCandidate};
 use crate::runtime::run_input::non_empty;
 
@@ -31,7 +32,7 @@ pub(crate) fn task_crew_source(
     let Some(crew) = task.crew.as_deref() else {
         return Ok(None);
     };
-    let history = rt.get_task_history(&task.id)?;
+    let history = task::get_task_history(rt, &task.id)?;
     let Some(assignment) = history
         .iter()
         .rev()
@@ -117,29 +118,24 @@ pub(crate) fn rerate_task_crew(
             None => "the task no longer classifies to a type pool".to_string(),
         }
     };
-    Ok(Some(TaskHistoryEntry {
-        at: chrono::Utc::now(),
-        by: "system".to_string(),
-        event: CREW_REDRAWN_EVENT.to_string(),
-        note: Some(format!(
-            "crew redrawn from {} (`{}`) to {} (`{}`) after {reason}",
-            source,
-            before.crew.as_deref().unwrap_or("(none)"),
-            task.crew_source
-                .as_ref()
-                .map_or("unassigned".to_string(), ToString::to_string),
-            task.crew.as_deref().unwrap_or("(none)"),
-        )),
-        from_status: None,
-        to_status: None,
-        operation_id: None,
-        decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-            before,
-            CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
-        ))),
-        surface: None,
-        caller: None,
-    }))
+    Ok(Some(
+        TaskHistoryEntry::new(chrono::Utc::now(), "system", CREW_REDRAWN_EVENT)
+            .with_note(Some(format!(
+                "crew redrawn from {} (`{}`) to {} (`{}`) after {reason}",
+                source,
+                before.crew.as_deref().unwrap_or("(none)"),
+                task.crew_source
+                    .as_ref()
+                    .map_or("unassigned".to_string(), ToString::to_string),
+                task.crew.as_deref().unwrap_or("(none)"),
+            )))
+            .with_decision(Some(TaskDecision::CrewAssignment(
+                RecordedCrewAssignment::new(
+                    before,
+                    CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
+                ),
+            ))),
+    ))
 }
 
 /// Decide the crew a task is created with [ORB-12717].
@@ -251,7 +247,7 @@ pub(crate) fn creation_crew_assignment(
     // draw, and waits for that follower. An explicit crew is returned
     // above and is never replaced.
     let declared = rt.declared_executor_host_os()?;
-    if !rt.crew_runs_on_serving_host(&default, &declared) {
+    if !task::crew_runs_on_serving_host(rt, &default, &declared) {
         return Ok(None);
     }
     Ok(Some(CreationCrewAssignment {
@@ -297,7 +293,7 @@ fn creation_pool_filtered(
     rt: &OrbitRuntime,
     mut candidates: Vec<CrewCandidate>,
 ) -> Option<Vec<CrewCandidate>> {
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     candidates
         .retain(|candidate| candidate.weight > 0 && gate.limit_for(&candidate.crew).is_none());
     (!candidates.is_empty()).then_some(candidates)
@@ -310,7 +306,7 @@ fn creation_weighted(rt: &OrbitRuntime, mut candidates: Vec<CrewCandidate>) -> V
         &mut candidates,
         None,
         &rt.provider_limit_policy().usage_pressure,
-        || rt.usage_pressure_read(chrono::Utc::now()),
+        || task::usage_pressure_read(rt, chrono::Utc::now()),
     );
     candidates
 }

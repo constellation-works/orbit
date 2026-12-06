@@ -15,10 +15,13 @@ pub struct PluginTestArgs {
     /// Plugin source: a directory holding `.orbit-plugin/plugin.yaml`, or
     /// that `.orbit-plugin` directory itself
     pub dir: PathBuf,
-    /// Treat the source as a verified first-party checkout, so an
-    /// `origin: orbit` manifest runs as it would after a verified install.
+    /// Treat the source as a verified first-party checkout
+    ///
+    /// An `origin: orbit` manifest then runs as it would after a verified install.
     #[arg(long)]
     pub first_party: bool,
+    /// Grants to consent to for this run (comma-separated)
+    ///
     /// Consent to these grants for this run (repeatable, comma-separated):
     /// fs, network, env_pass, orbit_tools, unsandboxed, agent_tools. Same names as
     /// `orbit plugin enable --grant`. Required when the manifest asks for an
@@ -27,13 +30,15 @@ pub struct PluginTestArgs {
     /// is set. Does not record a host grant.
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
-    /// Run under the profile the manifest requests, including an unconfined
-    /// backend, write roots outside the run's temp directory, `network: any`,
-    /// and `env_pass`. Does not record a host grant.
+    /// Run under the profile the manifest requests
+    ///
+    /// That includes an unconfined backend, write roots outside the run's temp
+    /// directory, `network: any`, and `env_pass`. Does not record a host grant.
     #[arg(long = "accept-requested")]
     pub accept_requested: bool,
-    /// JSON file of fixture plugin keys over manifest defaults. Caller
-    /// `[plugins.<ns>]` settings are always excluded, even with --grant or
+    /// JSON file of fixture plugin keys over manifest defaults
+    ///
+    /// Caller `[plugins.<ns>]` settings are always excluded, even with --grant or
     /// --accept-requested. Strings support {{workspace}} and {{plugin_root}}.
     /// Does not record certification. There is no caller-config execution mode.
     #[arg(long, value_name = "FILE")]

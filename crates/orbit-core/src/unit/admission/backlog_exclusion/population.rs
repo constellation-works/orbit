@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::BacklogSnapshot;
 use super::ordering::MAX_TASK_PARENT_CHAIN_DEPTH;
 use crate::OrbitRuntime;
-use crate::application::task::{TaskListFilter, metadata_task};
+use crate::app::task::{TaskListFilter, metadata_task};
 
 impl BacklogSnapshot {
     /// Add the tasks in `ids` that the snapshot's population left out, at any

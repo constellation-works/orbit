@@ -1,11 +1,12 @@
 use super::leaves::{DrainLeafSummary, held_review_leaf, summarize_drain_leaves};
 use super::lock_holders::{LockHolders, waiting_lock_holders};
 use super::read::{resolve_run, resolve_run_step};
-use super::{Command, Operation, RunRead};
+use super::{Command, JobAutoConcurrencyPort, Operation, RunRead};
 use crate::app::run::{
     ActivityInvocationEvidence, RunDisplayStep, RunDisplaySteps, RunFailureCause,
     RunFailureContextProfile, RunFailureRead, job_run_task_ids, run_display_steps,
 };
+use crate::app::task;
 use crate::runtime::audit::run::{RunProviderProcess, RunRecoveryAttempts, RunScriptExecution};
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
 use crate::{CatalogReferenceLayer, JobRun, OrbitError, OrbitRuntime};
@@ -54,14 +55,14 @@ pub struct WaitingTasks {
 
 impl WaitingTasks {
     pub(super) fn read<'a>(rt: &OrbitRuntime, task_ids: impl Iterator<Item = &'a str>) -> Self {
-        let statuses = rt.task_status_index().unwrap_or_else(|error| {
+        let statuses = task::task_status_index(rt).unwrap_or_else(|error| {
             tracing::warn!(%error, "waiting task statuses unavailable");
             Default::default()
         });
         let host_fleet = task_ids
             .filter_map(|id| {
-                let task = rt.get_task(id).ok()?;
-                Some((id.to_string(), rt.task_host_fleet_note(&task)?))
+                let task = task::get_task(rt, id).ok()?;
+                Some((id.to_string(), task::task_host_fleet_note(rt, &task)?))
             })
             .collect();
         Self {
@@ -173,7 +174,9 @@ fn inspect_run(
     let effort_evidence =
         crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
     let auto_concurrency = (run.job_id == "workspace_auto_pipeline")
-        .then(|| crate::unit::workspace_auto::run_auto_concurrency(runtime, &run.run_id))
+        .then(|| {
+            crate::app::port::JobAutoConcurrency(runtime).captured_auto_concurrency(&run.run_id)
+        })
         .transpose()?;
     let mut ids: BTreeSet<_> = job_run_task_ids(&run).into_iter().collect();
     if let Some(state) = &state {
@@ -193,7 +196,11 @@ fn inspect_run(
     }
     let task_titles = ids
         .into_iter()
-        .filter_map(|id| runtime.get_task(&id).ok().map(|task| (id, task.title)))
+        .filter_map(|id| {
+            task::get_task(runtime, &id)
+                .ok()
+                .map(|task| (id, task.title))
+        })
         .collect();
     let resumable_leaf = resume_leaf(runtime, &run, &root_causes, read);
     let agent_activity_ids = agent_activity_ids_for_job(runtime, &run.job_id);

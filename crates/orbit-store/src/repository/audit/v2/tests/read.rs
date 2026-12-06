@@ -233,3 +233,118 @@ fn expected_page(run_id: &str) -> Vec<String> {
 fn page_ids(page: &V2AuditEventTailPage) -> Vec<String> {
     page.events.iter().map(|row| row.event_id.clone()).collect()
 }
+
+/// A run-scoped `event_type` lookup (used by `leaf_load_failure_holds`) must
+/// index by `(workspace_id, run_id, ts)` instead of scanning every matching
+/// event in the workspace's history through `idx_v2_audit_events_ws_event_type_ts`.
+/// Workspace-wide event-type queries without `run_id` keep using the event-type index.
+#[test]
+fn run_scoped_event_type_query_uses_run_index_instead_of_workspace_event_type_index() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(&dir.path().join("audit.db")).expect("open store");
+    let base = base_time();
+    for index in 0..200 {
+        store
+            .write(|tx| {
+                tx.v2_audit().insert(&V2AuditEventInsertParams {
+                    workspace_id: WORKSPACE.to_string(),
+                    event_id: format!("hist-{index}"),
+                    source: "v2_envelope".to_string(),
+                    schema_version: 1,
+                    event_type: "step.started".to_string(),
+                    ts: base + Duration::seconds(index),
+                    run_id: format!("run-other-{index}"),
+                    agent_identity: "fixture".to_string(),
+                    parent_event_id: None,
+                    workspace_path: None,
+                    payload_json:
+                        r#"{"event_id":"hist","body_kind":"step_started","step_id":"s1"}"#
+                            .to_string(),
+                })
+            })
+            .expect("insert historical row");
+    }
+    store
+        .write(|tx| {
+            tx.v2_audit().insert(&V2AuditEventInsertParams {
+                workspace_id: WORKSPACE.to_string(),
+                event_id: "target-step".to_string(),
+                source: "v2_envelope".to_string(),
+                schema_version: 1,
+                event_type: "step.started".to_string(),
+                ts: base + Duration::seconds(500),
+                run_id: "run-target".to_string(),
+                agent_identity: "fixture".to_string(),
+                parent_event_id: None,
+                workspace_path: None,
+                payload_json:
+                    r#"{"event_id":"target-step","body_kind":"step_started","step_id":"s1"}"#
+                        .to_string(),
+            })
+        })
+        .expect("insert target row");
+
+    let run_scoped = V2AuditEventFilter {
+        workspace_id: WORKSPACE.to_string(),
+        run_id: Some("run-target".to_string()),
+        event_type: Some("step.started".to_string()),
+        source: Some("v2_envelope".to_string()),
+        limit: Some(1),
+        oldest_first: true,
+        body_kinds: vec!["step_started".to_string()],
+        ..Default::default()
+    };
+    let rows = store
+        .read()
+        .expect("read snapshot")
+        .v2_audit()
+        .list(&run_scoped)
+        .expect("list run-scoped");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].event_id, "target-step");
+
+    let explain = |filter: &V2AuditEventFilter| -> Vec<String> {
+        let (where_clause, params) = crate::repository::audit::v2::query::v2_filter_sql(filter);
+        let order = if filter.oldest_first { "ASC" } else { "DESC" };
+        let sql = format!(
+            "EXPLAIN QUERY PLAN SELECT id FROM v2_audit_events {where_clause} \
+             ORDER BY ts {order}, id {order} LIMIT 1"
+        );
+        store
+            .with_read_connection(|conn| {
+                let refs: Vec<&dyn rusqlite::types::ToSql> =
+                    params.iter().map(|b| b.as_ref()).collect();
+                let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
+                let mapped = stmt
+                    .query_map(refs.as_slice(), |row| row.get::<_, String>(3))
+                    .map_err(sqlite_store_error)?;
+                mapped
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(sqlite_store_error)
+            })
+            .expect("explain query plan")
+    };
+
+    let run_plan = explain(&run_scoped).join(" | ");
+    assert!(
+        run_plan.contains("idx_v2_audit_events_ws_run"),
+        "run-scoped event_type query must use idx_v2_audit_events_ws_run, got: {run_plan}"
+    );
+    assert!(
+        !run_plan.contains("idx_v2_audit_events_ws_event_type_ts"),
+        "run-scoped event_type query must not scan workspace event_type index, got: {run_plan}"
+    );
+
+    let workspace_wide = V2AuditEventFilter {
+        workspace_id: WORKSPACE.to_string(),
+        event_type: Some("step.started".to_string()),
+        source: Some("v2_envelope".to_string()),
+        limit: Some(10),
+        ..Default::default()
+    };
+    let ws_plan = explain(&workspace_wide).join(" | ");
+    assert!(
+        ws_plan.contains("idx_v2_audit_events_ws_event_type_ts"),
+        "workspace-wide event_type query must keep using idx_v2_audit_events_ws_event_type_ts, got: {ws_plan}"
+    );
+}

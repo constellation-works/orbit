@@ -1,3 +1,5 @@
+use orbit_core::app::task;
+
 #[test]
 fn contention_follows_selector_containment_not_string_equality() {
     if !super::isolate(
@@ -20,9 +22,8 @@ fn contention_follows_selector_containment_not_string_equality() {
             selectors,
         );
     }
-    let report = runtime
-        .task_lock_contention(&[orbit_types::task::TaskStatus::Backlog])
-        .unwrap();
+    let report =
+        task::task_lock_contention(&runtime, &[orbit_types::task::TaskStatus::Backlog]).unwrap();
 
     assert_eq!(
         report.groups, 1,
@@ -57,9 +58,8 @@ fn contention_hotspot_task_ids_are_ascending() {
         created.push(task.id);
     }
     created.sort();
-    let report = runtime
-        .task_lock_contention(&[orbit_types::task::TaskStatus::Backlog])
-        .unwrap();
+    let report =
+        task::task_lock_contention(&runtime, &[orbit_types::task::TaskStatus::Backlog]).unwrap();
     assert_eq!(report.hotspots.len(), 1, "{:?}", report.hotspots.len());
     assert_eq!(report.hotspots[0].task_ids, created);
 }

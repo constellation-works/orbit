@@ -11,8 +11,9 @@ use orbit_types::{
 use serde_json::json;
 
 use super::super::{handoff::HandoffContext, operations};
-use super::{answers::PullRequestStatus, body};
+use super::body;
 use crate::context::{HostEnvironment, PrConfig, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 pub(super) fn recover_section_gap_draft<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,

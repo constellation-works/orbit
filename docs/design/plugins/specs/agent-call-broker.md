@@ -537,15 +537,15 @@ service side regardless.
 - The request is refused with `plugin_broker_refused` when its `cwd` does not resolve inside
   the run's worktree, it names a workspace other than the run's (the run's own workspace is accepted under any of its spellings: logical id, registered name or task-partition id; a run with no recorded workspace accepts none), it asks for a dry run (the
   nested `orbit` answers those itself), or it names a tool outside the plugin tools, the
-  five read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery and move to `done`
+  five read-only `github.*` tools, `CLAIMED_OWNER_TOOLS` and a resident cycle's guarded ship, decision raise, landing, refresh, re-pilot, requeue, delivery recovery, job invocation, run cancellation, configuration write, auto-task definition add/update and move to `done`
   (§3). Claimed-owner calls also pass
   the claim-specific scope checks described above.
-- `orbit.task.resume_delivery` is exempt from the run-workspace check in that bullet. The broker
-  passes no workspace to `checked_cwd` for it, so its `cwd` must still lie in the worktree. Its
-  target is the call's input `workspace`, resolved by `resident_recovery_workspace`
+- `orbit.task.resume_delivery`, `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set`, `orbit.auto_task.add` and `orbit.auto_task.update` use the
+  call's input `workspace` as their target, resolved by `resident_write_workspace`
   (`crates/orbit-core/src/app/resident/guard.rs`). A call that names no workspace stays in
-  the run's own workspace. A named workspace needs the grant's `recover` right (`resident_right_refused`
-  otherwise) and must resolve to one local owner workspace the grant covers on this host. One it
+  the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
+  Recovery requires `recover`, invocation and cancellation require `jobs`, a configuration write requires `config`, and auto-task definition add/update requires `auto_task`. Both auto-task operations default to `leader_approval`. Approval only records the authorization: the resident must then repeat the same call with the same input while that approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
+  must resolve to one local owner workspace the grant covers on this host. One it
   does not cover is refused with a `resident_scope_refused` message. That message reaches the
   agent as `plugin_broker_refused`, because every `PolicyDenied` maps to that code
   (`crates/orbit-runtime/src/host/plugin/broker/protocol.rs`).
@@ -638,6 +638,15 @@ service side regardless.
   github.run.list` returns what the unsandboxed host call returns, the agent sees neither
   `~/.config/gh` nor a GitHub token, and the call leaves exactly one row, the broker's. It
   skips where Bubblewrap cannot create a namespace.
+- `crates/orbit-cli/tests/tool/claimed_recovery_launch_sandbox.rs` launches a claimed
+  step-recovery provider through the engine's real provider launch, inside the platform agent
+  sandbox, with the follower's runtime bound to a claim whose owner is another machine and a
+  recording owner route. The host's outer environment names another run's broker. The provider
+  must start with this run's own locator, and the built `orbit` it runs from its shell and
+  through a `proc.spawn` child must each record owner friction during the claimed task. A
+  control launch whose broker did not bind gets no locator and records nothing. The stand-in
+  provider replaces a real one, which CI has no credentials for. It skips where the platform
+  sandbox cannot start, and a skipped run is not evidence.
 
 ## 5. Confinement of a brokered backend
 

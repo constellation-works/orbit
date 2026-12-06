@@ -2,7 +2,7 @@
 title: Model Ranking — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-11
+updated_date: 2026-11-30
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -236,5 +236,6 @@ is flagged single-tier, naming the tier (for example `single tier: hard`), in th
 - [ORB-23672] — admits single-tier models and flags them
 - [ORB-23304] — R3 calibration and replay readout; recommends wider bands for shadow evaluation
 - [ORB-23839] — adopts the 95% tie-band threshold
+- [ORB-24118] — orders models inside a tied rank band by score instead of cost
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

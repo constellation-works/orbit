@@ -29,6 +29,7 @@ Observe:
   audit        Query the audit event log
   log          Tail the unified Orbit log feed
   doctor       Diagnose workspace health, provider CLIs, and filesystem access
+  ps           List the live Orbit processes
 
 Analytics:
   agents       Score agents by model and recorded effort
@@ -46,6 +47,7 @@ Services:
 
 Advanced:
   application  Consent to scoped application calls and manage credentials
+  consensus    Inspect resident consensus and name a leader
   decision     List, show and answer human decision requests on held work
   evolution    Record and inspect capability gaps and their measured costs
   experiment   Define, run and conclude experiments over agent treatments

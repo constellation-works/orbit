@@ -19,7 +19,7 @@ mod canary;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, V2AuditEventKind};
 use orbit_types::workflow::{
     ExecutorImageInput, IMAGE_CANARY_RESULT_FIELD, IMAGE_NOT_SEEN_MARKER, ImageFormat,
-    ImageInputMode, requested_images,
+    ImageInputMode, StepFailureCode, requested_images,
 };
 use serde_json::Value;
 use std::io::Write as _;
@@ -98,9 +98,11 @@ impl ImageInputPlan {
 
 impl StagedImages {
     /// Audit whether the finished turn returned the canary code. A delivery
-    /// that missed fails the step. The image-input probe records the miss and
-    /// stays successful, so one crew does not fail the probe batch. A run
-    /// that already failed is left as it is: its failure is not a canary miss.
+    /// that missed fails the step with the typed
+    /// [`StepFailureCode::ImageNotSeen`], the only producer of that code. The
+    /// image-input probe records the miss and stays successful, so one crew
+    /// does not fail the probe batch. A run that already failed is left as it
+    /// is: its failure is not a canary miss.
     pub(super) fn verify(
         &self,
         outcome: &mut DispatchOutcome,
@@ -141,6 +143,7 @@ impl StagedImages {
         }
         if !seen && activity_name != PROBE_ACTIVITY {
             outcome.success = false;
+            outcome.failure_code = Some(StepFailureCode::ImageNotSeen);
             outcome.message = Some(format!(
                 "{IMAGE_NOT_SEEN_MARKER} provider `{provider}` finished without returning the \
                  canary code in `result.{IMAGE_CANARY_RESULT_FIELD}` ({}); the model may not \

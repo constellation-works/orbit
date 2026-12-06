@@ -13,6 +13,7 @@ fn sandbox(read_rules: Vec<String>) -> ResolvedSandbox {
             read: read_rules,
             modify: Vec::new(),
         },
+        workspace_write_scope: None,
         allow_fallback: false,
         managed_worktree: false,
         runtime_write_authority: Vec::new(),

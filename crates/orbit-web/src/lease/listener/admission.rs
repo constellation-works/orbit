@@ -15,9 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
+use super::LeaseListenerLimits;
 use super::router::{bearer_secret, listener_refusal, route_verb, unauthorized};
-use super::{LeaseListenerLimits, limits};
 use crate::api::leases::{LeaseCaller, LeaseCallerToken};
+use crate::state::retain_response_allowance;
 
 pub(super) const REQUEST_WINDOW: Duration = Duration::from_secs(60);
 
@@ -226,7 +227,7 @@ pub(super) async fn listener_address_gate(
     if let Some(reason) = reason {
         gate.audit(&key, reason, REQUEST_WINDOW).await;
     }
-    limits::retain_response_allowance(response, permit)
+    retain_response_allowance(response, permit)
 }
 
 /// Authenticate and apply address-independent read/write and concurrency budgets.
@@ -333,5 +334,5 @@ pub(super) async fn lease_listener_gate(
             .map_or("request_rejected", |reason| reason.0);
         gate.audit(&key, reason, REQUEST_WINDOW).await;
     }
-    limits::retain_response_allowance(response, allowance)
+    retain_response_allowance(response, allowance)
 }

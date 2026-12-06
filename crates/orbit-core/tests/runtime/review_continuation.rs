@@ -1,6 +1,7 @@
 //! Review interruption and external evidence through runtime/tool boundaries.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::audit::run::AuditStepOutcome;
 use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_engine::{
@@ -36,27 +37,27 @@ pub(super) fn attach(fixture: &Fixture, path: &str, content: &Value) {
 /// no agent identity, a writer review evidence accepts [ORB-14530]. `attach`
 /// is an agent's put, which never counts as evidence.
 pub(super) fn attach_as_operator(fixture: &Fixture, path: &str, content: &Value) {
-    fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                    path: path.into(),
-                    media_type: "application/json".into(),
-                    content: content.to_string().into_bytes(),
-                    created_by: None,
-                }],
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &fixture.task_id,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                path: path.into(),
+                media_type: "application/json".into(),
+                content: content.to_string().into_bytes(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 }
 
 pub(super) fn interrupted_report(fixture: &Fixture) -> Value {
@@ -92,9 +93,7 @@ fn fresh_review(fixture: &mut Fixture, hold: &ReviewEvidenceHold) -> String {
 
 pub(super) fn manifest(fixture: &Fixture) -> ReviewManifest {
     serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
             .unwrap()
             .unwrap()
             .content,
@@ -277,9 +276,7 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
         "only runtime actually spent counts"
     );
     assert!(ledger.remaining_at(Utc::now()).seconds > 0);
-    let kept = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_REPORT_ARTIFACT)
+    let kept = task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -306,7 +303,9 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
     )
     .unwrap();
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     fixture.admit();
@@ -315,11 +314,10 @@ fn timeout_retains_partial_report_and_budget_and_resumes_the_same_review() {
         fixture.input["admission"]["attempt_id"],
         finished.attempt_id
     );
-    let manifest = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, "review-manifest.json")
-        .unwrap()
-        .unwrap();
+    let manifest =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "review-manifest.json")
+            .unwrap()
+            .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&manifest.content).unwrap()["previous_report"],
         partial
@@ -462,9 +460,7 @@ fn finalize_failed_run(fixture: &Fixture) {
 
 /// The latest status decision recorded in task history.
 fn latest_decision(fixture: &Fixture) -> orbit_types::task::TaskHistoryEntry {
-    fixture
-        .runtime
-        .get_task_history(&fixture.task_id)
+    task::get_task_history(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .into_iter()
         .rev()
@@ -554,7 +550,9 @@ fn fresh_run_timeouts_are_bounded_by_task_and_tree_not_commit_or_lineage() {
         }
         finalize_failed_run(&fixture);
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             expected_status
         );
     }
@@ -640,12 +638,14 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         fixture.put_report(&report);
         run_review_pipeline(&fixture);
         let hold: ReviewEvidenceHold = serde_json::from_slice(
-            &fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .unwrap()
-                .content,
+            &task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT,
+            )
+            .unwrap()
+            .unwrap()
+            .content,
         )
         .unwrap();
         let run = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
@@ -682,14 +682,15 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
             orbit_core::app::run::PipelineWaitStatus::Held
         );
         assert!(wait.results[0].error.is_none());
-        let reliability = fixture
-            .runtime
-            .pipeline_reliability(&orbit_core::app::run::ReliabilityWindow::ending_at(
+        let reliability = orbit_core::app::run::pipeline_reliability(
+            &fixture.runtime,
+            &orbit_core::app::run::ReliabilityWindow::ending_at(
                 "fixture",
                 Utc::now() + chrono::Duration::seconds(1),
                 chrono::Duration::minutes(10),
-            ))
-            .unwrap();
+            ),
+        )
+        .unwrap();
         assert_eq!(reliability.job_runs.overall.held, 1);
         assert_eq!(reliability.job_runs.overall.failed, 0);
         assert_eq!(reliability.job_runs.overall.excluded(), 1);
@@ -720,9 +721,7 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         );
         assert!(matches!(steps[1].outcome, Some(AuditStepOutcome::Held)));
         assert_eq!(
-            fixture
-                .runtime
-                .get_task_history(&fixture.task_id)
+            task::get_task_history(&fixture.runtime, &fixture.task_id)
                 .unwrap()
                 .last()
                 .unwrap()
@@ -737,7 +736,9 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
             JobRunState::Held
         );
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             TaskStatus::InProgress
         );
         assert!(
@@ -768,7 +769,9 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                     &json!({"captured_output": "passing external check"}),
                 );
                 assert_eq!(
-                    fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                    task::get_task(&fixture.runtime, &fixture.task_id)
+                        .unwrap()
+                        .status,
                     TaskStatus::InProgress
                 );
                 evidence["candidate"] = candidate;
@@ -804,7 +807,9 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                     invalid[field] = wrong;
                     attach_as_operator(&fixture, &requirement.artifact, &invalid);
                     assert_eq!(
-                        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                        task::get_task(&fixture.runtime, &fixture.task_id)
+                            .unwrap()
+                            .status,
                         TaskStatus::InProgress,
                         "mismatched {field} must not satisfy the last requirement"
                     );
@@ -813,7 +818,9 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
             attach_as_operator(&fixture, &requirement.artifact, &evidence);
             if index != 0 && index + 1 != hold.requirements.len() {
                 assert_eq!(
-                    fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                    task::get_task(&fixture.runtime, &fixture.task_id)
+                        .unwrap()
+                        .status,
                     TaskStatus::InProgress,
                     "a result without its attached log cannot release the hold"
                 );
@@ -824,7 +831,9 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                 );
             }
             assert_eq!(
-                fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+                task::get_task(&fixture.runtime, &fixture.task_id)
+                    .unwrap()
+                    .status,
                 if index + 1 == hold.requirements.len() {
                     TaskStatus::Backlog
                 } else {
@@ -835,9 +844,7 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         // Receipt is a requeue, never review approval or PR publication.
         assert!(fixture.settle().is_err());
         assert_eq!(
-            fixture
-                .runtime
-                .get_task_history(&fixture.task_id)
+            task::get_task_history(&fixture.runtime, &fixture.task_id)
                 .unwrap()
                 .last()
                 .unwrap()
@@ -888,9 +895,7 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
             "passed"
         );
         let certificate: ReviewCertificate = serde_json::from_slice(
-            &fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+            &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
@@ -928,11 +933,13 @@ fn an_admission_refusal_for_missing_evidence_is_handed_off_as_a_hold() {
     fixture.put_report(&report);
     run_review_pipeline(&fixture);
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .is_some()
+        task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT
+        )
+        .unwrap()
+        .is_some()
     );
 
     let refused = orbit_core::test_support::EngineHost::new(&fixture.runtime)
@@ -956,7 +963,9 @@ fn an_admission_refusal_for_missing_evidence_is_handed_off_as_a_hold() {
     let handoff = review_gate_handoff(&fixture, "review_gate_admit", &refused, &Value::Null);
     assert_eq!(handoff["decision"], "awaiting_review_evidence", "{handoff}");
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
 }
@@ -975,12 +984,14 @@ fn received_external_evidence_does_not_cover_a_reviewer_repair_on_another_tree()
     fixture.put_report(&report);
     run_review_pipeline(&fixture);
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     attach_as_operator(
@@ -998,7 +1009,9 @@ fn received_external_evidence_does_not_cover_a_reviewer_repair_on_another_tree()
         &json!({"output": "passed"}),
     );
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog
     );
     let next_run = fresh_review(&mut fixture, &hold);
@@ -1021,12 +1034,14 @@ fn received_external_evidence_does_not_cover_a_reviewer_repair_on_another_tree()
         JobRunState::Held
     );
     let changed: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .unwrap()
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .unwrap()
+        .content,
     )
     .unwrap();
     assert_ne!(changed.candidate.tree, hold.candidate.tree);
@@ -1036,7 +1051,9 @@ fn received_external_evidence_does_not_cover_a_reviewer_repair_on_another_tree()
         &json!({"output": "old evidence still attached"}),
     );
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
     assert!(
@@ -1084,18 +1101,17 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
                 .unwrap()
                 .push(json!({"id": "V3", "command": "local required", "outcome": "not_run"})),
             "meaning_changed" => {
-                fixture
-                    .runtime
-                    .update_task_with_identity(
-                        &fixture.task_id,
-                        orbit_core::application::task::TaskUpdateParams {
-                            description: Some("Changed intent".into()),
-                            ..Default::default()
-                        },
-                        Some("codex".into()),
-                        None,
-                    )
-                    .unwrap();
+                task::update_task_with_identity(
+                    &fixture.runtime,
+                    &fixture.task_id,
+                    orbit_core::app::task::TaskUpdateParams {
+                        description: Some("Changed intent".into()),
+                        ..Default::default()
+                    },
+                    Some("codex".into()),
+                    None,
+                )
+                .unwrap();
             }
             _ => unreachable!(),
         }
@@ -1127,11 +1143,13 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
             "{case}: {refused}"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .is_none(),
+            task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT
+            )
+            .unwrap()
+            .is_none(),
             "{case}"
         );
         let handoff = review_gate_handoff(
@@ -1145,7 +1163,9 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
             "{case}: {handoff}"
         );
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             TaskStatus::Blocked,
             "{case}"
         );
@@ -1159,23 +1179,23 @@ fn external_requirement_cannot_hide_a_reject_open_defect_or_failed_local_check()
 
 fn a_late_review_handoff_cannot_overwrite_an_operator_block() {
     let fixture = Fixture::new();
-    fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .force_update_task_with_identity(
-            &fixture.task_id,
-            orbit_core::application::task::TaskUpdateParams {
-                status: Some(TaskStatus::Blocked),
-                comment: Some("Operator holds delivery".into()),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::force_update_task_with_identity(
+        &fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &fixture.task_id,
+        orbit_core::app::task::TaskUpdateParams {
+            status: Some(TaskStatus::Blocked),
+            comment: Some("Operator holds delivery".into()),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let refused = RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.task_id,
@@ -1188,13 +1208,13 @@ fn a_late_review_handoff_cannot_overwrite_an_operator_block() {
     );
     assert!(refused.is_err());
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Blocked
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_history(&fixture.task_id)
+        task::get_task_history(&fixture.runtime, &fixture.task_id)
             .unwrap()
             .iter()
             .all(|entry| entry.event != "review_timeout_incomplete")
@@ -1262,7 +1282,9 @@ fn an_abandoned_before_pr_review_is_released_and_the_handoff_says_so() {
     );
     assert_eq!(handoff["decision"], "blocked_review_gate", "{handoff}");
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Blocked
     );
     let note = latest_decision(&fixture).note.unwrap();

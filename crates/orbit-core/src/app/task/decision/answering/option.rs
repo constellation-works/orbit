@@ -9,14 +9,16 @@ use orbit_types::task::{
 
 use super::{CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, TriageEdit, decision_comment};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskRecordUpdateParams;
+use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
+use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
-use crate::application::task::TaskRecordUpdateParams;
-use crate::application::task::is_application_consent_actor;
-use crate::application::task::{
-    OwnerQuestionEvidence, TaskJobPort, TaskRecords, TaskReviewPort, TriageTarget,
+use crate::app::task::{
+    OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
 };
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 /// Apply a one-click option as the human: its rewrite, then its action,
 /// then the move out of `blocked` (or the approval or re-pilot of a held
@@ -37,7 +39,7 @@ pub(super) fn apply_option_answer(
     resolution_history: Vec<TaskHistoryEntry>,
 ) -> Result<DecisionAnswerEffects, OrbitError> {
     let task_id = request.task_id.as_str();
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let refuse = |reason: &str| {
         OrbitError::decision_refused(
             DecisionRefusalCode::AnswerNotApplicable,
@@ -103,7 +105,8 @@ pub(super) fn apply_option_answer(
     // answer discards it with the rewrite instead, and says so.
     let discards = blocked
         && rewrites
-        && rt.rewrite_strands_candidate(
+        && task::rewrite_strands_candidate(
+            rt,
             &task,
             params.description.as_deref(),
             params.acceptance_criteria.as_deref(),
@@ -166,7 +169,7 @@ pub(super) fn apply_option_answer(
             )));
         }
         let mut preview = task.clone();
-        if rt.unsettled_run(&task)?.is_none() {
+        if task::unsettled_run(rt, &task)?.is_none() {
             if let Some(description) = &params.description {
                 preview.description.clone_from(description);
             }
@@ -174,7 +177,7 @@ pub(super) fn apply_option_answer(
                 preview.acceptance_criteria.clone_from(criteria);
             }
         }
-        rt.authenticate_published_backlog_return(&preview)?;
+        task::authenticate_published_backlog_return(rt, &preview)?;
     }
 
     let mut consequence = format!("Consequence: {}", answer.consequence);
@@ -228,24 +231,27 @@ pub(super) fn apply_option_answer(
             description,
             acceptance_criteria,
         }) => {
-            let follow_up = rt.add_task(TaskAddParams {
-                title: title.clone(),
-                description: description.clone(),
-                acceptance_criteria: acceptance_criteria.clone(),
-                relations: vec![TaskRelation {
-                    relation_type: TaskRelationType::SpawnedFrom,
-                    target: task.id.clone(),
-                    regression: None,
-                }],
-                comment: Some(format!(
-                    "Filed by decision request {} on {} (option {}: {}).",
-                    request.id, task.id, answer.id, option.summary
-                )),
-                context_files: task.context_files.clone(),
-                priority: task.priority,
-                status: Some(TaskStatus::Proposed),
-                ..TaskAddParams::default()
-            })?;
+            let follow_up = task::add_task(
+                rt,
+                TaskAddParams {
+                    title: title.clone(),
+                    description: description.clone(),
+                    acceptance_criteria: acceptance_criteria.clone(),
+                    relations: vec![TaskRelation {
+                        relation_type: TaskRelationType::SpawnedFrom,
+                        target: task.id.clone(),
+                        regression: None,
+                    }],
+                    comment: Some(format!(
+                        "Filed by decision request {} on {} (option {}: {}).",
+                        request.id, task.id, answer.id, option.summary
+                    )),
+                    context_files: task.context_files.clone(),
+                    priority: task.priority,
+                    status: Some(TaskStatus::Proposed),
+                    ..TaskAddParams::default()
+                },
+            )?;
             params.comment = Some(format!(
                 "{comment}\nFollow-up task filed: {} (proposed).",
                 follow_up.id
@@ -260,7 +266,8 @@ pub(super) fn apply_option_answer(
                 )
             });
             if blocked {
-                let effects = rt.reject_blocked_task_for_triage_decision(
+                let effects = task::reject_blocked_task_for_triage_decision(
+                    rt,
                     task_id,
                     reason,
                     Some(comment),
@@ -272,7 +279,7 @@ pub(super) fn apply_option_answer(
                     ..Default::default()
                 });
             }
-            rt.reject_task(task_id, reason, Some(comment))?;
+            task::reject_task(rt, task_id, reason, Some(comment))?;
             return Ok(DecisionAnswerEffects::default());
         }
         Some(DecisionAction::Land) => {
@@ -282,13 +289,14 @@ pub(super) fn apply_option_answer(
             params.status = Some(TaskStatus::Archived);
         }
     }
-    rt.update_task_as_human(task_id, params, actor)?;
+    task::update_task_as_human(rt, task_id, params, actor)?;
     let explicit_pilot = matches!(option.action, Some(DecisionAction::RePilot));
     if explicit_pilot {
         crate::app::port::TaskJob(rt).request_explicit_task_pilot(
             task_id,
             Some(actor_label),
             orbit_types::workflow::JobRunTrigger::cli(),
+            Default::default(),
         )
         .map_err(|error| OrbitError::Execution(format!(
             "The decision option's task edits were saved, but its pilot request failed and the \
@@ -297,7 +305,8 @@ pub(super) fn apply_option_answer(
         )))?;
     }
     let deferred_approval = if approves {
-        let (_, effects) = rt.approve_task_guarded_deferring_effects(
+        let (_, effects) = task::approve_task_guarded_deferring_effects(
+            rt,
             task_id,
             note.map(str::to_string),
             None,
@@ -324,7 +333,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
     actor_label: &str,
 ) {
     let request_pilot = || -> Result<(), OrbitError> {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         if pilot_assessable_status(task.status)
             && !rt.is_human_crew(task.crew.as_deref())
             && matches!(
@@ -337,8 +346,9 @@ pub(super) fn request_pilot_after_decision_rewrite(
                     task_id,
                     Some(actor_label),
                     orbit_types::workflow::JobRunTrigger::cli(),
+                    Default::default(),
                 )
-                .map_err(OrbitError::Execution)?;
+                .map_err(|error| OrbitError::Execution(error.to_string()))?;
         }
         Ok(())
     };
@@ -382,7 +392,7 @@ pub(super) fn ensure_proposal_admissible(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     if task.status != TaskStatus::Proposed {
         // The approval path itself reports the wrong status.
         return Ok(());
@@ -453,7 +463,7 @@ pub(super) fn triage_option_edit(
         .ok()
         .filter(|option| *option > 0)
         .ok_or_else(|| refuse("it is not an option number"))?;
-    let comments = rt.get_task_comments(task_id)?;
+    let comments = task::get_task_comments(rt, task_id)?;
     let proposal = comments
         .iter()
         .rev()
@@ -494,7 +504,7 @@ pub(super) fn triage_option_edit(
     if replacement.contains("[REDACTED") {
         return Err(refuse("its replacement text was redacted"));
     }
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let criteria: Vec<String> = replacement
         .lines()
         .map(|line| {

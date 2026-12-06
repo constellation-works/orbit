@@ -10,14 +10,15 @@ use serde_json::Value;
 use super::projection::{TaskListProjection, task_detail_json};
 use super::{
     DashboardAction, DashboardWrite, Outcome, PageRead, PageSelection, Read, RowRead, RowsRead,
-    ScreenedWrite, TaskPages,
+    ScreenedWrite, TaskPageRunReads, TaskPages, TaskRunReadPort,
 };
 use crate::OrbitRuntime;
-use crate::app::codebase::TaskRiskinessModel;
-use crate::application::task::{
-    DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskUpdateParams,
-    TaskWriteResponsePolicy, TaskWriteScreen, screened_task_write_response_json,
-    with_task_write_provenance,
+use crate::app::task;
+use crate::app::task::TaskRiskinessEstimator;
+use crate::app::task::TaskUpdateParams;
+use crate::app::task::{
+    DashboardPageReads, ScreenedTaskWrite, TaskUpdateIdentity, TaskWriteResponsePolicy,
+    TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
 
 /// What one dashboard write produced, before its answer is rendered.
@@ -30,7 +31,7 @@ enum Applied {
 struct PageRender<'a> {
     /// The task whose detail the page holding it answers.
     detail: Option<&'a str>,
-    riskiness: Option<Arc<TaskRiskinessModel>>,
+    riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
     detail_candidate: bool,
 }
 
@@ -79,21 +80,34 @@ fn apply(
     let outcome = |outcome: Outcome| Applied::Outcome(outcome);
     match action {
         DashboardAction::Add {
-            params,
+            input,
+            ignored_legacy_comment,
             allow_missing_context,
-        } => screened(runtime.add_task_screened(
-            *params,
-            &TaskWriteScreen::unbound(allow_missing_context),
-            None,
-            model,
-        )),
+        } => screened(
+            task::assemble_task_add_params(
+                *input,
+                task::TaskCreateCaller::Web {
+                    ignored_legacy_comment,
+                },
+            )
+            .and_then(|params| {
+                task::add_task_screened(
+                    runtime,
+                    params,
+                    &TaskWriteScreen::unbound(allow_missing_context),
+                    None,
+                    model,
+                )
+            }),
+        ),
         DashboardAction::Update {
             id,
             params,
             allow_missing_context,
             authority,
             status_note,
-        } => screened(runtime.update_task_screened_with_note(
+        } => screened(task::update_task_screened_with_note(
+            runtime,
             &id,
             *params,
             &TaskWriteScreen::unbound(allow_missing_context),
@@ -106,35 +120,35 @@ fn apply(
             message,
             author,
         } => screened(
-            runtime
-                .update_task_as_human(
-                    &id,
-                    TaskUpdateParams {
-                        comment: Some(message),
-                        ..TaskUpdateParams::default()
-                    },
-                    author,
-                )
-                .map(ScreenedTaskWrite::from),
+            task::update_task_as_human(
+                runtime,
+                &id,
+                TaskUpdateParams {
+                    comment: Some(message),
+                    ..TaskUpdateParams::default()
+                },
+                author,
+            )
+            .map(ScreenedTaskWrite::from),
         ),
-        DashboardAction::Approve { id, note, comment } => {
-            screened(runtime.approve_task_dashboard_screened(&id, note, comment, None, None))
+        DashboardAction::Approve { id, note, comment } => screened(
+            task::approve_task_dashboard_screened(runtime, &id, note, comment, None, None),
+        ),
+        DashboardAction::Reject { id, note, comment } => {
+            screened(task::reject_task(runtime, &id, note, comment).map(ScreenedTaskWrite::from))
         }
-        DashboardAction::Reject { id, note, comment } => screened(
-            runtime
-                .reject_task(&id, note, comment)
-                .map(ScreenedTaskWrite::from),
-        ),
         DashboardAction::Requeue {
             id,
             reason,
             discard_candidate,
             actor,
-        } => if discard_candidate {
-            runtime.discard_task_candidate_as(&id, &reason, actor)
-        } else {
-            runtime.requeue_blocked_task_as(&id, &reason, false, Some(actor))
-        }
+        } => task::requeue_task_as_operator(
+            runtime,
+            &id,
+            &reason,
+            task::OperatorRequeueDisposition::from_discard_candidate(discard_candidate),
+            Some(actor),
+        )
         .map(|answer| outcome(Outcome::Answer(answer))),
         DashboardAction::AnswerDecision {
             id,
@@ -150,12 +164,13 @@ fn apply(
             Some("dashboard".to_string()),
         )
         .map(|request| outcome(Outcome::DecisionRequest(Box::new(request)))),
-        DashboardAction::Archive { id, force } => runtime
-            .archive_task_as_operator(&id, force)
-            .map(|()| outcome(Outcome::Done)),
-        DashboardAction::SettleMerged { id, actor } => runtime
-            .settle_externally_merged_task_as(&id, Some(actor))
-            .map(|settlement| outcome(Outcome::Settled(vec![settlement]))),
+        DashboardAction::Archive { id, force } => {
+            task::archive_task_as_operator(runtime, &id, force).map(|()| outcome(Outcome::Done))
+        }
+        DashboardAction::SettleMerged { id, actor } => {
+            super::settle_externally_merged_task_as(runtime, &id, Some(actor))
+                .map(|settlement| outcome(Outcome::Settled(vec![settlement])))
+        }
         DashboardAction::PilotAdmission { id, record, actor } => {
             crate::app::task::pilot::record_pilot_admission_as_human(
                 runtime,
@@ -165,12 +180,13 @@ fn apply(
             )
             .map(|task| outcome(Outcome::Task(Box::new(task))))
         }
-        DashboardAction::PostDeploy { id, record, actor } => runtime
-            .record_post_deploy_as_human(&id, &record, actor.to_string())
-            .map(|task| outcome(Outcome::Task(Box::new(task)))),
-        DashboardAction::Propose(input) => runtime
-            .create_proposed_task(*input)
-            .map(|id| outcome(Outcome::Created(id))),
+        DashboardAction::PostDeploy { id, record, actor } => {
+            task::record_post_deploy_as_human(runtime, &id, &record, actor.to_string())
+                .map(|task| outcome(Outcome::Task(Box::new(task))))
+        }
+        DashboardAction::Propose(input) => {
+            task::create_proposed_task(runtime, *input).map(|id| outcome(Outcome::Created(id)))
+        }
     }
 }
 
@@ -198,12 +214,12 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
         Read::Row { id } => {
             // Display reads answer from the settled snapshot, outside the
             // task-commit boundary, so a held task writer never stalls them.
-            let row = runtime.observe_task_row(&id)?;
+            let row = task::observe_task_row(runtime, &id)?;
             // The coordination registry's global status index, not a
             // workspace-scoped list: a dependency on another registered
             // workspace's task labels with its real status. Archived
             // dependencies that reached `done` first label as `done`.
-            let dependency_statuses = runtime.observe_dependency_status_index([&row.task]);
+            let dependency_statuses = task::observe_dependency_status_index(runtime, [&row.task]);
             Ok(Outcome::Row(Box::new(RowRead {
                 row,
                 dependency_statuses,
@@ -213,6 +229,7 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
             read,
             riskiness,
             include_candidate,
+            defer_decision_options,
         } => {
             let RowRead {
                 row,
@@ -223,7 +240,10 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 &row,
                 &dependency_statuses?,
                 riskiness.as_deref(),
-                &DashboardPageReads::default(),
+                &DashboardPageReads {
+                    defer_decision_options,
+                    ..Default::default()
+                },
                 include_candidate,
             )
             .map(Outcome::Answer)
@@ -246,9 +266,9 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
                 .map(Outcome::Rows)
         }
         Read::Locks => runtime.task_locks_snapshot().map(Outcome::Answer),
-        Read::CompletionByComplexity => runtime
-            .task_completion_by_complexity()
-            .map(Outcome::Completion),
+        Read::CompletionByComplexity => {
+            task::task_completion_by_complexity(runtime).map(Outcome::Completion)
+        }
     }
 }
 
@@ -261,22 +281,23 @@ fn pages(
     // Display pages answer from the settled snapshot, outside the
     // task-commit boundary (see `observe_task_rows`).
     let pages = match selection {
-        PageSelection::One(query) => vec![runtime.observe_task_rows(&query)?],
+        PageSelection::One(query) => vec![task::observe_task_rows(runtime, &query)?],
         PageSelection::Sections { query, sections } => {
-            runtime.observe_task_row_pages(&query, &sections)?
+            task::observe_task_row_pages(runtime, &query, &sections)?
         }
     };
     pages
         .into_iter()
         .map(|page| {
-            let delivery_attention =
-                crate::app::run::delivery_attention_map(runtime, page.items.iter())?;
-            let run_branches = crate::app::run::local_run_branches(runtime, page.items.iter());
+            let TaskPageRunReads {
+                delivery_attention,
+                run_branches,
+            } = crate::app::port::TaskJob(runtime).task_page_run_reads(&page.items)?;
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));
             let detail_statuses =
-                detail_row.map(|row| runtime.observe_dependency_status_index([&row.task]));
+                detail_row.map(|row| task::observe_dependency_status_index(runtime, [&row.task]));
             let projection = TaskListProjection::new(runtime)
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)

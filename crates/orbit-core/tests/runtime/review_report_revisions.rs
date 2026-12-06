@@ -6,6 +6,7 @@
 //! issues the certificate, and the shared coverage rules spend it.
 
 use orbit_automation::review::certificate_acceptable;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::task::{ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME};
@@ -21,9 +22,11 @@ use super::review_gate_audit::Fixture;
 /// ORB-14191's required CodeQL run.
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 \
      codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 /// ORB-14151's final-candidate workspace diagnostic and the unrelated
 /// fixture it failed in.
 const WORKSPACE: &str = "cargo test --workspace --no-fail-fast";
+
 const UNRELATED_FIXTURE: &str = "crates/orbit-engine/tests/fixtures/f066_resume.rs";
 
 /// The task-scoped regressions, all passing.
@@ -82,18 +85,15 @@ fn codeql_failed_report(fixture: &Fixture) -> Value {
 }
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
-    let artifact = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
-        .unwrap()
-        .expect("settlement issues a certificate");
+    let artifact =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
+            .unwrap()
+            .expect("settlement issues a certificate");
     serde_json::from_slice(&artifact.content).unwrap()
 }
 
 fn verdict_comment(fixture: &Fixture) -> String {
-    fixture
-        .runtime
-        .get_task_comments(&fixture.task_id)
+    task::get_task_comments(&fixture.runtime, &fixture.task_id)
         .unwrap()
         .into_iter()
         .map(|comment| comment.message)
@@ -157,21 +157,22 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
             .contains("required validation record `V10` (`scripts/codeql-rust-local.sh"),
         "the refusal names the missing id and command: {refusal}"
     );
-    let current = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_REPORT_ARTIFACT)
-        .unwrap()
-        .unwrap();
+    let current =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
+            .unwrap()
+            .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&current.content).unwrap(),
         codeql_failed_report(&fixture),
         "the refusal leaves the earlier report untouched"
     );
-    let history_before = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_REPORT_HISTORY_ARTIFACT)
-        .unwrap()
-        .unwrap();
+    let history_before = task::get_task_artifact(
+        &fixture.runtime,
+        &fixture.task_id,
+        REVIEW_REPORT_HISTORY_ARTIFACT,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(
         ReviewReportHistory::parse(&history_before.content)
             .unwrap()
@@ -217,11 +218,13 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
     assert_eq!(certificate_acceptable(&certificate), Ok(()));
 
     // Both revisions are retained; the retry added none.
-    let history = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_REPORT_HISTORY_ARTIFACT)
-        .unwrap()
-        .expect("report history");
+    let history = task::get_task_artifact(
+        &fixture.runtime,
+        &fixture.task_id,
+        REVIEW_REPORT_HISTORY_ARTIFACT,
+    )
+    .unwrap()
+    .expect("report history");
     let history = ReviewReportHistory::parse(&history.content).unwrap();
     let verdicts = history
         .revisions
@@ -232,11 +235,10 @@ fn a_replacement_report_cannot_drop_a_required_check_an_earlier_revision_failed(
         verdicts,
         vec![ReviewVerdict::Incomplete, ReviewVerdict::AcceptWithFixes]
     );
-    let current = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_REPORT_ARTIFACT)
-        .unwrap()
-        .unwrap();
+    let current =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_REPORT_ARTIFACT)
+            .unwrap()
+            .unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&current.content).unwrap(),
         replacement,
@@ -285,11 +287,13 @@ fn first_replacement_imports_a_legacy_report_without_a_history_sidecar() {
         "the imported legacy record is named on refusal: {refusal}"
     );
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_REPORT_HISTORY_ARTIFACT)
-            .unwrap()
-            .is_none(),
+        task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_REPORT_HISTORY_ARTIFACT
+        )
+        .unwrap()
+        .is_none(),
         "the refused replacement does not create a sidecar"
     );
     let replacement = report(
@@ -321,11 +325,13 @@ fn first_replacement_imports_a_legacy_report_without_a_history_sidecar() {
         certificate.retained_obligations[0].validation.outcome,
         ValidationOutcome::Failed
     );
-    let history = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, REVIEW_REPORT_HISTORY_ARTIFACT)
-        .unwrap()
-        .expect("first replacement creates report history");
+    let history = task::get_task_artifact(
+        &fixture.runtime,
+        &fixture.task_id,
+        REVIEW_REPORT_HISTORY_ARTIFACT,
+    )
+    .unwrap()
+    .expect("first replacement creates report history");
     let history = ReviewReportHistory::parse(&history.content).unwrap();
     assert_eq!(history.revisions.len(), 2);
     assert_eq!(history.revisions[0].validation[9].command, CODEQL);
@@ -430,11 +436,10 @@ fn a_diagnostic_failing_inside_the_candidate_scope_is_refused() {
 fn owner_required_commands_are_bound_at_admission_and_rechecked_by_consumers() {
     let mut fixture = Fixture::new_with_required_commands(&["make ci-fast"]);
     fixture.admit();
-    let manifest = fixture
-        .runtime
-        .get_task_artifact(&fixture.task_id, "review-manifest.json")
-        .unwrap()
-        .expect("admission manifest");
+    let manifest =
+        task::get_task_artifact(&fixture.runtime, &fixture.task_id, "review-manifest.json")
+            .unwrap()
+            .expect("admission manifest");
     let manifest: Value = serde_json::from_slice(&manifest.content).unwrap();
     assert_eq!(
         manifest["required_validation_commands"],

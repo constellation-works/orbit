@@ -8,14 +8,14 @@
 //! `orbit-exec` compiler. [ORB-16577]
 #![cfg(target_os = "linux")]
 
-use std::path::Path;
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
+use std::path::Path;
 
 const TEST: &str = "muse_state_grant::only_the_muse_lane_may_write_muse_state_roots";
+
 const CHILD: &str = "ORBIT_MUSE_STATE_GRANT_FIXTURE";
 
 #[test]

@@ -19,19 +19,20 @@
 //! `python3` first, as `path_helper` does, under a throwaway `HOME` so no real
 //! profile is read.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::{DispatchOutcome, V2AuditWriter, V2DispatchInput, dispatch_v2_activity};
 use orbit_types::resource::ExecutorResource;
-use orbit_types::workflow::ExecutorDef;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 const VALIDATION_PYTHON: &str = "Python 3.99.0 (validation_env)";
+
 const PROFILE_PYTHON: &str = "Python 3.9.6 (login profile)";
+
 /// A tool only the owner's login shell puts on PATH.
 const LOGIN_TOOL: &str = "orbit-login-only-tool";
+
 /// Names the owner home a re-executed reviewer fixture runs under.
 const OWNER_HOME_ENV: &str = "ORBIT_TEST_CODEX_OWNER_HOME";
 
@@ -141,12 +142,10 @@ fn seed_codex_executor(runtime: &OrbitRuntime, program: &Path) {
     let resource: ExecutorResource =
         serde_yaml::from_str(include_str!("../../assets/executors/codex.yaml"))
             .expect("parse embedded Codex executor");
-    let mut def = ExecutorDef::from_resource_spec(
-        resource.metadata.name.clone(),
-        resource.spec.clone(),
-        resource.spec.created_at,
-        resource.spec.updated_at,
-    );
+    let mut def = resource
+        .spec
+        .clone()
+        .into_executor_def(resource.metadata.name.clone());
     def.command = Some(program.to_string_lossy().into_owned());
     // Sandbox compilation has its own coverage; the shell boundary is the
     // subject here, so keep the outcome independent of host SBPL/bwrap.

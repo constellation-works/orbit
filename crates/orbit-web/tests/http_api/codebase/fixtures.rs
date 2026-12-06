@@ -2,7 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::Dispatch;
 use orbit_core::test_support::fixture_store::AuditEventInsertParams;
 use orbit_types::task::TaskStatus;
@@ -605,17 +606,18 @@ pub(super) fn seed_task(
     files: &[&str],
     params: TaskAddParams,
 ) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.into(),
             description: "codebase analytics fixture".into(),
             context_files: files.iter().map(|file| format!("file:{file}")).collect(),
             ..params
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 pub(super) fn classified_link(
@@ -793,27 +795,27 @@ pub(in super::super) fn pilot_receipt_with(
     // Exercise both persisted generations. Proposed cases replay synthetic
     // future histories: keep them inline so an attachment's current-time task
     // update cannot interfere with that timeline. Graded tasks use artifacts.
-    if run_id.is_some() && fixture.runtime.get_task(task_id).unwrap().status != TaskStatus::Proposed
+    if run_id.is_some()
+        && task::get_task(&fixture.runtime, task_id).unwrap().status != TaskStatus::Proposed
     {
         let path = format!("fixture-pilot/assessment-{operation_id}.json");
         let content = serde_json::to_vec(&body).unwrap();
         let digest = orbit_common::security::release::sha256_hex(&content);
-        fixture
-            .runtime
-            .update_task_as_human(
-                task_id,
-                orbit_core::application::task::TaskUpdateParams {
-                    upsert_artifacts: vec![orbit_types::task::TaskArtifact {
-                        path: path.clone(),
-                        media_type: "application/json".into(),
-                        content,
-                        created_by: None,
-                    }],
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            &fixture.runtime,
+            task_id,
+            orbit_core::app::task::TaskUpdateParams {
+                upsert_artifacts: vec![orbit_types::task::TaskArtifact {
+                    path: path.clone(),
+                    media_type: "application/json".into(),
+                    content,
+                    created_by: None,
+                }],
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
         body = json!({"summary": "Fixture pilot assessment", "assessment_artifact": path,
             "assessment_sha256": digest, "operation_id": operation_id});
     }

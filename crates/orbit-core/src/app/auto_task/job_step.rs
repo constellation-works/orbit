@@ -12,8 +12,6 @@
 //! instead of a second mint. Job mints never read or write a definition's
 //! schedule cursor; they only share its sidecar lock as the fence.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{OuterBound, check_job_waits};
 use orbit_common::fs::io::with_exclusive_file_lock;
@@ -29,11 +27,13 @@ use orbit_types::workflow::{
     auto_task_tag,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use super::step_observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
 use super::{completion, cursor_state_path, scheduler};
 use crate::OrbitRuntime;
 use crate::app::automation::condition::render_placeholders;
+use crate::app::task;
 
 /// How long a waiting step parks before the owner observes it again.
 /// Clock skew a creation-receipt lookup tolerates before a reservation.
@@ -351,7 +351,7 @@ fn admit_step_fenced(
             ))),
         };
     }
-    runtime.validate_required_tools(&definition.template.required_tools)?;
+    task::validate_required_tools(runtime, &definition.template.required_tools)?;
     // The stale-contract refusal is the same error a manual mint returns.
     // Hold the step with that text so the job parks and creates no task;
     // failing the step would run recovery instead of holding the mint.
@@ -373,7 +373,7 @@ fn admit_step_fenced(
         run_id: run_id.to_string(),
         step_id: step_id.to_string(),
     }));
-    let task = runtime.add_task(params)?;
+    let task = task::add_task(runtime, params)?;
     Ok(AutoTaskAdmission::Bound {
         task_id: task.id,
         minted: true,
@@ -548,7 +548,7 @@ pub(super) fn bound_task(
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<(Option<AutoTaskReceipt>, Option<String>), OrbitError> {
-    let task = match runtime.get_task(task_id) {
+    let task = match task::get_task(runtime, task_id) {
         Ok(task) => task,
         Err(OrbitError::NotFound { .. }) => {
             return Ok((
@@ -572,8 +572,7 @@ pub(super) fn bound_task(
     ) {
         return Ok((None, Some(status)));
     }
-    let settled_at = runtime
-        .get_task_history(task_id)?
+    let settled_at = task::get_task_history(runtime, task_id)?
         .iter()
         .rev()
         .find(|entry| entry.to_status == Some(task.status))
@@ -598,11 +597,11 @@ fn minted_for(
     reserved_at: DateTime<Utc>,
 ) -> Result<Option<Task>, OrbitError> {
     let since = reserved_at - Duration::seconds(RECEIPT_LOOKBACK_SECONDS);
-    for task in runtime.list_tasks_by_tags(&[auto_task_tag(&record.auto_task)])? {
+    for task in task::list_tasks_by_tags(runtime, &[auto_task_tag(&record.auto_task)])? {
         if task.created_at < since {
             continue;
         }
-        if creation_receipt(&runtime.get_task_history(&task.id)?)
+        if creation_receipt(&task::get_task_history(runtime, &task.id)?)
             .is_some_and(|invocation| invocation.action_key == record.action_key)
         {
             return Ok(Some(task));
@@ -621,7 +620,7 @@ fn open_instance_mismatch(
     record: &AutoTaskStepRecord,
     step: &StepContext,
 ) -> Result<Option<String>, OrbitError> {
-    let history = runtime.get_task_history(task_id)?;
+    let history = task::get_task_history(runtime, task_id)?;
     Ok(match creation_receipt(&history) {
         Some(invocation) if invocation.input_digest == record.input_digest => None,
         Some(_) => Some("minted for different definition inputs".into()),

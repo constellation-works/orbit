@@ -134,6 +134,7 @@ fn readiness_counts_live_agents_by_activity() {
 }
 
 const EXITED_CHILD_DEADLINE: Duration = Duration::from_secs(10);
+
 const EXITED_CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Owns the fixture child until it is reaped, including while readiness reads

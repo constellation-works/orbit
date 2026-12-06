@@ -3,8 +3,8 @@
 use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
-use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::task::BacklogForecastHistory;
+use orbit_core::app::drain;
+use orbit_core::app::drain::BacklogForecastHistory;
 use serde::Deserialize;
 
 use crate::state::Ws;
@@ -48,7 +48,7 @@ pub(in crate::api) async fn diagnostics_backlog_forecast(
         };
         run_read(
             &runtime,
-            RunCommand::backlog_forecast(
+            drain::backlog_forecast(
                 BacklogForecastHistory {
                     lookback_days: q.lookback_days,
                     history_tasks: q.history_tasks,

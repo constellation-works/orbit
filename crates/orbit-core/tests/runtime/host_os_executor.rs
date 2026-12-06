@@ -5,11 +5,10 @@
 
 mod readiness;
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -19,6 +18,7 @@ use orbit_types::task::HostOs;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{ExecutorDef, ExecutorType, JobRunState, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 /// Muse weighs far more than sol. A Linux draw still selects sol, because the
@@ -104,18 +104,21 @@ fn add(
 ) -> Result<Task, OrbitError> {
     let file = format!("fixture-{title}.txt");
     std::fs::write(runtime.paths().repo_root.join(&file), "fixture\n").unwrap();
-    runtime.add_task(TaskAddParams {
-        title: title.to_string(),
-        description: format!("Fixture task: {title}"),
-        acceptance_criteria: vec!["Fixture task is observable.".to_string()],
-        plan: "Fixture plan.".to_string(),
-        tags: tags.iter().map(ToString::to_string).collect(),
-        complexity: TaskComplexity::Medium,
-        context_files: vec![format!("file:{file}")],
-        status: Some(TaskStatus::Backlog),
-        crew: crew.map(str::to_string),
-        ..Default::default()
-    })
+    task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.to_string(),
+            description: format!("Fixture task: {title}"),
+            acceptance_criteria: vec!["Fixture task is observable.".to_string()],
+            plan: "Fixture plan.".to_string(),
+            tags: tags.iter().map(ToString::to_string).collect(),
+            complexity: TaskComplexity::Medium,
+            context_files: vec![format!("file:{file}")],
+            status: Some(TaskStatus::Backlog),
+            crew: crew.map(str::to_string),
+            ..Default::default()
+        },
+    )
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
@@ -213,7 +216,7 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
     assert_eq!(skipped["reason"], "host_os_mismatch", "{discovered}");
     assert_eq!(skipped["detail"], WAIT, "{discovered}");
     assert_eq!(
-        linux.get_task(&muse.id).unwrap().crew.as_deref(),
+        task::get_task(&linux, &muse.id).unwrap().crew.as_deref(),
         Some("muse-wonder"),
         "an explicit muse crew is not redrawn"
     );
@@ -253,7 +256,7 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
         .expect("readiness lists the muse task");
     assert_eq!(entry["reason"], "host_os_mismatch", "{readiness}");
     assert_eq!(entry["detail"], WAIT, "{readiness}");
-    let warning = linux.host_os_backlog_warning().expect("drain start warns");
+    let warning = task::host_os_backlog_warning(&linux).expect("drain start warns");
     assert!(
         warning.contains(&format!("{} {WAIT}", muse.id)),
         "{warning}"
@@ -292,9 +295,9 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
         json!([drawn.id, muse.id]),
         "{mac_wave}"
     );
-    assert!(mac.host_os_backlog_warning().is_none());
+    assert!(task::host_os_backlog_warning(&mac).is_none());
     assert_eq!(
-        mac.get_task(&muse.id).unwrap().crew.as_deref(),
+        task::get_task(&mac, &muse.id).unwrap().crew.as_deref(),
         Some("muse-wonder")
     );
 }
@@ -310,7 +313,10 @@ fn an_empty_os_intersection_is_refused_on_add_and_update() {
         matches!(&refused, OrbitError::InvalidInput(message) if message.contains(reason)),
         "{refused}"
     );
-    assert!(linux.list_tasks().unwrap().is_empty(), "nothing was stored");
+    assert!(
+        task::list_tasks(&linux).unwrap().is_empty(),
+        "nothing was stored"
+    );
 
     let stored = add(&linux, "stored", Some("sol"), &["os:linux"]).expect("sol runs on linux");
     let update = linux
@@ -327,7 +333,7 @@ fn an_empty_os_intersection_is_refused_on_add_and_update() {
         matches!(&update, OrbitError::InvalidInput(message) if message.contains(reason)),
         "{update}"
     );
-    let kept = linux.get_task(&stored.id).unwrap();
+    let kept = task::get_task(&linux, &stored.id).unwrap();
     assert_eq!(kept.crew.as_deref(), Some("sol"));
     assert_eq!(kept.tags, vec!["os:linux".to_string()]);
 }
@@ -539,7 +545,7 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
     }
     // The task records the crew its run used [ORB-19416], under an automatic
     // source, so the override does not pin it.
-    let recorded = linux.get_task(&task.id).unwrap();
+    let recorded = task::get_task(&linux, &task.id).unwrap();
     assert_eq!(recorded.crew.as_deref(), Some("sol"));
     assert_eq!(
         recorded
@@ -625,9 +631,8 @@ fn an_excluded_default_crew_is_not_pinned() {
                 excluded(&explicit, &unpinned.id).unwrap()["reason"],
                 "host_os_mismatch"
             );
-            let warning = linux
-                .host_os_backlog_warning()
-                .expect("the drain explains its wait");
+            let warning =
+                task::host_os_backlog_warning(&linux).expect("the drain explains its wait");
             assert!(warning.contains(WAIT), "{warning}");
             let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
                 &linux,
@@ -771,7 +776,8 @@ fn init_seeds_host_os_and_preserves_operator_constraints() {
         .expect("seed defaults through public init");
     };
     seed();
-    let store = orbit_store::compose::global_executor_def_store(global.join("resources/executors"));
+    let store =
+        orbit_store::FileStore::global_executor_def_store(global.join("resources/executors"));
     let defs = store
         .read()
         .executor_def()
@@ -937,7 +943,7 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     assert_eq!(skipped["reason"], "host_os_mismatch", "{discovered}");
     assert_eq!(skipped["detail"], WAIT, "{discovered}");
     assert_eq!(
-        owner.get_task(&drawn.id).unwrap().crew.as_deref(),
+        task::get_task(&owner, &drawn.id).unwrap().crew.as_deref(),
         Some("muse-wonder"),
         "the pool-drawn muse crew is not redrawn on the Linux owner"
     );
@@ -991,7 +997,7 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
             json!({"id": task.id, "complexity": "hard", "model": "codex"}),
         )
         .expect("complexity re-rate");
-    let rerated = rerate_owner.get_task(&task.id).unwrap();
+    let rerated = task::get_task(&rerate_owner, &task.id).unwrap();
     assert_eq!(
         rerated.crew.as_deref(),
         Some("muse-wonder"),
@@ -1014,7 +1020,10 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
         )
         .expect("complexity re-rate without a follower");
     assert_eq!(
-        rerate_linux.get_task(&plain.id).unwrap().crew.as_deref(),
+        task::get_task(&rerate_linux, &plain.id)
+            .unwrap()
+            .crew
+            .as_deref(),
         Some("sol"),
         "without a macOS follower the re-rate falls back as before"
     );
@@ -1022,8 +1031,9 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
     // Readiness names the registered macOS hosts and whether each pulls
     // here, and shows the OS wait a dependency would otherwise hide.
     let blocker = add(&owner, "unfinished-blocker", Some("sol"), &[]).unwrap();
-    let dependent = owner
-        .add_task(TaskAddParams {
+    let dependent = task::add_task(
+        &owner,
+        TaskAddParams {
             title: "macos-dependent".to_string(),
             description: "Fixture task: macos-dependent".to_string(),
             acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -1034,8 +1044,9 @@ fn a_linux_owner_with_a_macos_follower_draws_the_macos_only_crew() {
             crew: Some("sol".to_string()),
             dependencies: vec![blocker.id.clone()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let fleet_owner = linux.clone().with_registered_host_oses([
         (MAC.to_string(), HostOs::Macos),
         (STALE.to_string(), HostOs::Macos),
@@ -1104,7 +1115,7 @@ fn unreadable_claims_do_not_report_registered_hosts_as_not_pulling() {
             .unwrap(),
         1
     );
-    assert!(owner.inspect_execution_claims().is_err());
+    assert!(task::inspect_execution_claims(&owner).is_err());
     assert_eq!(owner.serving_host_oses(), BTreeSet::from([HostOs::Linux]));
 
     let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
@@ -1164,11 +1175,11 @@ fn serving_host_draws_respect_effective_task_os_tags() {
     let either = add(&owner, "either-os", None, &["os:linux", "os:macos"]).unwrap();
     assert_eq!(either.crew.as_deref(), Some("muse-wonder"));
 
-    let count = owner.list_tasks().unwrap().len();
+    let count = task::list_tasks(&owner).unwrap().len();
     let refused = add(&owner, "impossible-pin", Some("muse-wonder"), &["os:linux"])
         .expect_err("an explicit impossible crew remains refused");
     assert!(matches!(refused, OrbitError::InvalidInput(_)), "{refused}");
-    assert_eq!(owner.list_tasks().unwrap().len(), count);
+    assert_eq!(task::list_tasks(&owner).unwrap().len(), count);
 
     let pinned = add(&owner, "cleared-linux", Some("sol"), &["os:linux"]).unwrap();
     for (task, tags) in [(&pinned, None), (&untagged, Some(json!(["os:linux"])))] {
@@ -1179,7 +1190,7 @@ fn serving_host_draws_respect_effective_task_os_tags() {
         owner
             .run_tool("orbit.task.update", update)
             .expect("clearing uses the effective tags and compatible fallback");
-        let cleared = owner.get_task(&task.id).unwrap();
+        let cleared = task::get_task(&owner, &task.id).unwrap();
         assert_eq!(cleared.crew.as_deref(), Some("sol"));
         assert_eq!(
             cleared
@@ -1208,7 +1219,7 @@ fn serving_host_draws_respect_effective_task_os_tags() {
         owner
             .run_tool("orbit.task.update", update)
             .expect("valid re-rate");
-        let rerated = owner.get_task(&task.id).unwrap();
+        let rerated = task::get_task(&owner, &task.id).unwrap();
         let (crew, source) = if title == "removed-linux" {
             ("muse-wonder", "pool:hard")
         } else {
@@ -1248,7 +1259,7 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
         &["os:macos"],
     )
     .unwrap();
-    let before = runtime.list_tasks().unwrap();
+    let before = task::list_tasks(&runtime).unwrap();
     let show = |runtime: &OrbitRuntime, task: &Task| {
         runtime
             .run_tool("orbit.task.show", json!({"id": task.id, "model": "codex"}))
@@ -1323,7 +1334,7 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
             assert_eq!(listed["truncated"], false);
             for task in listed["tasks"].as_array().unwrap() {
                 let id = task["id"].as_str().unwrap();
-                let stored = runtime.get_task(id).unwrap();
+                let stored = task::get_task(&runtime, id).unwrap();
                 assert_eq!(
                     task.get("os_requirement").unwrap_or(&Value::Null),
                     show(&runtime, &stored)
@@ -1373,7 +1384,7 @@ fn effective_os_readouts_follow_configuration_and_filter_before_the_limit() {
         "only the unconstrained crew admits macOS after the edit: {listed}"
     );
     assert_eq!(
-        runtime.list_tasks().unwrap(),
+        task::list_tasks(&runtime).unwrap(),
         before,
         "all task records remain unchanged by reads and config edits"
     );

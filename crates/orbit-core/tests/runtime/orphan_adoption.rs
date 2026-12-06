@@ -21,13 +21,10 @@
 mod held_handback;
 mod out_of_run_auto_fix;
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
@@ -44,6 +41,9 @@ use orbit_types::workflow::{
     DeliveryRefusal, HeldFailure, JobRunState, JobTargetType, PipelineState,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 /// The forge's open pull requests; adoption only reads them, one at a time.
@@ -194,18 +194,19 @@ impl Fixture {
         stop: JobRunState,
         code: Option<&str>,
     ) -> (String, String, String) {
-        let task = self
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Orphaned delivery".into(),
                 description: "A delivery whose leaf died after opening its PR.".into(),
                 acceptance_criteria: vec!["Its PR lands.".into()],
                 plan: "Deliver it.".into(),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         let head = format!("orbit/{task}-leaf");
         let input = json!({"task_ids": [task], "completion": "done", "auto_fix": true});
         let run = self
@@ -428,7 +429,7 @@ fn a_dead_leafs_open_pull_request_is_adopted_once_by_a_drain_holding_its_authori
     );
     assert_eq!(entries[0]["resumed_run_id"], resumed.run_id, "{adopted}");
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Review,
         "the task waits on the resumed run"
     );
@@ -467,7 +468,7 @@ fn base_chase_holds_resume_on_the_next_authorized_drain_pass() {
     assert_eq!(state.next_step_index, 2, "resume starts at completion");
     assert_eq!(state.pipeline["pr_open"]["head"], head);
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Review
     );
     assert!(
@@ -572,7 +573,7 @@ fn store_and_task_errors_skip_one_run_and_never_fail_the_pass() {
     // A rejected task can be deleted while its dead leaf is still listed.
     let (deleted_task, deleted, deleted_head) = fx.dead_leaf(Some(41));
     fx.forge.open(41, &deleted_head);
-    fx.runtime.delete_task(&deleted_task).unwrap();
+    task::delete_task(&fx.runtime, &deleted_task).unwrap();
     // A run whose checkpoints no longer decode.
     let (_, unreadable, unreadable_head) = fx.dead_leaf(Some(42));
     fx.forge.open(42, &unreadable_head);

@@ -71,7 +71,7 @@ bwrap:
   --ro-bind <ROOT>/repo/.orbit <ROOT>/repo/.orbit
   --ro-bind <ROOT>/repo/.orbit/state <ROOT>/repo/.orbit/state
   --ro-bind <ROOT>/repo/.orbit/state/worktrees <ROOT>/repo/.orbit/state/worktrees
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden
+  --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden
   --bind-fd <fd> <ROOT>/repo/.orbit/tasks
   --bind-fd <fd> <ROOT>/repo/.orbit/frictions
   --bind-fd <fd> <ROOT>/repo/.orbit/state/audit
@@ -90,35 +90,35 @@ bwrap:
   --bind <ROOT>/home/.claude <ROOT>/home/.claude
   --bind <ROOT>/home/.gemini <ROOT>/home/.gemini
   --bind <ROOT>/home/.grok <ROOT>/home/.grok
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/auto_tasks <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/auto_tasks
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/routines <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/routines
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/config.toml <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/config.toml
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/resources <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/resources
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp
+  --ro-bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit
+  --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/auto_tasks
+  --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/routines
+  --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/config.toml
+  --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/resources
+  --bind-fd <fd> <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp
   --ro-bind <ROOT>/home/.orbit/state/recovery-authority <ROOT>/home/.orbit/state/recovery-authority
   --dir /tmp/orbit-workspace
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
+  --bind-fd <fd> /tmp/orbit-workspace
   --dir /tmp/orbit-build
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden /tmp/orbit-workspace/
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit /tmp/orbit-workspace/.orbit
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/auto_tasks /tmp/orbit-workspace/.orbit/auto_tasks
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/routines /tmp/orbit-workspace/.orbit/routines
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/config.toml /tmp/orbit-workspace/.orbit/config.toml
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/resources /tmp/orbit-workspace/.orbit/resources
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/.orbit/tmp /tmp/orbit-workspace/.orbit/tmp
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
-  --ro-bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
-  --bind <ROOT>/repo/.orbit/state/worktrees/orbit-jrun-golden/target /tmp/orbit-build
+  --bind-fd <fd> /tmp/orbit-build
+  --ro-bind-fd <fd> /tmp/orbit-workspace
+  --ro-bind-fd <fd> /tmp/orbit-workspace
+  --ro-bind-fd <fd> /tmp/orbit-workspace
+  --ro-bind-fd <fd> /tmp/orbit-workspace
+  --ro-bind-fd <fd> /tmp/orbit-workspace
+  --bind-fd <fd> /tmp/orbit-workspace/
+  --ro-bind-fd <fd> /tmp/orbit-workspace/.orbit
+  --bind-fd <fd> /tmp/orbit-workspace/.orbit/auto_tasks
+  --bind-fd <fd> /tmp/orbit-workspace/.orbit/routines
+  --bind-fd <fd> /tmp/orbit-workspace/.orbit/config.toml
+  --bind-fd <fd> /tmp/orbit-workspace/.orbit/resources
+  --bind-fd <fd> /tmp/orbit-workspace/.orbit/tmp
+  --ro-bind-fd <fd> /tmp/orbit-build
+  --ro-bind-fd <fd> /tmp/orbit-build
+  --ro-bind-fd <fd> /tmp/orbit-build
+  --ro-bind-fd <fd> /tmp/orbit-build
+  --ro-bind-fd <fd> /tmp/orbit-build
+  --bind-fd <fd> /tmp/orbit-build
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/state/plugins
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/state/plugin-secrets
   --ro-bind <ROOT>/home/.orbit/state/plugin-broker/masked <ROOT>/home/.orbit/state/decision-channels

@@ -514,7 +514,10 @@ if (!/operator/i.test(operatorMessage)) process.exit(1);
 if (!workspaceMessage.includes("orbit_workspace_list") || !workspaceMessage.includes("returned `ws_*` ID") || !workspaceMessage.includes("orbit workspace init") || !workspaceMessage.includes("never infers one from the server process cwd")) process.exit(1);
 if (discovery?.machine_name !== "smoke-npm-install" || discovery.workspaces?.length !== 1 || discovery.workspaces[0].id !== "ws_workspace") process.exit(1);
 if (!tasks || byId[6]?.error || tasks.isError || !Array.isArray(tasks.structuredContent?.tasks)) process.exit(1);
-const frictionTags = tools.find(tool => tool.name === "orbit_friction")?.inputSchema?.properties?.tags?.items?.enum;
+// The taxonomy is the items enum, or since ORB-31590 the enum branch of an
+// anyOf beside the `workspace:<selector>` pattern.
+const frictionItems = tools.find(tool => tool.name === "orbit_friction")?.inputSchema?.properties?.tags?.items;
+const frictionTags = frictionItems?.enum ?? frictionItems?.anyOf?.find(branch => Array.isArray(branch?.enum))?.enum;
 if (!Array.isArray(frictionTags) || frictionTags.length === 0) process.exit(1);
 const added = byId[7]?.result?.structuredContent;
 if (!added || byId[7]?.error || byId[7]?.result?.isError || added.status !== "proposed" || "value" in added || "items" in added) process.exit(1);

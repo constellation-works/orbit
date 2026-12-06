@@ -10,7 +10,9 @@
 //!
 //! Every image-input invocation is first given a canary: a generated PNG of a
 //! random code the agent must return as `result.canary`. A result without the
-//! code is refused as [`IMAGE_NOT_SEEN_MARKER`], a retryable failure.
+//! code is refused with the typed `image_not_seen` step failure code
+//! ([`IMAGE_NOT_SEEN_ERROR_CODE`]), a retryable failure whose message still
+//! leads with [`IMAGE_NOT_SEEN_MARKER`].
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -258,6 +260,12 @@ pub fn requested_images(input: &Value) -> Result<Option<Vec<String>>, WorkflowEr
 }
 
 /// Whether a step failure says its result did not return the canary.
+///
+/// Compatibility adapter: the runner now records the verified miss as the
+/// typed [`StepFailureCode::ImageNotSeen`](crate::workflow::StepFailureCode),
+/// and a code-less record written before that carries only the
+/// [`IMAGE_NOT_SEEN_MARKER`] in its message. The stored-step boundary,
+/// `JobRunStep::failure_code_with_legacy_markers`, is its only marker reader.
 #[must_use]
 pub fn is_image_not_seen(error_code: Option<&str>, message: Option<&str>) -> bool {
     error_code == Some(IMAGE_NOT_SEEN_ERROR_CODE)

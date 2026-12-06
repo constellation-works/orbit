@@ -53,7 +53,9 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub fix_stale_task_locks: bool,
 
-    /// Restrict writable Orbit state directories to owner-only access, excluding run worktrees, Cargo target trees, and child symlinks (Unix only).
+    /// Restrict writable Orbit state directories to owner-only access (Unix only)
+    ///
+    /// Excludes run worktrees, Cargo target trees, and child symlinks.
     #[arg(long)]
     pub fix_state_directory_permissions: bool,
 
@@ -61,22 +63,35 @@ pub struct DoctorRepairFlags {
     #[arg(long)]
     pub remove_graph: bool,
 
-    /// Retire deprecated skills, jobs, activities, auto-tasks, and routines that Orbit itself wrote. Locally modified ones are preserved, not deleted.
+    /// Retire deprecated skills, jobs, activities, auto-tasks and routines Orbit wrote
+    ///
+    /// Locally modified ones are preserved, not deleted.
     #[arg(long)]
     pub fix_stale_artifacts: bool,
 
-    /// Delete empty unclaimed task-store partitions, and populated partitions whose bound
+    /// Delete orphaned task-store partitions (requires --confirm)
+    ///
+    /// Deletes empty unclaimed task-store partitions, and populated partitions whose bound
     /// checkout is absent beneath a populated, readable immediate parent directory (including
     /// their task bundles). Unowned or unreachable populated partitions (including empty, missing,
     /// or unreadable checkout parents) are never touched. Requires --confirm.
     #[arg(long)]
     pub fix_orphan_task_stores: bool,
 
-    /// Delete this Orbit root and workspace's own state-routine attempt pins that no consumer or live run still names. Legacy shared pins, other roots' and workspaces' pins, in-use pins and unrecognized refs are kept and reported. Refuses while a routine sweep runs.
+    /// Delete this workspace's unused state-routine attempt pins
+    ///
+    /// Deletes this Orbit root and workspace's own pins that no consumer or
+    /// live run still names. Legacy shared pins, other roots' and workspaces'
+    /// pins, in-use pins and unrecognized refs are kept and reported. Refuses,
+    /// deleting nothing, while the lock it shares with sweeps and other
+    /// cleanups is busy.
     #[arg(long)]
     pub fix_automation_pins: bool,
 
-    /// Back up config.toml and remove retired, deprecated or unknown keys, preserving translated review settings. Refuses legacy after-landing policies until manually migrated.
+    /// Back up config.toml and remove retired, deprecated or unknown keys
+    ///
+    /// Preserves translated review settings. Refuses legacy after-landing
+    /// policies until manually migrated.
     #[arg(long)]
     pub fix_retired_config_keys: bool,
 

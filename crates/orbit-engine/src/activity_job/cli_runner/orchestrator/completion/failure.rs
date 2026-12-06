@@ -1,10 +1,10 @@
 //! Ordered completion failure diagnostics.
 
 use orbit_agent::{
-    DeclaredResponseFailure, antigravity_background_task_diagnostic,
-    antigravity_print_timeout_diagnostic, antigravity_terminal_error_diagnostic,
-    provider_authentication_failure, provider_capacity_exhausted, provider_content_refusal,
-    provider_invocation_diagnostic, provider_quota_exceeded, provider_usage_limit,
+    antigravity_background_task_diagnostic, antigravity_print_timeout_diagnostic,
+    antigravity_terminal_error_diagnostic, provider_authentication_failure,
+    provider_capacity_exhausted, provider_content_refusal, provider_invocation_diagnostic,
+    provider_quota_exceeded, provider_usage_limit,
 };
 use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
@@ -27,6 +27,7 @@ use super::super::super::spawn_diagnostics::{
 use super::super::super::supervisor::CapturedOutput;
 use super::super::limit::reported_limit;
 use super::frames;
+use super::observation::{EnvelopeFacts, ProviderTerminal};
 use crate::activity_job::dispatcher::ResolvedSandbox;
 
 pub(super) struct CompletionFailureInput<'a> {
@@ -46,22 +47,11 @@ pub(super) struct CompletionFailureInput<'a> {
     pub(super) stall_window: Duration,
     pub(super) timeout_seconds: u64,
     pub(super) duration: Duration,
-    pub(super) provider_auth_error: Option<String>,
-    pub(super) provider_quota_error: Option<String>,
-    pub(super) provider_refusal: Option<String>,
-    pub(super) provider_limit: Option<String>,
-    pub(super) structured_output_exhaustion: Option<String>,
-    pub(super) muse_terminal_failure: Option<String>,
+    pub(super) terminal: &'a ProviderTerminal,
     pub(super) muse_model_refused: bool,
-    pub(super) provider_result_terminal_error: Option<String>,
     pub(super) sandbox_write_diagnostic: &'a Option<String>,
     pub(super) print_timeout: Option<Duration>,
-    pub(super) print_timeout_reached: bool,
-    pub(super) envelope_status: &'a Option<String>,
-    pub(super) declared_failure: &'a Option<DeclaredResponseFailure>,
-    pub(super) response_envelope_error: &'a Option<String>,
-    pub(super) completion_envelope_error: &'a Option<String>,
-    pub(super) completion_protocol_violation: bool,
+    pub(super) envelope: &'a EnvelopeFacts,
 }
 
 pub(super) struct CompletionFailure {
@@ -90,23 +80,32 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         stall_window,
         timeout_seconds,
         duration,
-        provider_auth_error,
-        provider_quota_error,
-        provider_refusal,
-        provider_limit,
-        structured_output_exhaustion,
-        muse_terminal_failure,
+        terminal,
         muse_model_refused,
-        provider_result_terminal_error,
         sandbox_write_diagnostic,
         print_timeout,
-        print_timeout_reached,
-        envelope_status,
-        declared_failure,
-        response_envelope_error,
-        completion_envelope_error,
-        completion_protocol_violation,
+        envelope,
     } = input;
+    let ProviderTerminal {
+        auth_error: provider_auth_error,
+        quota_error: provider_quota_error,
+        refusal: provider_refusal,
+        limit: provider_limit,
+        structured_output_exhaustion,
+        muse_failure: muse_terminal_failure,
+        result_terminal_error: provider_result_terminal_error,
+    } = terminal;
+    let EnvelopeFacts {
+        status: envelope_status,
+        declared_failure,
+        response_error: response_envelope_error,
+        completion_error: completion_envelope_error,
+        protocol_violation: completion_protocol_violation,
+        print_timeout_reached,
+        ..
+    } = envelope;
+    let completion_protocol_violation = *completion_protocol_violation;
+    let print_timeout_reached = *print_timeout_reached;
     // [ORB-14695] The usage limit the failure reports, with the provider's
     // own words, for the host's provider-limit store.
     let mut failure_class = None;
@@ -168,7 +167,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         Some(provider_failure_text(
             ProviderFailureClass::Unavailable,
             provider.as_str(),
-            &bounded_diagnostic(&diagnostic, redaction),
+            &bounded_diagnostic(diagnostic, redaction),
         ))
     } else if let Some(limit) = provider_limit.as_deref() {
         // A timed usage limit takes precedence over a billing diagnostic
@@ -181,7 +180,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         Some(provider_failure_text(
             ProviderFailureClass::Unavailable,
             provider.as_str(),
-            &bounded_diagnostic(&diagnostic, redaction),
+            &bounded_diagnostic(diagnostic, redaction),
         ))
     } else if let Some(refusal) = provider_refusal {
         failure_class = Some(ProviderFailureClass::Refusal);
@@ -190,7 +189,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
             provider.as_str(),
             &format!(
                 "{provider} provider refused the request: {}",
-                bounded_diagnostic(&refusal, redaction)
+                bounded_diagnostic(refusal, redaction)
             ),
         ))
     } else if !exit_success {
@@ -433,7 +432,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         }
     } else if let Some(diagnostic) = structured_output_exhaustion {
         Some(with_sandbox_write_attribution(
-            diagnostic,
+            diagnostic.clone(),
             sandbox_write_diagnostic.as_deref(),
         ))
     } else if let Some(budget) = print_timeout.filter(|_| print_timeout_reached) {
@@ -453,7 +452,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
         // [ORB-16597] Exit 0 with a non-completed terminal: the provider's
         // own reason, not the generic missing-envelope diagnostic.
         Some(with_sandbox_write_attribution(
-            bounded_diagnostic(&diagnostic, redaction),
+            bounded_diagnostic(diagnostic, redaction),
             sandbox_write_diagnostic.as_deref(),
         ))
     } else if (spec.require_completion_envelope || spec.require_response_envelope)
@@ -517,6 +516,7 @@ pub(super) fn completion_failure(input: CompletionFailureInput<'_>) -> Completio
                     code,
                     StepFailureCode::MuseModelAccessRefused
                         | StepFailureCode::ClaimedPrimaryCheckoutMoved
+                        | StepFailureCode::ImageNotSeen
                 )
             })
         },

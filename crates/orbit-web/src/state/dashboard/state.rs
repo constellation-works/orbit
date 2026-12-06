@@ -101,7 +101,7 @@ pub(in crate::state) struct StateInner {
     agents: RuntimeMemo<(), orbit_core::app::agent::AgentFacts>,
     /// Per-server memo of each workspace runtime's friction rates, shared by
     /// the Frictions list and stats endpoints within one refresh.
-    friction_stats: RuntimeMemo<()>,
+    friction_stats: RuntimeMemo<i64>,
     /// Per-server cache of the last `orbit doctor` report for each workspace
     /// runtime, behind `/api/doctor`.
     doctor_reports: DoctorReports,
@@ -113,9 +113,11 @@ pub(in crate::state) struct StateInner {
     /// (`machine.web.trusted_hosts`/`trusted_logins`) and the activity seen
     /// through them. Set once at boot; unset admits loopback Hosts only.
     remote_access: std::sync::OnceLock<Arc<crate::state::RemoteAccess>>,
-    /// Server-instance identifier (`web-operator-<uuid>`), reported as the
+    /// Server-instance identifier, reported as the
     /// caller on web task mutations when `--operator` is enabled.
     session_id: String,
+    #[cfg(unix)]
+    write_socket: std::sync::OnceLock<String>,
     /// Test seam: paused just before a freshly-built runtime is published.
     #[cfg(test)]
     pub(super) on_pre_publish: Mutex<Option<PrePublishHook>>,
@@ -285,6 +287,8 @@ impl DashboardState {
                 session_id: orbit_common::observability::audit_id::audit_execution_id(
                     "web-operator",
                 ),
+                #[cfg(unix)]
+                write_socket: std::sync::OnceLock::new(),
                 #[cfg(test)]
                 on_pre_publish: Mutex::new(None),
                 #[cfg(test)]
@@ -426,7 +430,7 @@ impl DashboardState {
     }
 
     /// Process-local friction rates memo for this server instance.
-    pub(crate) fn friction_stats_memo(&self) -> &RuntimeMemo<()> {
+    pub(crate) fn friction_stats_memo(&self) -> &RuntimeMemo<i64> {
         &self.inner.friction_stats
     }
 
@@ -481,7 +485,7 @@ impl DashboardState {
         let _ = self.inner.remote_access.set(Arc::new(access));
     }
 
-    /// Server-instance operator session identifier (`web-operator-<uuid>`) when
+    /// Server-instance operator session identifier when
     /// this server runs with `--operator`, else `None`.
     pub(crate) fn operator_session_id(&self) -> Option<&str> {
         self.operator_session()
@@ -493,6 +497,16 @@ impl DashboardState {
     /// too.
     pub(crate) fn web_session_id(&self) -> &str {
         self.inner.session_id.as_str()
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn set_write_socket(&self, path: String) {
+        let _ = self.inner.write_socket.set(path);
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn write_socket(&self) -> Option<&str> {
+        self.inner.write_socket.get().map(String::as_str)
     }
 
     /// Observe the native host clock.

@@ -19,7 +19,7 @@ use super::rows::{
     row_to_job_run, row_to_job_run_step_at, row_to_job_run_with_input_keys,
 };
 use super::write::{next_run_id_conn, upsert_job_run_for_workspace_conn};
-use super::{LATEST_JOB_ID_CHUNK, STEP_RUN_ID_CHUNK};
+use super::{LATEST_JOB_ID_CHUNK, for_each_run_id_chunk};
 use crate::contract::{
     JOB_RUN_TASK_INPUT_KEYS, JobRunQuery, JobRunStepTargetCursor, JobRunStepTargetPage,
     JobRunStepTargetQuery,
@@ -66,7 +66,7 @@ impl<Access> JobRunRepository<'_, Access> {
             .map_err(sqlite_store_error)?;
         state
             .map(|raw| {
-                parse_job_run_state(&raw).map_err(|error| {
+                parse_job_run_state(&raw, 0).map_err(|error| {
                     OrbitError::Store(format!("invalid job run state for {run_id}: {error}"))
                 })
             })
@@ -90,11 +90,7 @@ impl<Access> JobRunRepository<'_, Access> {
             return Ok(Vec::new());
         }
         let mut runs = Vec::with_capacity(run_ids.len());
-        for chunk in run_ids.chunks(STEP_RUN_ID_CHUNK) {
-            let placeholders = (0..chunk.len())
-                .map(|index| format!("?{}", index + 2))
-                .collect::<Vec<_>>()
-                .join(", ");
+        for_each_run_id_chunk(workspace_id, run_ids, |_chunk, placeholders, param_refs| {
             let mut stmt = self
                 .conn
                 .prepare(&format!(
@@ -102,18 +98,7 @@ impl<Access> JobRunRepository<'_, Access> {
                      WHERE workspace_id = ?1 AND run_id IN ({placeholders})"
                 ))
                 .map_err(sqlite_store_error)?;
-            let mut params: Vec<Box<dyn rusqlite::types::ToSql>> =
-                vec![Box::new(workspace_id.to_string())];
-            params.extend(
-                chunk
-                    .iter()
-                    .map(|run_id| Box::new(run_id.clone()) as Box<dyn rusqlite::types::ToSql>),
-            );
-            let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-                params.iter().map(|param| param.as_ref()).collect();
-            let mut rows = stmt
-                .query(param_refs.as_slice())
-                .map_err(sqlite_store_error)?;
+            let mut rows = stmt.query(param_refs).map_err(sqlite_store_error)?;
             loop {
                 match rows.next() {
                     Ok(Some(row)) => {
@@ -132,7 +117,8 @@ impl<Access> JobRunRepository<'_, Access> {
                     Err(error) => return Err(sqlite_store_error(error)),
                 }
             }
-        }
+            Ok(())
+        })?;
         Ok(runs)
     }
 

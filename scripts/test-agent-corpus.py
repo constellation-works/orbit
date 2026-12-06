@@ -11,6 +11,48 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class CorpusFrontmatterRegression(unittest.TestCase):
+    def test_compound_type_and_status_are_rejected_in_both_modes(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="corpus-compound-", dir=scratch) as directory:
+            repo = Path(directory)
+            target = repo / "docs/agents/corpus/guidelines/0001-example.md"
+            target.parent.mkdir(parents=True)
+            for field, value in (("type", "[guideline]"), ("type", "{x: y}"),
+                                 ("status", "[active]"), ("status", "{x: y}")):
+                for options in ([], ["--check"]):
+                    with self.subTest(field=field, value=value, options=options):
+                        kind = value if field == "type" else "guideline"
+                        status = value if field == "status" else "active"
+                        target.write_text(f"---\ntype: {kind}\nstatus: {status}\n"
+                                          "first_seen: 2026-01-01\napplies_to: [agent_implement]\n"
+                                          "links: []\n---\n# Example\n## Rule\n## Rationale\n## Escalation\n")
+                        result = subprocess.run([sys.executable, str(ROOT / "scripts/agent-corpus.py"),
+                                                 "--repo-root", str(repo), *options],
+                                                capture_output=True, text=True, check=False)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(str(target), result.stderr)
+                        self.assertIn("type must match" if field == "type" else "invalid status", result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+
+    def test_malformed_history_reports_an_error_without_traceback(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="corpus-invalid-", dir=scratch) as directory:
+            repo = Path(directory)
+            (repo / "docs/agents/corpus").mkdir(parents=True)
+            records = repo / "history.json"
+            for history in ([None], [{"event": "agent_corpus_append", "by": "system"}],
+                            [{"event": "agent_corpus_append", "by": "system", "note": "[]"}]):
+                with self.subTest(history=history):
+                    records.write_text(json.dumps({"history": history}))
+                    result = subprocess.run([sys.executable, str(ROOT / "scripts/agent-corpus.py"),
+                                             "--repo-root", str(repo), "--records", str(records)],
+                                            capture_output=True, text=True, check=False)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("agent-corpus:", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
     def test_hyphens_inside_a_link_do_not_end_frontmatter(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

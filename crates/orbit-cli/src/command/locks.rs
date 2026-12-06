@@ -20,17 +20,32 @@ const DEFAULT_CONTENTION_LIMIT: usize = 10;
 #[derive(Args)]
 #[command(
     about = "Show which files the pending backlog collides on (what caps parallelism)",
-    after_help = "Examples:\n  orbit task locks contention\n  orbit task locks contention --limit 25\n  orbit task locks contention --json\n\n\
-                  TASKS counts pending tasks whose lock surface overlaps that selector; a\n\
-                  selector claimed by one task constrains nothing and is not listed.\n\n\
-                  GROUPS counts clusters of pending tasks linked by overlapping surfaces.\n\
-                  Tasks in different groups can never block each other, so the group count\n\
-                  is a floor on how many dispatch can admit at once — not a ceiling, since\n\
-                  two tasks inside one group are often compatible and merely linked through\n\
-                  a third.\n\n\
-                  Surfaces are the ones conflict admission reserves: declared selectors,\n\
-                  including valid ones whose target no longer exists. A task declaring\n\
-                  nothing locks nothing and is counted apart."
+    after_help = concat!(
+        "Examples:\n  orbit task locks contention\n  orb",
+        "it task locks contention --limit 25\n  orbit t",
+        "ask locks contention --json",
+    ),
+    after_long_help = concat!(
+        "Examples:\n  orbit task locks contention\n  orb",
+        "it task locks contention --limit 25\n  orbit t",
+        "ask locks contention --json\n\nTASKS counts pen",
+        "ding tasks whose lock surface overlaps that s",
+        "elector; a\nselector claimed by one task const",
+        "rains nothing and is not listed.\n\nGROUPS coun",
+        "ts clusters of pending tasks linked by overla",
+        "pping surfaces.\nTasks in different groups can",
+        " never block each other, so the group count\ni",
+        "s a floor on how many dispatch can admit at o",
+        "nce — not a ceiling, since\ntwo tasks inside o",
+        "ne group are often compatible and merely link",
+        "ed through\na third.\n\nSurfaces are the ones co",
+        "nflict admission reserves: declared selectors",
+        ",\nincluding valid ones whose target no longer",
+        " exists. A task declaring\nnothing locks nothi",
+        "ng and is counted apart.\n\nDetails: the instal",
+        "led orbit skill reference `cli-command-detail",
+        "s.md`.",
+    )
 )]
 pub struct LocksContentionArgs {
     /// Maximum hotspot rows to show. Default 10.

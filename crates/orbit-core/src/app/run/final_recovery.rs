@@ -27,7 +27,8 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::task::{
+use crate::app::task;
+use crate::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
 };
@@ -85,8 +86,8 @@ fn admit(
     let observed = if crate::app::run::claimed_leaf_admission(runtime, run_id)?.is_some() {
         None
     } else {
-        let task = runtime.get_task(&request.task_id)?;
-        let revision = runtime.final_recovery_revision(&task)?;
+        let task = task::get_task(runtime, &request.task_id)?;
+        let revision = task::final_recovery_revision(runtime, &task)?;
         Some(FinalRecoveryObservedTask {
             status: revision.status,
             updated_at: revision.updated_at,
@@ -235,8 +236,7 @@ fn apply(
     // run's decision is the authority. Reporting an error would escalate
     // settled work into the failure path.
     let recorded = || {
-        runtime
-            .recorded_final_recovery(&application.task_id, &checkpoint.key.run_id)
+        task::recorded_final_recovery(runtime, &application.task_id, &checkpoint.key.run_id)
             .ok()
             .flatten()
     };
@@ -250,7 +250,8 @@ fn apply(
                 failed_step_id: application.failed_step_id.clone(),
                 class,
             });
-    let outcome = match runtime.apply_classified_final_recovery(
+    let outcome = match task::apply_classified_final_recovery(
+        runtime,
         &request,
         Some(&output),
         infra,

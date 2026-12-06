@@ -1,6 +1,5 @@
-use tempfile::tempdir_in;
-
 use orbit_core::app::routine::{ClockSettings, load_clock_settings, save_clock_settings};
+use tempfile::tempdir_in;
 
 #[cfg(unix)]
 #[test]

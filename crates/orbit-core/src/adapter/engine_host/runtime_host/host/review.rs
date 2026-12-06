@@ -7,22 +7,10 @@ use orbit_engine::{
 };
 
 use super::EngineHost;
-use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{claims, recovery, validation};
 use crate::unit::landing;
 
 impl ReviewGate for EngineHost<'_> {
-    /// Orbit admits every step recovery here. Each one stays bounded by its
-    /// step's attempt budget, and any Git mutation it asks for must first pass
-    /// `validate_step_recovery_mutation`.
-    fn authorize_step_recovery(
-        &self,
-        run_id: &str,
-        step_id: &str,
-    ) -> Result<orbit_engine::StepRecoveryAdmission, OrbitError> {
-        recovery::authorize_step_recovery(self.runtime, run_id, step_id)
-    }
-
     fn validate_step_recovery_mutation(
         &self,
         run_id: &str,
@@ -239,7 +227,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &orbit_types::workflow::DeliveryRefreshRequest,
     ) -> Result<orbit_types::workflow::PullRequestRefreshOutcome, OrbitError> {
-        OrbitRuntime::refresh_run_delivery_pull_request(self.runtime, request)
+        crate::app::task::refresh_run_delivery_pull_request(self.runtime, request)
     }
 
     fn audited_delivery_refreshes(
@@ -251,7 +239,7 @@ impl ReviewGate for EngineHost<'_> {
         published: &str,
         reported: &str,
     ) -> Result<Vec<String>, OrbitError> {
-        OrbitRuntime::audited_delivery_refreshes(
+        crate::app::task::audited_delivery_refreshes(
             self.runtime,
             task_id,
             pr_number,

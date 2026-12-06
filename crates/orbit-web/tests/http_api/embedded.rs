@@ -1,6 +1,7 @@
 //! The embedded server retains its caller's workspace and storage identity.
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use serde_json::json;
 use std::fs;
 
@@ -26,14 +27,15 @@ fn embedded_serve_preserves_workspace_after_config_changes() {
         "embedded::embedded_serve_preserves_workspace_after_config_changes",
         || {
             let fixture = Fixture::new();
-            let task = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let task = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Embedded workspace task".into(),
                     description: "Must remain in the supplied storage partition".into(),
                     ..Default::default()
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             let server = fixture
                 .server_with_envs(true, &[("ORBIT_HTTP_EMBEDDED", std::ffi::OsStr::new("1"))]);
             assert_task(&server, &task.id, "startup");
@@ -78,7 +80,7 @@ fn embedded_serve_preserves_workspace_after_config_changes() {
             ));
             assert_eq!(updated["id"], task.id);
             assert_eq!(
-                fixture.runtime.get_task(&task.id).unwrap().title,
+                task::get_task(&fixture.runtime, &task.id).unwrap().title,
                 "Updated through embedded server",
                 "HTTP writes must use the supplied runtime's storage partition"
             );

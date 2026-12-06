@@ -46,9 +46,11 @@ const EXPLAIN: OperationSpec<AutomationVerb> = OperationSpec {
     tool_description: "Explain a routine or auto-task condition, or `job:<name>` steps, against live workspace state (read-only). Details: installed Orbit skill `references/tool-surface-capability-map.md`, row `Condition explain`.",
     cli_about: "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps",
     cli_help: CliHelp {
-        long_about: None,
+        long_about: Some(
+            "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps.\n\nExplain reads the task store, the drain's eligibility view, open runs and the\ncondition's stored state, and writes nothing. A task-scope condition is matched against\nan aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per\nexplain. `--subject` separately evaluates the requested task's clause tree; that task\nmay be outside the aggregate sample or the prefilter. Tracking shows arm states and\nholds, any stall, recent fires with their upstream chain, and `self`.\njob:<name> shows a job's auto-task steps as checked at load, with each named auto-task\nresolved; it evaluates no wait.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+        ),
         after_help: Some(
-            "Explain reads the task store, the drain's eligibility view, open runs and the\ncondition's stored state, and writes nothing. A task-scope condition is evaluated over\nthe tasks its status or tag prefilter selects, at most 200 per explain. Tracking shows\narm states and holds, any stall, recent fires with their upstream chain, and `self`.\njob:<name> shows a job's auto-task steps as checked at load, with each named auto-task\nresolved; it evaluates no wait.\nExamples:\n  orbit automation explain release-prep\n  orbit automation explain routine:release-on-prep-done --subject <task-id> --json\n  orbit automation explain job:release-readiness",
+            "Read-only; job:<name> evaluates no wait.\n\nExamples:\n  orbit automation explain release-prep\n  orbit automation explain routine:release-on-prep-done --subject <task-id> --json\n  orbit automation explain job:release-readiness",
         ),
         flag_order: &[],
         constraints: &[],

@@ -16,15 +16,10 @@
 /// [ORB-14822] The host commits a recovery's repair before the retry.
 mod repair_commit;
 
-use orbit_engine::test_support::impl_test_host;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use orbit_common::OrbitError;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, ResolvedActivityTools, ResolvedCliExecutor, StepRecoveryDecisionRead,
     StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate,
@@ -38,24 +33,34 @@ use orbit_types::workflow::activity_job::{
     JobV2, StepRecoveryDecisionRecord, V2AuditEvent, V2AuditEventKind,
 };
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 use super::dispatch_admission::isolated;
 
 const ORIGINAL_FAILURE: &str = "required validation is red on the candidate (exit 3; failing: actual_failure). Candidate log: `validation/run-observed/0.json`; base log: `validation/run-observed/0.baseline.json`. Base verdict: passed";
+
 /// The recovery draw's resolved model, which authors the host's repair
 /// commit [ORB-16768].
 const RECOVERY_MODEL: &str = "gpt-6.1-sol";
+
 const RETRY_FAILURE: &str = "required validation is still red";
+
 const TASK: &str = "ORB-1";
 
 /// A frame-only final response: the completion protocol is satisfied and
 /// nothing about the decision can be read from it.
 const FRAME_ONLY: &str = r#"{"schemaVersion":1,"status":"success","result":null,"error":null}"#;
+
 const SAYS_RECOVERED: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"recovered":true},"error":null}"#;
+
 const SAYS_UNRECOVERED: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"recovered":false},"error":null}"#;
+
 const DECLARES_FAILED: &str = r#"{"schemaVersion":1,"status":"failed","result":{"recovered":true},"error":{"code":"blocked","message":"recovery declared failure"}}"#;
 
 /// Shell that writes a decision bound to this invocation. `$1` is the verdict.

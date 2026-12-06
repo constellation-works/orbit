@@ -4,7 +4,8 @@
 //! `orbit config show` and `orbit doctor` show the pool.
 
 use chrono::{Duration, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::TaskComplexity;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use serde_json::Value;
@@ -72,8 +73,9 @@ fn minted_review(
             })
             .unwrap();
     }
-    let implemented = runtime
-        .add_task(TaskAddParams {
+    let implemented = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Implemented work".into(),
             description: "The delivery a pooled reviewer reviews.".into(),
             acceptance_criteria: vec!["Delivered.".into()],
@@ -82,9 +84,10 @@ fn minted_review(
             complexity: TaskComplexity::Low,
             crew: Some(implementer.into()),
             ..Default::default()
-        })
-        .unwrap()
-        .id;
+        },
+    )
+    .unwrap()
+    .id;
     let review = land_tasks_and_evaluate(&fixture, &runtime, "landed\n", &[implemented])
         .expect("an enabled consumer mints a review task for the landed batch");
     let task = fixture.json(&["task", "show", &review, "--json"]);

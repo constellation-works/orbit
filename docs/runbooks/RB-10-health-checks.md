@@ -6,7 +6,7 @@ tags: [operations, health, doctor, dashboard, routines]
 paths: ["crates/orbit-core/src/app/doctor/mod.rs", "crates/orbit-core/src/app/run/record/reconcile.rs"]
 related_features: [orbit-core, activity-job, routines]
 related_artifacts: [ORB-10005, ORB-10070, ORB-10473, ORB-10501, ORB-10558, ORB-10986, ORB-11791, ORB-12109, ORB-12223, ORB-12244, ORB-12968]
-last_validated: 2026-11-27
+last_validated: 2026-12-04
 ---
 
 # Check Orbit Health
@@ -65,7 +65,7 @@ to stderr; when a check fails they write the one-line count to stderr.
 | `pull-settlements` | Replica leaf outcomes recorded locally but not delivered to the owner, including count and oldest age | `warning` while delivery is owed or inspection fails; otherwise `ok`, including workspaces that never pulled. Once the owner is reachable, `orbit run auto --stop` flushes pending delivery ([distributed drain](./RB-07-distributed-drain.md#claim-inspection-and-manual-recovery)). |
 | `hosts` | Registered remote hosts, their reachability and version/protocol compatibility, plus missing entries for owners of local replica checkouts | `skipped` without a local machine identity; `error` for an invalid registry; a retired `~/.orbit/mcp-destinations.toml` (`host_file_conflict`, alone or beside `hosts.toml`), whose remedy is to move it aside, run `orbit host add <ssh-target>` for each `ssh` row to register it in `hosts.toml`, then delete the moved file; a remote identity mismatch (`host_identity_mismatch`: the remote answered, but its machine ID or task prefix differs from the entry); or incompatible/unknown version or protocol on a host this machine pulls from. `warning` for an unreachable transport (`unreachable_destination`), a local or other probe failure (`probe_failed`), other version/protocol mismatches, or missing replica owners. A `probe_failed` warning such as `write SSH defaults …` means local probe setup failed before SSH ran; it says nothing about destination reachability. Otherwise `ok`, including when no remote hosts are registered. Follow the diagnostic; `orbit host list` shows live state. |
 | `task-reservations` | Active reservations whose owner run or terminal task association proves inactivity | `warning` for conclusively stale reservations or inspection failure; otherwise `ok`. `orbit doctor --fix-stale-task-locks` rechecks before releasing; see below. |
-| `task-relations` | Relation/dependency targets in canonical task bundles that resolve to no registered task and so block a task-index rebuild (task reads then serve from a bundle scan) | `warning` for dangling targets or an audit failure, naming each edge's source, relation type and target and marking edges the generated index no longer holds; otherwise `ok`. The registry is opened read-only and the report never creates or migrates it. A pre-ledger registry at schema version 5 that already has task action keys is readable, so the audit runs. A missing registry, a ledger version older than this binary, or another pre-ledger shape (schema version 5 without task action keys, or a recognized version 6) is an audit failure: the reported error includes its own setup guidance (a missing registry says any writable Orbit command creates it; an older or legacy registry says to open it once from writable storage, then retry the observation), followed by the generic remediation to resolve the reported audit error and rerun `orbit doctor`. A pre-ledger schema newer than version 6 is refused: the audit message names an upgrade, and the report still does not write the registry. Drop the edge through `orbit.task.update` `relations` or restore the target; reads repair the index without a restart. |
+| `task-relations` | Relation/dependency targets in canonical task bundles that resolve to no registered task and so block a task-index rebuild (task reads then serve from a bundle scan) | `warning` for dangling targets or an audit failure, naming each edge's source, relation type and target and marking edges the generated index no longer holds. A bundle a live writer holds mid-write is not audited: the row names it as `audit incomplete` and warns even with no edge found, so rerun doctor once the writer settles (the audit never settles its journal). Otherwise `ok`, only when every bundle was audited. The registry is opened read-only and the report never creates or migrates it. A pre-ledger registry at schema version 5 that already has task action keys is readable, so the audit runs. A missing registry, a ledger version older than this binary, or another pre-ledger shape (schema version 5 without task action keys, or a recognized version 6) is an audit failure: the reported error includes its own setup guidance (a missing registry says any writable Orbit command creates it; an older or legacy registry says to open it once from writable storage, then retry the observation), followed by the generic remediation to resolve the reported audit error and rerun `orbit doctor`. A pre-ledger schema newer than version 6 is refused: the audit message names an upgrade, and the report still does not write the registry. Drop the edge through `orbit.task.update` `relations` or restore the target; reads repair the index without a restart. |
 | `infra-blocked-tasks` | Tasks blocked by a missing provider launcher, distinguishing launchers that now resolve from ones still missing | `warning` for either group or classification failure; otherwise `ok`. Install a still-missing launcher, then use `orbit task recheck-blocked --confirm` to requeue cleared infrastructure blocks. |
 | `blocked-task-recovery` | Final-recovery backstop: pending, human-intervened, too-old, unattributed, and decided block episodes | `skipped` for claimed workers, replicas, or empty `workflow.purpose_crews.final_recovery`; `warning` on inspection failure or tasks still blocked after final recovery; otherwise `ok` (pending recovery alone does not warn). Read each named task's `final_recovery` comment before a manual decision. |
 | `automation-consumers` | Stalled/wedged delivery consumers and enabled definitions with an unresolvable branch or an owner this host cannot serve | `warning` for findings or inspection failure; otherwise `ok`. Follow the row's recover/reset, branch, ownership, or disable guidance; disabled definitions do not trigger branch/ownership findings. |
@@ -80,7 +80,7 @@ to stderr; when a check fails they write the one-line count to stderr.
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (`git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
 | `plugin-builds` | Host source-built plugin provenance and build drift | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` for actionable drift or inspection failure. Follow the plugin row's step and rerun `orbit plugin doctor`. |
 | `browser-kit`, `browser-kit-libraries`, `browser-kit-node`, `browser-kit-backlog` | The host's headless browser kit for UI checks, the Linux libraries Chromium needs, `node` on the login-shell and scheduler PATH, and `ui` backlog tasks waiting for a verified kit this host lacks | `info` when no kit is installed (many hosts never run UI checks); `ok` when the kit, its libraries and `node` resolve; `warning` for a kit or library problem, a missing `node`, or `ui` backlog tasks this host could otherwise start that wait only for its kit. Run `orbit config browser-kit install` on this host, or leave those tasks to a pull-drain follower that has a verified kit. |
-| `empty-task-stubs` | Empty task-bundle directories, or ones holding only `.task.yaml.lock`, that never received `task.yaml` | `warning` for stubs or scan failure; otherwise `ok`. `orbit task reindex` clears stubs. Data-bearing directories are handled by the next row. |
+| `empty-task-stubs` | Empty task-bundle directories, or ones holding only a zero-byte `.task.yaml.lock`, that never received `task.yaml` | `warning` for stubs or scan failure; otherwise `ok`. `orbit task reindex` clears stubs. Data-bearing directories are handled by the next row. |
 | `unresolved-task-bundles` | Directories missing `task.yaml` that still hold bundle content (`events.jsonl`, `artifacts/`, …) | `warning` for retained unresolved data or scan failure; otherwise `ok`. Restore `task.yaml` or move the directory aside; reindex will not delete it. |
 | `artifacts-skills`, `artifacts-jobs`, `artifacts-activities`, `artifacts-auto-tasks`, `artifacts-routines` | One row per definition kind: missing shipped defaults, stale, forked, deprecated, residual, or faulty catalog content; the skills row also inspects provider discovery links. An auto-task file that differs from its bundled default only in operator settings is `stale` (`orbit workspace sync` moves the settings into the settings table); one with body edits is `forked`, naming the differing fields, and is preserved | `skipped` for no files/findings, `ok` for healthy content, `error` only for an unloadable/missing shipped default, `warning` for other findings. Each finding names its remedy; use `orbit workspace sync` for shipped-default convergence and the scoped repair/manual edit when advised. |
 | `workspace-convergence` | A read-only `--check` of the registered checkouts `orbit workspace sync --all` can converge on this host. A checkout needs a Git repository and an Orbit data directory. | `ok` when all inspected checkouts match; `warning` naming each workspace with pending managed-artifact changes (or one it cannot inspect); `skipped` with no host identity or no eligible checkout. Run `orbit workspace sync --all` on this host. |
@@ -236,23 +236,25 @@ the lock file so queued openers and new openers share the same inode; do not del
 
 `retired-config-keys` warns while the global or workspace `config.toml` still
 sets a registry key that load accepts only so an older file keeps working.
-Each warning names the key and the file. Examples are `workflow.system_crew`
-(deprecated, ignored) and `plugin.legacy_callback_identity` (removed, ignored).
-Diagnosis does not write either file. `[routines]` is still accepted with its
-own warning and is not part of this check. A section whose recognition window
-has closed, such as `[duel]`, `[docs]` or `[scoring]`, is an unknown table:
-this check names it, and the repair removes it with the other unknown paths.
+Each warning names the key and the file. An example is `workflow.system_crew`
+(deprecated, ignored).
+Diagnosis does not write either file. `[routines]` is an unknown table: it has
+no recognition window, so this check names it as `(unknown and ignored)`, and
+the repair removes it with the other unknown paths. A section whose recognition
+window has closed, such as `[duel]`, `[docs]` or `[scoring]`, is an unknown
+table in the same way.
 
 ```sh
 orbit doctor --fix-retired-config-keys
 ```
 
-For each file that still sets such a key, the repair copies the current bytes
-to `config.toml.bak` beside that file, or to `config.toml.bak.N` when the
-name is already taken, then removes only those keys. Comments, neighboring
-keys and a file that has none of them stay as they are. Emptied parent tables
-are left in place. A later run finds nothing to remove and does not write
-again. `orbit config get` and `orbit config set` still refuse the keys.
+For each file that still sets such a key or unknown table, the repair copies
+the current bytes to `config.toml.bak` beside that file, or to
+`config.toml.bak.N` when the name is already taken, then removes only those
+keys and tables. Comments, neighboring keys and a file that has none of them
+stay as they are. Emptied parent tables are left in place. A later run finds
+nothing to remove and does not write again. `orbit config get` and
+`orbit config set` still refuse the keys.
 
 ### Repair stale task reservations
 
@@ -468,8 +470,8 @@ and reclaim this root and workspace's unreferenced pins with:
 orbit doctor --fix-automation-pins
 ```
 
-The repair holds the routine sweep lock, so it refuses while a sweep is evaluating consumers;
-rerun it after the sweep finishes. It first requires this namespace's owner record to match
+The repair shares the routine sweep lock with sweeps and other pin cleanups. If the lock is
+busy, it refuses without deleting pins; retry when the lock is available. It first requires this namespace's owner record to match
 this root, workspace, machine and Git directory; a missing or conflicting record refuses and
 retains every owned pin. It lists the owned pins, then inventories this owner's consumers and
 this workspace's pending or running task-pilot runs. A pin is kept when an attempt is still in

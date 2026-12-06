@@ -1,6 +1,7 @@
 //! Claim/bind replay and settlement delivery: lost replies, owner refusals and backoff, outages and the clock sweep.
 
 use orbit_core::app::run::JobRunCancelOutcome;
+use orbit_core::app::task;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_core::unit::crew_pool;
 use orbit_engine::HostEnvironment;
@@ -858,17 +859,16 @@ fn replayed_settlement_leaves_newer_crew_unchanged(
         "first settlement writes its crew exactly once: {after_first:#}"
     );
 
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                crew: Some(Some("opus".into())),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("operator crew update");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        orbit_core::app::task::TaskUpdateParams {
+            crew: Some(Some("opus".into())),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("operator crew update");
     let after_update = pair.owner_task(&task);
     assert_eq!(after_update["crew"], "opus", "{after_update:#}");
 
@@ -1002,16 +1002,16 @@ fn an_overlapping_fail_replay_leaves_the_crew_chosen_after_the_settlement_unchan
                     .expect("owner task")
             };
             let after_first = show(&owner);
-            owner
-                .update_task_as_human(
-                    &task,
-                    orbit_core::application::task::TaskUpdateParams {
-                        crew: Some(Some("opus".into())),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .expect("operator crew update");
+            task::update_task_as_human(
+                &owner,
+                &task,
+                orbit_core::app::task::TaskUpdateParams {
+                    crew: Some(Some("opus".into())),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .expect("operator crew update");
             *settled.borrow_mut() = Some((first, after_first, show(&owner)));
         }
     };
@@ -1118,18 +1118,17 @@ fn backfill_recovers_a_settled_claimed_leafs_crew_from_its_settlement() {
             run_id: leaf.clone(),
         }),
     );
-    pair.wire
-        .owner
-        .mutate_execution_claim(
-            Some(&context),
-            "backfill-fixture-fail",
-            &ClaimMutation::Fail(ClaimEvidence {
-                summary: Some("leaf failed".into()),
-                crew: Some("luna".into()),
-                ..Default::default()
-            }),
-        )
-        .expect("a direct claim failure stores its settlement");
+    task::mutate_execution_claim(
+        &pair.wire.owner,
+        Some(&context),
+        "backfill-fixture-fail",
+        &ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("leaf failed".into()),
+            crew: Some("luna".into()),
+            ..Default::default()
+        }),
+    )
+    .expect("a direct claim failure stores its settlement");
     assert_eq!(pair.owner_task(&task)["crew"], "sol");
     let report = crew_pool::backfill_admitted_task_crews(&pair.wire.owner)
         .expect("backfill runs over settled claims");
@@ -1161,23 +1160,19 @@ fn backfill_ignores_a_settlement_older_than_a_newer_run_without_a_crew_selection
             run_id: leaf.clone(),
         }),
     );
-    pair.wire
-        .owner
-        .mutate_execution_claim(
-            Some(&context),
-            "backfill-fixture-fail",
-            &ClaimMutation::Fail(ClaimEvidence {
-                summary: Some("leaf failed".into()),
-                crew: Some("luna".into()),
-                ..Default::default()
-            }),
-        )
-        .expect("a direct claim failure stores its settlement");
+    task::mutate_execution_claim(
+        &pair.wire.owner,
+        Some(&context),
+        "backfill-fixture-fail",
+        &ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("leaf failed".into()),
+            crew: Some("luna".into()),
+            ..Default::default()
+        }),
+    )
+    .expect("a direct claim failure stores its settlement");
     assert_eq!(pair.owner_task(&task)["crew"], "sol");
-    let settled_at = pair
-        .wire
-        .owner
-        .inspect_execution_claims()
+    let settled_at = task::inspect_execution_claims(&pair.wire.owner)
         .expect("owner claims")
         .into_iter()
         .find(|inspection| inspection.claim.task_id == task)

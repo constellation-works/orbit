@@ -10,8 +10,9 @@ use crate::OrbitRuntime;
 use crate::app::port::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
-use crate::application::task::SYSTEM_ACTOR_LABEL;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
+use crate::app::task;
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 
 /// The decision digest one transport call renders (design §7):
 /// raise the approval request every `proposed` task is missing (and
@@ -73,8 +74,8 @@ pub fn decision_digest(
         (TaskStatus::Proposed, DecisionGate::ProposedApproval),
         (TaskStatus::Review, DecisionGate::ReviewApproval),
     ] {
-        for task in rt.list_tasks_filtered(Some(status), None, None, None, None, None)? {
-            if let Some(Some((request, fresh))) = crate::application::task::task_bundle_scan_result(
+        for task in task::list_tasks_filtered(rt, Some(status), None, None, None, None, None)? {
+            if let Some(Some((request, fresh))) = crate::app::task::task_bundle_scan_result(
                 raise_approval_decision_request(rt, &task.id, gate),
                 &mut warnings,
             )? {
@@ -86,7 +87,9 @@ pub fn decision_digest(
         }
     }
     let horizon = chrono::Utc::now() + chrono::Duration::hours(DECISION_DIGEST_EXPIRY_WINDOW_HOURS);
-    let listing = crate::app::task::list_decision_requests_with_warnings(rt, None, None, false)?;
+    let mut listing =
+        crate::app::task::list_decision_requests_with_warnings(rt, None, None, false)?;
+    listing.requests.retain(DecisionRequest::awaits_operator);
     for warning in listing.warnings {
         if !warnings.contains(&warning) {
             warnings.push(warning);
@@ -168,7 +171,7 @@ fn raise_approval_decision_request(
 ) -> Result<Option<(DecisionRequest, bool)>, OrbitError> {
     let mut outcome: Option<(DecisionRequest, bool)> = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let task = rt.get_task(task_id)?;
+        let task = task::get_task(rt, task_id)?;
         let expected = match gate {
             DecisionGate::ProposedApproval => TaskStatus::Proposed,
             DecisionGate::ReviewApproval => TaskStatus::Review,
@@ -178,7 +181,8 @@ fn raise_approval_decision_request(
             | DecisionGate::ModelAnswerReview
             | DecisionGate::ResidentAuthority
             | DecisionGate::ScriptGrant
-            | DecisionGate::PluginRequest => {
+            | DecisionGate::PluginRequest
+            | DecisionGate::ConsensusCall => {
                 return Ok(());
             }
         };
@@ -186,7 +190,7 @@ fn raise_approval_decision_request(
             return Ok(());
         }
         let candidate = if gate == DecisionGate::ReviewApproval {
-            current_candidate_identity(&rt.get_task_history(task_id)?)
+            current_candidate_identity(&task::get_task_history(rt, task_id)?)
         } else {
             None
         };

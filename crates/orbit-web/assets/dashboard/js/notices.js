@@ -109,8 +109,9 @@ function noticeKindPill(kind) {
   return el("span", { class: "pill", "data-tone": tone, text: kind || "notice" });
 }
 
-function noticeLink(notice) {
-  const link = el("a", { class: "notice-banner-link", text: "Notices" });
+function noticeLink(notice, openCount) {
+  const label = openCount > 1 ? `Notices (${openCount})` : "Notices";
+  const link = el("a", { class: "notice-banner-link", text: label });
   link.href = "#notices";
   link.title = text(notice?.id);
   return link;
@@ -171,17 +172,20 @@ export function renderNoticeBanner(payload) {
     return;
   }
   const now = Date.now();
-  const rows = notices.map((notice) => {
+  // Keep incidents prominent even when the API sorts warnings first. The
+  // Notices link opens the complete list, including informational notices.
+  const lead = notices.find((notice) => notice.kind === "incident") || notices[0];
+  const rows = lead ? [lead].map((notice) => {
     const row = el("div", { class: `notice-banner-row notice-${text(notice.kind)}` }, [
       noticeKindPill(text(notice.kind)),
       el("span", { class: "notice-banner-title", text: text(notice.title) }),
       el("span", { class: "notice-banner-meta", text: [text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now)].filter(Boolean).join(" · ") }),
-      noticeLink(notice),
+      noticeLink(notice, openCount),
     ]);
     row.dataset.key = `banner-${text(notice.id)}`;
-    row.dataset.hash = JSON.stringify([notice.revision, text(notice.kind), text(notice.title), text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now)]);
+    row.dataset.hash = JSON.stringify([notice.revision, text(notice.kind), text(notice.title), text(notice.scope), ageLabel(notice, now), expiryLabel(notice, now), openCount]);
     return row;
-  });
+  }) : [];
   if (reasons.length) rows.unshift(coverageBannerRow(reasons, notices.length > 0));
   banner.hidden = false;
   syncNodes(banner, rows);

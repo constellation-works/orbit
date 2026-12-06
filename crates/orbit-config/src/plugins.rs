@@ -16,6 +16,7 @@
 //! not installed loadable (§3).
 
 use jsonschema::error::ValidationErrorKind;
+use jsonschema::{Draft, Validator};
 use orbit_common::OrbitError;
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
@@ -71,30 +72,33 @@ impl PluginConfigSchema {
         if schema == &JsonValue::Bool(false) {
             return Ok(true);
         }
-        let compiled = jsonschema::JSONSchema::compile(schema).map_err(|error| {
+        let compiled = compile_schema(schema).map_err(|error| {
             format!(
                 "plugin '{}' declares a config schema that does not compile: {error}",
                 self.namespace
             )
         })?;
         let probe = serde_json::json!({ key: null });
-        let Err(mut errors) = compiled.validate(&probe) else {
-            return Ok(false);
-        };
+        let mut errors = compiled.iter_errors(&probe);
         // Only an unconditional object closure can prove a name forbidden
         // without its value or the rest of the section. Ignore type, required,
         // and branch-selection failures of this deliberately partial probe;
         // writes validate the entire effective section with the original schema.
         Ok(errors.any(|error| {
-            if error.instance_path.iter().next().is_some() {
+            if !error.instance_path().is_empty() {
                 return false;
             }
-            // References preserve their call-site path. An allOf child always
-            // applies; a then/else or alternative branch may depend on values
-            // missing from the probe and cannot justify refusing a key.
-            let mut path = error.schema_path.into_vec().into_iter();
+            // The evaluation path keeps each reference's call site. A
+            // reference and an allOf child always apply; a then/else or
+            // alternative branch may depend on values missing from the probe
+            // and cannot justify refusing a key.
+            let mut path = error
+                .evaluation_path()
+                .iter()
+                .map(|segment| segment.to_string());
             loop {
                 match path.next().as_deref() {
+                    Some("$ref" | "$dynamicRef" | "$recursiveRef") => {}
                     Some("allOf") => {
                         if !path
                             .next()
@@ -109,7 +113,7 @@ impl PluginConfigSchema {
                     _ => return false,
                 }
             }
-            match error.kind {
+            match error.kind() {
                 ValidationErrorKind::AdditionalProperties { unexpected } => {
                     unexpected.iter().any(|unexpected| unexpected == key)
                 }
@@ -143,18 +147,16 @@ impl PluginConfigSchema {
         let Some(schema) = &self.schema else {
             return Ok(());
         };
-        let compiled = jsonschema::JSONSchema::compile(schema).map_err(|error| {
+        let compiled = compile_schema(schema).map_err(|error| {
             format!(
                 "plugin '{}' declares a config schema that does not compile: {error}",
                 self.namespace
             )
         })?;
-        let Err(errors) = compiled.validate(section) else {
-            return Ok(());
-        };
-        let details = errors
+        let details = compiled
+            .iter_errors(section)
             .map(|error| {
-                let pointer = error.instance_path.to_string();
+                let pointer = error.instance_path().to_string();
                 let key = pointer.trim_start_matches('/').replace('/', ".");
                 if key.is_empty() {
                     format!("[plugins.{}]: {error}", self.namespace)
@@ -163,6 +165,9 @@ impl PluginConfigSchema {
                 }
             })
             .collect::<Vec<_>>();
+        if details.is_empty() {
+            return Ok(());
+        }
         Err(details.join("; "))
     }
 }
@@ -301,4 +306,36 @@ pub(crate) fn admit_plugin_field_key(parsed: PluginFieldKey<'_>) -> Result<(), O
             .map(|key| format!("plugins.{}.{key}", parsed.namespace))
             .collect(),
     ))
+}
+
+/// Compile a plugin config schema. A schema without `$schema`, with an
+/// unrecognized one or with the versionless `json-schema.org/schema` URI keeps
+/// the Draft 7 semantics plugin authors have always been validated against; a
+/// versioned draft URI selects that draft.
+fn compile_schema(schema: &JsonValue) -> Result<Validator, jsonschema::ValidationError<'static>> {
+    let draft = select_draft(schema);
+    jsonschema::options().with_draft(draft).build(schema)
+}
+
+/// The draft an author's schema compiles under. No `$schema`, an unrecognized
+/// one and the versionless `json-schema.org/schema` URI (which the crate maps
+/// to its moving default, 2020-12) all keep Draft 7; a Draft 7, 2019-09 or
+/// 2020-12 URI selects that draft.
+fn select_draft(schema: &JsonValue) -> Draft {
+    let versionless = schema
+        .get("$schema")
+        .and_then(JsonValue::as_str)
+        .is_some_and(|uri| {
+            matches!(
+                uri.trim_end_matches('#'),
+                "http://json-schema.org/schema" | "https://json-schema.org/schema"
+            )
+        });
+    if versionless {
+        return Draft::Draft7;
+    }
+    match Draft::Draft7.detect(schema) {
+        Draft::Unknown => Draft::Draft7,
+        draft => draft,
+    }
 }

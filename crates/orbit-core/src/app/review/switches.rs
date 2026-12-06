@@ -27,6 +27,7 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::automation::{AfterLandingHealth, after_landing_health, after_landing_switch};
+use crate::app::task;
 
 /// Every automatic-review switch as this workspace resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -243,7 +244,7 @@ pub fn review_switches_view(
     now: DateTime<Utc>,
 ) -> JsonValue {
     let switches =
-        match runtime.in_task_read_section(|| review_switches_under(runtime, policy, now)) {
+        match task::in_task_read_section(runtime, || review_switches_under(runtime, policy, now)) {
             Ok(switches) => switches,
             Err(error) => return json!({"healthy": false, "error": format!("unknown: {error}")}),
         };

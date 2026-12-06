@@ -2,9 +2,11 @@
 //! allows from where the claim holds it, in the one transaction that fences
 //! the attempt; `done` keeps the ordinary completion gates.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
 use orbit_types::task::TaskStatus;
+
+use super::*;
 
 fn claim_id(pair: &Pair, leaf: &str) -> String {
     pair.owner_claim_for_leaf(leaf)["claim"]["claim_id"]
@@ -149,10 +151,14 @@ fn a_historical_failed_claim_has_no_recovery_targets_after_a_new_pull() {
         "the current failed claim offers recovery"
     );
 
-    pair.wire
-        .owner
-        .requeue_blocked_task(&task, "retry the stopped candidate", false)
-        .unwrap();
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "retry the stopped candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .unwrap();
     let next = pair.running_leaf(&drain, 1);
     assert_eq!(pair.claimed_task(&next), task);
     let current = claim_id(&pair, &next);

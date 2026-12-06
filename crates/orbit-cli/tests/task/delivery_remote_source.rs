@@ -12,6 +12,7 @@ mod tick;
 
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::evaluate_auto_task;
+use orbit_core::app::task;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::workflow::automation::{
@@ -27,9 +28,13 @@ use crate::auto_task_lifecycle_cli::{git, publish_origin_if_configured};
 use crate::isolated_cli_fixture::Fixture;
 
 const BRANCH: &str = "fixture-delivery";
+
 const REPOSITORY: &str = "owner/repository";
+
 const CONSUMER: &str = "remote-deliveries";
+
 const REVIEW_CONSUMER: &str = "delivery-code-review";
+
 const REVIEW_CREW: &str = "sonnet";
 
 fn in_isolated_child(test: &str) -> bool {
@@ -759,8 +764,7 @@ fn put_coverage(
         .assert()
         .success();
     assert!(
-        runtime
-            .get_task_artifact(action_id, EVIDENCE_AUTHORITY_ARTIFACT)
+        task::get_task_artifact(runtime, action_id, EVIDENCE_AUTHORITY_ARTIFACT)
             .expect("read authority")
             .is_some(),
         "coverage put did not record the executor run"

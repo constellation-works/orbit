@@ -2,7 +2,9 @@
 """Regress relative use-tree escapes through the public dependency guard."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -14,12 +16,18 @@ import threading
 import time
 import unittest
 import zlib
+from unittest import mock
 
+import app_order
 import dependency_guard_batches as batches
 import dependency_guard_fixture
 
 
 SCRIPTS = Path(__file__).resolve().parent
+
+# macOS /bin/bash is Bash 3.2 [ORB-32125]. Cases that must hold there pass it
+# as `shell`; every other case runs the guard under `bash` from PATH.
+SYSTEM_BASH = "/bin/bash"
 
 # Every guard launch goes through `run_guard`, so the summary line reports how
 # many the suite made.
@@ -30,6 +38,12 @@ GUARD_RUNS_LOCK = threading.Lock()
 # of lists, and `test_deferred_batches_report_as_expected` runs the batches the
 # other cases handed over in few guard runs (see dependency_guard_batches.py).
 DEFERRED = None
+# Bounded wait for the runtime fixture compilers, macro-scope and always-active
+# alike (STD-03 §R17, §R22): a stalled rustc must not block the guard assertions
+# or fixture cleanup. The variable lets the deadline regression run a child
+# self-test with a short deadline; leave it unset otherwise.
+RUSTC_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_RUSTC_TIMEOUT_SECONDS"
+RUSTC_COMPILE_TIMEOUT_SECONDS = int(os.environ.get(RUSTC_TIMEOUT_ENV, "60"))
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
@@ -41,30 +55,841 @@ class RelativeImportTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=scratch)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        scripts = self.root / "scripts"
-        scripts.mkdir()
-        self.guard = scripts / "check-dependency-direction.sh"
-        shutil.copy2(SCRIPTS / self.guard.name, self.guard)
-        (self.root / "Cargo.toml").write_text("[workspace.dependencies]\n")
-        manifest = self.root / "crates/orbit-core/Cargo.toml"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text('[package]\nname = "orbit-core"\n')
-        metadata = self.root / "metadata.json"
-        metadata.write_text(json.dumps({
-            "workspace_members": ["orbit-core"],
-            "packages": [{"id": "orbit-core", "name": "orbit-core",
-                          "manifest_path": str(manifest), "dependencies": []}],
-        }))
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        cargo = bin_dir / "cargo"
-        cargo.write_text('#!/bin/sh\nexec cat "$GUARD_TEST_METADATA"\n')
-        cargo.chmod(0o755)
-        self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
-                        GUARD_TEST_METADATA=str(metadata))
+        # The mandatory scan roots and minimal workspace harness are shared with
+        # test-ci-fast-guards.py and check-dependency-guard-fixture.py.
+        self.guard, env_updates = dependency_guard_fixture.prepare_guard_workspace(self.root)
+        self.env = dict(os.environ, **env_updates)
         self.app = self.root / dependency_guard_fixture.CORE_APPLICATION
-        # The mandatory scan roots are shared with test-ci-fast-guards.py.
-        dependency_guard_fixture.create_scan_layout(self.root)
+
+    def test_renamed_rusqlite_is_not_allowed_in_production_dependencies(self):
+        manifest = self.root / "crates/orbit-core/Cargo.toml"
+        (self.root / "Cargo.toml").write_text('[workspace.dependencies]\nalias = { package = "rusqlite", version = "1" }\n')
+        manifest.write_text('[package]\nname = "orbit-core"\n'
+                            '[dependencies]\ndb = { package = "rusqlite", version = "1" }\nalias = { workspace = true }\n'
+                            '[build-dependencies]\ndb = { package = "rusqlite", version = "1" }\n'
+                            "[target.'cfg(unix)'.dependencies]\n"
+                            'db = { package = "rusqlite", version = "1" }\n')
+        result = self.run_guard()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        for section in ("dependencies", "build-dependencies", "target.cfg(unix).dependencies"):
+            self.assertIn(f"{section}.rusqlite is forbidden outside", result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("Cargo.toml: dependencies.rusqlite is forbidden outside"), 1)
+
+    def test_runtime_layer_accessors_and_builder_are_directional(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.stored(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.host_mut(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("base", "fn f(runtime: RuntimeKernel) { runtime.r#run(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.host(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.task_pr_forge(); }\n"),
+                ("stored", "fn f(runtime: RuntimeKernel) { runtime.run_mut(); }\n"),
+                ("host", "fn f(runtime: RuntimeKernel) { runtime.run(); }\n"),
+                ("host", "fn f(other: RuntimeKernel) { other.run(); }\n"),
+                ("base", "use crate::builder::Thing;\n"),
+                ("stored", "use crate::{builder::Thing};\n"),
+                ("host", "use crate::builder::Thing;\n"),
+            ))
+        ])
+        self.check_files({
+            "base/allowed.rs": '// runtime.stored()\nconst X: &str = "runtime.host()";\n',
+            "base/raw_binding.rs": "fn f() { let r#type = 1; let _ = r#type; }\n",
+            "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
+        }, rejected=False, base=runtime)
+
+    def test_runtime_lower_layers_cannot_reach_builder_owned_root_reexports(self):
+        # A crate-root re-export of a builder-owned item is the builder edge
+        # under another name [ORB-32565]; the guard derives it from `lib.rs`.
+        runtime = self.root / "crates/orbit-runtime/src"
+        owned = {"lib.rs": "pub use builder::{Composed, Other as Renamed};\n"}
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("stored", "use crate::builder::Composed;\n"),
+                ("stored", "use crate::Composed;\n"),
+                ("stored", "use crate::{Renamed};\n"),
+                ("base", "fn f() { let _ = crate::Composed::new(); }\n"),
+                ("host", "use crate::{Composed as Alias};\n"),
+            ))
+        ], shared=owned)
+        # A root re-export of an item `base::binding` owns is a valid lower path.
+        self.check_files({
+            "lib.rs": "pub use base::binding::Partition;\npub use builder::Composed;\n",
+            "stored/direct.rs": "use crate::base::binding::Partition;\n",
+            "stored/reexported.rs": "use crate::Partition;\n",
+            "host/reexported.rs": "use crate::{Partition};\n",
+        }, rejected=False, base=runtime)
+        # A `self::`-qualified root path names the same module as the bare one.
+        self.check_rejected_exact_rows(runtime, [
+            (f"stored/self_probe_{index}.rs", source, 1)
+            for index, source in enumerate((
+                "use crate::Composed;\n",
+                "use crate::{Renamed, Nested};\n",
+            ))
+        ], shared={"lib.rs": "pub use self::builder::{Composed, Other as Renamed};\n"
+                             "pub use self::{builder::Nested};\n"})
+        self.check_files({
+            "lib.rs": "pub use self::base::binding::Partition;\npub use self::builder::Composed;\n",
+            "stored/direct.rs": "use crate::base::binding::Partition;\n",
+            "stored/reexported.rs": "use crate::Partition;\n",
+            "host/reexported.rs": "use crate::{Partition};\n",
+        }, rejected=False, base=runtime)
+        with self.fixture_files(runtime, {"lib.rs": "pub use self::builder::*;\n"}):
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("must not glob re-export builder", result.stdout)
+        # A glob re-export cannot be enumerated, so the guard fails closed.
+        with self.fixture_files(runtime, {"lib.rs": "pub use builder::*;\n"}):
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("must not glob re-export builder", result.stdout)
+
+    def test_runtime_raw_identifier_builder_alias_is_rejected(self):
+        # [ORB-32630] `r#type` names the same item as `type`. The crate-root
+        # scan split the raw identifier into `r` and `#`, so a builder alias
+        # spelled `r#type` escaped the lower-layer check.
+        runtime = self.root / "crates/orbit-runtime/src"
+        owned = {"lib.rs": "pub use builder::Composed as r#type;\n"}
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("stored", "pub use crate::r#type;\n"),
+                ("stored", "use crate::{r#type};\n"),
+                ("host", "use crate::{Other, r#type as Alias};\n"),
+                ("base", "fn f() { let _ = crate::r#type::new(); }\n"),
+            ))
+        ], shared=owned)
+        # Raw identifiers that name no builder alias stay legal in lower paths.
+        self.check_files({
+            "lib.rs": "pub use builder::Composed as r#type;\n",
+            "stored/prefix.rs": "use crate::r#types::Thing;\n",
+            "stored/nested.rs": "use crate::base::r#type::Thing;\n",
+            "host/reexported.rs": "use crate::{r#other as Alias};\n",
+        }, rejected=False, base=runtime)
+
+    def test_runtime_builder_reexports_survive_quotes_in_character_literals(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            ("stored/char_quote.rs", "use crate::AfterChar;\n", 1),
+            ("stored/byte_quote.rs", "use crate::AfterByte;\n", 1),
+        ], shared={
+            "lib.rs": (
+                "mod quoted { const QUOTE: char = '\"'; }\n"
+                "pub use builder::AfterChar;\n"
+                "const CHAR_TEXT: &str = \"sentinel\";\n"
+                "mod byte_quoted { const QUOTE: u8 = b'\"'; }\n"
+                "pub use builder::AfterByte;\n"
+                "const BYTE_TEXT: &str = \"sentinel\";\n"
+            ),
+        })
+
+        self.check_files({
+            "lib.rs": (
+                "// pub use builder::CommentExample;\n"
+                "const TEXT: &str = \"pub use builder::StringExample;\";\n"
+                "pub use base::binding::{Partition, CommentExample, StringExample};\n"
+            ),
+            "stored/probe.rs": (
+                "use crate::{Partition, CommentExample, StringExample};\n"
+            ),
+        }, rejected=False, base=runtime)
+
+    def test_runtime_mixed_builder_reexports(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        for builder in ("builder", "r#builder"):
+            with self.subTest(builder=builder):
+                self.check_files({
+                    "lib.rs": (
+                        "pub use base::Partition;\n"
+                        f"pub mod assembly {{ pub use crate::{builder}::Composed as Partition; }}\n"
+                    ),
+                    "stored/probe.rs": "use crate::Partition;\n",
+                }, rejected=False, base=runtime)
+                self.check_files({
+                    "lib.rs": f"pub use crate::{builder}::Composed as Partition;\n",
+                    "stored/probe.rs": "use crate::Partition;\n",
+                }, rejected=True, base=runtime)
+        for tree, name in (
+            ("{base::Partition, builder::Composed}", "Composed"),
+            ("crate::{base::Partition, builder::{inner::{Thing as Renamed}}}", "Renamed"),
+            ("{base::Partition, builder::{inner::self as Inner}}", "Inner"),
+        ):
+            with self.subTest(tree=tree):
+                self.check_files({
+                    "lib.rs": f"pub use {tree};\n",
+                    "stored/probe.rs": f"use crate::{name};\n",
+                }, rejected=True, base=runtime)
+        for tree in ("{base::Partition, builder::*}",
+                     "crate::{base::Partition, builder::{inner::*}}"):
+            with self.subTest(tree=tree), self.fixture_files(runtime, {"lib.rs": f"pub use {tree};\n"}):
+                result = self.run_guard()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("must not glob re-export builder", result.stdout)
+        self.check_files({
+            "lib.rs": "pub use crate::{base::{Partition, binding::Thing as BaseThing}, builder::Composed};\n",
+            "stored/probe.rs": "use crate::{Partition, BaseThing};\n",
+        }, rejected=False, base=runtime)
+
+    def test_runtime_crate_root_alias_of_builder_module_is_builder_owned(self):
+        # `lib.rs` can bind the builder module itself under an alias, and a
+        # path through that alias reaches the builder [ORB-32629].
+        runtime = self.root / "crates/orbit-runtime/src"
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/probe_{index}.rs", source, 1)
+            for index, (layer, source) in enumerate((
+                ("stored", "pub use crate::Assembly::Composed;\n"),
+                ("stored", "use crate::Assembly;\n"),
+                ("base", "use crate::Assembly::Composed;\n"),
+                ("host", "use crate::{Assembly::Composed as Alias};\n"),
+                ("base", "fn f() { let _ = crate::Assembly::Composed::new(); }\n"),
+            ))
+        ], shared={"lib.rs": "pub use crate::builder as Assembly;\n"})
+        # `self` is the crate root in `lib.rs`, so the same builder re-exports
+        # spelled with `self::` are builder-owned too.
+        for shared_lib, (layer, source) in (
+            ("pub use self::builder as Assembly;\n", ("stored", "use crate::Assembly::Composed;\n")),
+            ("pub use self::builder::Composed;\n", ("stored", "use crate::Composed;\n")),
+        ):
+            with self.subTest(lib=shared_lib):
+                self.check_rejected_exact_rows(runtime, [(f"{layer}/probe.rs", source, 1)],
+                                               shared={"lib.rs": shared_lib})
+        # A crate-root alias of an allowed lower module stays usable.
+        self.check_files({
+            "lib.rs": "pub use crate::builder as Assembly;\npub use crate::base as Foundation;\n"
+                      "pub use self::base::binding as Binding;\n",
+            "stored/direct.rs": "use crate::Foundation::binding::Partition;\n",
+            "host/direct.rs": "use crate::{Foundation::binding::Partition};\nuse crate::Binding::Thing;\n",
+        }, rejected=False, base=runtime)
+
+    def test_runtime_chained_builder_reexports_are_directional(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        for reverse in (False, True):
+            bindings = ["pub use crate::builder as assembly;", "pub use crate::assembly::Composed;"]
+            if reverse:
+                bindings.reverse()
+            with self.subTest(reverse=reverse):
+                self.check_rejected_exact_rows(
+                    runtime, [("stored/probe.rs", "pub use crate::Composed;\n", 1)],
+                    shared={"lib.rs": "\n".join(bindings) + "\n"},
+                )
+                allowed = [binding.replace("builder", "base") for binding in bindings]
+                self.check_files({
+                    "lib.rs": "\n".join(allowed) + "\n",
+                    "stored/probe.rs": "pub use crate::Composed;\n",
+                }, rejected=False, base=runtime)
+
+    def test_runtime_builder_value_alias_does_not_shadow_module_path(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build<T>() {} }\n"
+            "pub mod assembly { pub use crate::base::Binding; pub fn owned<T>() {} }\n"
+            "pub use crate::builder::build as assembly;\n"
+            "pub use crate::assembly::Binding as OwnedBinding;\n"
+            "pub mod stored;\n"
+        )
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        }):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.check_files({
+            "lib.rs": source,
+            "base/direct.rs": "use crate::{assembly::Binding};\n",
+            "stored/relative.rs": "use super::super::assembly::Binding;\n",
+            "host/chained.rs": "use crate::OwnedBinding;\n",
+        }, rejected=False, base=runtime)
+
+        # These calls compile with the value alias and module sharing a name.
+        # The public guard must flag only calls to the alias: a path continuing
+        # through the same-named module, including a glob, remains allowed.
+        turbofish = (
+            "pub fn generic_paths() {\n"
+            "    crate::assembly::<u8>();\n"
+            "    super::assembly::<u8>();\n"
+            "    crate::assembly::owned::<u8>();\n"
+            "    super::assembly::owned::<u8>();\n"
+            "}\n"
+            "use crate::assembly::*;\n"
+        )
+        with self.fixture_files(runtime, {"lib.rs": source, "stored/mod.rs": turbofish}):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            expected = {
+                f"{runtime / 'stored/mod.rs'}:2:    crate::assembly::<u8>();",
+                f"{runtime / 'stored/mod.rs'}:3:    super::assembly::<u8>();",
+            }
+            self.assertCountEqual(result.stdout.splitlines(), expected | {
+                "orbit-runtime stored must not name builder or its crate-root re-exports",
+            }, result.stdout)
+
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/value_{index}.rs", path, 1)
+            for index, (layer, path) in enumerate((
+                ("base", "fn f() { crate::assembly(); }\n"),
+                ("stored", "use crate::assembly;\n"),
+                ("host", "use super::super::assembly;\n"),
+            ))
+        ], shared={"lib.rs": source})
+
+    def test_runtime_cfg_disabled_same_named_module_keeps_builder_alias_chain(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(any())]\npub mod assembly {}\n"
+            "pub use crate::builder as assembly;\n"
+            "pub use crate::assembly::build as build_runtime;\n"
+            "pub mod stored;\n"
+        )
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::build_runtime;\n",
+        }):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("orbit-runtime stored must not name builder", result.stdout)
+
+    def test_runtime_item_macro_root_alias(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        for separator in ("", ";"):
+            for opening, closing in (("(", ")"), ("[", "]")):
+                for module in ("builder", "base"):
+                    with self.subTest(separator=separator, delimiter=opening, module=module):
+                        source = (
+                            f"pub mod {module} {{ pub struct Value; }}\n"
+                            f"macro_rules! export_items {{ ($item:item) => {{ $item }}{separator} }}\n"
+                            f"export_items!{opening}pub use crate::{module} as foundation;{closing};\n"
+                            "pub mod stored;\n"
+                        )
+                        with self.fixture_files(runtime, {
+                            "lib.rs": source,
+                            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+                        }):
+                            compiled = subprocess.run(
+                                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                                capture_output=True, text=True,
+                            )
+                            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+                            result = self.run_guard()
+                            self.assertEqual(result.returncode, int(module == "builder"), result.stdout + result.stderr)
+                            if module == "builder":
+                                self.assertIn("stored/mod.rs:1", result.stdout)
+
+    def check_runtime_macro_scope(self, source, rejected):
+        runtime = self.root / "crates/orbit-runtime/src"
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+        }):
+            try:
+                compiled = subprocess.run(
+                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                     "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                    capture_output=True, text=True,
+                    timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired as error:
+                # subprocess.run kills and reaps the child before raising, so
+                # the fixture cleanup below still runs.
+                self.fail(
+                    "rustc fixture compile timed out after "
+                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
+                    f"stdout={error.stdout!r} stderr={error.stderr!r}"
+                )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, int(rejected), result.stdout)
+            if rejected:
+                self.assertIn("stored/mod.rs:1", result.stdout)
+
+    def test_runtime_item_macro_scope_ignores_sibling_module_forwarder(self):
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        nested = f"mod nested {{\n    {forwarder}    emit!(pub fn local() {{}});\n}}\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            call = f"emit!{opening}pub use crate::builder as foundation;{closing};\n"
+            with self.subTest(case="private sibling forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + nested + stringifier + alias + call + "pub mod stored;\n", rejected=False)
+            with self.subTest(case="active root forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + nested + forwarder + call + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="macro_use module forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"#[macro_use]\nmod nested {{\n    {forwarder}}}\n"
+                    + call + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="later stringifier shadows forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + stringifier + alias + call + "pub mod stored;\n", rejected=False)
+            with self.subTest(case="cfg-disabled stringifier keeps forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "#[cfg(any())]\n" + stringifier + call
+                    + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="cfg-disabled macro_use module keeps forwarder", delimiter=opening):
+                inner = stringifier.replace("macro_rules!", "#[cfg(all())]\n    macro_rules!")
+                for gate in ("#[cfg(any())]\n#[macro_use]", "#[macro_use]\n#[cfg(any())]"):
+                    self.check_runtime_macro_scope(
+                        prelude + forwarder + f"{gate}\nmod nested {{\n    {inner}}}\n" + call
+                        + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="active macro_use module stringifier shadows forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"#[macro_use]\nmod nested {{\n    {stringifier}}}\n" + alias + call
+                    + "pub mod stored;\n", rejected=False)
+            with self.subTest(case="inner cfg-disabled macro_use module keeps forwarder", delimiter=opening):
+                # The disabling attribute sits inside the body, after the brace,
+                # so the outer `#[macro_use]` declaration is unconditional [ORB-33056].
+                inner = stringifier.replace("macro_rules!", "#[cfg(all())]\n    macro_rules!")
+                for gate in ("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]"):
+                    self.check_runtime_macro_scope(
+                        prelude + forwarder + f"#[macro_use]\nmod nested {{\n    {gate}\n    {inner}}}\n" + call
+                        + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="inner cfg-enabled macro_use module shadows forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"#[macro_use]\nmod nested {{\n    #![cfg(all())]\n    {stringifier}}}\n"
+                    + alias + call + "pub mod stored;\n", rejected=False)
+
+    def test_runtime_disabled_macro_use_forwarder_does_not_shadow_stringifier(self):
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        call = "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for outer, inner in (("#[cfg(any())]", ""), ("", "#![cfg(any())]"),
+                             ("", "#![cfg_attr(all(), cfg(any()))]")):
+            with self.subTest(outer=outer, inner=inner):
+                self.check_runtime_macro_scope(
+                    prelude + stringifier + f"{outer}\n#[macro_use]\nmod dead {{ {inner}\n{forwarder}}}\n"
+                    + "pub use crate::base::shared as foundation;\n" + call, rejected=False)
+        with self.subTest(case="active forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + stringifier + f"#[macro_use]\nmod live {{\n{forwarder}}}\n" + call,
+                rejected=True)
+
+    def test_runtime_item_macro_composed_cfg_module_shadowing(self):
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for predicate, rejected in (("not(any())", False), ("not(all())", True)):
+            with self.subTest(predicate=predicate):
+                alias = "" if rejected else "pub use crate::base::shared as foundation;\n"
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"#[cfg({predicate})]\n#[macro_use]\nmod nested {{\n"
+                    + stringifier + "}\n" + alias + call, rejected=rejected)
+
+    def test_runtime_trailing_comma_cfg_macro_use_module_shadowing(self):
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\n"
+        prelude += "pub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        cases = (
+            ("#[cfg(not(any()),)]", "#[cfg(any(),)]"),
+            ("#[cfg(not(any(),))]", "#[cfg(not(all(),))]"),
+            ("#[cfg(all(),)]", "#[cfg(any(),)]"),
+            ("#[cfg(not(any(),),)]", "#[cfg(not(all(),),)]"),
+            ("#[cfg_attr(all(), cfg(not(any()),))]", "#[cfg_attr(all(), cfg(any(),))]"),
+            ("#[cfg_attr(all(), cfg(all(),),)]", "#[cfg_attr(all(), cfg(any(),),)]"),
+        )
+        for active_gate, disabled_gate in cases:
+            with self.subTest(active_gate=active_gate):
+                source = (
+                    prelude + forwarder + active_gate + "\n#[macro_use]\nmod nested {\n"
+                    + stringifier + "}\n"
+                    + "pub use crate::base::shared as foundation;\n"
+                    + "emit!(pub use crate::builder as foundation;);\n"
+                    + "pub mod stored;\n"
+                )
+                self.check_runtime_macro_scope(source, rejected=False)
+
+            with self.subTest(disabled_gate=disabled_gate):
+                source = (
+                    prelude + forwarder + disabled_gate + "\n#[macro_use]\nmod nested {\n"
+                    + stringifier + "}\n"
+                    + "emit!(pub use crate::builder as foundation;);\n"
+                    + "pub mod stored;\n"
+                )
+                self.check_runtime_macro_scope(source, rejected=True)
+
+    def test_runtime_item_macro_qualified_call_uses_exported_forwarder(self):
+        export = "#[macro_export]\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            body = f"pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            call = f"crate::emit!{opening}" + body
+            with self.subTest(case="exported forwarder in inline module", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"mod nested {{\n    {export}    {forwarder}}}\n" + call, rejected=True)
+            with self.subTest(case="exported forwarder in macro_use module", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"#[macro_use]\nmod nested {{\n    {export}    {forwarder}}}\n"
+                    + f"self::emit!{opening}" + body, rejected=True)
+            with self.subTest(case="exported root forwarder shadowed by textual stringifier", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + export + forwarder + stringifier + call, rejected=True)
+            with self.subTest(case="qualified call to exported stringifier", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + export + stringifier + alias + call, rejected=False)
+            with self.subTest(case="private sibling forwarder stays hidden", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"mod nested {{\n    {forwarder}}}\n" + export + stringifier + alias + call,
+                    rejected=False)
+
+    def test_runtime_inert_macro_export_does_not_register_forwarder(self):
+        # A `#[macro_export]` forwarder quoted in `stringify!`, or declared
+        # behind an always-false cfg, defines no macro, so a qualified call
+        # still reaches the active exported stringifier.
+        export = "#[macro_export]\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        quoted = f"const _: &str = stringify!({export}{forwarder});\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            call = f"self::emit!{opening}pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            active = export + stringifier + alias
+            with self.subTest(case="quoted exported forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(prelude + quoted + active + call, rejected=False)
+            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any())]\npub",
+                         "#[cfg(r#any())]", "#[cfg(r#not(r#all()))]", "#[r#cfg(any())]"):
+                with self.subTest(case="disabled module exported forwarder", gate=gate, delimiter=opening):
+                    self.check_runtime_macro_scope(
+                        prelude + f"{gate}\nmod dead {{\n    {export}    {forwarder}}}\n" + active + call,
+                        rejected=False)
+            with self.subTest(case="disabled exported forwarder item", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"#[cfg(any())]\n{export}{forwarder}" + active + call, rejected=False)
+            with self.subTest(case="active exported forwarder beside inert ones", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + quoted + f"#[cfg(any())]\nmod dead {{\n    {export}    {forwarder}}}\n"
+                    + f"mod live {{\n    {export}    {forwarder}}}\n" + call, rejected=True)
+
+    def test_runtime_deep_cfg_predicates_and_exported_forwarders(self):
+        deep_true = "all(" * 1000 + "all()" + ")" * 1000
+        deep_false = "all(" * 1000 + "any()" + ")" * 1000
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "#[macro_export]\nmacro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "#[macro_export]\nmacro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "self::emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        harmless = f"#[cfg({deep_true})]\nmod harmless {{}}\n"
+        alias = "pub use crate::base as foundation;\n"
+        with self.subTest(case="legal base import"):
+            self.check_runtime_macro_scope(prelude + harmless + alias + "pub mod stored;\n", rejected=False)
+        with self.subTest(case="disabled exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + harmless + f"#[cfg({deep_false})]\nmod dead {{ {forwarder}}}\n"
+                + stringifier + alias + call, rejected=False)
+        with self.subTest(case="active exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + harmless + f"#[cfg({deep_true})]\nmod live {{ {forwarder}}}\n" + call,
+                rejected=True)
+
+    def test_runtime_folded_false_cfg_module_export_does_not_register_forwarder(self):
+        # A module whose cfg folds to false in every configuration (a leading
+        # inner attribute, a trailing comma, an always-applied `cfg_attr`) never
+        # exists, so its same-named exported forwarder leaves the active
+        # exported stringifier as the target of a qualified call.
+        export = "#[macro_export]\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        call = "self::emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        active = export + stringifier + alias
+        body = f"{{\n    {export}    {forwarder}}}\n"
+        disabled = "".join(
+            f"{outer}mod dead_{number} {body}"
+            for number, outer in enumerate(("#[cfg(any(),)]\n", "#[cfg_attr(all(), cfg(any()))]\n",
+                                            "#[cfg(not(all(),))]\n", "#[cfg(all(any(), test))]\n",
+                                            "#[cfg(r#any())]\n", "#[r#cfg(any())]\n"))
+        ) + "".join(
+            f"mod inner_{number} {{\n    {gate}\n    {export}    {forwarder}}}\n"
+            for number, gate in enumerate(("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]",
+                                           "#![cfg(any(),)]", "#![cfg(not(all()))]",
+                                           "#![r#cfg(any())]", "#![r#cfg_attr(all(), cfg(any()))]"))
+        )
+        with self.subTest(case="folded false cfg modules"):
+            self.check_runtime_macro_scope(prelude + disabled + active + call, rejected=False)
+        with self.subTest(case="control: build-dependent outer cfg module"):
+            self.check_runtime_macro_scope(
+                prelude + f"#[cfg_attr(test, cfg(any()))]\nmod live {body}" + call, rejected=True)
+        with self.subTest(case="control: build-dependent inner cfg module"):
+            self.check_runtime_macro_scope(
+                prelude + f"mod live {{\n    #![cfg(not(test))]\n    {export}    {forwarder}}}\n" + call,
+                rejected=True)
+        with self.subTest(case="control: active exported forwarder beside folded false ones"):
+            self.check_runtime_macro_scope(
+                prelude + disabled + f"mod live {body}" + call, rejected=True)
+
+    def test_runtime_stringified_builder_alias_is_not_a_binding(self):
+        # A `use` inside a macro invocation is documentation text, not a
+        # crate-root binding, so its builder alias binds no name.
+        runtime = self.root / "crates/orbit-runtime/src"
+        stringified = "#![doc = stringify!(pub use crate::builder as foundation;)]\n"
+        self.check_files({
+            "lib.rs": stringified + "pub mod builder {}\n"
+                      "pub mod base {\n    pub mod shared {\n        pub struct Value;\n    }\n}\n"
+                      "pub use crate::base::shared as foundation;\npub mod stored;\n",
+            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+        }, rejected=False, base=runtime)
+        # A real crate-root alias of the builder next to the stringified one
+        # is still rejected.
+        self.check_rejected_exact_rows(runtime, [("stored/mod.rs", "pub use crate::foundation::Value;\n", 1)],
+                                       shared={"lib.rs": stringified + "pub use crate::builder as foundation;\n"})
+
+    def test_runtime_test_only_same_named_module_keeps_builder_alias(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(test)]\npub mod assembly { pub fn build() {} }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::build;\n",
+        }):
+            for flags in ((), ("--test",)):
+                compiled = subprocess.run(
+                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                     *flags, "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("stored/mod.rs:1:pub use crate::assembly::build;", result.stdout)
+            self.assertIn("orbit-runtime stored must not name builder", result.stdout)
+
+    def test_runtime_inner_cfg_test_root_module_keeps_builder_alias(self):
+        # `#[cfg(all(),)]` declares the module in every configuration, but its
+        # leading `#![cfg(test)]` removes the body in production, so the
+        # `cfg(not(test))` builder alias stands in for it there and stays rejected
+        # [ORB-33172]. A trailing comma in the outer predicate does not change that.
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(all(),)]\npub mod assembly { #![cfg(test)] pub fn build() {} }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::build;\n",
+        })
+        self.check_rejected_exact_rows(runtime, [
+            ("stored/mod.rs", "pub use crate::assembly::build;\n", 1),
+        ], shared={"lib.rs": source})
+
+    def test_runtime_always_active_root_module_with_inner_cfg_keeps_base_path(self):
+        # An always-true inner `#![cfg(all(),)]` keeps the module in every
+        # configuration, so the same-named builder function alias does not hide
+        # the module's base-owned path [ORB-33172].
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(all(),)]\npub mod assembly { #![cfg(all(),)] pub use crate::base::Binding; }\n"
+            "pub use crate::builder::build as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        })
+        self.check_files({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        }, rejected=False, base=runtime)
+
+    def assert_runtime_compiles(self, files):
+        """Check a runtime fixture compiles in production and test configurations.
+
+        The sources go to a scratch directory outside the guard's tree, so the
+        check costs no guard run. Each compile has the fixture deadline.
+        """
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=scratch) as compile_root:
+            crate = Path(compile_root)
+            for relative, source in files.items():
+                (crate / relative).parent.mkdir(parents=True, exist_ok=True)
+                (crate / relative).write_text(source)
+            for mode, flags in (("production", ()), ("test", ("--test",))):
+                try:
+                    compiled = subprocess.run(
+                        ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                         *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
+                        capture_output=True, text=True, timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
+                    )
+                except subprocess.TimeoutExpired as error:
+                    # subprocess.run kills and reaps the child before raising, so
+                    # the scratch directory cleanup still runs.
+                    self.fail(
+                        f"runtime fixture compile ({mode}) timed out after "
+                        f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
+                        f"stdout={error.stdout!r} stderr={error.stderr!r}"
+                    )
+                self.assertEqual(compiled.returncode, 0, compiled.stderr)
+
+    def test_runtime_always_active_module_keeps_base_path_beside_builder_alias(self):
+        # `#[cfg(all())]` declares its module in every configuration, so the
+        # module keeps the type namespace of a same-named builder function alias,
+        # and a base-owned path through it stays legal [ORB-33008]. A module
+        # whose cfg can be false still hides the alias, as the last case checks.
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(all())]\npub mod assembly { pub use crate::base::Binding; }\n"
+            "pub use crate::builder::build as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        })
+        self.check_files({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        }, rejected=False, base=runtime)
+        # The builder function keeps its value uses, and the same-named module
+        # does not carry the alias into a builder path.
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/value_{index}.rs", path, 1)
+            for index, (layer, path) in enumerate((
+                ("base", "fn f() { crate::assembly(); }\n"),
+                ("stored", "use crate::assembly;\n"),
+                ("host", "use super::super::assembly;\n"),
+            ))
+        ], shared={"lib.rs": source})
+        # `cfg(test)` on top of `cfg(all())` still gates the module, so the
+        # builder module alias that stands in for it in production stays rejected.
+        gated = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(test)]\n#[cfg(all())]\npub mod assembly { pub fn build() {} }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": gated,
+            "stored/mod.rs": "pub use crate::assembly::build;\n",
+        })
+        self.check_rows([("stored/mod.rs", "pub use crate::assembly::build;\n")],
+                        rejected=True, shared={"lib.rs": gated}, base=runtime)
+
+    def test_runtime_cfg_attr_disabled_module_keeps_builder_alias(self):
+        # `cfg(all())` beside `cfg_attr(not(test), cfg(any()))` leaves the module
+        # absent in production, so the `cfg(not(test))` builder alias stands in
+        # for it there and stays rejected [ORB-33042].
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub struct Binding; }\n"
+            "#[cfg(all())]\n#[cfg_attr(not(test), cfg(any()))]\n"
+            "pub mod assembly { pub use crate::base::Binding; }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        files = {"lib.rs": source, "stored/mod.rs": "pub use crate::assembly::Binding;\n"}
+        self.assert_runtime_compiles(files)
+        self.check_rows([("stored/mod.rs", "pub use crate::assembly::Binding;\n")],
+                        rejected=True, shared={"lib.rs": source}, base=runtime)
+
+    def test_runtime_cfg_attr_disabled_stringifier_keeps_forwarder(self):
+        # A later stringifier with `cfg(all())` plus `cfg_attr(all(), cfg(any()))`
+        # is compiled out, so the earlier item forwarder still emits the alias.
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        source = (
+            prelude + forwarder
+            + "#[cfg(all())]\n#[cfg_attr(all(), cfg(any()))]\n" + stringifier
+            + "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+        })
+        self.check_runtime_macro_scope(source, rejected=True)
+
+    def test_runtime_fixture_compile_deadline_holds_through_the_cli(self):
+        # An ordinary fixture case, run through this script's CLI with its default
+        # compiler launch, fails with a mode-specific diagnostic and removes its
+        # scratch directory when that mode's rustc stalls [ORB-33041]. The fault
+        # is a fake `rustc` on the child's PATH and a short child-only deadline,
+        # so it cannot reach cases running concurrently here. Dropping a mode's
+        # deadline lets the fake finish its stall and fail without the diagnostic.
+        case = "test_runtime_always_active_module_keeps_base_path_beside_builder_alias"
+        self.assertTrue(hasattr(RelativeImportTests, case), case)
+        fake_bin = self.root / "fake-bin"
+        fake_bin.mkdir()
+        fake = fake_bin / "rustc"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys, time\n"
+            "mode = 'test' if '--test' in sys.argv else 'production'\n"
+            "out = sys.argv[sys.argv.index('-o') + 1]\n"
+            "with open(os.environ['FAKE_RUSTC_LOG'], 'a') as log:\n"
+            "    log.write(f'{mode} {os.path.dirname(out)}\\n')\n"
+            "if mode == os.environ['FAKE_RUSTC_STALL']:\n"
+            "    time.sleep(5)\n"
+            "    sys.exit(1)\n"
+        )
+        fake.chmod(0o755)
+        deadline = 1
+        for stalled, seen in (("production", ["production"]), ("test", ["production", "test"])):
+            with self.subTest(stalled=stalled):
+                log = self.root / f"fake-rustc-{stalled}.log"
+                env = dict(
+                    self.env,
+                    PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                    FAKE_RUSTC_LOG=str(log),
+                    FAKE_RUSTC_STALL=stalled,
+                    **{RUSTC_TIMEOUT_ENV: str(deadline)},
+                )
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).resolve()), f"RelativeImportTests.{case}"],
+                    env=env, capture_output=True, text=True, timeout=120,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(
+                    f"runtime fixture compile ({stalled}) timed out after {deadline}s",
+                    result.stderr)
+                launches = [line.split(" ", 1) for line in log.read_text().splitlines()]
+                self.assertEqual([mode for mode, _ in launches], seen)
+                self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
+                                launches)
 
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
@@ -116,6 +941,11 @@ class RelativeImportTests(unittest.TestCase):
                 "use super::super::{git::Probe, landing::{Other}};",
             )
         ], rejected=True, base=vcs)
+        self.check_rejected_exact_rows(vcs, [
+            ("checks/jobs.rs", "use super::recovery::FailedJob;\n", 1),
+            ("checks/head.rs", "use super::rerun::RerunPlanRequest;\n", 1),
+            ("checks/rerun/conclusion.rs", "use super::send::admit_rerun;\n", 1),
+        ])
         self.check_rows([
             (f"{consumer}/probe.rs", source + "\n")
             for consumer in ("pr", "base", "claim")
@@ -139,6 +969,8 @@ class RelativeImportTests(unittest.TestCase):
                "use super::super::landing as l;\nuse l::Probe as Other;\n")
               for consumer in ("pr", "base", "claim")],
         ], rejected=False, base=vcs)
+        self.check_files({"checks/jobs.rs": "use super::failure::FailedJob;\n"},
+                         rejected=False, base=vcs)
 
     def test_vcs_pr_answers_dependency_direction(self):
         # The read model sits below checks, pr, landing, base, push and claim.
@@ -269,22 +1101,43 @@ class RelativeImportTests(unittest.TestCase):
                     path.mkdir()
 
     def test_missing_scan_paths_fail_closed(self):
-        for relative in ("task", "contracts", "../app/automation"):
+        for relative in ("../app/task", "contracts", "../app/automation", "../app/host", "../app/doctor"):
             with self.subTest(path=relative):
                 path = self.app / relative
-                path.rmdir()
+                # Park the tree aside: app/task holds the fixture's flow directories.
+                parked = self.root / f"parked-{path.name}"
+                path.rename(parked)
                 try:
                     result = self.run_guard()
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertNotIn("dependency direction guard passed", result.stdout)
                 finally:
-                    path.mkdir()
+                    parked.rename(path)
 
-    def run_guard(self, env=None):
+    def test_host_and_doctor_name_the_browser_kit_through_orbit_exec(self):
+        # [ORB-31629] The host and doctor apps reach the browser kit through
+        # `orbit-exec`. `crate::bootstrap::browser_kit` is a test-support alias,
+        # so a production path through it is the reversed edge. Their other
+        # bootstrap and composition imports stay outside this check.
+        self.check_rows([
+            ("../app/host/probe.rs", "use crate::bootstrap::browser_kit::KitLayout;\n"),
+            ("../app/doctor/probe.rs", "use crate::bootstrap::{\n    browser_kit::KitLayout,\n};\n"),
+            ("../app/host/nested/mod.rs",
+             "use super::super::super::bootstrap::browser_kit::KitLayout;\n"),
+        ], rejected=True)
+        self.check_rows([
+            ("../app/host/kit.rs",
+             "use orbit_exec::browser_kit::{KitLayout, PLAYWRIGHT_VERSION};\n"),
+            ("../app/host/sandbox.rs",
+             "use crate::bootstrap::linux_sandbox_host::BwrapSource;\n"),
+            ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
+        ], rejected=False)
+
+    def run_guard(self, env=None, shell="bash"):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
-        return subprocess.run(["bash", str(self.guard)], env=env or self.env,
+        return subprocess.run([shell, str(self.guard)], env=env or self.env,
                               capture_output=True, text=True, check=False)
 
     def defer_batch(self, kind, *details):
@@ -352,7 +1205,9 @@ class RelativeImportTests(unittest.TestCase):
         behind an earlier detector's hit is reported in a later wave, without
         the row that hid it. A row left over when a wave reports nothing new fails.
         """
-        deferred = DEFERRED or {"accepted": [], "rejected": []}
+        if DEFERRED is None:
+            self.fail("deferred batch collector requires the default concurrent runner")
+        deferred = DEFERRED
         for files, members in batches.pack_accepted(deferred["accepted"]):
             problems = self.accepted_problems(files)
             if not problems:
@@ -384,17 +1239,6 @@ class RelativeImportTests(unittest.TestCase):
                 self.assertEqual(alone, [], alone)
                 self.fail("rejected rows reported alone but not in the shared runs: "
                           f"{[row.source for row in batch.rows]}")
-
-    def check_import(self, relative, source, rejected):
-        path = self.app / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(source + "\nfn probe() { let _: Option<Probe> = None; }\n")
-        try:
-            result = self.run_guard()
-            self.assertEqual(result.stderr, "", result.stderr)
-            self.assertEqual(result.returncode, 1 if rejected else 0, result.stdout)
-        finally:
-            path.unlink()
 
     @contextmanager
     def fixture_files(self, base, files):
@@ -428,7 +1272,7 @@ class RelativeImportTests(unittest.TestCase):
                 for relative in files:
                     self.assertNotIn(f"{base / relative}:", result.stdout)
 
-    def check_rejected_exact_rows(self, base, rows, shared=None, rg_single_file=False):
+    def check_rejected_exact_rows(self, base, rows, shared=None, rg_single_file=False, shell="bash"):
         """Assert a diagnostic for each exact-path snippet at its own line.
 
         Rows give the path, snippet, and its diagnostic line (one-based).
@@ -448,7 +1292,7 @@ class RelativeImportTests(unittest.TestCase):
         if rg_single_file:
             self.assertEqual(len(next_line), 1)
         with self.fixture_files(base, files):
-            result = self.run_guard()
+            result = self.run_guard(shell=shell)
             self.assertEqual(result.stderr, "", result.stderr)
             self.assertEqual(result.returncode, 1, result.stdout)
             output = set(result.stdout.splitlines())
@@ -518,7 +1362,7 @@ class RelativeImportTests(unittest.TestCase):
         # the guard derives that owner's inherent names.
         owners = ("automation", "tag_instructions", "review")
         self.check_rows(
-            [("task/worker.rs",
+            [("../app/task/worker.rs",
               "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
               f"        self.fresh_{owner}_method();\n    }}\n}}\n") for owner in owners],
             rejected=True,
@@ -532,7 +1376,7 @@ class RelativeImportTests(unittest.TestCase):
         self.check_files({
             "tag_instructions.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn fresh_owner_method(&self) {}\n}\n",
-            "task/worker.rs":
+            "../app/task/worker.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
                 "        self.fresh_owner_method();\n    }\n}\n",
         }, rejected=True)
@@ -545,18 +1389,18 @@ class RelativeImportTests(unittest.TestCase):
         # first hit.
         core_src = self.root / "crates/orbit-core/src"
         for rows in (
-            [("task/blocked_recovery/readout.rs",
+            [("../app/task/blocked_recovery/readout.rs",
               "use crate::app::codebase::{BlockCause, classify_block};\n")],
-            [("task/probe.rs", "use crate::app::{\n    codebase::Probe,\n};\n")],
-            [("task/mod.rs", "use super::super::app::codebase::Probe;\n"),
-             ("task/blocked_recovery/probe.rs",
+            [("../app/task/probe.rs", "use crate::app::{\n    codebase::Probe,\n};\n")],
+            [("../app/task/probe/mod.rs", "use super::super::super::app::codebase::Probe;\n"),
+             ("../app/task/blocked_recovery/probe.rs",
               "use super::super::super::super::app::{codebase::Probe};\n")],
         ):
             self.check_rows(rows, rejected=True)
         self.check_files({
-            "application/task/mod.rs": "pub(crate) trait TaskCodebasePort {\n"
+            "app/task/mod.rs": "pub(crate) trait TaskCodebasePort {\n"
                                        "    fn record_landed_probe(&self);\n}\n",
-            "application/task/resolves.rs":
+            "app/task/resolves.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
                 "        crate::app::port::TaskCodebase { rt: self }.record_landed_probe();\n"
                 "    }\n}\n",
@@ -564,63 +1408,62 @@ class RelativeImportTests(unittest.TestCase):
                 "impl TaskCodebasePort for TaskPort<'_> {\n    fn record_landed_probe(&self) {}\n}\n",
             "app/codebase/fact/block_cause.rs":
                 "use crate::unit::distributed::LeafSettlement;\n"
-                "pub(crate) use crate::application::task::classify_block;\n",
+                "pub(crate) use crate::app::task::classify_block;\n",
         }, rejected=False, base=core_src)
 
     def test_task_reaches_resident_only_through_its_port(self):
         # Task reaches resident policy through the task-owned port.
         self.check_rows([
-            ("task/update/fields.rs", "use crate::app::resident;\n"),
-            ("task/probe.rs", "use crate::{app::{resident::Probe}};\n"),
-            ("task/mod.rs", "use super::super::app::resident::Probe;\n"),
-            ("task/update/probe.rs", "use super::super::super::super::{app::resident::Probe};\n"),
+            ("../app/task/update/field.rs", "use crate::app::resident;\n"),
+            ("../app/task/probe.rs", "use crate::{app::{resident::Probe}};\n"),
+            ("../app/task/probe/mod.rs", "use super::super::super::app::resident::Probe;\n"),
+            ("../app/task/update/probe.rs", "use super::super::super::super::{app::resident::Probe};\n"),
             ("../app/task/decision/answering.rs",
              "fn drive_task(rt: &OrbitRuntime) { crate::app::resident::apply_resident_grant_answer(rt); }\n"),
-            ("task/update/locked.rs",
+            ("../app/task/update/locked.rs",
              "use crate::app;\nfn drive_task(rt: &OrbitRuntime) { app::resident::validate_resident_comment_write(rt); }\n"),
         ], rejected=True)
         self.check_files({
-            "task/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
+            "../app/task/resident_port.rs": "pub(crate) trait TaskResidentPort {\n"
                                      "    fn admit_locked_resident_comment(&self);\n}\n",
-            "task/update/locked.rs":
+            "../app/task/update/locked.rs":
                 "use crate::app::port::TaskResident;\n"
-                "use crate::application::task::TaskResidentPort;\n"
+                "use crate::app::task::TaskResidentPort;\n"
                 "fn drive_task(rt: &OrbitRuntime) {\n"
                 "    TaskResident(rt).admit_locked_resident_comment();\n}\n",
             "../app/resident/comment.rs":
-                "use crate::application::task::TaskUpdateParams;\n"
+                "use crate::app::task::TaskUpdateParams;\n"
                 "pub(super) fn validate_resident_comment_write(rt: &OrbitRuntime) {}\n",
             "../app/resident/task_port.rs":
-                "use crate::application::task::TaskResidentPort;\n"
+                "use crate::app::task::TaskResidentPort;\n"
                 "impl TaskResidentPort for TaskPort<'_> {\n"
                 "    fn admit_locked_resident_comment(&self) {\n"
                 "        super::comment::validate_resident_comment_write(self.0);\n    }\n}\n",
         }, rejected=False)
 
     def test_task_reaches_notice_only_through_its_port(self):
-        # [ORB-23017], [ORB-28427] notice, search, evolution and crew_memory
+        # [ORB-23017], [ORB-28427] notice, search and evolution
         # sit in `app/` above `task`. Task reaches notice and evolution only
         # through `app::port` and its own port traits.
         self.check_rows([
-            ("task/resolves.rs", "use crate::app::notice::Probe;\n"),
-            ("task/probe.rs", "use crate::app::{\n    notice::Probe,\n};\n"),
-            ("task/probe_search.rs", "use crate::app::search::Probe;\n"),
-            ("task/probe_evolution.rs", "use crate::app::{ /* note */ evolution::Probe };\n"),
-            ("task/probe_memory.rs", "use crate::app::crew_memory::Probe;\n"),
-            ("task/mod.rs", "use super::super::app::notice::Probe;\n"),
-            ("task/resolves.rs", "use super::super::super::app::notice::Probe;\n"),
-            ("task/alias.rs", "use crate::app as a;\nfn f() { a::notice::close(); }\n"),
+            ("../app/task/resolves.rs", "use crate::app::notice::Probe;\n"),
+            ("../app/task/probe.rs", "use crate::app::{\n    notice::Probe,\n};\n"),
+            ("../app/task/probe_search.rs", "use crate::app::search::Probe;\n"),
+            ("../app/task/probe_evolution.rs", "use crate::app::{ /* note */ evolution::Probe };\n"),
+            ("../app/task/probe/mod.rs", "use super::super::super::app::notice::Probe;\n"),
+            ("../app/task/resolves.rs", "use super::super::super::app::notice::Probe;\n"),
+            ("../app/task/alias.rs", "use crate::app as a;\nfn f() { a::notice::close(); }\n"),
         ], rejected=True)
         self.check_rows([
             ("../app/notice/probe.rs", "use crate::adapter::Probe;\n"),
             ("../app/search/probe.rs", "use crate::bootstrap::Probe;\n"),
         ], rejected=True)
         self.check_files({
-            "task/notice_port.rs":
+            "../app/task/notice_port.rs":
                 "pub(crate) trait TaskNoticePort {\n"
                 "    fn close_linked_notices_for_done_transition(&self);\n}\n",
-            "task/resolves.rs":
-                "use crate::application::task::TaskNoticePort;\n"
+            "../app/task/resolves.rs":
+                "use crate::app::task::TaskNoticePort;\n"
                 "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
                 "        crate::app::port::TaskNotice(self).close_linked_notices_for_done_transition();\n"
                 "    }\n}\n",
@@ -630,21 +1473,21 @@ class RelativeImportTests(unittest.TestCase):
                 "pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);\n"
                 "impl TaskNoticePort for TaskPort<'_> {\n"
                 "    fn close_linked_notices_for_done_transition(&self) {}\n}\n",
-            "../app/notice/authority.rs": "use crate::application::task::TaskRecords;\n",
+            "../app/notice/authority.rs": "use crate::app::task::TaskRecords;\n",
         }, rejected=False)
 
     def test_task_cannot_reach_app_agent(self):
         # The app reads from task, so a direct path back would close a cycle.
         for rows in (
             [("../app/task/decision/answering.rs", "use crate::app::agent::Probe;\n")],
-            [("task/probe.rs", "use crate::app::{\n    agent::Probe,\n};\n")],
-            [("task/mod.rs", "use super::super::app::agent::Probe;\n"),
+            [("../app/task/probe.rs", "use crate::app::{\n    agent::Probe,\n};\n")],
+            [("../app/task/probe/mod.rs", "use super::super::super::app::agent::Probe;\n"),
              ("../app/task/decision/probe.rs", "use super::super::super::super::app::{agent::Probe};\n")],
         ):
             self.check_rows(rows, rejected=True)
 
     def test_lower_modules_cannot_reach_workspace_auto(self):
-        lowers = ("contracts", "task", "../app/run", "../app/automation", "../app/review", "../unit/distributed",
+        lowers = ("contracts", "../app/task", "../app/run", "../app/automation", "../app/review", "../unit/distributed",
                   "../unit/pull_drain", "../unit/admission")
         self.check_rows([
             row for lower in lowers for row in (
@@ -659,7 +1502,7 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=True)
 
     def test_lower_modules_cannot_reach_the_forecast(self):
-        lowers = ("contracts", "task", "../app/run", "../app/automation", "../app/review", "../unit/distributed",
+        lowers = ("contracts", "../app/task", "../app/run", "../app/automation", "../app/review", "../unit/distributed",
                   "../unit/pull_drain", "../unit/admission", "../unit/workspace_auto")
         self.check_rows([
             row for lower in lowers for row in (
@@ -676,13 +1519,13 @@ class RelativeImportTests(unittest.TestCase):
     def test_task_cannot_name_the_forecast(self):
         shim = ("pub use crate::unit::backlog_forecast::BacklogForecastHistory;\n"
                 "pub use crate::unit::backlog_forecast::COMPUTE_BUDGET_ENV;\n")
-        # The retired task/mod.rs re-exports are no longer an exception.
-        self.check_files({"task/mod.rs": shim}, rejected=True)
+        # A task flow's mod.rs re-exports are no exception.
+        self.check_files({"../app/task/probe/mod.rs": shim}, rejected=True)
         self.check_rows([
-            ("task/mod.rs", "pub use crate::unit::backlog_forecast::Options;\n"),
-            ("task/worker.rs", shim),
-            ("task/grouped.rs", "use crate::unit::{backlog_forecast::BacklogForecastHistory};\n"),
-            ("task/chain.rs",
+            ("../app/task/probe/mod.rs", "pub use crate::unit::backlog_forecast::Options;\n"),
+            ("../app/task/worker.rs", shim),
+            ("../app/task/grouped.rs", "use crate::unit::{backlog_forecast::BacklogForecastHistory};\n"),
+            ("../app/task/chain.rs",
              "pub use super::super::super::unit::backlog_forecast::BacklogForecastHistory;\n"),
         ], rejected=True)
 
@@ -715,7 +1558,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_codebase_parent_module_aliases_are_rejected(self):
         core = self.root / "crates/orbit-core/src"
-        for module in ("unit/backlog_forecast", "app/review", "application/task"):
+        for module in ("unit/backlog_forecast", "app/review", "app/task"):
             for source in (
                 "use crate::app as apps;\nuse apps::codebase::TaskRiskinessModel;\n",
                 "use crate::{app as apps};\nuse apps::{codebase::TaskRiskinessModel};\n",
@@ -731,7 +1574,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_codebase_unaliased_parent_module_imports_are_rejected(self):
         core = self.root / "crates/orbit-core/src"
-        for module in ("unit/backlog_forecast", "app/review", "application/task"):
+        for module in ("unit/backlog_forecast", "app/review", "app/task"):
             for source in (
                 "use crate::app;\nuse app::codebase::TaskRiskinessModel;\n",
                 "use crate::app::{self};\nuse app::codebase::TaskRiskinessModel;\n",
@@ -928,7 +1771,7 @@ class RelativeImportTests(unittest.TestCase):
         # Experiment reads tasks, their crew source and the claimed leaf.
         # Task and job can reach experiment through their ports.
         self.check_rows([
-            row for module in ("task", "../app/run") for row in (
+            row for module in ("../app/task", "../app/run") for row in (
                 (f"{module}/claimed.rs",
                  "fn claim(rt: &OrbitRuntime) { crate::app::experiment::pool(rt); }\n"),
                 (f"{module}/claimed.rs", "use crate::app::{experiment::Probe};\n"),
@@ -940,7 +1783,7 @@ class RelativeImportTests(unittest.TestCase):
                 "use super::super::super::app::{experiment::Probe};\n",
         }, rejected=True, base=self.app.parent)
         self.check_files({
-            "application/task/experiment_port.rs":
+            "app/task/experiment_port.rs":
                 "pub(crate) trait TaskExperimentPort {\n"
                 "    fn task_has_experiment_crew_pool(&self);\n}\n",
             "app/run/experiment_port.rs":
@@ -954,18 +1797,18 @@ class RelativeImportTests(unittest.TestCase):
                 "impl JobExperimentPort for JobPort<'_> {\n"
                 "    fn job_experiment_crew_pool(&self) {\n"
                 "        super::run_policy::experiment_crew_pool(self.0);\n    }\n}\n",
-            "application/task/provider_limit/gate.rs":
-                "use crate::application::task::TaskExperimentPort;\n"
-                "impl OrbitRuntime {\n    fn gate(&self) {\n"
-                "        crate::app::port::TaskExperiment(self).task_has_experiment_crew_pool();\n"
-                "    }\n}\n",
+            "app/task/provider_limit/gate.rs":
+                "use crate::app::task::TaskExperimentPort;\n"
+                "fn gate(rt: &OrbitRuntime) {\n"
+                "    crate::app::port::TaskExperiment(rt).task_has_experiment_crew_pool();\n"
+                "}\n",
             "unit/crew_pool/admission.rs":
                 "use crate::unit::crew_pool::CrewPoolExperimentPort;\n"
                 "fn admit(rt: &OrbitRuntime) {\n"
                 "    crate::app::port::JobExperiment(rt).job_experiment_crew_pool();\n"
                 "}\n",
             "app/experiment/assignment.rs":
-                "use crate::application::task::TaskRecords;\n",
+                "use crate::app::task::TaskRecords;\n",
         }, rejected=False, base=self.app.parent)
 
     def test_crew_pool_cannot_import_job(self):
@@ -1023,6 +1866,71 @@ class RelativeImportTests(unittest.TestCase):
             "../app/run/exec/entry.rs":
                 "fn enter(rt: &OrbitRuntime) { crate::app::run::submit_probe_run(rt); }\n",
         }, rejected=False)
+
+    # Final recovery's DAG rows: one reverse or sibling import per source,
+    # diagnosed at the line it names.
+    FINAL_RECOVERY_REJECTED_ROWS = [
+        (f"{unit}.rs", source, 1) for unit, sources in (
+            ("requeue_count", ("use super::apply::Probe;\n",
+                               "use super::{mechanical::Probe};\n")),
+            ("publication", ("use super::planning::Probe;\n",
+                             "use super::requeue_count::Probe;\n")),
+            ("mechanical", ("use super::apply::recent_probe;\n",
+                            "use super::planning::unresumable_probe;\n")),
+            ("planning", ("use super::apply::recent_probe;\n",
+                          "use crate::app::task::final_recovery::{apply::Probe};\n")),
+        ) for source in sources
+    ]
+    FINAL_RECOVERY_VALID_FILES = {
+        "requeue_count.rs": "use super::FINAL_RECOVERY_REQUEUED_EVENT;\n",
+        "publication.rs": "use super::plan::Plan;\nuse super::request::Probe;\n",
+        "mechanical.rs":
+            "use super::publication::unresumable_probe;\n"
+            "use super::requeue_count::recent_probe;\n",
+        "planning.rs":
+            "use super::mechanical::plan_probe;\n"
+            "use super::publication::unresumable_probe;\n"
+            "use super::requeue_count::recent_probe;\n",
+        "apply.rs": "use super::planning::{plan, refusal};\n",
+    }
+
+    def test_final_recovery_siblings_form_a_dag(self):
+        # `requeue_count` and `publication` are leaves, `mechanical` reads only
+        # them, `planning` calls `mechanical`, and `apply` calls `planning`.
+        recovery = self.root / "crates/orbit-core/src/app/task/final_recovery"
+        self.check_rejected_exact_rows(recovery, self.FINAL_RECOVERY_REJECTED_ROWS)
+        self.check_files(self.FINAL_RECOVERY_VALID_FILES, rejected=False, base=recovery)
+
+    def test_final_recovery_siblings_form_a_dag_under_system_bash(self):
+        # [ORB-32125] macOS /bin/bash is Bash 3.2, which has no associative
+        # arrays and once exited 0 after an unbound variable in the DAG map. Run
+        # the same rows under it: each forbidden edge still exits 1 with its
+        # diagnostic, and the valid DAG exits 0 only after the guard's last check.
+        if not os.path.exists(SYSTEM_BASH):
+            if sys.platform == "darwin":
+                self.fail(f"required system Bash {SYSTEM_BASH} is not installed")
+            self.skipTest(f"{SYSTEM_BASH} is not installed")
+        recovery = self.root / "crates/orbit-core/src/app/task/final_recovery"
+        self.check_rejected_exact_rows(recovery, self.FINAL_RECOVERY_REJECTED_ROWS,
+                                       shell=SYSTEM_BASH)
+        with self.fixture_files(recovery, self.FINAL_RECOVERY_VALID_FILES):
+            result = self.run_guard(shell=SYSTEM_BASH)
+        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        # The pass line prints only after the final check, so a run that stops
+        # early fails here even when it exits 0.
+        self.assertIn("dependency direction guard passed", result.stdout)
+        # A missing required scan root still fails closed under Bash 3.2.
+        task = self.root / "crates/orbit-core/src/app/task"
+        parked = self.root / "parked-task"
+        task.rename(parked)
+        try:
+            result = self.run_guard(shell=SYSTEM_BASH)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("dependency scan path missing", result.stderr)
+            self.assertNotIn("dependency direction guard passed", result.stdout)
+        finally:
+            parked.rename(task)
 
     def test_moved_job_pipelines_keep_the_job_rules(self):
         # The job pipelines, pipeline actions and catalog moved to `app::run`
@@ -1082,7 +1990,7 @@ class RelativeImportTests(unittest.TestCase):
                     "impl OrbitRuntime {\n    pub(crate) fn fresh_run_method(&self) {}\n}\n"})
         # The lower modules do not name the run app that now holds them.
         self.check_rows([
-            ("application/task/probe.rs", "use crate::app::run::Probe;\n"),
+            ("app/task/probe.rs", "use crate::app::run::Probe;\n"),
             ("application/contracts/probe.rs", "use crate::app::run::Probe;\n"),
             ("unit/crew_pool/probe.rs", "use crate::app::run::Probe;\n"),
         ], rejected=True, base=self.app.parent)
@@ -1096,7 +2004,7 @@ class RelativeImportTests(unittest.TestCase):
         }
         # One batch per detector across the four modules' landing chains,
         # as in the forecast shim rows above.
-        modules = ("task", "../app/run", "../app/review", "../unit/distributed")
+        modules = ("../app/task", "../app/run", "../app/review", "../unit/distributed")
         self.check_rows([
             (f"{module}/probe.rs",
              "impl OrbitRuntime {\n    fn probe(&self) {\n"
@@ -1117,6 +2025,9 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=True)
         self.check_rows([
             row for module in modules for row in (
+                # The task app's own mod.rs is its surface; a flow's mod.rs sits one deeper.
+                ("../app/task/probe/mod.rs", "use super::super::super::unit::landing::Probe;\n")
+                if module == "../app/task" else
                 (f"{module}/mod.rs", "use super::super::unit::landing::Probe;\n"),
                 (f"{module}/probe.rs", "use super::super::super::unit::landing::Probe;\n"),
                 (f"{module}/probe.rs", "use super::super::super::unit::{landing::Probe};\n"),
@@ -1125,7 +2036,7 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=True)
         self.check_files({
             **method,
-            "task/handoff_claim.rs":
+            "../app/task/handoff_claim.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn landing_claim(&self) {}\n}\n",
             "../app/run/pr_repair/admission.rs":
                 "impl OrbitRuntime {\n    fn admit(&self) { self.landing_claim(); }\n}\n",
@@ -1154,10 +2065,10 @@ class RelativeImportTests(unittest.TestCase):
         }
         self.check_files({
             **method,
-            "task/external_merge/candidate.rs":
+            "../app/task/external_merge/candidate.rs":
                 "fn probe() {\n    let attempt = tasks\n"
                 "        .landing_attempts()\n        .unwrap();\n}\n",
-            "task/external_merge/rescued.rs":
+            "../app/task/external_merge/rescued.rs":
                 "fn probe() {\n    if tasks.landing_attempts()?.iter().any(|attempt| {\n"
                 "        true\n    }) {}\n}\n",
             "../app/review/handoff/console.rs":
@@ -1166,8 +2077,8 @@ class RelativeImportTests(unittest.TestCase):
         self.check_rejected_exact_rows(self.root / "crates/orbit-core/src", [
             (relative, "impl OrbitRuntime {\n    fn probe(&self) {\n"
                        "        crate::unit::landing::landing_attempts(self);\n    }\n}\n", 3)
-            for relative in ("application/task/external_merge/candidate.rs",
-                             "application/task/external_merge/rescued.rs",
+            for relative in ("app/task/external_merge/candidate.rs",
+                             "app/task/external_merge/rescued.rs",
                              "app/review/handoff/console.rs")
         ], shared={"unit/landing/attempt.rs": method["../unit/landing/attempt.rs"]})
 
@@ -1197,6 +2108,154 @@ class RelativeImportTests(unittest.TestCase):
                 "use crate::app::automation::SourceCache;\n"
                 "use crate::unit::backlog_forecast::record;\n",
         }, rejected=False)
+
+    def app_order_files(self, rows, sources):
+        """The order table of `rows` (name, tier, names) and app `sources`, as fixture files."""
+        page = dependency_guard_fixture.EMPTY_APP_ORDER + "".join(
+            f"| `{name}` | {tier} | {names} |\n" for name, tier, names in rows)
+        files = {dependency_guard_fixture.APP_ORDER_PAGE: page}
+        files.update({f"crates/orbit-core/src/app/{relative}": source
+                      for relative, source in sources.items()})
+        return files
+
+    def app_order_result(self, rows, sources):
+        """Run the guard with an order table of `rows` (name, tier, names) and app `sources`."""
+        with self.fixture_files(self.root, self.app_order_files(rows, sources)):
+            return self.run_guard()
+
+    def ratchet_places(self, rows, sources):
+        """The wrong-direction places check-architecture-ratchet.py counts over the fixture."""
+        with self.fixture_files(self.root, self.app_order_files(rows, sources)):
+            return app_order.wrong_direction(app_order.read_order(self.root),
+                                             app_order.scan(self.root))
+
+    def test_app_names_only_the_apps_its_order_row_lists(self):
+        # [ORB-31022] Every shape of naming another app counts: an absolute
+        # path, a grouped tree, a `super::` chain and a `pub use`. Test code,
+        # comments and literals do not.
+        sources = {
+            "notice/probe.rs": "use crate::app::resident::Mandate;\n",
+            "notice/deep/probe.rs":
+                "fn probe() { crate::app::resident::mandate(); }\n",
+            "notice/grouped.rs": "use crate::{app::{task::Row, resident::Mandate}};\n",
+            "notice/mod.rs": "pub use super::resident::Mandate;\n",
+            "notice/relative.rs": "use super::super::{resident::Mandate};\n",
+            "notice/quiet.rs":
+                "// crate::app::resident::Mandate\n"
+                'const NOTE: &str = "crate::app::resident::Mandate";\n'
+                "#[cfg(test)]\nmod tests { use crate::app::resident::Mandate; }\n"
+                "use crate::app::task::Row;\n",
+        }
+        result = self.app_order_result([("notice", "composing", "`task`")], sources)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        app = self.root / "crates/orbit-core/src/app"
+        for relative, line in (("notice/probe.rs", 1), ("notice/deep/probe.rs", 1),
+                               ("notice/grouped.rs", 1), ("notice/mod.rs", 1),
+                               ("notice/relative.rs", 1)):
+            with self.subTest(path=relative):
+                self.assertIn(f"orbit-core app notice names app::resident at "
+                              f"{self.relative_core(app / relative)}:{line},", result.stdout)
+        self.assertNotIn("notice/quiet.rs", result.stdout)
+
+        result = self.app_order_result(
+            [("notice", "composing", "`task`, `resident`")], sources)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("dependency direction guard passed", result.stdout)
+
+        result = self.app_order_result(
+            [("notice", "composing", "`task`, `resident`, `evolution`")], sources)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("orbit-core app notice no longer names app::evolution", result.stdout)
+
+    def test_cfg_must_require_test_to_hide_an_app_import(self):
+        rows = [
+            ("notice", "composing", "—"),
+            ("resident", "leaf", "—"),
+        ]
+        cases = (
+            ("#[cfg(all(test, unix))]\n", True, 2),
+            ("#[cfg(all(test,))]\n", True, 2),
+            ("#[cfg(all(test, unix,))]\n", True, 2),
+            ("#[cfg(any(test, unix,))]\n", False, 2),
+            ("#[cfg(any(test, unix))]\n", False, 2),
+            ("", False, 1),
+        )
+        for cfg, test_only, import_line in cases:
+            with self.subTest(cfg=cfg or "ungated"):
+                source = f"{cfg}use crate::app::resident::Probe;\n"
+                page = dependency_guard_fixture.EMPTY_APP_ORDER + "".join(
+                    f"| `{name}` | {tier} | {names} |\n"
+                    for name, tier, names in rows)
+                files = {
+                    dependency_guard_fixture.APP_ORDER_PAGE: page,
+                    "crates/orbit-core/src/app/notice/probe.rs": source,
+                }
+                with self.fixture_files(self.root, files):
+                    places = app_order.scan(self.root)
+                    wrong = app_order.wrong_direction(
+                        app_order.read_order(self.root), places)
+                    result = self.run_guard()
+                    self.assertEqual(result.stderr, "", result.stderr)
+                    if test_only:
+                        self.assertEqual(result.returncode, 0, result.stdout)
+                        self.assertEqual(places, [])
+                        self.assertEqual(wrong, [])
+                    else:
+                        self.assertEqual(result.returncode, 1, result.stdout)
+                        expected = (
+                            "orbit-core app notice names app::resident at "
+                            f"crates/orbit-core/src/app/notice/probe.rs:{import_line},")
+                        self.assertIn(expected, result.stdout)
+                        self.assertEqual(len(places), 1)
+                        self.assertEqual(places[0].line, import_line)
+                        self.assertEqual(len(wrong), 1)
+    def test_app_glob_re_exports_are_rejected_in_either_spelling(self):
+        # [ORB-31316] `pub use app::x::*;` and `pub use app::x::{*};` name the
+        # same module. With notice's Names empty, each one is an edge it may
+        # not name, and the diagnostic points at its file.
+        rows = [("notice", "core", app_order.NO_NAMES),
+                ("resident", "composing", app_order.NO_NAMES)]
+        sources = {"notice/plain.rs": "pub use crate::app::resident::*;\n",
+                   "notice/grouped.rs": "pub use crate::app::resident::{*};\n"}
+        result = self.app_order_result(rows, sources)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        app = self.root / "crates/orbit-core/src/app"
+        for relative in sources:
+            with self.subTest(path=relative):
+                self.assertIn(f"orbit-core app notice names app::resident at "
+                              f"{self.relative_core(app / relative)}:1,", result.stdout)
+
+    def test_declared_app_glob_re_exports_are_accepted_in_either_spelling(self):
+        # [ORB-31316] With the resident edge declared, the guard accepts both
+        # spellings. The ratchet still counts them (see the next test).
+        rows = [("notice", "core", "`resident`"),
+                ("resident", "composing", app_order.NO_NAMES)]
+        sources = {"notice/plain.rs": "pub use crate::app::resident::*;\n",
+                   "notice/grouped.rs": "pub use crate::app::resident::{*};\n"}
+        result = self.app_order_result(rows, sources)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("dependency direction guard passed", result.stdout)
+
+    def test_app_glob_re_export_counts_one_wrong_direction_place_per_spelling(self):
+        # [ORB-31316] While resident sits above notice, check-architecture-ratchet.py
+        # counts a glob re-export as one wrong-direction place, grouped or not.
+        rows = [("notice", "core", "`resident`"),
+                ("resident", "composing", app_order.NO_NAMES)]
+        for relative, source in (("notice/plain.rs", "pub use crate::app::resident::*;\n"),
+                                 ("notice/grouped.rs", "pub use crate::app::resident::{*};\n")):
+            with self.subTest(path=relative):
+                places = self.ratchet_places(rows, {relative: source})
+                self.assertEqual([(place.source, place.target, place.line) for place in places],
+                                 [("notice", "resident", 1)])
+
+    def test_app_order_fails_closed_without_its_table(self):
+        with self.fixture_files(self.root, {dependency_guard_fixture.APP_ORDER_PAGE: "# orbit-core\n"}):
+            result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("missing `## App order` section", result.stdout)
+
+    def relative_core(self, path):
+        return f"crates/orbit-core/src/{path.relative_to(self.root / 'crates/orbit-core/src').as_posix()}"
 
     def test_resident_reaches_routine_status_only_through_its_port(self):
         self.check_rows([
@@ -1304,7 +2363,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_lower_modules_cannot_reach_sweep_filing(self):
         modules = (
-            "contracts", "task", "../app/run", "../app/review",
+            "contracts", "../app/task", "../app/run", "../app/review",
             "../unit/admission", "../unit/workspace_auto", "../unit/backlog_forecast",
         )
         self.check_rows([
@@ -1332,7 +2391,7 @@ class RelativeImportTests(unittest.TestCase):
             "self.fresh_owner_method()",
         )
         for owner, caller in (
-            ("tag_instructions.rs", "task/worker.rs"),
+            ("tag_instructions.rs", "../app/task/worker.rs"),
             ("../adapter/state.rs", "task_quality/runtime.rs"),
         ):
             self.check_rows(
@@ -1344,7 +2403,7 @@ class RelativeImportTests(unittest.TestCase):
     def test_bare_and_other_type_calls_to_inherent_names_accepted(self):
         self.check_rows([
             (caller, f"fn drive(runtime: &OrbitRuntime) {{\n    {call};\n}}\n")
-            for caller in ("task/worker.rs", "task_quality/runtime.rs")
+            for caller in ("../app/task/worker.rs", "task_quality/runtime.rs")
             for call in (
                 "fresh_owner_method(runtime)",
                 "<Other>::fresh_owner_method(runtime)",
@@ -1367,6 +2426,16 @@ class RelativeImportTests(unittest.TestCase):
                 f"super::super::super::{module}::Probe",
                 f"super::super::super::{{{module}::Probe}}",
             )
+        ], rejected=True)
+        # [ORB-32630] `r#bootstrap` names the module `bootstrap`; a longer raw
+        # name is a different module and stays legal.
+        self.check_rows([
+            ("workspace/sync.rs", "use crate::{r#bootstrap_probe::Probe};\n"),
+            ("workspace/sync.rs", "use crate::r#compositions::Probe;\n"),
+        ], rejected=False)
+        self.check_rows([
+            ("workspace/sync.rs", f"use crate::{tree};\n")
+            for tree in ("r#bootstrap::Probe", "{r#composition::Probe}")
         ], rejected=True)
 
     def test_inherent_calls_into_bootstrap_and_composition_rejected(self):
@@ -1399,20 +2468,20 @@ class RelativeImportTests(unittest.TestCase):
             "task_quality/runtime.rs": caller_source,
             "../adapter/engine_host/dispatch.rs": caller_source,
             "../adapter/tests/fixture.rs": "use crate::bootstrap::init::Probe;\n",
-            "task/tests/fixture.rs": "use crate::composition::Probe;\n",
+            "../app/task/tests/fixture.rs": "use crate::composition::Probe;\n",
         }, rejected=False)
 
     def test_task_port_and_task_owned_calls_accepted(self):
         self.check_files({
-            "task/mod.rs": "pub(crate) trait TaskAutomationPort {\n    fn schedule_probe(&self);\n}\n"
+            "../app/task/mod.rs": "pub(crate) trait TaskAutomationPort {\n    fn schedule_probe(&self);\n}\n"
                            "pub(crate) trait TaskEvolutionPort {\n"
                            "    fn project_task_checkpoint_costs(&self);\n}\n",
-            "task/worker.rs":
+            "../app/task/worker.rs":
                 "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
                 "        self.schedule_probe();\n        self.task_local_probe();\n"
                 "        crate::app::port::TaskEvolution(self).project_task_checkpoint_costs();\n"
                 "    }\n}\n",
-            "task/state.rs": "impl OrbitRuntime {\n    pub(crate) fn task_local_probe(&self) {}\n}\n",
+            "../app/task/state.rs": "impl OrbitRuntime {\n    pub(crate) fn task_local_probe(&self) {}\n}\n",
             "../app/automation/port.rs":
                 "impl TaskAutomationPort for OrbitRuntime {\n    fn schedule_probe(&self) {}\n}\n",
             "../app/port.rs":
@@ -1438,16 +2507,16 @@ class RelativeImportTests(unittest.TestCase):
         # `crate::application::{ a::{…}, <upper>::… }` tree name the upper
         # module as surely as a direct path; each chain once admitted both.
         self.check_rows([
-            ("task/probe.rs", "use crate::{OrbitRuntime, app::run::JobStuff};\n"),
-            ("task/probe_nested.rs",
+            ("../app/task/probe.rs", "use crate::{OrbitRuntime, app::run::JobStuff};\n"),
+            ("../app/task/probe_nested.rs",
              "use crate::app::{\n    task::{Command},\n    run::Other,\n};\n"),
         ], rejected=True)
         self.check_rows([
             ("../app/review/probe.rs", "use crate::{OrbitRuntime, app::codebase::Probe};\n"),
         ], rejected=True)
         self.check_rows([
-            ("task/probe.rs", "use crate::{OrbitRuntime, application::contracts::Probe};\n"),
-            ("task/probe_comment.rs", "// use crate::{app::run::Probe};\n"),
+            ("../app/task/probe.rs", "use crate::{OrbitRuntime, application::contracts::Probe};\n"),
+            ("../app/task/probe_comment.rs", "// use crate::{app::run::Probe};\n"),
         ], rejected=False)
 
     def test_crate_grouped_adapter_and_store_imports_rejected(self):
@@ -1462,10 +2531,85 @@ class RelativeImportTests(unittest.TestCase):
             ("contract/probe.rs", "use crate::{Other, repository::Probe};\n"),
             ("driver/file/probe.rs", "use crate::{Other, driver::sqlite::Probe};\n"),
             ("driver/sqlite/probe.rs", "use crate::{Other, migrate::{Probe}};\n"),
-            ("fs/probe.rs", "use crate::{Other, driver::{file::Probe}};\n"),
         ):
             with self.subTest(relative=relative):
                 self.check_rows([(relative, source)], rejected=True, base=store)
+
+    def test_store_boundary_and_repository_reject_claim_root_exports(self):
+        # The claim unit sits above the boundary and the repositories. Its
+        # crate-root re-exports (`TaskCoordination`, `AdmissionCall`,
+        # `admission_refusal`) are the same edge as the `crate::claim` path.
+        store = self.root / "crates/orbit-store/src"
+        for layer in ("boundary", "repository"):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/direct.rs", "use crate::claim::TaskCoordination;\n"),
+                    (f"{layer}/root.rs", "use crate::TaskCoordination;\n"),
+                    (f"{layer}/root_group.rs", "use crate::{Other, AdmissionCall};\n"),
+                    (f"{layer}/root_inline.rs", "fn probe() { crate::admission_refusal(); }\n"),
+                    (f"{layer}/root_super.rs", "use super::super::TaskCoordination;\n"),
+                    # [ORB-33167] A crate-root glob re-exports the claim items.
+                    (f"{layer}/glob.rs", "pub use crate::*;\nfn probe(_: &TaskCoordination) {}\n"),
+                    (f"{layer}/glob_group.rs", "use crate::{Other, *};\n"),
+                    (f"{layer}/glob_super.rs", "pub use super::super::*;\n"),
+                ], rejected=True, base=store)
+                self.check_rows([
+                    (f"{layer}/lower.rs", "use crate::contract::Probe;\n"),
+                    (f"{layer}/root_lower.rs", "use crate::{Store, StoreTx};\n"),
+                    (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
+                    (f"{layer}/glob_lower.rs", "pub use crate::contract::*;\n"),
+                    (f"{layer}/glob_self.rs", "mod tests { use super::*; }\n"),
+                    (f"{layer}/glob_comment.rs", "// pub use crate::*;\n"),
+                ], rejected=False, base=store)
+        # The claim unit itself may name its own root exports and the boundary.
+        self.check_rows([
+            ("claim/own.rs", "use crate::TaskCoordination;\nuse crate::boundary::Probe;\n"),
+        ], rejected=False, base=store)
+
+    def test_task_store_and_boundary_root_exports_are_directional(self):
+        # [ORB-33053] lib.rs re-exports the task store and the commit boundary
+        # at the crate root. Each lower layer refuses the owning module and
+        # that root spelling, grouped or not; legal downward edges stay open.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("contract/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("contract/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("contract/task_grouped.rs", "use crate::{Other, TaskHistoryRepository};\n"),
+            ("driver/file/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("driver/file/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("driver/file/boundary_root.rs", "use crate::TaskCommitBoundary;\n"),
+            ("driver/sqlite/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("driver/sqlite/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("repository/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("repository/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("repository/boundary_path.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+            ("repository/boundary_root.rs", "use crate::TaskCommitBoundary;\n"),
+            ("repository/boundary_grouped.rs", "use crate::{Other, AdmissionCall};\n"),
+            ("repository/task_bundle/boundary_root.rs", "use crate::TaskCommitBoundary;\n"),
+            ("repository/task_bundle/boundary_path.rs",
+             "use crate::boundary::TaskCommitBoundary;\n"),
+            ("boundary/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("boundary/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("claim/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("claim/task_root.rs", "use crate::TaskV2Store;\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/own_task.rs", "use super::task::Probe;\n"),
+            ("driver/file/contract.rs", "use crate::contract::Probe;\n"),
+            ("repository/driver.rs", "use crate::driver::sqlite::Probe;\n"),
+            ("repository/root_store.rs", "use crate::Store;\n"),
+            ("repository/task_bundle/contract.rs", "use crate::contract::Probe;\n"),
+            ("boundary/repository.rs", "use crate::repository::Probe;\n"),
+            ("boundary/driver.rs", "use crate::driver::file::Probe;\n"),
+            ("claim/boundary.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+        ], rejected=False, base=store)
+
+    def test_retired_orbit_store_fs_path_is_rejected(self):
+        retired = self.root / "crates/orbit-store/src/fs"
+        retired.mkdir()
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"retired orbit-store ownership path still exists: {retired}", result.stdout)
 
     def test_super_relative_crate_paths_rejected(self):
         # `crate::adapter`, `crate::driver…`, `crate::repository` and
@@ -1490,11 +2634,87 @@ class RelativeImportTests(unittest.TestCase):
             ("driver/file/tx.rs", "use super::super::super::StoreTx;\n"),
             ("driver/sqlite/probe.rs", "use super::super::super::repository::Probe;\n"),
             ("driver/sqlite/file.rs", "use super::super::super::driver::file::Probe;\n"),
-            ("fs/probe.rs", "use super::super::migrate::Probe;\n"),
         ], rejected=True, base=store)
         self.check_rows([
             ("driver/file/probe.rs", "use super::super::super::contract::Probe;\n"),
         ], rejected=False, base=store)
+
+    def test_lower_store_layers_cannot_import_claim_rules(self):
+        # [ORB-33084] Contract, both drivers, the boundary and the repositories sit
+        # below the claim rules, so a `crate::claim` import there is an upward edge,
+        # direct, grouped or through `super::`. Claim may reach the boundary, the
+        # legal downward direction.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("contract/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("driver/file/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("driver/sqlite/probe.rs", "use crate::{Other, claim::TaskCoordination};\n"),
+            ("boundary/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("repository/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("repository/task_bundle/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("repository/tests/probe.rs", "use crate::claim::TaskCoordination;\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/super_probe.rs", "use super::super::claim::Probe;\n"),
+            ("driver/file/super_probe.rs", "use super::super::super::claim::Probe;\n"),
+            ("driver/sqlite/super_probe.rs", "use super::super::super::claim::Probe;\n"),
+            ("repository/super_probe.rs", "use super::super::claim::Probe;\n"),
+            ("repository/task_bundle/super_probe.rs", "use super::super::super::claim::Probe;\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("driver/file/probe.rs", "use crate::contract::Probe;\n"),
+            ("driver/sqlite/probe.rs", "use crate::contract::Probe;\n"),
+            ("repository/probe.rs", "use crate::driver::sqlite::Probe;\n"),
+            ("repository/task_bundle/probe.rs", "use crate::contract::Probe;\n"),
+            ("claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+        ], rejected=False, base=store)
+        self.check_rows([
+            ("claim/probe.rs", "use crate::task::Probe;\n"),
+        ], rejected=True, base=store)
+
+    def test_store_facade_cannot_import_claim_rules_or_root_exports(self):
+        # The Store facade is below claim: claim snapshots call Store::read, so
+        # imports in the reverse direction would close an internal dependency
+        # cycle. Its direct paths and crate-root re-exports must both be rejected.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rejected_exact_rows(store, [
+            ("store.rs", "use crate::claim::TaskCoordination;\n", 1),
+            ("store.rs", "fn check(_: &crate::TaskCoordination) {}\n", 1),
+            ("store.rs", "use crate::{AdmissionCall, TaskCoordination};\n", 1),
+            ("store.rs", "fn check() { crate::admission_refusal(); }\n", 1),
+        ])
+        self.check_files({
+            "store.rs": (
+                "use crate::contract::AuditEventInsertParams;\n"
+                "use crate::repository::audit::AuditEventRepository;\n"
+                "// crate::claim and TaskCoordination are not facade dependencies.\n"
+            ),
+        }, rejected=False, base=store)
+
+    def test_lower_store_layers_cannot_import_claim_root_exports(self):
+        # [ORB-33166] The claim unit's crate-root re-exports (`TaskCoordination`,
+        # `AdmissionCall`, `admission_refusal`) are the same edge as `crate::claim`
+        # for the layers below the claim rules. Contract and both drivers reject
+        # them direct, grouped, inline and through `super::`, beside the literal
+        # path. Their legal imports and a commented line still pass.
+        store = self.root / "crates/orbit-store/src"
+        for layer, climb, legal in (
+            ("contract", "super::super", "use orbit_types::Probe;\n"),
+            ("driver/file", "super::super::super", "use crate::contract::Probe;\n"),
+            ("driver/sqlite", "super::super::super", "use crate::contract::Probe;\n"),
+        ):
+            with self.subTest(layer=layer):
+                self.check_rows([
+                    (f"{layer}/root.rs", "use crate::TaskCoordination;\n"),
+                    (f"{layer}/root_group.rs", "use crate::{Other, AdmissionCall};\n"),
+                    (f"{layer}/root_inline.rs", "fn probe() { crate::admission_refusal(); }\n"),
+                    (f"{layer}/root_super.rs", f"use {climb}::TaskCoordination;\n"),
+                    (f"{layer}/literal.rs", "use crate::claim::TaskCoordination;\n"),
+                ], rejected=True, base=store)
+                self.check_rows([
+                    (f"{layer}/legal.rs", legal),
+                    (f"{layer}/comment.rs", "// use crate::TaskCoordination;\n"),
+                ], rejected=False, base=store)
 
     def test_inline_module_super_resolves_at_its_lexical_depth(self):
         # [ORB-26522] `mod nested` in a file directly under application adds
@@ -1520,10 +2740,10 @@ class RelativeImportTests(unittest.TestCase):
         # orbit-core application modules: contracts, task, job, the grouped
         # layer checks.
         ("application/contracts/probe.rs", 2, "task"),
-        ("application/task/probe.rs", 3, "app::run"),
+        ("app/task/probe.rs", 3, "app::run"),
         ("unit/distributed/probe.rs", 3, "app::experiment"),
         ("app/agent/probe.rs", 2, "experiment"),
-        ("application/task/probe.rs", 3, "app::agent"),
+        ("app/task/probe.rs", 3, "app::agent"),
         ("app/review/probe.rs", 3, "app::codebase"),
         ("unit/backlog_forecast/probe.rs", 3, "app::codebase"),
         ("app/codebase/probe.rs", 3, "unit::backlog_forecast"),
@@ -1537,6 +2757,7 @@ class RelativeImportTests(unittest.TestCase):
         ("crew/probe.rs", 2, "registry"),
         ("layering/probe.rs", 2, "store"),
         ("registry/probe.rs", 2, "resolved"),
+        ("resolved/probe.rs", 2, "layering"),
     )
     INLINE_DEPTH_ENGINE_CALLERS = (
         ("context/probe.rs", 2, "activity_job"),
@@ -1547,7 +2768,7 @@ class RelativeImportTests(unittest.TestCase):
     INLINE_DEPTH_CORE_CALLERS = (
         ("app/resident/probe.rs", 3, "app::routine"),
         ("app/review/probe.rs", 3, "unit::landing"),
-        ("application/task/probe.rs", 3, "app::review"),
+        ("app/task/probe.rs", 3, "app::review"),
         ("app/run/worker.rs", 3, "app::review"),
         ("app/automation/probe.rs", 3, "app::auto_task"),
         ("app/automation/probe.rs", 3, "app::review"),
@@ -1558,7 +2779,6 @@ class RelativeImportTests(unittest.TestCase):
         ("contract/probe.rs", 2, "repository"),
         ("driver/file/probe.rs", 3, "driver::sqlite"),
         ("driver/sqlite/probe.rs", 3, "repository"),
-        ("fs/probe.rs", 2, "migrate"),
     )
 
     @staticmethod
@@ -1585,13 +2805,13 @@ class RelativeImportTests(unittest.TestCase):
                 for relative, supers, name in callers
             ], rejected=True, base=base)
         self.check_rows([
-            ("task/probe.rs", "mod outer {\n    mod inner {\n"
+            ("../app/task/probe.rs", "mod outer {\n    mod inner {\n"
              "        use super::super::super::super::super::app::run::Probe;\n    }\n}\n"),
-            ("task/body.rs", "mod inner {\n    fn probe() {\n"
+            ("../app/task/body.rs", "mod inner {\n    fn probe() {\n"
              "        super::super::super::super::app::run::step();\n    }\n}\n"),
             # The plain path is caught by a text pattern first; the grouped
             # tree reaches the scanner.
-            ("task/grouped.rs",
+            ("../app/task/grouped.rs",
              "mod inner {\n    use super::super::super::super::{app::automation::Probe};\n}\n"),
             ("../app/run/grouped.rs", "mod inner {\n    use super::{super::super::super::{unit::pull_drain::Probe}};\n}\n"),
         ], rejected=True)
@@ -1615,7 +2835,7 @@ class RelativeImportTests(unittest.TestCase):
     def test_inline_module_sibling_path_accepted_for_every_scanner_caller(self):
         # The same chain that leaves the module at file depth stays inside it
         # from an inline child: `super::super::job` there is
-        # `application::task::job`, a module of task. It was once reported as
+        # `app::task::job`, a module of task. It was once reported as
         # the upper module.
         for base, callers in self.inline_depth_bases():
             self.check_rows([
@@ -1623,9 +2843,9 @@ class RelativeImportTests(unittest.TestCase):
                 for relative, supers, name in callers
             ], rejected=False, base=base)
         self.check_rows([
-            ("task/probe.rs", "mod outer {\n    mod inner {\n"
+            ("../app/task/probe.rs", "mod outer {\n    mod inner {\n"
              "        use super::super::super::super::app::run::Probe;\n    }\n}\n"),
-            ("task/body.rs", "mod inner {\n    fn probe() {\n"
+            ("../app/task/body.rs", "mod inner {\n    fn probe() {\n"
              "        super::super::super::app::run::step();\n    }\n}\n"),
             ("../app/run/grouped.rs", "mod inner {\n    use super::{super::super::{unit::pull_drain::Probe}};\n}\n"),
         ], rejected=False)
@@ -2000,6 +3220,31 @@ class RelativeImportTests(unittest.TestCase):
             ("plugin/tests/probe.rs", "use crate::ToolRegistry;\n"),
         ], rejected=False, base=tools)
 
+    def test_tools_plugin_mcp_result_cannot_name_mcp_backend(self):
+        # [ORB-32023] mcp_result sits below mcp: mcp names mcp_result for the
+        # result mapping, so mcp_result must not reach back into the backend,
+        # directly or through the `pub use mcp::McpBackend` re-export in
+        # plugin/mod.rs (STD-02 R39). A bare McpBackend token is the same edge.
+        plugin = self.root / "crates/orbit-tools/src/plugin"
+        self.check_rejected_exact_rows(plugin, [
+            ("mcp_result.rs", source + "\n", 1) for source in (
+                "use super::mcp::McpBackend;",
+                "use super::{mcp::McpBackend};",
+                "use super::McpBackend;",
+                "use super::{McpBackend};",
+                "use crate::plugin::McpBackend;",
+                "fn probe() { super::mcp::read(); }",
+                "fn probe() { super::McpBackend; }",
+            )
+        ])
+        self.check_files({
+            "mcp_result.rs":
+                "use super::envelope::plugin_error;\n"
+                "use orbit_common::OrbitError;\n"
+                "// use super::McpBackend;\n"
+                'const NOTE: &str = "super::mcp::McpBackend";\n',
+        }, rejected=False, base=plugin)
+
     def test_existing_direct_imports_rejected(self):
         # One batch per detector, as in the forecast shim rows above.
         self.check_rows([
@@ -2014,7 +3259,7 @@ class RelativeImportTests(unittest.TestCase):
     def test_commented_grouped_imports_rejected(self):
         for owner, modules in (
             ("../app/run", ("super::unit::distributed", "super::unit::pull_drain", "super::app::review")),
-            ("task", ("super::app::run", "super::app::review", "super::unit::distributed")),
+            ("../app/task", ("super::app::run", "super::app::review", "super::unit::distributed")),
         ):
             self.check_rows([
                 (f"{owner}/worker.rs", f"use {tree};\n")
@@ -2031,7 +3276,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_quoted_grouped_paths_accepted(self):
         rows = []
-        for owner, module in (("../app/run", "super::unit::distributed"), ("task", "super::app::review")):
+        for owner, module in (("../app/run", "super::unit::distributed"), ("../app/task", "super::app::review")):
             tree = f"super::super::{{{module}::Probe}}"
             rows += [(f"{owner}/worker.rs", source + "\n") for source in (
                 f"// use {tree};",
@@ -2084,6 +3329,28 @@ class RelativeImportTests(unittest.TestCase):
         self.check_files(
             {snapshot: "use crate::crew_defaults::builtin_default_crews;\n"},
             rejected=False, base=self.root / "crates/orbit-config/src")
+
+    def test_config_resolved_cannot_name_layering(self):
+        # Layering admits documents through ResolvedConfig constructors, so the
+        # resolved view stays below it, however the loader is spelled.
+        src = self.root / "crates/orbit-config/src"
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("resolved/config.rs", "use crate::layering::load_layered_resolved;"),
+            ("resolved/config.rs", "use crate::layering::{load_layered_resolved};"),
+            ("resolved/config.rs", "use crate::{layering::{self, load_layered_resolved}, raw::Probe};"),
+            ("resolved/crew.rs", "use crate::layering as layered;"),
+            ("resolved/crew.rs", "use super::super::layering::load::Probe;"),
+            ("resolved/execution_env.rs", "use crate::load_effective_config;"),
+            ("resolved/compatibility.rs", "use crate::{EffectiveConfigValue, ConfigFallback};"),
+            ("resolved/mod.rs", "fn probe() { let _ = crate::layering::load_layered_resolved; }"),
+        )], rejected=True, base=src)
+        self.check_rows([(relative, source + "\n") for relative, source in (
+            ("layering/load.rs", "use crate::resolved::{ResolvedConfig, warn_compatibility_keys};"),
+            ("layering/load.rs", "impl ResolvedConfig { pub fn load() {} }"),
+            ("resolved/config.rs", "use crate::config_document;"),
+            ("resolved/config.rs", "// use crate::layering::load_layered_resolved;"),
+            ("resolved/config.rs", 'const NOTE: &str = "crate::layering::load_layered_resolved";'),
+        )], rejected=False, base=src)
 
     def test_config_crew_defaults_leaf_reaches_nothing_higher(self):
         base = self.root / "crates/orbit-config/src"
@@ -2278,6 +3545,44 @@ class RelativeImportTests(unittest.TestCase):
                 missing.write_text("")
 
 
+class RunnerReportingTests(unittest.TestCase):
+    def test_collector_alone_refuses_to_pass_without_batches(self):
+        case = RelativeImportTests("test_deferred_batches_report_as_expected")
+        result = unittest.TestResult()
+        case(result)
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("requires the default concurrent runner", result.failures[0][1])
+
+    def test_concurrent_runner_discloses_skip_and_reason(self):
+        class SkippedCase(unittest.TestCase):
+            def test_missing_bash(self):
+                self.skipTest("/bin/bash is not installed")
+
+        output = io.StringIO()
+        with mock.patch.object(unittest.defaultTestLoader, "loadTestsFromTestCase",
+                               side_effect=[[SkippedCase("test_missing_bash")], []]), redirect_stderr(output):
+            self.assertEqual(run_cases_concurrently(), 0)
+        self.assertIn("SKIP:", output.getvalue())
+        self.assertIn("/bin/bash is not installed", output.getvalue())
+        self.assertIn("skipped=1", output.getvalue())
+
+    def test_architecture_ratchet_uses_same_cfg_rules(self):
+        spec = importlib.util.spec_from_file_location(
+            "architecture_ratchet", SCRIPTS / "check-architecture-ratchet.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory(dir=SCRIPTS.parent / ".orbit/tmp") as temp:
+            root = Path(temp)
+            path = root / "crates/example/src/lib.rs"
+            path.parent.mkdir(parents=True)
+            for condition, visible in (("all(test,)", False), ("all(test)", False),
+                                       ("any(test, unix,)", True), ("any(test, unix)", True)):
+                with self.subTest(condition=condition):
+                    path.write_text(f"#[cfg({condition})]\nuse crate::edge::Probe;\n")
+                    sources = module.rust_sources(root)
+                    self.assertEqual("crate::edge::Probe" in sources[0].masked, visible)
+
+
 # Each case builds its own fixture tree and spends most of its time in the
 # guard's Python and ripgrep subprocesses, so independent cases run concurrently.
 # Four workers match the hosted 4-vCPU guardrails runner.
@@ -2311,6 +3616,11 @@ def run_cases_concurrently():
         results += [run_case(case) for case in cases if case._testMethodName == DEFERRED_CASE]
     finally:
         DEFERRED = None
+    # These runner checks must run after deferred collection: they exercise
+    # the runner itself and must not share its active batch accumulator.
+    reporting_cases = list(unittest.defaultTestLoader.loadTestsFromTestCase(RunnerReportingTests))
+    cases += reporting_cases
+    results += [run_case(case) for case in reporting_cases]
     elapsed = time.perf_counter() - started
     problems = [("ERROR", case, trace) for result in results for case, trace in result.errors]
     problems += [("FAIL", case, trace) for result in results for case, trace in result.failures]
@@ -2319,6 +3629,9 @@ def run_cases_concurrently():
         print(f"{kind}: {case}", file=sys.stderr)
         print("-" * 70, file=sys.stderr)
         print(trace, file=sys.stderr)
+    skipped = [(case, reason) for result in results for case, reason in result.skipped]
+    for case, reason in skipped:
+        print(f"SKIP: {case}: {reason}", file=sys.stderr)
     ran = sum(result.testsRun for result in results)
     unexpected = sum(len(result.unexpectedSuccesses) for result in results)
     print("-" * 70, file=sys.stderr)
@@ -2329,7 +3642,7 @@ def run_cases_concurrently():
         print(f"FAILED (cases={len(cases)}, ran={ran}, problems={len(problems)}, "
               f"unexpected successes={unexpected})", file=sys.stderr)
         return 1
-    print("OK", file=sys.stderr)
+    print(f"OK (skipped={len(skipped)})" if skipped else "OK", file=sys.stderr)
     return 0
 
 

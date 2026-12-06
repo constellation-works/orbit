@@ -12,9 +12,13 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const CHILD: &str = "ORBIT_OVERSIZED_LINE_FIXTURE";
+
 const CAP: u64 = 1024;
+
 const PAYLOAD_SECRET: &str = "PAYLOAD_SECRET_MUST_NOT_ESCAPE";
+
 const ARGUMENT_SECRET: &str = "ARGUMENT_SECRET_MUST_NOT_ESCAPE";
+
 const STDERR_SECRET: &str = "STDERR_SECRET_MUST_NOT_ESCAPE";
 
 const PEER: &str = r#"#!/usr/bin/env python3
@@ -205,6 +209,7 @@ fn exercise(case: &str) {
         .init();
     let started = Instant::now();
     let probe = SshDestinationProbe::new(
+        &orbit_common::Env::capture(),
         "hm_caller".into(),
         Duration::from_secs(5),
         Duration::from_secs(5),
@@ -406,6 +411,7 @@ fn unknown_internal_drain_operation_preserves_the_legacy_rpc_refusal() {
 
 fn exercise_legacy_rpc_refusal() {
     let probe = SshDestinationProbe::new(
+        &orbit_common::Env::capture(),
         "hm_caller".into(),
         Duration::from_secs(5),
         Duration::from_secs(5),

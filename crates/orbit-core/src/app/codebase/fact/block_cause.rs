@@ -1,6 +1,6 @@
 //! Failed claim settlements read for the block classification.
 //!
-//! The classification itself is `task`'s ([`crate::application::task`]'s
+//! The classification itself is `task`'s ([`crate::app::task`]'s
 //! `block_cause` leaf); this module reads what it needs from `distributed`,
 //! which sits above `task`, and re-exports the classifier for `codebase` and
 //! `agents` consumers.
@@ -11,10 +11,9 @@ use chrono::{DateTime, Utc};
 use orbit_store::contract::{ClaimSettlementKind, ExecutionClaimPhase};
 
 use crate::OrbitRuntime;
-pub(crate) use crate::application::task::{
-    SettledFailure, actor_kind, classify_block, entry_marks_run,
-};
 use crate::unit::distributed::LeafSettlement;
+
+pub(crate) use crate::app::task::{SettledFailure, actor_kind, classify_block, entry_marks_run};
 
 /// Every failed claim's settlement, by task, for `claim_failed` entries
 /// written before their note named the cause. An owner whose claims cannot

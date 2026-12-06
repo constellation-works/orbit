@@ -6,7 +6,8 @@
 //! five completions are the one-hour draws.
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::InvocationInsertParams;
 use orbit_core::test_support::fixture_store::contract::StoredBacklogForecast;
@@ -75,17 +76,18 @@ fn stored_task_spread(id: &str, complexity: &str) -> Value {
 /// 100 input tokens and one dollar, so a drawn setback step carries all
 /// three metrics.
 fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Failed attempt".into(),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Someday),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
         &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
@@ -226,18 +228,19 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 &[],
                 &[],
             );
-            let pending_hard = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let pending_hard = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,
                     status: Some(TaskStatus::Backlog),
                     context_files: vec!["file:hard.rs".into()],
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
 
             let mut eligible = vec![stored_task(&pending_medium, "medium", 1.0, true)];
             eligible.extend(medium.iter().map(|id| stored_task(id, "medium", 1.0, true)));
@@ -252,11 +255,11 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                     .map(|id| stored_task(id, "medium", 100.0, false))
                     .collect(),
             );
-            record(&fixture, now - Duration::days(12), 24, eligible);
+            record(&fixture, now - Duration::days(12), 25, eligible);
             record(
                 &fixture,
                 now - Duration::days(9),
-                24,
+                25,
                 medium
                     .iter()
                     .map(|id| stored_task(id, "medium", 100.0, true))
@@ -267,7 +270,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
             let response = initial_work_forecast_baseline(json_ok(
                 server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
             ));
-            assert_eq!(response["model_version"], 24);
+            assert_eq!(response["model_version"], 25);
             assert_eq!(response["inputs"]["history_deliveries"], 5, "{response}");
             assert_eq!(
                 response["assumptions"]["residual_correction"],
@@ -346,7 +349,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 older["task_level"]["hours"]["n"].as_u64().unwrap() >= 8,
                 "version 14 must still be scored on its own measure: {older}"
             );
-            let current = version(24);
+            let current = version(25);
             assert_eq!(
                 current["task_level"]["hours"]["n"], 10,
                 "each done task counts once, and a forecast made after done is not in the population: {current}"
@@ -386,18 +389,19 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 &[],
                 &[],
             );
-            let pending_hard = fixture
-                .runtime
-                .add_task(TaskAddParams {
+            let pending_hard = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
                     title: "Open hard".into(),
                     complexity: TaskComplexity::Hard,
                     status: Some(TaskStatus::Backlog),
                     context_files: vec!["file:hard.rs".into()],
                     ..Default::default()
-                })
-                .unwrap()
-                .id
-                .to_string();
+                },
+            )
+            .unwrap()
+            .id
+            .to_string();
 
             let mut training = vec![stored_task(&medium_id, "medium", 1.0, true)];
             training.extend(hard.iter().map(|id| stored_task(id, "hard", 1.0, true)));
@@ -407,7 +411,7 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 record(
                     &fixture,
                     now - Duration::days(days_ago),
-                    24,
+                    25,
                     training.clone(),
                 );
             }
@@ -505,7 +509,7 @@ fn correction_applies_p50_shift_to_the_full_script_total() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                24,
+                25,
                 medium
                     .iter()
                     .map(|id| stored_task_spread(id, "medium"))
@@ -672,9 +676,9 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
                 };
             // Oldest first: the first not-started forecast, a later
             // not-started one, then one taken after work started.
-            record(&fixture, now - Duration::days(14), 24, row(1.0, false));
-            record(&fixture, now - Duration::days(13), 24, row(100.0, false));
-            record(&fixture, now - Duration::days(12), 24, row(0.01, true));
+            record(&fixture, now - Duration::days(14), 25, row(1.0, false));
+            record(&fixture, now - Duration::days(13), 25, row(100.0, false));
+            record(&fixture, now - Duration::days(12), 25, row(0.01, true));
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -726,7 +730,7 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|row| row["model_version"] == 24)
+                .find(|row| row["model_version"] == 25)
                 .unwrap();
             assert_eq!(
                 current["task_population"],
@@ -771,7 +775,7 @@ fn heavy_tailed_work_hours_corrects_the_median_without_losing_p90_coverage() {
                 &[],
                 &[],
             );
-            record(&fixture, now - Duration::days(12), 24, rows);
+            record(&fixture, now - Duration::days(12), 25, rows);
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -846,7 +850,7 @@ fn cohort_withheld_when_holdout_p90_falls_below_base() {
             record(
                 &fixture,
                 now - Duration::days(80),
-                24,
+                25,
                 medium
                     .iter()
                     .map(|id| stored_task_state(id, "medium", 2.0, 20.0, false))
@@ -932,7 +936,7 @@ fn audit_scale_task_tokens_p50_is_not_clamped_to_ten_times_base() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                24,
+                25,
                 medium
                     .iter()
                     .map(|id| stored_task_audit(id, "medium"))
@@ -1005,7 +1009,7 @@ fn cohort_withheld_when_holdout_p50_error_worsens() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                24,
+                25,
                 medium
                     .iter()
                     .map(|id| stored_task_state(id, "medium", 1.0, 100.0, false))
@@ -1087,7 +1091,7 @@ fn equal_weight_upper_rank_is_the_finite_sample_rank() {
             record(
                 &fixture,
                 now - Duration::days(20),
-                24,
+                25,
                 medium
                     .iter()
                     .map(|id| stored_task(id, "medium", 20.0, true))
@@ -1109,6 +1113,242 @@ fn equal_weight_upper_rank_is_the_finite_sample_rank() {
                 (upper - rank_27).abs() < 0.001,
                 "upper adjustment {upper} must be ln(27/20) = {rank_27}, not ln(28/20) = {}",
                 (28.0_f64 / 20.0).ln()
+            );
+        },
+    );
+}
+
+fn stored_task_all_metrics(
+    id: &str,
+    complexity: &str,
+    hours_and_usd: f64,
+    tokens: f64,
+    in_progress: bool,
+) -> Value {
+    let hours_usd_q = json!({"p50": hours_and_usd, "p90": hours_and_usd});
+    let tokens_q = json!({"p50": tokens, "p90": tokens});
+    json!({
+        "id": id,
+        "complexity": complexity,
+        "in_progress": in_progress,
+        "forecast": {
+            "work_hours": hours_usd_q,
+            "tokens": tokens_q,
+            "usd": hours_usd_q,
+            "base": {
+                "work_hours": hours_usd_q,
+                "tokens": tokens_q,
+                "usd": hours_usd_q,
+            },
+        },
+    })
+}
+
+/// Tasks first forecast (not-started) in the current model before the newest
+/// 60 hourly rows and completed after that forecast are still scored in
+/// `calibration.task_level` and included in `inputs.correction` cohorts.
+#[test]
+fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
+    isolated(
+        "backlog_correction::tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected",
+        || {
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            for _ in 0..5 {
+                completed(&fixture, now - Duration::days(1));
+            }
+            let done_at = now - Duration::days(10);
+            let observed = done_at - Duration::hours(1);
+            let medium: Vec<String> = (0..8)
+                .map(|_| {
+                    let id = completed_work(&fixture, done_at, TaskComplexity::Medium, 4);
+                    retimestamp_invocation(&fixture, &id, observed);
+                    id
+                })
+                .collect();
+            let pending = super::backlog_forecast::backlog_task(
+                &fixture,
+                "Open medium",
+                &["file:medium.rs"],
+                &[],
+                &[],
+            );
+
+            // First not-started forecast at -12d, then an in-progress one at
+            // -11d; both sit before the newest 60 hourly snapshots.
+            record(
+                &fixture,
+                now - Duration::days(12),
+                25,
+                medium
+                    .iter()
+                    .map(|id| stored_task_all_metrics(id, "medium", 1.0, 50.0, false))
+                    .collect(),
+            );
+            record(
+                &fixture,
+                now - Duration::days(11),
+                25,
+                medium
+                    .iter()
+                    .map(|id| stored_task_all_metrics(id, "medium", 100.0, 5000.0, true))
+                    .collect(),
+            );
+            for hours_ago in (1..=65).rev() {
+                record(
+                    &fixture,
+                    now - Duration::hours(hours_ago),
+                    25,
+                    vec![stored_task_state(&pending, "medium", 1.0, 1.0, false)],
+                );
+            }
+
+            let server = fixture.server(false);
+            let response = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
+            ));
+            assert_eq!(response["model_version"], 25);
+
+            let task_level = &response["calibration"]["task_level"];
+            for metric in ["hours", "tokens", "usd"] {
+                assert_eq!(
+                    task_level[metric]["n"], 8,
+                    "{metric} must score all 8 tasks from before the newest 60 rows: {task_level}"
+                );
+            }
+
+            let correction = &response["inputs"]["correction"];
+            for metric in ["work_hours", "tokens", "usd"] {
+                let term = cohort(correction, "medium", metric);
+                assert_eq!(term["n"], 8, "{metric}: {term}");
+                assert_eq!(term["applied"], true, "{metric}: {term}");
+            }
+            let bias = cohort(correction, "medium", "work_hours")["bias"]
+                .as_f64()
+                .unwrap();
+            assert!(
+                (bias - 4.0_f64.ln()).abs() < 0.05,
+                "expected bias ln(4) from -12d first not-started forecast, got {bias}"
+            );
+            let medium_p50 = prediction(&response, &pending)["work_hours"]["p50"]
+                .as_f64()
+                .unwrap();
+            assert!(
+                (3.5..4.5).contains(&medium_p50),
+                "corrected medium p50 must reflect pre-60-row evidence, got {medium_p50}"
+            );
+        },
+    );
+}
+
+/// The windowed read loads at most one row per `(task_id, complexity)`'s
+/// earliest not-started forecast before the newest 60 rows, and caps those
+/// additional window rows at 240 (newest first).
+#[test]
+fn scored_window_load_is_bounded_by_first_not_started_and_row_cap() {
+    isolated(
+        "backlog_correction::scored_window_load_is_bounded_by_first_not_started_and_row_cap",
+        || {
+            // Part A: 10 pre-recent rows carrying the same task add only 1
+            // row (its earliest not-started snapshot) to the newest 60.
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            for _ in 0..5 {
+                completed(&fixture, now - Duration::days(1));
+            }
+            let done_at = now - Duration::days(2);
+            let done_task = completed_work(&fixture, done_at, TaskComplexity::Medium, 4);
+            retimestamp_invocation(&fixture, &done_task, done_at - Duration::hours(1));
+
+            for hour in (1..=10).rev() {
+                record(
+                    &fixture,
+                    now - Duration::days(4) - Duration::hours(hour),
+                    25,
+                    vec![stored_task_state(&done_task, "medium", 1.0, 1.0, false)],
+                );
+            }
+            for hour in (1..=60).rev() {
+                record(&fixture, now - Duration::hours(hour), 25, Vec::new());
+            }
+
+            let server = fixture.server(false);
+            let response = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
+            ));
+            let forecasts = response["calibration"]["forecasts"].as_array().unwrap();
+            assert_eq!(
+                forecasts.len(),
+                61,
+                "10 redundant pre-recent rows should collapse to 1 earliest row plus 60 recent"
+            );
+            assert_eq!(response["calibration"]["task_level"]["hours"]["n"], 1);
+            drop(server);
+
+            // Part B: 250 distinct pre-recent first-not-started rows inside
+            // the 90-day window plus 60 recent rows cap loaded rows at
+            // 60 + 240 = 300, keeping the newest 240 window rows.
+            let fixture = Fixture::new();
+            let now = Utc::now();
+            for _ in 0..5 {
+                completed(&fixture, now - Duration::days(1));
+            }
+            let done_at = now - Duration::days(2);
+            let make_done = |count: usize| -> Vec<String> {
+                (0..count)
+                    .map(|_| {
+                        let id = completed_work(&fixture, done_at, TaskComplexity::Medium, 4);
+                        retimestamp_invocation(&fixture, &id, done_at - Duration::hours(1));
+                        id
+                    })
+                    .collect()
+            };
+            let oldest = make_done(10);
+            let newest_window = make_done(10);
+
+            for index in 0..250usize {
+                let task_id = if index < 10 {
+                    oldest[index].as_str()
+                } else if index >= 240 {
+                    newest_window[index - 240].as_str()
+                } else {
+                    ""
+                };
+                let tasks = if task_id.is_empty() {
+                    vec![stored_task_state(
+                        &format!("ORB-SYNTH-{index}"),
+                        "medium",
+                        1.0,
+                        1.0,
+                        false,
+                    )]
+                } else {
+                    vec![stored_task_state(task_id, "medium", 1.0, 1.0, false)]
+                };
+                record(
+                    &fixture,
+                    now - Duration::hours(320 - index as i64),
+                    25,
+                    tasks,
+                );
+            }
+            for hour in (1..=60).rev() {
+                record(&fixture, now - Duration::hours(hour), 25, Vec::new());
+            }
+
+            let server = fixture.server(false);
+            let response = initial_work_forecast_baseline(json_ok(
+                server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
+            ));
+            let forecasts = response["calibration"]["forecasts"].as_array().unwrap();
+            assert_eq!(
+                forecasts.len(),
+                300,
+                "310 stored rows inside 90 days must be bounded to 60 recent + 240 window"
+            );
+            assert_eq!(
+                response["calibration"]["task_level"]["hours"]["n"], 10,
+                "the newest 240 window rows keep newest_window (10) and drop oldest (10) beyond cap"
             );
         },
     );

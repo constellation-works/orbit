@@ -104,7 +104,9 @@ impl FieldCheck<'_> {
                         b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-')
                     })
             }),
-            ApplicationConstraint::Sha256(_) => value.as_str().is_some_and(is_sha256_hex),
+            ApplicationConstraint::Sha256(_) => value
+                .as_str()
+                .is_some_and(orbit_types::identity::is_lower_sha256_hex),
             ApplicationConstraint::Workspace(_) => value
                 .as_str()
                 .is_some_and(|selector| self.selects_consent_workspace(selector)),
@@ -393,13 +395,6 @@ fn admitted_text(value: &Value, max_chars: u32) -> Option<ApplicationTextDigest>
         sha256: orbit_common::security::release::sha256_hex(text.as_bytes()),
         chars: u32::try_from(chars).ok()?,
     })
-}
-
-fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Record one admission against a scope's rate limit, or refuse it when the

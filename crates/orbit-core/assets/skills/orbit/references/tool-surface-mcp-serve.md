@@ -91,7 +91,7 @@ Opt-in toolsets include:
 |---|---|---|
 | `automation` | `orbit_auto_task`, `orbit_automation_explain` | Opt-in in the operator profile (`orbit_routine_control` stays in operator default via `routines`). CLI: `orbit auto-task`, `orbit automation explain`. |
 | `codebase` | `orbit_codebase` | Opt-in in the operator profile; included in `agent` and `reader`. CLI: `orbit codebase analytics\|show\|related`. |
-| `pipelines` | `orbit_pipeline_invoke` | Opt-in in the operator profile (`orbit_workflow` and `orbit_run` stay in operator default via `dispatch`/`runs`); included in `resident`. CLI: `orbit run job`. |
+| `pipelines` | `orbit_pipeline_invoke`, `orbit_pipeline_cancel`, `orbit_config_set` | Opt-in in the operator profile and included in `resident`. CLI commands are `orbit run job` and `orbit run cancel`. |
 | `task-triage` | `orbit_task_block_triage` | Opt-in in the operator profile (`orbit_task_recover` stays in operator default via `task-repair`). CLI: `orbit tool run orbit.task.block_triage`. |
 | `ui` | `orbit_ui` | Opt-in in the operator profile; included in `agent`. |
 | `experiments` | `orbit_experiment_*` | Experiment definitions, lifecycle and readouts. |

@@ -1,8 +1,8 @@
 ---
 title: Operations as Data — Migration Cookbook
 owner: claude
-last_updated: 2026-11-26
-last_validated: 2026-11-04
+last_updated: 2026-12-03
+last_validated: 2026-12-03
 status: Accepted
 feature: operations-as-data
 doc_role: reference
@@ -210,9 +210,12 @@ keep noun-specific field rules out of the generic tool registry.
 
 If a tool routed some inputs elsewhere before dispatch (auto-task's bounded
 `list`, acknowledged `mint` and checked `update` go to desktop host actions),
-implement the noun's `GuardedModes` table in `orbit-tools`, an exhaustive match
-on the verb that returns `None` for every verb without such a mode. Every noun
-implements it; friction's returns `None` throughout. A mode whose input the
+implement the noun's `GuardedModes` table in `orbit-tools`, overriding
+`guarded_mode` with an exhaustive match on the verb that returns `None` for
+every verb without such a mode. Every noun implements the trait, but each
+method defaults to no behavior, so a noun overrides only the methods it uses
+and one with none declares an empty `impl GuardedModes for <Verb> {}` in
+`operation.rs`, as friction does. A mode whose input the
 flat spec does not describe (task's guarded creation and update) goes in
 `preempt`, which runs before `parse_input`.
 

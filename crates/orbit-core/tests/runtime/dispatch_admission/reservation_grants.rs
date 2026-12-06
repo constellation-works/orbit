@@ -1,10 +1,12 @@
 //! A no-diff grant checks persistent holders while retaining no files.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::HostEnvironment;
 use orbit_store::contract::{
     AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
 };
+
+use super::*;
 
 fn no_diff_grants_check_frozen_claims_after_reservation_expiry() {
     let (_root, runtime, repo) = runtime();
@@ -345,7 +347,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
             .expect_err("a start of work on an overlapping claim's files is refused");
         assert_names_claim(&refusal, case);
         assert_eq!(
-            runtime.get_task(&rescued.id).unwrap().status,
+            task::get_task(&runtime, &rescued.id).unwrap().status,
             TaskStatus::Blocked,
             "{case}: a refused start leaves the task blocked"
         );
@@ -368,7 +370,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
     .expect_err("an overlapping claim refuses the pickup");
     assert_names_claim(&refusal, "a proposed pickup");
     assert_eq!(
-        runtime.get_task(&proposed.id).unwrap().status,
+        task::get_task(&runtime, &proposed.id).unwrap().status,
         TaskStatus::Backlog
     );
     let message = refusal.to_string();
@@ -389,8 +391,7 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
             ..Seed::default()
         },
     );
-    let start_refusal = runtime
-        .start_task(&candidate.id, None, None)
+    let start_refusal = task::start_task(&runtime, &candidate.id, None, None)
         .expect_err("start_task must be refused when footprint overlaps an active claim");
     assert_names_claim(&start_refusal, "a drain-side start");
 
@@ -407,11 +408,10 @@ fn closing_rescued_blocked_task_through_the_task_tool_succeeds_without_force_whi
         let written = as_operator(&runtime, "orbit.task.update", input);
         assert_eq!(written["status"], status, "{written}");
     }
-    let closed = runtime.get_task(&rescued.id).unwrap();
+    let closed = task::get_task(&runtime, &rescued.id).unwrap();
     assert_eq!(closed.execution_summary, summary);
     assert!(
-        !runtime
-            .get_task_history(&rescued.id)
+        !task::get_task_history(&runtime, &rescued.id)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "started" || entry.event == "forced"),
@@ -498,8 +498,7 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         "the fixture checkout binding must exist to unbind it"
     );
 
-    let refusal = runtime
-        .start_task(&proposed.id, None, None)
+    let refusal = task::start_task(&runtime, &proposed.id, None, None)
         .expect_err("a start write without a checkout binding is a typed store error");
     assert!(
         matches!(refusal, OrbitError::Store(_)),
@@ -526,7 +525,7 @@ fn proposed_pickup_preserves_typed_store_error_when_start_write_fails_after_appr
         "partial approval and recovery must be explicit: {message}"
     );
     assert_eq!(
-        runtime.get_task(&proposed.id).unwrap().status,
+        task::get_task(&runtime, &proposed.id).unwrap().status,
         TaskStatus::Backlog,
         "the approval write commits before the typed start failure"
     );

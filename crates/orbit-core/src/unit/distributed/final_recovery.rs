@@ -4,20 +4,25 @@
 //! A follower never writes its owner's task: its leaf's final recovery only
 //! records a decision, and the leaf's failure settlement carries it here. The
 //! owner applies it through the same deterministic applier a local run uses,
-//! with its own checkout, its own base branch and review-level completion — a
-//! claimed handoff never completes past review without the owner's approval,
-//! so neither does a recovered one.
+//! with its own checkout, its configured delivery base and review-level
+//! completion — a claimed handoff never completes past review without the
+//! owner's approval, so neither does a recovered one. PR delivery judges
+//! evidence against the remote-tracking ref for the configured branch, the
+//! same ref a claim-base read resolves, so a stale local branch of that name
+//! is not the authority and the verifier may refresh that one ref. Local
+//! delivery keeps the bare branch, which is not fetched. The owner's
+//! checkout branch is never moved.
 
 use orbit_store::contract::{
-    ClaimFinalRecovery, ClaimMutationResult, ExecutionClaim, ExecutionClaimPhase,
+    AdmissionShipContract, ClaimFinalRecovery, ClaimMutationResult, ExecutionClaim,
+    ExecutionClaimPhase,
 };
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::FinalRecoveryDecision;
 
 use crate::OrbitRuntime;
-use crate::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryRequest, FinalRecoveryRequeueBound,
-};
+use crate::app::task;
+use crate::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest, FinalRecoveryRequeueBound};
 
 /// Apply `final_recovery` after `result` settled `claim` as failed.
 ///
@@ -69,16 +74,17 @@ fn try_apply_settled_final_recovery(
         // A legacy receipt cannot prove which failed revision it owns.
         return Ok(());
     };
-    let task = rt.get_task(&claim.task_id)?;
+    let task = task::get_task(rt, &claim.task_id)?;
     if task.status != TaskStatus::Blocked {
         return Ok(());
     }
+    let ship = super::contract::owner_ship_contract(rt);
     let request = FinalRecoveryRequest {
         task_id: claim.task_id.clone(),
         run_id: final_recovery.run_id.clone(),
         observed: observed.clone(),
         repo_root: rt.paths().repo_root.clone(),
-        base_ref: super::contract::owner_ship_contract(rt).base_branch,
+        base_ref: claimed_recovery_base_ref(&ship)?,
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: FinalRecoveryRequeueBound::default(),
     };
@@ -88,7 +94,7 @@ fn try_apply_settled_final_recovery(
         .map_err(|error| {
             orbit_common::OrbitError::Execution(format!("encode decision: {error}"))
         })?;
-    let outcome = rt.apply_final_recovery(&request, Some(&output))?;
+    let outcome = task::apply_final_recovery(rt, &request, Some(&output))?;
     tracing::info!(
         target: "orbit.distributed.final_recovery",
         task_id = claim.task_id.as_str(),
@@ -98,4 +104,32 @@ fn try_apply_settled_final_recovery(
         "claimed leaf final recovery applied",
     );
     Ok(())
+}
+
+/// The ref the shared verifier should judge this owner's evidence against.
+///
+/// Same spelling as a claim-base read: the remote-tracking ref
+/// `refs/remotes/origin/` plus the branch when the ship contract resolves PR
+/// delivery, and the bare branch for local delivery. A leading `origin/` on
+/// the configured branch names that branch, not a second remote. An empty or
+/// option-like branch, or a ship mode this contract does not resolve, is
+/// refused here, so this caller never fetches an arbitrary ref and never
+/// moves the checkout.
+fn claimed_recovery_base_ref(
+    ship: &AdmissionShipContract,
+) -> Result<String, orbit_common::OrbitError> {
+    let base = ship.base_branch.trim();
+    let branch = base.strip_prefix("origin/").unwrap_or(base).trim();
+    if branch.is_empty() || branch.starts_with('-') {
+        return Err(orbit_common::OrbitError::Execution(format!(
+            "invalid claim base branch: {base}"
+        )));
+    }
+    match ship.mode.as_str() {
+        "pr" => Ok(format!("refs/remotes/origin/{branch}")),
+        "local" => Ok(branch.to_string()),
+        mode => Err(orbit_common::OrbitError::Execution(format!(
+            "unsupported claim ship mode: {mode}"
+        ))),
+    }
 }

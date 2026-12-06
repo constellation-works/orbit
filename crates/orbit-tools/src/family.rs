@@ -325,25 +325,22 @@ fn action_required_fields(member: &FamilyMember) -> Vec<(String, String)> {
 
 /// A spoke broker sends `orbit.task.artifact.put` a path-free `artifacts`
 /// payload that the public schema does not declare; the handler checks it.
-pub(crate) fn is_preloaded_artifact_payload(operation: &str, input: &Value) -> bool {
+pub fn is_preloaded_artifact_payload(operation: &str, input: &Value) -> bool {
     operation == "orbit.task.artifact.put" && input.get("artifacts").is_some()
 }
 
-/// Resolve a call to `family` into its operation and the operation's input:
-/// check the action, drop `action` and hand `mode` back as the operation's
-/// own `action`. The fields the action requires are checked when its
-/// operation runs ([`check_family_action_fields`]), after authorization.
-pub(crate) fn resolve_family_input(
+/// Check that `input` for `family` is an object carrying a known `action`,
+/// returning that action's [`ToolFamilyAction`].
+pub(crate) fn validate_family_action_value(
     family: &'static ToolFamily,
-    members: &[FamilyMember],
-    mut input: Value,
-) -> Result<(&'static str, Value), OrbitError> {
+    input: &Value,
+) -> Result<&'static ToolFamilyAction, OrbitError> {
     let name = family.name;
     let object = input
-        .as_object_mut()
+        .as_object()
         .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` arguments must be an object")))?;
-    let selected = match object.remove(TOOL_ACTION_FIELD) {
-        Some(Value::String(action)) => action,
+    let selected = match object.get(TOOL_ACTION_FIELD) {
+        Some(Value::String(action)) => action.trim(),
         None | Some(Value::Null) => {
             return Err(OrbitError::InvalidInput(format!(
                 "`{name}` requires `{TOOL_ACTION_FIELD}`: one of {}",
@@ -357,11 +354,7 @@ pub(crate) fn resolve_family_input(
             )));
         }
     };
-    let selected = selected.trim();
-    let Some(member) = members
-        .iter()
-        .find(|member| member.action.action == selected)
-    else {
+    family.action(selected).ok_or_else(|| {
         // Reads of a family's records are not family actions; name the search
         // that serves them, so a refused read is retried through it.
         let recovery_hint = match (name, selected) {
@@ -376,11 +369,51 @@ pub(crate) fn resolve_family_input(
             }
             _ => "",
         };
-        return Err(OrbitError::InvalidInput(format!(
+        OrbitError::InvalidInput(format!(
             "unknown `{name}` action `{selected}`; expected one of {}{recovery_hint}",
             family.action_names(),
-        )));
+        ))
+    })
+}
+
+/// Validate the `action` field before task-id routing for task families.
+/// Other families are checked after workspace routing when their operation is
+/// resolved, preserving their advertised selector refusal.
+pub fn validate_family_action(name: &str, input: &Value) -> Result<(), OrbitError> {
+    let Some(family) = tool_family(name) else {
+        return Ok(());
     };
+    if !matches!(family.name, "orbit.task.recover" | "orbit.task.artifact") {
+        return Ok(());
+    }
+    validate_family_action_value(family, input).map(|_| ())
+}
+
+/// Resolve a call to `family` into its operation and the operation's input:
+/// check the action, drop `action` and hand `mode` back as the operation's
+/// own `action`. The fields the action requires are checked when its
+/// operation runs ([`check_family_action_fields`]), after authorization.
+pub(crate) fn resolve_family_input(
+    family: &'static ToolFamily,
+    members: &[FamilyMember],
+    mut input: Value,
+) -> Result<(&'static str, Value), OrbitError> {
+    let selected_action = validate_family_action_value(family, &input)?;
+    let selected = selected_action.action;
+    let name = family.name;
+    let member = members
+        .iter()
+        .find(|member| member.action.action == selected)
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "unknown `{name}` action `{selected}`; expected one of {}",
+                family.action_names(),
+            ))
+        })?;
+    let object = input
+        .as_object_mut()
+        .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` arguments must be an object")))?;
+    object.remove(TOOL_ACTION_FIELD);
     let action = member.action;
     // `mode` is the operation's own `action` where it takes one, or an
     // operation field of that name (ship's `pr` or `local`).

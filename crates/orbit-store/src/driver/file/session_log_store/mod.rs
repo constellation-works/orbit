@@ -8,13 +8,14 @@
 //! `repository/session_log.rs`'s.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_bytes, sync_parent_dir};
+use orbit_common::fs::io::{
+    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, atomic_write_bytes,
+    sync_parent_dir,
+};
 use orbit_common::fs::open_read_only_no_follow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-
-use crate::fs::lock::{FileLockGuard, acquire_exclusive};
 
 const LOG_FILE_NAME: &str = "session-log.jsonl";
 const LOCK_FILE_NAME: &str = ".session-log.jsonl.lock";
@@ -41,7 +42,12 @@ impl SessionLogDir {
 
     /// Hold the session-log lock for `purpose` until the guard drops.
     pub(crate) fn lock(&self, purpose: &str) -> Result<FileLockGuard, OrbitError> {
-        acquire_exclusive(&self.orbit_dir.join(LOCK_FILE_NAME), purpose)
+        acquire_exclusive_file_lock(
+            &self.orbit_dir.join(LOCK_FILE_NAME),
+            purpose,
+            FileLockOptions::default(),
+        )
+        .map_err(OrbitError::from)
     }
 
     /// The log's bytes; an absent log reads as empty. Refuses a symlink or a
@@ -118,14 +124,9 @@ fn open_log_for_write(path: &Path, options: &mut OpenOptions) -> Result<File, Or
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.mode(0o600);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
+    crate::driver::file::apply_no_follow_flags(options);
     let file = options
         .open(path)
         .map_err(|error| OrbitError::Io(format!("open {}: {error}", path.display())))?;

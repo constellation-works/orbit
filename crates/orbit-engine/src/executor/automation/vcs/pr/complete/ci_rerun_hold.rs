@@ -7,12 +7,25 @@
 //! [`CI_RERUN_HOLD_SECONDS`] on one head, or on the completion's last poll,
 //! the hold expires: the failed checks go to the ordinary repair path, whose
 //! own base and evidence gates admit a repair or stop with a reason.
+//!
+//! [`CiRerunHold::recover`] drives one poll's planner run, or the no-edit
+//! rerun's failure and its one base-inherited refresh [ORB-26860], into a
+//! hold transition.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
+use std::ops::ControlFlow;
 
-use super::super::auto_fix::{AutoFix, record_base_path};
-use crate::context::RunLifecycle;
+use super::poll_context::PollContext;
+use super::poll_state::RefreshState;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
+use crate::executor::automation::vcs::pr::auto_fix::{
+    AutoFix, CiRerunRecovery, InheritedRefresh, hold_auto_fix_stop, record_base_path,
+    recover_ci_rerun, refresh_inherited_failure, stopped,
+};
+use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 /// How long one head may hold on the CI rerun planner before its failed
 /// checks go to the repair path.
@@ -159,5 +172,150 @@ impl CiRerunHold {
             *expired = true;
         }
         Ok(false)
+    }
+
+    /// Run the CI rerun planner, or take the no-edit rerun's failure, and
+    /// advance the hold. `Break` repolls; `Continue` carries whether the
+    /// hold waits.
+    pub(super) fn recover<H>(
+        &mut self,
+        context: &PollContext<'_, '_, H>,
+        diagnostic: &mut Option<CiRerunDiagnostic>,
+        refresh: &mut RefreshState,
+        auto_fix: &AutoFix,
+        status: &PullRequestStatus,
+        conflict_rerun_failure: Option<String>,
+    ) -> Result<ControlFlow<(), bool>, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    {
+        let (scope, budget) = (context.scope, context.budget);
+        let retry = match conflict_rerun_failure {
+            Some(reason) => Ok(CiRerunRecovery::NoEditRerunFailed(reason)),
+            None => recover_ci_rerun(
+                scope.host,
+                scope.pull(auto_fix, status),
+                budget.deadline_ms,
+                true,
+                diagnostic,
+            ),
+        };
+        let waited_seconds = budget.waited_seconds;
+        let last_poll = budget.last_poll();
+        let held_reason: String;
+        let outcome = match &retry {
+            Ok(CiRerunRecovery::BackingOff(reason)) => {
+                CiRerunRecoveryOutcome::BackingOff(reason.as_str())
+            }
+            Ok(CiRerunRecovery::Waiting(reason) | CiRerunRecovery::ReservedWaiting(reason)) => {
+                CiRerunRecoveryOutcome::Waiting(reason.as_str())
+            }
+            Ok(CiRerunRecovery::Retried) => CiRerunRecoveryOutcome::Retried,
+            Ok(CiRerunRecovery::NotEligible) => CiRerunRecoveryOutcome::NotEligible,
+            Ok(CiRerunRecovery::Stopped(reason)) => {
+                CiRerunRecoveryOutcome::Stopped(reason.as_str())
+            }
+            Ok(CiRerunRecovery::Held { refusal, reason }) => CiRerunRecoveryOutcome::Held {
+                refusal: *refusal,
+                reason: reason.as_str(),
+            },
+            // [ORB-26860] The no-edit rerun failed again: refresh a
+            // base-inherited failure's head once, or hold.
+            Ok(CiRerunRecovery::NoEditRerunFailed(reason)) => {
+                match self.refresh_after_failed_rerun(context, refresh, auto_fix, status, reason)? {
+                    ControlFlow::Break(()) => return Ok(ControlFlow::Break(())),
+                    ControlFlow::Continue(reason) => {
+                        held_reason = reason;
+                        CiRerunRecoveryOutcome::Held {
+                            refusal: DeliveryRefusal::RepairDispatched,
+                            reason: held_reason.as_str(),
+                        }
+                    }
+                }
+            }
+            Err(error) => match diagnostic
+                .as_ref()
+                .and_then(|diagnostic| diagnostic.throttled_log_read(error))
+            {
+                Some(deferred) => {
+                    let _ = self.apply_recovery(
+                        scope.host,
+                        auto_fix,
+                        status.head_sha.as_deref(),
+                        CiRerunRecoveryOutcome::ThrottledReadDeferred,
+                        waited_seconds,
+                        last_poll,
+                    )?;
+                    context.repoll_after_throttled_read(auto_fix, &deferred)?;
+                    return Ok(ControlFlow::Break(()));
+                }
+                None => {
+                    // The existing evidence/hold route retains its typed
+                    // refusal and any recorded base inheritance. A failed
+                    // planner read grants no CI mutation permission.
+                    tracing::debug!(
+                        %error,
+                        "CI retry read deferred to existing check evidence gates"
+                    );
+                    CiRerunRecoveryOutcome::ReadFailed
+                }
+            },
+        };
+        let pr_number = scope.pr_number;
+        match self.apply_recovery(
+            scope.host,
+            auto_fix,
+            status.head_sha.as_deref(),
+            outcome,
+            waited_seconds,
+            last_poll,
+        )? {
+            CiRerunHoldStep::Hold(holds) => Ok(ControlFlow::Continue(holds)),
+            CiRerunHoldStep::Stop(reason) => Err(stopped(pr_number, &reason)),
+            CiRerunHoldStep::HoldRefused { refusal, reason } => {
+                Err(hold_auto_fix_stop(stopped(pr_number, &reason), refusal))
+            }
+            CiRerunHoldStep::PreserveHold => Ok(ControlFlow::Continue(false)),
+        }
+    }
+
+    /// [ORB-26860] Refresh the head once when the failure `rerun_failure`
+    /// names is base-inherited. `Continue` holds as `RepairDispatched` with
+    /// the reason why not.
+    fn refresh_after_failed_rerun<H>(
+        &mut self,
+        context: &PollContext<'_, '_, H>,
+        refresh: &mut RefreshState,
+        auto_fix: &AutoFix,
+        status: &PullRequestStatus,
+        rerun_failure: &str,
+    ) -> Result<ControlFlow<(), String>, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+    {
+        let scope = context.scope;
+        match refresh_inherited_failure(
+            scope.host,
+            scope.pull(auto_fix, status),
+            rerun_failure,
+            context.budget.deadline_ms,
+        )? {
+            InheritedRefresh::Refreshed { from, to } => {
+                tracing::info!(
+                    pr_number = scope.pr_number,
+                    from = %from,
+                    to = %to,
+                    "pr_complete: refreshed a base-inherited failure's head to its base tip"
+                );
+                refresh.inherited_attempted = true;
+                self.clear();
+                Ok(ControlFlow::Break(()))
+            }
+            InheritedRefresh::Deferred(deferred) => {
+                context.repoll_after_throttled_read(auto_fix, &deferred)?;
+                Ok(ControlFlow::Break(()))
+            }
+            InheritedRefresh::Hold(reason) => Ok(ControlFlow::Continue(reason)),
+        }
     }
 }

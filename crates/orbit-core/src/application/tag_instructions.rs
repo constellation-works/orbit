@@ -11,22 +11,50 @@ use orbit_common::OrbitError;
 use orbit_config::TagInstructionSetting;
 use orbit_store::contract::AdmissionShipContract;
 use orbit_types::workflow::{
-    CapturedTagInstructions, ExperimentActivityOverlay, MAX_TAG_INSTRUCTION_PROMPT_BYTES,
-    PilotNoteAuditRecord, PilotNotesResolution, TAG_INSTRUCTIONS_SCHEMA_VERSION,
-    TASK_PILOT_ACTIVITY, TagInstruction, TagInstructionError, TagInstructionRefusal,
-    TagInstructionRole, TagInstructionSource, select_tag_instructions,
+    CapturedTagInstructions, ExperimentActivityOverlay, PilotNoteAuditRecord, PilotNotesResolution,
+    TAG_INSTRUCTIONS_SCHEMA_VERSION, TASK_PILOT_ACTIVITY, TagInstruction, TagInstructionError,
+    TagInstructionRefusal, TagInstructionRole, TagInstructionSource,
+    check_tag_instruction_prompt_budget, select_tag_instructions_uncapped,
 };
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::runtime::assets::DEFAULT_TAG_INSTRUCTIONS;
+use crate::app::task;
 use crate::runtime::run_input::singular_task_id_from_input;
 
 // Compatibility shim: the commit-pinned readers moved to
 // `task::base_revision` so task code no longer routes through this module.
 // Retire it by re-pointing the remaining importers (experiment overlays)
 // at the new home in a follow-up.
-pub(crate) use crate::application::task::base_revision::{commit_at, read_blob_at};
+pub(crate) use crate::app::task::{commit_at, read_blob_at};
+
+/// Orbit's shipped tag instructions: the tag (normalized), the role it
+/// addresses and its text. A `[workflow.tag_instructions]` file for the same
+/// tag and role replaces one, and `false` there disables it. Embedded, not
+/// seeded, so every host of one Orbit version ships the same text. Private to
+/// this module, beside the only resolver and capture that read it.
+const DEFAULT_TAG_INSTRUCTIONS: &[(&str, TagInstructionRole, &str)] = &[
+    (
+        "no-diff-expected",
+        TagInstructionRole::Implement,
+        include_str!("../../assets/tag_instructions/no-diff-expected/implement.md"),
+    ),
+    (
+        "skip-validation",
+        TagInstructionRole::Implement,
+        include_str!("../../assets/tag_instructions/skip-validation/implement.md"),
+    ),
+    (
+        "ui",
+        TagInstructionRole::Implement,
+        include_str!("../../assets/tag_instructions/ui/implement.md"),
+    ),
+    (
+        "ui",
+        TagInstructionRole::Review,
+        include_str!("../../assets/tag_instructions/ui/review.md"),
+    ),
+];
 
 /// Most instruction text one claim receipt captures. An entry past it is
 /// captured as a refusal, so the leaf refuses a task it applies to rather
@@ -174,15 +202,14 @@ impl OrbitRuntime {
         let Some(task_id) = singular_task_id_from_input(input) else {
             return Ok(Vec::new());
         };
-        let tags = self
-            .get_task(task_id)
+        let tags = task::get_task(self, task_id)
             .map_err(TagInstructionFailure::Store)?
             .tags;
         let selected = match self.claimed_tag_instructions() {
-            Some(captured) => captured.select(&tags, role),
+            Some(captured) => captured.select_uncapped(&tags, role),
             None => {
-                let mut revision = LazyRevision::new(|| self.run_base_revision(run_id));
-                select_tag_instructions(&tags, role, |tag| {
+                let mut revision = LazyRevision::new(|| task::run_base_revision(self, run_id));
+                select_tag_instructions_uncapped(&tags, |tag| {
                     self.resolve_tag_instruction(tag, role, &mut revision)
                 })
             }
@@ -396,18 +423,6 @@ fn with_experiment_instructions(
             .iter()
             .filter_map(|overlay| overlay.instruction.clone()),
     );
-    let bytes = selected
-        .iter()
-        .map(|instruction| instruction.text.len())
-        .sum::<usize>();
-    if bytes > MAX_TAG_INSTRUCTION_PROMPT_BYTES {
-        return Err(TagInstructionFailure::Refused(
-            TagInstructionError::PromptTooLarge {
-                role: role.as_str(),
-                bytes,
-                limit: MAX_TAG_INSTRUCTION_PROMPT_BYTES,
-            },
-        ));
-    }
+    check_tag_instruction_prompt_budget(role, &selected).map_err(TagInstructionFailure::Refused)?;
     Ok(selected)
 }

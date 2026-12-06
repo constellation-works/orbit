@@ -36,12 +36,16 @@ jobs:
             exit 1
           fi
 
+          # Keep the read-only Actions token out of child environments and argv.
+          # curl reads its Authorization header from the config on stdin.
+          export -n GITHUB_TOKEN
           tag_path="$(jq -rn --arg value "$RELEASE_TAG" '$value | @uri')"
           request_json() {
-            curl --fail --location --silent --show-error \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $GITHUB_TOKEN" \
-              "$1"
+            printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
+              curl --fail --location --silent --show-error \
+                --config - \
+                --header "Accept: application/vnd.github+json" \
+                "$1"
           }
 
           release_json="$(request_json "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$tag_path")"
@@ -137,31 +141,71 @@ jobs:
           ./mcp-publisher validate server.json >/dev/null
           echo "MCP Registry metadata validated"
 
+      # The dedicated PAT reaches only the next two steps, as an Actions step
+      # environment variable. Each script takes it out of the child environment
+      # (`export -n`) and hands it over privately: curl reads from stdin for
+      # both the membership header and registry exchange body.
+      # It never appears in a child environment or process argument.
       - name: Require an active constellation-works administrator membership
         shell: bash
         env:
           MCP_REGISTRY_PAT_TOKEN: ${{ secrets.MCP_REGISTRY_PAT_TOKEN }}
         run: |
           set -euo pipefail
+          export -n MCP_REGISTRY_PAT_TOKEN
 
           if [[ -z "${MCP_REGISTRY_PAT_TOKEN:-}" ]]; then
             echo "MCP_REGISTRY_PAT_TOKEN is required; select constellation-works and grant Organization permissions: Members read" >&2
             exit 1
           fi
+          token_pattern='^[A-Za-z0-9_.=+/~-]+$'
+          if [[ ! "$MCP_REGISTRY_PAT_TOKEN" =~ $token_pattern ]]; then
+            echo "MCP_REGISTRY_PAT_TOKEN is not a GitHub token; replace the dedicated secret" >&2
+            exit 1
+          fi
+
+          # printf is a shell builtin and curl reads the header from stdin, so
+          # the token is in no process argument.
+          github_get() {
+            printf 'header = "Authorization: Bearer %s"\n' "$MCP_REGISTRY_PAT_TOKEN" |
+              curl --fail --location --silent --show-error \
+                --config - \
+                --header "Accept: application/vnd.github+json" \
+                "$1"
+          }
+
+          membership_lookup_failed() {
+            echo "GitHub membership lookup failed; verify the dedicated token is valid and has Organization permissions: Members read" >&2
+            exit 1
+          }
 
           page=1
           membership=''
           while :; do
-            response="$(curl --fail --location --silent --show-error \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $MCP_REGISTRY_PAT_TOKEN" \
-              "https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=$page")"
-            selected="$(jq -c '[.[] | select(.organization.login == "constellation-works") | {state, role}]' <<<"$response")"
+            if ! response="$(github_get "https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=$page" 2>/dev/null)"; then
+              membership_lookup_failed
+            fi
+            if ! selected="$(jq -ce '
+              if type != "array" then error("expected membership array") else
+                [.[] | select((.organization | type == "object") and .organization.login == "constellation-works") | {state, role}]
+              end
+            ' <<<"$response" 2>/dev/null)"; then
+              membership_lookup_failed
+            fi
             if [[ "$selected" != '[]' ]]; then
-              membership="$selected"
+              if ! membership="$(jq -ce '
+                if length == 1 and
+                   (.[0].state | type == "string" and length > 0) and
+                   (.[0].role | type == "string" and length > 0)
+                then .
+                else error("membership fields are missing")
+                end
+              ' <<<"$selected" 2>/dev/null)"; then
+                membership_lookup_failed
+              fi
               break
             fi
-            if [[ "$(jq 'length' <<<"$response")" -lt 100 ]]; then
+            if [[ "$(jq 'length' <<<"$response" 2>/dev/null)" -lt 100 ]]; then
               break
             fi
             ((page += 1))
@@ -172,27 +216,75 @@ jobs:
             echo "MCP_REGISTRY_PAT_TOKEN needs an active constellation-works admin membership; do not broaden permissions automatically" >&2
             exit 1
           fi
-          state="$(jq -er '.[0].state' <<<"$membership")"
-          role="$(jq -er '.[0].role' <<<"$membership")"
+          state="$(jq -er '.[0].state' <<<"$membership" 2>/dev/null)" || membership_lookup_failed
+          role="$(jq -er '.[0].role' <<<"$membership" 2>/dev/null)" || membership_lookup_failed
+          case "$state" in
+            active|pending) ;;
+            *) membership_lookup_failed ;;
+          esac
+          case "$role" in
+            admin|member) ;;
+            *) membership_lookup_failed ;;
+          esac
           echo "constellation-works membership: state=$state role=$role"
           if [[ "$state" != "active" || "$role" != "admin" ]]; then
             echo "MCP_REGISTRY_PAT_TOKEN needs an active constellation-works admin membership; do not broaden permissions automatically" >&2
             exit 1
           fi
 
-      - name: Authenticate and publish
+      - name: Authenticate to the MCP Registry
         shell: bash
         env:
           MCP_REGISTRY_PAT_TOKEN: ${{ secrets.MCP_REGISTRY_PAT_TOKEN }}
         run: |
           set -euo pipefail
+          export -n MCP_REGISTRY_PAT_TOKEN
 
-          publisher_output="$(mktemp)"
-          trap 'rm -f "$publisher_output"' EXIT
-          if ! ./mcp-publisher login github --token "$MCP_REGISTRY_PAT_TOKEN" >"$publisher_output" 2>&1; then
+          token_pattern='^[A-Za-z0-9_.=+/~-]+$'
+          if [[ ! "${MCP_REGISTRY_PAT_TOKEN:-}" =~ $token_pattern ]]; then
+            echo "MCP_REGISTRY_PAT_TOKEN is required to authenticate to the MCP Registry" >&2
+            exit 1
+          fi
+
+          umask 077
+          token_dir="$HOME/.config/mcp-publisher"
+          registry_token_file="$token_dir/token.json"
+          mkdir -p "$token_dir"
+          rm -f "$registry_token_file"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          # Match the pinned publisher's GitHub exchange and token-file format.
+          # The validated PAT is JSON-safe and printf is a shell builtin.
+          if ! printf '{"github_token":"%s"}' "$MCP_REGISTRY_PAT_TOKEN" |
+            curl --fail --silent --show-error --request POST \
+              --header 'Content-Type: application/json' \
+              --header 'Accept: application/json' --data-binary @- \
+              https://registry.modelcontextprotocol.io/v0/auth/github-at >"$response_file" 2>/dev/null; then
             echo "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" >&2
             exit 1
           fi
+          # Accept exactly one exchange object, as the pinned publisher does.
+          if ! jq -sce 'if length == 1 and (.[0] | type == "object") and
+              (.[0].registry_token | type == "string" and length > 0)
+            then .[0] | {token: .registry_token, method: "github", registry: "https://registry.modelcontextprotocol.io"}
+            else empty end' \
+            "$response_file" >"$registry_token_file" 2>/dev/null; then
+            rm -f "$registry_token_file"
+            echo "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" >&2
+            exit 1
+          fi
+          echo "MCP Registry authentication completed"
+
+      # This step and the later ones hold no PAT: publication uses only the
+      # short-lived registry token stored by the login step.
+      - name: Publish the MCP Registry record
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          publisher_output="$(mktemp)"
+          registry_token_file="$HOME/.config/mcp-publisher/token.json"
+          trap 'rm -f "$publisher_output" "$registry_token_file"' EXIT
           if ! ./mcp-publisher publish server.json >"$publisher_output" 2>&1; then
             echo "MCP Registry publication failed; inspect registry availability and validated metadata" >&2
             exit 1

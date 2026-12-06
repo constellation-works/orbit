@@ -119,6 +119,13 @@
     "reason": "Helper runs the installed orbit binary (CARGO_BIN_EXE_orbit) and waits with .output() for its CLI result."
   },
   {
+    "path": "crates/orbit-cli/tests/tool/claimed_recovery_launch_sandbox.rs",
+    "function": "orbit",
+    "call": ".output()",
+    "ordinal": 0,
+    "reason": "Helper runs the installed orbit binary (CARGO_BIN_EXE_orbit) and waits with .output() for its CLI result."
+  },
+  {
     "path": "crates/orbit-cli/tests/tool/plugin_broker_sandbox.rs",
     "function": "cli_and_mcp_reach_host_backends_with_authoritative_identity",
     "call": ".output()",
@@ -217,7 +224,7 @@
     "reason": "Isolated child; the parent inspects stdout and stderr itself. Baselined raw .output()."
   },
   {
-    "path": "crates/orbit-core/src/application/task/tests/task.rs",
+    "path": "crates/orbit-core/src/app/task/tests/task.rs",
     "function": "enter_isolated_child",
     "call": ".output()",
     "ordinal": 0,
@@ -309,10 +316,10 @@
   },
   {
     "path": "crates/orbit-core/tests/runtime/worker_exit_diagnostic.rs",
-    "function": "reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row",
+    "function": "spawn_unobserved_worker",
     "call": ".spawn()",
     "ordinal": 0,
-    "reason": "Signalled worker in its own process group via OwnedChild. The parent reads the running pid, so the child must stay alive."
+    "reason": "Signalled worker in its own process group via OwnedChild, with the run's worker log as stderr. The parent reads the running pid and signals it, so the child must stay alive."
   },
   {
     "path": "crates/orbit-core/tests/sandbox_profile_goldens.rs",
@@ -392,7 +399,7 @@
     "reason": "Isolated --exact child waited with .output(). Baselined until it moves to run_child_test."
   },
   {
-    "path": "crates/orbit-store/src/fs/tests/lock.rs",
+    "path": "crates/orbit-common/src/fs/io/tests/lock.rs",
     "function": "sigkilled_holder_releases_lock",
     "call": ".spawn()",
     "ordinal": 0,

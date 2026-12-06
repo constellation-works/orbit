@@ -39,6 +39,7 @@ pub const PLUGIN_BUILD_LOG_CAP_BYTES: usize = 1024 * 1024;
 /// How often the build directory is measured. The cap can be overshot by
 /// what a build writes in one interval.
 const SIZE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
 /// How long output is drained after the phase's process exits. A descendant
 /// that escaped the process group can hold the pipe open; it is not waited
 /// for.

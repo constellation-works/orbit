@@ -2,6 +2,7 @@
 //! drain before its stop is confirmed must not escape forced cancellation.
 
 use crate::app::run::JobRunCancelOutcome;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -29,8 +30,8 @@ use super::run::{
 use crate::OrbitRuntime;
 use crate::app::run::record::action::CancellationRequest;
 use crate::app::run::record::state_write::set_run_state_write_hook;
+use crate::app::task::TaskRecords;
 use crate::application::run_isolated_test;
-use crate::application::task::TaskRecords;
 use crate::application::test_support::{admission_receipt, admission_request};
 use crate::task_params_test_support::task_create_params;
 
@@ -317,7 +318,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
     )
     .expect("cancel task leaf");
     assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
-    let task = runtime.get_task(&task_id).expect("task after cancel");
+    let task = task::get_task(&runtime, &task_id).expect("task after cancel");
     assert_eq!(task.status, TaskStatus::Backlog);
     assert_eq!(task.plan, "Resume the candidate after cancellation");
     assert_eq!(
@@ -331,7 +332,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
         .expect("durable cancellation policy");
     assert!(!cancellation_policy.block);
     assert!(!cancellation_policy.note.is_empty());
-    let history = runtime.get_task_history(&task_id).expect("task history");
+    let history = task::get_task_history(&runtime, &task_id).expect("task history");
     let entry = history.last().expect("cancel history");
     assert_eq!(entry.event, "workflow_run_cancelled");
     assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
@@ -358,7 +359,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
     )
     .expect("cancel task leaf with block");
     assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
-    let task = runtime.get_task(&task_id).expect("blocked task");
+    let task = task::get_task(&runtime, &task_id).expect("blocked task");
     assert_eq!(task.status, TaskStatus::Blocked);
     assert_eq!(
         task.context_files,
@@ -369,7 +370,7 @@ fn operator_leaf_cancel_requeues_with_reason_by_default_and_block_preserves_lega
         .and_then(|state| state.task_cancellation_policy)
         .expect("durable cancellation policy");
     assert!(cancellation_policy.block);
-    let history = runtime.get_task_history(&task_id).expect("task history");
+    let history = task::get_task_history(&runtime, &task_id).expect("task history");
     let entry = history.last().expect("cancel history");
     assert_eq!(entry.event, "workflow_run_failed");
     assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
@@ -421,10 +422,10 @@ fn cancellation_policy_is_durable_before_the_owner_is_signalled() {
     assert_eq!(cancelled.outcome, JobRunCancelOutcome::AlreadyTerminal);
     assert_eq!(cancelled.final_state, "cancelled");
     assert_eq!(
-        runtime.get_task(&task_id).expect("task").status,
+        task::get_task(&runtime, &task_id).expect("task").status,
         TaskStatus::Backlog
     );
-    let history = runtime.get_task_history(&task_id).expect("task history");
+    let history = task::get_task_history(&runtime, &task_id).expect("task history");
     let entry = history.last().expect("cancel history");
     assert_eq!(entry.event, "workflow_run_cancelled");
     assert_eq!(entry.from_status, Some(TaskStatus::InProgress));
@@ -866,7 +867,7 @@ fn forced_pull_cancel_applies_the_operators_block_choice_to_a_stopped_leaf_and_a
             "the operator's choice reaches the stopped leaf, not a forced default"
         );
         assert_eq!(
-            runtime.get_task(&task_id.unwrap()).unwrap().status,
+            task::get_task(&runtime, &task_id.unwrap()).unwrap().status,
             expected
         );
         // The release promise is independent of the choice: the owner's claim
@@ -936,7 +937,7 @@ fn cancelled_parent_cascades_the_operators_block_choice_to_its_blocking_child() 
             JobRunState::Cancelled
         );
         assert_eq!(
-            runtime.get_task(&task_id).unwrap().status,
+            task::get_task(&runtime, &task_id).unwrap().status,
             expected,
             "the cascaded child follows block_task={block_task}"
         );

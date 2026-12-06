@@ -2,7 +2,7 @@
 type: design
 summary: "Glossary: Task Artifacts"
 tags: ["task-artifacts"]
-last_validated: 2026-11-15
+last_validated: 2026-11-30
 ---
 
 # Glossary: Task Artifacts

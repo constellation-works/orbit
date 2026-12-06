@@ -5,9 +5,8 @@
 //! different package, target, filter, revision, unknown wrapper, or
 //! build-changing flag is not that receipt, and the host runs nothing.
 
-use std::os::unix::fs::PermissionsExt;
-
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
@@ -15,6 +14,7 @@ use orbit_types::workflow::{
     ReviewCertificate, ReviewEvidenceHold, ReviewEvidenceKind, ValidationOutcome,
 };
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 
 use crate::review_before_landing::published;
 use crate::review_continuation::{attach, attach_as_operator};
@@ -133,9 +133,7 @@ fn report(fixture: &Fixture, broad: &str, requirement: &str) -> Value {
 
 fn certificate(fixture: &Fixture) -> ReviewCertificate {
     serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_GATE_ARTIFACT)
+        &task::get_task_artifact(&fixture.runtime, &fixture.task_id, REVIEW_GATE_ARTIFACT)
             .unwrap()
             .expect("the certificate is on the task")
             .content,
@@ -178,11 +176,13 @@ fn a_package_wide_lib_deferral_is_received_when_settlement_runs_that_lib_test() 
             .unwrap_or_else(|refused| panic!("{broad}: {refused}"));
         assert_eq!(settled["gate"], "passed", "{broad}: {settled}");
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .is_none(),
+            task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT
+            )
+            .unwrap()
+            .is_none(),
             "{broad}: a received host run does not hold"
         );
         let certificate = certificate(&fixture);
@@ -211,9 +211,7 @@ fn a_package_wide_lib_deferral_is_received_when_settlement_runs_that_lib_test() 
         assert!(host.passed, "{broad}: {host:?}");
         assert_eq!(host.command, requirement, "{broad}");
         let log: Value = serde_json::from_slice(
-            &fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, LOG)
+            &task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
                 .unwrap()
                 .expect("log attached")
                 .content,
@@ -235,9 +233,7 @@ fn a_package_wide_lib_deferral_is_received_when_settlement_runs_that_lib_test() 
             "{broad}: the host ran the exact library test at the final candidate: {log}"
         );
         let evidence: Value = serde_json::from_slice(
-            &fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, ARTIFACT)
+            &task::get_task_artifact(&fixture.runtime, &fixture.task_id, ARTIFACT)
                 .unwrap()
                 .expect("result attached")
                 .content,
@@ -246,7 +242,9 @@ fn a_package_wide_lib_deferral_is_received_when_settlement_runs_that_lib_test() 
         assert_eq!(evidence["outcome"], "passed", "{broad}");
         assert_eq!(evidence["command"], requirement, "{broad}");
         assert_eq!(
-            fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+            task::get_task(&fixture.runtime, &fixture.task_id)
+                .unwrap()
+                .status,
             orbit_types::task::TaskStatus::Review,
             "{broad}"
         );
@@ -363,17 +361,13 @@ fn a_package_wide_lib_deferral_is_refused_for_a_mismatched_package_target_or_fil
             certificate.host_evidence
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, LOG)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, LOG)
                 .unwrap()
                 .is_none(),
             "{why}: the host ran"
         );
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, ARTIFACT)
+            task::get_task_artifact(&fixture.runtime, &fixture.task_id, ARTIFACT)
                 .unwrap()
                 .is_none(),
             "{why}: a result was accepted"
@@ -475,12 +469,14 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
         "expected evidence hold, got: {held}"
     );
     let hold: ReviewEvidenceHold = serde_json::from_slice(
-        &fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .expect("review-evidence-hold.json attached")
-            .content,
+        &task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .expect("review-evidence-hold.json attached")
+        .content,
     )
     .unwrap();
     assert_eq!(hold.requirements.len(), 1, "{hold:?}");
@@ -492,7 +488,9 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
     assert_eq!(hold.requirements[0].command, v12);
     assert_eq!(hold.requirements[0].artifact, BROKER_ARTIFACT);
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress
     );
 
@@ -523,7 +521,9 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
     attach_as_operator(&fixture, BROKER_LOG, &log_payload);
     attach_as_operator(&fixture, BROKER_ARTIFACT, &wrong_tree_result);
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress,
         "wrong-revision evidence must not release the hold"
     );
@@ -542,7 +542,9 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
     });
     attach(&fixture, BROKER_ARTIFACT, &pinned_result);
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::InProgress,
         "unauthenticated agent evidence must not release the hold"
     );
@@ -551,7 +553,9 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
     // the hold and settles V9/V12 cleanly on fresh settlement.
     attach_as_operator(&fixture, BROKER_ARTIFACT, &pinned_result);
     assert_eq!(
-        fixture.runtime.get_task(&fixture.task_id).unwrap().status,
+        task::get_task(&fixture.runtime, &fixture.task_id)
+            .unwrap()
+            .status,
         TaskStatus::Backlog,
         "authenticated Linux evidence releases the hold"
     );
@@ -626,12 +630,14 @@ fn budgeted_library_v9_v12_pair_holds_and_settles_with_authenticated_linux_evide
         "{synth_held}"
     );
     let synth_hold: ReviewEvidenceHold = serde_json::from_slice(
-        &synth
-            .runtime
-            .get_task_artifact(&synth.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .expect("synthesized hold attached")
-            .content,
+        &task::get_task_artifact(
+            &synth.runtime,
+            &synth.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT,
+        )
+        .unwrap()
+        .expect("synthesized hold attached")
+        .content,
     )
     .unwrap();
     assert_eq!(synth_hold.requirements.len(), 1);
@@ -739,11 +745,13 @@ fn unreconciled_v9_v12_library_pairs_refuse_and_name_v9_with_runnable_route() {
         let refused = fixture.settle().expect_err(why).to_string();
         assert!(refused.contains("review_gate_blocked"), "{why}: {refused}");
         assert!(
-            fixture
-                .runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                .unwrap()
-                .is_none(),
+            task::get_task_artifact(
+                &fixture.runtime,
+                &fixture.task_id,
+                REVIEW_EVIDENCE_HOLD_ARTIFACT
+            )
+            .unwrap()
+            .is_none(),
             "{why}: unreconcilable pair must not issue a hold"
         );
         let cert = certificate(&fixture);
@@ -798,11 +806,13 @@ fn unreconciled_v9_v12_library_pairs_refuse_and_name_v9_with_runnable_route() {
         .to_string();
     assert!(refused.contains("review_gate_blocked"), "{refused}");
     assert!(
-        failed_v9
-            .runtime
-            .get_task_artifact(&failed_v9.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .is_none()
+        task::get_task_artifact(
+            &failed_v9.runtime,
+            &failed_v9.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT
+        )
+        .unwrap()
+        .is_none()
     );
 
     // Admission of arbitrary/wrapped commands in HostSandboxCommand stays refused.
@@ -1033,11 +1043,13 @@ fn integration_deferral_with_lib_requirement_skips_library_diagnostic() {
                 "{why} ({verdict}): {refused}"
             );
             assert!(
-                fixture
-                    .runtime
-                    .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-                    .unwrap()
-                    .is_none(),
+                task::get_task_artifact(
+                    &fixture.runtime,
+                    &fixture.task_id,
+                    REVIEW_EVIDENCE_HOLD_ARTIFACT
+                )
+                .unwrap()
+                .is_none(),
                 "{why} ({verdict}): must not issue a hold"
             );
             let cert = certificate(&fixture);

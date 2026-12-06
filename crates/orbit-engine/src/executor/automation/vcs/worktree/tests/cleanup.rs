@@ -1,4 +1,5 @@
 #![allow(missing_docs)]
+
 use std::fs;
 use tempfile::tempdir;
 

@@ -11,6 +11,7 @@
 
 use orbit_common::OrbitError;
 use orbit_tools::github_cli;
+use orbit_types::workflow::PullRequestAssociation;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -237,24 +238,15 @@ pub(in crate::executor::automation::vcs) struct CiJobPullRequests {
 
 impl CiJobPullRequests {
     pub(in crate::executor::automation::vcs) fn from_legacy(job: &Value) -> Self {
-        let number = |value: &Value| {
-            value
-                .as_u64()
-                .or_else(|| value["number"].as_u64())
-                .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
-        };
-        let mut numbers = Vec::new();
-        for key in ["pull_request_numbers", "pull_requests"] {
-            if let Some(list) = job[key].as_array() {
-                numbers.extend(list.iter().filter_map(number));
-            }
+        let association = PullRequestAssociation::from_record(job);
+        Self {
+            numbers: association
+                .array_aliases
+                .into_iter()
+                .chain(association.canonical)
+                .chain(association.scalar_aliases)
+                .collect(),
         }
-        for key in ["pr_number", "pull_request_number", "pr"] {
-            if let Some(number) = number(&job[key]) {
-                numbers.push(number);
-            }
-        }
-        Self { numbers }
     }
 }
 

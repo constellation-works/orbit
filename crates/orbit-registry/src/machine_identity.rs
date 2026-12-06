@@ -26,6 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The global `config.toml` this machine's `[machine]` table lives in.
 pub const CONFIG_TOML_FILE: &str = "config.toml";
+
 /// Pre-ORB-12725 identity file, kept only to name it in the refusal when it
 /// is the sole identity source.
 const LEGACY_HOST_TOML_FILE: &str = "host.toml";
@@ -224,6 +225,7 @@ pub fn load_machine_identity(global_root: &Path) -> Result<MachineIdentity, Orbi
 /// racing second create observes the identity and returns `Unchanged` instead
 /// of minting a second `machine.id`.
 pub fn ensure_machine_identity(
+    env: &orbit_common::Env,
     global_root: &Path,
     new: impl FnOnce() -> Result<NewMachineIdentity, OrbitError>,
 ) -> Result<MachineIdentityOutcome, OrbitError> {
@@ -245,7 +247,7 @@ pub fn ensure_machine_identity(
             name,
             task_prefix,
         };
-        write_machine_identity(global_root, &identity)?;
+        write_machine_identity(env, global_root, &identity)?;
         Ok(MachineIdentityOutcome::Created(identity))
     })
 }
@@ -257,16 +259,13 @@ pub fn ensure_machine_identity(
 /// run under the config write lock, so a concurrent `orbit config` write is
 /// not erased.
 fn write_machine_identity(
+    env: &orbit_common::Env,
     global_root: &Path,
     identity: &MachineIdentity,
 ) -> Result<(), OrbitError> {
     let path = config_path(global_root);
     ConfigStore::with_write_lock(&path, || {
-        let mut store = ConfigStore::open(
-            &orbit_common::Env::capture(),
-            ConfigScope::Global,
-            path.clone(),
-        )?;
+        let mut store = ConfigStore::open(env, ConfigScope::Global, path.clone())?;
         store.set_machine_identity(&identity.id, &identity.name, &identity.task_prefix)?;
         orbit_config::seed_new_machine_defaults(&mut store)?;
         store.save()

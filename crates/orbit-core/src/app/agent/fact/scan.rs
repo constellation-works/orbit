@@ -20,6 +20,7 @@ use crate::app::codebase::{
     PilotEvidence, PilotRuns, codebase_scan_with_tasks, failed_claim_settlements_of,
     landed_task_lines_changed, pilot_evidence,
 };
+use crate::app::task;
 
 /// Scan the workspace once. A task whose history or comments cannot be read
 /// keeps its envelope facts rather than failing the whole view.
@@ -65,7 +66,7 @@ pub(in crate::app::agent) fn scan(runtime: &OrbitRuntime) -> Result<AgentFacts, 
     let (tasks, telemetry, loaded_pilot_runs) = std::thread::scope(|scope| {
         let telemetry = scope.spawn(|| horizon_telemetry(runtime, horizon, computed_at));
         let pilot_load = scope.spawn(|| PilotRuns::load(runtime));
-        let tasks = runtime.list_task_metadata();
+        let tasks = task::list_task_metadata(runtime);
         let telemetry = telemetry
             .join()
             .unwrap_or_else(|_| horizon_telemetry(runtime, horizon, computed_at));

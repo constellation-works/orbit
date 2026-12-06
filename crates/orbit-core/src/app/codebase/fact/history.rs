@@ -10,6 +10,7 @@ use super::block_cause::{SettledFailure, classify_block, entry_marks_run};
 use super::scan::entered;
 use super::types::{Anchor, Block};
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// What one task's history, comments and failed claim settlements say,
 /// apart from its envelope: everything a scan otherwise rereads the bundle
@@ -53,7 +54,7 @@ impl HistoryFacts {
         )
         .entered();
         let mut complete = true;
-        let history = runtime.get_task_history(id).unwrap_or_else(|error| {
+        let history = task::get_task_history(runtime, id).unwrap_or_else(|error| {
             tracing::warn!(task_id = %id, %error, "codebase analytics: task history unreadable");
             complete = false;
             Vec::new()

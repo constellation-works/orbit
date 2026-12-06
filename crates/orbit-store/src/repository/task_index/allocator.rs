@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use super::partition_id::validate_partition_id;
 use super::queries::workspace_by_id;
 use super::store::TaskRegistryStore;
-use super::util::now_string;
 use crate::contract::AllocatorSeedOutcome;
+use crate::now_string;
 // Allocation stays refused while this row exists; only an explicit
 // [`TaskRegistryStore::seed_allocator_start`] removes it.
 use crate::driver::sqlite::task_index::HIGH_WATER_UNKNOWN_AUTHORITY;

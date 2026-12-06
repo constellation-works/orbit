@@ -45,20 +45,16 @@ mod observe;
 mod published;
 mod validation;
 
-pub use observe::CandidateCheckout;
-
-#[cfg(test)]
-mod tests;
-
 pub(super) use artifacts::import_implementation_evidence;
 pub(in crate::executor::automation) use carry::claim_candidate_carry;
 pub(super) use carry::{carry_to_durable_ref, push_candidate_ref};
-pub(super) use delivery::{delivery, slug};
+pub(super) use delivery::delivery;
 pub(in crate::executor::automation) use handoff::claim_handoff;
 pub use handoff::implementer_summary;
 pub(super) use handoff::{carries_implementer_output, require_clean_checkout};
 pub(super) use no_diff::carries_no_diff_artifacts;
 pub use no_diff::observe_no_diff_candidate;
+pub use observe::CandidateCheckout;
 pub use observe::observe_candidate;
 pub(super) use published::observe_accepted_revision;
 pub use published::{
@@ -69,3 +65,6 @@ pub(in crate::executor::automation) use validation::claim_validate;
 pub(super) use validation::{
     NO_REQUIRED_COMMANDS_NOTE, SKIPPED_LIGHT_DELIVERY, SKIPPED_NO_REQUIRED_COMMANDS,
 };
+
+#[cfg(test)]
+mod tests;

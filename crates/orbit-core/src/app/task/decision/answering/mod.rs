@@ -3,6 +3,7 @@
 mod admission;
 #[cfg(feature = "test-support")]
 pub(crate) mod answer_checkpoint;
+mod fresh;
 mod option;
 mod record;
 
@@ -11,10 +12,11 @@ mod resident;
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
 use serde_json::Value;
 
-use crate::application::task::DeferredApprovalEffects;
-use crate::application::task::TriageTarget;
+use crate::app::task::DeferredApprovalEffects;
+use crate::app::task::TriageTarget;
 
 pub(in crate::app::task) use admission::{decision_comment, ensure_request_answerable};
+pub(in crate::app::task) use fresh::{DerivedAnswer, admit_derived_answer, with_derived_answer};
 pub use record::answer_decision_request_as_human;
 pub(crate) use record::{
     answer_decision_request_as_human_with_commit_hook, answer_final_recovery_triage_as_resident,

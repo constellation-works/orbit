@@ -348,7 +348,7 @@ pub(super) fn doctor_check_stale_locks(runtime: &OrbitRuntime) -> WorkspaceDocto
     let lock_files = collect_lock_files(runtime.paths());
     let mut stale = Vec::new();
     for path in &lock_files {
-        let Some(holder) = orbit_store::read_lock_holder(path) else {
+        let Some(holder) = orbit_common::fs::io::read_file_lock_holder(path) else {
             continue;
         };
         if !process_is_alive(holder.pid) {

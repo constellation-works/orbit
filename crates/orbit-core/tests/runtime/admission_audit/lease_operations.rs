@@ -2,7 +2,6 @@
 //! show, list and check. Path leases are not configurable [ORB-22808], so each
 //! test installs the lease policy its workspace opens with.
 
-use super::tool_support::{create_context_task, invalid_input_message};
 use orbit_common::test_env::ScopedEnv;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::stored::locks::lease::{self, LeasePolicy, install_test_lease_policy};
@@ -10,6 +9,8 @@ use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::tempdir_in;
+
+use super::tool_support::{create_context_task, invalid_input_message};
 
 /// The managed-run envelope plus every variable `agent_context_declared`
 /// reads.
@@ -268,7 +269,7 @@ fn landed_facts_notify_only_matching_bases_once() {
         &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),
@@ -927,7 +928,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
     );
     let behind_id = lease_id(&behind_task);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    lease::sweep_lease_lifetimes(&runtime, deadline).unwrap();
+    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
     assert_eq!(
         lease::show(&runtime, json!({"lease_id": behind_id})).unwrap()["lease"]["state"],
         "queued",
@@ -942,7 +943,7 @@ fn hard_requests_queue_by_priority_and_age_and_are_granted_when_blockers_end() {
         },
     )
     .expect("settle the task");
-    lease::sweep_lease_lifetimes(&runtime, deadline).unwrap();
+    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
     let settled = lease::show(&runtime, json!({"lease_id": behind_id})).unwrap();
     assert_eq!(
         settled["lease"]["state"], "granted",
@@ -1122,7 +1123,7 @@ fn grant_that_closes_a_lease_cycle_refuses_the_ranked_last_expansion() {
     )
     .expect("settle the task");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    lease::sweep_lease_lifetimes(&runtime, deadline).unwrap();
+    orbit_core::runtime::task_pr_forge::sweep_lease_lifetimes(&runtime, deadline).unwrap();
 
     // The grant gives the task's path to the lease ranked ahead, which still
     // waits on the other lease's path. That closes a cycle, so the expansion

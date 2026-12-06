@@ -27,9 +27,9 @@
   });
   document.addEventListener("DOMContentLoaded", () => {
     const picker = document.getElementById("dashboard-theme");
-    picker.value = choice;
-    picker.addEventListener("change", () => {
-      choice = picker.value;
+    picker.querySelector(`input[value="${choice}"]`).checked = true;
+    picker.addEventListener("change", (event) => {
+      choice = event.target.value;
       applyTheme();
       try {
         localStorage.setItem(key, choice);

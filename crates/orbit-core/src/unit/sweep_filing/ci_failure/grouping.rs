@@ -3,11 +3,12 @@
 use orbit_engine::ci_log_signature::LineKind;
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::task::CiFailureSource;
+use orbit_types::workflow::BoundCiDiagnosticUnit;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::cluster::{FailureCluster, job_log_source};
-use super::evidence::{selected_diagnostic, valid_failure_regions};
+use super::evidence::{CapturedFailure, selected_diagnostic, selected_diagnostic_unit};
 use super::fields::value_string;
 use super::log_signature::{
     classify_log_lines, compiler_cause, error_signature, is_libtest_stdout_header,
@@ -20,23 +21,25 @@ use crate::unit::sweep_filing::digest;
 /// Preserves the order collection chose (integration head first, then release,
 /// then pull requests), so the filing cap spends itself on the heads that gate
 /// delivery.
-pub(super) fn cluster_failures(failures: &[Value]) -> Vec<FailureCluster> {
+pub(super) fn cluster_failures(failures: &[CapturedFailure]) -> Vec<FailureCluster> {
     let mut order: Vec<String> = Vec::new();
     let mut grouped: BTreeMap<String, FailureCluster> = BTreeMap::new();
 
     for failure in failures {
+        let row = &failure.row;
         // A listed-but-uninvestigated failure carries no job, step, or log —
         // only a run URL. Filing a task from it would produce a task whose
         // evidence section is empty, which is worse than reporting it as an
         // unfiled bound. `truncation` already names how many there were.
-        if failure.get("investigated").and_then(Value::as_bool) != Some(true) {
+        if row.get("investigated").and_then(Value::as_bool) != Some(true) {
             continue;
         }
-        let workflow = value_string(failure, "workflow");
-        let (job, step) = failing_job_and_step(failure);
-        let raw_excerpt = selected_diagnostic(failure)
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| value_string(failure, "log_excerpt"));
+        let workflow = value_string(row, "workflow");
+        let (job, step) = failing_job_and_step(row);
+        let selected = selected_diagnostic_unit(failure);
+        let raw_excerpt = selected
+            .map(|unit| unit.text().to_owned())
+            .unwrap_or_else(|| value_string(row, "log_excerpt"));
         let log_excerpt = strip_ansi_sequences(&raw_excerpt);
         let signature = error_signature(&log_excerpt, &step);
         let test_names = failure_test_names(failure);
@@ -46,11 +49,14 @@ pub(super) fn cluster_failures(failures: &[Value]) -> Vec<FailureCluster> {
         } else {
             format!("test:{test_identity}:{}", signature.text)
         };
-        let tested_commit = tested_commit(failure);
+        let tested_commit = tested_commit(row);
 
-        let regions = valid_failure_regions(&failure["diagnostic_unit"]);
+        let regions = selected.and_then(BoundCiDiagnosticUnit::as_failure_regions);
         // Partial command retention cannot prove an exhaustive compiler set.
-        let compiler_cause = (!regions).then(|| compiler_cause(&log_excerpt)).flatten();
+        let compiler_cause = regions
+            .is_none()
+            .then(|| compiler_cause(&log_excerpt))
+            .flatten();
         let legacy_key = (compiler_cause.is_some() || !test_identity.is_empty()).then(|| {
             let lines = classify_log_lines(&log_excerpt);
             let legacy = legacy_signature(&lines, &step);
@@ -90,29 +96,27 @@ pub(super) fn cluster_failures(failures: &[Value]) -> Vec<FailureCluster> {
                 legacy_keys: BTreeSet::new(),
                 signature_is_step_fallback: signature.step_fallback,
                 log_excerpt,
-                failure_region_note: regions.then(|| {
-                    let unit = &failure["diagnostic_unit"];
+                failure_region_note: regions.map(|regions| {
                     // Same marker diagnostic.rs emits. Absent, the sentence
                     // below is unchanged from the pre-cut note.
-                    let cut = unit["text"]
-                        .as_str()
-                        .is_some_and(|text| text.contains("[... output block cut;"));
-                    let cut_sentence = if cut {
+                    let cut_sentence = if regions.has_cut_block() {
                         " A block cut short of its end is marked in the text and is not complete context."
                     } else {
                         ""
                     };
                     format!(
                         "_Failure regions from a completely scanned command; the full command was not retained. {} of {} source bytes omitted, including {} assertion payload bytes. All {} recognized failure anchors and bounded context are retained (64 KiB selection limit).{cut_sentence}_\n\n",
-                        unit["omitted_bytes"], unit["command_bytes"],
-                        unit["assertion_payload_omitted_bytes"], unit["failure_anchor_count"],
+                        regions.omitted_bytes,
+                        regions.command_bytes,
+                        regions.assertion_payload_omitted_bytes,
+                        regions.failure_anchor_count,
                     )
                 }),
-                log_truncated: failure
+                log_truncated: row
                     .get("log_truncated")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
-                log_source_job: job_log_source(failure),
+                log_source_job: job_log_source(row),
                 runs: Vec::new(),
                 sources: Vec::new(),
             }
@@ -128,7 +132,7 @@ pub(super) fn cluster_failures(failures: &[Value]) -> Vec<FailureCluster> {
         if per_job_key != cluster.failure_key {
             cluster.legacy_keys.insert(per_job_key);
         }
-        cluster.sources.push(failure_source(failure));
+        cluster.sources.push(failure_source(row));
         cluster.runs.push(failure.clone());
     }
 
@@ -172,17 +176,18 @@ pub(super) fn tested_commit(failure: &Value) -> String {
 /// collector field. These are intentionally separate from the normalized
 /// error signature: a manual task may name the test without copying the CI
 /// wrapper labels or the exact diagnostic wording.
-pub(super) fn failure_test_names(failure: &Value) -> Vec<String> {
+pub(super) fn failure_test_names(failure: &CapturedFailure) -> Vec<String> {
+    let row = &failure.row;
     let mut names = BTreeSet::new();
     for key in ["test_name", "failing_test", "failed_test"] {
-        if let Some(name) = failure.get(key).and_then(Value::as_str)
+        if let Some(name) = row.get(key).and_then(Value::as_str)
             && !name.trim().is_empty()
         {
             names.insert(name.trim().to_string());
         }
     }
     for key in ["test_names", "failing_tests", "failed_tests"] {
-        if let Some(values) = failure.get(key).and_then(Value::as_array) {
+        if let Some(values) = row.get(key).and_then(Value::as_array) {
             names.extend(
                 values
                     .iter()
@@ -196,7 +201,7 @@ pub(super) fn failure_test_names(failure: &Value) -> Vec<String> {
 
     let log = selected_diagnostic(failure)
         .map(ToOwned::to_owned)
-        .unwrap_or_else(|| value_string(failure, "log_excerpt"));
+        .unwrap_or_else(|| value_string(row, "log_excerpt"));
     let log = strip_ansi_sequences(&log);
     let mut after_failures_header = false;
     for (kind, line) in classify_log_lines(&log) {

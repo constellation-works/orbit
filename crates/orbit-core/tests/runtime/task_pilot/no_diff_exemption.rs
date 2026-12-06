@@ -4,7 +4,8 @@
 
 use orbit_common::TaskPilotRefusalCode;
 use orbit_core::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::workflow::JobRunTrigger;
 
 use super::admission::{assert_admission, assess_disposition, hu, task_at_status, to_backlog};
@@ -14,17 +15,16 @@ use super::*;
 const EXEMPT_TAGS: [&str; 3] = ["no-diff-expected", "no-diff-needed", "no-pilot"];
 
 fn tag(workspace: &Workspace, task: &Task, tag: &str) {
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                tags: Some(vec![tag.into()]),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            tags: Some(vec![tag.into()]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
 }
 
 fn pilot_runs(workspace: &Workspace) -> usize {
@@ -171,8 +171,8 @@ fn gaining_a_no_diff_tag_clears_the_pilot_hold_and_warning() {
     let task = workspace.task("warned");
     apply_explicit_pilot_assessment(&workspace, &task, true);
     let warnings = |workspace: &Workspace| {
-        let task = workspace.runtime.get_task(&task.id).unwrap();
-        let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+        let task = task::get_task(&workspace.runtime, &task.id).unwrap();
+        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
         orbit_core::app::task::task_pilot_warning_findings(
             &workspace.runtime,
             &task,

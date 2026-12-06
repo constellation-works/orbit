@@ -2,14 +2,14 @@
 
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_registry::workspace_registry::WorkspaceListRow;
 use orbit_types::tool::{
     McpToolAnnotations, McpToolDefinition, McpToolDefinitionError, McpToolScope, ToolParam,
     ToolSchema, validate_mcp_tool_definitions,
 };
-use orbit_types::workspace::{Workspace, WorkspaceRegistry, WorkspaceStatus, redact_git_remote};
+use orbit_types::workspace::{Workspace, WorkspaceStatus, redact_git_remote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 /// Private wire name used by the federated mux to inspect every local checkout.
 ///
@@ -68,14 +68,11 @@ impl HostFacts {
         })
     }
 
-    fn envelope(&self, workspaces: Vec<&Workspace>) -> Value {
+    fn envelope<'a>(&self, rows: impl Iterator<Item = &'a WorkspaceListRow>) -> Value {
         let mut envelope = serde_json::to_value(self).unwrap_or_else(|_| json!({}));
         envelope["machine_id"] = json!(self.machine_id);
         envelope["workspaces"] = json!(
-            workspaces
-                .into_iter()
-                .cloned()
-                .map(workspace_for_discovery)
+            rows.map(|row| workspace_for_discovery(row.workspace.clone()))
                 .collect::<Vec<_>>()
         );
         envelope
@@ -140,19 +137,18 @@ fn workspace_list_definition() -> McpToolDefinition {
     .with_annotations(Some(McpToolAnnotations::READ_ONLY))
 }
 
+/// Run a machine-local discovery tool over the rows of this machine's
+/// locally bound workspaces.
 pub fn execute_discovery_tool(
     name: &str,
-    registry: &WorkspaceRegistry,
+    rows: &[WorkspaceListRow],
     host: &HostFacts,
 ) -> Result<Value, OrbitError> {
     match name {
-        "orbit.workspace.list" => {
-            let workspaces = locally_bound_workspaces(registry)
-                .into_iter()
-                .filter(|workspace| workspace.status == WorkspaceStatus::Active)
-                .collect::<Vec<_>>();
-            Ok(host.envelope(workspaces))
-        }
+        "orbit.workspace.list" => Ok(host.envelope(
+            rows.iter()
+                .filter(|row| row.workspace.status == WorkspaceStatus::Active),
+        )),
         _ => Err(OrbitError::not_found(NotFoundKind::Tool, name.to_string())),
     }
 }
@@ -162,22 +158,6 @@ pub fn execute_discovery_tool(
 /// Unlike the public v1 discovery tool, this internal federated path retains
 /// Invalid rows so the mux can report their checkout health instead of
 /// silently dropping them.
-pub fn execute_federated_workspace_discovery(
-    registry: &WorkspaceRegistry,
-    host: &HostFacts,
-) -> Value {
-    host.envelope(locally_bound_workspaces(registry))
-}
-
-fn locally_bound_workspaces(registry: &WorkspaceRegistry) -> Vec<&Workspace> {
-    let local_workspace_ids = registry
-        .checkouts
-        .iter()
-        .map(|checkout| checkout.workspace_id.as_str())
-        .collect::<BTreeSet<_>>();
-    registry
-        .workspaces
-        .iter()
-        .filter(|workspace| local_workspace_ids.contains(workspace.id.as_str()))
-        .collect()
+pub fn execute_federated_workspace_discovery(rows: &[WorkspaceListRow], host: &HostFacts) -> Value {
+    host.envelope(rows.iter())
 }

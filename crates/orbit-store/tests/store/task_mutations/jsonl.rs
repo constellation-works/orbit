@@ -1,9 +1,67 @@
 use chrono::Utc;
+use orbit_store::contract::TaskDocumentUpdateParams;
 use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2};
 use std::fs;
 use tempfile::tempdir;
 
 use super::*;
+
+/// A pending-write journal built by hand for the task's current envelope, so a
+/// test can corrupt exactly one field of a record the store would have left.
+struct Journal {
+    dir: std::path::PathBuf,
+    events_len: u64,
+    comments_len: u64,
+    documents: Vec<(String, String)>,
+}
+
+impl Journal {
+    fn of(id: &str) -> Self {
+        use orbit_types::task::{
+            TASK_ACCEPTANCE_FILE_NAME, TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME,
+            TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME, TASK_PLAN_FILE_NAME,
+        };
+        let dir = bundle_path(id);
+        let len = |name: &str| fs::metadata(dir.join(name)).map_or(0, |meta| meta.len());
+        let documents = [
+            TASK_DESCRIPTION_FILE_NAME,
+            TASK_ACCEPTANCE_FILE_NAME,
+            TASK_PLAN_FILE_NAME,
+            TASK_EXECUTION_SUMMARY_FILE_NAME,
+        ]
+        .map(|name| {
+            (
+                name.to_string(),
+                fs::read_to_string(dir.join(name)).unwrap(),
+            )
+        });
+        Self {
+            dir: dir.clone(),
+            events_len: len(TASK_EVENTS_FILE_NAME),
+            comments_len: len(TASK_COMMENTS_FILE_NAME),
+            documents: documents.into(),
+        }
+    }
+
+    fn write(&self) {
+        let envelope = fs::read(self.dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME)).unwrap();
+        let documents = self
+            .documents
+            .iter()
+            .map(|(name, body)| format!("  {}: {}\n", json(name), json(body)))
+            .collect::<String>();
+        fs::write(
+            self.dir.join(".pending-write.yaml"),
+            format!(
+                "schema_version: 1\nevents_len: {}\ncomments_len: {}\nenvelope_sha256: {}\ndocuments:\n{documents}",
+                self.events_len,
+                self.comments_len,
+                orbit_common::security::release::sha256_hex(&envelope),
+            ),
+        )
+        .unwrap();
+    }
+}
 
 #[test]
 fn torn_utf8_comment_tail_is_ignored_on_read_and_removed_before_append() {
@@ -273,4 +331,682 @@ fn symlinked_store_ancestor_keeps_bundle_reads_and_writes_working() {
         comments.last().unwrap().message,
         "comment through symlinked ancestor"
     );
+}
+
+#[test]
+fn envelope_sync_failure_preserves_committed_status_and_retry() {
+    if !support::isolated("jsonl::envelope_sync_failure_preserves_committed_status_and_retry") {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    for after_rename in [false, true] {
+        let id = store
+            .task
+            .create_task(create_params("sync failure", TaskStatus::Proposed))
+            .unwrap()
+            .id;
+        let dir = bundle_path(&id);
+        let before = store.history.get_task_history(&id).unwrap().unwrap();
+        orbit_common::fs::io::fail_next_staged_commit(
+            dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+            after_rename,
+        );
+        let update = || TaskHistoryUpdateParams {
+            actor: "operator".into(),
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        };
+        assert!(store.history.update_task_history(&id, update()).is_err());
+        if after_rename {
+            assert!(dir.join(".pending-write.yaml").exists());
+            let id_set = std::collections::BTreeSet::from([id.clone()]);
+            for error in [
+                store.task.get_task(&id).unwrap_err().to_string(),
+                store.history.get_task_history(&id).unwrap_err().to_string(),
+                store
+                    .task
+                    .observe_task_envelopes_for_ids(&id_set)
+                    .unwrap_err()
+                    .to_string(),
+            ] {
+                assert!(error.contains("recovery required"), "{error}");
+            }
+        } else {
+            assert!(!dir.join(".pending-write.yaml").exists());
+            assert_eq!(
+                store.task.get_task(&id).unwrap().unwrap().status,
+                TaskStatus::Proposed
+            );
+            assert_eq!(
+                store.history.get_task_history(&id).unwrap().unwrap().len(),
+                before.len()
+            );
+        }
+        // A writer recovers the pending record before retrying the transition.
+        store.history.update_task_history(&id, update()).unwrap();
+        store.history.update_task_history(&id, update()).unwrap();
+        let task = store.task.get_task(&id).unwrap().unwrap();
+        let history = store.history.get_task_history(&id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Backlog);
+        assert_eq!(
+            history
+                .iter()
+                .filter(|event| event.to_status == Some(TaskStatus::Backlog))
+                .count(),
+            1
+        );
+        assert!(!dir.join(".pending-write.yaml").exists());
+
+        let original = store.task.get_task(&id).unwrap().unwrap().description;
+        let update_document = || TaskDocumentUpdateParams {
+            actor: "operator".into(),
+            description: Some("changed document".into()),
+            ..Default::default()
+        };
+        orbit_common::fs::io::fail_next_staged_commit(
+            dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+            after_rename,
+        );
+        assert!(
+            store
+                .document
+                .update_task_document(&id, update_document())
+                .is_err()
+        );
+        if after_rename {
+            let error = store.task.get_task(&id).unwrap_err().to_string();
+            assert!(error.contains("recovery required"), "{error}");
+        } else {
+            assert_eq!(
+                store.task.get_task(&id).unwrap().unwrap().description,
+                original
+            );
+        }
+        store
+            .document
+            .update_task_document(&id, update_document())
+            .unwrap();
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().description,
+            "changed document"
+        );
+    }
+}
+
+/// JSON strings are valid YAML flow scalars.
+fn json(value: &str) -> String {
+    serde_json::to_string(value).unwrap()
+}
+
+fn files_in(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                fs::read(entry.path()).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything() {
+    if !support::isolated(
+        "jsonl::corrupt_pending_journal_is_refused_before_recovery_or_reads_change_anything",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME};
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let id = store
+        .task
+        .create_task(create_params("Corrupt journal", TaskStatus::Backlog))
+        .unwrap()
+        .id;
+    // Two comment rows, so a recorded length can fall inside the log.
+    for message in ["first", "second"] {
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: message.into(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let dir = bundle_path(&id);
+    let outside = dir.parent().unwrap().join("escaped.txt");
+    let comments_len = fs::metadata(dir.join(TASK_COMMENTS_FILE_NAME))
+        .unwrap()
+        .len();
+
+    type JournalCorruption = (&'static str, Box<dyn Fn(&mut Journal)>);
+    let corruptions: Vec<JournalCorruption> = vec![
+        (
+            "unknown document",
+            Box::new(|journal| {
+                journal
+                    .documents
+                    .push(("../escaped.txt".into(), "overwritten".into()));
+            }),
+        ),
+        (
+            "missing document",
+            Box::new(|journal| {
+                journal
+                    .documents
+                    .retain(|(name, _)| name != TASK_DESCRIPTION_FILE_NAME);
+            }),
+        ),
+        (
+            "is past the",
+            Box::new(|journal| journal.events_len += 4096),
+        ),
+        (
+            "does not end a row",
+            Box::new(move |journal| journal.comments_len = comments_len / 2),
+        ),
+    ];
+    for (expected, corrupt) in corruptions {
+        let mut journal = Journal::of(&id);
+        corrupt(&mut journal);
+        journal.write();
+        let before = files_in(&dir);
+
+        let read = store.history.get_task_history(&id);
+        let write = store.history.update_task_history(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        );
+
+        for error in [
+            read.expect_err("the read view refuses").to_string(),
+            write.expect_err("recovery refuses").to_string(),
+        ] {
+            assert!(
+                error.contains(expected) && error.contains("pending-write"),
+                "{expected}: {error}"
+            );
+        }
+        assert_eq!(
+            files_in(&dir),
+            before,
+            "{expected}: bundle and journal kept"
+        );
+        assert!(!outside.exists(), "{expected}: nothing escaped the bundle");
+        fs::remove_file(dir.join(".pending-write.yaml")).unwrap();
+    }
+}
+
+#[test]
+fn valid_pending_journal_recovers_through_the_ordinary_write_path() {
+    if !support::isolated("jsonl::valid_pending_journal_recovers_through_the_ordinary_write_path") {
+        return;
+    }
+    use orbit_types::task::{TASK_DESCRIPTION_FILE_NAME, TASK_EVENTS_FILE_NAME};
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let created = store
+        .task
+        .create_task(create_params("Valid journal", TaskStatus::Backlog))
+        .unwrap();
+    let dir = bundle_path(&created.id);
+    let events = dir.join(TASK_EVENTS_FILE_NAME);
+    let before = fs::read(&events).unwrap();
+    Journal::of(&created.id).write();
+    // The interrupted write appended a row and rewrote a document.
+    let mut grown = before.clone();
+    grown.extend_from_slice(&before);
+    fs::write(&events, grown).unwrap();
+    fs::write(dir.join(TASK_DESCRIPTION_FILE_NAME), "half written").unwrap();
+
+    let view = store.task.get_task(&created.id).unwrap().unwrap();
+    assert_eq!(view.description, created.description);
+    store
+        .history
+        .update_task_history(
+            &created.id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let task = store.task.get_task(&created.id).unwrap().unwrap();
+    assert_eq!(task.description, created.description);
+    assert_eq!(task.status, TaskStatus::Proposed);
+    assert!(!dir.join(".pending-write.yaml").exists());
+    assert!(fs::read(&events).unwrap().starts_with(&before));
+}
+
+#[test]
+fn interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanly() {
+    if !support::isolated(
+        "jsonl::interrupted_history_write_that_repaired_a_torn_tail_reads_and_recovers_cleanly",
+    ) {
+        return;
+    }
+    use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME};
+
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let id = store
+        .task
+        .create_task(create_params(
+            "Torn tail crash recovery",
+            TaskStatus::Backlog,
+        ))
+        .unwrap()
+        .id;
+    store
+        .history
+        .update_task_history(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                append_comments: vec![TaskComment {
+                    at: Utc::now(),
+                    by: "test".into(),
+                    message: "existing".into(),
+                    operation_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let dir = bundle_path(&id);
+    let comments_path = dir.join(TASK_COMMENTS_FILE_NAME);
+    let events_path = dir.join(TASK_EVENTS_FILE_NAME);
+    let torn_comment = b"{\"body\":\"caf\xC3";
+    let torn_event = b"{\"event\":\"torn";
+
+    let mut expected_comments: Vec<String> = store
+        .history
+        .get_task_comments(&id)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|c| c.message)
+        .collect();
+
+    for partial_bytes in [0usize, torn_comment.len() + 8] {
+        let valid_comments = fs::read(&comments_path).unwrap();
+        let valid_events = fs::read(&events_path).unwrap();
+        let baseline_task = store.task.get_task(&id).unwrap().unwrap();
+        let baseline_history = store.history.get_task_history(&id).unwrap().unwrap();
+
+        let mut with_torn_comments = valid_comments.clone();
+        with_torn_comments.extend_from_slice(torn_comment);
+        fs::write(&comments_path, &with_torn_comments).unwrap();
+
+        let mut with_torn_events = valid_events.clone();
+        with_torn_events.extend_from_slice(torn_event);
+        fs::write(&events_path, &with_torn_events).unwrap();
+
+        orbit_store::test_support::abandon_next_pending_write(dir.clone());
+        orbit_store::test_support::fail_next_jsonl_append_after_repair(
+            comments_path.clone(),
+            partial_bytes,
+        );
+
+        let err = store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    status: Some(TaskStatus::Proposed),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: "uncommitted replacement".into(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .expect_err("simulated crash after comments tail repair");
+        assert!(err.to_string().contains("injected jsonl append failure"));
+        assert!(dir.join(".pending-write.yaml").exists());
+
+        let expected_len_after_crash = valid_comments.len() as u64 + partial_bytes as u64;
+        assert_eq!(
+            fs::metadata(&comments_path).unwrap().len(),
+            expected_len_after_crash
+        );
+
+        let viewed_task = store.task.get_task(&id).unwrap().unwrap();
+        assert_eq!(viewed_task.status, baseline_task.status);
+        let viewed_comments: Vec<String> = store
+            .history
+            .get_task_comments(&id)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.message)
+            .collect();
+        assert_eq!(viewed_comments, expected_comments);
+        assert_eq!(
+            store.history.get_task_history(&id).unwrap().unwrap().len(),
+            baseline_history.len()
+        );
+        // Reading must not extend or alter either log on disk.
+        assert_eq!(
+            fs::metadata(&comments_path).unwrap().len(),
+            expected_len_after_crash
+        );
+
+        let recovered_msg = format!("recovered-{partial_bytes}");
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: recovered_msg.clone(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .expect("recover pending write and append new comment");
+
+        assert!(!dir.join(".pending-write.yaml").exists());
+        expected_comments.push(recovered_msg);
+        let final_comments: Vec<String> = store
+            .history
+            .get_task_comments(&id)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.message)
+            .collect();
+        assert_eq!(final_comments, expected_comments);
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().status,
+            TaskStatus::Backlog
+        );
+        let repaired_comments = fs::read(&comments_path).unwrap();
+        assert!(repaired_comments.starts_with(&valid_comments));
+        assert!(repaired_comments.ends_with(b"\n"));
+        assert_eq!(
+            repaired_comments.iter().filter(|b| **b == b'\n').count(),
+            expected_comments.len()
+        );
+        let repaired_events = fs::read(&events_path).unwrap();
+        assert!(repaired_events.starts_with(&valid_events));
+        assert!(repaired_events.ends_with(b"\n"));
+    }
+
+    // Crash after repairing a torn tail on events.jsonl (zero and partial bytes).
+    for partial_bytes in [0usize, torn_event.len() + 8] {
+        let valid_events = fs::read(&events_path).unwrap();
+        let baseline_history = store.history.get_task_history(&id).unwrap().unwrap();
+
+        let mut with_torn_events = valid_events.clone();
+        with_torn_events.extend_from_slice(torn_event);
+        fs::write(&events_path, &with_torn_events).unwrap();
+
+        orbit_store::test_support::abandon_next_pending_write(dir.clone());
+        orbit_store::test_support::fail_next_jsonl_append_after_repair(
+            events_path.clone(),
+            partial_bytes,
+        );
+
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    status: Some(TaskStatus::Proposed),
+                    ..Default::default()
+                },
+            )
+            .expect_err("simulated crash after events tail repair");
+        assert!(dir.join(".pending-write.yaml").exists());
+
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().status,
+            TaskStatus::Backlog
+        );
+        assert_eq!(
+            store.history.get_task_history(&id).unwrap().unwrap().len(),
+            baseline_history.len()
+        );
+
+        let after_msg = format!("after-events-crash-{partial_bytes}");
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "test".into(),
+                    append_comments: vec![TaskComment {
+                        at: Utc::now(),
+                        by: "test".into(),
+                        message: after_msg.clone(),
+                        operation_id: None,
+                    }],
+                    ..Default::default()
+                },
+            )
+            .expect("recover events crash");
+        assert!(!dir.join(".pending-write.yaml").exists());
+        expected_comments.push(after_msg);
+        assert_eq!(
+            store.task.get_task(&id).unwrap().unwrap().status,
+            TaskStatus::Backlog
+        );
+        assert!(fs::read(&events_path).unwrap().starts_with(&valid_events));
+    }
+
+    // In-process unwind (PendingWriteGuard::drop) after tail repair + partial write.
+    let valid_comments = fs::read(&comments_path).unwrap();
+    let mut with_torn_comments = valid_comments.clone();
+    with_torn_comments.extend_from_slice(torn_comment);
+    fs::write(&comments_path, &with_torn_comments).unwrap();
+
+    orbit_store::test_support::fail_next_jsonl_append_after_repair(
+        comments_path.clone(),
+        torn_comment.len() + 8,
+    );
+    store
+        .history
+        .update_task_history(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "test".into(),
+                append_comments: vec![TaskComment {
+                    at: Utc::now(),
+                    by: "test".into(),
+                    message: "unwound replacement".into(),
+                    operation_id: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .expect_err("in-process append failure");
+    assert!(!dir.join(".pending-write.yaml").exists());
+    assert_eq!(fs::read(&comments_path).unwrap(), valid_comments);
+}
+
+#[test]
+fn live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_reads() {
+    if !support::isolated(
+        "jsonl::live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_reads",
+    ) {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let id = store
+        .task
+        .create_task(create_params("Live pending writer", TaskStatus::Proposed))
+        .unwrap()
+        .id;
+    let sibling_id = store
+        .task
+        .create_task(create_params("Healthy sibling", TaskStatus::Backlog))
+        .unwrap()
+        .id;
+    let dir = bundle_path(&id);
+
+    // Warm the index so `observe_task_candidates` exercises index freshness
+    // (`read_envelope_if_settled`) rather than an empty-index scan.
+    let initial = store
+        .task
+        .observe_task_candidates(&orbit_store::contract::TaskListFilter::default(), 50)
+        .unwrap();
+    assert_eq!(initial.items.len(), 2);
+    let pre_image = fs::read(dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME)).unwrap();
+
+    // One-shot handshakes: each signal is sent exactly once, so capacity 1
+    // always has room for it. A sender that finds the slot full waits
+    // (backpressure) until the receiver drains it; the test never reaches that.
+    let (paused_tx, paused_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let timeout = std::time::Duration::from_secs(10);
+
+    std::thread::scope(|scope| {
+        let store_ref = &store;
+        let id_ref = &id;
+        let dir_ref = &dir;
+        let writer = scope.spawn(move || {
+            orbit_store::test_support::pause_next_pending_write_finish(
+                dir_ref.clone(),
+                move || {
+                    paused_tx
+                        .send(())
+                        .expect("signal post-rename pre-finish window");
+                    release_rx
+                        .recv_timeout(timeout)
+                        .expect("release pending.finish()");
+                },
+            );
+            store_ref
+                .history
+                .update_task_history(
+                    id_ref,
+                    TaskHistoryUpdateParams {
+                        actor: "operator".into(),
+                        status: Some(TaskStatus::InProgress),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        });
+
+        paused_rx
+            .recv_timeout(timeout)
+            .expect("writer reached window between rewrite_envelope and pending.finish()");
+        assert!(
+            dir.join(".pending-write.yaml").is_file(),
+            ".pending-write.yaml must exist before pending.finish()"
+        );
+        // The pause must land after the rename: the envelope on disk is the
+        // rewritten one, not the pre-image the journal recorded.
+        let paused_envelope = fs::read(dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME))
+            .expect("read envelope inside the pause window");
+        assert_ne!(
+            pre_image, paused_envelope,
+            "writer must be paused after the envelope rewrite"
+        );
+        let paused_status =
+            serde_yaml::from_slice::<orbit_types::task::TaskEnvelopeV2>(&paused_envelope)
+                .expect("parse rewritten envelope")
+                .status;
+        assert_eq!(paused_status, TaskStatus::InProgress);
+
+        let ids = std::collections::BTreeSet::from([id.clone(), sibling_id.clone()]);
+        let settled = store.task.observe_task_envelopes_for_ids(&ids).unwrap();
+        assert_eq!(
+            settled
+                .iter()
+                .map(|env| env.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![sibling_id.as_str()],
+            "settled envelope read must skip live PendingWriteGuard writer between rename and finish"
+        );
+        let observed = store
+            .task
+            .observe_task_candidates(&orbit_store::contract::TaskListFilter::default(), 50)
+            .unwrap();
+        assert_eq!(
+            observed
+                .items
+                .iter()
+                .map(|env| env.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![sibling_id.as_str()],
+            "index observation must skip live PendingWriteGuard writer instead of failing"
+        );
+
+        release_tx.send(()).expect("allow pending.finish()");
+        writer.join().expect("join writer");
+    });
+
+    assert!(!dir.join(".pending-write.yaml").exists());
+    let after_finish = store
+        .task
+        .observe_task_envelopes_for_ids(&std::collections::BTreeSet::from([
+            id.clone(),
+            sibling_id.clone(),
+        ]))
+        .unwrap();
+    let updated = after_finish
+        .iter()
+        .find(|env| env.id == id)
+        .expect("task present once pending.finish() completes");
+    assert_eq!(updated.status, TaskStatus::InProgress);
+
+    // After a failed parent-directory sync leaves `.pending-write.yaml` beside
+    // a changed envelope with no active bundle writer holding the lock,
+    // `read_envelope_if_settled` must still refuse to expose the unsettled envelope.
+    orbit_common::fs::io::fail_next_staged_commit(
+        dir.join(orbit_types::task::TASK_ENVELOPE_FILE_NAME),
+        true,
+    );
+    assert!(
+        store
+            .history
+            .update_task_history(
+                &id,
+                TaskHistoryUpdateParams {
+                    actor: "operator".into(),
+                    status: Some(TaskStatus::Done),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+    );
+    assert!(dir.join(".pending-write.yaml").is_file());
+    let err = store
+        .task
+        .observe_task_envelopes_for_ids(&std::collections::BTreeSet::from([id]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("recovery required"), "{err}");
 }

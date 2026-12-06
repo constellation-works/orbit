@@ -458,3 +458,132 @@ fn friction_query_and_listing_limit_defaults_match_the_advertised_text() {
     let zero_listing = json!({"kind": "friction", "limit": 0, "model": "codex"});
     assert_eq!(hits(&client.call_tool_ok("orbit_search", zero_listing)), 12);
 }
+
+/// A managed run cannot widen search: both federated parameters are refused as
+/// invalid input, and the message names them and the own-workspace recovery.
+#[test]
+fn managed_run_refuses_federated_search_scope_and_names_the_recovery() {
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args_and_env(
+        &[],
+        &[
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_RUN_ID", "jrun-search-scope-test"),
+            ("ORBIT_AGENT_NAME", "codex"),
+            ("ORBIT_AGENT_MODEL", "gpt-6-sol"),
+            ("ORBIT_TASK_ACTOR_KIND", "agent"),
+            ("ORBIT_ACTIVITY_TOOLS", "orbit.search"),
+        ],
+    );
+    for arguments in [
+        json!({"query": "scope probe", "kind": "task", "all_workspaces": true, "model": "codex"}),
+        json!({
+            "query": "scope probe", "kind": "task", "workspaces": ["ws_other"],
+            "model": "codex"
+        }),
+    ] {
+        let error = client.assert_tool_error("orbit_search", arguments, "invalid_input");
+        assert_message_parts(
+            &error,
+            &[
+                "multi-workspace search is not available inside an Orbit-managed run",
+                "drop `workspaces` and `all_workspaces`",
+                "search only this run's own workspace index",
+            ],
+        );
+    }
+}
+
+#[test]
+fn shared_friction_search_respects_the_served_operator_grant() {
+    let workspace = McpWorkspace::init();
+    let other = workspace.scratch("friction-search-peer");
+    crate::git_repo::run(&other, &["init", "--quiet"]);
+    cli_ok(
+        &other,
+        &workspace.home,
+        &["workspace", "init", "--name", "friction-peer"],
+    );
+    let file = |repo: &std::path::Path| {
+        let output = cli_ok(
+            repo,
+            &workspace.home,
+            &[
+                "friction",
+                "add",
+                "--body",
+                "shared audit trail",
+                "--model",
+                "codex",
+                "--json",
+            ],
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let first = file(&workspace.work);
+    let second = file(&other);
+    let query = json!({
+        "kind": "friction", "query": "shared audit trail", "scope": "shared",
+        "limit": 1, "offset": 1
+    });
+
+    // An agent session cannot inherit the server process's operator override.
+    let mut agent = workspace.serve_with_args_and_env(&[], &[("ORBIT_OPERATOR", "1")]);
+    let restricted = agent.call_tool_ok("orbit_search", query.clone());
+    assert_eq!(restricted["results"], json!([]));
+    let legacy = agent.call_tool_ok(
+        "orbit_search",
+        json!({
+            "kind": "friction", "query": "shared audit trail", "all_workspaces": true
+        }),
+    );
+    assert_eq!(legacy["results"].as_array().unwrap().len(), 1);
+    assert_eq!(legacy["results"][0]["canonical_id"], first["canonical_id"]);
+    assert_eq!(
+        agent.call_tool_ok(
+            "orbit_friction",
+            json!({
+                "action": "stats", "scope": "shared",
+            })
+        )["total"],
+        1
+    );
+
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let found = operator.call_tool_ok("orbit_search", query);
+    assert_eq!(found["results"][0]["canonical_id"], second["canonical_id"]);
+    let legacy = operator.call_tool_ok(
+        "orbit_search",
+        json!({
+            "kind": "friction", "query": "shared audit trail",
+        }),
+    );
+    assert_eq!(legacy["results"].as_array().unwrap().len(), 1);
+
+    let output = orbit_ok(workspace.cmd().env("ORBIT_OPERATOR", "1").args([
+        "friction", "list", "--scope", "shared", "--order", "oldest", "--limit", "1", "--offset",
+        "1", "--json",
+    ]));
+    let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        listed[0]["canonical_id"],
+        found["results"][0]["canonical_id"]
+    );
+    let output = orbit_ok(
+        workspace
+            .cmd()
+            .env("ORBIT_OPERATOR", "1")
+            .args(["friction", "stats", "--scope", "shared", "--json"]),
+    );
+    let rates: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(rates["total"], 2);
+    assert_eq!(
+        rates,
+        operator.call_tool_ok(
+            "orbit_friction",
+            json!({
+                "action": "stats", "scope": "shared",
+            })
+        )
+    );
+}

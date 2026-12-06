@@ -4,13 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::LandingObservationStatus;
-use orbit_types::workflow::handoff::LandingCompletedNote;
+use orbit_types::workflow::handoff::{ExternalMergeSettlementEvidence, LandingCompletedNote};
 
 use crate::OrbitRuntime;
 use crate::app::run::CodebaseDeliveryScan;
-use crate::application::task::{
-    EXTERNAL_MERGE_SETTLED_EVENT, pull_request_delivery, settled_merge_commit,
-};
+use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use crate::app::task::pull_request_delivery;
 
 #[derive(Debug, Clone)]
 pub(super) struct Landed {
@@ -89,22 +88,23 @@ impl Scanner {
 /// or Git. Its timestamp also excludes old receipts from unavailable counts.
 ///
 /// An owner `landing_completed` event wins. Otherwise the latest transition
-/// into done whose note records a full merge commit: the ordinary owner PR
-/// completion (`delivered by pull request #N merged as <sha>`) or a
-/// settlement from a pull request merged outside Orbit. The transition's time
-/// is the landing time.
+/// into done with verified merge evidence: an `external_merge_settled`
+/// settlement (its typed [`ExternalMergeSettlementEvidence`] decision, or its
+/// legacy note when no decision is recorded) or the ordinary owner PR
+/// completion (`delivered by pull request #N merged as <sha>`). The
+/// transition's time is the landing time.
 pub(super) fn receipt(history: &[TaskHistoryEntry]) -> Option<(String, DateTime<Utc>)> {
     landing_completed(history).or_else(|| {
         history.iter().rev().find_map(|entry| {
             if entry.to_status != Some(TaskStatus::Done) {
                 return None;
             }
+            if entry.event == EXTERNAL_MERGE_SETTLED_EVENT {
+                let evidence = ExternalMergeSettlementEvidence::from_history_entry(entry)?;
+                return Some((evidence.merge_commit, entry.at));
+            }
             let note = entry.note.as_deref()?;
-            let commit = if entry.event == EXTERNAL_MERGE_SETTLED_EVENT {
-                settled_merge_commit(note)?
-            } else {
-                pull_request_delivery(note)?.1
-            };
+            let commit = pull_request_delivery(note)?.1;
             Some((commit.to_string(), entry.at))
         })
     })

@@ -8,6 +8,7 @@
 //! names no evidence and one with a gap beyond it are refused, so the
 //! reviewer step keeps its failure.
 
+use orbit_core::app::task;
 use orbit_engine::ReviewGate;
 use orbit_engine::{DispatchError, ReviewReportCorrectionRequest};
 use orbit_types::workflow::{REVIEW_CONTRACT_VERSION, REVIEW_EVIDENCE_HOLD_ARTIFACT};
@@ -16,7 +17,9 @@ use serde_json::{Value, json};
 use super::review_gate_audit::Fixture;
 
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 const EVIDENCE: &str = "evidence/codeql-rust-linux.json";
+
 const OTHER_REQUIRED: &str = "make other-required-check";
 
 /// A gated fixture whose owner requires `required`, admitted.
@@ -99,11 +102,13 @@ fn a_denied_check_report_is_admitted_and_settles_into_its_evidence_hold() {
         other => panic!("settlement holds for the named evidence: {other:?}"),
     }
     assert!(
-        fixture
-            .runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_EVIDENCE_HOLD_ARTIFACT)
-            .unwrap()
-            .is_some(),
+        task::get_task_artifact(
+            &fixture.runtime,
+            &fixture.task_id,
+            REVIEW_EVIDENCE_HOLD_ARTIFACT
+        )
+        .unwrap()
+        .is_some(),
         "the hold is recorded for the owner's fulfilment route"
     );
     assert_eq!(

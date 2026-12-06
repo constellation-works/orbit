@@ -1,6 +1,7 @@
 //! Task-bundle bindings: canonical bundle paths and the task-id to
 //! partition rows.
 
+use orbit_common::fs::physical::normalize_path;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::validate_orb_task_id;
@@ -10,9 +11,8 @@ use std::path::{Path, PathBuf};
 use super::partition_id::validate_partition_id;
 use super::queries::{decode_task_bundle_binding, task_bundle_by_id, workspace_by_id};
 use super::store::TaskRegistryStore;
-use super::util::{now_string, path_to_string};
 use crate::contract::TaskBundleBinding;
-use crate::fs::path_safety::normalize_path;
+use crate::now_string;
 
 impl TaskRegistryStore {
     pub fn canonical_task_bundle_path(
@@ -213,4 +213,8 @@ fn upsert_task_binding(
     ])
     .map_err(sqlite_store_error)?;
     Ok(())
+}
+
+pub(super) fn path_to_string(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }

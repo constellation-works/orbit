@@ -3,7 +3,9 @@
 //! findings still fire for swept proposals. Fixtures drive the real prepare
 //! and apply actions against a real store and repository in isolated children.
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskWriteScreen;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -12,13 +14,20 @@ use super::Workspace;
 /// The shape of a filed finding: the source paths its evidence cites, in
 /// the order the review filed them, plus the regression-test location.
 const DUPLICATES: &str = "file:src/dependabot/duplicates.rs";
+
 const FILING: &str = "file:src/dependabot/filing.rs";
+
 const ADMISSION: &str = "file:src/admission/duplicate_tasks.rs";
+
 const CODE_GROUPS: &str = "file:src/dependabot/code_groups.rs";
+
 const SWEEP_TEST: &str = "file:tests/runtime/security_alert_sweep.rs";
+
 const FILED: [&str; 5] = [DUPLICATES, FILING, ADMISSION, CODE_GROUPS, SWEEP_TEST];
+
 /// What a pilot proposing only the edit targets keeps.
 const NARROWED: [&str; 2] = [ADMISSION, SWEEP_TEST];
+
 const EXTRA: &str = "file:src/dependabot/mod.rs";
 
 impl Workspace {
@@ -33,8 +42,9 @@ impl Workspace {
     }
 
     fn filed_task(&self, title: &str, tags: &[&str], context_files: &[&str]) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Repair {title}."),
                 acceptance_criteria: vec!["The duplicate is suppressed once.".into()],
@@ -43,8 +53,9 @@ impl Workspace {
                 tags: owned(tags),
                 context_files: owned(context_files),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn assess(&self, prepared: &Value, after: &[&str], complexity: &str) -> Value {
@@ -102,7 +113,9 @@ impl Workspace {
     }
 
     fn scope(&self, task_id: &str) -> Vec<String> {
-        self.runtime.get_task(task_id).unwrap().context_files
+        task::get_task(&self.runtime, task_id)
+            .unwrap()
+            .context_files
     }
 }
 
@@ -216,7 +229,7 @@ fn root_assessments_preserve_pinned_path_confinement_and_kind_checks() {
             "invalid",
             "{selector}: {applied}"
         );
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
     }
     let applied = workspace.assess(
         &prepared,
@@ -275,18 +288,17 @@ fn review_evidence_survives_narrowing_reassessment_and_replay() {
     );
 
     // An operator can narrow it without a pilot drop record.
-    workspace
-        .runtime
-        .update_task_with_identity(
-            &task.id,
-            TaskUpdateParams {
-                context_files: Some(owned(&NARROWED)),
-                ..Default::default()
-            },
-            Some("codex".into()),
-            Some("fixture-model".into()),
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            context_files: Some(owned(&NARROWED)),
+            ..Default::default()
+        },
+        Some("codex".into()),
+        Some("fixture-model".into()),
+    )
+    .unwrap();
     let prepared = workspace.prepare(&[&task.id]);
     let respected = workspace.assess(&prepared, &[ADMISSION], "medium");
     assert_eq!(outcome(&respected)["outcome"], "applied", "{respected}");
@@ -297,7 +309,7 @@ fn verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain() 
     let workspace = Workspace::new();
     workspace.commit_files(&FILED);
     let task = workspace.filed_task("duplicate alert", &["delivery-code-review"], &FILED);
-    let task = workspace.runtime.update_task_with_identity(
+    let task = task::update_task_with_identity(&workspace.runtime,
         &task.id,
         TaskUpdateParams {
             description: Some(format!(
@@ -327,12 +339,12 @@ fn verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain() 
             .is_none()
     );
     assert_eq!(applied["tasks"][0]["context_evidence_dropped"], drops);
-    let current = workspace.runtime.get_task(&task.id).unwrap();
+    let current = task::get_task(&workspace.runtime, &task.id).unwrap();
     assert_eq!(
         current.description, task.description,
         "evidence remains in the finding description"
     );
-    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
     let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
     assert_eq!(
         audit["assessment"]["context_evidence_dropped"], drops,
@@ -361,7 +373,7 @@ fn invalid_evidence_drop_records_cannot_narrow_the_scope() {
     ] {
         let applied = workspace.assess_with_drops(&prepared, &NARROWED, "medium", drops);
         assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
     }
 }
 
@@ -416,7 +428,7 @@ fn verified_no_diff_accepts_evidence_drops_on_initial_and_targeted_repair_apply(
                 ),
             );
             assert_eq!(first["repair_count"], 1, "{first}");
-            assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+            assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
             let mut input = no_diff_input(&workspace, &first["repair_prepared"], drops.clone());
             input["prior_applied_count"] = first["applied_count"].clone();
             input["carried_task_outcomes"] = first["non_repairable_outcomes"].clone();
@@ -439,14 +451,14 @@ fn verified_no_diff_accepts_evidence_drops_on_initial_and_targeted_repair_apply(
         );
         assert!(workspace.scope(&task.id).is_empty());
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().status,
+            task::get_task(&workspace.runtime, &task.id).unwrap().status,
             TaskStatus::Proposed
         );
         assert_eq!(
             workspace.action("pipeline_success_guard", json!({"result": applied}))["succeeded"],
             true
         );
-        let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+        let comments = task::get_task_comments(&workspace.runtime, &task.id).unwrap();
         let audit: Value =
             super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
         assert_eq!(audit["assessment"]["context_evidence_dropped"], drops);
@@ -463,7 +475,9 @@ fn verified_no_diff_accepts_evidence_drops_on_initial_and_targeted_repair_apply(
             "{replayed}"
         );
         assert_eq!(
-            workspace.runtime.get_task_comments(&task.id).unwrap().len(),
+            task::get_task_comments(&workspace.runtime, &task.id)
+                .unwrap()
+                .len(),
             comments.len()
         );
         assert_eq!(
@@ -524,7 +538,7 @@ fn verified_no_diff_drop_records_preserve_covering_proof_for_closure() {
         );
         assert_eq!(decision["closed"], proved, "{applied}");
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().status,
+            task::get_task(&workspace.runtime, &task.id).unwrap().status,
             if proved {
                 TaskStatus::Archived
             } else {
@@ -585,20 +599,22 @@ fn verified_no_diff_drop_records_cannot_bypass_scope_or_inspection_proof() {
     target["results"][0]["tasks"][0]["disposition"] = json!("selectors");
     target["results"][0]["tasks"][0]["context_files_after"] = json!([DUPLICATES]);
     inputs.push(target);
-    let history = workspace.runtime.get_task_history(&task.id).unwrap().len();
+    let history = task::get_task_history(&workspace.runtime, &task.id)
+        .unwrap()
+        .len();
     for input in inputs {
         let applied = workspace.action("apply_task_pilot_results", input);
         assert_eq!(applied["applied_count"], 0, "{applied}");
         assert_eq!(applied["repair_count"], 1, "{applied}");
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap().len(),
+            task::get_task_history(&workspace.runtime, &task.id)
+                .unwrap()
+                .len(),
             history
         );
         assert!(
-            workspace
-                .runtime
-                .get_task_comments(&task.id)
+            task::get_task_comments(&workspace.runtime, &task.id)
                 .unwrap()
                 .is_empty()
         );
@@ -609,30 +625,29 @@ fn verified_no_diff_drop_records_cannot_revoke_creation_grants() {
     for landed in [false, true] {
         let workspace = Workspace::new();
         let creation = "file:src/created.rs";
-        let task = workspace
-            .runtime
-            .add_task_screened(
-                TaskAddParams {
-                    title: "review requires creation".into(),
-                    description: "Create the missing module.".into(),
-                    acceptance_criteria: vec!["The module exists.".into()],
-                    plan: "Create the module.".into(),
-                    status: Some(TaskStatus::Proposed),
-                    tags: owned(&["delivery-code-review"]),
-                    context_files: owned(&[creation]),
-                    ..Default::default()
-                },
-                &TaskWriteScreen::unbound(true),
-                None,
-                None,
-            )
-            .unwrap()
-            .task;
+        let task = task::add_task_screened(
+            &workspace.runtime,
+            TaskAddParams {
+                title: "review requires creation".into(),
+                description: "Create the missing module.".into(),
+                acceptance_criteria: vec!["The module exists.".into()],
+                plan: "Create the module.".into(),
+                status: Some(TaskStatus::Proposed),
+                tags: owned(&["delivery-code-review"]),
+                context_files: owned(&[creation]),
+                ..Default::default()
+            },
+            &TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .unwrap()
+        .task;
         if landed {
             workspace.commit_files(&[creation]);
         }
         let prepared = workspace.prepare(&[&task.id]);
-        let history = workspace.runtime.get_task_history(&task.id).unwrap();
+        let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
         let applied = workspace.action(
             "apply_task_pilot_results",
             no_diff_input(
@@ -642,9 +657,9 @@ fn verified_no_diff_drop_records_cannot_revoke_creation_grants() {
             ),
         );
         assert_eq!(outcome(&applied)["outcome"], "invalid", "{applied}");
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
         assert_eq!(
-            workspace.runtime.get_task_history(&task.id).unwrap(),
+            task::get_task_history(&workspace.runtime, &task.id).unwrap(),
             history
         );
     }
@@ -680,6 +695,24 @@ fn evidence_that_no_longer_resolves_is_dropped_and_reported() {
     let prepared = workspace.prepare(&[&task.id]);
     let refused = workspace.assess(&prepared, &[ADMISSION, CODE_GROUPS], "medium");
     assert_eq!(outcome(&refused)["outcome"], "invalid", "{refused}");
+}
+
+/// A `qa-full-sweep` bug is review-filed: the pilot keeps the evidence it
+/// omitted, as it does for the other review templates.
+fn a_qa_full_sweep_finding_keeps_its_review_evidence() {
+    let workspace = Workspace::new();
+    workspace.commit_files(&FILED);
+    let task = workspace.filed_task("qa sweep finding", &["qa-full-sweep"], &FILED);
+
+    let prepared = workspace.prepare(&[&task.id]);
+    let applied = workspace.assess(&prepared, &NARROWED, "medium");
+    assert_eq!(outcome(&applied)["outcome"], "applied", "{applied}");
+    assert_eq!(
+        applied["tasks"][0]["context_evidence_retained"],
+        json!([DUPLICATES, FILING, CODE_GROUPS]),
+        "{applied}"
+    );
+    assert_eq!(workspace.scope(&task.id), FILED);
 }
 
 fn a_task_no_review_filed_keeps_the_pilot_narrowing() {
@@ -774,6 +807,7 @@ crate::scenario_table!(
     verified_read_only_evidence_can_leave_the_lock_while_change_targets_remain,
     invalid_evidence_drop_records_cannot_narrow_the_scope,
     evidence_that_no_longer_resolves_is_dropped_and_reported,
+    a_qa_full_sweep_finding_keeps_its_review_evidence,
     a_task_no_review_filed_keeps_the_pilot_narrowing,
     a_swept_proposal_is_applied_with_an_over_attachment_finding,
     pilot_supplied_context_audit_fields_are_not_sealed

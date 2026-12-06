@@ -1,8 +1,11 @@
 // Tasks dock › Residents: start, supervise, steer and stop resident mandates.
-// The dock shows compact cards for live mandates and one-row entries for ended
-// ones; a Details button on each card opens the full mandate state in a wide
-// native modal `<dialog>` backed by `#tasks/residents/<task-id>`. One start
-// flow creates a mandate, grants its rights and turns the workspace's cycle
+// Configured seats come first. Each names its workspace and, under it, the
+// live shift's state and next wake, or why the seat is empty. A Details
+// button opens that shift in the existing modal, plus recent handoff
+// checkpoints for the seat. An empty seat opens `#tasks/residents/seat:<name>`
+// with the same handoffs and no shift controls. Mandates with no configured
+// seat stay as compact live cards and one-row ended entries. One start flow
+// creates a mandate, grants its rights and turns the workspace's cycle
 // routine on. Every read and write goes through the `orbit.resident.*` tools
 // behind /api/residents; the server keeps the mandate rules, so a refused
 // write shows the server's own message.
@@ -16,6 +19,21 @@ const DETAIL_FEEDBACK = "resident-detail-feedback";
 const RIGHTS = ["dispatch", "promote", "merge", "plugin_upgrade", "refresh", "recover", "promote_held", "answer_triage"];
 const STATE_STATUS = { active: "done", paused: "todo", taken_over: "in_progress", ended: "archived" };
 const STATE_ORDER = { active: 0, taken_over: 1, paused: 2 };
+const SEAT_ROUTE = "seat:";
+const SEAT_STATUS_LABEL = {
+  filled: "filled",
+  between_shifts: "between shifts",
+  paused: "paused",
+  stopped: "stopped",
+  fill_failed: "fill failed",
+};
+const SEAT_STATUS_TONE = {
+  filled: "done",
+  between_shifts: "someday",
+  paused: "blocked",
+  stopped: "archived",
+  fill_failed: "failure",
+};
 
 const list = (values) => (values?.length ? values.join(", ") : "none");
 const lines = (text) => String(text || "").split("\n").map(line => line.trim()).filter(Boolean);
@@ -572,6 +590,7 @@ function statusLine(mandate) {
 function wakeReason(reason) {
   const known = {
     heartbeat: "heartbeat",
+    sweep: "sweep",
     status_request: "status request",
     digest_changed: "watched state changed",
     deadline: "deadline",
@@ -702,6 +721,199 @@ function endedMandateRow(mandate) {
   ]);
   row.dataset.task = mandate.task_id;
   return row;
+}
+
+// A mandate belongs under a seat only when that seat is configured here.
+// A leftover seat name stays in the unseated list, as a mandate with no seat does.
+// An ended shift is removed from that list only when it is a handoff the seat
+// dialog already shows. Any other ended shift stays in the Ended list.
+function configuredSeatNames(payload) {
+  return new Set((payload?.seats || []).map(seat => seat.seat).filter(Boolean));
+}
+
+function isSeatHandoff(mandate) {
+  return (mandate?.state === "ended" || mandate?.state === "handed_off")
+    && mandate.latest_checkpoint?.outcome === "handoff";
+}
+
+function coveredBySeat(payload, mandate) {
+  if (!mandate?.seat || !configuredSeatNames(payload).has(mandate.seat)) return false;
+  if (isSeatHandoff(mandate)) return true;
+  const seat = (payload?.seats || []).find(item => item.seat === mandate.seat);
+  if (!seat) return false;
+  if (seat.status === "filled") return !seat.task_id || seat.task_id === mandate.task_id;
+  return seat.status === "fill_failed" && seat.task_id === mandate.task_id;
+}
+
+function mandateForSeat(payload, seat) {
+  const mandates = payload?.mandates || [];
+  if (seat.task_id) {
+    const named = mandates.find(mandate => mandate.task_id === seat.task_id);
+    if (named && named.state !== "ended" && !isSeatHandoff(named)) return named;
+  }
+  return mandates.find(mandate => mandate.seat === seat.seat
+    && mandate.state !== "ended" && !isSeatHandoff(mandate)) || null;
+}
+
+function liveMandateForSeat(payload, seat) {
+  if (seat.status === "filled") return mandateForSeat(payload, seat);
+  if (seat.status !== "fill_failed" || !seat.task_id) return null;
+  return (payload?.mandates || []).find(mandate =>
+    mandate.task_id === seat.task_id && mandate.state !== "ended" && !isSeatHandoff(mandate),
+  ) || null;
+}
+
+function seatRouteId(seat) {
+  return `${SEAT_ROUTE}${seat.seat}`;
+}
+
+function seatPill(seat) {
+  const status = seat.status || "";
+  const pill = el("span", { class: "pill", text: SEAT_STATUS_LABEL[status] || status.replaceAll("_", " ") || "unknown" });
+  pill.dataset.status = SEAT_STATUS_TONE[status] || "todo";
+  return pill;
+}
+
+function seatDetailsButton(seat, mandate) {
+  const route = mandate ? mandate.task_id : seatRouteId(seat);
+  const open = button("Details", `Details for seat ${seat.seat}`, "resident-small resident-details-btn");
+  open.dataset.task = route;
+  open.setAttribute("aria-haspopup", "dialog");
+  open.setAttribute("aria-controls", "resident-detail-dialog");
+  open.addEventListener("click", () => openResidentDetailRoute(route));
+  return open;
+}
+
+function shiftUnderSeat(payload, seat, mandate) {
+  if (!mandate) {
+    const state = seat.mandate_state ? String(seat.mandate_state).replaceAll("_", " ") : "filled";
+    return el("div", { class: "resident-shift" }, [
+      el("div", { class: "resident-facts resident-card-facts" }, [
+        fact("Status", state),
+        fact("Next wake", seat.task_id ? "Not in this list" : "Unknown", seat.task_id || ""),
+      ]),
+    ]);
+  }
+  const goal = mandate.goal || mandate.mandate?.goal || mandate.title || mandate.task_id;
+  const wake = nextWake(payload, mandate);
+  const warnings = mandateWarnings(mandate);
+  return el("div", { class: "resident-shift" }, [
+    el("span", { class: "resident-goal", text: goal, title: goal.length > 36 ? goal : null }),
+    el("div", { class: "resident-card-meta" }, [
+      el("span", { class: "resident-row-state" }, [stateLabel(mandate)]),
+      el("span", { class: "resident-id", text: mandate.task_id }),
+    ]),
+    el("div", { class: "resident-facts resident-card-facts" }, [
+      fact("Next wake", wake.text, wake.title),
+    ]),
+    warnings.length ? el("p", { class: "resident-stalled resident-card-warning", text: warnings[0] }) : null,
+    seat.status === "fill_failed" ? seatReasonNode(seat) : null,
+    seat.paused && seat.reason ? el("p", {
+      class: seat.reason.length > 96 ? "resident-muted resident-reason-line" : "resident-muted",
+      text: seat.reason.length > 96 ? `${seat.reason.slice(0, 96).trimEnd()}…` : seat.reason,
+      title: seat.reason.length > 96 ? seat.reason : null,
+    }) : null,
+  ]);
+}
+
+function seatReasonNode(seat) {
+  const reason = seat.reason || "No reason recorded.";
+  const tone = seat.status === "fill_failed" ? "resident-stalled" : "resident-seat-reason";
+  // A fill failure is the error to act on, so it stays whole. Other reasons
+  // stay on one line; the full text is on the tooltip and in the dialog.
+  if (seat.status === "fill_failed" || reason.length <= 96) {
+    return el("p", { class: tone, text: reason });
+  }
+  return el("p", {
+    class: `${tone} resident-reason-line`,
+    text: `${reason.slice(0, 96).trimEnd()}…`,
+    title: reason,
+  });
+}
+
+function emptySeatBody(seat) {
+  return el("div", { class: "resident-shift" }, [seatReasonNode(seat)]);
+}
+
+function seatCard(payload, seat) {
+  const mandate = liveMandateForSeat(payload, seat);
+  const workspace = seat.seat || "Seat";
+  const label = SEAT_STATUS_LABEL[seat.status] || seat.status || "unknown";
+  const card = el("article", {
+    class: "resident-card resident-seat",
+    "aria-label": `Seat ${workspace}, ${label}`,
+  }, [
+    el("div", { class: "resident-card-head" }, [
+      el("span", { class: "resident-card-goal resident-goal", text: workspace, title: workspace.length > 36 ? workspace : null }),
+      seatDetailsButton(seat, mandate),
+    ]),
+    el("div", { class: "resident-card-meta" }, [
+      el("span", { class: "resident-row-state" }, [seatPill(seat)]),
+      el("span", { class: "resident-id", text: seat.crew || "No crew" }),
+    ]),
+    seat.status === "filled" || mandate ? shiftUnderSeat(payload, seat, mandate) : emptySeatBody(seat),
+  ]);
+  card.dataset.task = mandate ? mandate.task_id : seatRouteId(seat);
+  return card;
+}
+
+// Handed-off and ended shifts whose latest checkpoint asked for a handoff, newest first.
+function shiftHandoffs(payload, seatName, excludeId) {
+  return (payload?.mandates || [])
+    .filter(mandate => mandate.seat === seatName
+      && mandate.task_id !== excludeId
+      && isSeatHandoff(mandate))
+    .sort((a, b) => String(b.ended_at || b.latest_checkpoint?.at || "").localeCompare(
+      String(a.ended_at || a.latest_checkpoint?.at || ""),
+    ));
+}
+
+function handoffItem(mandate) {
+  const checkpoint = mandate.latest_checkpoint || {};
+  const whenText = clock(mandate.ended_at || checkpoint.at) || "Time unknown";
+  const goal = mandate.goal || mandate.title || mandate.task_id;
+  return el("li", {}, [
+    el("span", { class: "resident-history-head", text: goal }),
+    el("a", { class: "resident-id", href: taskHref(mandate.task_id), text: mandate.task_id }),
+    el("span", { text: ` · ${whenText}` }),
+    checkpointNotes({ ...checkpoint, cycle: checkpoint.cycle || mandate.task_id }),
+  ]);
+}
+
+function handoffSection(payload, seatName, excludeId) {
+  const rows = shiftHandoffs(payload, seatName, excludeId);
+  const recent = rows.slice(0, 5);
+  const earlier = rows.slice(5);
+  let earlierPanel = null;
+  if (earlier.length) {
+    earlierPanel = residentDisclosure(`resident-handoffs:${seatName}`, { class: "resident-disclosure" });
+    earlierPanel.append(
+      el("summary", { text: `Earlier (${earlier.length})` }),
+      el("ul", { class: "resident-record-list" }, earlier.map(handoffItem)),
+    );
+  }
+  return el("section", { class: "resident-dialog-section", "aria-label": "Shift handoffs" }, [
+    el("h4", { text: "Shift handoffs" }),
+    recent.length
+      ? el("ul", { class: "resident-record-list" }, recent.map(handoffItem))
+      : el("p", { class: "resident-muted", text: "None yet." }),
+    earlierPanel,
+  ]);
+}
+
+function emptySeatDetail(payload, seat) {
+  const missingShift = seat.status === "filled";
+  const reason = missingShift
+    ? (seat.task_id ? `The current shift ${seat.task_id} is not in this list.` : "The current shift is not in this list.")
+    : (seat.reason || "No reason recorded.");
+  const tone = seat.status === "fill_failed" ? "resident-stalled" : "resident-seat-reason";
+  return el("div", { class: "resident-detail", "aria-label": `Seat ${seat.seat}` }, [
+    el("section", { class: "resident-dialog-section", "aria-label": "Status" }, [
+      el("h4", { text: "Status" }),
+      el("p", { class: tone, text: reason }),
+    ]),
+    handoffSection(payload, seat.seat, seat.task_id || ""),
+  ]);
 }
 
 // --- one mandate: detail -----------------------------------------------------------
@@ -1175,7 +1387,7 @@ function mandateDetail(payload, mandate) {
     fact("Deadline", clock(body.deadline || mandate.authority?.deadline) || "No deadline"),
     cycleFact(mandate),
     fact("Crew", body.crew || "No crew"),
-    fact("Cadence", body.cadence ? `floor ${body.cadence.floor_minutes}m · heartbeat ${body.cadence.heartbeat_minutes}m` : "No cadence"),
+    fact("Cadence", body.cadence ? `floor ${body.cadence.floor_minutes}m · heartbeat ${body.cadence.heartbeat_minutes}m${body.cadence.sweep_minutes ? ` · sweep ${body.cadence.sweep_minutes}m` : ""}` : "No cadence"),
   ];
   if (last) facts.push(fact("Last control", `${last.action} by ${last.by || "unknown"} · ${clock(last.at)}${last.reason ? ` · ${last.reason}` : ""}`));
   const id = mandate.task_id;
@@ -1214,6 +1426,7 @@ function mandateDetail(payload, mandate) {
     el("section", { class: "resident-dialog-section", "aria-label": "History" }, [
       history,
     ]),
+    mandate.seat ? handoffSection(payload, mandate.seat, id) : null,
   ]);
   detail.id = `resident-detail-${id}`;
   return detail;
@@ -1276,6 +1489,89 @@ function captureDialogFocus(dialog) {
   return null;
 }
 
+function clearMissingDetail() {
+  ui.selected = null;
+  ui.pending = null;
+  closeResidentDetailProgrammatic();
+  if (/^#tasks\/residents\/.+/.test(window.location.hash)) {
+    window.history.replaceState(window.history.state, "", "#tasks/residents");
+    recordRoutedHref();
+  }
+}
+
+function mountResidentDialog(dialog, spec, deliberate) {
+  const wasOpen = dialog.open;
+  const same = wasOpen && dialog.dataset.task === spec.key;
+  // A form the operator is typing in, or has typed into and left, survives a
+  // background refresh without losing input or resetting scroll.
+  if (!deliberate && same && (dialog.querySelector("form :focus") || formHoldsDraft(dialog))) return;
+  const prevScrollTop = same ? dialog.scrollTop : 0;
+  const prevScrollLeft = same ? dialog.scrollLeft : 0;
+  const restoreFocus = same ? captureDialogFocus(dialog) : null;
+  const prevFeedback = same ? dialog.querySelector(`#${DETAIL_FEEDBACK}`) : null;
+  const feedbackSlot = el("div", {
+    class: prevFeedback?.className || "operation-feedback",
+    id: DETAIL_FEEDBACK,
+    role: "status",
+    "aria-live": "polite",
+    text: prevFeedback?.textContent || "",
+  });
+  const body = el("div", { class: "dialog-body resident-dialog-body" }, [feedbackSlot, spec.content]);
+  dialog.dataset.task = spec.key;
+  dialog.replaceChildren(spec.header, body);
+  if (!wasOpen) {
+    dialog.returnValue = "";
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    dialog.scrollLeft = 0;
+    spec.focus?.focus({ preventScroll: true });
+  } else if (same) {
+    dialog.scrollTop = prevScrollTop;
+    dialog.scrollLeft = prevScrollLeft;
+    restoreFocus?.();
+  } else {
+    dialog.scrollTop = 0;
+    dialog.scrollLeft = 0;
+    spec.focus?.focus({ preventScroll: true });
+  }
+}
+
+function detailHeader(heading, meta) {
+  heading.tabIndex = -1;
+  const close = escCloseButton("Close resident details (Esc)", { onClick: () => dismissResidentDetail() });
+  return el("header", { class: "dialog-header resident-dialog-header" }, [
+    el("div", { class: "resident-dialog-head-main" }, [
+      heading,
+      el("div", { class: "resident-dialog-meta" }, meta),
+    ]),
+    close,
+  ]);
+}
+
+function renderEmptySeatDialog(dialog, payload, deliberate) {
+  const name = String(ui.selected).slice(SEAT_ROUTE.length);
+  const seat = (payload?.seats || []).find(item => item.seat === name);
+  if (!seat) {
+    clearMissingDetail();
+    return;
+  }
+  const mandate = liveMandateForSeat(payload, seat);
+  if (mandate) {
+    openResidentDetailRoute(mandate.task_id);
+    return;
+  }
+  const heading = el("h3", { id: "resident-detail-heading", class: "resident-dialog-title", text: seat.seat });
+  mountResidentDialog(dialog, {
+    key: seatRouteId(seat),
+    focus: heading,
+    header: detailHeader(heading, [
+      el("span", { class: "resident-row-state" }, [seatPill(seat)]),
+      el("span", { class: "resident-id", text: seat.crew || "No crew" }),
+    ]),
+    content: emptySeatDetail(payload, seat),
+  }, deliberate);
+}
+
 function renderResidentDetailDialog(payload, deliberate = false) {
   const dialog = document.getElementById("resident-detail-dialog");
   if (!dialog) return;
@@ -1284,73 +1580,27 @@ function renderResidentDetailDialog(payload, deliberate = false) {
     closeResidentDetailProgrammatic();
     return;
   }
+  if (String(ui.selected).startsWith(SEAT_ROUTE)) {
+    renderEmptySeatDialog(dialog, payload, deliberate);
+    return;
+  }
   const mandates = payload?.mandates || [];
   const mandate = mandates.find(item => item.task_id === ui.selected);
   if (!mandate) {
-    ui.selected = null;
-    ui.pending = null;
-    closeResidentDetailProgrammatic();
-    if (/^#tasks\/residents\/.+/.test(window.location.hash)) {
-      window.history.replaceState(window.history.state, "", "#tasks/residents");
-      recordRoutedHref();
-    }
+    clearMissingDetail();
     return;
   }
-  const wasOpen = dialog.open;
-  const sameMandate = wasOpen && dialog.dataset.task === mandate.task_id;
-  // A form the operator is typing in, or has typed into and left, survives a
-  // background refresh without losing input or resetting scroll.
-  if (!deliberate && sameMandate && (dialog.querySelector("form :focus") || formHoldsDraft(dialog))) return;
-  const prevScrollTop = sameMandate ? dialog.scrollTop : 0;
-  const prevScrollLeft = sameMandate ? dialog.scrollLeft : 0;
-  const restoreFocus = sameMandate ? captureDialogFocus(dialog) : null;
-  const prevFeedback = sameMandate ? dialog.querySelector(`#${DETAIL_FEEDBACK}`) : null;
-  const preservedFeedbackClass = prevFeedback?.className || "operation-feedback";
-  const preservedFeedbackText = prevFeedback?.textContent || "";
-
   const goal = mandate.goal || mandate.mandate?.goal || mandate.title || mandate.task_id;
   const heading = el("h3", { id: "resident-detail-heading", class: "resident-dialog-title", text: goal });
-  heading.tabIndex = -1;
-  const close = escCloseButton("Close resident details (Esc)", { onClick: () => dismissResidentDetail() });
-  const header = el("header", { class: "dialog-header resident-dialog-header" }, [
-    el("div", { class: "resident-dialog-head-main" }, [
-      heading,
-      el("div", { class: "resident-dialog-meta" }, [
-        el("span", { class: "resident-row-state" }, [stateLabel(mandate)]),
-        el("span", { class: "resident-id", text: mandate.task_id }),
-      ]),
+  mountResidentDialog(dialog, {
+    key: mandate.task_id,
+    focus: heading,
+    header: detailHeader(heading, [
+      el("span", { class: "resident-row-state" }, [stateLabel(mandate)]),
+      el("span", { class: "resident-id", text: mandate.task_id }),
     ]),
-    close,
-  ]);
-  const feedbackSlot = el("div", {
-    class: preservedFeedbackClass,
-    id: DETAIL_FEEDBACK,
-    role: "status",
-    "aria-live": "polite",
-    text: preservedFeedbackText,
-  });
-  const body = el("div", { class: "dialog-body resident-dialog-body" }, [
-    feedbackSlot,
-    mandateDetail(payload, mandate),
-  ]);
-
-  dialog.dataset.task = mandate.task_id;
-  dialog.replaceChildren(header, body);
-  if (!wasOpen) {
-    dialog.returnValue = "";
-    dialog.showModal();
-    dialog.scrollTop = 0;
-    dialog.scrollLeft = 0;
-    heading.focus({ preventScroll: true });
-  } else if (sameMandate) {
-    dialog.scrollTop = prevScrollTop;
-    dialog.scrollLeft = prevScrollLeft;
-    restoreFocus?.();
-  } else {
-    dialog.scrollTop = 0;
-    dialog.scrollLeft = 0;
-    heading.focus({ preventScroll: true });
-  }
+    content: mandateDetail(payload, mandate),
+  }, deliberate);
 }
 
 // --- page -------------------------------------------------------------------------
@@ -1387,15 +1637,23 @@ function renderResidents(payload, deliberate = false) {
   resetUiFor(captureWorkspaceVisit());
   ui.payload = payload;
   const mandates = payload?.mandates || [];
-  const live = sortedLive(mandates.filter(mandate => mandate.state !== "ended"));
-  const ended = mandates.filter(mandate => mandate.state === "ended");
+  const seats = Array.isArray(payload?.seats) ? payload.seats : [];
+  const configuredSeats = configuredSeatNames(payload);
+  const live = sortedLive(mandates.filter(mandate => mandate.state !== "ended"
+    && !(isSeatHandoff(mandate) && configuredSeats.has(mandate.seat))));
+  const unseatedLive = live.filter(mandate => !coveredBySeat(payload, mandate));
+  const ended = mandates.filter(mandate => mandate.state === "ended" && !coveredBySeat(payload, mandate));
   if (count) count.textContent = live.length ? String(live.length) : "";
   const restoreFocus = captureDockFocus(body);
   const toolbar = el("div", { class: "resident-toolbar" }, [routineStatus(payload), startButton(payload)]);
   const parts = [toolbar];
-  if (live.length) {
-    parts.push(el("div", { class: "resident-list" }, live.map(mandate => liveMandateCard(payload, mandate))));
-  } else {
+  if (seats.length) {
+    parts.push(el("div", { class: "resident-list" }, seats.map(seat => seatCard(payload, seat))));
+  }
+  if (unseatedLive.length) {
+    if (seats.length) parts.push(el("h3", { class: "resident-group-label", text: "No seat" }));
+    parts.push(el("div", { class: "resident-list" }, unseatedLive.map(mandate => liveMandateCard(payload, mandate))));
+  } else if (!seats.length) {
     parts.push(el("p", { class: "resident-muted resident-none", text: "No running residents." }));
   }
   if (ended.length) {

@@ -1,8 +1,8 @@
 //! A pull drain records what its owner kept off this host [ORB-14475].
 
-use std::collections::BTreeMap;
-
+use orbit_core::app::task;
 use orbit_types::task::HostOs;
+use std::collections::BTreeMap;
 
 use super::admission::local_drain_admission;
 use super::*;
@@ -63,16 +63,16 @@ fn an_idle_pull_drain_records_what_its_owner_kept_off_this_host() {
             json!({"id": dependent, "dependencies": [holder], "model": "codex"}),
         )
         .expect("depend on the unfinished task");
-    owner
-        .update_task_as_human(
-            &footprint,
-            orbit_core::application::task::TaskUpdateParams {
-                context_files: Some(vec!["file:src/f5.rs".into()]),
-                ..Default::default()
-            },
-            "fixture operator".into(),
-        )
-        .expect("share the holder's footprint");
+    task::update_task_as_human(
+        owner,
+        &footprint,
+        orbit_core::app::task::TaskUpdateParams {
+            context_files: Some(vec!["file:src/f5.rs".into()]),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .expect("share the holder's footprint");
     local_drain_admission(owner, &held);
     let drain = pair.start_drain();
 

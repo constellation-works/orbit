@@ -4,9 +4,13 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    CodeScanningAlertEvidence, CodeScanningGroupEvidence, Task, TaskHistoryEntry, TaskStatus,
+    CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION, CodeScanningAlertDisposition,
+    CodeScanningAlertEvidence, CodeScanningDispositionReport, CodeScanningGroupEvidence, Task,
+    TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
+use orbit_types::workflow::handoff::{
+    ExternalMergeSettlementEvidence, LANDING_COMPLETED_EVENT, LandingCompletedNote,
+};
 use orbit_types::workflow::{
     CommitObservationStatus, LandingObservationStatus, PipelineState, RunDeliveryObservation,
     SuccessfulCheckpoint,
@@ -18,28 +22,11 @@ use super::code_groups::{alert_key, alert_line};
 use super::filing::{
     CODE_KEY_PREFIX, DEPENDABOT_KEY_PREFIX, SECRET_KEY_PREFIX, alert_number, field, line_suffix,
 };
-use crate::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::unit::sweep_filing::duplicate_tasks::{
     ColocatedAlert, CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateTaskLookup,
 };
 use crate::unit::sweep_filing::{bounded_error, full_revision};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AlertDisposition {
-    Fixed,
-    AlreadyCovered,
-    NotReproducibleInSource,
-}
-
-impl AlertDisposition {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Fixed => "fixed",
-            Self::AlreadyCovered => "already-covered",
-            Self::NotReproducibleInSource => "not-reproducible-in-source",
-        }
-    }
-}
 
 /// Deferred pre-fix code-scanning alert awaiting a hosted post-fix scan.
 pub(super) struct AwaitingPostFixScan {
@@ -50,7 +37,7 @@ pub(super) struct AwaitingPostFixScan {
     pub(super) analyzed_sha: String,
     pub(super) covering_task_id: String,
     pub(super) landed_sha: String,
-    pub(super) disposition: AlertDisposition,
+    pub(super) disposition: CodeScanningAlertDisposition,
 }
 
 impl AwaitingPostFixScan {
@@ -64,7 +51,7 @@ impl AwaitingPostFixScan {
             "analyzed_sha": self.analyzed_sha,
             "covering_task_id": self.covering_task_id,
             "landed_sha": self.landed_sha,
-            "disposition": self.disposition.as_str(),
+            "disposition": self.disposition,
             "status": "awaiting_post_fix_scan",
         })
     }
@@ -81,14 +68,22 @@ struct LandedDelivery {
     landed_sha: String,
 }
 
+struct CompletedDisposition {
+    disposition: CodeScanningAlertDisposition,
+    covering_revision: Option<String>,
+}
+
 struct CompletedCodeTaskRecord {
     identity: CompletedCodeTaskIdentity,
-    dispositions: BTreeMap<u64, Option<AlertDisposition>>,
+    dispositions: BTreeMap<u64, CompletedDisposition>,
     delivery: Option<LandedDelivery>,
 }
 
 pub(super) trait CompletedRepairEnv {
     fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError>;
+
+    /// Only a missing manifest entry returns `Ok(None)`. Unreadable content is an error.
+    fn read_disposition_artifact(&self, task_id: &str) -> Result<Option<Vec<u8>>, OrbitError>;
 
     fn find_task_delivery(
         &self,
@@ -172,12 +167,13 @@ impl<'a> CodeScanningDeferralChecker<'a> {
             {
                 continue;
             }
-            let Some(disposition) = record.dispositions.get(&number).copied().flatten() else {
+            let Some(entry) = record.dispositions.get(&number) else {
                 continue;
             };
+            let disposition = entry.disposition;
             if !matches!(
                 disposition,
-                AlertDisposition::Fixed | AlertDisposition::AlreadyCovered
+                CodeScanningAlertDisposition::Fixed | CodeScanningAlertDisposition::AlreadyCovered
             ) {
                 continue;
             }
@@ -188,7 +184,14 @@ impl<'a> CodeScanningDeferralChecker<'a> {
                 continue;
             }
             let landed_sha = delivery.landed_sha.clone();
-            if analyzed_sha == landed_sha || !self.strict_ancestor(&analyzed_sha, &landed_sha) {
+            let covering_revision = entry.covering_revision.clone();
+            if !self.strict_ancestor(&analyzed_sha, &landed_sha) {
+                continue;
+            }
+            if let Some(cover) = covering_revision
+                && (cover.eq_ignore_ascii_case(&analyzed_sha)
+                    || self.strict_ancestor(&cover, &analyzed_sha))
+            {
                 continue;
             }
             return Ok(Some(AwaitingPostFixScan {
@@ -210,7 +213,20 @@ impl<'a> CodeScanningDeferralChecker<'a> {
         task: &Task,
     ) -> Result<Option<&CompletedCodeTaskRecord>, OrbitError> {
         if !self.tasks.contains_key(&task.id) {
-            let loaded = load_completed_task_record(self.env, task)?;
+            let mut loaded = load_completed_task_record(self.env, task)?;
+            if let Some(record) = &mut loaded
+                && let Some(delivery) = &record.delivery
+                && record
+                    .dispositions
+                    .values()
+                    .filter_map(|entry| entry.covering_revision.as_deref())
+                    .any(|cover| {
+                        !cover.eq_ignore_ascii_case(&delivery.landed_sha)
+                            && !self.strict_ancestor(cover, &delivery.landed_sha)
+                    })
+            {
+                record.delivery = None;
+            }
             self.tasks.insert(task.id.clone(), loaded);
         }
         Ok(self.tasks.get(&task.id).and_then(Option::as_ref))
@@ -221,7 +237,7 @@ impl<'a> CodeScanningDeferralChecker<'a> {
         if let Some(&cached) = self.ancestry.get(&pair) {
             return cached;
         }
-        let result = older != newer && self.env.is_ancestor(older, newer);
+        let result = !older.eq_ignore_ascii_case(newer) && self.env.is_ancestor(older, newer);
         self.ancestry.insert(pair, result);
         result
     }
@@ -354,7 +370,9 @@ fn load_completed_task_record(
     let Some(identity) = extract_task_identity(task, &history) else {
         return Ok(None);
     };
-    let dispositions = parse_execution_summary_dispositions(&task.execution_summary);
+    let Some(dispositions) = load_dispositions(env, task, &identity) else {
+        return Ok(None);
+    };
     if dispositions.is_empty() {
         return Ok(None);
     }
@@ -364,6 +382,70 @@ fn load_completed_task_record(
         dispositions,
         delivery,
     }))
+}
+
+fn load_dispositions(
+    env: &dyn CompletedRepairEnv,
+    task: &Task,
+    identity: &CompletedCodeTaskIdentity,
+) -> Option<BTreeMap<u64, CompletedDisposition>> {
+    let bytes = match env.read_disposition_artifact(&task.id) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            return Some(
+                parse_legacy_summary_dispositions(&task.execution_summary)
+                    .into_iter()
+                    .filter_map(|(number, disposition)| {
+                        Some((
+                            number,
+                            CompletedDisposition {
+                                disposition: disposition?,
+                                covering_revision: None,
+                            },
+                        ))
+                    })
+                    .collect(),
+            );
+        }
+        Err(error) => {
+            tracing::warn!(
+                task_id = %task.id, %error, "Code scanning disposition artifact unreadable"
+            );
+            return None;
+        }
+    };
+    let report: CodeScanningDispositionReport = serde_json::from_slice(&bytes).ok()?;
+    if report.schema_version != CODE_SCANNING_DISPOSITIONS_SCHEMA_VERSION {
+        return None;
+    }
+    let mut dispositions = BTreeMap::new();
+    for entry in report.dispositions {
+        let revision_valid = match (entry.disposition, entry.covering_revision.as_deref()) {
+            (CodeScanningAlertDisposition::Fixed, None)
+            | (CodeScanningAlertDisposition::NotReproducibleInSource, None) => true,
+            (
+                CodeScanningAlertDisposition::Fixed | CodeScanningAlertDisposition::AlreadyCovered,
+                Some(revision),
+            ) => full_revision(revision),
+            _ => false,
+        };
+        if !identity.alert_numbers.contains(&entry.alert_number)
+            || entry.evidence.trim().is_empty()
+            || !revision_valid
+            || dispositions
+                .insert(
+                    entry.alert_number,
+                    CompletedDisposition {
+                        disposition: entry.disposition,
+                        covering_revision: entry.covering_revision,
+                    },
+                )
+                .is_some()
+        {
+            return None;
+        }
+    }
+    Some(dispositions)
 }
 
 fn extract_task_identity(
@@ -513,8 +595,11 @@ fn first_backtick(value: &str) -> Option<String> {
     value.split('`').nth(1).map(str::to_string)
 }
 
-fn parse_execution_summary_dispositions(summary: &str) -> BTreeMap<u64, Option<AlertDisposition>> {
-    let mut dispositions: BTreeMap<u64, Option<AlertDisposition>> = BTreeMap::new();
+/// Compatibility reader for completed repairs recorded before the report existed.
+fn parse_legacy_summary_dispositions(
+    summary: &str,
+) -> BTreeMap<u64, Option<CodeScanningAlertDisposition>> {
+    let mut dispositions = BTreeMap::new();
     let mut in_section = false;
 
     for line in summary.lines() {
@@ -634,16 +719,16 @@ fn extract_hash_alert_numbers(text: &str) -> Vec<u64> {
     numbers
 }
 
-fn parse_disposition_token(verdict_part: &str) -> Option<AlertDisposition> {
+fn parse_disposition_token(verdict_part: &str) -> Option<CodeScanningAlertDisposition> {
     let trimmed = verdict_part.trim().trim_start_matches('`');
     let token = trimmed
         .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
         .next()
         .unwrap_or("");
     match token {
-        "fixed" => Some(AlertDisposition::Fixed),
-        "already-covered" => Some(AlertDisposition::AlreadyCovered),
-        "not-reproducible-in-source" => Some(AlertDisposition::NotReproducibleInSource),
+        "fixed" => Some(CodeScanningAlertDisposition::Fixed),
+        "already-covered" => Some(CodeScanningAlertDisposition::AlreadyCovered),
+        "not-reproducible-in-source" => Some(CodeScanningAlertDisposition::NotReproducibleInSource),
         _ => None,
     }
 }
@@ -694,10 +779,11 @@ fn resolve_authoritative_delivery(
     for entry in &history[episode_start..] {
         if entry.event == EXTERNAL_MERGE_SETTLED_EVENT && entry.to_status == Some(TaskStatus::Done)
         {
-            match entry.note.as_deref().and_then(parse_external_merge_note) {
-                Some((branch, landed_sha)) => {
-                    deliveries.push(LandedDelivery { branch, landed_sha })
-                }
+            match ExternalMergeSettlementEvidence::from_history_entry(entry) {
+                Some(evidence) => deliveries.push(LandedDelivery {
+                    branch: evidence.base_branch,
+                    landed_sha: evidence.merge_commit,
+                }),
                 None => contradictory = true,
             }
         } else if entry.event == LANDING_COMPLETED_EVENT {
@@ -795,34 +881,6 @@ fn run_delivery_from_observation(
         branch: branch.to_string(),
         landed_sha: landed_sha.to_string(),
     }))
-}
-
-fn parse_external_merge_note(note: &str) -> Option<(String, String)> {
-    let landed = note.strip_prefix("settled from pull request #")?;
-    let (_, merged) = landed.split_once(", merged into ")?;
-    let (merged, has_at) = if let Some(rest) = merged.strip_suffix(" outside Orbit") {
-        (rest, true)
-    } else {
-        (merged.strip_suffix(" by owner decision")?, false)
-    };
-    let (branch_part, commit) = merged.rsplit_once(" as ")?;
-    let commit = commit.trim();
-    if !full_revision(commit) {
-        return None;
-    }
-    let branch = if has_at {
-        let (branch, timestamp) = branch_part.rsplit_once(" at ")?;
-        if timestamp.trim().is_empty() {
-            return None;
-        }
-        branch.trim()
-    } else {
-        branch_part.trim()
-    };
-    if branch.is_empty() {
-        return None;
-    }
-    Some((branch.to_string(), commit.to_string()))
 }
 
 /// The branch and full landed commit of an owner landing note: a pull

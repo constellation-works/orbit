@@ -4,18 +4,6 @@
 /// writes into its [`StepRecoveryDecisionSlot`].
 pub const STEP_RECOVERY_DECISION_SCHEMA_VERSION: u32 = 1;
 
-/// Whether a step-recovery hook may dispatch [ORB-11332].
-///
-/// The test fixture default answers `Allowed`. `Reserved` admits the attempt
-/// under its `episode`, and `Denied` carries the reason recovery must not run.
-/// The original step error stays authoritative either way.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StepRecoveryAdmission {
-    Allowed,
-    Reserved { episode: u32 },
-    Denied { reason: String },
-}
-
 /// What one host-owned preparation or rebase recovery may certify: the
 /// checkout, its candidate HEAD before rewriting, and the observed target
 /// base. A preparation certifies these observations without rewriting HEAD;

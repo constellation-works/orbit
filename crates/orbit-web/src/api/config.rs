@@ -8,6 +8,7 @@
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
+use orbit_common::OrbitError;
 use orbit_common::governance::authorization::DASHBOARD_CONFIG_SET;
 use orbit_core::Core;
 use orbit_core::app::config::{
@@ -76,7 +77,7 @@ pub(super) async fn get_effective_config(
     let operator = state.operator_session();
     match blocking("config effective", move || {
         let Outcome::View(mut view) = exec(&core, Command::EffectiveView)? else {
-            unreachable!("config effective returned an unrelated outcome");
+            return Err(unexpected_outcome("config effective"));
         };
         annotate_capability(&mut view, operator);
         Ok(view)
@@ -109,7 +110,7 @@ pub(super) async fn get_config_file(
     let operator = state.operator_session();
     match blocking("config file", move || {
         let Outcome::View(mut view) = exec(&core, Command::FileView { scope })? else {
-            unreachable!("config file returned an unrelated outcome");
+            return Err(unexpected_outcome("config file"));
         };
         annotate_capability(&mut view, operator);
         Ok(view)
@@ -128,7 +129,7 @@ pub(super) async fn get_config_file(
 pub(super) async fn get_config_keys(WsCore(core): WsCore) -> Response {
     let catalog = match exec(&core, Command::Keys) {
         Ok(Outcome::Keys(catalog)) => catalog,
-        Ok(_) => unreachable!("config keys returned an unrelated outcome"),
+        Ok(_) => return map_runtime_error(unexpected_outcome("config keys")),
         Err(error) => return map_runtime_error(error),
     };
     // The catalog is built once per process, so its serialized bytes are
@@ -252,15 +253,22 @@ async fn apply_dashboard_write(
         Ok(Ok(Outcome::DashboardWritten(DashboardConfigWriteResult::Applied {
             target,
             outcome,
-        }))) => Json(json!({
-            "key": target,
-            "scope": outcome.scope,
-            "path": outcome.path.display().to_string(),
-            "old_value": outcome.old_value,
-            "new_value": outcome.new_value,
-            "rows": outcome.rows,
-        }))
-        .into_response(),
+        }))) => {
+            let mut body = json!({
+                "key": target,
+                "scope": outcome.scope,
+                "path": outcome.path.display().to_string(),
+                "old_value": outcome.old_value,
+                "new_value": outcome.new_value,
+                "rows": outcome.rows,
+            });
+            if let Some(request) = &outcome.request {
+                body["outcome"] = json!("requested");
+                body["request_id"] = json!(request.id);
+                body["deduplicated"] = json!(outcome.deduplicated);
+            }
+            Json(body).into_response()
+        }
         Ok(Ok(Outcome::DashboardWritten(DashboardConfigWriteResult::Refused(refusal)))) => (
             StatusCode::CONFLICT,
             Json(json!({
@@ -269,7 +277,7 @@ async fn apply_dashboard_write(
             })),
         )
             .into_response(),
-        Ok(Ok(_)) => unreachable!("dashboard config write returned an unrelated outcome"),
+        Ok(Ok(_)) => map_runtime_error(unexpected_outcome("dashboard config write")),
         Ok(Err(error)) => map_runtime_error(error),
         Err(response) => *response,
     }
@@ -294,6 +302,11 @@ fn write_target(
         None => ConfigWriteInit::default(),
     };
     Ok((scope, init))
+}
+
+/// An app answered one command with another command's outcome.
+fn unexpected_outcome(action: &str) -> OrbitError {
+    OrbitError::Execution(format!("{action} answered with another command's outcome"))
 }
 
 fn scope_error(raw: &str) -> String {

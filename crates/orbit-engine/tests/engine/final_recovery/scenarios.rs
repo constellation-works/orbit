@@ -763,17 +763,23 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
                    repos/{owner}/{repo} failed: gh: API rate limit exceeded for user ID 270255973. \
                    If you reach out to GitHub Support for help, please include the request ID \
                    DE78:121DB1:92BAD8:9B7940:6AFFAFC1 (HTTP 403)";
+    let graphql_limited = "execution failed: private automation VCS PR list failed: \
+                           GraphQL: API rate limit already exceeded for user ID 270255973.";
     // The adapter's own error, and the same error inside an auto-fix stop.
     let stopped = format!(
         "auto_fix_stopped: pull request #42 cannot be repaired automatically ({limited}); no \
          repair agent runs, the pull request stays open and the task stays in review"
     );
-    for message in [limited.to_string(), stopped] {
+    for (action, message) in [
+        ("reserve_locks", limited.to_string()),
+        ("reserve_locks", stopped),
+        ("reserve_locks", graphql_limited.to_string()),
+    ] {
         let host = RecoveryHost::new([
-            ("reserve_locks", vec![Reply::Diagnostic(message.clone())]),
+            (action, vec![Reply::Diagnostic(message.clone())]),
             ("decide", vec![escalate()]),
         ]);
-        let limited_run = run(&pipeline_acting("reserve_locks", false), &host, None);
+        let limited_run = run(&pipeline_acting(action, false), &host, None);
         assert!(limited_run.result.is_err(), "{message}");
         assert_eq!(
             host.count("decide"),
@@ -793,24 +799,40 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
         );
     }
 
-    let host = RecoveryHost::new([
+    for (case, action, message, input) in [
         (
+            "validation output",
             "review_reconciliation_validate",
-            vec![Reply::Diagnostic(limited.into())],
+            limited,
+            json!({ "task_ids": ["T-1"] }),
         ),
-        ("decide", vec![escalate()]),
-    ]);
-    let quoted_run = run(
-        &pipeline_acting("review_reconciliation_validate", false),
-        &host,
-        None,
-    );
-    assert!(quoted_run.result.is_err());
-    assert_eq!(
-        host.count("decide"),
-        1,
-        "validation output goes to the agent"
-    );
+        (
+            "claimed leaf",
+            "reserve_locks",
+            graphql_limited,
+            json!({ "task_ids": ["T-1"], "claimed": true }),
+        ),
+        (
+            "quoted local refusal",
+            "reserve_locks",
+            "validation quoted: gh pr list refused locally without calling GitHub: GitHub's `graphql` API quota is exhausted",
+            json!({ "task_ids": ["T-1"] }),
+        ),
+    ] {
+        let host = RecoveryHost::new([
+            (action, vec![Reply::Diagnostic(message.into())]),
+            ("decide", vec![escalate()]),
+        ]);
+        let run = run_with_input(
+            &pipeline_acting(action, false),
+            &host,
+            None,
+            Vec::new(),
+            input,
+        );
+        assert!(run.result.is_err(), "{case}");
+        assert_eq!(host.count("decide"), 1, "{case}: the agent judges it");
+    }
 }
 
 /// A `worktree_setup` failure caused by a dependency lookup `not_found` is
@@ -1551,9 +1573,13 @@ fn final_recovery_resume_checkpoints_the_latest_conflict_diagnostics() {
 }
 
 recovery_contracts!(recovery_contracts_1: a_resume_reruns_from_the_named_step_and_the_run_completes, resume_context_is_opaque_when_the_target_inherits_job_input, a_refused_deferral_reaches_the_resumed_nested_implementer_and_a_restart, an_oversized_refusal_reaches_the_resumed_step_bounded_under_the_admitted_id, an_oversized_refused_output_reaches_the_resumed_implementer_bounded, a_settling_decision_ends_the_run_without_the_failure_handoff);
+
 recovery_contracts!(recovery_contracts_2: an_escalation_still_runs_the_failure_handoff, an_error_that_skips_step_recovery_still_reaches_final_recovery, step_recovery_runs_first_and_final_recovery_only_once_it_is_spent, final_recovery_runs_at_most_once_per_run, a_run_resumed_after_a_final_recovery_resume_never_runs_it_again, a_run_resumed_after_a_crash_mid_settlement_replays_the_recorded_decision, an_evidence_hold_after_step_recovery_holds_the_run, a_cancelled_child_after_step_recovery_cancels_the_run);
+
 recovery_contracts!(recovery_contracts_3: a_provider_authentication_failure_skips_final_recovery, an_empty_crew_pool_skips_final_recovery, a_resume_to_a_later_step_reruns_the_failed_contract_and_records_the_downgrade, a_resume_to_an_earlier_step_keeps_the_named_target, a_resume_to_an_admission_or_nonexistent_step_is_escalated, a_malformed_decision_is_escalated, a_malformed_decision_keeps_the_failed_step_evidence, a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence, a_decision_carries_its_fault_and_one_without_a_fault_escalates, the_recovery_packet_withholds_the_implementers_model);
+
 recovery_contracts!(recovery_contracts_4: a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit, completion_observation_classifies_retry_policy_and_candidate_refusal, a_failure_before_the_worktree_exists_skips_final_recovery, failed_recovery_dispatch_is_injected_before_final_recovery, final_recovery_injects_only_its_runs_bounded_evidence_in_order, final_recovery_dispatches_with_newest_attempts_and_failure_signatures_when_evidence_overflows, final_recovery_keeps_post_recovery_output_when_a_later_step_fails, final_recovery_resume_checkpoints_the_latest_conflict_diagnostics, transient_infrastructure_is_escalated_without_an_agent, a_github_rate_limit_is_requeued_without_an_agent, worktree_setup_dependency_not_found_skips_final_recovery);
+
 recovery_contracts!(recovery_contracts_5: finished_run_tls_observation_readmits_unchanged_publication, transient_observation_held_after_recovery_parks_or_requeues, replayed_candidate_change_escalation_holds_after_the_same_observation_failure);
 
 /// The executor cannot turn a policy refusal into completion authority, and

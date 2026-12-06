@@ -36,6 +36,7 @@ const BACKEND_ENTRY: &str = "supervised_parent_signal::signal_fixture_backend";
 /// grace period is 5s (`TERMINATION_GRACE_PERIOD`); this is only a CI jitter
 /// ceiling, well below systemd's typical 90s `TimeoutStopUSec`.
 const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(10);
+
 // Startup can be slow under the box lane's concurrent suite (ORB-14396).
 // Only readiness uses this ceiling; signal handling retains its 10s bound.
 const STARTUP_DEADLINE: Duration = Duration::from_secs(60);

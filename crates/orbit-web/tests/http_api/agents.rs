@@ -5,7 +5,8 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::agent::{AgentRole, Owner, Problem};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DESCRIPTION_DOCUMENT, DefectSeverity, RegressionClassification, RegressionEscape,
@@ -33,9 +34,9 @@ pub(super) struct Owned<'a> {
 }
 
 pub(super) fn add(fixture: &Fixture, task: Owned<'_>) -> String {
-    let id = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let id = task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: task.title.into(),
             description: "agent scorecard fixture".into(),
             orchestrator: task.orchestrator.map(str::to_string),
@@ -44,23 +45,23 @@ pub(super) fn add(fixture: &Fixture, task: Owned<'_>) -> String {
             status: Some(TaskStatus::Backlog),
             relations: task.relations,
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     if task.status != TaskStatus::Backlog {
-        fixture
-            .runtime
-            .force_update_task_with_identity(
-                &id,
-                TaskUpdateParams {
-                    status: Some(task.status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::force_update_task_with_identity(
+            &fixture.runtime,
+            &id,
+            TaskUpdateParams {
+                status: Some(task.status),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
     }
     id
 }
@@ -202,31 +203,29 @@ pub(super) fn implementation_run(
 /// Replace a fixture task's tags through the public update path, as an
 /// operator retagging it now — after any attempt the fixture started.
 pub(super) fn retag(fixture: &Fixture, task_id: &str, tags: Vec<String>) {
-    fixture
-        .runtime
-        .update_task_as_human(
-            task_id,
-            TaskUpdateParams {
-                tags: Some(tags),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        task_id,
+        TaskUpdateParams {
+            tags: Some(tags),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
 }
 
 pub(super) fn comment(fixture: &Fixture, task_id: &str, message: &str) {
-    fixture
-        .runtime
-        .update_task_as_human(
-            task_id,
-            TaskUpdateParams {
-                comment: Some(message.into()),
-                ..Default::default()
-            },
-            "fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fixture.runtime,
+        task_id,
+        TaskUpdateParams {
+            comment: Some(message.into()),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
 }
 
 fn operations(trace: &[Value], name: &str) -> usize {

@@ -17,11 +17,12 @@ use super::candidate_assignment::task_crew_source;
 use super::draw::partition_inspecting;
 use super::pool::PoolHost;
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::BASELINE_RED_REPAIR_TAG;
 use crate::application::contracts::{
     CI_FAILURE_TAG, CODE_SCANNING_TAG, CrewCandidate, DEPENDABOT_TAG,
     RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
 };
-use crate::application::task::BASELINE_RED_REPAIR_TAG;
 
 /// The enabled members of `purpose`'s `workflow.purpose_crews` pool, with
 /// the source a draw over them records.
@@ -72,8 +73,8 @@ pub(super) fn purpose_pool_candidates_on(
     let candidates = enabled
         .into_iter()
         .filter(|candidate| match host {
-            PoolHost::Executor(os) => OrbitRuntime::crew_runs_on_os(&candidate.crew, &declared, os),
-            _ => rt.crew_runs_on_host(&candidate.crew, &declared),
+            PoolHost::Executor(os) => task::crew_runs_on_os(&candidate.crew, &declared, os),
+            _ => task::crew_runs_on_host(rt, &candidate.crew, &declared),
         })
         .collect::<Vec<_>>();
     if candidates.is_empty() {

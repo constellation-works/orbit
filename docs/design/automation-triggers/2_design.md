@@ -758,7 +758,7 @@ admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
 `orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
 report the pilot-off state and the unprepared backlog tasks the drain admits under it. A
 multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
-preparation routine and `orbit routine enable` on the first print what changes for admission.
+preparation routine and `orbit routine enable` on the first print what changes for admission; the dashboard toggle API (`POST /api/routines/toggle`) and MCP `orbit.routine.control` toggle include `task_pilot: "off"` or `"on"` only when the edit switches that state.
 A live pilot's preparation reservation or successful checkpoint still holds
 its tasks until that run settles.
 

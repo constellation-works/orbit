@@ -2,9 +2,9 @@
 title: "Remote Access — Overview"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-11-07
-last_validated: 2026-11-30
-status: Implemented
+updated_date: 2026-12-06
+last_validated: 2026-12-06
+status: Accepted
 stage: shipped
 next: "—"
 feature: remote-access
@@ -27,10 +27,14 @@ Remote access has three Web-owned surfaces:
 
 Both commands are runtime-free CLI entry points, so they can start outside a workspace. The remote machine remains authoritative for every workspace and mutation it serves.
 
+`orbit web serve` can also admit an opt-in Tailscale Serve name. That is an HTTPS path to the same loopback listener, authenticated by a listed Tailscale login rather than SSH; see [Security boundary](#security-boundary).
+
 The committed scope is shipped. [ORB-10708] delivered attach-first connection;
 [ORB-14679] delivered the on-demand host forward. [ORB-16130] repaired its
-initial port-bind collision handling, and [ORB-18488] added optional browser
-session tickets, which [ORB-22808] later removed. Background reconnect and
+initial port-bind collision handling, [ORB-25377] extended that repair to the
+spawn child that reuses the attach port, and [ORB-18488] added optional browser
+session tickets, which [ORB-22808] later removed. [ORB-28627] added the opt-in
+trusted Tailscale Serve host check. Background reconnect and
 replication remain vision, not pending implementation slices.
 
 ## Multi-workspace Web state
@@ -49,13 +53,16 @@ This tunnel belongs to orbit-web. It is separate from MCP remote mode: MCP uses 
 
 ## Host forward
 
-A serving dashboard reaches the hosts in its host file through `/api/on/<host>/<path>`. It keeps one tunnel per host, opened on the first request with the same attach-first establish, checked against the host's own `machine_id`, and closed when idle or at shutdown. Reads are forwarded for any session; writes need the operator session. See [specs/host-forward.md](./specs/host-forward.md).
+A serving dashboard reaches the hosts in its host file through `/api/on/<host>/<path>`. It keeps one loopback TCP tunnel per host, opened on the first request with the same attach-first establish, checked against the host's own `machine_id`, and closed when idle or at shutdown. Reads are forwarded for any session over that tunnel; writes need the operator session. A write from an operator session uses a second, per-write transport when the remote advertises a private Unix socket: a separate `ssh` process opens a stream-local forward to that socket for that one write, after the TCP tunnel has confirmed the host's identity. A failing write can therefore sit on that path while the TCP tunnel is healthy. A remote that advertises no socket receives the write over TCP instead. A failure on the private path is reported, never retried over TCP. See [specs/host-forward.md](./specs/host-forward.md) for when each transport is used.
 
 ## Security boundary
 
-Orbit Web has no per-user login and refuses non-loopback binds. Its Origin check is browser-CSRF mitigation, not access control. The server may have a shared operator capability for governed writes; SSH supplies remote authentication, encryption, and host verification.
+Orbit Web has no login of its own and refuses non-loopback binds, so the loopback listener is the boundary. Its Origin and Fetch Metadata checks, and the loopback branch of the Host check, are browser-CSRF and DNS-rebinding mitigation, not access control; the trusted-host login check performed inside the same request gate authenticates Serve traffic. The server may have a shared operator capability for governed writes. Two paths reach that listener, and they authenticate differently:
 
-The Web API includes mutations. A forwarded client can use whatever server-wide authority is enabled on the remote process; if it was started with operator capability, anyone on that tunnel can invoke governed writes. `orbit web connect` passes `--operator` by default unless `--no-operator` is set. Through the host forward, the serving dashboard passes its operator capability only when it starts a remote dashboard; an already-running dashboard keeps its own setting. The serving host's SSH identity limits which registered hosts it can reach. Remote access is live access to one machine's state, not cross-machine synchronization, replication, or an offline shared store.
+- **SSH forward** (`orbit web connect`): SSH supplies remote authentication, encryption, and host verification.
+- **Trusted Tailscale Serve host** (opt-in, `machine.web.trusted_hosts`): a request to a listed name must carry exactly one `Tailscale-User-Login` that is listed in `machine.web.trusted_logins`. That identity check authenticates HTTPS requests on this path. It is separate from SSH and leaves the loopback bind unchanged. See [2_design.md §4](./2_design.md#4-security) and [4_decisions.md](./4_decisions.md#admit-trusted-tailscale-serve-hosts).
+
+The Web API includes mutations. A forwarded client can use whatever server-wide authority is enabled on the remote process; if it was started with operator capability, anyone on that tunnel can invoke governed writes. A listed login has the same reach on the trusted Serve path. `orbit web connect` passes `--operator` by default unless `--no-operator` is set. Through the host forward, the serving dashboard passes its operator capability only when it starts a remote dashboard; an already-running dashboard keeps its own setting. The serving host's SSH identity limits which registered hosts it can reach. Remote access is live access to one machine's state, not cross-machine synchronization, replication, or an offline shared store.
 
 See [2_design.md](./2_design.md) for mechanics, [3_vision.md](./3_vision.md) for evolution gates, [4_decisions.md](./4_decisions.md) for current choices, [specs/ssh-tunnel.md](./specs/ssh-tunnel.md) for the tunnel contract, and [specs/host-forward.md](./specs/host-forward.md) for the host forward.
 
@@ -64,8 +71,9 @@ See [2_design.md](./2_design.md) for mechanics, [3_vision.md](./3_vision.md) for
 | Concern | Current source | Delivery |
 |---------|----------------|----------|
 | Attach-first foreground connection | [connect.rs](../../../crates/orbit-web/src/connect.rs), [ssh_tunnel.rs](../../../crates/orbit-web/src/ssh_tunnel.rs) | [ORB-10708] delivered attach before spawn |
-| Registered-host forwarding and identity checks | [api/forward.rs](../../../crates/orbit-web/src/api/forward.rs), [host_tunnels.rs](../../../crates/orbit-web/src/host_tunnels.rs) | [ORB-14679] delivered the host forward; [ORB-16130] repaired initial bind collisions |
+| Registered-host forwarding and identity checks | [api/forward.rs](../../../crates/orbit-web/src/api/forward.rs), [host_tunnels.rs](../../../crates/orbit-web/src/host_tunnels.rs) | [ORB-14679] delivered the host forward; [ORB-16130] repaired initial bind collisions; [ORB-25377] extended that to the spawn child |
 | Optional browser-session ticket acquisition over SSH | Removed | [ORB-18488] delivered browser credentials; [ORB-22808] removed them with `orbit web open` |
+| Opt-in trusted Tailscale Serve Host and login check | [api/origin.rs](../../../crates/orbit-web/src/api/origin.rs), [state/trusted_hosts.rs](../../../crates/orbit-web/src/state/trusted_hosts.rs) | [ORB-28627] delivered the Host and login check |
 
 ## Task References
 
@@ -74,5 +82,7 @@ See [2_design.md](./2_design.md) for mechanics, [3_vision.md](./3_vision.md) for
 - [ORB-16130] — repaired initial host-forward port-bind races while preserving child ownership.
 - [ORB-18488] — added optional browser-session credentials and ticket acquisition through SSH.
 - [ORB-22808] — removed browser sessions and `orbit web open`.
+- [ORB-25377] — extended the proven bind-collision reallocation to the spawn child that reuses the attach port.
+- [ORB-28627] — admitted configured trusted Tailscale Serve hosts with a listed login, behind the Host and Origin gate.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -33,9 +33,7 @@ use orbit_types::workflow::activity_job::{
 
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::application::task::{
-    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
-};
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::scripts::ScriptGrantOptions;
 
 /// The `raised_by` mechanism of a script grant request.
@@ -244,7 +242,7 @@ fn script_grant_holder(
     create: bool,
 ) -> Result<Option<Task>, OrbitError> {
     let title = holder_title(script);
-    let found = rt.list_task_metadata()?.into_iter().find(|task| {
+    let found = task::list_task_metadata(rt)?.into_iter().find(|task| {
         task.title == title
             && task.tags.iter().any(|tag| tag == SCRIPT_GRANT_TASK_TAG)
             && holder_open(task)
@@ -252,7 +250,9 @@ fn script_grant_holder(
     if found.is_some() || !create {
         return Ok(found);
     }
-    let task = rt.add_task(TaskAddParams {
+    let task = task::add_task(
+        rt,
+        TaskAddParams {
             title,
             description: format!(
                 "Holds the `script_grant` decision requests Orbit raises when a job step refuses script `{script}` for a missing, stale or insufficient grant. \
@@ -264,11 +264,15 @@ fn script_grant_holder(
             acceptance_criteria: vec![format!(
                 "Every open script_grant request for `{script}` is answered by a human or superseded by a newer digest"
             )],
-            tags: vec![SCRIPT_GRANT_TASK_TAG.to_string(), "script-steps".to_string()],
+            tags: vec![
+                SCRIPT_GRANT_TASK_TAG.to_string(),
+                "script-steps".to_string(),
+            ],
             status: Some(TaskStatus::Someday),
             system_created: true,
             ..TaskAddParams::default()
-        })?;
+        },
+    )?;
     Ok(Some(task))
 }
 

@@ -23,7 +23,8 @@ use crate::OrbitRuntime;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::run::PipelineWaitClock;
 use crate::app::run::pipeline_success_guard;
-use crate::application::task::TaskAddParams;
+use crate::app::task;
+use crate::app::task::TaskAddParams;
 use crate::application::test_support::runtime_with_workspace_config;
 
 /// A finished four-pilot `ci_failure_sweep_pipeline` run in the encoding
@@ -246,14 +247,15 @@ fn dispatch_child(
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
-            let result = crate::app::run::wait_pipeline_runs_with_clock(
+            let result = crate::app::run::wait_pipeline_runs_readout(
                 runtime,
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
                 GATE_POLL_SECONDS,
                 None,
-                &clock,
-            )?;
+                Some(&clock),
+            )
+            .map(crate::app::run::PipelineWaitResult::from)?;
             Ok(serde_json::to_value(result).expect("encode wait result"))
         },
     )
@@ -300,8 +302,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     std::fs::write(repo.join(".gitignore"), ".orbit/\n").expect("write ignore");
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-q", "-m", "base"]);
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        &runtime,
+        TaskAddParams {
             title: "Deliver past the gate deadline".into(),
             description: "A delivery still validating when its gate stops waiting.".into(),
             acceptance_criteria: vec!["The candidate survives the timeout.".into()],
@@ -310,9 +313,10 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
             task_type: Some(TaskType::Bug),
             status: Some(TaskStatus::Backlog),
             ..Default::default()
-        })
-        .expect("add task")
-        .id;
+        },
+    )
+    .expect("add task")
+    .id;
     let worktree = root.path().join("worktree");
     let branch = format!("orbit/{task}");
     git(
@@ -449,10 +453,9 @@ fn an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate() {
     assert_eq!(checkpoint.output["pr_created"], false);
 
     // The task goes back to the backlog naming the timeout and the candidate.
-    let settled = runtime.get_task(&task).expect("task");
+    let settled = task::get_task(&runtime, &task).expect("task");
     assert_eq!(settled.status, TaskStatus::Backlog);
-    let note = runtime
-        .get_task_history(&task)
+    let note = task::get_task_history(&runtime, &task)
         .expect("history")
         .into_iter()
         .rev()

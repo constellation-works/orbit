@@ -4,29 +4,32 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::CompletionHold;
 use serde_json::Value;
 
-use super::super::super::super::ci::bounded_u64;
-use super::super::super::super::input::input_string_field;
-use super::super::super::completion_hold::CompletionHoldCheck;
-use super::super::auto_fix::{
-    AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
+use super::poll_state::{
+    CandidateHold, CheckRecovery, DriveScope, MergeState, PollDriver, RefreshState, WaitBudget,
 };
-use super::super::delivery::{DeliveryEvidence, DeliveryPin, UnreportedChecks};
-use super::super::head_lag::HeadLag;
-use super::super::merge::PermittedMerge;
-use super::absent_check_runs::AbsentCheckRuns;
-use super::ci_rerun_hold::CiRerunHold;
-use super::drive_phases::PollDriver;
 use super::reviewed::reviewed_head_sha;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::ci::bounded_u64;
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::completion_hold::CompletionHoldCheck;
+use crate::executor::automation::vcs::pr::auto_fix::{
+    AutoFix, LocalRepair, adopt_published_repairs, publish_local_repair, stopped,
+};
+use crate::executor::automation::vcs::pr::head_lag::HeadLag;
+use crate::executor::automation::vcs::pr_answers::{DeliveryEvidence, DeliveryPin};
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
+
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
+
 const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
+
 const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
+
 const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// A merge this run is authorized to complete on, with the evidence that
@@ -80,13 +83,13 @@ where
     let auto_fix = drive.auto_fix;
     let result = drive_pr_to_merged_observed(host, drive, &mut diagnostic);
     let result = result.map_err(|error| {
-        super::super::super::checks::rerun_diagnostic::append_ci_rerun_diagnostic(
+        crate::executor::automation::vcs::checks::rerun_diagnostic::append_ci_rerun_diagnostic(
             error,
             diagnostic.as_ref(),
         )
     });
     if let Some(auto_fix) = auto_fix {
-        super::super::super::checks::rerun_diagnostic::record_ci_rerun_outcome(
+        crate::executor::automation::vcs::checks::rerun_diagnostic::record_ci_rerun_outcome(
             host,
             &auto_fix.task_ids,
             &auto_fix.run_id,
@@ -99,7 +102,9 @@ where
 fn drive_pr_to_merged_observed<H>(
     host: &H,
     drive: CompletionDrive<'_>,
-    diagnostic: &mut Option<super::super::super::checks::rerun_diagnostic::CiRerunDiagnostic>,
+    diagnostic: &mut Option<
+        crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic,
+    >,
 ) -> Result<Delivery, OrbitError>
 where
     H: RunLifecycle + ReviewGate + HostEnvironment + Recovery + ProcessEnvironment + ?Sized,
@@ -130,7 +135,7 @@ where
     // A second read can cross a millisecond boundary and charge a second no
     // poll spent (one 5s poll recorded as 6s). A persisted deadline is still
     // that host's earlier absolute instant, measured against this same sample.
-    let completion_started_ms = super::super::super::completion_deadline::now_ms()?;
+    let completion_started_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
     let completion_deadline_ms = completion_started_ms
         .checked_add(max_wait_seconds.saturating_mul(1000))
         .ok_or_else(|| stopped(pr_number, "completion deadline overflow"))?;
@@ -151,32 +156,11 @@ where
         .div_ceil(1000);
     let waited_seconds = max_wait_seconds.saturating_sub(remaining_seconds);
 
-    let waited_before = waited_seconds;
-    let auto_merge_requested = false;
-    let merge_requested = false;
-    let requested_landed_commit: Option<String> = None;
-    let conflict_refresh_attempted = false;
-    let landed_refresh_attempted = false;
-    let inherited_refresh_attempted = false;
-    let merge_capabilities: Option<PermittedMerge> = None;
-    let base_modified_refusals = 0_u32;
-    // The latest base-modification refusal, kept for the error that ends the
-    // wait.
-    let base_race: Option<String> = None;
-
     let reviewed_head_sha = reviewed_head_sha(input);
     // [ORB-11982] The candidate this run is authorized to deliver. It moves
     // through authenticated repair publications, or when bounded conflict
     // repair rewrites and lease-pushes the same branch.
     let mut pin = DeliveryPin::from_input(input);
-    let head_lag = HeadLag::new(host.process_env(), max_wait_seconds, poll_interval_seconds);
-    let base_candidate = None;
-    let base_adopted = false;
-    let watch_only = auto_fix.is_some_and(AutoFix::watch_only);
-    // Polls of a BLOCKED head that showed no failed and no running check.
-    let unsettled_polls = 0_u32;
-    let unreported = UnreportedChecks::new();
-    let ci_rerun_hold = CiRerunHold::default();
     if let Some(auto_fix) = auto_fix {
         // An earlier round of this run may have published a repaired head,
         // and the executor may have committed a check repair since.
@@ -201,48 +185,40 @@ where
         }
     }
 
-    // [ORB-16307] The cumulative budget an observation retry must still fit.
-    let observation_budget = (max_wait_seconds > 0).then_some(completion_deadline_ms);
-
     PollDriver {
-        host,
-        input,
-        workspace_path,
-        pr_number,
-        task_ids,
-        auto_fix,
+        scope: DriveScope {
+            host,
+            input,
+            workspace_path,
+            pr_number,
+            task_ids,
+            auto_fix,
+            reviewed_head_sha,
+            exact_review_required,
+            watch_only: auto_fix.is_some_and(AutoFix::watch_only),
+        },
         diagnostic,
-        max_wait_seconds,
-        poll_interval_seconds,
-        completion_started_ms,
-        completion_deadline_ms,
-        waited_seconds,
-        waited_before,
-        observation_budget,
+        budget: WaitBudget {
+            max_wait_seconds,
+            poll_interval_seconds,
+            started_ms: completion_started_ms,
+            deadline_ms: completion_deadline_ms,
+            waited_seconds,
+            waited_before: waited_seconds,
+        },
         pin,
-        head_lag,
-        base_candidate,
-        base_adopted,
-        audited_refresh_adopted: false,
-        reviewed_head_sha,
-        exact_review_required,
-        watch_only,
-        unsettled_polls,
-        unreported,
-        ci_rerun_hold,
-        absent_check_runs: AbsentCheckRuns::default(),
-        auto_merge_requested,
-        merge_requested,
-        requested_landed_commit,
-        conflict_refresh_attempted,
-        landed_refresh_attempted,
-        inherited_refresh_attempted,
-        merge_capabilities,
-        base_modified_refusals,
-        base_race,
+        refresh: RefreshState::default(),
+        checks: CheckRecovery::new(HeadLag::new(
+            host.process_env(),
+            max_wait_seconds,
+            poll_interval_seconds,
+        )),
+        merge: MergeState::default(),
+        hold: CandidateHold {
+            check: hold_check.cloned(),
+            cleared: None,
+        },
         mutated: false,
-        hold_check: hold_check.cloned(),
-        hold_cleared_candidate: None,
     }
     .run()
 }

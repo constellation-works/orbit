@@ -5,15 +5,15 @@
 //! update carrying `rehome_to` is refused as `resident_tool_refused` and leaves
 //! the record in its workspace (ORB-26833).
 
-use orbit_core::app::resident;
-use std::sync::{Arc, OnceLock};
-
 use orbit_common::OrbitError;
+use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::activity_job::ActivityV2Spec;
+use std::sync::{Arc, OnceLock};
 
 use super::*;
 
@@ -121,9 +121,7 @@ fn update_friction(runtime: &OrbitRuntime, input: Value) -> Result<Value, String
 
 fn cycle_action_rows(fx: &Fixture, mandate: &str, cycle: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in fx
-        .runtime
-        .get_task_history(mandate)
+    for row in task::get_task_history(&fx.runtime, mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)

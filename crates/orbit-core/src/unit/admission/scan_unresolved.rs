@@ -5,14 +5,14 @@
 //! `check_later` session-log entries. Empty is success, not an error.
 
 use orbit_engine::DispatchError;
-use orbit_store::compose::workspace_session_log_store;
 use orbit_store::contract::{JobRunQuery, SessionLogFilter, SessionLogKind};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskListFilter;
+use crate::app::task;
+use crate::app::task::TaskListFilter;
 
 const WAKE_TASK_STATUSES: [TaskStatus; 3] = [
     TaskStatus::Proposed,
@@ -32,21 +32,21 @@ pub(crate) fn scan_unresolved_work(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let mut task_ids: Vec<String> = runtime
-        .task_candidates(
-            &TaskListFilter {
-                statuses: Some(WAKE_TASK_STATUSES.to_vec()),
-                ..TaskListFilter::default()
-            },
-            usize::MAX,
-        )
-        .map_err(|err| {
-            DispatchError::action_failed(action, format!("list workspace task envelopes: {err}"))
-        })?
-        .items
-        .into_iter()
-        .map(|task| task.id)
-        .collect();
+    let mut task_ids: Vec<String> = task::task_candidates(
+        runtime,
+        &TaskListFilter {
+            statuses: Some(WAKE_TASK_STATUSES.to_vec()),
+            ..TaskListFilter::default()
+        },
+        usize::MAX,
+    )
+    .map_err(|err| {
+        DispatchError::action_failed(action, format!("list workspace task envelopes: {err}"))
+    })?
+    .items
+    .into_iter()
+    .map(|task| task.id)
+    .collect();
     task_ids.sort();
 
     let mut run_ids: Vec<String> = Vec::new();
@@ -70,7 +70,7 @@ pub(crate) fn scan_unresolved_work(
     run_ids.sort();
 
     let mut check_later_ids: Vec<String> =
-        workspace_session_log_store(runtime.paths().orbit_dir.clone())
+        orbit_store::FileStore::workspace_session_log_store(runtime.paths().orbit_dir.clone())
             .read()
             .session_log()
             .list(SessionLogFilter {

@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-engine: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-05
 tags: [architecture, orbit-engine]
 ---
 
@@ -40,9 +40,26 @@ Activity-job helpers declare the host capabilities they use. Script steps use `D
 - `activity_job::job_executor::recovery/` groups step recovery retries, decisions, invocation, bounded input, repair commits, evidence and observation. The job-level final recovery hook is under `activity_job/job_executor/final_recovery/`, split into types, input construction, orchestration, decision admission, and settlement/evidence helpers.
 - `executor/automation/vcs/freshness/` separates PR rebasing, interrupted-rebase recovery, divergence and certified checkpoint lookup; `mod.rs` re-exports the existing VCS surface.
 - `executor/automation/vcs/operations/` separates private operation dispatch, input parsing, process execution, push retries, and the PR operation family under `executor/automation/vcs/operations/pr/` (queries, create, merge, branch/close mutations, body edits, labels, and ready transitions). `executor/automation/vcs/candidate_resume/` separates candidate lookup from applying and recording a resume; required candidate validation remains in `candidate_validate.rs`.
-- `executor/automation/vcs/landing/` splits the owner's handoff landing by phase; failed hosted-check classification lives in `executor/automation/vcs/checks/`, shared by landing, PR auto-fix and completion, base refresh and claim; `executor/automation/vcs/pr/complete/` splits PR completion the same way. `executor/automation/vcs/pr/auto_fix/` separates admission and stop verdicts, check classification, repair evidence, published-head adoption, and local publication; `executor/automation/vcs/pr/open/` separates create-or-reuse, templates, superseded PR closure, evidence, and lookup/output projection. `executor/automation/vcs/base/` groups the modules that keep a delivery current with its base, and `executor/automation/vcs/required/` runs a required validation command and keeps its bounded output and evidence.
+- `executor/automation/vcs/landing/` splits the owner's handoff landing by phase; failed hosted-check classification lives in `executor/automation/vcs/checks/`, shared by landing, PR auto-fix and completion, base refresh and claim; `executor/automation/vcs/pr/complete/` splits PR completion the same way. `executor/automation/vcs/pr/auto_fix/` separates admission and stop verdicts, check classification, repair evidence, published-head adoption, and local publication; `executor/automation/vcs/pr/open/` separates create-or-reuse, templates, superseded PR closure, evidence, and lookup/output projection. `executor/automation/vcs/base/` groups the modules that keep a delivery current with its base, and `executor/automation/vcs/required/` runs a required validation command, keeps its bounded output and evidence, and judges a result once for the owner's delivery path and a claimed leaf (`judgment.rs`: base comparison, known red, failing-test replay, typed failure).
 - `executor/automation/vcs/pr/delivery/` separates delivery identity from check state; `executor/automation/vcs/git/` separates command execution, fetch and timeout budgets.
 - Functions in `executor/automation/` declare the host capabilities used by their call paths. Only the action dispatchers `execute_action` and `execute_engine_action`, which reach every capability, keep `RuntimeHost`. Code that runs Git locally also requires `RuntimeHostProcessEnvironment` when it reads the host's process environment.
+
+## Hosted check dependency order
+
+Modules in `executor/automation/vcs/checks/` import only from lower rows within the directory.
+
+| Responsibility | Modules, lowest row first |
+|---|---|
+| Shared evidence, Git queries and history | `base_update`, `changed_path`, `failure`, `history`, `log_cache`, `read_wait`, `rerun_request` |
+| Workflow job observations | `jobs` |
+| Job logs, untouched failures and failure history | `log`, `suspect`, `failure_ledger` |
+| Evidence for one check or comparison | `annotations`, `base_tip`, `classify`, `dependency_excerpt`, `rerun_diagnostic` |
+| Decisions on a set of checks | `head`, `inherited`, `rerun`, `review_watch` |
+| Landing recovery | `recovery` |
+
+Within `rerun`, `conclusion` and `step` sit below `send`, then `unreadable_log`, then `classification` and `plan`. Within `recovery`, `dependency` and `state` sit below `classify`, then `act`. Each `mod.rs` exposes its directory's entry points. The dependency guard checks these module boundaries.
+
+`base_tip` retains matched jobs and the fork point in its typed result. `inherited` uses those observations to verify source attribution. PR completion serializes the result at the history and refresh boundaries.
 
 ## Ownership by module
 

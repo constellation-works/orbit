@@ -19,6 +19,7 @@ use crate::app::run::{
     project_job_run, run_display_steps, run_execution_progress_to_json,
 };
 use crate::app::run::{RunListFilter, RunListProfile};
+use crate::app::task;
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
 };
@@ -93,7 +94,7 @@ fn tasks(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, O
     let mut total = None;
     loop {
         let count = remaining.saturating_add(limit - items.len()).min(200);
-        let page = runtime.task_candidates(&filter, count)?;
+        let page = task::task_candidates(runtime, &filter, count)?;
         total.get_or_insert(page.total_without_cursor);
         if page.items.is_empty() {
             break;
@@ -173,10 +174,11 @@ fn task(
     let comments = number(input, "comments_offset", 0)?;
     let history = number(input, "history_offset", 0)?;
     let artifacts = number(input, "artifacts_offset", 0)?;
-    let snapshot =
-        runtime.desktop_task_snapshot_page(&id, comments, history, artifacts, limit, session)?;
+    let snapshot = crate::app::task::desktop_task_snapshot_page(
+        runtime, &id, comments, history, artifacts, limit, session,
+    )?;
     let mut value = serde_json::to_value(snapshot)
-        .map_err(super::super::json::serialize_error("desktop task"))?;
+        .map_err(crate::app::tool_fields::serialize_error("desktop task"))?;
     if let Some(url) = runtime.task_permalink_url(&id) {
         value["url"] = serde_json::Value::String(url);
     }
@@ -208,6 +210,7 @@ fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Or
         include_steps: false,
         ..job_run_query(RunListProfile::Workflow.params(RunListFilter {
             states,
+            task_id: optional_string(input, "task_id")?,
             limit: Some(offset.saturating_add(limit).min(MAX_RUN_PREFIX)),
             ..RunListFilter::default()
         }))
@@ -265,7 +268,7 @@ fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Orb
         state.as_ref(),
         progress.provider_processes.last(),
     ))
-    .map_err(super::super::json::serialize_error(
+    .map_err(crate::app::tool_fields::serialize_error(
         "serialize agent invocation result",
     ))?;
     bound_bounded_agent_invocation_answer(

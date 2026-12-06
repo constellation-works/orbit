@@ -48,15 +48,13 @@ mod settlement;
 mod source_moves;
 mod standalone_repilot;
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use chrono::{Duration, Utc};
 use orbit_automation::delivery::digest;
 use orbit_core::app::automation::{
     consumer_key, evaluate_routine, pin_attempt_source, release_unreferenced_attempt_pins,
 };
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -67,6 +65,8 @@ use orbit_types::workflow::automation::AutomationState;
 use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
 use orbit_types::workflow::{JobRunState, PipelineState, RoutineDefinition};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 /// Read either generation of a pilot receipt through the public artifact API.
@@ -79,7 +79,9 @@ pub(super) fn pilot_audit(
     let body: Value = serde_json::from_str(receipt.body).expect("pilot comment JSON");
     match body["assessment_artifact"].as_str() {
         Some(path) => {
-            let artifact = runtime.get_task_artifact(task_id, path).unwrap().unwrap();
+            let artifact = task::get_task_artifact(runtime, task_id, path)
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 body["assessment_sha256"],
                 orbit_common::security::release::sha256_hex(&artifact.content)
@@ -386,16 +388,18 @@ impl Workspace {
     }
 
     fn task(&self, title: &str) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
                 plan: "Inspect README.md.".into(),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn action(&self, action: &str, input: Value) -> Value {
@@ -523,7 +527,7 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
         json!(expected)
     );
     for task in tasks {
-        assert_eq!(workspace.runtime.get_task(&task.id).unwrap(), task);
+        assert_eq!(task::get_task(&workspace.runtime, &task.id).unwrap(), task);
     }
 }
 
@@ -565,30 +569,31 @@ fn mixed_pilot_selection_applies_free_tasks_and_skips_held_tasks() {
     assert_eq!(applied["applied_count"], 1);
     assert_eq!(applied["unresolved_count"], 0);
     assert_eq!(applied["discovery"]["excluded"], skips);
-    assert_eq!(workspace.runtime.get_task(&held.id).unwrap(), held);
+    assert_eq!(task::get_task(&workspace.runtime, &held.id).unwrap(), held);
     assert_eq!(
-        workspace.runtime.get_task(&free.id).unwrap().context_files,
+        task::get_task(&workspace.runtime, &free.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"]
     );
 }
 
 fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_records_skip() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
 
     let workspace = Workspace::new();
     let in_progress = workspace.task("already in progress");
-    let in_progress = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &in_progress.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    let in_progress = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &in_progress.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     let proposed = workspace.task("ready to assess");
 
     let prepared = workspace.prepare(&[&in_progress.id, &proposed.id]);
@@ -640,13 +645,11 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
     assert_eq!(applied["unresolved_count"], 0, "{applied}");
     assert_eq!(applied["discovery"]["excluded"], skips, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&in_progress.id).unwrap(),
+        task::get_task(&workspace.runtime, &in_progress.id).unwrap(),
         in_progress
     );
     assert_eq!(
-        workspace
-            .runtime
-            .get_task(&proposed.id)
+        task::get_task(&workspace.runtime, &proposed.id)
             .unwrap()
             .context_files,
         ["file:README.md"]
@@ -654,22 +657,21 @@ fn mixed_in_progress_and_proposed_explicit_selection_assesses_proposed_and_recor
 }
 
 fn all_in_progress_explicit_selection_succeeds_without_assessment() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
 
     let workspace = Workspace::new();
     let active = workspace.task("active task");
-    let active = workspace
-        .runtime
-        .force_update_task_with_identity(
-            &active.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::InProgress),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    let active = task::force_update_task_with_identity(
+        &workspace.runtime,
+        &active.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
 
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
     let run = orbit_core::app::run::run_job_v2_from_yaml(
@@ -710,7 +712,10 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
     assert_eq!(run.pipeline["apply"]["applied_count"], 0);
     assert_eq!(run.pipeline["apply"]["superseded_count"], 1);
     assert_eq!(run.pipeline["apply"]["discovery"]["excluded"], expected);
-    assert_eq!(workspace.runtime.get_task(&active.id).unwrap(), active);
+    assert_eq!(
+        task::get_task(&workspace.runtime, &active.id).unwrap(),
+        active
+    );
 }
 
 fn runtime_at(global: &Path, orbit_dir: &Path) -> OrbitRuntime {
@@ -889,15 +894,16 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
     let shipped: RoutineDefinition = serde_yaml::from_str(&template).unwrap();
     let routines = [pilot_routine(), shipped];
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
-        let task = workspace
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: format!("no pilot {status:?}"),
                 status: Some(status),
                 tags: vec!["no-pilot".into()],
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         for routine in &routines {
             let observed = evaluate_routine(&workspace.runtime, routine, true, Utc::now()).unwrap();
             let members = observed.state.unwrap().members.unwrap();
@@ -912,15 +918,16 @@ fn no_pilot_excludes_automatic_preparation_and_explains_the_tag() {
 fn preparation_routine_admission_withholds_a_held_member_off_the_scan_page() {
     let workspace = Workspace::new();
     for index in 0..50 {
-        workspace
-            .runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: format!("opted out {index}"),
                 tags: vec!["no-diff-expected".into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
     }
     let task = workspace.task("newest pending member");
     let routine = pilot_routine();
@@ -1191,7 +1198,7 @@ fn instruction_snapshot_survives_a_tree_listing_over_the_source_output_cap() {
 /// `orbit doctor --fix-automation-pins` reclaims leaked owned pins past the
 /// size one namespace listing could read, and keeps every pin a consumer or
 /// live run names, every legacy and delivery batch pin, and every ref it
-/// cannot prove is an attempt pin. It refuses while a sweep holds the lock.
+/// cannot prove is an attempt pin. It refuses while the shared lock is held.
 fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
@@ -1263,11 +1270,19 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let before = workspace.pins();
     assert_eq!(before.len(), leaked.len() + 7);
 
-    let lock =
-        orbit_store::try_acquire_routine_sweep_lock(&workspace.runtime.global_root().join("state"))
-            .unwrap()
-            .unwrap();
-    assert!(release_unreferenced_attempt_pins(&workspace.runtime).is_err());
+    let lock = orbit_common::fs::io::try_acquire_exclusive_file_lock(
+        &workspace
+            .runtime
+            .global_root()
+            .join("state/routine-sweep.lock"),
+        "routine sweep",
+    )
+    .unwrap()
+    .unwrap();
+    let error = release_unreferenced_attempt_pins(&workspace.runtime).unwrap_err();
+    assert!(error.to_string().contains("routine sweep lock is busy"));
+    assert!(error.to_string().contains("retry --fix-automation-pins"));
+    assert!(!error.to_string().contains("evaluating consumers"));
     assert_eq!(workspace.pins(), before, "a refused repair deletes nothing");
     drop(lock);
 

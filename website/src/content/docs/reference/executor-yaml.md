@@ -47,8 +47,10 @@ CLI's help, so verify flags against the provider CLI first.
 
 ## Envelope
 
-Every executor file is a schema version 2 resource envelope. The file name,
-without `.yaml`, must match `metadata.name`. To override a field, copy the
+Every executor file is a schema version 2 resource envelope. Keep the file name,
+without `.yaml`, equal to `metadata.name`: Orbit registers an executor under
+`metadata.name`, so a file whose two differ leaves the executor you meant to
+override undefined. To override a field, copy the
 installed file and change only the `spec` entries you mean to. For example,
 this Codex definition on Linux restricts `host_os`:
 
@@ -81,8 +83,8 @@ Start from your installed file: its `sandbox` value is already the one seeded
 for your platform.
 
 A file fails to load, with an error that names it, when `schemaVersion` is
-unsupported, `kind` is not `Executor`, `metadata.name` does not match the file
-name, or a checked field such as `host_os` holds an invalid value.
+unsupported, `kind` is not `Executor`, or a checked field such as `host_os`
+holds an invalid value.
 
 ## `spec` fields
 
@@ -283,10 +285,11 @@ result without the right code is refused as `[image_not_seen]`, a retryable
 step failure. Each check emits an `activity.image_canary_checked` audit
 event. The canary proves delivery, not judgement.
 
-A crew whose newest two or more checks all missed is held for visual work
-until 30 minutes after its last miss. The hold doubles with each further miss,
-up to 24 hours, and the next passing check clears it. Probes and deliveries
-both count.
+The probe reports a visual hold on a crew's row when its newest two or more
+canary checks all missed. The initial backoff lasts 30 minutes after the last
+miss; each further miss doubles it, up to 24 hours, and a passing check clears
+the hold. This reported status alone does not exclude the crew from image-input
+dispatch. Probes and deliveries both count.
 
 ## What this is not
 

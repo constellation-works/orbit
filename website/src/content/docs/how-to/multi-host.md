@@ -120,6 +120,9 @@ see its tasks, runs and logs without opening a second dashboard. See
 Registering a host does not make this machine work for it. To run tasks from
 another machine's backlog, register a checkout as a replica and start a pull
 drain: follow [Set up a distributed drain](/how-to/distributed-drain/).
+From the replica checkout, run `orbit workspace readiness` to check whether it
+can pull. **Observe › Fleet › Workspaces** also shows which hosts own or
+replicate each workspace and offers a registration command for a new replica.
 
 ## Rename or remove a host
 

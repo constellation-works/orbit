@@ -1,9 +1,10 @@
+use orbit_core::app::task;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
 
 use super::engine_support::runtime_with_workspace_layout;
-use orbit_core::runtime::OrbitRuntime;
 
 pub(super) fn expanded_snapshot(
     dependabot: Vec<Value>,
@@ -88,7 +89,7 @@ fn sentinel_credential_never_reaches_snapshot_output_or_persisted_task_fields() 
             .contains(SENTINEL)
     );
     let task_id = output["filed"][0]["task_id"].as_str().expect("task id");
-    let task = runtime.get_task(task_id).expect("task");
+    let task = task::get_task(&runtime, task_id).expect("task");
     let persisted = json!({
         "title": task.title,
         "description": task.description,

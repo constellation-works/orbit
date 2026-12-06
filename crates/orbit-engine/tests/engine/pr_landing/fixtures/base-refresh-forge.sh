@@ -15,6 +15,10 @@ base=$(cat "$forge/pr-base")
 export GIT_AUTHOR_NAME=Forge GIT_AUTHOR_EMAIL=forge@example.invalid
 export GIT_COMMITTER_NAME=Forge GIT_COMMITTER_EMAIL=forge@example.invalid
 printf '%s\n' "$*" >> "$forge/calls"
+# The quota guard's free probe, answered only when a fixture names capacity.
+if [ "$*" = "api rate_limit" ] && [ -f "$forge/merge-quota-limit" ]; then
+    cat "$forge/merge-quota-limit"; exit
+fi
 # One injected provider failure: the fault-nth (default first) command
 # naming fault-match. fault-repeat keeps failing subsequent matching calls
 # to exercise retry exhaustion before observation recovery.

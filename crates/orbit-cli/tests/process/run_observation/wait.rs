@@ -1,5 +1,6 @@
 //! CLI wait deadlines leave active runs observable under their actual state.
 
+use orbit_core::app::task;
 use serde_json::Value;
 use std::fs;
 
@@ -131,7 +132,7 @@ fn invalid_wait_deadline_does_not_submit_work() {
 
 #[cfg(unix)]
 fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
-    use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+    use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
     use orbit_core::runtime::OrbitRuntime;
     use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
@@ -171,16 +172,12 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Explicit pilot eligibility fixture".into(),
                 acceptance_criteria: vec!["Assess only eligible tasks".into()],
@@ -188,8 +185,9 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
                 tags: vec!["delivery:task_local_pipeline".into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let allowed = add("eligible sibling");
     let mut unsupported = Vec::new();
@@ -203,17 +201,17 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         TaskStatus::Someday,
     ] {
         let task = add(&format!("unsupported {status}"));
-        runtime
-            .force_update_task_with_identity(
-                &task.id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::force_update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
         unsupported.push((task.id, status));
     }
     // Each unsupported state, then one mixed selection naming all of them.
@@ -239,8 +237,8 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
         std::iter::once(allowed.id.as_str())
             .chain(unsupported.iter().map(|(id, _)| id.as_str()))
             .map(|id| {
-                serde_json::json!({"task": runtime.get_task(id).unwrap(),
-                "history": runtime.get_task_history(id).unwrap()})
+                serde_json::json!({"task": task::get_task(&runtime, id).unwrap(),
+                "history": task::get_task_history(&runtime, id).unwrap()})
             })
             .collect::<Vec<_>>()
     };
@@ -299,16 +297,16 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     for status in [TaskStatus::Proposed, TaskStatus::Backlog] {
         let task = add(&format!("eligible {status}"));
         if status == TaskStatus::Backlog {
-            runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(status),
-                        ..Default::default()
-                    },
-                    "fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(status),
+                    ..Default::default()
+                },
+                "fixture".into(),
+            )
+            .unwrap();
         }
         let observed_revision = crate::git_repo::run(&fixture.work, &["rev-parse", "HEAD"]);
         let observed_tree = crate::git_repo::run(&fixture.work, &["rev-parse", "HEAD^{tree}"]);
@@ -359,7 +357,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
             shown["pipeline_state"]["pipeline"]["apply"]["applied_count"], 1,
             "{shown}"
         );
-        let after = open().get_task(&task.id).unwrap();
+        let after = task::get_task(&open(), &task.id).unwrap();
         assert_eq!(after.status, status);
         assert_eq!(after.context_files, ["file:README.md"]);
     }
@@ -371,7 +369,7 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
 #[cfg(unix)]
 fn install_pilot_provider(fixture: &Fixture, runtime: &orbit_core::runtime::OrbitRuntime) {
     use orbit_types::resource::ExecutorResource;
-    use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind};
+    use orbit_types::workflow::ExecutorSandboxKind;
     use std::os::unix::fs::PermissionsExt;
 
     let provider = fixture.home.join("empty-bin/codex");
@@ -435,18 +433,13 @@ sys.stdout.write(json.dumps({
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
 }
 
 #[cfg(unix)]
 fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntime;
     use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
     use orbit_types::workflow::JobRunState;
@@ -476,8 +469,9 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
             .unwrap();
     install_pilot_provider(&fixture, &runtime);
     let add = |title: &str, crew: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Explicit mixed-crew pilot fixture".into(),
                 acceptance_criteria: vec!["Assess only eligible tasks".into()],
@@ -489,8 +483,9 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
                 status: Some(TaskStatus::Proposed),
                 crew: Some(crew.into()),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let haiku = add("haiku pilot task", "haiku");
     let sol = add("sol pilot task", "sol");
@@ -555,7 +550,7 @@ fn explicit_task_pilot_partitions_mixed_crews_before_submission() {
 /// before any run is submitted.
 #[cfg(unix)]
 fn explicit_task_pilot_honors_job_default_max_tasks() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 
     let fixture = Fixture::terminal();
@@ -594,8 +589,9 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
     install_pilot_provider(&fixture, &runtime);
     let ids: Vec<String> = (0..51)
         .map(|index| {
-            runtime
-                .add_task(TaskAddParams {
+            task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: format!("job default pilot task {index}"),
                     description: "Explicit job-default pilot fixture".into(),
                     acceptance_criteria: vec!["Assess only eligible tasks".into()],
@@ -607,9 +603,10 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
                     status: Some(TaskStatus::Proposed),
                     crew: Some("haiku".into()),
                     ..Default::default()
-                })
-                .unwrap()
-                .id
+                },
+            )
+            .unwrap()
+            .id
         })
         .collect();
 
@@ -676,7 +673,7 @@ fn explicit_task_pilot_honors_job_default_max_tasks() {
 /// `state=held` and the provider diagnostic in both text and JSON.
 #[cfg(unix)]
 fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
-    use orbit_core::application::task::TaskAddParams;
+    use orbit_core::app::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntime;
     use orbit_types::task::TaskStatus;
     use std::os::unix::fs::PermissionsExt;
@@ -714,16 +711,12 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
     executor.spec.command = Some(provider.display().to_string());
     executor.spec.sandbox = Some(orbit_types::workflow::ExecutorSandboxKind::Off);
     runtime
-        .upsert_executor_def(&orbit_types::workflow::ExecutorDef::from_resource_spec(
-            executor.metadata.name,
-            executor.spec,
-            None,
-            None,
-        ))
+        .upsert_executor_def(&executor.spec.into_executor_def(executor.metadata.name))
         .unwrap();
     let add = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: "Held pilot fixture".into(),
                 acceptance_criteria: vec!["Assess only eligible tasks".into()],
@@ -731,9 +724,10 @@ fn task_pilot_wait_held_provider_capacity_exits_nonzero() {
                 tags: vec!["delivery:task_local_pipeline".into()],
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
+            },
+        )
+        .unwrap()
+        .id
     };
 
     // Accepted asynchronous submission exits zero even though the run

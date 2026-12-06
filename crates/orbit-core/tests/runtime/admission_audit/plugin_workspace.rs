@@ -2,13 +2,13 @@
 
 use orbit_common::OrbitError;
 use orbit_config::ConfigRoots;
-
-use super::definition_fixture::DefinitionPlugin;
-use super::plugin_fixture::PluginFixture;
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginEnableOptions, disable_plugin_in_workspace, enable_plugin,
     enable_plugin_in_workspace, install_plugin,
 };
+
+use super::definition_fixture::DefinitionPlugin;
+use super::plugin_fixture::PluginFixture;
 
 #[test]
 fn failed_workspace_enable_keeps_the_previous_disabled_toggle() {

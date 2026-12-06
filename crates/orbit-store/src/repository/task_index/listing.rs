@@ -1,7 +1,7 @@
 //! Generated-index reads behind bounded task listing.
 //!
 //! Listing validates the index against every registered envelope first
-//! (`boundary::v2::index`), then lets SQL answer the predicates the
+//! (`repository::task_bundle::TaskIndexSelector`), then lets SQL answer the predicates the
 //! composite indexes cover — status, priority, job run, tags, parent,
 //! continuation — together with ordering and `LIMIT`, so a page costs the
 //! freshness scan plus the selected rows rather than every envelope in the
@@ -19,14 +19,17 @@ use std::sync::Arc;
 use super::change_stamps::read_task_change_stamps;
 use super::partition_id::validate_partition_id;
 use super::store::TaskRegistryStore;
-use super::util::TERMINAL_STATUSES;
 use crate::contract::{
     IndexedTaskRow, TaskChangeStamp, TaskIndexFilter, TaskIndexKey, TaskIndexSelection,
 };
 
+/// Terminal statuses in the order bound by index queries.
+const TERMINAL_STATUSES: [TaskStatus; 3] =
+    [TaskStatus::Done, TaskStatus::Archived, TaskStatus::Rejected];
+
 /// Bound at most this many ids per `IN (...)` list; well under SQLite's
 /// default variable limit.
-const ID_CHUNK: usize = 500;
+pub(crate) const ID_CHUNK: usize = 500;
 
 impl TaskRegistryStore {
     /// Every index row of a workspace with listing and defect projection
@@ -37,18 +40,19 @@ impl TaskRegistryStore {
     ) -> Result<BTreeMap<String, IndexedTaskRow>, OrbitError> {
         let partition_id = validate_partition_id(partition_id)?;
         let conn = self.read()?;
+        let task_type = self.task_type_projection(&conn, "i")?;
         // The unary `+` keeps the planner off `(workspace_id, tag, task_id)`
         // for the tag probe. With that index every task row rescanned all of
         // the workspace's tags: about 2.4 s per call on a 4,700-task
         // workspace, against about 15 ms through the `(task_id, tag)` key.
         let mut stmt = conn
-            .prepare(
-                "SELECT i.task_id, i.status, i.priority, i.job_run_id, i.created_at, i.updated_at, t.tag, r.target_task_id, i.task_type
+            .prepare(&format!(
+                "SELECT i.task_id, i.status, i.priority, i.job_run_id, i.created_at, i.updated_at, t.tag, r.target_task_id, {task_type}
                  FROM task_bundle_index i
                  LEFT JOIN task_bundle_tags t ON t.task_id = i.task_id AND +t.workspace_id = i.workspace_id
                  LEFT JOIN task_bundle_relations r ON r.source_task_id = i.task_id AND r.relation_type = 'child_of'
-                 WHERE i.workspace_id = ?1",
-            )
+                 WHERE i.workspace_id = ?1"
+            ))
             .map_err(sqlite_store_error)?;
         let rows = stmt
             .query_map([&partition_id], |row| {
@@ -83,6 +87,41 @@ impl TaskRegistryStore {
             }
         }
         Ok(indexed)
+    }
+
+    /// The index's `task_type` as a selectable expression for `alias`.
+    ///
+    /// A pre-ledger v5 registry opened read-only may predate the column, which
+    /// registry migration 2 adds. It then projects `NULL`, the unset type an
+    /// older writer leaves, so the freshness scan treats every row as stale
+    /// instead of failing the read.
+    pub(super) fn task_type_projection(
+        &self,
+        conn: &Connection,
+        alias: &str,
+    ) -> Result<String, OrbitError> {
+        if self.index_has_task_type(conn)? {
+            Ok(format!("{alias}.task_type"))
+        } else {
+            Ok("NULL".to_string())
+        }
+    }
+
+    /// Whether `task_bundle_index` has the `task_type` column. Only a
+    /// pre-ledger registry can lack it; every ledgered one has it.
+    pub(super) fn index_has_task_type(&self, conn: &Connection) -> Result<bool, OrbitError> {
+        if !self.db.pre_ledger() {
+            return Ok(true);
+        }
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(task_bundle_index)")
+            .map_err(sqlite_store_error)?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(sqlite_store_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)?;
+        Ok(columns.iter().any(|column| column == "task_type"))
     }
 
     /// Ids the index selects for `filter`, newest first with task ID ascending

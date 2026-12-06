@@ -18,38 +18,14 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::super::github_host::{auth_status, clear_gh_environment, run_gh};
+use crate::executor::automation::github_host::{
+    AuthStatus, auth_status, clear_gh_environment, run_gh,
+};
 
 /// Which slice of a run's log to read, and the read itself, are owned by
 /// `orbit_tools::github_cli` so the stages and the `github.*` tools cannot
 /// drift apart on scope, bounding, or fallback.
 pub(super) use github_cli::LogScope;
-
-/// Whether a GitHub CLI exists on this host and holds usable credentials.
-///
-/// Neither answer is an error: a host that cannot reach GitHub has to be able
-/// to report *that*, and an error return would be indistinguishable from the
-/// query itself being broken.
-#[derive(Debug, Clone)]
-pub(in crate::executor::automation) struct AuthStatus {
-    pub(in crate::executor::automation) available: bool,
-    pub(in crate::executor::automation) authenticated: bool,
-    pub(in crate::executor::automation) detail: String,
-}
-
-impl AuthStatus {
-    pub(in crate::executor::automation) fn usable(&self) -> bool {
-        self.available && self.authenticated
-    }
-
-    pub(in crate::executor::automation) fn to_json(&self) -> Value {
-        json!({
-            "available": self.available,
-            "authenticated": self.authenticated,
-            "detail": self.detail,
-        })
-    }
-}
 
 /// One run log, with a bounded human excerpt and separately bounded checkout
 /// evidence extracted while the source stream is drained.

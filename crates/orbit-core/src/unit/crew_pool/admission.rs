@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_config::ComplexityCrewPools;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
-    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentState, CrewSource,
+    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentCause, CrewAssignmentState, CrewSource,
     RecordedCrewAssignment, RedrawReason, Task, TaskComment, TaskComplexity, TaskDecision,
     TaskHistoryEntry, TaskStatus,
 };
@@ -25,10 +25,11 @@ use super::pool::{
 };
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::ProviderLimit;
+use crate::app::task::TaskRecords;
+use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::application::contracts::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
-use crate::application::task::TaskRecords;
-use crate::application::task::provider_limit::ProviderLimit;
-use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::non_empty;
 
@@ -90,8 +91,7 @@ pub(super) fn task_crew_has_admitted_delivery(
         task.status,
         TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Someday
     ) || task.job_run_id.is_some()
-        || rt
-            .inspect_task_execution_claims(&task.id)?
+        || task::inspect_task_execution_claims(rt, &task.id)?
             .iter()
             .any(|inspection| inspection.claim.phase.protects_footprint())
     {
@@ -196,7 +196,6 @@ pub(crate) fn install_auto_crew_admission(
                     crate::app::port::JobExperiment(&snapshot)
                         .install_job_experiment_capture(input)?;
                 }
-                crate::app::port::JobExperiment(&snapshot).install_job_experiment_memory(input)?;
                 return Ok(None);
             }
             crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
@@ -282,7 +281,7 @@ fn capture_auto_task_selection(
     task_id: &str,
     random: &mut impl FnMut() -> Result<u64, OrbitError>,
 ) -> Result<Option<AdmissionTaskWrites>, OrbitError> {
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let writes = capture_task_crew_selection(rt, input, &task, random)?;
     // A claimed leaf's task lives in its owner's store: the owner writes
     // its crew back when the leaf settles.
@@ -335,7 +334,7 @@ pub(crate) fn capture_task_crew_selection(
             &mut members,
             allowlist.as_ref(),
             &rt.provider_limit_policy().usage_pressure,
-            || rt.usage_pressure_read(chrono::Utc::now()),
+            || task::usage_pressure_read(rt, chrono::Utc::now()),
         );
         let members = permitted_candidates(members, &pool.source, allowlist.as_ref())?;
         Some(
@@ -363,7 +362,7 @@ pub(crate) fn capture_task_crew_selection(
             &mut crews,
             allowlist.as_ref(),
             &rt.provider_limit_policy().usage_pressure,
-            || rt.usage_pressure_read(chrono::Utc::now()),
+            || task::usage_pressure_read(rt, chrono::Utc::now()),
         )
     } else {
         None
@@ -426,7 +425,7 @@ pub(crate) fn capture_task_crew_selection(
     // [ORB-14697] An explicit run crew is not gated; the selection
     // records the provider limit it runs against.
     let provider_limit = explicit.and_then(|_| {
-        rt.provider_limit_gate(chrono::Utc::now())
+        task::provider_limit_gate(rt, chrono::Utc::now())
             .limit_for(&selected.crew)
             .map(ProviderLimit::describe)
     });
@@ -490,8 +489,6 @@ pub(crate) fn capture_task_crew_selection(
         }
     }
     input["crew"] = json!(selected.crew.name);
-    // Crew memory follows the crew just drawn [crew memory §5.2].
-    crate::app::port::JobExperiment(rt).install_job_experiment_memory(input)?;
     #[cfg(feature = "test-support")]
     super::selection_checkpoint::notify_crew_selection_checkpoint();
     Ok(AdmissionTaskWrites {
@@ -509,7 +506,7 @@ pub(crate) fn capture_task_crew_selection(
 /// The reassignment [ORB-17638] calls for on `task`, if any: an
 /// auto-task task, not yet running, whose explicit crew is gated by a
 /// live usage-limit reading. A `<provider>:off` override gates nothing
-/// in [`OrbitRuntime::provider_limit_gate`], so it plans nothing here either.
+/// in [`task::provider_limit_gate`], so it plans nothing here either.
 fn provider_limit_reassignment_plan(
     rt: &OrbitRuntime,
     task: &Task,
@@ -519,7 +516,7 @@ fn provider_limit_reassignment_plan(
     {
         return None;
     }
-    match rt.explicit_task_crew(task) {
+    match task::explicit_task_crew(rt, task) {
         Ok(true) => {}
         Ok(false) => return None,
         Err(error) => {
@@ -542,9 +539,9 @@ fn provider_limit_reassignment_plan(
             return None;
         }
     };
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     let limit = gate.limit_for(&crew)?.describe();
-    match rt.provider_limit_reassignment_overridden(task) {
+    match task::provider_limit_reassignment_overridden(rt, task) {
         Ok(true) => return None,
         Ok(false) => {}
         Err(error) => {
@@ -583,15 +580,18 @@ fn persist_provider_limit_reassignment(
     else {
         return Ok(false);
     };
-    let pool =
-        reresolve_auto_candidates(rt, pool, &task_auto_effort_subject(&rt.get_task(task_id)?))?;
+    let pool = reresolve_auto_candidates(
+        rt,
+        pool,
+        &task_auto_effort_subject(&task::get_task(rt, task_id)?),
+    )?;
     let Some(replacement_candidate) = pool
         .iter()
         .find(|candidate| candidate.weight > 0 && candidate.crew.name == replacement)
     else {
         return Ok(false);
     };
-    let gate = rt.provider_limit_gate(chrono::Utc::now());
+    let gate = task::provider_limit_gate(rt, chrono::Utc::now());
     if gate.limit_for(&replacement_candidate.crew).is_some() {
         return Ok(false);
     }
@@ -606,16 +606,16 @@ fn persist_provider_limit_reassignment(
     );
     let mut recorded = false;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = rt.get_task(task_id)?;
+        let current = task::get_task(rt, task_id)?;
         if current.crew.as_deref() != Some(plan.original.as_str())
             || !matches!(current.status, TaskStatus::Backlog | TaskStatus::Proposed)
             || !auto_task_minted(&current.tags)
-            || !rt.explicit_task_crew(&current)?
-            || rt.provider_limit_reassignment_overridden(&current)?
+            || !task::explicit_task_crew(rt, &current)?
+            || task::provider_limit_reassignment_overridden(rt, &current)?
         {
             return Ok(());
         }
-        match rt.inspect_task_execution_claims(task_id) {
+        match task::inspect_task_execution_claims(rt, task_id) {
             Ok(claims)
                 if claims
                     .iter()
@@ -633,40 +633,35 @@ fn persist_provider_limit_reassignment(
             }
         }
         let now = chrono::Utc::now();
+        let note = format!(
+            "assigned crew `{replacement}` from pool:{} (provider-limit reassignment from `{}`: {})",
+            plan.complexity.as_str(),
+            plan.original,
+            plan.limit,
+        );
         rt.stores().task_records().update(
             task_id,
             TaskRecordUpdateParams {
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 crew: Some(Some(replacement.to_string())),
                 crew_source: Some(Some(CrewSource::Pool(plan.complexity))),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CREW_ASSIGNED_EVENT.to_string(),
-                    note: Some(format!(
-                        "assigned crew `{replacement}` from pool:{} (provider-limit reassignment from `{}`: {})",
-                        plan.complexity.as_str(),
-                        plan.original,
-                        plan.limit,
-                    )),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    decision: Some(TaskDecision::CrewAssignment(
-                        RecordedCrewAssignment::new(
-                            CrewAssignmentState::new(
-                                current.crew.clone(),
-                                current.crew_source.clone(),
-                            ),
-                            CrewAssignmentState::new(
-                                Some(replacement.to_string()),
-                                Some(CrewSource::Pool(plan.complexity)),
-                            ),
-                        ),
-                    )),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, CREW_ASSIGNED_EVENT)
+                        .with_note(Some(note))
+                        .with_decision(Some(TaskDecision::CrewAssignment(
+                            RecordedCrewAssignment::new(
+                                CrewAssignmentState::new(
+                                    current.crew.clone(),
+                                    current.crew_source.clone(),
+                                ),
+                                CrewAssignmentState::new(
+                                    Some(replacement.to_string()),
+                                    Some(CrewSource::Pool(plan.complexity)),
+                                ),
+                            )
+                            .with_cause(CrewAssignmentCause::ProviderLimitReassignment),
+                        ))),
+                ],
                 append_comments: vec![TaskComment {
                     at: now,
                     by: SYSTEM_ACTOR_LABEL.to_string(),
@@ -747,7 +742,7 @@ fn persist_usage_pressure_redraw(
 ) -> Result<(), OrbitError> {
     let now = chrono::Utc::now();
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        let current = rt.get_task(task_id)?;
+        let current = task::get_task(rt, task_id)?;
         if current.crew.as_deref() != Some(original)
             || task_crew_source(rt, &current)?.as_ref() != Some(source)
         {
@@ -759,26 +754,24 @@ fn persist_usage_pressure_redraw(
                 actor: SYSTEM_ACTOR_LABEL.to_string(),
                 crew: Some(Some(replacement.to_string())),
                 crew_source: Some(Some(source.clone())),
-                append_history: vec![TaskHistoryEntry {
-                    at: now,
-                    by: SYSTEM_ACTOR_LABEL.to_string(),
-                    event: CREW_REDRAWN_EVENT.to_string(),
-                    note: Some(note.to_string()),
-                    from_status: None,
-                    to_status: None,
-                    operation_id: None,
-                    // The redraw keeps the source the guard above
-                    // read; only the crew moves.
-                    decision: Some(TaskDecision::CrewAssignment(RecordedCrewAssignment::new(
-                        CrewAssignmentState::new(Some(original.to_string()), Some(source.clone())),
-                        CrewAssignmentState::new(
-                            Some(replacement.to_string()),
-                            Some(source.clone()),
-                        ),
-                    ))),
-                    surface: None,
-                    caller: None,
-                }],
+                append_history: vec![
+                    TaskHistoryEntry::new(now, SYSTEM_ACTOR_LABEL, CREW_REDRAWN_EVENT)
+                        .with_note(Some(note.to_string()))
+                        // The redraw keeps the source the guard above
+                        // read; only the crew moves.
+                        .with_decision(Some(TaskDecision::CrewAssignment(
+                            RecordedCrewAssignment::new(
+                                CrewAssignmentState::new(
+                                    Some(original.to_string()),
+                                    Some(source.clone()),
+                                ),
+                                CrewAssignmentState::new(
+                                    Some(replacement.to_string()),
+                                    Some(source.clone()),
+                                ),
+                            ),
+                        ))),
+                ],
                 expected_status: Some(vec![current.status]),
                 ..Default::default()
             },

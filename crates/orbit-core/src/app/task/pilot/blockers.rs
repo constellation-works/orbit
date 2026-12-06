@@ -144,7 +144,7 @@ pub fn task_pilot_blocker_warnings(rt: &OrbitRuntime, id: &str) -> Result<Vec<St
     for (_, receipt) in super::pilot_receipts(&comments) {
         // A malformed id is not an applied receipt. An unreadable body is
         // skipped so an older readable receipt can still supply warnings.
-        if !super::is_operation_id(receipt.operation_id) {
+        if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
             continue;
         }
         let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {

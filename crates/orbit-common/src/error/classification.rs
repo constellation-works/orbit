@@ -82,6 +82,7 @@ impl OrbitError {
             OrbitError::InvalidInput(_)
             | OrbitError::UnknownWorkspaceSelector(_)
             | OrbitError::TaskDeliveryUnavailable(_)
+            | OrbitError::RequeueReasonRequired
             | OrbitError::InvalidInputDiagnostic { .. }
             | OrbitError::ClaimRefused { .. } => const { RemoteToolCode::InvalidInput.as_str() },
             OrbitError::TaskCompletionLiveRun { .. } => "task_completion_live_run",
@@ -129,7 +130,8 @@ impl OrbitError {
             | OrbitError::PrivateVcs(_)
             | OrbitError::ForgeUnavailable(_)
             | OrbitError::WorkflowEvidenceUnavailable(_)
-            | OrbitError::ExecutionTimeout { .. } => "execution_failed",
+            | OrbitError::ExecutionTimeout { .. }
+            | OrbitError::GitDeadlineExhausted => "execution_failed",
             OrbitError::ProcessTimeout { .. } => "process_timeout",
             OrbitError::TaskBundleCorrupt { .. } => "task_bundle_corrupt",
             OrbitError::Store(_) | OrbitError::StoreWritableOpenOwed(_) => "store_error",
@@ -457,6 +459,7 @@ impl OrbitError {
             Self::InvalidInputDiagnostic {
                 message: message.into(),
                 did_you_mean,
+                unknown_config_key: false,
             }
         }
     }

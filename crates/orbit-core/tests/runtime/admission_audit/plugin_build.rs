@@ -5,22 +5,21 @@
 //! an installed build's record is checked at load and by doctor, and sync
 //! holds a drifted or freshly installed build to its pin.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
-use orbit_tools::plugin::plugin_artifact_digest;
-use orbit_types::plugin::{
-    PLUGIN_BUILD_CONSENT_FLAG, PLUGIN_BUILD_PROFILE_LINUX, PluginBuildConsent,
-    PluginBuildOutputRecord, PluginBuildRecord, PluginStatus,
-};
-
-use super::plugin_fixture::PluginFixture;
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginUpgradeOptions, install_plugin, plugin_build_doctor, plugin_doctor,
     show_plugin, sync_plugins, upgrade_plugin,
 };
 use orbit_core::runtime::plugin::build_witness::{forget_build_witness, record_build_witness};
 use orbit_core::runtime::plugin::paths::plugin_namespace_dir;
+use orbit_tools::plugin::plugin_artifact_digest;
+use orbit_types::plugin::{
+    PLUGIN_BUILD_CONSENT_FLAG, PLUGIN_BUILD_PROFILE_LINUX, PluginBuildConsent,
+    PluginBuildOutputRecord, PluginBuildRecord, PluginStatus,
+};
+use std::path::Path;
+
+use super::plugin_fixture::PluginFixture;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 

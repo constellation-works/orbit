@@ -38,8 +38,10 @@ use std::path::Path;
 
 use super::super::claim::{carries_implementer_output, implementer_summary};
 use super::super::conventions::meaningful_execution_summary;
-use super::super::git::git_output_raw;
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use crate::executor::automation::vcs::git::{
+    StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
+};
 
 /// Cap on individually named files; the remainder is reported as a count.
 const MAX_LISTED_FILES: usize = 25;
@@ -187,71 +189,46 @@ fn worktree_changes(
     process_env: &orbit_common::Env,
     workspace_path: &Path,
 ) -> Result<Vec<WorktreeChange>, OrbitError> {
-    let raw = git_output_raw(
-        process_env,
-        workspace_path,
-        &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
-    )?;
-    Ok(parse_status_entries(&raw))
+    let raw = git_status_porcelain_z(process_env, workspace_path)?;
+    Ok(status_changes(&parse_status_porcelain_z(&raw)))
 }
 
-/// Parse `git status --porcelain=v1 -z` output.
-///
-/// Each record is `XY <path>` terminated by NUL; a rename or copy is followed
-/// by a second NUL-terminated field holding the source path, which belongs to
-/// the record before it rather than starting a new one.
-fn parse_status_entries(raw: &str) -> Vec<WorktreeChange> {
-    let mut changes = Vec::new();
-    let mut fields = raw.split('\0');
-    while let Some(entry) = fields.next() {
-        if entry.is_empty() {
-            continue;
-        }
-        let mut codes = entry.chars();
-        let (Some(index_state), Some(worktree_state)) = (codes.next(), codes.next()) else {
-            continue;
-        };
-        // `XY ` is always three ASCII bytes, so byte 3 is a char boundary.
-        let path = entry.get(3..).unwrap_or_default().trim();
-        if matches!(index_state, 'R' | 'C') {
-            // Consume the rename/copy source field so it is not read as a record.
-            let _ = fields.next();
-        }
-        if path.is_empty() {
-            continue;
-        }
-        changes.push(WorktreeChange {
-            kind: change_kind(index_state, worktree_state),
-            path: path.to_string(),
-        });
-    }
+/// Reduce status records to the changes a summary reports, ordered by path.
+fn status_changes(records: &[StatusRecord<'_>]) -> Vec<WorktreeChange> {
+    let mut changes = records
+        .iter()
+        .filter_map(|record| {
+            let path = String::from_utf8_lossy(record.path);
+            let path = path.trim();
+            (!path.is_empty()).then(|| WorktreeChange {
+                kind: change_kind(record.index, record.worktree),
+                path: path.to_string(),
+            })
+        })
+        .collect::<Vec<_>>();
     changes.sort_by(|left, right| left.path.cmp(&right.path));
     changes
 }
 
-fn change_kind(index_state: char, worktree_state: char) -> &'static str {
-    if index_state == '?' {
+fn change_kind(index_state: u8, worktree_state: u8) -> &'static str {
+    if index_state == b'?' {
         return "added";
     }
-    if index_state == 'U'
-        || worktree_state == 'U'
-        || (index_state == 'A' && worktree_state == 'A')
-        || (index_state == 'D' && worktree_state == 'D')
-    {
+    if status_is_unmerged(index_state, worktree_state) {
         return "unmerged";
     }
-    let state = if index_state == ' ' {
+    let state = if index_state == b' ' {
         worktree_state
     } else {
         index_state
     };
     match state {
-        'A' => "added",
-        'M' => "modified",
-        'D' => "deleted",
-        'R' => "renamed",
-        'C' => "copied",
-        'T' => "type-changed",
+        b'A' => "added",
+        b'M' => "modified",
+        b'D' => "deleted",
+        b'R' => "renamed",
+        b'C' => "copied",
+        b'T' => "type-changed",
         _ => "changed",
     }
 }

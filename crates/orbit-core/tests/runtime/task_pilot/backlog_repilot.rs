@@ -1,11 +1,13 @@
 //! The bundled routine reassesses edited backlog requirements without an
 //! operator request, while preserving execution and failure holds.
 
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
+
 use super::freshness;
 use super::source_moves::{apply_claim, prepare_claim};
 use super::*;
-use orbit_core::application::task::TaskUpdateParams;
-use orbit_engine::RunLifecycle;
 
 fn bundled_routine() -> RoutineDefinition {
     let template = std::fs::read_to_string(
@@ -27,19 +29,18 @@ fn assessed_backlog(workspace: &Workspace) -> Task {
 fn assessed_backlog_with(workspace: &Workspace, warning: bool) -> Task {
     let task = workspace.task("backlog requirements");
     freshness::apply_explicit_pilot_assessment(workspace, &task, warning);
-    workspace
-        .runtime
-        .update_task_as_human(
-            &task.id,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Backlog),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Backlog),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().status,
+        task::get_task(&workspace.runtime, &task.id).unwrap().status,
         TaskStatus::Backlog
     );
     task
@@ -197,16 +198,16 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 // Record a creation grant independently of any selector or
                 // requirement edit. The assessed file is absent from the
                 // checkout but is still in the pinned source.
-                let before = workspace.runtime.get_task(&task.id).unwrap();
+                let before = task::get_task(&workspace.runtime, &task.id).unwrap();
                 assert_eq!(before.context_files, ["file:README.md"]);
                 std::fs::remove_file(workspace.repo.join("README.md")).unwrap();
-                let history = workspace.runtime.get_task_history(&task.id).unwrap();
+                let history = task::get_task_history(&workspace.runtime, &task.id).unwrap();
                 update_as(&workspace, &task, field, json!(before.context_files));
-                let after = workspace.runtime.get_task(&task.id).unwrap();
+                let after = task::get_task(&workspace.runtime, &task.id).unwrap();
                 assert_eq!(after.context_files, before.context_files);
                 assert_eq!(after.acceptance_criteria, before.acceptance_criteria);
                 assert!(
-                    workspace.runtime.get_task_history(&task.id).unwrap()[history.len()..]
+                    task::get_task_history(&workspace.runtime, &task.id).unwrap()[history.len()..]
                         .iter()
                         .any(|entry| entry.event == "context_creation_authorized")
                 );
@@ -223,7 +224,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         .unwrap();
         let members = due.state.unwrap().members.unwrap();
         let run = members.active;
-        let started = workspace.runtime.start_task(&task.id, None, None);
+        let started = task::start_task(&workspace.runtime, &task.id, None, None);
         // Cancel an unexpected run before asserting, including when reproducing
         // the original refusal on the unmodified scheduler.
         if let Some(run_id) = run.as_ref().and_then(|attempt| attempt.action_id.as_ref()) {
@@ -246,17 +247,16 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         );
 
         if field == "acceptance_criteria" {
-            workspace
-                .runtime
-                .update_task_as_human(
-                    &task.id,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::Backlog),
-                        ..Default::default()
-                    },
-                    "human:fixture".into(),
-                )
-                .unwrap();
+            task::update_task_as_human(
+                &workspace.runtime,
+                &task.id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "human:fixture".into(),
+            )
+            .unwrap();
             let explicit = orbit_core::app::run::submit_explicit_task_pilot(
                 &workspace.runtime,
                 &task.id,
@@ -281,10 +281,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 None,
             )
             .unwrap();
-            let refused = workspace
-                .runtime
-                .start_task(&task.id, None, None)
-                .unwrap_err();
+            let refused = task::start_task(&workspace.runtime, &task.id, None, None).unwrap_err();
             let owner = refused.force_overridable().unwrap();
             assert_eq!(
                 owner.kind,
@@ -301,16 +298,13 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
             .unwrap();
 
             let _connection = hold_execution_claim(&workspace, &task);
-            let refused = workspace
-                .runtime
-                .start_task(&task.id, None, None)
-                .unwrap_err();
+            let refused = task::start_task(&workspace.runtime, &task.id, None, None).unwrap_err();
             assert!(
                 refused.to_string().contains("fixture-claim-run"),
                 "{refused}"
             );
             assert_eq!(
-                workspace.runtime.get_task(&task.id).unwrap().status,
+                task::get_task(&workspace.runtime, &task.id).unwrap().status,
                 TaskStatus::Backlog
             );
         }
@@ -541,6 +535,87 @@ fn context_files_edit_repilots_a_held_backlog_task() {
         json!(["file:README.md", "file:Cargo.toml"]),
     );
     assert!(selected_for_repilot(&workspace, &task));
+    let edit = task::get_task_history(&workspace.runtime, &task.id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == "pilot_context_files_edited")
+        .unwrap();
+    assert_eq!(
+        edit.decision,
+        Some(orbit_types::task::TaskDecision::PilotAssessmentEdited {
+            assessment_operation_id: freshness::latest_receipt_operation_id(&workspace, &task),
+        })
+    );
+    assert!(edit.note.unwrap().contains("pilot_operation_id"));
+}
+
+/// A recorded `context_files` edit reselects a held task only when it names
+/// the task's latest receipt: by its typed decision, or by its note when it
+/// has none. A malformed note or another event names none.
+fn recorded_context_files_edit_reselects_only_the_receipt_it_names() {
+    let cases: [(&str, Option<&str>, bool, bool); 7] = [
+        // (event, note override, note-only entry, selected)
+        ("pilot_context_files_edited", None, false, true),
+        ("pilot_context_files_edited", Some("not json"), false, true),
+        ("pilot_context_files_edited", None, true, true),
+        (
+            "pilot_context_files_edited",
+            Some("{\"pilot_operation_id\":\"other\"}"),
+            true,
+            false,
+        ),
+        (
+            "pilot_context_files_edited",
+            Some("pilot_operation_id=receipt"),
+            true,
+            false,
+        ),
+        (
+            "pilot_context_files_edited",
+            Some("{\"pilot_operation_id\":\"other\"}"),
+            false,
+            false,
+        ),
+        ("pilot_requirements_edited", None, true, false),
+    ];
+    for (event, note, note_only, selected) in cases {
+        let workspace = Workspace::new();
+        let task = assessed_backlog_with(&workspace, true);
+        assert!(!selected_for_repilot(&workspace, &task));
+        let operation = freshness::latest_receipt_operation_id(&workspace, &task);
+        let recorded = json!({"pilot_operation_id": operation}).to_string();
+        let decision = (!note_only).then(|| {
+            // A typed entry that names another receipt carries another id.
+            let named = match note {
+                Some(text) if text.contains("other") => "other".to_string(),
+                _ => operation.clone(),
+            };
+            orbit_types::task::TaskDecision::PilotAssessmentEdited {
+                assessment_operation_id: named,
+            }
+        });
+        freshness::append_history_entry(
+            &workspace,
+            &task,
+            orbit_types::task::TaskHistoryEntry {
+                at: Utc::now(),
+                by: "human:fixture".into(),
+                event: event.into(),
+                note: Some(note.map_or(recorded, str::to_string)),
+                from_status: None,
+                to_status: None,
+                operation_id: None,
+                decision,
+                surface: None,
+                caller: None,
+            },
+        );
+        assert_eq!(
+            selected_for_repilot(&workspace, &task),
+            selected,
+            "{event} {note:?}"
+        );
+    }
 }
 
 fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
@@ -561,9 +636,7 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         )
         .unwrap();
     assert!(
-        workspace
-            .runtime
-            .get_task(&task.id)
+        task::get_task(&workspace.runtime, &task.id)
             .unwrap()
             .context_files
             .contains(&"file:src/widened.rs".to_string())
@@ -575,7 +648,11 @@ fn only_non_edit_writes_leave_a_held_backlog_task_unselected() {
         &workspace,
         &task,
         "context_files",
-        json!(workspace.runtime.get_task(&task.id).unwrap().context_files),
+        json!(
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .context_files
+        ),
     );
     assert!(!selected_for_repilot(&workspace, &task));
     let clean = Workspace::new();
@@ -633,6 +710,7 @@ crate::scenario_table!(
     backlog_repilot_scenarios,
     pilot_hold_attention_names_the_edits_that_clear_it,
     context_files_edit_repilots_a_held_backlog_task,
+    recorded_context_files_edit_reselects_only_the_receipt_it_names,
     only_non_edit_writes_leave_a_held_backlog_task_unselected,
     edited_backlog_is_repiloted_once_by_the_bundled_routine,
     manual_backlog_starts_after_edits_without_a_routine_pilot,

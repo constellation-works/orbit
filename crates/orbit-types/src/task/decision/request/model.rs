@@ -6,8 +6,8 @@ use super::binding::DecisionBinding;
 use super::gates::{DecisionGate, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO};
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
 use crate::task::{TaskHistoryEntry, TaskStatus};
-use crate::workflow::ResidentGrantRequest;
 use crate::workflow::activity_job::ScriptGrantRequest;
+use crate::workflow::{ConsensusCallRequest, ResidentGrantRequest};
 
 /// History event that raises a [`DecisionRequest`].
 pub const DECISION_REQUESTED_EVENT: &str = "decision_requested";
@@ -450,6 +450,13 @@ pub struct DecisionRequest {
     /// Apply tool and pinned input for a plugin request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_apply: Option<Box<PluginApply>>,
+    /// The held resident call, justification, undo text, bindings and route
+    /// for a [`DecisionGate::ConsensusCall`] request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consensus_call: Option<Box<ConsensusCallRequest>>,
+    /// Seats directly addressed by this request, independent of its gate.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addressed_seats: Vec<String>,
 }
 
 impl DecisionRequest {
@@ -498,7 +505,8 @@ impl DecisionRequest {
                 // Either answer is the human's call on authority.
                 DecisionGate::ResidentAuthority
                 | DecisionGate::ScriptGrant
-                | DecisionGate::PluginRequest => DecisionRiskTier::Authority,
+                | DecisionGate::PluginRequest
+                | DecisionGate::ConsensusCall => DecisionRiskTier::Authority,
             };
         }
         let risk_tier = if gate == DecisionGate::PluginRequest {
@@ -531,7 +539,15 @@ impl DecisionRequest {
             resident_grant: None,
             script_grant: None,
             plugin_apply: None,
+            consensus_call: None,
+            addressed_seats: Vec::new(),
         }
+    }
+
+    /// Attach the held resident call metadata for a `consensus_call` request.
+    pub fn with_consensus_call(mut self, call: ConsensusCallRequest) -> Self {
+        self.consensus_call = Some(Box::new(call));
+        self
     }
 
     /// Attach the pinned metadata for a plugin request.
@@ -589,6 +605,15 @@ impl DecisionRequest {
         self
     }
 
+    /// Whether this open request belongs in the operator's queue.
+    pub fn awaits_operator(&self) -> bool {
+        self.state == DecisionRequestState::Open
+            && self.consensus_call.as_ref().map_or_else(
+                || self.addressed_seats.is_empty(),
+                |call| call.route.to_operator,
+            )
+    }
+
     /// The answer `answer_id` names, if this request allows it.
     pub fn answer(&self, answer_id: &str) -> Option<&DecisionAnswer> {
         self.answers.iter().find(|answer| answer.id == answer_id)
@@ -601,7 +626,6 @@ impl DecisionRequest {
         binding: &DecisionBinding,
         raised_at: chrono::DateTime<chrono::Utc>,
     ) -> String {
-        use sha2::{Digest, Sha256};
         let seed = format!(
             "{task_id}|{}|{}",
             binding.key(),
@@ -609,7 +633,7 @@ impl DecisionRequest {
         );
         format!(
             "dr-{}",
-            crate::identity::lower_hex(Sha256::digest(seed.as_bytes()))
+            crate::identity::sha256_hex(seed.as_bytes())
                 .chars()
                 .take(16)
                 .collect::<String>()

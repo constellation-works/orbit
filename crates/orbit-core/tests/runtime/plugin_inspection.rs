@@ -1,7 +1,5 @@
 //! Plugin inspection uses the same workspace pins as sync and runtime loading.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_dir_symlink;
 use orbit_core::app::doctor::{ArtifactCondition, ArtifactKind, inspect_definition_artifacts};
@@ -12,6 +10,7 @@ use orbit_core::app::plugin::{
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::plugin::PluginStatus;
+use std::path::{Path, PathBuf};
 
 fn git(repo: &Path, args: &[&str]) {
     let mut command = crate::git_test_support::command();

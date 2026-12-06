@@ -12,6 +12,7 @@
 #             docs/design/auto-tasks/1_overview.md and the configuration
 #             reference page, so those prefixes are not a docs-only run.
 #             scripts/test-* self-tests execute or digest RELEASING.md,
+#             docs/runbooks/RB-15-release.md,
 #             npm/README.md and docs/agents/records/qa/path-leases-listener-sudo.md, and
 #             ci-guardrails.sh selects its self-tests for docs/standards/*,
 #             AGENTS.md and CLAUDE.md (the vendored-standards guard); none of
@@ -77,17 +78,17 @@ docs_only() {
     seen=1
     case "$path" in
       crates/* | plugin/*) return 1 ;;
-      # Executed by test-release-promotion.py; copied and digested by the
-      # test-qa-full-sweep.py self-test (check_npm_package.py RUNTIME_FILES).
+      # Executed by test-release-promotion.py (RELEASING.md and RB-15-release.md);
+      # copied and digested by the test-qa-full-sweep.py self-test (check_npm_package.py RUNTIME_FILES).
       # test-path-leases-listener-sudo.py executes the listener-sudo recipe.
       # ci-guardrails.sh also runs its self-tests for docs/standards/*,
       # AGENTS.md and CLAUDE.md (test_ci_gates_reject_modified_vendored_standards).
       # These are not FILE_READERS entries.
-      RELEASING.md | npm/README.md | docs/agents/records/qa/path-leases-listener-sudo.md | \
-        docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
+      RELEASING.md | docs/runbooks/RB-15-release.md | npm/README.md | \
+        docs/agents/records/qa/path-leases-listener-sudo.md | docs/standards/* | AGENTS.md | CLAUDE.md) return 1 ;;
       *.md)
         # Exact file or any Markdown under a directory prefix. Derived from
-        # FILE_READERS so a new Cargo-read page cannot stay docs-only.
+        # FILE_READERS so a declared Cargo-read page is not docs-only.
         while IFS= read -r prefix; do
           [ -n "$prefix" ] || continue
           case "$path" in

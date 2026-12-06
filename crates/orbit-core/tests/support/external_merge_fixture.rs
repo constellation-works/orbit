@@ -9,9 +9,9 @@ use orbit_common::OrbitError;
 use orbit_core::app::review::{DistributedClaimState, ExpectedCandidate};
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
-use orbit_core::application::task::{
-    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlement, TaskAddParams,
-};
+use orbit_core::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::app::task::{self, ExternalMergeSettlement};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
@@ -25,7 +25,7 @@ use orbit_store::contract::{
     ExecutionClaimPhase, ExecutionLocation, HandoffObservation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::{AdmissionCall, TaskCommitBoundary};
+use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::ExternalRef;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::ReviewTiming;
@@ -41,10 +41,13 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
 pub(crate) const BOT: &str = "orbit-bot";
+
 pub(crate) const MERGE_COMMIT: &str = "03f7af7d6a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
 /// The owner policy a `done` claim contract names, which acceptance matches
 /// against the owner's observed completion authority.
 pub(crate) const COMPLETION_POLICY: &str = "workspace-config:workflow.distributed_completion";
+
 /// The branch a claimed handoff lands on, unlike the workspace base branch.
 pub(crate) const LANDING: &str = "release-landing";
 
@@ -72,8 +75,11 @@ pub(crate) enum MergeabilityAnswer {
     Conflicting,
     Mergeable,
 }
+
 pub(crate) const LAND_PR: u64 = 8801;
+
 pub(crate) const LAND_HEAD: &str = "0dbd8e2000000000000000000000000000000000";
+
 pub(crate) const LAND_READ_CAP: u32 = 8;
 
 #[derive(Default)]
@@ -108,6 +114,7 @@ pub(crate) struct ForgeState {
     pub(crate) merges: Vec<(u64, String)>,
     pub(crate) landed: Option<MergedPullRequest>,
 }
+
 #[derive(Default, Clone)]
 pub(crate) struct FakeForge(pub(crate) Arc<Mutex<ForgeState>>);
 
@@ -133,6 +140,7 @@ impl FakeForge {
             merged_at: Utc::now(),
         }
     }
+
     pub(crate) fn script_land(
         &self,
         task: &str,
@@ -152,6 +160,7 @@ impl FakeForge {
         state.answers = VecDeque::from(answers.to_vec());
         state.repeat = Some(repeat);
     }
+
     /// Script the base branches returned by successive `lease_pull_request`
     /// reads, falling back to `fallback` once exhausted.
     pub(crate) fn script_base_answers(&self, bases: &[&str], fallback: &str) {
@@ -159,19 +168,23 @@ impl FakeForge {
         state.base_answers = bases.iter().map(|base| (*base).to_string()).collect();
         state.land_base = fallback.to_string();
     }
+
     /// Whether the scripted head reports no required check run.
     pub(crate) fn report_no_required_checks(&self, absent: bool) {
         self.0.lock().unwrap().no_required_checks = absent;
     }
+
     /// The required checks the scripted head reports as failed; empty clears them.
     pub(crate) fn report_failed_checks(&self, names: &[&str]) {
         self.0.lock().unwrap().failed_checks =
             names.iter().map(|name| (*name).to_string()).collect();
     }
+
     /// Move the scripted pull request's head to `head`.
     pub(crate) fn move_head(&self, head: &str) {
         self.0.lock().unwrap().head = Some(head.to_string());
     }
+
     /// Script the pending required checks returned by successive
     /// `pull_request_blockers` reads, falling back to `fallback`.
     pub(crate) fn script_pending_checks(&self, per_read: &[&[&str]], fallback: &[&str]) {
@@ -182,6 +195,7 @@ impl FakeForge {
             .collect();
         state.pending_checks = fallback.iter().map(|name| (*name).to_string()).collect();
     }
+
     /// Script the head SHAs returned by successive `pull_request_blockers`
     /// reads, falling back to `fallback` once exhausted.
     pub(crate) fn script_head_answers(&self, heads: &[&str], fallback: &str) {
@@ -189,6 +203,7 @@ impl FakeForge {
         state.head_answers = heads.iter().map(|head| (*head).to_string()).collect();
         state.head = Some(fallback.to_string());
     }
+
     /// Configure `merge_pull_request` to return a forge refusal reason, or
     /// `None` to allow merges.
     pub(crate) fn refuse_merge(&self, reason: Option<&str>) {
@@ -204,9 +219,11 @@ impl FakeForge {
     pub(crate) fn reads(&self) -> u32 {
         self.0.lock().unwrap().reads
     }
+
     pub(crate) fn merges(&self) -> Vec<(u64, String)> {
         self.0.lock().unwrap().merges.clone()
     }
+
     pub(crate) fn blockers(pull: ForgePullRequest, conflicting: bool) -> PullRequestBlockers {
         PullRequestBlockers {
             pull,
@@ -219,6 +236,7 @@ impl FakeForge {
             requires_status_checks: None,
         }
     }
+
     /// A delivery PR of `task_id`, merged into `base` by `author`.
     pub(crate) fn merge_recent(&self, number: u64, task_id: &str, author: &str, base: &str) {
         self.0.lock().unwrap().recent.push(Self::merged(
@@ -240,6 +258,7 @@ impl TaskPrForge for FakeForge {
         }
         Ok(pulls)
     }
+
     fn lease_pull_request(
         &self,
         _: &Path,
@@ -256,6 +275,7 @@ impl TaskPrForge for FakeForge {
             merged: state.landed.is_some(),
         }))
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -302,6 +322,7 @@ impl TaskPrForge for FakeForge {
             .unwrap_or_else(|| state.pending_checks.clone());
         Ok(Some(blockers))
     }
+
     fn merge_pull_request(
         &self,
         _: &Path,
@@ -330,6 +351,7 @@ impl TaskPrForge for FakeForge {
             merge_commit: MERGE_COMMIT.into(),
         })
     }
+
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         let state = self.0.lock().unwrap();
         if state.fail_merged {
@@ -339,6 +361,7 @@ impl TaskPrForge for FakeForge {
         merged.extend(state.landed.clone());
         Ok(merged)
     }
+
     fn merged_pull_request(
         &self,
         _: &Path,
@@ -359,9 +382,11 @@ impl TaskPrForge for FakeForge {
             .find(|m| m.pull.number == number)
             .cloned())
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok(BOT.into())
     }
+
     fn close_pull_request(&self, _: &Path, number: u64, comment: &str) -> Result<(), OrbitError> {
         let mut state = self.0.lock().unwrap();
         state.open.remove(&number);
@@ -410,8 +435,9 @@ impl Fixture {
     /// A task on `shared.txt` in `status`, with `prs` recorded the way
     /// delivery records them.
     pub(crate) fn add_task(&self, title: &str, status: TaskStatus, prs: &[u64]) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.to_string(),
                 description: format!("Fixture task: {title}"),
                 acceptance_criteria: vec!["Fixture task is observable.".to_string()],
@@ -424,9 +450,10 @@ impl Fixture {
                     .map(|number| ExternalRef::github_pr(number.to_string()).unwrap())
                     .collect(),
                 ..Default::default()
-            })
-            .expect("add task")
-            .id
+            },
+        )
+        .expect("add task")
+        .id
     }
 
     /// A running execution claim of `task_id` on `shared.txt`.
@@ -493,11 +520,11 @@ impl Fixture {
     }
 
     pub(crate) fn status(&self, task_id: &str) -> TaskStatus {
-        self.runtime.get_task(task_id).unwrap().status
+        task::get_task(&self.runtime, task_id).unwrap().status
     }
 
-    pub(crate) fn boundary(&self) -> TaskCommitBoundary {
-        TaskCommitBoundary::new(
+    pub(crate) fn boundary(&self) -> TaskCoordination {
+        TaskCoordination::open(
             self.runtime.sqlite_store().unwrap(),
             TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap(),
             self.runtime.workspace_id().unwrap(),
@@ -592,16 +619,16 @@ impl Fixture {
             "follower".into(),
             None,
         );
-        self.runtime
-            .mutate_execution_claim(
-                Some(&worker),
-                "bind",
-                &ClaimMutation::Bind {
-                    run: run.clone(),
-                    ship,
-                },
-            )
-            .unwrap();
+        task::mutate_execution_claim(
+            &self.runtime,
+            Some(&worker),
+            "bind",
+            &ClaimMutation::Bind {
+                run: run.clone(),
+                ship,
+            },
+        )
+        .unwrap();
         let worker = ClaimInvocation::trusted_worker(
             task.clone(),
             claim.claim_id.clone(),
@@ -654,12 +681,9 @@ impl Fixture {
         } else {
             ClaimMutation::Fail(evidence)
         };
-        self.runtime
-            .mutate_execution_claim(Some(&worker), "release", &mutation)
-            .unwrap();
+        task::mutate_execution_claim(&self.runtime, Some(&worker), "release", &mutation).unwrap();
         assert!(
-            self.runtime
-                .get_task(&task)
+            task::get_task(&self.runtime, &task)
                 .unwrap()
                 .external_refs
                 .is_empty()
@@ -711,6 +735,7 @@ impl Fixture {
             visual: None,
         }
     }
+
     pub(crate) fn handed_off(&self, number: u64, authority: Authority) -> Handoff {
         self.handed_off_with_delivery(number, authority, HandoffDelivery::PullRequest { number })
     }
@@ -769,13 +794,13 @@ impl Fixture {
             known_red: vec![],
             light_delivery: vec![],
         };
-        self.runtime
-            .mutate_execution_claim(
-                Some(&worker.with_handoff_observation(observation)),
-                "handoff",
-                &ClaimMutation::AcceptHandoff(handoff),
-            )
-            .expect("the owner accepts the handoff");
+        task::mutate_execution_claim(
+            &self.runtime,
+            Some(&worker.with_handoff_observation(observation)),
+            "handoff",
+            &ClaimMutation::AcceptHandoff(handoff),
+        )
+        .expect("the owner accepts the handoff");
         assert_eq!(self.status(&task), TaskStatus::Review);
         let handoff_id = orbit_core::app::review::accepted_task_handoff(&self.runtime, &claim_id)
             .unwrap()
@@ -784,8 +809,7 @@ impl Fixture {
         let operator =
             ClaimInvocation::trusted_operator(task.clone(), claim_id.clone(), "operator".into());
         let landing = |mutation_id: &str, mutation: ClaimMutation| {
-            self.runtime
-                .mutate_execution_claim(Some(&operator), mutation_id, &mutation)
+            task::mutate_execution_claim(&self.runtime, Some(&operator), mutation_id, &mutation)
                 .unwrap_or_else(|error| panic!("{mutation_id}: {error}"));
         };
         if matches!(
@@ -812,8 +836,7 @@ impl Fixture {
                         "observation": {"classification": {"value": "blocked"}},
                     })
                     .to_string(),
-                    repairable: false,
-                    requeue: false,
+                    disposition: orbit_store::contract::LandingStopDisposition::Hold,
                 },
             );
         }
@@ -844,8 +867,7 @@ impl Fixture {
 
     /// The phase of `claim_id` on the owner.
     pub(crate) fn claim_phase(&self, claim_id: &str) -> ExecutionClaimPhase {
-        self.runtime
-            .inspect_execution_claims()
+        task::inspect_execution_claims(&self.runtime)
             .unwrap()
             .into_iter()
             .find(|state| state.claim.claim_id == claim_id)
@@ -858,6 +880,7 @@ impl Fixture {
     pub(crate) fn merge(&self, n: u64, task: &str, author: &str, base: &str) {
         self.forge.merge_recent(n, task, author, base);
     }
+
     pub(crate) fn push_merged(&self, n: u64, head: String, body: String, author: &str, base: &str) {
         self.forge
             .0
@@ -866,46 +889,52 @@ impl Fixture {
             .recent
             .push(FakeForge::merged(n, head, body, author, base));
     }
+
     pub(crate) fn mark_unmerged(&self, n: u64, kind: &'static str) {
         self.forge.0.lock().unwrap().unmerged.insert(n, kind);
     }
+
     pub(crate) fn set_forge_down(&self, down: bool) {
         self.forge.0.lock().unwrap().fail_merged = down;
     }
+
     pub(crate) fn settle_one(&self, task: &str) -> ExternalMergeSettlement {
-        self.runtime
-            .settle_externally_merged_task(task)
-            .expect("task settles")
+        task::settle_externally_merged_task(&self.runtime, task).expect("task settles")
     }
+
     pub(crate) fn settle_err(&self, task: &str, case: &str) -> String {
-        self.runtime
-            .settle_externally_merged_task(task)
+        task::settle_externally_merged_task(&self.runtime, task)
             .expect_err(case)
             .to_string()
     }
+
     pub(crate) fn settle_all(&self) -> Vec<ExternalMergeSettlement> {
-        self.runtime
-            .settle_externally_merged_tasks()
-            .expect("owner pass")
+        task::settle_externally_merged_tasks(&self.runtime).expect("owner pass")
     }
+
     pub(crate) fn assert_status(&self, task: &str, want: TaskStatus, case: &str) {
         assert_eq!(self.status(task), want, "{case}");
     }
+
     pub(crate) fn assert_phase(&self, claim: &str, want: ExecutionClaimPhase, case: &str) {
         assert_eq!(self.claim_phase(claim), want, "{case}");
     }
+
     pub(crate) fn assert_done(&self, task: &str, case: &str) {
         self.assert_status(task, TaskStatus::Done, case);
     }
+
     pub(crate) fn note_has(&self, task: &str, parts: &[&str], case: &str) {
         let note = self.settled_note(task);
         for part in parts {
             assert!(note.contains(part), "{case}: missing {part}: {note}");
         }
     }
+
     pub(crate) fn history_to(&self, task: &str, to: TaskStatus, case: &str) {
         assert_eq!(self.settled_entry(task).to_status, Some(to), "{case}");
     }
+
     pub(crate) fn history_is(&self, task: &str, from: TaskStatus, to: TaskStatus, case: &str) {
         let entry = self.settled_entry(task);
         assert_eq!(
@@ -914,28 +943,29 @@ impl Fixture {
             "{case}"
         );
     }
+
     pub(crate) fn settled_entry(&self, task: &str) -> orbit_types::task::TaskHistoryEntry {
-        self.runtime
-            .get_task_history(task)
+        task::get_task_history(&self.runtime, task)
             .unwrap()
             .into_iter()
             .find(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT)
             .expect("settlement recorded in history")
     }
+
     pub(crate) fn settled_note(&self, task: &str) -> String {
         self.settled_entry(task).note.unwrap_or_default()
     }
+
     pub(crate) fn assert_no_settled(&self, task: &str, case: &str) {
         assert!(
-            !self
-                .runtime
-                .get_task_history(task)
+            !task::get_task_history(&self.runtime, task)
                 .unwrap()
                 .iter()
                 .any(|e| e.event == EXTERNAL_MERGE_SETTLED_EVENT),
             "{case}"
         );
     }
+
     pub(crate) fn older_merge(&self, n: u64, task: &str) {
         let base = self.base.clone();
         self.forge.0.lock().unwrap().older.insert(
@@ -949,6 +979,7 @@ impl Fixture {
             ),
         );
     }
+
     /// The owner console's completion authority for `task`'s handoff.
     pub(crate) fn console_authority(&self, task: &str) -> serde_json::Value {
         let console = orbit_core::app::review::distributed_claim_console_filtered(
@@ -1021,6 +1052,7 @@ pub(crate) fn rev(commit: &str, tree: &str) -> SourceRevision {
         tree: tree.repeat(40),
     }
 }
+
 pub(crate) fn settlement_git(repo: &Path, args: &[&str]) -> String {
     let output = crate::git_test_support::command()
         .args([
@@ -1051,6 +1083,7 @@ pub(crate) fn settlement_revision(repo: &Path, reference: &str) -> SourceRevisio
 pub(crate) fn tree_of(repo: &Path, rev: &str) -> String {
     settlement_git(repo, &["rev-parse", &format!("{rev}^{{tree}}")])
 }
+
 pub(crate) fn commit_tree(repo: &Path, tree: &str, parents: &[&str], msg: &str) -> String {
     let mut args = vec!["commit-tree", tree];
     for parent in parents {
@@ -1059,6 +1092,7 @@ pub(crate) fn commit_tree(repo: &Path, tree: &str, parents: &[&str], msg: &str) 
     args.extend(["-m", msg]);
     settlement_git(repo, &args)
 }
+
 pub(crate) fn update_ref(repo: &Path, name: &str, value: &str) {
     settlement_git(repo, &["update-ref", name, value]);
 }

@@ -55,6 +55,52 @@ fn load_rejects_traversal_and_absolute_skill_ids_without_leaving_catalog() {
     );
 }
 
+#[test]
+fn versionless_schema_uri_keeps_draft_7_tuple_items_in_stored_skill_meta() {
+    if !crate::support::isolated(
+        "skills::versionless_schema_uri_keeps_draft_7_tuple_items_in_stored_skill_meta",
+    ) {
+        return;
+    }
+    let root = tempdir().expect("catalog root");
+    let tuple = |uri: &str| {
+        serde_json::json!({
+            "$schema": uri,
+            "type": "array",
+            "items": [{"type": "integer"}, {"type": "string"}],
+        })
+    };
+    let catalog = FileStore::new(SkillDirs::single(root.path().to_path_buf()));
+    let load = |id: &str, meta: &serde_json::Value| {
+        write_skill(root.path(), id, "purpose");
+        fs::write(root.path().join(id).join("meta.json"), meta.to_string()).expect("write meta");
+        catalog.read().skill().get(id)
+    };
+
+    for (index, uri) in [
+        "http://json-schema.org/schema#",
+        "http://json-schema.org/schema",
+        "https://json-schema.org/schema#",
+        "https://json-schema.org/schema",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let skill = load(&format!("versionless-{index}"), &tuple(uri));
+        assert!(skill.is_ok(), "{uri} keeps Draft 7 tuples: {skill:?}");
+    }
+    // Draft 2020-12 replaced the array form of `items`, so a named 2020-12
+    // URI must still select it and refuse the tuple.
+    let named = load(
+        "named-2020-12",
+        &tuple("https://json-schema.org/draft/2020-12/schema"),
+    );
+    assert!(
+        matches!(named, Err(OrbitError::SkillValidation(_))),
+        "{named:?}"
+    );
+}
+
 fn write_skill(root: &Path, id: &str, purpose: &str) {
     let dir = root.join(id);
     fs::create_dir_all(&dir).expect("create skill dir");

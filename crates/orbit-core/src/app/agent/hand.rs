@@ -39,10 +39,8 @@ use super::role::pilot_warnings;
 use crate::OrbitRuntime;
 use crate::Task;
 use crate::app::codebase::{PilotRuns, actor_kind};
-use crate::application::task::BLOCKED_TASK_TRIAGED_EVENT;
-use crate::application::task::blocked_recovery::{
-    self, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord,
-};
+use crate::app::task::BLOCKED_TASK_TRIAGED_EVENT;
+use crate::app::task::{self, LegacyBlockedTriageOutcome, LegacyBlockedTriageRecord};
 
 /// A hand's verb on the task.
 const PILOTED: &str = "piloted";
@@ -266,7 +264,8 @@ fn review_attempt_runs(rt: &OrbitRuntime, row: &TaskRow) -> HashMap<String, Stri
         return HashMap::new();
     }
     let read = || -> Result<HashMap<String, String>, OrbitError> {
-        let Some(artifact) = rt.get_task_artifact(&row.task.id, REVIEW_GATE_ARTIFACT)? else {
+        let Some(artifact) = task::get_task_artifact(rt, &row.task.id, REVIEW_GATE_ARTIFACT)?
+        else {
             return Ok(HashMap::new());
         };
         let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
@@ -300,7 +299,7 @@ fn recovered_hands(rt: &OrbitRuntime, row: &TaskRow) -> Vec<Hand> {
             hands.push(hand);
         } else if entry.event == BLOCKED_TASK_TRIAGED_EVENT
             && let Some(record) =
-                blocked_recovery::decode_blocked_task_triaged(entry, &row.history, &row.comments)
+                task::decode_blocked_task_triaged(entry, &row.history, &row.comments)
             && record.outcome == LegacyBlockedTriageOutcome::Requeued
         {
             hands.push(recovered_hand_from_legacy_triage(record));
@@ -327,7 +326,7 @@ fn final_recovery_hand(rt: &OrbitRuntime, entry: &TaskHistoryEntry) -> Option<Ha
     else {
         return None;
     };
-    if blocked_recovery::is_legacy_triage_requeue_binding(entry)
+    if task::is_legacy_triage_requeue_binding(entry)
         || !matches!(
             outcome,
             RecordedFinalRecovery::Completed { .. } | RecordedFinalRecovery::Requeued

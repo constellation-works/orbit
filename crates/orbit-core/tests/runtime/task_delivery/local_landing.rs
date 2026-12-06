@@ -2,19 +2,20 @@
 //! observation. A valid completion hold is deliberate no-landing evidence;
 //! malformed output stays unavailable; a real fast-forward is still a landing.
 
-use std::path::Path;
-
 use chrono::Duration;
 use orbit_types::workflow::{
     CommitObservationStatus, DeliveryEvidenceGap, JobRunState, LandingMethod,
     LandingObservationStatus, PipelineState, RunDeliveryStatus,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::Fixture;
 
 const RUN: &str = "local";
+
 const JOB: &str = "fixture_local_delivery";
+
 const JOB_YAML: &str = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: fixture_local_delivery\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - id: locks\n      target: activity:release_locks\n    - id: commit\n      target: activity:git_commit\n    - id: merge\n      target: activity:git_merge\n";
 
 impl Fixture {

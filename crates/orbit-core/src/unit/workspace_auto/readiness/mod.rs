@@ -14,5 +14,6 @@ pub use api::{
     FleetReadinessFacts, fleet_readiness_facts, workspace_auto_readiness, workspace_fleet_readiness,
 };
 pub(crate) use api::{
-    executor_readiness_change_keys, workspace_auto_readiness_with_detail, workspace_drain_phase,
+    executor_readiness_change_keys, workspace_auto_readiness_with_detail,
+    workspace_auto_readiness_with_statuses, workspace_drain_phase,
 };

@@ -1,0 +1,203 @@
+//! Named-guard failures of `make ci-guards`: which guards failed and each
+//! one's own diagnostic lines, comparable between candidate and base.
+//!
+//! `scripts/ci-guardrails.sh` prints each guard's captured stderr, then that
+//! guard's timing line (`ci-guardrails: <guard> <seconds> s`), then, for a
+//! failing guard, `ci-guardrails: FAILED <guard> (exit N)`. Guards are printed
+//! one after another, so the stderr lines before a guard's timing line are
+//! that guard's own output. Stdout carries no guard markers and is not
+//! attributable to a guard.
+
+use orbit_common::security::release::sha256_hex;
+use std::path::Path;
+
+use super::diagnostic::normalized_lines;
+
+/// The command whose named guards are compared.
+const COMMAND: &str = "make ci-guards";
+
+/// The prefix of the line that names a guard that exited nonzero.
+const FAILED_PREFIX: &str = "ci-guardrails: FAILED ";
+
+/// One guard that exited nonzero and the stderr it printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct FailedGuard {
+    pub(in crate::executor::automation::vcs) name: String,
+    pub(in crate::executor::automation::vcs) exit: u32,
+    /// The guard's own nonblank stderr lines, before normalization.
+    pub(in crate::executor::automation::vcs) lines: Vec<String>,
+}
+
+/// The failed guards of a `make ci-guards` run, in output order.
+///
+/// `None` unless the command is `make ci-guards` and its output names at least
+/// one failed guard. `complete` is false when part of the output cannot be
+/// attributed to a guard or marks an omission, so a comparison on it would
+/// rest on missing evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) struct GuardReport {
+    pub(in crate::executor::automation::vcs) failed: Vec<FailedGuard>,
+    complete: bool,
+}
+
+impl GuardReport {
+    /// Parse the complete streams of one `make ci-guards` run.
+    pub(in crate::executor::automation::vcs) fn parse(
+        command: &str,
+        stdout: &str,
+        stderr: &str,
+    ) -> Option<Self> {
+        if command.trim() != COMMAND {
+            return None;
+        }
+        let mut complete = !format!("{stdout}\n{stderr}")
+            .to_ascii_lowercase()
+            .contains("truncated")
+            && !stdout.lines().any(|line| {
+                let lower = line.to_ascii_lowercase();
+                lower.contains("error:") || lower.contains("failed")
+            });
+        let mut failed: Vec<FailedGuard> = Vec::new();
+        // Lines since the last guard boundary, and the guard that boundary
+        // closed with its lines, until its FAILED line (if any) arrives.
+        let mut pending: Vec<String> = Vec::new();
+        let mut closed: Option<(String, Vec<String>)> = None;
+        for line in stderr
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+        {
+            if let Some(rest) = line.strip_prefix(FAILED_PREFIX) {
+                let parsed = rest
+                    .strip_suffix(')')
+                    .and_then(|rest| rest.rsplit_once(" (exit "))
+                    .and_then(|(name, exit)| Some((name, exit.parse::<u32>().ok()?)));
+                match (parsed, closed.take()) {
+                    (Some((name, exit)), Some((closed_name, lines))) if name == closed_name => {
+                        failed.push(FailedGuard {
+                            name: name.to_string(),
+                            exit,
+                            lines,
+                        });
+                    }
+                    _ => complete = false,
+                }
+            } else if let Some(name) = timing_guard(line) {
+                // An earlier closed guard with no FAILED line succeeded; its
+                // output is not evidence.
+                closed = Some((name.to_string(), std::mem::take(&mut pending)));
+            } else if is_make_wrapper(line) || is_phase_record(line) {
+                // The wrapper and the phase summary repeat the exit status
+                // and wall times only.
+            } else {
+                pending.push(line.to_string());
+            }
+        }
+        // Lines after the last boundary belong to no complete guard record.
+        if !pending.is_empty() {
+            complete = false;
+        }
+        if failed.is_empty() {
+            return None;
+        }
+        Some(Self { failed, complete })
+    }
+
+    /// Whether stderr contains a named failed-guard record, even if the rest
+    /// of that guard's output is too incomplete to parse.
+    pub(in crate::executor::automation::vcs) fn has_failed_marker(
+        command: &str,
+        stderr: &str,
+    ) -> bool {
+        command.trim() == COMMAND
+            && stderr
+                .lines()
+                .map(str::trim)
+                .any(|line| line.starts_with(FAILED_PREFIX))
+    }
+
+    /// Comparable identity, or `None` when the evidence is incomplete: a
+    /// repeated guard name, a failed guard with no diagnostic, truncated or
+    /// unattributable output.
+    pub(in crate::executor::automation::vcs) fn fingerprint(&self, root: &Path) -> Option<String> {
+        if !self.complete {
+            return None;
+        }
+        let mut guards = Vec::new();
+        for guard in &self.failed {
+            let mut lines = normalized_lines(&guard.lines.join("\n"), root)?;
+            if lines.is_empty() {
+                return None;
+            }
+            lines.sort_unstable();
+            guards.push((guard.name.as_str(), guard.exit, lines));
+        }
+        guards.sort();
+        if guards.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
+        let mut material = String::from("named guards\n");
+        for (name, exit, lines) in &guards {
+            material.push_str(&format!("guard {name} exit {exit}\n"));
+            for line in lines {
+                material.push_str(line);
+                material.push('\n');
+            }
+        }
+        Some(format!(
+            "diagnostic fingerprint sha256:{}",
+            sha256_hex(material.as_bytes())
+        ))
+    }
+
+    /// Each failed guard with its first diagnostic line, for the step error.
+    pub(in crate::executor::automation::vcs) fn describe(&self) -> String {
+        const SHOWN: usize = 8;
+        let mut parts: Vec<String> = self
+            .failed
+            .iter()
+            .take(SHOWN)
+            .map(|guard| match guard.lines.first() {
+                Some(first) => format!("{} (exit {}): {first}", guard.name, guard.exit),
+                None => format!("{} (exit {}): no diagnostic line", guard.name, guard.exit),
+            })
+            .collect();
+        if self.failed.len() > SHOWN {
+            parts.push(format!("and {} more", self.failed.len() - SHOWN));
+        }
+        format!("failed guards: {}", parts.join("; "))
+    }
+}
+
+/// The guard a `ci-guardrails: <guard> <seconds> s` timing line names.
+fn timing_guard(line: &str) -> Option<&str> {
+    let (name, seconds) = line
+        .strip_prefix("ci-guardrails: ")?
+        .strip_suffix(" s")?
+        .rsplit_once(' ')?;
+    (!name.is_empty()
+        && !name.contains(' ')
+        && !seconds.is_empty()
+        && seconds.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    .then_some(name)
+}
+
+/// Make's `make: *** [...] Error N` wrapper line.
+fn is_make_wrapper(line: &str) -> bool {
+    line.starts_with("make: *** ")
+        && line
+            .rsplit_once(" Error ")
+            .is_some_and(|(_, status)| status.parse::<u32>().is_ok())
+}
+
+/// `ci-guardrails-phase: <name> wall_seconds=<n> exit=<n>`.
+fn is_phase_record(line: &str) -> bool {
+    line.strip_prefix("ci-guardrails-phase: ")
+        .and_then(|phase| phase.split_once(" wall_seconds="))
+        .and_then(|(_, rest)| rest.split_once(" exit="))
+        .is_some_and(|(seconds, exit)| {
+            !seconds.is_empty()
+                && seconds.chars().all(|c| c.is_ascii_digit())
+                && exit.parse::<u32>().is_ok()
+        })
+}

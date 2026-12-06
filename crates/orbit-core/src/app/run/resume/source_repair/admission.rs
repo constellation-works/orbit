@@ -19,12 +19,14 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    check_resident_delivery_recovery, held_completion_retry_lineage, observe_held_retry_source,
-    observe_inline_repair_lineage, observe_published_source, observe_retained_patch,
-    observe_source_successor, repairable_published_source, require_current_requeue_source,
-    require_resident_review_conflict, resumed_recovery, retained_patch_unchanged,
-    source_owner_unchanged, source_repair_linked_run, source_repair_reservation_digests,
-    source_successor_unchanged, submit_resident_quota_completion,
+    PublicationMode, check_resident_delivery_recovery, held_completion_retry_lineage,
+    observe_held_retry_source, observe_inline_repair_lineage, observe_published_source,
+    observe_retained_patch, observe_source_successor, refuse_active_task_deliveries,
+    refuse_unacknowledged_newer_deliveries, repairable_published_source,
+    require_current_requeue_source, require_resident_review_conflict, resumed_recovery,
+    retained_patch_unchanged, source_owner_unchanged, source_repair_linked_run,
+    source_repair_reservation_digests, source_successor_unchanged,
+    submit_resident_quota_completion,
 };
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
@@ -32,6 +34,7 @@ use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::resume::plan::ResumePlan;
 use crate::app::run::resume::resume_lineage_run_ids;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::task;
 use crate::application::contracts::{ConflictSourceRepairRoute, EngineHostPort};
 use crate::runtime::run_input::carried_task_ids;
 
@@ -69,6 +72,462 @@ pub(crate) enum DeliveryRecoveryAuthority<'a> {
     Operator { actor: &'a str, provenance: &'a str },
 }
 
+struct NormalizedSubmitRequest<'a> {
+    source_id: &'a str,
+    task_id: &'a str,
+    request_key: &'a str,
+    binding: &'a SourceRepairBinding,
+    diagnosis: String,
+    unmet_acceptance: &'a Option<String>,
+    policy_digest: &'a Option<String>,
+    reconcile: bool,
+    reservation_digest: Option<&'a str>,
+    actor: &'a str,
+    provenance: &'a str,
+    allow_base_only_merge: bool,
+}
+
+enum ReservationDecision {
+    New {
+        existing: Vec<SourceRepairAdmission>,
+    },
+    Existing {
+        effective: Box<SourceRepairAdmission>,
+    },
+    FreshAuthorization {
+        original: Box<SourceRepairAdmission>,
+        effective: Box<SourceRepairAdmission>,
+    },
+}
+
+impl ReservationDecision {
+    fn effective(&self) -> Option<&SourceRepairAdmission> {
+        match self {
+            Self::New { .. } => None,
+            Self::Existing { effective } | Self::FreshAuthorization { effective, .. } => {
+                Some(effective.as_ref())
+            }
+        }
+    }
+}
+
+struct PreflightedSubmission {
+    source: JobRun,
+    task: Task,
+    ancestors: BTreeSet<String>,
+    lineage: BTreeSet<String>,
+    current_review: ReviewAdmission,
+    authorization: AuthorizedRepair,
+}
+
+enum AuthorizedRepair {
+    New {
+        attempt: u32,
+    },
+    Existing(Box<SourceRepairAdmission>),
+    Reconcile {
+        reservation: Box<SourceRepairAdmission>,
+    },
+}
+
+struct SourceRepairSubmission<'a> {
+    rt: &'a OrbitRuntime,
+    request: NormalizedSubmitRequest<'a>,
+}
+
+impl SourceRepairSubmission<'_> {
+    fn resolve_reservation_decision(&self) -> Result<ReservationDecision, OrbitError> {
+        let reservations = history(self.rt, self.request.task_id)?;
+        let prior = reservations
+            .iter()
+            .find(|record| record.request_key == self.request.request_key);
+        let originals = orbit_types::workflow::source_repair_reservations(&task::get_task_history(
+            self.rt,
+            self.request.task_id,
+        )?)
+        .map_err(|err| refuse(err.to_string()))?;
+        let original = originals
+            .iter()
+            .find(|record| record.request_key == self.request.request_key);
+        if self.request.reconcile {
+            let original = original
+                .ok_or_else(|| refuse("reconciliation requires an existing reservation"))?;
+            if self.request.reservation_digest != Some(digest(original)?.as_str()) {
+                return Err(refuse(
+                    "inspect and acknowledge the exact original reservation_digest",
+                ));
+            }
+            if original.policy_digest.as_deref()
+                != Some(
+                    source_rework_policy(self.rt, self.request.actor, self.request.provenance)?
+                        .as_str(),
+                )
+            {
+                return Err(refuse("current policy changed after reservation"));
+            }
+        } else if self.request.reservation_digest.is_some() {
+            return Err(refuse(
+                "reservation_digest requires explicit reconcile action",
+            ));
+        }
+        let fresh_authorization = match (prior, original) {
+            (Some(prior), Some(original)) if self.request.reconcile => {
+                digest(prior)? == digest(original)?
+            }
+            _ => false,
+        };
+        if prior.is_some_and(|record| {
+            (!fresh_authorization && record.binding != *self.request.binding)
+                || record.diagnosis != self.request.diagnosis
+                || record.unmet_acceptance != *self.request.unmet_acceptance
+                || record.policy_digest != *self.request.policy_digest
+                || record.authorized_by != self.request.actor
+                || record.authorizer_provenance != self.request.provenance
+        }) {
+            return Err(refuse("request_key already reserved different input"));
+        }
+        match (prior, original) {
+            (Some(effective), Some(original)) if fresh_authorization => {
+                Ok(ReservationDecision::FreshAuthorization {
+                    original: Box::new(original.clone()),
+                    effective: Box::new(effective.clone()),
+                })
+            }
+            (Some(effective), _) => Ok(ReservationDecision::Existing {
+                effective: Box::new(effective.clone()),
+            }),
+            (None, _) => Ok(ReservationDecision::New {
+                existing: reservations,
+            }),
+        }
+    }
+
+    fn reconcile_linked_replay(
+        &self,
+        decision: &ReservationDecision,
+    ) -> Result<Option<Value>, OrbitError> {
+        // Reconcile lost answers before observing the task a worker may have
+        // rebound. Explicit new consent is only possible when no run exists.
+        let Some(record) = decision.effective() else {
+            return Ok(None);
+        };
+        let Some(run) = source_repair_linked_run(
+            self.rt,
+            self.request.task_id,
+            self.request.source_id,
+            self.request.request_key,
+        )?
+        else {
+            return Ok(None);
+        };
+        if matches!(decision, ReservationDecision::FreshAuthorization { .. }) {
+            return Err(refuse(
+                "reservation already has a run; replay its original submit payload",
+            ));
+        }
+        if run.retry_source_run_id.as_deref() != Some(self.request.source_id)
+            || run
+                .input
+                .as_ref()
+                .and_then(|input| input.get(SOURCE_REPAIR_KEY))
+                .map(digest)
+                .transpose()?
+                != Some(digest(record)?)
+        {
+            return Err(refuse("linked repair evidence changed"));
+        }
+        // A lost spawn reply can leave the durable run without its
+        // post-insert link. Append the corroborated link, never start
+        // another worker or rewrite the original receipt.
+        if !task::get_task_history(self.rt, self.request.task_id)?
+            .iter()
+            .any(|entry| {
+                entry.event == SOURCE_REPAIR_LINKED
+                    && entry
+                        .note
+                        .as_deref()
+                        .and_then(|note| serde_json::from_str::<RepairLink>(note).ok())
+                        .is_some_and(|link| link.request_key == self.request.request_key)
+            })
+        {
+            source_repair_event(
+                self.rt,
+                self.request.task_id,
+                SOURCE_REPAIR_LINKED,
+                json!({"request_key": self.request.request_key, "run_id": run.run_id}),
+            )?;
+        }
+        Ok(Some(json!({
+            "run_id": run.run_id,
+            "retry_source_run_id": self.request.source_id,
+            "state": run.state,
+            "replayed": true,
+        })))
+    }
+
+    fn preflight_no_run_submission(
+        &self,
+        decision: ReservationDecision,
+    ) -> Result<PreflightedSubmission, OrbitError> {
+        let reserved = decision.effective().is_some();
+        let (source, task, observed) = observe_source_repair(
+            self.rt,
+            self.request.source_id,
+            self.request.task_id,
+            reserved,
+            self.request.binding.retained_patch.is_some(),
+            self.request.allow_base_only_merge,
+        )?;
+        if observed != *self.request.binding {
+            return Err(refuse(
+                "binding is stale; inspect the exact source, scope and lease again",
+            ));
+        }
+        // Linked replays return above. A reservation without a run must still
+        // respect a backlog hold before it can readmit the task or start work.
+        if let Some(hold) = task::schedule_hold(self.rt, &task)? {
+            return Err(hold.refusal(&task.id));
+        }
+        let source_state = crate::app::run::read_run_state(self.rt, self.request.source_id)?
+            .ok_or_else(|| refuse("source checkpoints missing"))?;
+        if super::inline_publication::requires_fresh_rework_authority(&source, &source_state) {
+            if self.request.unmet_acceptance.is_none()
+                || self.request.policy_digest.as_deref()
+                    != Some(
+                        source_rework_policy(self.rt, self.request.actor, self.request.provenance)?
+                            .as_str(),
+                    )
+            {
+                return Err(refuse(
+                    "publication requires unmet_acceptance evidence and the inspected current policy_digest",
+                ));
+            }
+        } else if self.request.unmet_acceptance.is_some() || self.request.policy_digest.is_some() {
+            return Err(refuse(
+                "publication rework fields do not authorize this source state; resubmit without \
+                     unmet_acceptance and policy_digest, which apply only to a successful or kept \
+                     inline publication",
+            ));
+        }
+        // The same lifecycle predicate as automation readmission, under the
+        // same owning task lock, before any reservation, charge or task effect.
+        if crate::app::task::in_progress_transition_requires_plan(task.status) {
+            crate::app::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
+        }
+        if !crate::app::task::task_status_transition_allowed(task.status, TaskStatus::InProgress) {
+            return Err(refuse("task lifecycle refuses source repair readmission"));
+        }
+        if let ReservationDecision::FreshAuthorization { original, .. } = &decision {
+            super::reconciliation::validate_source_repair_plan_correction(
+                &task,
+                original,
+                self.request.binding,
+            )?;
+        }
+        // Resolve all deterministic lifecycle, lineage and policy prerequisites
+        // before appending either reservation or fresh consent.
+        let (ancestors, lineage) = resume_lineage_run_ids(self.rt, &source)?;
+        let mut fresh = json!({"task_ids":[task.id]});
+        crate::app::port::JobReview(self.rt).install_review_admission(
+            workflow::TASK_PR_PIPELINE_JOB,
+            &mut fresh,
+            None,
+            false,
+        )?;
+        let current_review: ReviewAdmission =
+            serde_json::from_value(fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY].clone())
+                .map_err(|err| refuse(err.to_string()))?;
+        if self.request.provenance == RESIDENT_SOURCE_REPAIR_PROVENANCE
+            && !current_review.gates_merge()
+        {
+            return Err(refuse(
+                "resident recovery requires before-PR or before-landing review",
+            ));
+        }
+        if let Some(prior) = decision.effective() {
+            let mut comparable = current_review.clone();
+            comparable.captured_at = prior.review.captured_at;
+            if digest(&comparable)? != digest(&prior.review)? {
+                return Err(refuse(
+                    "current review/validation policy changed after reservation",
+                ));
+            }
+        }
+        let authorization = match decision {
+            ReservationDecision::New { existing } => {
+                let spent = pr_auto_fix_attempts(
+                    &task::get_task_history(self.rt, &task.id)?,
+                    &self.request.binding.pull_request,
+                )
+                .len()
+                    + existing
+                        .iter()
+                        .filter(|record| {
+                            record.binding.pull_request_url == self.request.binding.pull_request_url
+                        })
+                        .count();
+                if spent >= PR_AUTO_FIX_BUDGET as usize {
+                    return Err(refuse("pull request repair budget exhausted"));
+                }
+                if existing.iter().any(|record| {
+                    record.binding.pull_request_url == self.request.binding.pull_request_url
+                        && record.binding.head_sha == self.request.binding.head_sha
+                }) {
+                    return Err(refuse(
+                        "this published head already has a repair reservation; replay its request_key",
+                    ));
+                }
+                AuthorizedRepair::New {
+                    attempt: spent as u32 + 1,
+                }
+            }
+            ReservationDecision::Existing { effective } => AuthorizedRepair::Existing(effective),
+            ReservationDecision::FreshAuthorization { effective, .. } => {
+                AuthorizedRepair::Reconcile {
+                    reservation: effective,
+                }
+            }
+        };
+        Ok(PreflightedSubmission {
+            source,
+            task,
+            ancestors,
+            lineage,
+            current_review,
+            authorization,
+        })
+    }
+
+    fn commit_source_repair_submission(
+        self,
+        preflighted: PreflightedSubmission,
+    ) -> Result<Value, OrbitError> {
+        let PreflightedSubmission {
+            source,
+            task,
+            ancestors,
+            lineage,
+            mut current_review,
+            authorization,
+        } = preflighted;
+        let admission = match authorization {
+            AuthorizedRepair::New { attempt } => {
+                let record = SourceRepairAdmission {
+                    request_key: self.request.request_key.into(),
+                    binding: self.request.binding.clone(),
+                    diagnosis: self.request.diagnosis,
+                    unmet_acceptance: self.request.unmet_acceptance.clone(),
+                    policy_digest: self.request.policy_digest.clone(),
+                    authorized_by: self.request.actor.into(),
+                    authorizer_provenance: self.request.provenance.into(),
+                    authorized_at: Utc::now(),
+                    attempt,
+                    review: current_review,
+                };
+                source_repair_event(
+                    self.rt,
+                    &task.id,
+                    SOURCE_REPAIR_RESERVED,
+                    serde_json::to_value(&record).map_err(|err| refuse(err.to_string()))?,
+                )?;
+                record
+            }
+            AuthorizedRepair::Existing(record) => *record,
+            AuthorizedRepair::Reconcile { reservation } => {
+                let reservation = *reservation;
+                let mut authorization = reservation.clone();
+                authorization.binding = self.request.binding.clone();
+                authorization.authorized_at = Utc::now();
+                current_review.captured_at = authorization.authorized_at;
+                authorization.review = current_review;
+                source_repair_event(
+                    self.rt,
+                    &task.id,
+                    orbit_types::workflow::SOURCE_REPAIR_RECONCILED,
+                    serde_json::to_value(orbit_types::workflow::SourceRepairReconciliation {
+                        reservation,
+                        authorization: authorization.clone(),
+                    })
+                    .map_err(|err| refuse(err.to_string()))?,
+                )?;
+                authorization
+            }
+        };
+        // Build new input from a small allowlist. No completion, auto-fix,
+        // certification, crew draw or checkpoint from the old run survives.
+        let input = json!({
+            "task_ids": [task.id],
+            "base_branch": self.request.binding.base_branch,
+            "base_sync": "remote",
+            "completion": "review",
+            "auto_fix": false,
+            orbit_types::workflow::REVIEW_ADMISSION_KEY: admission.review,
+            SOURCE_REPAIR_KEY: admission,
+        });
+        // Normal admission resolves the current task crew with its original
+        // assignment provenance. Copying task.crew into an explicit run override
+        // would bypass provider holds and turn a pool/default into operator intent.
+        let attempt = source.attempt.saturating_add(1);
+        let plan = ResumePlan {
+            source,
+            input: input.clone(),
+            attempt,
+            resume_state: None,
+            lineage,
+            ancestors,
+            review_checkpoints: BTreeMap::new(),
+            checkpoint_batch_id: None,
+            pinned_definition: None,
+            completion_repair: false,
+        };
+        // Review -> in-progress is a new operator source decision, not restored
+        // completion authority. Lifecycle was preflighted before persistence.
+        if task.status != TaskStatus::InProgress {
+            let authority = if self.request.provenance == RESIDENT_SOURCE_REPAIR_PROVENANCE {
+                "resident"
+            } else {
+                "operator"
+            };
+            self.rt.engine_host().apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::InProgress),
+                    expected_status: Some(task.status),
+                    status_event: Some("source_repair_readmitted".into()),
+                    status_note: Some(format!(
+                        "{authority} source repair request {}; source={}; completion=review",
+                        self.request.request_key, self.request.source_id
+                    )),
+                    ..Default::default()
+                },
+            )?;
+        }
+        let submitted = crate::app::run::submit_persisted_pipeline_run(
+            self.rt,
+            PipelineSubmission {
+                resume: Some(&plan),
+                ..PipelineSubmission::catalog(
+                    workflow::TASK_PR_PIPELINE_JOB,
+                    input,
+                    Some(self.request.actor),
+                )
+            },
+        )?;
+        source_repair_event(
+            self.rt,
+            &task.id,
+            SOURCE_REPAIR_LINKED,
+            json!({"request_key": self.request.request_key, "run_id": submitted.run_id}),
+        )?;
+        Ok(json!({
+            "run_id": submitted.run_id,
+            "retry_source_run_id": self.request.source_id,
+            "replayed": false,
+            "completion": "review",
+        }))
+    }
+}
+
 /// Use the ordinary source-repair admission with the exact publication
 /// observed by the owner. Source and decision checks share the owning task
 /// lock.
@@ -100,7 +559,7 @@ pub(crate) fn submit_delivery_recovery(
                 }
                 check_resident_delivery_recovery(rt, task_id, action_key)?;
                 let (source, task, binding) =
-                    observe_source_repair(rt, source_id, task_id, false, false)?;
+                    observe_source_repair(rt, source_id, task_id, false, false, false)?;
                 if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
                     return Err(refuse(
                         "resident recovery requires a failed or held delivery run",
@@ -128,14 +587,14 @@ pub(crate) fn submit_delivery_recovery(
                     Some(record) => record.binding,
                     None => {
                         if !matches!(
-                            rt.get_task(task_id)?.status,
+                            task::get_task(rt, task_id)?.status,
                             TaskStatus::Blocked | TaskStatus::Review
                         ) {
                             return Err(refuse(
                                 "operator delivery recovery requires a blocked task or a task in review",
                             ));
                         }
-                        observe_source_repair(rt, source_id, task_id, false, false)?.2
+                        observe_source_repair(rt, source_id, task_id, false, false, false)?.2
                     }
                 };
                 (key, actor, provenance, binding)
@@ -155,7 +614,7 @@ pub(crate) fn submit_delivery_recovery(
             adopt_retained_edits: None,
         };
         response = Some(submit_source_repair(
-            rt, source_id, &request, actor, provenance,
+            rt, source_id, &request, actor, provenance, false,
         )?);
         Ok(())
     })?;
@@ -189,9 +648,9 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     let inline = source.state == JobRunState::Failed
         && super::inline_publication::kept_inline_publication(&state);
     let adopt_retained_edits = if inline {
-        if observe_source_repair(rt, source_id, &task.id, false, false).is_ok() {
+        if observe_source_repair(rt, source_id, &task.id, false, false, false).is_ok() {
             false
-        } else if observe_source_repair(rt, source_id, &task.id, false, true).is_ok() {
+        } else if observe_source_repair(rt, source_id, &task.id, false, true, false).is_ok() {
             true
         } else {
             return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
@@ -280,7 +739,7 @@ pub(crate) fn validate_source_repair_admission(
     )
     .map_err(|e| refuse(e.to_string()))?;
     let binding = &record.binding;
-    let task = rt.get_task(&binding.task_id)?;
+    let task = task::get_task(rt, &binding.task_id)?;
     let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
     let state = crate::app::run::read_run_state(rt, &binding.source_run_id)?
@@ -310,11 +769,13 @@ pub(crate) fn validate_source_repair_admission(
         ));
     }
     retained_patch_unchanged(rt, binding)?;
+    super::base_only_merge::verify_bound_base_only_merge(&rt.paths().repo_root, binding)?;
     if !source_successor_unchanged(rt, binding, run_id)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::SuccessorChanged,
         ));
     }
+    refuse_active_task_deliveries(rt.stores().jobs(), &task.id, Some(run_id))?;
     if !source_owner_unchanged(rt, &source, binding)? {
         return Err(refuse_authority(
             SourceRepairAuthorityRefusal::CheckpointOwnerChanged,
@@ -327,7 +788,7 @@ pub(crate) fn validate_source_repair_admission(
     }
     if !super::adoption::admitted_task_matches(
         &task,
-        &rt.get_task_history(&task.id)?,
+        &task::get_task_history(rt, &task.id)?,
         run_id,
         record.authorized_at,
         &binding.task_digest,
@@ -355,7 +816,7 @@ pub(crate) fn validate_source_repair_admission(
         || !repairable_published_source(rt, &source, &task.id)?
         || run_owner_liveness(&source) != RunOwnerLiveness::Stopped
         || rt.stores().jobs().local_pull_for_run(run_id)?.is_some()
-        || !rt.resolve_task_execution_claims(&task.id)?.is_empty()
+        || !task::resolve_task_execution_claims(rt, &task.id)?.is_empty()
         || !history(rt, &task.id)?
             .iter()
             .any(|r| digest(r).ok() == digest(&record).ok())
@@ -394,7 +855,7 @@ pub(crate) fn source_repair_request(
         "inspect" => {
             let adopt = request.adopt_retained_edits == Some(true);
             let (source, _, binding) =
-                observe_source_repair(rt, &source_id, &request.task_id, false, adopt)?;
+                observe_source_repair(rt, &source_id, &request.task_id, false, adopt, true)?;
             let retained = if adopt {
                 retained_patch_unchanged(rt, &binding)?
             } else {
@@ -422,7 +883,7 @@ pub(crate) fn source_repair_request(
                 None
             };
             let reservations = orbit_types::workflow::source_repair_reservations(
-                &rt.get_task_history(&request.task_id)?,
+                &task::get_task_history(rt, &request.task_id)?,
             )
             .map_err(|e| refuse(e.to_string()))?;
             let mut inspection = json!({
@@ -458,6 +919,7 @@ pub(crate) fn source_repair_request(
                         &request,
                         &actor,
                         &authority.provenance.to_string(),
+                        true,
                     )?);
                     Ok(())
                 })?;
@@ -475,16 +937,38 @@ fn submit_source_repair(
     request: &Request,
     actor: &str,
     provenance: &str,
+    allow_base_only_merge: bool,
 ) -> Result<Value, OrbitError> {
-    let key = request
+    let normalized =
+        validate_submit_request(source_id, request, actor, provenance, allow_base_only_merge)?;
+    let submission = SourceRepairSubmission {
+        rt,
+        request: normalized,
+    };
+    let decision = submission.resolve_reservation_decision()?;
+    if let Some(replayed) = submission.reconcile_linked_replay(&decision)? {
+        return Ok(replayed);
+    }
+    let preflighted = submission.preflight_no_run_submission(decision)?;
+    submission.commit_source_repair_submission(preflighted)
+}
+
+fn validate_submit_request<'a>(
+    source_id: &'a str,
+    request: &'a Request,
+    actor: &'a str,
+    provenance: &'a str,
+    allow_base_only_merge: bool,
+) -> Result<NormalizedSubmitRequest<'a>, OrbitError> {
+    let request_key = request
         .request_key
         .as_deref()
         .ok_or_else(|| refuse("request_key is required"))?;
-    if key.is_empty()
-        || key.len() > 128
-        || !key
+    if request_key.is_empty()
+        || request_key.len() > 128
+        || !request_key
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
     {
         return Err(refuse(
             "request_key must be 1-128 ASCII letters, digits, '-', '_', '.' or ':'",
@@ -504,10 +988,10 @@ fn submit_source_repair(
             "request and binding identify different source or task",
         ));
     }
-    let diagnosis = request
+    let raw_diagnosis = request
         .diagnosis
         .as_deref()
-        .filter(|s| !s.trim().is_empty() && s.len() <= 32768)
+        .filter(|text| !text.trim().is_empty() && text.len() <= 32768)
         .ok_or_else(|| {
             refuse(
                 "diagnosis must name observed failures and remaining source work (1-32768 bytes)",
@@ -516,306 +1000,30 @@ fn submit_source_repair(
     if request
         .unmet_acceptance
         .as_deref()
-        .is_some_and(|s| s.trim().is_empty() || s.len() > 32768)
+        .is_some_and(|text| text.trim().is_empty() || text.len() > 32768)
     {
         return Err(refuse(
             "unmet_acceptance must identify unmet criteria and evidence on this published candidate (1-32768 bytes)",
         ));
     }
     let diagnosis = match &request.unmet_acceptance {
-        Some(evidence) => format!("{diagnosis}\n\nUnmet acceptance evidence:\n{evidence}"),
-        None => diagnosis.to_string(),
+        Some(evidence) => format!("{raw_diagnosis}\n\nUnmet acceptance evidence:\n{evidence}"),
+        None => raw_diagnosis.to_string(),
     };
-    let reservations = history(rt, &request.task_id)?;
-    let prior = reservations.iter().find(|record| record.request_key == key);
-    let originals =
-        orbit_types::workflow::source_repair_reservations(&rt.get_task_history(&request.task_id)?)
-            .map_err(|e| refuse(e.to_string()))?;
-    let original = originals.iter().find(|record| record.request_key == key);
-    let reconcile = request.action == "reconcile";
-    if reconcile {
-        let original =
-            original.ok_or_else(|| refuse("reconciliation requires an existing reservation"))?;
-        if request.reservation_digest.as_deref() != Some(digest(original)?.as_str()) {
-            return Err(refuse(
-                "inspect and acknowledge the exact original reservation_digest",
-            ));
-        }
-        if original.policy_digest.as_deref()
-            != Some(source_rework_policy(rt, actor, provenance)?.as_str())
-        {
-            return Err(refuse("current policy changed after reservation"));
-        }
-    } else if request.reservation_digest.is_some() {
-        return Err(refuse(
-            "reservation_digest requires explicit reconcile action",
-        ));
-    }
-    let fresh_authorization = match (prior, original) {
-        (Some(prior), Some(original)) if reconcile => digest(prior)? == digest(original)?,
-        _ => false,
-    };
-    if prior.is_some_and(|record| {
-        (!fresh_authorization && record.binding != *binding)
-            || record.diagnosis != diagnosis
-            || record.unmet_acceptance != request.unmet_acceptance
-            || record.policy_digest != request.policy_digest
-            || record.authorized_by != actor
-            || record.authorizer_provenance != provenance
-    }) {
-        return Err(refuse("request_key already reserved different input"));
-    }
-    // Reconcile lost answers before observing the task a worker may have
-    // rebound. Explicit new consent is only possible when no run exists.
-    if let Some(record) = prior
-        && let Some(run) = source_repair_linked_run(rt, &request.task_id, source_id, key)?
-    {
-        if fresh_authorization {
-            return Err(refuse(
-                "reservation already has a run; replay its original submit payload",
-            ));
-        }
-        if run.retry_source_run_id.as_deref() != Some(source_id)
-            || run
-                .input
-                .as_ref()
-                .and_then(|i| i.get(SOURCE_REPAIR_KEY))
-                .map(digest)
-                .transpose()?
-                != Some(digest(record)?)
-        {
-            return Err(refuse("linked repair evidence changed"));
-        }
-        // A lost spawn reply can leave the durable run without its
-        // post-insert link. Append the corroborated link, never start
-        // another worker or rewrite the original receipt.
-        if !rt.get_task_history(&request.task_id)?.iter().any(|entry| {
-            entry.event == SOURCE_REPAIR_LINKED
-                && entry
-                    .note
-                    .as_deref()
-                    .and_then(|note| serde_json::from_str::<RepairLink>(note).ok())
-                    .is_some_and(|link| link.request_key == key)
-        }) {
-            source_repair_event(
-                rt,
-                &request.task_id,
-                SOURCE_REPAIR_LINKED,
-                json!({"request_key":key,"run_id":run.run_id}),
-            )?;
-        }
-        return Ok(json!({
-            "run_id": run.run_id,
-            "retry_source_run_id": source_id,
-            "state": run.state,
-            "replayed": true,
-        }));
-    }
-    let (source, task, observed) = observe_source_repair(
-        rt,
+    Ok(NormalizedSubmitRequest {
         source_id,
-        &request.task_id,
-        prior.is_some(),
-        binding.retained_patch.is_some(),
-    )?;
-    if observed != *binding {
-        return Err(refuse(
-            "binding is stale; inspect the exact source, scope and lease again",
-        ));
-    }
-    // Linked replays return above. A reservation without a run must still
-    // respect a backlog hold before it can readmit the task or start work.
-    if let Some(hold) = rt.schedule_hold(&task)? {
-        return Err(hold.refusal(&task.id));
-    }
-    let source_state = crate::app::run::read_run_state(rt, source_id)?
-        .ok_or_else(|| refuse("source checkpoints missing"))?;
-    if super::inline_publication::requires_fresh_rework_authority(&source, &source_state) {
-        if request.unmet_acceptance.is_none()
-            || request.policy_digest.as_deref()
-                != Some(source_rework_policy(rt, actor, provenance)?.as_str())
-        {
-            return Err(refuse(
-                "publication requires unmet_acceptance evidence and the inspected current policy_digest",
-            ));
-        }
-    } else if request.unmet_acceptance.is_some() || request.policy_digest.is_some() {
-        return Err(refuse(
-            "publication rework fields do not authorize this source state; resubmit without \
-                 unmet_acceptance and policy_digest, which apply only to a successful or kept \
-                 inline publication",
-        ));
-    }
-    // The same lifecycle predicate as automation readmission, under the
-    // same owning task lock, before any reservation, charge or task effect.
-    if crate::application::task::in_progress_transition_requires_plan(task.status) {
-        crate::application::task::ensure_task_has_execution_plan(&task.id, &task.plan)?;
-    }
-    if !crate::application::task::task_status_transition_allowed(
-        task.status,
-        TaskStatus::InProgress,
-    ) {
-        return Err(refuse("task lifecycle refuses source repair readmission"));
-    }
-    if fresh_authorization {
-        super::reconciliation::validate_source_repair_plan_correction(
-            &task,
-            original.ok_or_else(|| refuse("original reservation missing"))?,
-            binding,
-        )?;
-    }
-    // Resolve all deterministic lifecycle, lineage and policy prerequisites
-    // before appending either reservation or fresh consent.
-    let (ancestors, lineage) = resume_lineage_run_ids(rt, &source)?;
-    let mut fresh = json!({"task_ids":[task.id]});
-    crate::app::port::JobReview(rt).install_review_admission(
-        workflow::TASK_PR_PIPELINE_JOB,
-        &mut fresh,
-        None,
-        false,
-    )?;
-    let mut current: ReviewAdmission =
-        serde_json::from_value(fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY].clone())
-            .map_err(|e| refuse(e.to_string()))?;
-    if provenance == RESIDENT_SOURCE_REPAIR_PROVENANCE && !current.gates_merge() {
-        return Err(refuse(
-            "resident recovery requires before-PR or before-landing review",
-        ));
-    }
-    if let Some(prior) = prior {
-        let mut comparable = current.clone();
-        comparable.captured_at = prior.review.captured_at;
-        if digest(&comparable)? != digest(&prior.review)? {
-            return Err(refuse(
-                "current review/validation policy changed after reservation",
-            ));
-        }
-    }
-    let mut admission = match prior {
-        Some(record) => record.clone(),
-        None => {
-            let spent =
-                pr_auto_fix_attempts(&rt.get_task_history(&task.id)?, &binding.pull_request).len()
-                    + reservations
-                        .iter()
-                        .filter(|r| r.binding.pull_request_url == binding.pull_request_url)
-                        .count();
-            if spent >= PR_AUTO_FIX_BUDGET as usize {
-                return Err(refuse("pull request repair budget exhausted"));
-            }
-            if reservations.iter().any(|r| {
-                r.binding.pull_request_url == binding.pull_request_url
-                    && r.binding.head_sha == binding.head_sha
-            }) {
-                return Err(refuse(
-                    "this published head already has a repair reservation; replay its request_key",
-                ));
-            }
-            let record = SourceRepairAdmission {
-                request_key: key.into(),
-                binding: binding.clone(),
-                diagnosis,
-                unmet_acceptance: request.unmet_acceptance.clone(),
-                policy_digest: request.policy_digest.clone(),
-                authorized_by: actor.into(),
-                authorizer_provenance: provenance.into(),
-                authorized_at: Utc::now(),
-                attempt: spent as u32 + 1,
-                review: current.clone(),
-            };
-            source_repair_event(
-                rt,
-                &task.id,
-                SOURCE_REPAIR_RESERVED,
-                serde_json::to_value(&record).map_err(|e| refuse(e.to_string()))?,
-            )?;
-            record
-        }
-    };
-    if fresh_authorization {
-        let reservation = admission.clone();
-        admission.binding = binding.clone();
-        admission.authorized_at = Utc::now();
-        current.captured_at = admission.authorized_at;
-        admission.review = current;
-        source_repair_event(
-            rt,
-            &task.id,
-            orbit_types::workflow::SOURCE_REPAIR_RECONCILED,
-            serde_json::to_value(orbit_types::workflow::SourceRepairReconciliation {
-                reservation,
-                authorization: admission.clone(),
-            })
-            .map_err(|e| refuse(e.to_string()))?,
-        )?;
-    }
-    // Build new input from a small allowlist. No completion, auto-fix,
-    // certification, crew draw or checkpoint from the old run survives.
-    let input = json!({
-        "task_ids": [task.id],
-        "base_branch": binding.base_branch,
-        "base_sync": "remote",
-        "completion": "review",
-        "auto_fix": false,
-        orbit_types::workflow::REVIEW_ADMISSION_KEY: admission.review,
-        SOURCE_REPAIR_KEY: admission,
-    });
-    // Normal admission resolves the current task crew with its original
-    // assignment provenance. Copying task.crew into an explicit run override
-    // would bypass provider holds and turn a pool/default into operator intent.
-    let attempt = source.attempt.saturating_add(1);
-    let plan = ResumePlan {
-        source,
-        input: input.clone(),
-        attempt,
-        resume_state: None,
-        lineage,
-        ancestors,
-        review_checkpoints: BTreeMap::new(),
-        checkpoint_batch_id: None,
-        pinned_definition: None,
-        completion_repair: false,
-    };
-    // Review -> in-progress is a new operator source decision, not restored
-    // completion authority. Lifecycle was preflighted before persistence.
-    if task.status != TaskStatus::InProgress {
-        let authority = if provenance == RESIDENT_SOURCE_REPAIR_PROVENANCE {
-            "resident"
-        } else {
-            "operator"
-        };
-        rt.engine_host().apply_task_automation_update(
-            &task.id,
-            TaskAutomationUpdate {
-                status: Some(TaskStatus::InProgress),
-                expected_status: Some(task.status),
-                status_event: Some("source_repair_readmitted".into()),
-                status_note: Some(format!(
-                    "{authority} source repair request {key}; source={source_id}; completion=review"
-                )),
-                ..Default::default()
-            },
-        )?;
-    }
-    let submitted = crate::app::run::submit_persisted_pipeline_run(
-        rt,
-        PipelineSubmission {
-            resume: Some(&plan),
-            ..PipelineSubmission::catalog(workflow::TASK_PR_PIPELINE_JOB, input, Some(actor))
-        },
-    )?;
-    source_repair_event(
-        rt,
-        &task.id,
-        SOURCE_REPAIR_LINKED,
-        json!({"request_key":key,"run_id":submitted.run_id}),
-    )?;
-    Ok(json!({
-        "run_id": submitted.run_id,
-        "retry_source_run_id": source_id,
-        "replayed": false,
-        "completion": "review",
-    }))
+        task_id: &request.task_id,
+        request_key,
+        binding,
+        diagnosis,
+        unmet_acceptance: &request.unmet_acceptance,
+        policy_digest: &request.policy_digest,
+        reconcile: request.action == "reconcile",
+        reservation_digest: request.reservation_digest.as_deref(),
+        actor,
+        provenance,
+        allow_base_only_merge,
+    })
 }
 
 fn source_repair_event(
@@ -827,18 +1035,10 @@ fn source_repair_event(
     rt.engine_host().apply_task_automation_update(
         task,
         TaskAutomationUpdate {
-            append_history: vec![TaskHistoryEntry {
-                at: Utc::now(),
-                by: "system".into(),
-                event: event.into(),
-                note: Some(value.to_string()),
-                from_status: None,
-                to_status: None,
-                operation_id: None,
-                decision: None,
-                surface: None,
-                caller: None,
-            }],
+            append_history: vec![
+                TaskHistoryEntry::new(Utc::now(), "system", event)
+                    .with_note(Some(value.to_string())),
+            ],
             ..Default::default()
         },
     )
@@ -870,10 +1070,11 @@ fn observe_source_repair(
     task_id: &str,
     reserved: bool,
     adopt_retained: bool,
+    allow_base_only_merge: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
     let source = crate::app::run::get_job_run_backend(rt, source_id)?
         .ok_or_else(|| refuse("source run missing"))?;
-    let task = rt.get_task(task_id)?;
+    let task = task::get_task(rt, task_id)?;
     let local = rt
         .automation_machine_identity()
         .ok_or_else(|| refuse("local machine identity unavailable"))?;
@@ -895,7 +1096,7 @@ fn observe_source_repair(
             .as_ref()
             .is_none_or(|origin| origin.machine_id != local)
         || rt.stores().jobs().local_pull_for_run(source_id)?.is_some()
-        || !rt.resolve_task_execution_claims(task_id)?.is_empty()
+        || !task::resolve_task_execution_claims(rt, task_id)?.is_empty()
         || source.input.as_ref().is_none_or(|input| {
             input.get("claimed").and_then(Value::as_bool) == Some(true)
                 || carried_task_ids(input) != BTreeSet::from([task_id.to_string()])
@@ -923,7 +1124,7 @@ fn observe_source_repair(
             &task,
             &source,
             source_id,
-            &rt.get_task_history(task_id)?,
+            &task::get_task_history(rt, task_id)?,
         )?;
     }
     // A generic resume leaves the task bound to the checkpoint owner, so a
@@ -951,10 +1152,11 @@ fn observe_source_repair(
         && held_retry_lineage.is_none()
         && task.job_run_id.as_deref() != Some(source_id)
     {
-        Some(observe_source_successor(rt, &source, &task)?)
+        Some(observe_source_successor(rt, &source, &task, None)?)
     } else {
         None
     };
+    refuse_active_task_deliveries(rt.stores().jobs(), task_id, Some(source_id))?;
     if task.status != TaskStatus::Review
         && !(reserved && task.status == TaskStatus::InProgress)
         && !(superseded.is_some()
@@ -975,9 +1177,25 @@ fn observe_source_repair(
         ));
     }
     let (source, task, mut binding) = match held_retry_lineage.as_deref() {
-        Some(lineage) => observe_held_retry_source(rt, source, task, lineage)?,
-        None => observe_published_source(rt, source, task, true)?,
+        Some(lineage) => {
+            observe_held_retry_source(rt, source, task, lineage, allow_base_only_merge)?
+        }
+        None => observe_published_source(
+            rt,
+            source,
+            task,
+            PublicationMode::Explicit {
+                allow_base_only_merge,
+            },
+        )?,
     };
+    if binding.base_only_merge.is_some()
+        && superseded.is_none()
+        && held_retry_lineage.is_none()
+        && !inline
+    {
+        refuse_unacknowledged_newer_deliveries(rt.stores().jobs(), &source, task_id, None)?;
+    }
     binding.superseded = superseded;
     if adopt_retained {
         binding.retained_patch = Some(observe_retained_patch(rt, &source, &binding)?.0);
@@ -1105,6 +1323,6 @@ pub(super) fn task_pr_association(task: &Task, number: &str, url: &str) -> Resul
 }
 
 fn history(runtime: &OrbitRuntime, task: &str) -> Result<Vec<SourceRepairAdmission>, OrbitError> {
-    orbit_types::workflow::source_repair_authorizations(&runtime.get_task_history(task)?)
+    orbit_types::workflow::source_repair_authorizations(&task::get_task_history(runtime, task)?)
         .map_err(|error| refuse(format!("unreadable repair reservation: {error}")))
 }

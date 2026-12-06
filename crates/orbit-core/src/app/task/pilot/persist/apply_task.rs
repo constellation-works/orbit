@@ -12,7 +12,8 @@ use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::task::{TaskAutomationPort, TaskJobPort, finding_fingerprint};
+use crate::app::task;
+use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
 
 use super::super::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
@@ -60,8 +61,7 @@ pub(in super::super) fn operation_was_applied(
     task_id: &str,
     operation_id: &str,
 ) -> Result<bool, OrbitError> {
-    Ok(runtime
-        .get_task_history(task_id)?
+    Ok(task::get_task_history(runtime, task_id)?
         .iter()
         .any(|event| event.event == "task_pilot_applied" && event.receipt() == Some(operation_id)))
 }
@@ -116,7 +116,7 @@ pub(in super::super) fn apply_task(
         #[cfg(test)]
         lock_hook::fire(lock_hook::Point::BeforeDiscovery);
         // A task deleted since assess is stale here too, as it is under the locks.
-        let discovered = match runtime.get_task(&task.task_id) {
+        let discovered = match task::get_task(runtime, &task.task_id) {
             Ok(discovered) => discovered,
             Err(OrbitError::NotFound { .. }) => return Ok(task_deleted()),
             Err(error) => return Err(error),
@@ -161,7 +161,7 @@ pub(in super::super) fn apply_task(
                 )));
                 return Ok(());
             }
-            let mut current = match runtime.get_task(&task.task_id) {
+            let mut current = match task::get_task(runtime, &task.task_id) {
                 Ok(current) => current,
                 Err(OrbitError::NotFound { .. }) => {
                     outcome = Some(task_deleted());
@@ -172,7 +172,7 @@ pub(in super::super) fn apply_task(
             // One history read covers the receipt, superseded and creation
             // checks below. The task locks are held, so no concurrent
             // mutation to these tasks can intervene before the atomic write.
-            let history = runtime.get_task_history(&task.task_id)?;
+            let history = task::get_task_history(runtime, &task.task_id)?;
             let already_applied = history.iter().any(|event| {
                 event.event == "task_pilot_applied"
                     && event.receipt() == Some(task.operation_id.as_str())
@@ -389,7 +389,8 @@ pub(in super::super) fn apply_task(
             // must share a host. Refusing here, before the atomic mutation,
             // leaves every stored field and approval untouched.
             if let Some(crew) = assessed.crew.as_deref()
-                && let Err(error) = runtime.refuse_unsatisfiable_os_crew(&assessed.tags, crew)
+                && let Err(error) =
+                    task::refuse_unsatisfiable_os_crew(runtime, &assessed.tags, crew)
             {
                 let detail = match error {
                     OrbitError::InvalidInput(detail) => detail,

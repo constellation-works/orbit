@@ -11,11 +11,6 @@ use super::super::super::checks::{
     CheckRecoveryStep, ReadWait, failed_checks, landing_log_read_wait, landing_read_wait,
     recover_failed_checks,
 };
-use super::super::super::operations;
-use super::super::super::pr::diagnostics;
-use super::super::super::pr::{
-    BlockedCheckWait, OwedHostedChecks, PrMergeState, PullRequestStatus, checked_pr_state,
-};
 use super::super::super::remote_probe::fixed_wait as sleep;
 use super::super::observe::landing_tip;
 use super::super::record::{behind_base, describe, refuse_pr};
@@ -24,6 +19,12 @@ use super::poll::{LandingPoll, Step};
 use crate::context::{
     HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
+use crate::executor::automation::vcs::pr::{BlockedCheckWait, OwedHostedChecks, checked_pr_state};
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, PullRequestStatus, ReviewDecision,
+};
+use crate::executor::automation::vcs::pr_answers::current_gate::read_current_gates;
+use crate::executor::automation::vcs::pr_answers::{PrMergeState, diagnostics};
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>
@@ -71,13 +72,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         self.waiting_for_checks = matches!(state, PrMergeState::Pending)
             && failed_checks(status).is_empty()
             && (self.unreported.awaiting_policy_checks()
-                || status.status_checks.iter().flatten().any(|check| {
-                    check.state == Some(super::super::super::pr::CheckState::Pending)
-                }))
+                || status
+                    .status_checks
+                    .iter()
+                    .flatten()
+                    .any(|check| check.state == Some(CheckState::Pending)))
             && matches!(
                 status.review_decision,
-                super::super::super::pr::ReviewDecision::Approved
-                    | super::super::super::pr::ReviewDecision::NotApplicable
+                ReviewDecision::Approved | ReviewDecision::NotApplicable
             );
         Ok(state)
     }
@@ -282,17 +284,15 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvi
         &mut self,
         status: &PullRequestStatus,
     ) -> Result<Step, OrbitError> {
-        let current = self
-            .host
-            .run_private_vcs_operation(
-                operations::CI_CURRENT_GATES,
-                json!({"workspace_path":self.workspace,"pr":self.pr_number,
-                    "head_sha":status.head_sha,"head_branch":status.head_branch,
-                    "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,
-                    "poll_interval_seconds":self.poll_interval_seconds}),
-            )
-            .map_err(|error| self.stop_on(error))?;
-        if current["gates_passed"] == true {
+        let current = read_current_gates(
+            self.host,
+            json!({"workspace_path":self.workspace,"pr":self.pr_number,
+                "head_sha":status.head_sha,"head_branch":status.head_branch,
+                "base_branch":status.base_branch,"deadline_ms":self.deadline_ms,
+                "poll_interval_seconds":self.poll_interval_seconds}),
+        )
+        .map_err(|error| self.stop_on(error))?;
+        if current.gates_passed() {
             return Ok(Step::Proceed);
         }
         if self.max_wait_seconds == 0 {

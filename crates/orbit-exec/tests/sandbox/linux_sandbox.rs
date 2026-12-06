@@ -1273,13 +1273,16 @@ fn stable_mount_table() {
             )),
             "row stable: missing workspace bind in {joined}"
         );
-        assert!(
-            joined.contains(&format!(
-                "--bind {} {LINUX_STABLE_BUILD_MOUNT}",
-                target.display()
-            )),
-            "row stable: missing build bind in {joined}"
-        );
+        let build_fd = managed.args.windows(3).find_map(|args| {
+            (args[0] == "--bind-fd" && args[2] == LINUX_STABLE_BUILD_MOUNT).then_some(&args[1])
+        });
+        let source = fs::metadata(format!(
+            "/proc/self/fd/{}",
+            build_fd.expect("build bind fd")
+        ))
+        .expect("retained build bind source");
+        let target = fs::metadata(target).expect("build cache directory");
+        assert_eq!((source.dev(), source.ino()), (target.dev(), target.ino()));
         assert!(
             joined.contains(&format!("--chdir {}", cwd.display())),
             "row stable: provider agent cwd must stay on the worktree, not the stable alias: {joined}"
@@ -2232,7 +2235,23 @@ fn dangling_deny_glob_link_keeps_managed_runs_usable() {
             plan.args
         );
     }
-    assert_eq!(compile().expect("repeat compile").args, plan.args);
+    // Independent plans own different descriptors for the same mount sources.
+    let mount_args = |plan: &LinuxBwrapPlan| {
+        let mut args = plan.args.clone();
+        for (index, pair) in plan.args.windows(2).enumerate() {
+            if matches!(pair[0].as_str(), "--bind-fd" | "--ro-bind-fd") {
+                args[index + 1] = fs::read_link(format!("/proc/self/fd/{}", pair[1]))
+                    .expect("live mount source")
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+        args
+    };
+    assert_eq!(
+        mount_args(&compile().expect("repeat compile")),
+        mount_args(&plan)
+    );
     assert_eq!(
         existing_glob_matches(std::slice::from_ref(&deny)).expect("expand"),
         [link.clone()].into_iter().collect(),

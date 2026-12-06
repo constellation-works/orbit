@@ -19,7 +19,7 @@ unit coverage, path existence, first-line `//!` doc comments, and one destinatio
 1. **Task filed.** A task (`Task` in `crates/orbit-types/src/task/model/task.rs`)
    is created through `orbit.task.add` (MCP, `crates/orbit-mcp/src/lib.rs`) or
    the CLI (`crates/orbit-cli/src/main.rs`). It is persisted by `orbit-store`
-   (`TaskV2Store` in `crates/orbit-store/src/boundary/v2/mod.rs`)
+   (`TaskV2Store` in `crates/orbit-store/src/task/mod.rs`)
    as a canonical bundle plus registry rows; task and reservation changes
    commit through one boundary (see `docs/design-patterns/task_commit_boundary.md`).
 2. **Pilot.** `orbit-core`'s `crates/orbit-core/src/app/task/pilot/` prepares and applies the
@@ -58,7 +58,7 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
 - **Store.** `orbit-store` is the persistence crate: record shapes and query parameters in
   `crates/orbit-store/src/contract/`, private SQLite/file drivers in
   `crates/orbit-store/src/driver/`, concrete repositories in `repository`, explicit
-  import/export/repair/upgrade in `migrate`, construction in `compose`. Two roots:
+  import/export/repair/upgrade in `migrate`, construction on store types. Two roots:
   global `~/.orbit/` and workspace `.orbit/` (see Scoping rules in
   `ARCHITECTURE.md`). `orbit-search` maintains its own SQLite FTS5 index
   (`LexicalIndex`); `orbit-registry` persists machine identity and the
@@ -80,8 +80,8 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
   `OrbitToolServer` and the `McpHost` trait (`crates/orbit-mcp/src/lib.rs`);
   `orbit-tools` owns tool definitions and `mcp_rules`
   (`crates/orbit-tools/src/mcp/`), while `orbit-core` owns validation and
-  auditing. `orbit-cmd`'s `mcp_clients` holds the client config-path table
-  that `orbit mcp init` writes. Design: `docs/design/mcp-bridge/`,
+  auditing. `orbit-cmd`'s `mcp_client` holds the client config-path table
+  and the reconciliation that `orbit mcp init` runs to write it. Design: `docs/design/mcp-bridge/`,
   `docs/design/federated-mcp/`.
 - **Dashboard.** `orbit-web` serves the HTTP API and embedded dashboard
   (`serve` / `serve_from_env` in `crates/orbit-web/src/serve.rs`), plus
@@ -109,7 +109,7 @@ flowchart BT
   tools[orbit-tools] --> common & exec & policy & types
   agent[orbit-agent] --> common & types
   clock[orbit-clock] --> common
-  automation[orbit-automation] --> clock & common & store & types
+  automation[orbit-automation] --> common & store & types
   engine[orbit-engine] --> agent & common & exec & store & tools & types
   runtime[orbit-runtime] --> common & config & engine & exec & policy & search & store & tools & types
   mcp[orbit-mcp] --> common & registry & tools & types
@@ -144,4 +144,4 @@ flowchart BT
 | orbit-types | [orbit-types.md](./orbit-types.md) |
 | orbit-web | [orbit-web.md](./orbit-web.md) |
 
-Kept current by the design-sync auto-task's weekly architecture-refresh step.
+No shipped auto-task refreshes this page. `design-sync` is demoted (`DEMOTED_DEFAULT_AUTO_TASKS` in `crates/orbit-config/src/seeding.rs`), and no shipped auto-task has an architecture-refresh step.

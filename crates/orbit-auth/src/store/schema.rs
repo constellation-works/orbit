@@ -22,6 +22,7 @@ const MIGRATIONS: &[ledger::Migration] = &[ledger::Migration {
 }];
 
 const SUPPORTED_VERSION: u32 = MIGRATIONS[MIGRATIONS.len() - 1].version;
+
 const LAST_LEGACY_VERSION: i64 = 3;
 
 // v1: tokens (hash only, never the secret) and their audit trail.

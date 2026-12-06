@@ -18,19 +18,17 @@
 //!   workspace, so a merged list without a workspace field lets a caller route
 //!   a follow-up write to the wrong record (F2026-08-046).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use orbit_common::OrbitError;
 
 use crate::OrbitRuntime;
+use crate::fan_out::fan_out;
 use crate::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 
 use super::merge_round_robin;
 use super::model::{
-    GlobalSearchHit, GlobalSearchMode, GlobalSearchParams, GlobalSearchResponse, HitWorkspace,
-    WorkspaceSearchReport,
+    GlobalSearchHit, GlobalSearchParams, GlobalSearchResponse, HitWorkspace, WorkspaceSearchReport,
 };
 
 /// How many registered checkouts one federated query will open.
@@ -66,6 +64,7 @@ struct WorkspaceOutcome {
 pub(super) fn federated_search(
     rt: &OrbitRuntime,
     params: GlobalSearchParams,
+    foreign_frictions_granted: bool,
 ) -> Result<GlobalSearchResponse, OrbitError> {
     ensure_federated_scope_supported(&params)?;
     ensure_federated_scope_permitted(crate::runtime::run_input::managed_run_context_from_env(
@@ -82,7 +81,7 @@ pub(super) fn federated_search(
     if targets.is_empty() {
         notes.push(NO_MATCHING_WORKSPACE_NOTE.to_string());
         return Ok(GlobalSearchResponse {
-            mode: GlobalSearchMode::Lexical,
+            mode: "lexical",
             kind: params.kind,
             results: Vec::new(),
             notes,
@@ -91,7 +90,17 @@ pub(super) fn federated_search(
         });
     }
 
-    let outcomes = fan_out(catalog.as_ref(), &targets, &params);
+    let own = rt.workspace_id()?;
+    let logical = rt
+        .workspace_runtime_binding()
+        .map(|binding| binding.logical_workspace_id.as_str());
+    let outcomes = fan_out(targets.len(), MAX_FEDERATED_CONCURRENCY, |index| {
+        let target = &targets[index];
+        let include_frictions = foreign_frictions_granted
+            || target.workspace_id == own
+            || Some(target.workspace_id.as_str()) == logical;
+        query_one_workspace(catalog.as_ref(), target, &params, include_frictions)
+    });
 
     let mut branches = Vec::with_capacity(outcomes.len());
     let mut reports = Vec::with_capacity(outcomes.len());
@@ -103,7 +112,7 @@ pub(super) fn federated_search(
 
     let results = merge_round_robin(branches, params.normalized_limit());
     Ok(GlobalSearchResponse {
-        mode: GlobalSearchMode::Lexical,
+        mode: "lexical",
         kind: params.kind,
         results,
         notes,
@@ -112,65 +121,12 @@ pub(super) fn federated_search(
     })
 }
 
-/// Query every target over a bounded pool, in target order.
-///
-/// Workers pull the next unclaimed target rather than taking a fixed slice, so
-/// one slow checkout — a cold SQLite page cache, a network mount — does not
-/// idle the pool behind it. Results are re-sorted by target index, so ordering
-/// and attribution do not depend on completion order.
-fn fan_out(
-    catalog: &dyn WorkspaceCatalog,
-    targets: &[FederatedWorkspaceTarget],
-    params: &GlobalSearchParams,
-) -> Vec<WorkspaceOutcome> {
-    let workers = federated_worker_count(targets.len());
-    if workers <= 1 {
-        return targets
-            .iter()
-            .map(|target| query_one_workspace(catalog, target, params))
-            .collect();
-    }
-
-    let next = AtomicUsize::new(0);
-    let claim_and_query = || {
-        let mut claimed = Vec::new();
-        loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(target) = targets.get(index) else {
-                return claimed;
-            };
-            claimed.push((index, query_one_workspace(catalog, target, params)));
-        }
-    };
-
-    let mut collected = std::thread::scope(|scope| {
-        let handles = (0..workers)
-            .map(|_| scope.spawn(claim_and_query))
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .flat_map(|handle| {
-                handle
-                    .join()
-                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-            })
-            .collect::<Vec<_>>()
-    });
-    collected.sort_by_key(|(index, _)| *index);
-    collected.into_iter().map(|(_, outcome)| outcome).collect()
-}
-
-/// The pool width for a scope of `targets` workspaces: never wider than the
-/// scope, never wider than [`MAX_FEDERATED_CONCURRENCY`].
-pub(super) fn federated_worker_count(targets: usize) -> usize {
-    targets.min(MAX_FEDERATED_CONCURRENCY)
-}
-
 /// One workspace's contribution, with failures folded into a note.
 fn query_one_workspace(
     catalog: &dyn WorkspaceCatalog,
     target: &FederatedWorkspaceTarget,
     params: &GlobalSearchParams,
+    include_frictions: bool,
 ) -> WorkspaceOutcome {
     let mut report = WorkspaceSearchReport {
         workspace_id: target.workspace_id.clone(),
@@ -203,7 +159,7 @@ fn query_one_workspace(
     // own — takes the plain single-workspace path and cannot recurse.
     let mut scoped = params.clone();
     scoped.workspaces = WorkspaceScope::Current;
-    match super::runtime::workspace_search(&runtime, scoped) {
+    match super::runtime::workspace_search(&runtime, scoped, None, include_frictions) {
         Ok(response) => {
             for note in response.notes {
                 notes.push(workspace_note(&target.name, &note));
@@ -265,7 +221,7 @@ pub(super) fn ensure_federated_scope_supported(
 pub(super) fn ensure_federated_scope_permitted(in_managed_run: bool) -> Result<(), OrbitError> {
     if in_managed_run {
         return Err(OrbitError::InvalidInput(
-            "multi-workspace search is not available inside an Orbit-managed run; a run may only read its own workspace index"
+            "multi-workspace search is not available inside an Orbit-managed run: drop `workspaces` and `all_workspaces` and search only this run's own workspace index"
                 .to_string(),
         ));
     }

@@ -3,21 +3,13 @@
 //! test channel submits a human's answer through core with a per-request
 //! token, and every refusal in the §5 table applies nothing.
 
-use std::fmt::Debug;
-use std::path::PathBuf;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use orbit_common::OrbitError;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::app::task::{
     self, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams, DkimTxtResolver,
 };
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryRequest, TaskUpdateParams,
-};
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::HostEnvironment;
@@ -29,23 +21,36 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, HeldCandidate};
-use rsa::RsaPrivateKey;
+use rsa::PrivateKey;
 use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey};
 use rsa::signature::{SignatureEncoding, Signer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::fmt::Debug;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
 use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;
 
 const CHANNEL: &str = "email";
+
 const PLUGIN: &str = "decision-mail";
+
 const HUMAN: &str = "human:operator";
+
 const SENDER: &str = "operator@example.com";
+
 const AUTH_PASS: &str = "mx.example.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass";
+
 const AUTH_DMARC_FAIL: &str = "mx.example.com; dkim=pass; spf=pass; dmarc=fail";
+
 const FORGED: &str = "forged@example.net";
+
 const DECISION_CHANNEL_REFERENCE: &str =
     include_str!("../../assets/skills/orbit/references/tool-surface-decisions.md");
 
@@ -212,38 +217,39 @@ impl Fixture {
 
     fn escalate(&self, task: &str) {
         self.update(json!({"id": task, "status": "in_progress"}));
-        let observed = self
-            .runtime
-            .final_recovery_revision(&self.runtime.get_task(task).unwrap())
-            .unwrap();
+        let observed = task::final_recovery_revision(
+            &self.runtime,
+            &task::get_task(&self.runtime, task).unwrap(),
+        )
+        .unwrap();
         self.runs.set(self.runs.get() + 1);
-        self.runtime
-            .apply_final_recovery(
-                &FinalRecoveryRequest {
-                    task_id: task.to_string(),
-                    run_id: format!("jrun-channel-{}", self.runs.get()),
-                    observed,
-                    repo_root: self.repo.clone(),
-                    base_ref: "main".to_string(),
-                    completion: FinalRecoveryCompletion::Review,
-                    requeue_bound: Default::default(),
-                },
-                Some(&json!({
-                    "decision": "escalate",
-                    "diagnosis": "the worker crashed while the host was rebooting",
-                    "human_action": "decide how to proceed",
-                })),
-            )
-            .unwrap();
+        task::apply_final_recovery(
+            &self.runtime,
+            &FinalRecoveryRequest {
+                task_id: task.to_string(),
+                run_id: format!("jrun-channel-{}", self.runs.get()),
+                observed,
+                repo_root: self.repo.clone(),
+                base_ref: "main".to_string(),
+                completion: FinalRecoveryCompletion::Review,
+                requeue_bound: Default::default(),
+            },
+            Some(&json!({
+                "decision": "escalate",
+                "diagnosis": "the worker crashed while the host was rebooting",
+                "human_action": "decide how to proceed",
+            })),
+        )
+        .unwrap();
         assert_eq!(self.status(task), TaskStatus::Blocked);
     }
 
     fn status(&self, task: &str) -> TaskStatus {
-        self.runtime.get_task(task).unwrap().status
+        task::get_task(&self.runtime, task).unwrap().status
     }
 
     fn comments(&self, task: &str) -> usize {
-        self.runtime.get_task_comments(task).unwrap().len()
+        task::get_task_comments(&self.runtime, task).unwrap().len()
     }
 
     fn mint(&self, request: &DecisionRequest) -> String {
@@ -260,9 +266,7 @@ impl Fixture {
     fn blocked_expiring(&self, expires_at: Option<chrono::DateTime<chrono::Utc>>) -> Blocked {
         let task = self.task();
         self.escalate(&task);
-        let blocked_at = self
-            .runtime
-            .get_task_history(&task)
+        let blocked_at = task::get_task_history(&self.runtime, &task)
             .unwrap()
             .iter()
             .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -297,8 +301,7 @@ impl Fixture {
             .unwrap();
         // The proposal comment that raised the request carries the option's
         // target and replacement, which an answer applies.
-        self.runtime
-            .force_update_task_with_identity(
+        task::force_update_task_with_identity(&self.runtime,
                 &task,
                 TaskUpdateParams {
                     comment: Some(
@@ -486,8 +489,7 @@ impl Fixture {
     }
 
     fn requested_entries(&self, task: &str) -> usize {
-        self.runtime
-            .get_task_history(task)
+        task::get_task_history(&self.runtime, task)
             .unwrap()
             .iter()
             .filter(|entry| entry.event == DECISION_REQUESTED_EVENT)
@@ -505,7 +507,7 @@ impl Fixture {
             failed_step_id: "review".to_string(),
             durable_ref: None,
             carry_failure: None,
-            task_spec_digest: self.runtime.get_task(task).unwrap().spec_digest(),
+            task_spec_digest: task::get_task(&self.runtime, task).unwrap().spec_digest(),
         };
         let entry = TaskHistoryEntry {
             at: chrono::Utc::now(),
@@ -668,7 +670,7 @@ fn a_registered_channel_applies_an_answer_as_the_human_with_provenance() {
         TaskStatus::Backlog,
         "the answer applied"
     );
-    let history = fx.runtime.get_task_history(&b.task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &b.task).unwrap();
     let answered_entry = history
         .iter()
         .find(|entry| entry.event == DECISION_ANSWERED_EVENT)
@@ -1024,10 +1026,11 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
             )],
             ..Default::default()
         };
-        fx.runtime
-            .update_task_with_identity(id, update, None, Some("codex".into()))
+        task::update_task_with_identity(&fx.runtime, id, update, None, Some("codex".into()))
             .unwrap();
-        let file = fx.runtime.get_task_artifact_manifest(id).unwrap().remove(0);
+        let file = task::get_task_artifact_manifest(&fx.runtime, id)
+            .unwrap()
+            .remove(0);
         let bundle = registry
             .canonical_task_bundle_path(&fx.runtime.workspace_id().unwrap(), id)
             .unwrap();
@@ -1079,7 +1082,7 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     assert_eq!(digest.requests[0].id, healthy_request.id);
     assert_eq!(digest.warnings.len(), 2, "{digest:?}");
     for error in [
-        fx.runtime.get_task(&damaged).unwrap_err(),
+        task::get_task(&fx.runtime, &damaged).unwrap_err(),
         task::get_decision_request(&fx.runtime, &damaged_request.id).unwrap_err(),
         task::answer_decision_request_as_human(
             &fx.human(),
@@ -1189,7 +1192,7 @@ fn a_review_approval_binds_to_the_candidate_and_supersedes_on_replacement() {
     fx.update(json!({"id": task, "status": "in_progress"}));
     fx.update(json!({"id": task, "status": "review"}));
     assert_eq!(fx.status(&task), TaskStatus::Review);
-    let description = fx.runtime.get_task(&task).unwrap().description;
+    let description = task::get_task(&fx.runtime, &task).unwrap().description;
 
     fx.hold_candidate(&task, "candidate-a");
     let digest = fx.digest(Fixture::plugin_caller()).unwrap();
@@ -1282,7 +1285,7 @@ fn the_digest_writes_nothing_while_the_decision_channel_is_disabled() {
     let fx = fixture_with_config("");
     fx.register();
     let task = fx.proposed_task("Undecided while disabled");
-    let history = fx.runtime.get_task_history(&task).unwrap().len();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap().len();
 
     let digest = fx.digest(Fixture::plugin_caller()).unwrap();
     assert!(digest.requests.is_empty());
@@ -1290,7 +1293,7 @@ fn the_digest_writes_nothing_while_the_decision_channel_is_disabled() {
     assert!(digest.expiring.is_empty());
     assert_eq!(fx.requested_entries(&task), 0, "no request was written");
     assert_eq!(
-        fx.runtime.get_task_history(&task).unwrap().len(),
+        task::get_task_history(&fx.runtime, &task).unwrap().len(),
         history,
         "the digest wrote no history entry"
     );
@@ -1332,9 +1335,7 @@ fn an_approve_through_the_channel_lands_like_a_screened_approval() {
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
 
     // The screened approval a CLI approve runs lands the same way.
-    fx.runtime
-        .approve_task_screened(&direct, None, None, None, None)
-        .unwrap();
+    task::approve_task_screened(&fx.runtime, &direct, None, None, None, None).unwrap();
     assert_eq!(fx.status(&decided), fx.status(&direct));
     assert_eq!(fx.status(&decided), TaskStatus::Backlog);
 
@@ -1371,14 +1372,14 @@ fn an_edit_between_an_answers_lookup_and_its_apply_supersedes_the_answer() {
         || fx.submit_minted(&stale, "approve"),
     );
     refusal(refused, "request_superseded");
-    let stored = fx.runtime.get_task(&task).unwrap();
+    let stored = task::get_task(&fx.runtime, &task).unwrap();
     assert_eq!(stored.status, TaskStatus::Proposed, "no approval applied");
     assert_eq!(
         stored.description, "A proposal rewritten while the answer was in flight.",
         "only the competing edit landed"
     );
     assert_eq!(fx.comments(&task), comments, "no answer comment");
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     assert!(
         !history
             .iter()
@@ -1403,7 +1404,7 @@ fn an_edit_between_an_answers_lookup_and_its_apply_supersedes_the_answer() {
         "{resolution:?}"
     );
     assert_eq!(fx.status(&task), TaskStatus::Backlog);
-    let history = fx.runtime.get_task_history(&task).unwrap();
+    let history = task::get_task_history(&fx.runtime, &task).unwrap();
     let answers = history
         .iter()
         .filter(|entry| entry.event == DECISION_ANSWERED_EVENT)
@@ -1421,16 +1422,16 @@ fn a_digest_approve_is_refused_while_the_pilot_holds_or_no_footprint_is_prepared
     let unprepared = fx.proposed_task("No footprint yet");
     // No footprint, with the supported no-diff disposition.
     let no_diff = fx.proposed_task("No diff expected");
-    fx.human()
-        .update_task_as_human(
-            &no_diff,
-            TaskUpdateParams {
-                tags: Some(vec!["no-diff-expected".to_string()]),
-                ..Default::default()
-            },
-            HUMAN.to_string(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.human(),
+        &no_diff,
+        TaskUpdateParams {
+            tags: Some(vec!["no-diff-expected".to_string()]),
+            ..Default::default()
+        },
+        HUMAN.to_string(),
+    )
+    .unwrap();
 
     let digest = fx.digest(Fixture::plugin_caller()).unwrap();
 
@@ -1469,7 +1470,9 @@ fn a_digest_approve_is_refused_while_the_pilot_holds_or_no_footprint_is_prepared
     assert_eq!(answered.state, DecisionRequestState::Answered);
     assert_eq!(answered.resolution.unwrap().answered_by, HUMAN);
     assert_eq!(fx.status(&unprepared), TaskStatus::Backlog);
-    let context_files = fx.runtime.get_task(&unprepared).unwrap().context_files;
+    let context_files = task::get_task(&fx.runtime, &unprepared)
+        .unwrap()
+        .context_files;
     assert!(
         !context_files.is_empty(),
         "an admitted proposal carries its prepared footprint"
@@ -1494,7 +1497,7 @@ impl DkimTxtResolver for FixtureResolver {
         if name != "test1._domainkey.example.com" {
             return Ok(Vec::new());
         }
-        let key = RsaPrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM)
+        let key = PrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM)
             .map_err(|error| error.to_string())?;
         let der = key
             .to_public_key()
@@ -1544,7 +1547,7 @@ fn dkim_signing_input(canonicalization: &str, signed_value: &str) -> String {
 
 /// Signs `input` with the fixture key, returning the base64 signature.
 fn dkim_sign(input: &str) -> String {
-    let key = RsaPrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM).unwrap();
+    let key = PrivateKey::from_pkcs8_pem(DKIM_TEST_PRIVATE_KEY_PEM).unwrap();
     let signature: rsa::pkcs1v15::Signature = SigningKey::<Sha256>::new(key).sign(input.as_bytes());
     STANDARD.encode(signature.to_bytes())
 }

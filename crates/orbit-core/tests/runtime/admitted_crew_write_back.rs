@@ -11,7 +11,8 @@ use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
 use orbit_core::app::run::{JobRunCancelOutcome, JobRunListParams};
-use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{WorkerReapPhase, install_worker_reap_hook};
 use orbit_core::unit::crew_pool;
@@ -233,13 +234,12 @@ fn mismatches_for(
 }
 
 fn crew_of(fx: &Fixture, task: &str) -> (Option<String>, Option<String>) {
-    let task = fx.runtime.get_task(task).unwrap();
+    let task = task::get_task(&fx.runtime, task).unwrap();
     (task.crew, task.crew_source.map(|source| source.to_string()))
 }
 
 fn last_crew_note(fx: &Fixture, task: &str) -> String {
-    fx.runtime
-        .get_task_history(task)
+    task::get_task_history(&fx.runtime, task)
         .unwrap()
         .into_iter()
         .rev()
@@ -429,8 +429,7 @@ fn an_explicit_crew_is_excluded_from_crew_experiments_until_forced() {
 }
 
 fn crew_assigned_entries(fx: &Fixture, task: &str) -> usize {
-    fx.runtime
-        .get_task_history(task)
+    task::get_task_history(&fx.runtime, task)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == "crew_assigned")
@@ -496,9 +495,7 @@ fn an_admitted_delivery_records_its_crew_exactly_once() {
         "crew changed from `sol` to `luna` at admission (run_crew)"
     );
     // The write-back records the change as a typed decision beside the note.
-    let recorded = fx
-        .runtime
-        .get_task_history(&task)
+    let recorded = task::get_task_history(&fx.runtime, &task)
         .unwrap()
         .iter()
         .rev()
@@ -581,17 +578,17 @@ fn a_complexity_rerate_after_admission_does_not_invent_a_control_mismatch() {
     let experiment = started_crew_experiment(&fx.runtime);
     let (_treated, control) = enroll_both_arms(&fx, &job);
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
-    fx.runtime
-        .update_task_with_identity(
-            &control,
-            TaskUpdateParams {
-                complexity: Some(TaskComplexity::Hard),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &control,
+        TaskUpdateParams {
+            complexity: Some(TaskComplexity::Hard),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     // ORB-19929: the tier changes, while the admitted crew remains the
     // readout's actual implementation identity.
     assert_eq!(crew_of(&fx, &control).0.as_deref(), Some("sol"));
@@ -739,17 +736,17 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
     let input = submit(&fx, &job, json!({ "task_id": task, "crew": "luna" }));
     assert_eq!(input["crew_selection"]["crew"], "luna", "{input}");
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
-    fx.runtime
-        .update_task_with_identity(
-            &task,
-            TaskUpdateParams {
-                crew: Some(Some("opus".to_string())),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &task,
+        TaskUpdateParams {
+            crew: Some(Some("opus".to_string())),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         crew_of(&fx, &task),
         (Some("opus".to_string()), Some("explicit".to_string()))
@@ -913,17 +910,17 @@ fn backfill_does_not_overwrite_an_explicit_crew_assigned_during_the_backfill() {
         let task = task.clone();
         let ran = ran.clone();
         move || {
-            owner
-                .update_task_with_identity(
-                    &task,
-                    TaskUpdateParams {
-                        crew: Some(Some("opus".to_string())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .unwrap();
+            task::update_task_with_identity(
+                &owner,
+                &task,
+                TaskUpdateParams {
+                    crew: Some(Some("opus".to_string())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
             ran.set(true);
         }
     };
@@ -983,17 +980,17 @@ fn a_rerate_onto_a_superseded_delivery_crew_is_unavailable_not_a_mismatch() {
 
     // Re-queue onto the medium pool without another delivery, so the next
     // admission runs the pool's sol without changing the pool assignment.
-    fx.runtime
-        .update_task_with_identity(
-            &target,
-            TaskUpdateParams {
-                crew: Some(None),
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .unwrap();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &target,
+        TaskUpdateParams {
+            crew: Some(None),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(crew_of(&fx, &target).0.as_deref(), Some("sol"));
 
     // Newer delivery: a normal admission that runs the medium pool's sol.
@@ -1031,7 +1028,7 @@ fn seed_historical_scope_redraw(fx: &Fixture, task: &str) {
         &orbit_store::maintenance::task_registry::task_registry_path(&fx.runtime.global_root()),
     )
     .unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         fx.runtime.workspace_id().unwrap(),
         fx.runtime.sqlite_store().unwrap(),

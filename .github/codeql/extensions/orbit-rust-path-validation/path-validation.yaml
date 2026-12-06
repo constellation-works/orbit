@@ -243,7 +243,7 @@ extensions:
       # error without a filesystem path; model the call result before `?`
       # extracts the admitted path from this source-defined validator.
       - [
-          "orbit_core::application::task::blocked_recovery::recovery_checkout_path",
+          "orbit_core::app::task::blocked_recovery::recovery_checkout_path",
           "ReturnValue",
           "path-injection",
           "manual",

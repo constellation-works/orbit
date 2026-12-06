@@ -303,7 +303,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                 .expect("compile profile");
                 orbit_exec::append_macos_subpath_mask(&mut sbpl, &mask.targets);
                 orbit_exec::append_macos_file_mask(&mut sbpl, &mask.files);
-                let store = orbit_exec::physical_with_missing_tail(&decision_store);
+                let store = orbit_common::fs::physical::physical_with_missing_tail(&decision_store);
                 let store_deny = format!(
                     "(deny file-read* file-write* (subpath \"{}\"))",
                     store.display()
@@ -312,7 +312,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                     sbpl.lines().any(|line| line == store_deny),
                     "{provider} profile must deny the decision-channel store:\n{sbpl}"
                 );
-                let physical = orbit_exec::physical_with_missing_tail(&clock_env);
+                let physical = orbit_common::fs::physical::physical_with_missing_tail(&clock_env);
                 let deny = format!(
                     "(deny file-read* file-write* (literal \"{}\"))",
                     physical.display()

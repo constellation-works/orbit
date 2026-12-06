@@ -4,14 +4,16 @@ use orbit_types::task::{Task, TaskStatus};
 use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::json;
 
-use super::{AttentionCandidates, AttentionSourceContext, Subject, item};
+use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, Subject, item};
 use crate::app::run::StalledReviewDelivery;
+use crate::app::task;
 
 const KIND: AttentionKind = AttentionKind::ReviewDeliveryStalled;
 
 pub(super) fn read_stalled_reviews(
     context: &AttentionSourceContext<'_>,
     tasks: &[Task],
+    provider_read: ProviderRead,
     result: &mut AttentionCandidates,
 ) {
     let AttentionSourceContext {
@@ -36,13 +38,18 @@ pub(super) fn read_stalled_reviews(
             && task.github_pr_number().is_some()
             && filter.matches_task(Some(&item::attention_task(task)), Some(&task.id))
     }) {
-        match runtime.observe_listed_task_row(&task.id) {
+        match task::observe_listed_task_row(runtime, &task.id) {
             Ok(Some(row)) => rows.push(row),
             Ok(None) => degrade(format!("{}: current task row unavailable", task.id)),
             Err(error) => degrade(format!("{}: {error}", task.id)),
         }
     }
-    match crate::app::run::stalled_review_deliveries(runtime, &rows, now) {
+    let source = match provider_read {
+        ProviderRead::CacheOnly => crate::app::run::ReviewDeliverySource::Cached,
+        ProviderRead::Live => crate::app::run::ReviewDeliverySource::Live,
+    };
+    let deliveries = crate::app::run::stalled_review_deliveries(runtime, &rows, now, source);
+    match deliveries {
         Ok(mut read) => {
             for (task, error) in read.errors {
                 degrade(format!("{task}: {error}"));

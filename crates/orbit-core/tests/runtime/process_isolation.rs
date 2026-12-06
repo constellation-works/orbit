@@ -2,9 +2,8 @@
 //! its parent exports. An inherited `ORBIT_WORKER_CONTEXT_REQUIRED` makes every
 //! in-process runtime fail closed (ORB-14934).
 
-use std::process::Command;
-
 use orbit_common::test_env::{SCRUBBED_MARKER_ENV, assert_child_test_passed, run_child_test};
+use std::process::Command;
 
 const CHILD: &str = "process_isolation::worker_binding_child";
 

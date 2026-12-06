@@ -70,6 +70,7 @@ pub(crate) fn preflight(
     cli: &mut Cli,
     env: &Env,
     resolved: &Resolved,
+    command_changed: &mut bool,
 ) -> Result<Preflight, OrbitError> {
     let host = requested_host(&cli.command);
     if host.is_none() && !may_route(cli) {
@@ -143,6 +144,7 @@ pub(crate) fn preflight(
     {
         if let Some(pull) = auto.pull.as_mut() {
             *pull = hosts::pull_selector(global_root, auto.host.as_deref(), pull)?;
+            *command_changed = true;
         }
         return Ok(Preflight::Local);
     }
@@ -165,6 +167,7 @@ pub(crate) fn preflight(
             HostWorkspaceRoute::Remote { selector, .. } => selector,
         };
         set_workspace_value(cli, resolved)?;
+        *command_changed = true;
     }
     let Some(task_id) = routed_task_id(&cli.command)? else {
         return deliver_by_selector(cli, global_root, env);
@@ -472,7 +475,10 @@ fn routed_task_id(command: &Commands) -> Result<Option<String>, OrbitError> {
                 if is_id_routed_tool(&args.name) || tool_family(&args.name).is_some() =>
             {
                 let input = args.parsed_input()?;
-                if is_id_routed_tool(tool_operation_name(&args.name, &input)) {
+                let operation = tool_operation_name(&args.name, &input);
+                if (tool_family(&args.name).is_none() || operation != args.name)
+                    && is_id_routed_tool(operation)
+                {
                     if input.get("id").is_some()
                         && input
                             .get(orbit_common::governance::task::TASK_ID_WIRE_ALIAS)

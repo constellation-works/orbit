@@ -44,18 +44,20 @@ pub(crate) use drains::{drain_auto_concurrency_mode, drain_concurrency_ceiling};
 pub(crate) use idle_with_work::drain_idle_with_work;
 pub use idle_with_work::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 pub(crate) use job_port::JobPort;
-#[cfg_attr(not(feature = "test-support"), allow(unused_imports))]
-pub use limiter::forecast_accuracy;
 pub use limiter::forecast_accuracy_selected;
-pub use mode::run_auto_concurrency;
 pub use readiness::{
     FleetReadinessFacts, fleet_readiness_facts, workspace_auto_readiness, workspace_fleet_readiness,
 };
 pub(crate) use readiness::{
-    executor_readiness_change_keys, workspace_auto_readiness_with_detail, workspace_drain_phase,
+    executor_readiness_change_keys, workspace_auto_readiness_with_detail,
+    workspace_auto_readiness_with_statuses, workspace_drain_phase,
 };
 pub(crate) use task_port::TaskPort;
 pub(crate) use window::drain_window;
 
 #[cfg(feature = "test-support")]
 pub use classify::release_failure_hook::with_reservation_release_failure;
+#[cfg(feature = "test-support")]
+pub use limiter::forecast_accuracy;
+#[cfg(feature = "test-support")]
+pub use mode::run_auto_concurrency;

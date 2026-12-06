@@ -58,6 +58,7 @@ use orbit_types::workflow::{
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
 use crate::app::review::fulfilment_artifact_paths;
+use crate::app::task;
 
 use crate::OrbitRuntime;
 
@@ -726,8 +727,7 @@ pub(super) fn owed_hold_received(
     let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, task_id)? else {
         return Ok(None);
     };
-    let Some(certificate) = runtime
-        .get_task_artifact(task_id, REVIEW_GATE_ARTIFACT)?
+    let Some(certificate) = task::get_task_artifact(runtime, task_id, REVIEW_GATE_ARTIFACT)?
         .and_then(|artifact| serde_json::from_slice::<ReviewCertificate>(&artifact.content).ok())
     else {
         return Ok(None);

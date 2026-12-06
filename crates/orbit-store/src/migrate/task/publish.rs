@@ -18,7 +18,8 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
-use orbit_common::fs::io::create_private_dir_all;
+use orbit_common::fs::io::{create_private_dir_all, with_exclusive_file_lock};
+use orbit_common::fs::physical::resolve_symlinks;
 use orbit_types::identity::{validate_machine_id, validate_registry_identifier};
 use orbit_types::workflow::{
     CommitMessage, CommitRole, CommitType, Trailer, TrailerKey, compose_subject, orbit_identity,
@@ -32,15 +33,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-use super::git::{
-    GitRunner, field_mismatch, path_str, remote_has_password, remotes_match, short_branch,
-};
+use super::git::{GitRunner, path_str, remote_has_password, short_branch};
 use super::publication::{
     AttachmentPolicy, PUBLICATION_ENVELOPE_FILE_NAME, PUBLICATION_TASKS_DIR_NAME,
-    PublicationEnvelope, PublicationSnapshotMetadata, assert_envelope_parent_lineage,
-    build_publication_snapshot_from_task_workspace,
+    PublicationEnvelope, PublicationPairing, PublicationSnapshotMetadata,
+    assert_envelope_parent_lineage, assert_publication_pairing,
+    assert_registered_workspace_pairing, build_publication_snapshot_from_task_workspace,
 };
-use crate::fs::yaml::write_yaml_durable_with;
+use crate::driver::file::yaml::write_yaml_durable_with;
 use crate::repository::task_index::TaskRegistryStore;
 
 /// Error prefix and command label for every transport failure.
@@ -148,16 +148,7 @@ struct PublicationCache<'a> {
 }
 
 impl<'a> PublicationCache<'a> {
-    fn runner(&self) -> GitRunner<'a> {
-        GitRunner::new(self.process_env, PUBLISH_LABEL)
-    }
-
-    fn open(
-        env: &'a orbit_common::Env,
-        registry: &TaskRegistryStore,
-        request: &ValidatedRequest,
-    ) -> Result<Self, OrbitError> {
-        assert_outside_source_checkout(registry, request)?;
+    fn open(env: &'a orbit_common::Env, request: &ValidatedRequest) -> Result<Self, OrbitError> {
         let root = request
             .cache_dir
             .join(&request.publication_id)
@@ -174,7 +165,12 @@ impl<'a> PublicationCache<'a> {
             pending_dir,
         };
         if cache.git_dir.join("HEAD").is_file() {
-            cache.assert_cache_origin(&request.publication_remote)?;
+            cache.runner().assert_cache_origin(
+                &cache.git_dir,
+                &request.publication_remote,
+                "publication cache origin",
+                "the bound remote",
+            )?;
         } else {
             if cache.git_dir.exists() {
                 fs::remove_dir_all(&cache.git_dir)
@@ -201,26 +197,12 @@ impl<'a> PublicationCache<'a> {
         Ok(cache)
     }
 
-    fn git_dir_str(&self) -> Result<&str, OrbitError> {
-        path_str(&self.git_dir, PUBLISH_LABEL)
+    fn runner(&self) -> GitRunner<'a> {
+        GitRunner::new(self.process_env, PUBLISH_LABEL)
     }
 
-    fn assert_cache_origin(&self, expected_remote: &str) -> Result<(), OrbitError> {
-        let observed = self.runner().run(&[
-            "--git-dir",
-            self.git_dir_str()?,
-            "remote",
-            "get-url",
-            "origin",
-        ])?;
-        if remotes_match(expected_remote, &observed) {
-            return Ok(());
-        }
-        Err(publish_error(format!(
-            "publication cache origin '{}' does not match the bound remote '{}'",
-            redact_git_remote(&observed),
-            redact_git_remote(expected_remote)
-        )))
+    fn git_dir_str(&self) -> Result<&str, OrbitError> {
+        path_str(&self.git_dir, PUBLISH_LABEL)
     }
 
     /// Fetch the configured branch and validate the tip's envelope, pairing,
@@ -251,7 +233,16 @@ impl<'a> PublicationCache<'a> {
             .to_ascii_lowercase();
         let envelope = self.read_envelope(&commit)?;
         let parent = self.runner().single_parent(self.git_dir_str()?, &commit)?;
-        assert_pairing(request, &envelope)?;
+        assert_publication_pairing(
+            PUBLISH_LABEL,
+            PublicationPairing {
+                workspace_id: &request.workspace_id,
+                source_repository_fingerprint: &request.source_repository_fingerprint,
+                publication_id: &request.publication_id,
+                authority_machine_id: &request.authority_machine_id,
+            },
+            &envelope,
+        )?;
         assert_envelope_parent_lineage(&envelope, parent.as_deref(), PUBLISH_LABEL)?;
         let tasks_tree = self.read_tasks_tree(&commit)?;
         Ok(RemoteState {
@@ -304,16 +295,8 @@ impl<'a> PublicationCache<'a> {
         previous_publication: Option<String>,
         policy: &AttachmentPolicy,
     ) -> Result<StagedSnapshot, OrbitError> {
-        let mut temp_builder = tempfile::Builder::new();
-        temp_builder.prefix(".orbit-publish-");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            temp_builder.permissions(fs::Permissions::from_mode(0o700));
-        }
-        let temp = temp_builder
-            .tempdir_in(&self.root)
-            .map_err(|error| OrbitError::from_write_io(&self.root, error))?;
+        let temp =
+            super::private_tempdir::create_private_tempdir_in(&self.root, ".orbit-publish-")?;
         let tree = temp.path().join("tree");
         let outcome = build_publication_snapshot_from_task_workspace(
             registry,
@@ -661,70 +644,83 @@ pub(super) fn publish_task_snapshot_inner(
     #[cfg(test)] pending_hook: Option<&PendingHook<'_>>,
 ) -> Result<PublicationPublishOutcome, OrbitError> {
     let request = validate_request(request)?;
-    assert_registered_workspace(registry, &request)?;
-    let cache = PublicationCache::open(env, registry, &request)?;
-    let observed = cache.observe_remote(&request)?;
-    let action = decide_action(&cache, &request, &observed)?;
-    let (generation, previous) = match action {
-        PublishAction::Reconcile(outcome) => return Ok(*outcome),
-        PublishAction::Initialize => (1, None),
-        PublishAction::Advance {
-            generation,
-            previous,
-        } => (generation, Some(previous)),
-    };
+    assert_registered_workspace_pairing(
+        PUBLISH_LABEL,
+        registry,
+        &request.task_workspace_id,
+        &request.source_repository_fingerprint,
+    )?;
+    assert_outside_source_checkout(registry, &request)?;
+    let root = request
+        .cache_dir
+        .join(&request.publication_id)
+        .join("publish");
+    with_exclusive_file_lock(&root.join("cache.lock"), PUBLISH_LABEL, || {
+        let cache = PublicationCache::open(env, &request)?;
+        let observed = cache.observe_remote(&request)?;
+        let action = decide_action(&cache, &request, &observed)?;
+        let (generation, previous) = match action {
+            PublishAction::Reconcile(outcome) => return Ok(*outcome),
+            PublishAction::Initialize => (1, None),
+            PublishAction::Advance {
+                generation,
+                previous,
+            } => (generation, Some(previous)),
+        };
 
-    let staged = cache.stage_snapshot(registry, &request, generation, previous.clone(), policy)?;
-    let observed_tip = observed.tip.as_ref().map(|tip| tip.commit.clone());
-    if let Some(tip) = &observed.tip
-        && tip.tasks_tree == staged.tasks_tree
-        && same_publication_content(&tip.envelope, &staged.envelope)
-    {
-        return Ok(PublicationPublishOutcome {
-            status: PublicationPublishStatus::Unchanged,
+        let staged =
+            cache.stage_snapshot(registry, &request, generation, previous.clone(), policy)?;
+        let observed_tip = observed.tip.as_ref().map(|tip| tip.commit.clone());
+        if let Some(tip) = &observed.tip
+            && tip.tasks_tree == staged.tasks_tree
+            && same_publication_content(&tip.envelope, &staged.envelope)
+        {
+            return Ok(PublicationPublishOutcome {
+                status: PublicationPublishStatus::Unchanged,
+                branch: request.publication_branch.clone(),
+                commit_id: tip.commit.clone(),
+                generation: tip.envelope.generation,
+                previous_publication: tip.envelope.previous_publication.clone(),
+                observed_tip,
+                included_attachment_bytes: staged.included_attachment_bytes,
+                omitted_attachment_bytes: staged.omitted_attachment_bytes,
+            });
+        }
+
+        let commit = cache.commit_snapshot(&request, &staged, generation, previous.as_deref())?;
+        #[cfg(test)]
+        if let Some(hook) = pending_hook {
+            hook(PendingWriteStage::Before, &commit);
+        }
+        cache.write_pending(&PendingPublication {
+            format_version: PENDING_FORMAT_VERSION,
+            publication_id: request.publication_id.clone(),
+            workspace_id: request.workspace_id.clone(),
+            publication_branch: request.publication_branch.clone(),
+            generation,
+            commit: commit.clone(),
+            previous_publication: previous.clone(),
+        })?;
+        #[cfg(test)]
+        if let Some(hook) = pending_hook {
+            hook(PendingWriteStage::After, &commit);
+        }
+        cache.push_fast_forward(&request, &commit, observed_tip.as_deref())?;
+
+        Ok(PublicationPublishOutcome {
+            status: if previous.is_none() {
+                PublicationPublishStatus::Initialized
+            } else {
+                PublicationPublishStatus::Advanced
+            },
             branch: request.publication_branch.clone(),
-            commit_id: tip.commit.clone(),
-            generation: tip.envelope.generation,
-            previous_publication: tip.envelope.previous_publication.clone(),
+            commit_id: commit,
+            generation,
+            previous_publication: previous,
             observed_tip,
             included_attachment_bytes: staged.included_attachment_bytes,
             omitted_attachment_bytes: staged.omitted_attachment_bytes,
-        });
-    }
-
-    let commit = cache.commit_snapshot(&request, &staged, generation, previous.as_deref())?;
-    #[cfg(test)]
-    if let Some(hook) = pending_hook {
-        hook(PendingWriteStage::Before, &commit);
-    }
-    cache.write_pending(&PendingPublication {
-        format_version: PENDING_FORMAT_VERSION,
-        publication_id: request.publication_id.clone(),
-        workspace_id: request.workspace_id.clone(),
-        publication_branch: request.publication_branch.clone(),
-        generation,
-        commit: commit.clone(),
-        previous_publication: previous.clone(),
-    })?;
-    #[cfg(test)]
-    if let Some(hook) = pending_hook {
-        hook(PendingWriteStage::After, &commit);
-    }
-    cache.push_fast_forward(&request, &commit, observed_tip.as_deref())?;
-
-    Ok(PublicationPublishOutcome {
-        status: if previous.is_none() {
-            PublicationPublishStatus::Initialized
-        } else {
-            PublicationPublishStatus::Advanced
-        },
-        branch: request.publication_branch.clone(),
-        commit_id: commit,
-        generation,
-        previous_publication: previous,
-        observed_tip,
-        included_attachment_bytes: staged.included_attachment_bytes,
-        omitted_attachment_bytes: staged.omitted_attachment_bytes,
+        })
     })
 }
 
@@ -787,41 +783,6 @@ fn validate_request(request: PublicationPublishRequest) -> Result<ValidatedReque
         published_at: request.published_at,
         last_success,
     })
-}
-
-/// The coordination registry — not the caller — decides which workspace and
-/// source repository this publication belongs to.
-fn assert_registered_workspace(
-    registry: &TaskRegistryStore,
-    request: &ValidatedRequest,
-) -> Result<(), OrbitError> {
-    let binding = registry
-        .find_workspace_binding(&request.task_workspace_id)?
-        .ok_or_else(|| {
-            publish_error(format!(
-                "task workspace '{}' is not registered in the coordination registry",
-                request.task_workspace_id
-            ))
-        })?;
-    if binding.partition_id != request.task_workspace_id {
-        return Err(publish_error(format!(
-            "task workspace selector '{}' resolved to unexpected workspace '{}'",
-            request.task_workspace_id, binding.partition_id
-        )));
-    }
-    match binding.repo_fingerprint.as_deref() {
-        Some(fingerprint) if remotes_match(fingerprint, &request.source_repository_fingerprint) => {
-            Ok(())
-        }
-        Some(_) => Err(publish_error(format!(
-            "task workspace '{}' publication fingerprint does not match its registered source remote",
-            request.task_workspace_id
-        ))),
-        None => Err(publish_error(format!(
-            "task workspace '{}' has no registered source-repository identity",
-            request.task_workspace_id
-        ))),
-    }
 }
 
 /// Reconcile the observed branch tip with the owner-local last-success record
@@ -916,36 +877,6 @@ fn decide_action(
     })
 }
 
-fn assert_pairing(
-    request: &ValidatedRequest,
-    envelope: &PublicationEnvelope,
-) -> Result<(), OrbitError> {
-    field_mismatch(
-        PUBLISH_LABEL,
-        "workspace",
-        &request.workspace_id,
-        &envelope.workspace_id,
-    )?;
-    field_mismatch(
-        PUBLISH_LABEL,
-        "source repository fingerprint",
-        &request.source_repository_fingerprint,
-        &envelope.source_repository_fingerprint,
-    )?;
-    field_mismatch(
-        PUBLISH_LABEL,
-        "publication id",
-        &request.publication_id,
-        &envelope.publication_id,
-    )?;
-    field_mismatch(
-        PUBLISH_LABEL,
-        "authority",
-        &request.authority_machine_id,
-        &envelope.authority_machine_id,
-    )
-}
-
 /// True when two envelopes describe the same projection. `generation`,
 /// `published_at`, and `previous_publication` are lineage bookkeeping, not
 /// content, so a re-run that changed nothing must not create a commit.
@@ -969,11 +900,9 @@ fn assert_outside_source_checkout(
     let Some(checkout) = registry.find_workspace_checkout(&request.task_workspace_id)? else {
         return Ok(());
     };
-    let cache = std::path::absolute(&request.cache_dir)
-        .map_err(|error| OrbitError::from_write_io(&request.cache_dir, error))?;
+    let cache = resolve_symlinks(&request.cache_dir)?;
     for source in [&checkout.repo_root, &checkout.workspace_path] {
-        let source = std::path::absolute(source)
-            .map_err(|error| OrbitError::from_write_io(source, error))?;
+        let source = resolve_symlinks(source)?;
         if cache.starts_with(&source) {
             return Err(publish_error(
                 "publication cache directory must live outside the source repository and its worktree",

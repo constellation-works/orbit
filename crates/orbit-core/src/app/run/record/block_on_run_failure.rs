@@ -30,7 +30,11 @@
 //! A run whose agent an Orbit upgrade refused mid-step (`[upgrade_pending]`)
 //! did not judge the work either. Its failure handoff kept the candidate, so
 //! its tasks go back to the backlog (`upgrade_pending_requeued`), and the
-//! next run resumes that candidate once the upgrade settles.
+//! next run resumes that candidate once the upgrade settles. [ORB-32026] The
+//! owner bounds that loop per task: the third such refusal with no progress
+//! since the last stage completion or operator reset blocks the task under
+//! `upgrade_readmission_exhausted` instead, with the candidate kept, so no
+//! fourth worker starts (see `UpgradeReadmissionEpisode`).
 //!
 //! This is the symmetric counterpart to the coupling-in that
 //! `worktree_setup` performs (stamping `job_run_id` and moving tasks to
@@ -57,7 +61,7 @@
 //! Some failures are the host's, not the task's: dispatch could not find the
 //! provider launcher. That error is permanent for its run, but installing the
 //! launcher clears it, and nothing else would ever re-evaluate the block.
-//! `OrbitRuntime::infra_blocked_tasks` classifies those blocks from the
+//! `crate::app::task::infra_blocked_tasks` classifies those blocks from the
 //! failure note and re-resolves the launcher now, so `orbit doctor` can report
 //! cleared ones and `orbit task recheck-blocked --confirm` can return them to
 //! backlog. Every other block keeps the human decision described above.
@@ -73,11 +77,14 @@ use orbit_types::task::{TaskDecision, TaskStatus};
 use orbit_types::workflow::{
     AgentBlocker, BaselineRedHold, HeldFailure, JobRun, JobRunState, ProviderFailureClass,
     ReviewGateHistoryEvent, ReviewGateHistoryNote, UPGRADE_PENDING_REQUEUED_EVENT,
-    is_baseline_red_failure, is_footprint_unavailable, is_operator_stopped, is_upgrade_pending,
+    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT, UpgradeReadmission,
+    UpgradeReadmissionEpisode, is_baseline_red_failure, is_footprint_unavailable,
+    is_operator_stopped, is_upgrade_pending, upgrade_attempt_token,
 };
 use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
 use crate::runtime::run::task_coupling::provider_hold::{
     held_by_run, provider_failure_hold_update,
@@ -217,8 +224,7 @@ fn block_tasks_for_terminal_run(
     } else {
         None
     };
-    let mut tasks: BTreeMap<_, _> = rt
-        .list_run_tasks(run_id)?
+    let mut tasks: BTreeMap<_, _> = task::list_run_tasks(rt, run_id)?
         .into_iter()
         .map(|task| (task.id.clone(), task))
         .collect();
@@ -228,7 +234,7 @@ fn block_tasks_for_terminal_run(
         // Enumerate blockable statuses, then require this run's exact
         // durable coupling under the lock; lineage alone is not ownership.
         for status in [TaskStatus::InProgress, TaskStatus::Backlog] {
-            for task in rt.list_tasks_filtered(Some(status), None, None, None, None, None)? {
+            for task in task::list_tasks_filtered(rt, Some(status), None, None, None, None, None)? {
                 tasks.entry(task.id.clone()).or_insert(task);
             }
         }
@@ -238,7 +244,7 @@ fn block_tasks_for_terminal_run(
         // write. Re-read the binding too: another run may have admitted
         // this task since list_run_tasks took its snapshot.
         let result = rt.stores().tasks().with_task_write_lock(&task.id, &mut || {
-            let current = rt.get_task(&task.id)?;
+            let current = task::get_task(rt, &task.id)?;
             if !task_is_blockable_on_run_failure(current.status) {
                 return Ok(());
             }
@@ -250,7 +256,7 @@ fn block_tasks_for_terminal_run(
             }) {
                 return Ok(());
             }
-            let history = rt.get_task_history(&task.id)?;
+            let history = task::get_task_history(rt, &task.id)?;
             let coupled_run = current
                 .job_run_id
                 .as_deref()
@@ -343,29 +349,58 @@ fn block_tasks_for_terminal_run(
                 );
             }
             if upgrade_pending && hold.is_none() && provider_failure.is_none() {
+                let blocker = error_message
+                    .as_deref()
+                    .and_then(AgentBlocker::from_step_failure_message)
+                    .map(|mut blocker| {
+                        // Redacted like the status note beside it.
+                        blocker.evidence =
+                            orbit_common::security::redaction::redact_all(&blocker.evidence);
+                        blocker
+                    });
+                // [ORB-32026] The owner's breaker: the episode's third
+                // no-progress refusal blocks the task with its candidate
+                // kept, and a replayed finalization adds nothing.
+                let episode = UpgradeReadmissionEpisode::of(&history);
+                let (status, status_event, status_note) = match episode.decide(run_id) {
+                    UpgradeReadmission::Duplicate => return Ok(()),
+                    UpgradeReadmission::Requeue { ordinal } => (
+                        TaskStatus::Backlog,
+                        UPGRADE_PENDING_REQUEUED_EVENT,
+                        format!(
+                            "workflow run stopped by an Orbit upgrade: job={}, \
+                                     run_id={run_id}; an upgrade refused the step's agent, so \
+                                     the task is back in the backlog and its next run resumes \
+                                     the held candidate once the upgrade settles \
+                                     (automatic attempt {ordinal} of \
+                                     {UPGRADE_READMISSION_LIMIT}); {}",
+                            run.job_id,
+                            upgrade_attempt_token(run_id),
+                        ),
+                    ),
+                    UpgradeReadmission::Exhausted => (
+                        TaskStatus::Blocked,
+                        UPGRADE_READMISSION_EXHAUSTED_EVENT,
+                        episode.exhausted_note(
+                            &task.id,
+                            run_id,
+                            blocker.as_ref().map_or(
+                                orbit_types::workflow::UPGRADE_PENDING_ERROR_CODE,
+                                |blocker| blocker.kind.as_str(),
+                            ),
+                            &format!("kept from run {run_id}"),
+                        ),
+                    ),
+                };
                 return RunLifecycle::apply_task_automation_update(
                     &rt.engine_host(),
                     &task.id,
                     TaskAutomationUpdate {
-                        status: Some(TaskStatus::Backlog),
-                        status_event: Some(UPGRADE_PENDING_REQUEUED_EVENT.to_string()),
-                        status_note: Some(format!(
-                            "workflow run stopped by an Orbit upgrade: job={}, \
-                                     run_id={run_id}; an upgrade refused the step's agent, so \
-                                     the task is back in the backlog and its next run resumes \
-                                     the held candidate once the upgrade settles",
-                            run.job_id
-                        )),
-                        status_decision: error_message
-                            .as_deref()
-                            .and_then(AgentBlocker::from_step_failure_message)
-                            .map(|mut blocker| {
-                                // Redacted like the status note beside it.
-                                blocker.evidence = orbit_common::security::redaction::redact_all(
-                                    &blocker.evidence,
-                                );
-                                TaskDecision::AgentBlocked { blocker }
-                            }),
+                        status: Some(status),
+                        status_event: Some(status_event.to_string()),
+                        status_note: Some(status_note),
+                        status_decision: blocker
+                            .map(|blocker| TaskDecision::AgentBlocked { blocker }),
                         ..TaskAutomationUpdate::default()
                     },
                 );

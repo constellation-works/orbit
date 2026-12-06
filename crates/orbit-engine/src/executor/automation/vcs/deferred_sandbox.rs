@@ -35,6 +35,7 @@ use crate::context::{Dispatch, HostEnvironment, ReviewGate, RunLifecycle};
 /// The checkout directory a handed-off gate summary must be in: the
 /// implementer's scratch.
 const SUMMARY_DIR: &str = ".orbit/tmp";
+
 /// Larger than any summary a gate writes; a bigger file is not one.
 const MAX_SUMMARY_BYTES: u64 = 1024 * 1024;
 

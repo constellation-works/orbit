@@ -24,10 +24,10 @@ use std::fmt;
 
 use crate::OrbitRuntime;
 use crate::app::run::PipelineInvokeResult;
+use crate::app::task;
+use crate::app::task::{PilotWarningCandidacy, pilot_warning_candidacy};
+use crate::app::task::{TaskAutomationPort, TaskRow};
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
-use crate::application::task::{
-    PilotWarningCandidacy, TaskAutomationPort, TaskRow, pilot_warning_candidacy,
-};
 
 /// Bound on the live triage runs scanned for one task; non-terminal runs are
 /// always among the newest rows.
@@ -243,7 +243,7 @@ pub fn submit_explicit_escalation_triage(
             },
         ));
     }
-    let row = rt.get_task_row(task_id)?;
+    let row = task::get_task_row(rt, task_id)?;
     let task = &row.task;
     let Some(base) = base_eligibility(rt, &row, false)? else {
         return Err(EscalationTriageSubmitError::Refused(match task.status {
@@ -300,7 +300,7 @@ fn base_eligibility(
     match task.status {
         TaskStatus::Proposed => {
             let candidacy = if observational {
-                rt.observe_pilot_warning_candidacy(row)?
+                task::observe_pilot_warning_candidacy(rt, row)?
             } else {
                 let comments = crate::app::task::pilot::resolve_task_pilot_comments(
                     rt,
@@ -309,7 +309,7 @@ fn base_eligibility(
                 )?;
                 let dependencies = crate::app::task::pilot::pilot_dependency_closure(rt, task)?;
                 pilot_warning_candidacy(task, &comments, &row.history, &dependencies, &|id| {
-                    rt.warning_prerequisite_is_done(id)
+                    task::warning_prerequisite_is_done(rt, id)
                 })
             };
             match candidacy {

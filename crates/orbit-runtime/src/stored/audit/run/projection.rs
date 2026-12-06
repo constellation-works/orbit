@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::process::identity::{ProcessLiveness, probe_process_stopped};
 use orbit_common::security::redaction::redact_all;
 use orbit_common::storage::blob_store::BlobStore;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 use super::body::{RunTrailBody, RunTrailEnvelope, RunTrailRow};
@@ -113,6 +114,123 @@ fn started_step<'a>(
 ) -> Option<&'a mut RunAuditStep> {
     let index = index_by_id.get(step_id).copied()?;
     steps.get_mut(index)
+}
+
+/// Reconstruct the current in-flight or latest finished step from a run's
+/// step-lifecycle trail, preferring the newest started step that has not
+/// closed yet.
+pub(super) fn latest_audit_step_from_events(events: &[RunAuditEvent]) -> Option<RunAuditStep> {
+    let mut open: Vec<(u32, String, Option<DateTime<Utc>>)> = Vec::new();
+    let mut next_index: u32 = 0;
+    let mut latest_closed: Option<RunAuditStep> = None;
+
+    for event in events {
+        match &event.body {
+            RunTrailBody::StepStarted {
+                step_id: Some(step_id),
+            } if !step_id.trim().is_empty() => {
+                if !open.iter().any(|(_, active_id, _)| active_id == step_id) {
+                    open.push((next_index, step_id.clone(), event.timestamp));
+                    next_index = next_index.saturating_add(1);
+                }
+            }
+            RunTrailBody::StepFinished {
+                step_id: Some(step_id),
+                outcome,
+                error_message,
+                error_diagnostic,
+                lock_wait_ms,
+            } if !step_id.trim().is_empty() => {
+                let parsed = outcome
+                    .as_deref()
+                    .map(AuditStepOutcome::from_recorded)
+                    .unwrap_or(AuditStepOutcome::Finished);
+                if let Some(closed) = close_open_step(
+                    &mut open,
+                    step_id,
+                    event.timestamp,
+                    parsed,
+                    error_message.clone(),
+                    error_diagnostic.clone(),
+                    *lock_wait_ms,
+                ) {
+                    latest_closed = Some(closed);
+                }
+            }
+            RunTrailBody::StepSkipped {
+                step_id: Some(step_id),
+                reason,
+            } if !step_id.trim().is_empty() => {
+                if let Some(closed) = close_open_step(
+                    &mut open,
+                    step_id,
+                    event.timestamp,
+                    AuditStepOutcome::Skipped,
+                    reason.clone(),
+                    None,
+                    None,
+                ) {
+                    latest_closed = Some(closed);
+                }
+            }
+            RunTrailBody::StepDenied {
+                step_id: Some(step_id),
+                reason,
+            } if !step_id.trim().is_empty() => {
+                if let Some(closed) = close_open_step(
+                    &mut open,
+                    step_id,
+                    event.timestamp,
+                    AuditStepOutcome::Denied,
+                    reason.clone(),
+                    None,
+                    None,
+                ) {
+                    latest_closed = Some(closed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some((step_index, step_id, started_at)) = open.pop() {
+        return Some(RunAuditStep {
+            lock_wait_ms: None,
+            step_index,
+            step_id,
+            started_at,
+            finished_at: None,
+            outcome: None,
+            error_message: None,
+            error_diagnostic: None,
+        });
+    }
+    latest_closed
+}
+
+fn close_open_step(
+    open: &mut Vec<(u32, String, Option<DateTime<Utc>>)>,
+    step_id: &str,
+    finished_at: Option<DateTime<Utc>>,
+    outcome: AuditStepOutcome,
+    error_message: Option<String>,
+    error_diagnostic: Option<Value>,
+    lock_wait_ms: Option<u64>,
+) -> Option<RunAuditStep> {
+    let position = open
+        .iter()
+        .rposition(|(_, active_id, _)| active_id == step_id)?;
+    let (step_index, _, started_at) = open.remove(position);
+    Some(RunAuditStep {
+        lock_wait_ms,
+        step_index,
+        step_id: step_id.to_string(),
+        started_at,
+        finished_at,
+        outcome: Some(outcome),
+        error_message,
+        error_diagnostic,
+    })
 }
 
 /// Preserve each finished attempt instead of overwriting earlier completions

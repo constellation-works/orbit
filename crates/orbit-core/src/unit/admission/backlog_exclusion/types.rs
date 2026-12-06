@@ -140,6 +140,12 @@ pub(crate) enum BacklogTaskExclusionReason {
     /// the command passes on a new base tip, and `detail` names the base and
     /// command.
     BaselineRedHold,
+    /// The task's last run was refused by an Orbit upgrade, and an upgrade is
+    /// still waiting to switch this host's store generation, or its state
+    /// cannot be read [ORB-32026]. The task stays in `backlog` with its
+    /// candidate kept; the wait lifts by itself once the upgrade settles, and
+    /// `detail` names the waiting upgrade.
+    UpgradePending,
     /// The task's last local run failed on its provider (capacity, an
     /// unusable provider, or a content-policy refusal), and the hold that
     /// failure placed excludes every crew the task could run as until its
@@ -210,7 +216,7 @@ pub(crate) struct BacklogSnapshot {
     /// `task_lookup`: task lists are workspace-scoped, dependency readiness
     /// is not, and a dependency on a task in another workspace resolves only
     /// here. Backlog tasks' archived dependencies that reached `done` first
-    /// project as `done` (`OrbitRuntime::dependency_status_index`).
+    /// project as `done` (`app::task::dependency_status_index`).
     pub(crate) status_by_id: BTreeMap<String, TaskStatus>,
     pub(crate) reference_index: TaskReferenceIndex,
     /// Admissible leaf task IDs in dispatch order; the tasks are in

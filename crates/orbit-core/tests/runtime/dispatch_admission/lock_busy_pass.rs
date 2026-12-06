@@ -13,9 +13,6 @@
 //! ([`LOCK_DEADLINE`]): what they guard is what follows the timeout, not its
 //! production length.
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use orbit_common::fs::io::{
     FileLockOptions, with_exclusive_file_lock_options, with_shared_file_lock_options,
 };
@@ -25,6 +22,8 @@ use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::{Seed, as_operator, isolated, running_run, runtime, seed};
 
@@ -32,10 +31,13 @@ const TEST: &str = "dispatch_admission::lock_busy_pass::a_drain_defers_an_admiss
 
 /// Set in the lock holder: the boundary lock target it holds exclusively.
 const HOLD_TARGET: &str = "ORBIT_TEST_LOCK_BUSY_PASS_TARGET";
+
 /// The holder writes this file once it holds the lock.
 const HOLD_READY: &str = "ORBIT_TEST_LOCK_BUSY_PASS_READY";
+
 /// The holder releases the lock once this file exists.
 const HOLD_RELEASE: &str = "ORBIT_TEST_LOCK_BUSY_PASS_RELEASE";
+
 /// Set in the lock holder to hold the lock shared, as an ordinary section
 /// does, instead of exclusively, as an admission section does.
 const HOLD_SHARED: &str = "ORBIT_TEST_LOCK_BUSY_PASS_SHARED";

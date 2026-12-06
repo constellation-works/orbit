@@ -203,7 +203,8 @@ pub(super) fn doctor_check_retired_scripts(runtime: &OrbitRuntime) -> Vec<Worksp
     }
 }
 
-pub(super) fn remove_retired_config_keys(
+/// Back up and remove retired configuration keys, preserving translated settings.
+pub fn remove_retired_config_keys(
     runtime: &OrbitRuntime,
 ) -> Result<RetiredConfigKeyRepair, OrbitError> {
     let layers = config_layers(runtime);

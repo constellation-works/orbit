@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-11-28
+updated_date: 2026-12-05
 last_validated: 2026-11-28
 status: Draft
 feature: human-decision-channel
@@ -283,10 +283,16 @@ per request:
   At answer time Orbit requires a stopped run, a failure-handoff receipt for the unchanged
   task, an open non-draft delivery PR into its target branch at exactly the receipt head,
   passed required checks and a clean merge. A refusal names the condition, changes nothing
-  and leaves the request open. The merge uses an exact-head lease and normal forge protection.
-  Completion, merge evidence, the answering human's sign-off and `decision_answered` are
-  saved together. A matching `completion.hold` rule is recorded and the human approval
-  satisfies it. Requeue keeps its existing behavior. The closed `DecisionAction` enum
+  and leaves the request open. The local conditions are judged under the task's write lock;
+  the forge reads and the merge then run with no lock held, so other task writes and host
+  admission never wait on the forge. The merge uses an exact-head lease and normal forge
+  protection. Under the task lock again, Orbit re-reads the request and task and saves
+  completion, merge evidence, the answering human's sign-off and `decision_answered`
+  together, only while the request is open and the task still `blocked`. If a task change
+  lands between the merge and that write, the task settles from the merge through
+  external-merge settlement instead, the request stays unanswered, and the answer reports
+  the merge rather than claiming nothing was applied. A matching `completion.hold` rule is
+  recorded and the human approval satisfies it. Requeue keeps its existing behavior. The closed `DecisionAction` enum
   still refuses unknown tags: a build predating `land` cannot deserialize a stored option
   carrying it and cannot silently interpret it as requeue. Existing stored options retain
   their original shape and behavior.
@@ -316,7 +322,7 @@ per request:
   when the candidate cannot be resumed.
 - **Block triage `report` / final-recovery escalation:** answers are `done` (the
   `human_action:` the readout carries,
-  `crates/orbit-core/src/application/task/blocked_recovery/readout.rs`, has been
+  `crates/orbit-core/src/app/task/blocked_recovery/readout.rs`, has been
   performed; requeue through the normal final-recovery path) and `dismiss`.
 - **Pilot admission:** the `PilotAdmissionVerdict` spellings
   (`approve_anyway`, `clear`, `evaluated`; `rescope` is excluded — it edits
@@ -419,7 +425,7 @@ token fingerprint.
   existing human path and supersedes the email token.
 - Built ([ORB-30028]): the bounded read contract of
   [specs/decision-history.md §2](./specs/decision-history.md#2-the-read-contract).
-  `list` takes repeatable `state` and `gate`, `q`, `projection` (`full` or `summary`),
+  `list` takes repeatable `state` and `gate`, `q`, `projection` (`full` or `summary`; the dashboard also takes `board`, §14),
   `limit` and `offset` on the CLI, the MCP tool and `GET /api/decisions`; a listing that
   includes a closed state is newest first and pages at 50 by default, reporting `total`
   and `truncated`. The closed projection carries each request's summary row and
@@ -464,7 +470,7 @@ only a missing or invalid proof, or an open request, requires a bundle read.
 ### 3.1 The gap, precisely
 
 A decision counts as human today through one funnel: `update_task_as_human`
-(`crates/orbit-core/src/application/task/update/entry.rs`) sets
+(`crates/orbit-core/src/app/task/update/entry.rs`) sets
 `operator_decision_authority: true` and an explicit human `actor_label`; the bare
 CLI and the dashboard are its only callers. Everything downstream keys off the
 persisted writer label: `operator_resolution` drops a resolution whose writer
@@ -809,12 +815,13 @@ task-id record whose pending fingerprint or assessed resulting fingerprint
 matches no open request is removed and suppresses nothing.
 
 **Raising.** Requests are raised by the mechanisms that create the hold, in the
-same write: final recovery's `decide`/`escalate` decisions (formerly `record_block_triage`); pilot
-admission when a hold is first derived for an `operation_id`; the digest routine
-for `proposed` tasks (raising is idempotent per binding — one open request per
-(task, gate, binding), enforced at raise time). Raising happens only while
-`[decision_channel] enabled`; with the channel off, no records, no trigger
-members, no behaviour change.
+same write. Final recovery's `decide` and ordinary `escalate` decisions publish
+the request, typed outcome and comment together. The request binds to the
+current block episode or the transition created by that commit, regardless of
+digest settings. Replaying the run's recorded outcome skips another raise.
+Pilot admission raises when a hold is first derived for an `operation_id`.
+The digest routine raises for `proposed` tasks while `[decision_channel] enabled`,
+idempotently per task, gate and binding.
 
 **Digest.** A cron routine (plugin-seeded, default daily 08:00 host-local,
 `enabled: false` until the operator turns it on) calls a plugin tool that lists
@@ -1287,7 +1294,7 @@ answer to the retired request, including an issued mail token, is refused as
 not undone; recheck the task status and binding under the lock and refuse the raise if
 the task is no longer eligible. While any task-form plugin request remains open, no path
 raises that generic approval on the task: the digest skips it, and pilot-warning triage
-(`crates/orbit-core/src/application/task/escalation_triage_steps/recording.rs`), which
+(`crates/orbit-core/src/app/task/escalation_triage_step/recording.rs`), which
 raises a `proposed_approval` under the same lock, records its disposition comment and
 raises no approval. An `--approve-proposed` drain holds the task as `decision_pending`.
 Once none remains open, a subsequent digest may raise a fresh generic approval if the
@@ -1886,7 +1893,16 @@ and whether such a notice waits `notice_after` or is sent at once.
 - **`NoticeStanding` is permanent.** `StateTriggerKind` is a closed, persisted enum (§7), so
   the variant, its query and its settlement rule become core maintenance.
 
+## 14. Board decision summaries and live eligibility
+
+ORB-32134 specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
+
+Built: board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers` or `options`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
+
 ## Task References
+
+- ORB-32134 — specifies local board decision summaries and fresh detail and apply eligibility.
+- ORB-32136 — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.

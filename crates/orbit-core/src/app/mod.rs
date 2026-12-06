@@ -8,10 +8,12 @@
 //! settles that row once output rendering finishes and writes the row of an
 //! invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
-//! `config`, `crew_memory`, `doctor`, `evolution`, `experiment`, `friction`, `gc`,
-//! `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`,
-//! `run`, `search`, `skill`, `task`, `tool`, `update` and `workspace` are apps; `host` and `update`
-//! open no workspace, so they have no `exec` and their surfaces call them directly.
+//! `config`, `consensus_policy`, `doctor`, `drain`, `evolution`,
+//! `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`,
+//! `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`,
+//! `task`, `tool`, `update` and `workspace` are apps; `host`, `inventory` and
+//! `update` open no workspace, so they have no `exec` and their surfaces call
+//! them directly. `drain` builds run commands, which surfaces pass to `run::exec`.
 //! The other subjects still live in `application/` and are reached through
 //! `OrbitRuntime`.
 
@@ -29,9 +31,11 @@ pub mod codebase;
 
 pub mod config;
 
-pub mod crew_memory;
+pub mod consensus_policy;
 
 pub mod doctor;
+
+pub mod drain;
 
 pub mod evolution;
 
@@ -46,6 +50,8 @@ pub mod gc;
 pub mod host;
 
 mod invocation;
+
+pub mod inventory;
 
 pub mod lease;
 

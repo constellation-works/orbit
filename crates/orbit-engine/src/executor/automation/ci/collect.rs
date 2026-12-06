@@ -26,7 +26,9 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::github_cli;
-use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
+use orbit_types::workflow::{
+    CiErrorOperation, CiErrorStage, CiRetryableError, is_inconclusive_cancellation,
+};
 use serde_json::{Value, json};
 
 use super::history::{Observed, PERSISTENT_AFTER_SWEEPS, RetryableHistory};
@@ -34,18 +36,19 @@ use super::investigate::{
     inconclusive_cancellation_findings, investigate, mark_concurrency_cancellations,
 };
 use super::partition::{
-    RunPartition, is_actionable_current_failure, is_inconclusive_cancellation, is_landing_failure,
-    partition_runs, run_branch, run_is_cancelled, run_is_completed, sort_current_failures,
+    RunPartition, is_actionable_current_failure, is_landing_failure, partition_runs, run_branch,
+    run_is_cancelled, run_is_completed, sort_current_failures,
     supersede_older_when_cancelled_run_is_actionable, superseded_cancellation_entry,
 };
 use super::pending::{Supersession, hold_for_in_flight_descendants};
-use super::query::{AuthStatus, CiQueries, RemoteBranchHeads};
+use super::query::{CiQueries, RemoteBranchHeads};
 use super::rate_limit::{ThrottleWatch, rate_limit_record, rate_limited_snapshot};
 use super::refs::{RefKind, ScannedRef, derive_refs, head_json, probe_branches};
 use super::{
     OUTCOME_CAPABILITY_UNAVAILABLE, OUTCOME_CURRENT_FAILURES, OUTCOME_NO_CURRENT_FAILURE,
     OUTCOME_RETRYABLE_ERROR, bounded_u64,
 };
+use crate::executor::automation::github_host::AuthStatus;
 
 /// Snapshot schema version. Bump when a consumer would misread an older
 /// snapshot; `file_ci_failure_tasks` reads this field before anything else.
@@ -59,31 +62,47 @@ pub(super) const CI_EVIDENCE_SCHEMA_VERSION: u64 = 2;
 /// `gh` for, so the bound reported in `truncation` is the one actually applied
 /// and a full page always raises the cap note.
 const DEFAULT_MAX_RUNS: u64 = 100;
+
 const MAX_MAX_RUNS: u64 = github_cli::RUN_LIST_MAX_LIMIT;
+
 const DEFAULT_MAX_PULL_REQUESTS: u64 = 10;
+
 const MAX_PULL_REQUESTS: u64 = 50;
+
 const DEFAULT_MAX_INVESTIGATED_RUNS: u64 = 6;
+
 const MAX_INVESTIGATED_RUNS: u64 = 25;
+
 const DEFAULT_LOG_MAX_BYTES: u64 = 16_384;
+
 const MAX_LOG_MAX_BYTES: u64 = 262_144;
+
 /// Cap on full-log reads taken purely to evidence a checkout commit. The
 /// failed-step log usually lacks it, and a full log can be tens of megabytes.
 const DEFAULT_MAX_CHECKOUT_LOG_READS: u64 = 3;
+
 /// Global cap on diagnostic reads, each bound to one failed job.
 const DEFAULT_MAX_JOB_LOG_READS: u64 = 6;
+
 const MAX_MAX_JOB_LOG_READS: u64 = 25;
+
 /// Cap on origin probes for branches no scanned head covers. One probe per
 /// distinct branch, and only for branches that actually carry a red run.
 const DEFAULT_MAX_RETIRED_REF_PROBES: u64 = 20;
+
 const MAX_RETIRED_REF_PROBES: u64 = 100;
+
 const MAX_RETRYABLE_ERROR_CHARS: usize = 500;
+
 /// Cap on job annotation reads that ask whether a cancelled job with a failed
 /// step was cancelled by a workflow concurrency group. A job past the cap is
 /// investigated as before.
 const MAX_CANCELLATION_ANNOTATION_READS: usize = 12;
+
 /// How long a red run may be held in `pending_supersession` for an in-flight
 /// descendant before it is filed anyway. A busy landing branch always has one.
 const DEFAULT_PENDING_SUPERSESSION_WINDOW_MINUTES: u64 = 30;
+
 const MAX_PENDING_SUPERSESSION_WINDOW_MINUTES: u64 = 1_440;
 
 pub(super) struct Bounds {

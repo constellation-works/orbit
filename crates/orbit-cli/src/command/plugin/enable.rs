@@ -11,6 +11,8 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
 pub struct PluginEnableArgs {
     /// Plugin namespace
     pub name: String,
+    /// Permission grants to record, or `none`, `all` or `requested`
+    ///
     /// Complete permission grant set to record (repeatable, comma-separated):
     /// fs, network, env_pass, orbit_tools, unsandboxed, agent_tools — or one of the
     /// reserved words `none` (revoke every grant), `all` (every grant) or
@@ -25,11 +27,17 @@ pub struct PluginEnableArgs {
     /// mistyped grant name. Plain fs grants every root the manifest requests.
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
-    /// Overwrite a seeded routine or auto-task that was edited after Orbit
-    /// wrote it. Without this, a customised file is preserved with a warning.
+    /// Follow a declared program's PATH symlink when its target changes (repeatable, host scope)
+    #[arg(long, value_name = "PROGRAM")]
+    pub follow: Vec<String>,
+    /// Overwrite a seeded routine or auto-task edited after Orbit wrote it
+    ///
+    /// Without this, a customised file is preserved with a warning.
     #[arg(long)]
     pub force: bool,
-    /// Which enable state to write. `host` (the default) enables the plugin
+    /// Enable state to write: `host` (default) or `workspace`
+    ///
+    /// `host` (the default) enables the plugin
     /// on this machine for every workspace. `workspace` only turns a
     /// host-enabled plugin back on in the selected workspace (`--workspace`
     /// or the current directory) and seeds its routines and auto-tasks there;
@@ -47,6 +55,7 @@ impl ExecuteCore for PluginEnableArgs {
                 name: self.name,
                 options: PluginEnableOptions {
                     grants: self.grants,
+                    follow: self.follow,
                     force: self.force,
                 },
                 workspace: self.scope == PluginScope::Workspace,

@@ -4,9 +4,7 @@
 
 use orbit_common::OrbitError;
 use std::fs;
-use std::path::PathBuf;
-
-use crate::fs::path_safety::validate_path_stem;
+use std::path::{Component, Path, PathBuf};
 
 pub use crate::contract::{
     LoadedSkill, SkillCatalogDoctorRow, SkillCatalogDoctorStatus, SkillMeta, SkillSections,
@@ -126,4 +124,22 @@ fn collect_candidate_ids(root: &std::path::Path) -> Result<Vec<String>, OrbitErr
         ids.push(name.to_string());
     }
     Ok(ids)
+}
+
+fn validate_path_stem(stem: &str, kind: &str) -> Result<(), OrbitError> {
+    if is_safe_path_stem(stem) {
+        return Ok(());
+    }
+
+    Err(OrbitError::InvalidInput(format!(
+        "{kind} id must be a single path component without separators or traversal: {stem}"
+    )))
+}
+
+fn is_safe_path_stem(stem: &str) -> bool {
+    let mut components = Path::new(stem).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(part)), None) if part.to_str() == Some(stem)
+    )
 }

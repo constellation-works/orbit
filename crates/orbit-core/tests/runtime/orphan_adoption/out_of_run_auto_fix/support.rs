@@ -4,6 +4,7 @@
 //! module, `out_of_run_auto_fix.rs`.
 
 use orbit_core::app::run::{TaskAutoFixError, TaskAutoFixRefusal};
+use orbit_core::app::task;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, PullRequestBlockers};
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
@@ -12,9 +13,13 @@ use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT, SOURCE_
 use super::super::*;
 
 pub(in super::super) const BOT: &str = "orbit-bot";
+
 pub(in super::super) const PUBLISHED: &str = "published-head";
+
 pub(in super::super) const INCONCLUSIVE: &str = "delivery_check_evidence_inconclusive";
+
 pub(in super::super) const SPENT_1: &str = "repair attempts: 1 of 3 spent, 2 remaining";
+
 pub(in super::super) const SPENT_2: &str = "repair attempts: 2 of 3 spent, 1 remaining";
 
 /// The shipped leaf: the worktree names the batch, `pr_promote` moves the
@@ -159,9 +164,9 @@ impl Fixture {
         end: LeafEnd,
     ) -> Leaf {
         let tags = matches!(shelf, Shelf::OptedOut).then(|| "no-auto-approve".to_string());
-        let task = self
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: "Stopped delivery".into(),
                 description: "A delivery whose completion step gave up on its PR.".into(),
                 acceptance_criteria: vec!["Its PR lands.".into()],
@@ -173,9 +178,10 @@ impl Fixture {
                     .collect(),
                 tags: tags.into_iter().collect(),
                 ..Default::default()
-            })
-            .unwrap()
-            .id;
+            },
+        )
+        .unwrap()
+        .id;
         let head = format!("orbit/{task}-0123abcd");
         let input = json!({"task_ids": [task], "completion": completion, "auto_fix": false});
         let run = self
@@ -632,7 +638,7 @@ impl Fixture {
 
     /// The task's current status.
     pub(in super::super) fn status(&self, task: &str) -> TaskStatus {
-        self.runtime.get_task(task).unwrap().status
+        task::get_task(&self.runtime, task).unwrap().status
     }
 
     /// The stored state of `run`.

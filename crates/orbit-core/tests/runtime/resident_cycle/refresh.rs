@@ -5,14 +5,11 @@
 //! under the prior review while refusing any other commit after the reviewed
 //! head (ORB-26834).
 
-use orbit_core::app::resident;
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::resident;
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::task_pr_forge::{
     BaseMergeInspection, ForgePullRequest, LeasePullRequest, MergedPullRequest,
     PullRequestBlockers, PullRequestMergeOutcome, PullRequestRefreshOutcome, TaskPrForge,
@@ -30,11 +27,16 @@ use orbit_types::workflow::{
     ReviewerIdentity,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::*;
 
 const BOT: &str = "orbit-bot";
+
 const PR: u64 = 412;
+
 const MERGE_COMMIT: &str = "9876543210abcdef9876543210abcdef98765432";
 
 #[derive(Default)]
@@ -333,8 +335,9 @@ fn commit_file(repo: &Path, branch: &str, rel_path: &str, content: &str, message
 }
 
 fn delivery_task(fx: &Fixture, status: TaskStatus, prs: &[u64]) -> String {
-    fx.runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fx.runtime,
+        TaskAddParams {
             title: "Held delivery leaf".into(),
             description: "A held delivery leaf.".into(),
             acceptance_criteria: vec!["The leaf is observable.".into()],
@@ -347,10 +350,11 @@ fn delivery_task(fx: &Fixture, status: TaskStatus, prs: &[u64]) -> String {
                 .map(|number| ExternalRef::github_pr(number.to_string()).unwrap())
                 .collect(),
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string()
 }
 
 fn live_cycle(fx: &mut Fixture, forge: &Arc<RefreshForge>, rights: &[&str]) -> (String, String) {
@@ -390,9 +394,7 @@ fn call_refresh(runtime: &OrbitRuntime, task: &str, workspace: &str) -> Result<V
 
 fn action_rows(fx: &Fixture, mandate: &str, tool: &str) -> Vec<ResidentActionRow> {
     let mut rows: Vec<ResidentActionRow> = Vec::new();
-    for row in fx
-        .runtime
-        .get_task_history(mandate)
+    for row in task::get_task_history(&fx.runtime, mandate)
         .unwrap()
         .iter()
         .filter(|entry| entry.event == RESIDENT_ACTION_EVENT)
@@ -452,7 +454,7 @@ fn record_passing_review_certificate(
     base_commit: &str,
     reviewed_head: &str,
 ) {
-    let task = fx.runtime.get_task(task_id).unwrap();
+    let task = task::get_task(&fx.runtime, task_id).unwrap();
     let digest = orbit_automation::review::combined_task_meaning_digest(&[(
         task_id.to_string(),
         orbit_automation::review::task_meaning_digest(&task).unwrap(),
@@ -608,7 +610,7 @@ fn a_cycle_with_refresh_updates_a_behind_delivery_pr_starts_checks_and_is_noop_w
     // Refresh never lands the PR or changes task status.
     assert!(forge.0.lock().unwrap().merge_requests.is_empty());
     assert_eq!(
-        fx.runtime.get_task(&task).unwrap().status,
+        task::get_task(&fx.runtime, &task).unwrap().status,
         TaskStatus::Blocked
     );
 
@@ -709,8 +711,9 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
     fx2.grant(&mandate2, &["refresh"]);
     let run2 = fx2.cycle_run(&mandate2, "resident-cycle-refresh-scope");
     resident::begin_resident_cycle(&fx2.runtime, &run2, Utc::now()).unwrap();
-    let foreign_task = other_rt
-        .add_task(TaskAddParams {
+    let foreign_task = task::add_task(
+        &other_rt,
+        TaskAddParams {
             title: "Uncovered workspace leaf".into(),
             description: "Outside covered workspaces.".into(),
             acceptance_criteria: vec!["Done.".into()],
@@ -720,10 +723,11 @@ fn refresh_requires_the_right_and_covered_workspace_scope() {
             status: Some(TaskStatus::Review),
             external_refs: vec![ExternalRef::github_pr(PR.to_string()).unwrap()],
             ..Default::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
     forge2.open_delivery(
         PR,
         &foreign_task,
@@ -849,16 +853,16 @@ fn refresh_refuses_a_pr_owned_by_a_live_run_and_a_pr_not_published_by_orbit() {
     fx.jobs
         .mark_job_run_running(&live_run.run_id, Utc::now(), std::process::id())
         .unwrap();
-    fx.runtime
-        .update_task_as_human(
-            &live_task,
-            TaskUpdateParams {
-                job_run_id: Some(Some(live_run.run_id.clone())),
-                ..Default::default()
-            },
-            "system".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &fx.runtime,
+        &live_task,
+        TaskUpdateParams {
+            job_run_id: Some(Some(live_run.run_id.clone())),
+            ..Default::default()
+        },
+        "system".into(),
+    )
+    .unwrap();
 
     let err = fx
         .as_brokered_cycle(&mandate, &run, || {
@@ -979,9 +983,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
     // Before checks pass on the refreshed head, landing refuses.
     forge.set_checks(PR, &[], &["Check / Clippy / Test"], &[]);
-    let pending_err = fx
-        .runtime
-        .land_task_pull_request(&task_ok, Some("operator"))
+    let pending_err = task::land_task_pull_request(&fx.runtime, &task_ok, Some("operator"))
         .expect_err("pending checks on refreshed head must refuse landing")
         .to_string();
     assert!(
@@ -992,9 +994,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
     // Absent checks on the refreshed head must also refuse landing.
     forge.set_checks(PR, &[], &[], &[]);
-    let absent_err = fx
-        .runtime
-        .land_task_pull_request(&task_ok, Some("operator"))
+    let absent_err = task::land_task_pull_request(&fx.runtime, &task_ok, Some("operator"))
         .expect_err("refreshed head with no passed checks must refuse landing")
         .to_string();
     assert!(absent_err.contains("task_landing_refused"), "{absent_err}");
@@ -1003,9 +1003,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     // Once required checks pass on `refresh2`, landing accepts the prior review
     // and merges `refresh2` cleanly!
     forge.set_checks(PR, &["Check / Clippy / Test"], &[], &[]);
-    let landed = fx
-        .runtime
-        .land_task_pull_request(&task_ok, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task_ok, Some("operator"))
         .expect("refreshed head with clean base merges and passing checks must land");
     assert_eq!(landed.status, TaskStatus::Done);
     assert_eq!(landed.pull_request, PR);
@@ -1039,9 +1037,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         "chore: unreviewed edit",
     );
     forge.set_head(pr_bad, &extra_commit);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("extra edit commit after reviewed head must be refused")
         .to_string();
     assert!(
@@ -1068,9 +1064,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         ],
     );
     forge.set_head(pr_bad, &dirty_merge);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("merge commit with conflict resolution / extra edit must be refused")
         .to_string();
     assert!(
@@ -1106,9 +1100,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         ],
     );
     forge.set_head(pr_bad, &non_base_merge);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("merging a non-base branch must be refused")
         .to_string();
     assert!(
@@ -1122,7 +1114,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         "none of the unreviewed heads may merge"
     );
     assert_eq!(
-        fx.runtime.get_task(&task_bad).unwrap().status,
+        task::get_task(&fx.runtime, &task_bad).unwrap().status,
         TaskStatus::Review
     );
 
@@ -1130,9 +1122,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     // A fresh review of the changed head does not waive its required checks.
     record_passing_review_certificate(&fx, &task_bad, &base0, &extra_commit);
     forge.set_checks(pr_bad, &[], &[], &["Check / Clippy / Test"]);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("the reviewed changed head still has a failed required check")
         .to_string();
     assert!(

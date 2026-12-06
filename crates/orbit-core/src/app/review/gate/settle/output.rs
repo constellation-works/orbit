@@ -10,12 +10,12 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+use super::model::Settled;
 use crate::OrbitRuntime;
 use crate::app::review::gate::context::GateContext;
 use crate::app::review::gate::judgement::review_fixes_section;
+use crate::app::task;
 use crate::application::contracts::EngineHostPort;
-
-use super::model::Settled;
 
 /// The settlement of a gate that did not apply, for `reason`.
 pub(super) fn not_required(reason: Option<String>) -> Value {
@@ -145,13 +145,13 @@ fn apply_mutation_proposals(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(());
     };
-    let reviewed = runtime
-        .get_task_artifact(task_id, REVIEW_MANIFEST_ARTIFACT)?
+    let reviewed = task::get_task_artifact(runtime, task_id, REVIEW_MANIFEST_ARTIFACT)?
         .and_then(|artifact| serde_json::from_slice::<ReviewManifest>(&artifact.content).ok())
         .filter(|manifest| manifest.attempt_id == certificate.attempt_id)
         .map(|manifest| manifest.mutation_proposals)
         .unwrap_or_default();
-    runtime.apply_reviewed_mutation_proposals(
+    task::apply_reviewed_mutation_proposals(
+        runtime,
         &context.run_id,
         &certificate.attempt_id,
         &context.task_ids,
@@ -173,12 +173,12 @@ fn handoff_evidence(
         .first()
         .ok_or_else(|| OrbitError::Execution("review evidence names no task".to_string()))?;
     let reference = |path: &str| -> Result<Option<HandoffArtifactRef>, OrbitError> {
-        Ok(runtime
-            .get_task_artifact(task_id, path)?
-            .map(|artifact| HandoffArtifactRef {
+        Ok(
+            task::get_task_artifact(runtime, task_id, path)?.map(|artifact| HandoffArtifactRef {
                 path: path.to_string(),
                 sha256: sha256_hex(&artifact.content),
-            }))
+            }),
+        )
     };
     let certificate_ref = reference(REVIEW_GATE_ARTIFACT)?.ok_or_else(|| {
         OrbitError::Execution(format!(

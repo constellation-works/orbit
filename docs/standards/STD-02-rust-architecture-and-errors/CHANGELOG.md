@@ -2,6 +2,8 @@
 
 Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its frontmatter as `STD-02@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-06, version unchanged):** R16 now cites the persisted `PolicyTimestamp` wrapper and preserves the no-current-time default. (ORB-33005).
+- **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure. No rule changed (ORB-29404).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
 - **Editorial (2026-11-27, version unchanged):** R45's rationale points at Orbit's app entry layer, `orbit-core/src/app/`, in place of `orbit-core/src/application/<subject>/`, which is a different layer (ORB-29362).
 - **Editorial (2026-11-27, version unchanged):** existing lines in `why.md` and `CHANGELOG.md` that quoted a person's chat words now record them as facts (the role or owner, the date, the decision), with the raw words kept in the scribe entries and tasks (scribe standard-29).

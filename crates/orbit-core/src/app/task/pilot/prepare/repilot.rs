@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use super::super::persist;
 use super::exclusion;
 use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Upper bound on `recheck_max_age_hours`: one year.
 const HARD_MAX_RECHECK_AGE_HOURS: u64 = 24 * 365;
@@ -145,13 +146,13 @@ pub(super) fn stale_repilot_candidate(
     if claimed_tasks.contains(task_id) {
         return Ok(Some(false));
     }
-    let task = runtime.get_task(task_id).map_err(|error| {
+    let task = task::get_task(runtime, task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id}: {error}"))
     })?;
     if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(Some(false));
     }
-    let history = runtime.get_task_history(task_id).map_err(|error| {
+    let history = task::get_task_history(runtime, task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} history: {error}"))
     })?;
     let latest_applied = history
@@ -191,7 +192,7 @@ pub(super) fn stale_repilot_candidate(
     let Some((_, receipt)) = super::super::pilot_receipts(&comments).next() else {
         return Ok(Some(false));
     };
-    if !super::super::is_operation_id(receipt.operation_id) {
+    if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
         return Ok(Some(false));
     }
     let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
@@ -218,7 +219,7 @@ pub(super) fn stale_repilot_candidate(
         crate::app::task::pilot::pilot_dependency_closure(runtime, &task).map_err(failed)?;
     let warned = audit.get("assessment").is_some_and(|assessment| {
         !crate::app::task::pilot::warning_hold_findings(assessment, &dependencies, &|id| {
-            runtime.warning_prerequisite_is_done(id)
+            task::warning_prerequisite_is_done(runtime, id)
         })
         .is_empty()
     });
@@ -248,7 +249,7 @@ pub(super) fn already_piloted(
     {
         return Ok(Some(true));
     }
-    let history = runtime.get_task_history(task_id).map_err(|error| {
+    let history = task::get_task_history(runtime, task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} history: {error}"))
     })?;
     let Some(applied) = history
@@ -270,7 +271,7 @@ fn resolved_pilot_comments(
     action: &str,
     task_id: &str,
 ) -> Result<Option<Vec<TaskComment>>, DispatchError> {
-    let comments = runtime.get_task_comments(task_id).map_err(|error| {
+    let comments = task::get_task_comments(runtime, task_id).map_err(|error| {
         DispatchError::action_failed(action, format!("read task {task_id} comments: {error}"))
     })?;
     match crate::app::task::pilot::resolve_task_pilot_comments(runtime, task_id, &comments) {

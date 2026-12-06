@@ -13,7 +13,7 @@ pub mod providers;
 mod runtime;
 mod types;
 
-pub use agent::{Agent, AgentConfig};
+pub use agent::Agent;
 pub use providers::{
     antigravity_background_task_diagnostic, antigravity_print_timeout_diagnostic,
     antigravity_terminal_error_diagnostic, apply_antigravity_print_timeout,
@@ -22,6 +22,7 @@ pub use providers::{
     provider_long_prompt_requests, provider_supports_continuity, provider_usage_snapshot,
     provider_usage_windows, recorded_tool_calls,
 };
+pub use types::AgentConfig;
 pub use types::{AgentRequest, AgentResponseStatus};
 pub use types::{
     DeclaredResponseFailure, IMPLEMENTATION_INCOMPLETE_CODE, IncompleteContinuationRequest,

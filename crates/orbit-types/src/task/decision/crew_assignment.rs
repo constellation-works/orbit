@@ -5,6 +5,7 @@
 //! [`RecordedCrewAssignment::from_entry`], which reads the decision and
 //! decodes the note only for an entry written before the decision existed.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::TaskDecision;
@@ -51,6 +52,16 @@ pub enum CrewAssignmentField {
     AfterSource,
 }
 
+/// Why a recorded crew assignment happened, when automation acts on the
+/// cause rather than inferring it from human-facing notes or comments.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum CrewAssignmentCause {
+    /// A provider-limit gate durably reassigned an auto-task's gated
+    /// explicit crew to a member of its complexity pool.
+    ProviderLimitReassignment,
+}
+
 /// The crew and provenance a task had before and after one recorded crew
 /// change. Every writer records all four fields under the task write lock
 /// that changes the crew; only a legacy entry decoded from its note lists
@@ -63,6 +74,9 @@ pub struct RecordedCrewAssignment {
     /// The crew and provenance the change left.
     #[serde(default)]
     pub after: CrewAssignmentState,
+    /// Why the change happened, when automation acts on the cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<CrewAssignmentCause>,
     /// Fields a legacy note did not record; empty on every typed decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unknown: Vec<CrewAssignmentField>,
@@ -74,8 +88,49 @@ impl RecordedCrewAssignment {
         Self {
             before,
             after,
+            cause: None,
             unknown: Vec::new(),
         }
+    }
+
+    /// The crew change a `crew_assigned` or `crew_redrawn` entry records:
+    /// its typed decision, else, for an entry written before the decision
+    /// existed, what its note can tell. `None` for any other event or a
+    /// decision of another kind.
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        match &entry.decision {
+            Some(TaskDecision::CrewAssignment(recorded)) => Some(recorded.clone()),
+            Some(_) => None,
+            None => matches!(
+                entry.event.as_str(),
+                CREW_ASSIGNED_EVENT | CREW_REDRAWN_EVENT
+            )
+            .then(|| legacy_crew_assignment(entry.note.as_deref())),
+        }
+    }
+
+    /// The latest timestamp at which `history` recorded a typed crew
+    /// assignment with `cause`, or `None` when none exists.
+    pub fn latest_cause_at(
+        history: &[TaskHistoryEntry],
+        cause: CrewAssignmentCause,
+    ) -> Option<DateTime<Utc>> {
+        history
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    &entry.decision,
+                    Some(TaskDecision::CrewAssignment(recorded)) if recorded.cause == Some(cause)
+                )
+            })
+            .map(|entry| entry.at)
+            .max()
+    }
+
+    /// Tag this recorded crew assignment with `cause`.
+    pub fn with_cause(mut self, cause: CrewAssignmentCause) -> Self {
+        self.cause = Some(cause);
+        self
     }
 
     /// Whether `field` was recorded.
@@ -110,20 +165,6 @@ impl RecordedCrewAssignment {
             .then_some(self.after.source.as_ref())
             .flatten()
     }
-
-    /// The crew change a `crew_assigned` or `crew_redrawn` entry records:
-    /// its typed decision, else, for an entry written before the decision
-    /// existed, what its note can tell. `None` for any other event.
-    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
-        if let Some(TaskDecision::CrewAssignment(recorded)) = &entry.decision {
-            return Some(recorded.clone());
-        }
-        matches!(
-            entry.event.as_str(),
-            CREW_ASSIGNED_EVENT | CREW_REDRAWN_EVENT
-        )
-        .then(|| legacy_crew_assignment(entry.note.as_deref()))
-    }
 }
 
 /// The one reader of crew-assignment notes written before the typed
@@ -141,6 +182,7 @@ impl RecordedCrewAssignment {
 ///   redraw shape.
 ///
 /// Everything else is unknown.
+// compat-until: 2026-12-11 (8cd25f1fe988)
 fn legacy_crew_assignment(note: Option<&str>) -> RecordedCrewAssignment {
     use CrewAssignmentField::{AfterCrew, AfterSource, BeforeCrew, BeforeSource};
     let mut recorded = RecordedCrewAssignment {

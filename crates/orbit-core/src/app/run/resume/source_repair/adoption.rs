@@ -4,6 +4,7 @@ use orbit_common::SourceRepairAuthorityRefusal;
 
 use super::admission::refuse_authority;
 use super::*;
+use crate::app::task;
 
 pub(super) fn source_repair_adopted_binding_with(
     rt: &OrbitRuntime,
@@ -24,7 +25,7 @@ pub(super) fn source_repair_adopted_binding_with(
     let entries = match history {
         Some(history) => history,
         None => {
-            loaded_entries = rt.get_task_history(&task.id)?;
+            loaded_entries = task::get_task_history(rt, &task.id)?;
             &loaded_entries
         }
     };

@@ -81,6 +81,22 @@ pub enum DecisionBinding {
         /// Installed manifest digest at raise.
         manifest_digest: String,
     },
+    /// A held resident call: bound to the operation, its canonical input
+    /// digest, the mandate's authority revision, and any setting's old value.
+    ConsensusCall {
+        /// Held operation id.
+        operation: String,
+        /// Canonical digest (`sha256:v2:...`) of `(operation, input)`.
+        input_digest: String,
+        /// Mandate authority revision at raise time.
+        authority_revision: u64,
+        /// Setting key bound at raise time, when changing a setting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setting_key: Option<String>,
+        /// Serialized old value of `setting_key` at raise time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        setting_old_value: Option<String>,
+    },
 }
 
 impl DecisionBinding {
@@ -140,6 +156,21 @@ impl DecisionBinding {
                 manifest_digest,
             } => serde_json::json!(["plugin_object", plugin, subject, revision, manifest_digest])
                 .to_string(),
+            Self::ConsensusCall {
+                operation,
+                input_digest,
+                authority_revision,
+                setting_key,
+                setting_old_value,
+            } => serde_json::json!([
+                "consensus_call",
+                operation,
+                input_digest,
+                authority_revision,
+                setting_key,
+                setting_old_value,
+            ])
+            .to_string(),
         }
     }
 }

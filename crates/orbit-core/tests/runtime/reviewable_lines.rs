@@ -1,15 +1,15 @@
 //! A multi-task direct landing records each task's own reviewable lines.
 
-use std::path::Path;
-use std::process::Output;
-
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::ReviewableLines;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::automation::DirectLandingRequest;
+use std::path::Path;
+use std::process::Output;
 
 fn git(repo: &Path, args: &[&str]) -> Output {
     let output = super::git_test_support::command()
@@ -66,17 +66,19 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
 
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
     let task = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Low,
                 task_type: Some(TaskType::Feature),
                 status: Some(TaskStatus::Backlog),
                 ..TaskAddParams::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     let task_a = task("alpha");
     let task_b = task("beta");
@@ -159,17 +161,19 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
 
     let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
     let task = |title: &str| {
-        runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &runtime,
+            TaskAddParams {
                 title: title.into(),
                 complexity: TaskComplexity::Low,
                 task_type: Some(TaskType::Feature),
                 status: Some(TaskStatus::Backlog),
                 ..TaskAddParams::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     };
     let owner = task("alpha");
     let other = task("beta");

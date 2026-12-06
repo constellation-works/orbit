@@ -2,6 +2,9 @@
 //! race between the pilot write and the approval transition is honoured.
 
 use chrono::Utc;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
@@ -9,8 +12,6 @@ use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 
 use super::pilot_persist::{Workspace, workspace};
-use orbit_core::application::task::TaskAddParams;
-use orbit_core::runtime::OrbitRuntime;
 
 /// A running run of `job`, as the drain and its pilot child are.
 fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
@@ -57,8 +58,9 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
 }
 
 fn qualifying_task(runtime: &OrbitRuntime) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: "scoped".to_string(),
             description: "Ship the README change.".to_string(),
             acceptance_criteria: vec!["The change is in place.".to_string()],
@@ -67,8 +69,9 @@ fn qualifying_task(runtime: &OrbitRuntime) -> Task {
             context_files: vec!["file:README.md".to_string()],
             complexity: TaskComplexity::Low,
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
@@ -203,10 +206,10 @@ fn unchanged_task_gets_exactly_one_ordinary_approval() {
     assert_eq!(decision["decision"], "promote", "{decision}");
     assert_eq!(decision["approved"], true, "{decision}");
     assert_eq!(
-        runtime.get_task(&task.id).expect("task").status,
+        task::get_task(runtime, &task.id).expect("task").status,
         TaskStatus::Backlog
     );
-    let history = runtime.get_task_history(&task.id).expect("history");
+    let history = task::get_task_history(runtime, &task.id).expect("history");
     let approvals = history
         .iter()
         .filter(|entry| entry.event == "proposal_approved")

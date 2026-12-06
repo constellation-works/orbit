@@ -2,7 +2,9 @@
 //! sites, including paths neither culprit declared in its footprint.
 
 use orbit_core::app::codebase::{CodebaseQuery, scan_analytics};
-use orbit_core::application::task::{TaskAddParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
+use orbit_core::app::task::TaskWriteScreen;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskStatus;
 use orbit_types::task::{
@@ -34,38 +36,40 @@ fn directory_sites_cover_site_only_descendants() {
             ("directory culprit", vec!["dir:src/area"]),
             ("child culprit", vec![site, "file:src/area-other/a.rs"]),
         ] {
-            let culprit = runtime
-                .add_task(TaskAddParams {
+            let culprit = task::add_task(
+                &runtime,
+                TaskAddParams {
                     title: title.into(),
                     description: "Site-only descendant fixture".into(),
                     context_files: vec!["file:src/hub.rs".into()],
                     status: Some(TaskStatus::Done),
                     ..Default::default()
-                })
-                .unwrap();
-            runtime
-                .add_task_screened(
-                    TaskAddParams {
-                        title: format!("Fix {title}"),
-                        description: "Site-only descendant fixture".into(),
-                        relations: vec![TaskRelation {
-                            relation_type: TaskRelationType::RegressionFrom,
-                            target: culprit.id.clone(),
-                            regression: Some(RegressionClassification {
-                                nature: RegressionNature::BrokeExisting,
-                                escape: RegressionEscape::NoTest,
-                                severity: DefectSeverity::Medium,
-                                severity_source: SeveritySource::Filer,
-                                sites: sites.into_iter().map(str::to_string).collect(),
-                            }),
-                        }],
-                        ..Default::default()
-                    },
-                    &TaskWriteScreen::unbound(true),
-                    None,
-                    None,
-                )
-                .unwrap();
+                },
+            )
+            .unwrap();
+            task::add_task_screened(
+                &runtime,
+                TaskAddParams {
+                    title: format!("Fix {title}"),
+                    description: "Site-only descendant fixture".into(),
+                    relations: vec![TaskRelation {
+                        relation_type: TaskRelationType::RegressionFrom,
+                        target: culprit.id.clone(),
+                        regression: Some(RegressionClassification {
+                            nature: RegressionNature::BrokeExisting,
+                            escape: RegressionEscape::NoTest,
+                            severity: DefectSeverity::Medium,
+                            severity_source: SeveritySource::Filer,
+                            sites: sites.into_iter().map(str::to_string).collect(),
+                        }),
+                    }],
+                    ..Default::default()
+                },
+                &TaskWriteScreen::unbound(true),
+                None,
+                None,
+            )
+            .unwrap();
             culprits.push(culprit.id.to_string());
         }
 

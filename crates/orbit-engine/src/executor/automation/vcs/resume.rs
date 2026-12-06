@@ -7,7 +7,8 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::freshness::{commit_sha, recovered_head_checkpoint, recovery_pinned_base};
+use super::freshness::{recovered_head_checkpoint, recovery_pinned_base};
+use super::git::commit_sha;
 use super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
@@ -18,6 +19,7 @@ use crate::executor::automation::input::{
 const RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS: u64 = 1;
 
 const RESUME_PRESERVATION_ERROR: &str = "resume_preservation_unverified";
+
 const RESUME_REFRESH_EXHAUSTED_ERROR: &str = "resume_checkpoint_refresh_exhausted";
 
 #[derive(Debug, Clone)]

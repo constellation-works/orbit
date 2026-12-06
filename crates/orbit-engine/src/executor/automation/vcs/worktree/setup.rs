@@ -1,11 +1,9 @@
 use orbit_common::OrbitError;
-use orbit_types::identity::lower_hex;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     BRANCH_HASH_LEN, ConventionTemplate, DeliveryRefusal, Placeholder, unsafe_branch_name_reason,
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use super::super::git::{
@@ -748,7 +746,7 @@ fn branch_name_for_tasks<
     if let [task_id] = task_ids {
         // A retry for the same run must address the same ref even after the
         // checkout has been removed and only its candidate branch remains.
-        let run_hash = lower_hex(Sha256::digest(run_id.as_bytes()));
+        let run_hash = orbit_types::identity::sha256_hex(run_id.as_bytes());
         let run_hash = &run_hash[..BRANCH_HASH_LEN];
         let template = &host.run_settings().pr_config.conventions.branch_name;
         let task = if template.uses_external_ref() {
@@ -791,8 +789,7 @@ fn branch_name_for_tasks<
 
     let mut sorted_ids = task_ids.to_vec();
     sorted_ids.sort();
-    let digest = Sha256::digest(sorted_ids.join(","));
-    let bundle_hash = lower_hex(digest);
+    let bundle_hash = orbit_types::identity::sha256_hex(sorted_ids.join(","));
     Ok(format!(
         "{branch_prefix}/bundle-{}",
         &bundle_hash[..BRANCH_HASH_LEN]

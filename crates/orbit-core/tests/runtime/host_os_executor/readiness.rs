@@ -1,6 +1,9 @@
 //! Owner readiness must distinguish its local OS refusal from a follower's lock wait.
-use super::*;
+
+use orbit_core::app::task;
 use orbit_store::contract::{AdmissionCrewCapability, ExecutorCapability};
+
+use super::*;
 
 fn mixed_host_lock_readiness() {
     let (_root, owner) = runtime_on(HostOs::Linux, POOL);
@@ -12,7 +15,7 @@ fn mixed_host_lock_readiness() {
             json!({"id": second.id, "status": "in-progress", "model": "codex"}),
         )
         .unwrap();
-    let second = owner.get_task(&second.id).unwrap();
+    let second = task::get_task(&owner, &second.id).unwrap();
     let holder = add(&owner, "mixed-holder", Some("sol"), &[]).unwrap();
     owner
         .run_tool(
@@ -22,7 +25,7 @@ fn mixed_host_lock_readiness() {
             }),
         )
         .unwrap();
-    let holder = owner.get_task(&holder.id).unwrap();
+    let holder = task::get_task(&owner, &holder.id).unwrap();
     let waiting = add(&owner, "mixed-waiter", Some("sol"), &["os:macos"]).unwrap();
     owner
         .run_tool(
@@ -32,7 +35,7 @@ fn mixed_host_lock_readiness() {
             }),
         )
         .unwrap();
-    let waiting = owner.get_task(&waiting.id).unwrap();
+    let waiting = task::get_task(&owner, &waiting.id).unwrap();
     let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),

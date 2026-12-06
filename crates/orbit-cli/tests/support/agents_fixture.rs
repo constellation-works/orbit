@@ -4,7 +4,8 @@
 //! refusal/report assertion helpers the scenarios use.
 
 use chrono::Utc;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{TaskComplexity, TaskStatus};
@@ -70,47 +71,49 @@ impl AgentsFixture {
     }
 
     pub(crate) fn add_task(&self, seed: &SeedRun<'_>) -> String {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: seed.title.clone(),
                 description: seed.description.into(),
                 plan: "implement the change".into(),
                 tags: seed.tags.clone(),
                 complexity: seed.complexity.unwrap_or(TaskComplexity::Unassessed),
                 ..Default::default()
-            })
-            .unwrap()
-            .id
-            .to_string()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
     }
 
     /// An agent's move into in-progress starts the attempt the run worked.
     pub(crate) fn start_task(&self, id: &str, model: &str) {
-        self.runtime
-            .update_task_with_identity(
-                id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::InProgress),
-                    ..Default::default()
-                },
-                Some("claude".into()),
-                Some(model.into()),
-            )
-            .unwrap();
+        task::update_task_with_identity(
+            &self.runtime,
+            id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+            Some("claude".into()),
+            Some(model.into()),
+        )
+        .unwrap();
     }
 
     pub(crate) fn finish_task(&self, id: &str, status: TaskStatus) {
-        self.runtime
-            .force_update_task_with_identity(
-                id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
+        task::force_update_task_with_identity(
+            &self.runtime,
+            id,
+            TaskUpdateParams {
+                status: Some(status),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
     }
 
     pub(crate) fn record_run_window(

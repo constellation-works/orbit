@@ -1,11 +1,12 @@
 //! [ORB-24075] A final-recovery requeue applies the source identity the next
 //! run's candidate resume applies, so it never admits a successor that fails
 //! there, and every identity refusal names its predicate.
+
+use orbit_core::app::task;
+use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
+
 use super::published_owner::{checkpoint, next, publication, requeue, save_run};
 use super::*;
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
-};
 
 /// Make the published source fail exactly one identity predicate.
 fn break_identity(f: &mut Fixture, predicate: &str) {
@@ -39,10 +40,9 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
 }
 
 fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
-    let observed = f
-        .runtime
-        .final_recovery_revision(&f.runtime.get_task(&f.task).unwrap())
-        .unwrap();
+    let observed =
+        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
+            .unwrap();
     let request = FinalRecoveryRequest {
         task_id: f.task.clone(),
         run_id: f.source.run_id.clone(),
@@ -52,12 +52,12 @@ fn final_recovery_requeue(f: &Fixture) -> FinalRecoveryOutcome {
         completion: FinalRecoveryCompletion::Review,
         requeue_bound: Default::default(),
     };
-    f.runtime
-        .apply_final_recovery(
-            &request,
-            Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
-        )
-        .unwrap()
+    task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
+    )
+    .unwrap()
 }
 
 /// The ORB-23890 shape: a stopped, published owner run whose source fails
@@ -80,9 +80,9 @@ pub(super) fn requeue_refuses_a_publication_candidate_resume_would_refuse() {
             reason.contains(&format!(": {predicate} (")),
             "{predicate}: the refusal names its predicate: {reason}"
         );
-        let task = f.runtime.get_task(&f.task).unwrap();
+        let task = task::get_task(&f.runtime, &f.task).unwrap();
         assert_eq!(task.status, TaskStatus::Blocked, "{predicate}");
-        let history = f.runtime.get_task_history(&f.task).unwrap();
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
         assert!(
             !history
                 .iter()
@@ -142,4 +142,126 @@ pub(super) fn candidate_resume_identity_refusals_name_their_predicate() {
     assert_eq!(resumed["outcome"], "resumed_carried");
     assert_eq!(resumed["source_run_id"], f.source.run_id);
     checkpoint(&f, &run.run_id, 6, "resume_candidate", resumed);
+}
+
+/// [ORB-31682] The ORB-31580 shape: the run pushed, then `pr_open` failed
+/// (a forge rate limit), so no `pr_open` checkpoint exists. Adoption of such
+/// a source needs that checkpoint, so the requeue escalates with a typed
+/// reason instead of admitting a successor that refuses before implementing.
+/// The same run with its authenticated `pr_open` checkpoint is still
+/// preserved (`candidate_resume_identity_refusals_name_their_predicate`,
+/// `published_completion_requeue_adopts_without_reimplementation`).
+pub(super) fn requeue_refuses_a_push_with_no_pr_open_checkpoint() {
+    let mut f = Fixture::new();
+    publication(&mut f);
+    assert!(f.source.input.as_ref().is_none_or(|input| {
+        input
+            .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
+            .is_none()
+    }));
+    let mut state = f.state.clone();
+    assert!(state.pipeline.get("push").is_some_and(|v| !v.is_null()));
+    assert!(
+        state
+            .pipeline
+            .as_object_mut()
+            .unwrap()
+            .remove("pr_open")
+            .is_some()
+    );
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    let outcome = final_recovery_requeue(&f);
+    let FinalRecoveryOutcome::Escalated {
+        reason: Some(reason),
+    } = &outcome
+    else {
+        panic!("requeue must not admit a successor: {outcome:?}");
+    };
+    assert!(
+        reason.contains(": pr_checkpoint_missing ("),
+        "the refusal names the missing PR checkpoint: {reason}"
+    );
+    let requests = task::get_task_decision_requests(&f.runtime, &f.task).unwrap();
+    let action = requests
+        .iter()
+        .find_map(|request| request.human_action.as_deref())
+        .expect("the refusal asks for an operator action");
+    assert!(
+        action.contains("--discard-candidate")
+            && action.contains("no authenticated pull request")
+            && action.contains("Without inherited source-repair input")
+            && action.contains("explicit source repair cannot adopt it"),
+        "the first-publication action is to discard and retry fresh: {action}"
+    );
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == "published_owner_requeued"),
+        "no publication is preserved for a successor to adopt"
+    );
+    let recorded = history
+        .iter()
+        .filter(|entry| entry.event == "final_recovery_unresumable_publication")
+        .map(|entry| serde_json::from_str::<Value>(entry.note.as_deref().unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        recorded,
+        vec![json!({
+            "source_run_id": f.source.run_id,
+            "step": "requeue",
+            "reason": "pr_checkpoint_missing"
+        })]
+    );
+}
+
+pub(super) fn requeue_reports_unreadable_source_definition() {
+    let mut f = Fixture::new();
+    publication(&mut f);
+    assert!(
+        f.state
+            .pipeline
+            .get("pr_open")
+            .is_some_and(|v| !v.is_null())
+    );
+    let snapshot = f
+        .runtime
+        .paths()
+        .job_runs_dir
+        .join(format!("{}.job.yaml", f.source.run_id));
+    std::fs::create_dir_all(&f.runtime.paths().job_runs_dir).unwrap();
+    std::fs::write(&snapshot, "invalid: [").unwrap();
+    let observed =
+        task::final_recovery_revision(&f.runtime, &task::get_task(&f.runtime, &f.task).unwrap())
+            .unwrap();
+    let request = FinalRecoveryRequest {
+        task_id: f.task.clone(),
+        run_id: f.source.run_id.clone(),
+        observed,
+        repo_root: f.repo.clone(),
+        base_ref: "origin/main".into(),
+        completion: FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    };
+    let error = task::apply_final_recovery(
+        &f.runtime,
+        &request,
+        Some(&json!({"decision":"requeue","reason":"observation connectivity recovered"})),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains(&snapshot.display().to_string()),
+        "{error}"
+    );
+    let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == "published_owner_requeued")
+    );
+    assert!(
+        !history
+            .iter()
+            .any(|entry| entry.event == "final_recovery_unresumable_publication")
+    );
 }

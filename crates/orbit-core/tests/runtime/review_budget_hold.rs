@@ -2,6 +2,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::run::ReliabilityWindow;
+use orbit_core::app::task;
 use orbit_engine::{Dispatch, ReviewGate};
 use orbit_engine::{ReviewReleaseRequest, ReviewerInvocationRequest};
 use orbit_store::contract::ReviewSettlement;
@@ -84,11 +85,10 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
                 .unwrap()
         };
         let before = ledger();
-        let manifest = runtime
-            .get_task_artifact(&fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+        let manifest = task::get_task_artifact(runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
             .unwrap()
             .unwrap();
-        let status = runtime.get_task(&fixture.task_id).unwrap().status;
+        let status = task::get_task(runtime, &fixture.task_id).unwrap().status;
         let mut input = fixture.input.clone();
         input["preflight"] = json!(preflight);
         let refusal = orbit_core::test_support::EngineHost::new(runtime)
@@ -149,22 +149,26 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
         );
         assert_eq!(ledger(), before, "no new review or budget reset");
         assert_eq!(
-            runtime
-                .get_task_artifact(&fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
+            task::get_task_artifact(runtime, &fixture.task_id, REVIEW_MANIFEST_ARTIFACT)
                 .unwrap()
                 .unwrap()
                 .content,
             manifest.content,
             "no new review manifest"
         );
-        assert_eq!(runtime.get_task(&fixture.task_id).unwrap().status, status);
-        let metrics = runtime
-            .pipeline_reliability(&ReliabilityWindow::ending_at(
+        assert_eq!(
+            task::get_task(runtime, &fixture.task_id).unwrap().status,
+            status
+        );
+        let metrics = orbit_core::app::run::pipeline_reliability(
+            runtime,
+            &ReliabilityWindow::ending_at(
                 "fixture",
                 Utc::now() + Duration::seconds(1),
                 Duration::minutes(10),
-            ))
-            .unwrap();
+            ),
+        )
+        .unwrap();
         assert_eq!(metrics.job_runs.overall.held, 1);
         assert_eq!(metrics.job_runs.overall.failed, 0);
 

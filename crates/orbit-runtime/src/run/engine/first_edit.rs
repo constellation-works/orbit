@@ -25,8 +25,10 @@ use crate::run::cost::IMPLEMENT_INVOCATION_IDS;
 /// Rows fetched per page. A limit of 0 is the store's silent cap of 100, so
 /// every page asks for an explicit size.
 const PAGE_LIMIT: usize = 10_000;
+
 /// Invocations kept per implement activity. Reaching it truncates the read.
 const MAX_RECORDS: usize = 100_000;
+
 /// Editor tool names, matched case-insensitively against the full name and
 /// against the tail after the last `__` (an MCP tool's own name). Shell
 /// tools are absent on purpose: a provider that edits only through a shell

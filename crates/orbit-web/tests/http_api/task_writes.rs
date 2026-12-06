@@ -2,7 +2,8 @@
 //! warnings, as the CLI and the task tools do. Warnings are identified by the
 //! record they name, never by their wording.
 
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
@@ -28,16 +29,17 @@ fn warnings(body: &Value) -> Vec<String> {
 }
 
 fn seed(fixture: &Fixture, title: &str, status: TaskStatus) -> String {
-    fixture
-        .runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("Fixture task: {title}."),
             status: Some(status),
             ..Default::default()
-        })
-        .expect("seed task")
-        .id
+        },
+    )
+    .expect("seed task")
+    .id
 }
 
 /// A disabled required tool, a parent or dependency this host cannot read
@@ -118,21 +120,20 @@ fn dashboard_task_writes_return_the_core_preflight_warnings() {
             assert!(update_warnings[0].contains("EXT-99997"), "{updated}");
 
             let blocker = "Await operator credentials before executing the repair";
-            fixture
-                .runtime
-                .update_task_as_human(
-                    &id,
-                    TaskUpdateParams {
-                        comment: Some(format!(
-                            "operation_id={}\n{}",
-                            "a".repeat(64),
-                            json!({"assessment": {"blocked_by": [blocker]}})
-                        )),
-                        ..Default::default()
-                    },
-                    "task-pilot".to_string(),
-                )
-                .expect("record pilot receipt");
+            task::update_task_as_human(
+                &fixture.runtime,
+                &id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "operation_id={}\n{}",
+                        "a".repeat(64),
+                        json!({"assessment": {"blocked_by": [blocker]}})
+                    )),
+                    ..Default::default()
+                },
+                "task-pilot".to_string(),
+            )
+            .expect("record pilot receipt");
             let approved = json_ok(server.send(
                 "POST",
                 &format!("/api/tasks/{id}/approve{WORKSPACE}"),
@@ -267,7 +268,7 @@ fn dashboard_status_change_on_a_run_owned_task_offers_the_force_override() {
             assert_eq!(body["run_id"], json!(run.run_id), "{body}");
             assert_eq!(body["run_state"], json!("pending"), "{body}");
             assert_eq!(
-                fixture.runtime.get_task(&id).expect("task").status,
+                task::get_task(&fixture.runtime, &id).expect("task").status,
                 TaskStatus::Proposed,
                 "a refused change writes nothing"
             );
@@ -314,7 +315,7 @@ fn dashboard_archive_of_a_run_owned_task_offers_the_force_override() {
             assert_eq!(body["guard"], json!("run_still_owns_task"), "{body}");
             assert_eq!(body["run_id"], json!(run.run_id), "{body}");
             assert_eq!(
-                fixture.runtime.get_task(&id).expect("task").status,
+                task::get_task(&fixture.runtime, &id).expect("task").status,
                 TaskStatus::Backlog,
                 "a refused archive writes nothing"
             );
@@ -356,18 +357,17 @@ fn dashboard_update_of_a_run_owned_task_keeps_the_strict_context_check() {
         || {
             let fixture = Fixture::new();
             let id = seed(&fixture, "Run-owned task", TaskStatus::Proposed);
-            fixture
-                .runtime
-                .update_task_with_identity(
-                    &id,
-                    TaskUpdateParams {
-                        job_run_id: Some(Some("jrun-dashboard-owner".to_string())),
-                        ..Default::default()
-                    },
-                    None,
-                    None,
-                )
-                .expect("bind task to a run");
+            task::update_task_with_identity(
+                &fixture.runtime,
+                &id,
+                TaskUpdateParams {
+                    job_run_id: Some(Some("jrun-dashboard-owner".to_string())),
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .expect("bind task to a run");
             let server = fixture.server_in_linked_worktree_of_run(true, "jrun-dashboard-owner");
 
             let refused = server.send(
@@ -383,9 +383,7 @@ fn dashboard_update_of_a_run_owned_task_keeps_the_strict_context_check() {
                 "{refused}"
             );
             assert!(
-                fixture
-                    .runtime
-                    .get_task(&id)
+                task::get_task(&fixture.runtime, &id)
                     .expect("task")
                     .context_files
                     .is_empty()
@@ -410,39 +408,35 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
                 TaskStatus::Proposed,
             );
             let review = seed(&fixture, "Review while a run owns it", TaskStatus::Backlog);
-            fixture
-                .runtime
-                .update_task_as_human(
-                    &review,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::InProgress),
-                        ..Default::default()
-                    },
-                    "dashboard-fixture".to_string(),
-                )
-                .expect("move the review fixture to in-progress");
-            fixture
-                .runtime
-                .update_task_as_human(
-                    &review,
-                    TaskUpdateParams {
-                        status: Some(TaskStatus::Review),
-                        execution_summary: Some("Delivered for review.".to_string()),
-                        ..Default::default()
-                    },
-                    "dashboard-fixture".to_string(),
-                )
-                .expect("move the review fixture to review");
+            task::update_task_as_human(
+                &fixture.runtime,
+                &review,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::InProgress),
+                    ..Default::default()
+                },
+                "dashboard-fixture".to_string(),
+            )
+            .expect("move the review fixture to in-progress");
+            task::update_task_as_human(
+                &fixture.runtime,
+                &review,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Review),
+                    execution_summary: Some("Delivered for review.".to_string()),
+                    ..Default::default()
+                },
+                "dashboard-fixture".to_string(),
+            )
+            .expect("move the review fixture to review");
 
             let mut proposed_run = own_pending(&fixture, &proposed);
             let mut review_run = own_pending(&fixture, &review);
             for id in [&proposed, &review] {
-                let task = fixture.runtime.get_task(id).expect("task");
+                let task = task::get_task(&fixture.runtime, id).expect("task");
                 assert!(task.job_run_id.is_none(), "{id}");
                 assert!(
-                    fixture
-                        .runtime
-                        .inspect_execution_claims()
+                    task::inspect_execution_claims(&fixture.runtime)
                         .expect("claims")
                         .iter()
                         .all(|inspection| inspection.claim.task_id != *id),
@@ -488,22 +482,21 @@ fn dashboard_approval_preserves_open_revision_decisions() {
             let proposed = seed(&fixture, "Decision on proposal", TaskStatus::Proposed);
             let review = seed(&fixture, "Decision on review", TaskStatus::Backlog);
             for status in [TaskStatus::InProgress, TaskStatus::Review] {
-                fixture
-                    .runtime
-                    .update_task_as_human(
-                        &review,
-                        TaskUpdateParams {
-                            status: Some(status),
-                            execution_summary: Some("Delivered for review.".into()),
-                            ..Default::default()
-                        },
-                        "dashboard-fixture".into(),
-                    )
-                    .expect("move review fixture");
+                task::update_task_as_human(
+                    &fixture.runtime,
+                    &review,
+                    TaskUpdateParams {
+                        status: Some(status),
+                        execution_summary: Some("Delivered for review.".into()),
+                        ..Default::default()
+                    },
+                    "dashboard-fixture".into(),
+                )
+                .expect("move review fixture");
             }
             let server = fixture.server(true);
             for id in [&proposed, &review] {
-                let task = fixture.runtime.get_task(id).expect("task");
+                let task = task::get_task(&fixture.runtime, id).expect("task");
                 let request = DecisionRequest::new(
                     id.clone(),
                     DecisionGate::AgentRequest,
@@ -689,7 +682,7 @@ fn dashboard_answers_a_decision_request_as_human() {
 
             let fixture = Fixture::new();
             let id = seed(&fixture, "Blocked awaiting a decision", TaskStatus::Blocked);
-            let history = fixture.runtime.get_task_history(&id).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &id).unwrap();
             let blocked_at = history
                 .iter()
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
@@ -732,10 +725,9 @@ fn dashboard_answers_a_decision_request_as_human() {
                 .expect("record the decision request");
             // The proposal comment that raised the request carries the option's
             // target and replacement, which an answer applies.
-            fixture.runtime
-            .force_update_task_with_identity(
+            task::force_update_task_with_identity(&fixture.runtime,
                 &id,
-                orbit_core::application::task::TaskUpdateParams {
+                orbit_core::app::task::TaskUpdateParams {
                     comment: Some(
                         "blocked_task_triage disposition=decision outcome=proposed\n\nOption 1: Drop criterion 2\nConsequences: the old API stays retired\nApplies to: acceptance_criteria\nReplacement text:\n- Recovered.\n\nRecommended: option 1 (Drop criterion 2)"
                             .to_string(),

@@ -14,7 +14,7 @@ pub(crate) struct RawRuntimeConfig {
     // forward-compatible extension tables. Runtime admission reads only its
     // owned keys; crate::unknown diagnoses unrecognised paths without failing.
     // Retired runtime tables with no field here (`[watch]`, `[agent.<role>]`,
-    // `[task]`) take the same path: warned about and ignored.
+    // `[task]`, `[routines]`) take the same path: warned about and ignored.
     /// `[crews.<name>]` registry. Each table supplies one assignment Orbit
     /// resolves for activity dispatch at run start.
     pub(crate) crews: Option<BTreeMap<String, RawCrewEntry>>,
@@ -24,12 +24,6 @@ pub(crate) struct RawRuntimeConfig {
     /// not installed is deliberately tolerated here: a workspace that pins a
     /// plugin must still load on a machine that has not installed it yet.
     pub(crate) plugins: Option<BTreeMap<String, toml::Value>>,
-    // compat-until: 2026-12-01 (9365d1f462ba)
-    /// Retired in ORB-12236. Existing workspaces may still carry
-    /// `[routines] role = "source"`; loaders warn and ignore it.
-    /// Delete this guard after 2026-12-01, when the section becomes an
-    /// ordinary unknown table.
-    pub(crate) routines: Option<toml::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]

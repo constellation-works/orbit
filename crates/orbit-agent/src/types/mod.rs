@@ -1,8 +1,10 @@
 //! Provider request, response-envelope, usage, and diagnostic contract types; imports `orbit-common` and `orbit-types` only.
 
+mod provider_config;
 mod request;
 mod response;
 
+pub use provider_config::{AgentConfig, ProviderOptions};
 pub use request::AgentRequest;
 pub(crate) use response::request_usage;
 pub(crate) use response::tool_calls_in_documents;

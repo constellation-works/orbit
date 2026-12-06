@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 /// Recorded forecasts the default selection reads: the newest this many,
 /// whatever their age, so a break between drains never empties the report.
 pub const DEFAULT_ACCURACY_FORECASTS: usize = 5_000;
+
 /// Admission forecasts retention keeps whatever their age, with the host
 /// minutes they pair with.
 pub const ACCURACY_FORECASTS_KEPT: usize = 10_000;

@@ -1,18 +1,20 @@
 //! The owner's `deliveries_landed` batches name the tasks handoff landings
 //! delivered [ORB-13894].
 
-use super::*;
-use orbit_engine::{ReviewGate, RunLifecycle};
-
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use orbit_engine::{HandoffLandingStep, HandoffLandingUpdate, TaskAutomationUpdate};
+use orbit_engine::{ReviewGate, RunLifecycle};
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{ExternalRef, TaskComplexity, TaskStatus};
 use orbit_types::workflow::automation::{DirectLandingRequest, UNATTRIBUTED_NO_LANDING_TASK};
 
+use super::*;
+
 const REPOSITORY: &str = "owner/repository";
+
 const CONSUMER: &str = "landed-review";
 
 fn frictions(owner: &OrbitRuntime) -> FrictionStore {
@@ -51,26 +53,26 @@ fn complete_landing(pair: &Pair) -> String {
         known_red: vec![],
         light_delivery: Vec::new(),
     });
-    owner
-        .mutate_execution_claim(
-            Some(&context),
-            "approve-landing",
-            &ClaimMutation::ApproveHandoff {
-                handoff_id: handoff_id.clone(),
-                candidate: delivered.candidate.clone(),
-            },
-        )
-        .unwrap();
-    owner
-        .mutate_execution_claim(
-            Some(&context),
-            "dispatch-landing",
-            &ClaimMutation::DispatchLanding {
-                handoff_id: handoff_id.clone(),
-                job_run_id: None,
-            },
-        )
-        .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&context),
+        "approve-landing",
+        &ClaimMutation::ApproveHandoff {
+            handoff_id: handoff_id.clone(),
+            candidate: delivered.candidate.clone(),
+        },
+    )
+    .unwrap();
+    task::mutate_execution_claim(
+        owner,
+        Some(&context),
+        "dispatch-landing",
+        &ClaimMutation::DispatchLanding {
+            handoff_id: handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .unwrap();
     ReviewGate::record_handoff_landing(
         &orbit_core::test_support::EngineHost::new(owner),
         &HandoffLandingUpdate {
@@ -105,6 +107,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
                     tags: vec!["tooling".into()],
                     status,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: Utc::now(),
                 })
                 .unwrap()
@@ -142,7 +145,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
             }).unwrap();
             task
         };
-        let history = owner.get_task_history(&task).unwrap();
+        let history = task::get_task_history(owner, &task).unwrap();
         for (index, original) in records.iter().enumerate() {
             let actual = store.show(&original.id).unwrap().unwrap().record;
             if !named || index == 1 {
@@ -192,6 +195,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
             tags: vec!["tooling".into()],
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         })
         .unwrap()
@@ -206,7 +210,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         store.show(&friction.id).unwrap().unwrap().record.status,
         FrictionStatus::Open
     );
-    let history = owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(owner, &task).unwrap();
     assert!(
         history
             .iter()
@@ -242,8 +246,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
     assert_eq!(resolved.status, FrictionStatus::Resolved);
     assert!(resolved.body.contains(&"e".repeat(40)) && resolved.body.contains("PR #42"));
     assert!(
-        owner
-            .get_task_history(&task)
+        task::get_task_history(owner, &task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "resolves_side_effect_recovered")
@@ -264,7 +267,10 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
         store.show(&friction.id).unwrap().unwrap().record.status,
         FrictionStatus::Open
     );
-    assert_eq!(owner.get_task(&task).unwrap().status, TaskStatus::Done);
+    assert_eq!(
+        task::get_task(owner, &task).unwrap().status,
+        TaskStatus::Done
+    );
 }
 
 /// A follower's pull request carries no reference on the owner's task: the
@@ -286,27 +292,31 @@ fn the_owners_review_batch_names_the_tasks_handoff_landings_delivered() {
     assert_eq!(pair.owner_status(&claimed), "review");
 
     // Promotion stamps an owner-run PR on the task it delivers.
-    let owner_run = owner
-        .add_task(TaskAddParams {
+    let owner_run = task::add_task(
+        owner,
+        TaskAddParams {
             title: "Owner-run delivery".into(),
             acceptance_criteria: vec!["Lands through a pull request.".into()],
             complexity: TaskComplexity::Low,
             external_refs: vec![ExternalRef::github_pr("7").unwrap()],
             ..TaskAddParams::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let owner_local = owner
-        .add_task(TaskAddParams {
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let owner_local = task::add_task(
+        owner,
+        TaskAddParams {
             title: "Owner-local claimed delivery".into(),
             acceptance_criteria: vec!["Lands by fast-forward.".into()],
             complexity: TaskComplexity::Low,
             ..TaskAddParams::default()
-        })
-        .unwrap()
-        .id
-        .to_string();
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
 
     let repo = &pair.owner_repo;
     git(repo, &["init", "-q", "-b", "main"]);

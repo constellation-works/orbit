@@ -2,8 +2,8 @@
 title: "Bounded application approvals — Design"
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-28
-last_validated: 2026-11-01
+updated_date: 2026-12-03
+last_validated: 2026-12-03
 status: Draft
 feature: application-approvals
 doc_role: design
@@ -442,15 +442,20 @@ application write never forces a transition.
 
 **Always refused**, whatever the consent says: every operation or input that carries an
 Operator floor in the governed-operation catalogue, including the input-dependent floors
-in `authorize_admitted_tool` (`crates/orbit-runtime/src/host/exec/tool_exec.rs`).
-Consent-time validation derives this from the catalogue, not from a list
-(`application_operator_floored`): a built-in whose governed row admits `Operator`, or an
-input field listed in `INPUT_DEPENDENT_OPERATION_FLOORS` whose operation does. Today that
-covers `orbit.routine.control`, `orbit.auto_task` action `mint` with `acknowledge_unconditional`,
-`orbit.auto_task` action `update` with `expected_enabled`, `orbit.auto_task.delete` and `reset`,
-`orbit.workflow.*` and pipeline dispatch, `granted_tools`, and every `application`
-command. Outside the ceiling table, `orbit.task.add` and lifecycle `force` are refused
-too. Also refused: `backlog` from `proposed`, `someday` or `blocked`, which is the
+in `INPUT_DEPENDENT_OPERATION_FLOORS`, which `authorize_admitted_tool`
+(`crates/orbit-runtime/src/host/exec/tool_exec.rs`) applies when an input meets a row's
+trigger. Consent-time validation derives this from the catalogue, not from a list
+(`application_operator_floored`): it rejects a built-in whose governed row admits
+`Operator` and any input containing a field listed in `INPUT_DEPENDENT_OPERATION_FLOORS`,
+irrespective of that field's value. At the separate tool-entry authorization chokepoint,
+an input-dependent floor applies only when its declared trigger is met: `orbit.task.update`
+requires `repilot: true`, while false or absent `repilot` follows the ordinary update path
+([ORB-30754]). The consent field check includes `orbit.routine.control`, `orbit.auto_task` action `mint`
+with `acknowledge_unconditional`, `orbit.auto_task` action `update` with `expected_enabled`,
+`orbit.auto_task.delete` and `reset`, `orbit.workflow.*` and pipeline dispatch,
+`granted_tools`, `orbit.task.update` with `repilot`, and every `application` command.
+Outside the ceiling table, `orbit.task.add` and lifecycle `force` are refused too. Also
+refused: `backlog` from `proposed`, `someday` or `blocked`, which is the
 approval-for-dispatch transition.
 
 ### 4.5 Example: the office profile
@@ -564,10 +569,11 @@ and the new ones marked **new**:
    No match is a refusal: `completion callback is outside application consent`.
 7. Record the invocation in the audit slot and the session (:409-411).
 
-Execution (**new**, `crates/orbit-core/src/application/application_authority.rs`):
+Execution (`crates/orbit-core/src/application/application_authority.rs`):
 
 - `orbit.task.update` passes `plan`, `execution_summary` and `note` through to
-  `update_task_as_application` (`crates/orbit-core/src/application/task/update/entry.rs`).
+  `update_task_as_application` (`crates/orbit-core/src/app/task/update/entry.rs`), after its
+  write flows moved into `app::task` ([ORB-28448]).
   The ordinary lifecycle checks run, including the atomic start transition, and the
   write rechecks under the task lock the status admission saw (the invocation's
   `predicate.status_seen`).
@@ -810,5 +816,7 @@ restriction.
 - [ORB-21042] — shipped Orbit slice 5 (payload-bound auto-task callbacks).
 - [ORB-21043] — compatibility retirement (slice 7).
 - [ORB-22808] — fixed the constrained-consent expiry cap at 30 days and ignores `machine.application_consent_max_days`.
+- [ORB-28448] — moved task transition and update flows into `app::task`.
+- [ORB-30754] — made the tool-entry `repilot` operator floor depend on `repilot: true`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

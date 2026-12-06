@@ -9,6 +9,7 @@
 //! unchanged.
 
 use crate::app::run::{job_run_task_ids, run_error_step};
+use crate::app::task;
 use crate::{JobRun, OrbitRuntime};
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, DrainCapacity, DrainWaitingTask, JobRunState,
@@ -329,7 +330,7 @@ fn record_held_review(summary: &mut DrainLeafSummary, held: HeldReviewLeaf) {
 pub(super) fn held_review_leaf(runtime: &OrbitRuntime, leaf: &JobRun) -> Option<HeldReviewLeaf> {
     let mut tasks = Vec::new();
     for task_id in job_run_task_ids(leaf) {
-        let task = match runtime.get_task(&task_id) {
+        let task = match task::get_task(runtime, &task_id) {
             Ok(task) => task,
             Err(error) => {
                 tracing::warn!(
@@ -342,7 +343,7 @@ pub(super) fn held_review_leaf(runtime: &OrbitRuntime, leaf: &JobRun) -> Option<
                 continue;
             }
         };
-        let history = match runtime.get_task_history(&task_id) {
+        let history = match task::get_task_history(runtime, &task_id) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(

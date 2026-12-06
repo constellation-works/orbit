@@ -8,7 +8,7 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::name_map::sanitize_tool_name;
+use crate::name_map::sanitize_tool_name;
 
 /// One description for every advertised `workspace` selector.
 ///
@@ -300,13 +300,19 @@ fn decorate_friction_schema(schema: &mut JsonObject, taxonomy: Option<&[(String,
     if tags.get("type").and_then(Value::as_str) == Some("array")
         && let Some(items) = tags.get_mut("items").and_then(Value::as_object_mut)
     {
-        items.insert("enum".to_string(), json!(values));
+        items.insert(
+            "anyOf".to_string(),
+            json!([
+                { "enum": values },
+                { "pattern": "^[Ww][Oo][Rr][Kk][Ss][Pp][Aa][Cc][Ee]:.+$" }
+            ]),
+        );
     }
     // The vocabulary and its workspace override live in the installed skill,
     // not in the advertised schema.
     tags.insert(
         "description".to_string(),
-        Value::String("Friction taxonomy tags.".to_string()),
+        Value::String("Taxonomy tags or workspace:<selector>.".to_string()),
     );
 }
 
@@ -333,10 +339,29 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
         let Some(description) = object.get("description").and_then(Value::as_str) else {
             continue;
         };
-        let slim = if hand_authored || family {
+        let slim = if tool_name.starts_with("orbit.agents.") && name == "until" {
+            "Window end: RFC 3339 instant or duration ago.".to_string()
+        } else if matches!(tool_name, "orbit.agents.scorecard" | "orbit.agents.show")
+            && name == "window"
+        {
+            "Period or count ending at until (default: 30d).".to_string()
+        } else if tool_name == "orbit.notice.post" && name == "evidence" {
+            "Up to 8 {type, value} evidence references.".to_string()
+        } else if tool_name.starts_with("orbit.agents.") && name == "min_support" {
+            "Minimum ranked support (default: 10).".to_string()
+        } else if hand_authored || family {
             cap_description(description, HAND_AUTHORED_PROPERTY_CAP)
         } else {
             advertised_other_property_description(description)
+        };
+        let slim = if !balanced_brackets(&slim)
+            || (!(matches!(tool_name, "orbit.agents.scorecard" | "orbit.agents.show")
+                && name == "window")
+                && partial_enum(&slim, object))
+        {
+            "See the schema for accepted values.".to_string()
+        } else {
+            slim
         };
         if slim != description {
             object.insert("description".to_string(), Value::String(slim));
@@ -367,14 +392,51 @@ pub(super) fn advertised_tool_description(tool_name: &str, description: &str) ->
 
 fn advertised_other_property_description(description: &str) -> String {
     let sentence = first_sentence(description);
-    let lower = sentence.to_ascii_lowercase();
-    if lower.contains("string or array")
-        || lower.contains("string or an array")
-        || lower.contains("comma-separated")
-    {
-        return "Array of strings.".to_string();
+    if sentence.chars().count() <= ADVERTISED_PROPERTY_CAP && balanced_brackets(sentence) {
+        sentence.to_string()
+    } else {
+        "See `orbit tool show` for details.".to_string()
     }
-    cap_description(description, ADVERTISED_PROPERTY_CAP)
+}
+
+fn balanced_brackets(text: &str) -> bool {
+    let mut stack = Vec::new();
+    for ch in text.chars() {
+        match ch {
+            '(' | '[' | '{' => stack.push(ch),
+            ')' | ']' | '}' => {
+                let expected = match ch {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                if stack.pop() != Some(expected) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    stack.is_empty()
+}
+
+fn partial_enum(description: &str, property: &JsonObject) -> bool {
+    let Some(values) = property
+        .get("enum")
+        .or_else(|| property.get("items").and_then(|v| v.get("enum")))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let words: Vec<_> = description
+        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_' && ch != '-')
+        .collect();
+    let count = values
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|value| words.contains(value))
+        .count();
+    count > 1 && count < values.len()
 }
 
 /// The sentence carrying a docs pointer (`references/…` or an installed
@@ -400,33 +462,56 @@ fn first_sentence(text: &str) -> &str {
 }
 
 /// Split on sentence-ending periods: a `.` followed by an uppercase letter,
-/// a digit or a backtick, so dotted names and abbreviations stay whole.
+/// a digit or a backtick, so dotted names, Latin abbreviations and parenthesized
+/// or code spans stay whole.
 fn split_sentences(text: &str) -> Vec<String> {
     let trimmed = text.trim();
     let mut sentences = Vec::new();
     let mut start = 0usize;
     let bytes = trimmed.as_bytes();
+    let mut brackets = Vec::new();
     let mut index = 0usize;
     while index < bytes.len() {
-        if bytes[index] == b'.' {
-            let mut next = index + 1;
-            while next < bytes.len() && bytes[next] == b' ' {
-                next += 1;
-            }
-            if next > index + 1
-                && next < bytes.len()
-                && (bytes[next].is_ascii_uppercase()
-                    || bytes[next].is_ascii_digit()
-                    || bytes[next] == b'`')
-            {
-                let sentence = trimmed[start..=index].trim();
-                if !sentence.is_empty() {
-                    sentences.push(sentence.to_string());
-                }
-                start = next;
-                index = next;
+        match bytes[index] {
+            // A code span is opaque: nothing inside it opens a bracket or ends a sentence.
+            b'`' => {
+                let run = backtick_run_len(bytes, index);
+                index = code_span_end(bytes, index).unwrap_or(index + run);
                 continue;
             }
+            b'(' | b'[' | b'{' => brackets.push(bytes[index]),
+            b')' | b']' | b'}' => {
+                let expected = match bytes[index] {
+                    b')' => b'(',
+                    b']' => b'[',
+                    _ => b'{',
+                };
+                if brackets.last() == Some(&expected) {
+                    brackets.pop();
+                }
+            }
+            b'.' if brackets.is_empty() => {
+                let mut next = index + 1;
+                while next < bytes.len() && bytes[next] == b' ' {
+                    next += 1;
+                }
+                if next > index + 1
+                    && next < bytes.len()
+                    && (bytes[next].is_ascii_uppercase()
+                        || bytes[next].is_ascii_digit()
+                        || bytes[next] == b'`')
+                    && !ends_with_abbreviation(&trimmed[..=index])
+                {
+                    let sentence = trimmed[start..=index].trim();
+                    if !sentence.is_empty() {
+                        sentences.push(sentence.to_string());
+                    }
+                    start = next;
+                    index = next;
+                    continue;
+                }
+            }
+            _ => {}
         }
         index += 1;
     }
@@ -437,12 +522,76 @@ fn split_sentences(text: &str) -> Vec<String> {
     sentences
 }
 
+/// Length of the backtick run starting at `start`.
+fn backtick_run_len(bytes: &[u8], start: usize) -> usize {
+    bytes[start..]
+        .iter()
+        .take_while(|&&byte| byte == b'`')
+        .count()
+}
+
+/// End (exclusive) of the code span that the backtick run at `open` starts.
+///
+/// As in CommonMark, only a run of the same length closes a span, so the
+/// two-backtick span in ``foo`bar`` holds one literal backtick. `None` when
+/// nothing closes it: the opening run is then literal text.
+fn code_span_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let run = backtick_run_len(bytes, open);
+    let mut index = open + run;
+    while index < bytes.len() {
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let len = backtick_run_len(bytes, index);
+        if len == run {
+            return Some(index + len);
+        }
+        index += len;
+    }
+    None
+}
+
+/// Whether `text` holds a backtick run that no run of the same length closes,
+/// so a cut at its end would leave a code span open.
+fn has_unclosed_backtick(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'`' {
+            index += 1;
+        } else if let Some(end) = code_span_end(bytes, index) {
+            index = end;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
+/// Latin abbreviations (`e.g.`, `i.e.`) introduce examples or clarifications and
+/// never terminate a sentence.
+fn ends_with_abbreviation(prefix: &str) -> bool {
+    let bytes = prefix.as_bytes();
+    if bytes.len() < 4 {
+        return false;
+    }
+    let tail = &bytes[bytes.len() - 4..];
+    if !(tail.eq_ignore_ascii_case(b"e.g.") || tail.eq_ignore_ascii_case(b"i.e.")) {
+        return false;
+    }
+    prefix[..bytes.len() - 4]
+        .chars()
+        .next_back()
+        .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '.')
+}
+
 fn is_complete_candidate(head: &str) -> bool {
     let candidate = head.trim().trim_end_matches([',', ';', ':']);
     if candidate.chars().count() < 10 {
         return false;
     }
-    if !candidate.matches('`').count().is_multiple_of(2) {
+    if has_unclosed_backtick(candidate) {
         return false;
     }
     let opens = candidate.matches('(').count();

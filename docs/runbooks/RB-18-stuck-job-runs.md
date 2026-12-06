@@ -78,7 +78,7 @@ settlements without the flag read as false; absence is not evidence of a pending
 Each settlement's typed `accounting` (`outcome`, `counts_as_failure`, `reason`) says how a
 failure scan counts it: `review_decision_hold`, `evidence_hold`, `operator_cancel`,
 `upgrade_paused` (reason `upgrade_quiesce`: an Orbit upgrade paused the leaf),
-`delivery_hold` (reason `delivery_stale_branch`: `worktree_setup` left a retained stale branch or the owner base checkout untouched for operator inspection), and `provider_limit_hold` (reason `provider_limit`: a provider release recorded a usage-limit root cause) and `policy_decision_hold` (reason `unresolved_policy_decision`: a failed `candidate` settlement whose recorded `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence; `counts_as_failure` is false) are held, while `failure`, `baseline_red` and legacy `unrecorded` settlements count. A pending flag on any
+`delivery_hold` (reason `delivery_stale_branch`: `worktree_setup` left a retained stale branch or the owner base checkout untouched for operator inspection), and `provider_limit_hold` (reason `provider_limit`: a provider release recorded a usage-limit root cause) and `policy_decision_hold` (reason `unresolved_policy_decision`: a failed `candidate` settlement whose recorded `task_blocked_by_agent` root parses as that blocker kind with nonempty evidence; `counts_as_failure` is false) and `baseline_red` (reason `baseline_red`: a `release` with `failure_class` `baseline_red` and `evidence` `baseline_red`; `counts_as_failure` is false) are held, while `failure` and legacy `unrecorded` settlements count. Baseline-red evidence on any other settlement (a failed one, or one with a missing or mismatched kind or class) is malformed and counts as a `failure`. A pending flag on any
 settlement other than a failed candidate stays a `failure` with reason
 `review_decision_pending_without_candidate_failure`. Accounting changes no claim or task.
 
@@ -312,10 +312,38 @@ worker; once it has, the two race to settle the run. A run interrupted with
   a short recorded duration alone does not establish an early interruption.
 
 ```text
-job run marked interrupted because recorded worker process is no longer alive (reason=process_not_found, pid=4242, pid_start_time=…); worker exit: no supervisor observed or recorded its exit status; worker scope 'orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope' was already gone: no unit result or counters remain (see `journalctl --user -u orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope`)
+job run marked interrupted because recorded worker process is no longer alive (reason=process_not_found, pid=4242, pid_start_time=…); worker exit: no supervisor observed or recorded its exit status; worker scope 'orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope' was already gone: no unit result or counters remain (see `journalctl --user -u orbit-worker-jrun-20261019-1515-c3-1a2b3c4d.scope`); stop disposition unknown: the worker recorded no stop evidence
 ```
 
-The clause names the exit. It does not decide which runs are finalized or when. A terminating signal sent by `systemd` (an operator shutdown, a service stop, or a scope stop), with no recorded memory or task-limit breach, settles `held` under `operator_stopped` when the exit row is available before finalization; that state is left out of failure counts. If stale-owner reconciliation finalizes before the exit row exists, it writes `interrupted` / `worker_terminated`, and a later `afterwards` clause does not rewrite that terminal state. A supervisor that finalizes a running worker's non-signal crash exit first writes `failed` without `worker_terminated`. Both crash outcomes count as failures. An unknown or unreadable sender, another command (including `orbit`), and a resource-limit breach also remain failures (`worker_resource_limit` when the scope records the breach).
+The clause names the exit. It does not decide which runs are finalized or when. A terminating signal sent by `systemd` (an operator shutdown, a service stop, or a scope stop), with no recorded memory or task-limit breach, settles `held` under `operator_stopped` when the exit row is available before finalization; that state is left out of failure counts. When no exit row exists, as when a reboot stops the submitting process together with its worker, the clause ends with the worker's stop disposition instead (see [Stop evidence without an exit row](#stop-evidence-without-an-exit-row)). If stale-owner reconciliation finalizes before the exit row exists and without valid stop evidence, it writes `interrupted` / `worker_terminated`, and a later `afterwards` clause does not rewrite that terminal state. A supervisor that finalizes a running worker's non-signal crash exit first writes `failed` without `worker_terminated`. Both crash outcomes count as failures. An unknown or unreadable sender, another command (including `orbit`), and a resource-limit breach also remain failures (`worker_resource_limit` when the scope records the breach).
+
+#### Stop evidence without an exit row
+
+A host shutdown signals the observer and its worker together, so nobody reaps the worker
+and no `pipeline.worker.exited` row is written. On Linux the worker therefore also
+creates `<run-id>.worker-stop` next to its log when it starts: a private (`0600`) regular
+file, never opened through a link and held on a close-on-exec descriptor that no step or
+provider inherits. Its first line binds it to the run id, the worker pid and that pid's
+start identity. When a SIGTERM, SIGINT or SIGHUP arrives from another process, the
+worker's handler appends the same sender line it writes to the log.
+
+Reconciliation reads that file only when no exit row exists. It settles `held` under
+`operator_stopped`, and keeps the candidate as below, only when every check passes:
+the file is this user's, private and bounded; the header names this run, its recorded pid
+and the same start identity; every line is well formed; the last signal line names that
+pid and a captured signal sent by `systemd` running as root or as this user; and a worker
+scope that still exists records no memory or task-limit breach. The clause then reads
+`stop evidence: host manager sent signal 15, sent by pid <pid> (uid <uid>, command
+'systemd') (exit time unobserved)`. The run waits for an explicit `orbit job resume`.
+
+Anything else stays `interrupted` / `worker_terminated` and says `stop disposition
+unknown: <reason>`: no file (as for a run that started before workers wrote one), a
+malformed file, another run, pid or start identity, another sender or uid, or an
+observed breach. The worker log's lines stay diagnostic: they never decide the
+disposition. The evidence carries no exit time, so the finish time stays detection
+time and the diagnostic keeps its `worker exit time unobserved` label. Evidence found
+after a run settled changes nothing: reconciliation reads only runs that are still
+`running`.
 
 #### Who sent the signal
 
@@ -960,11 +988,15 @@ reported with its exit: `orbit task update <task-id> --status backlog
 accept `discard_candidate`. That command records the discard, returns the task
 to `backlog` and closes the task's undelivered Orbit-authored pull requests. It
 is the equivalent route to a requeue's discard, without a recorded requeue
-decision. A blocked task's requeue carries the same discard (the dashboard's
-requeue, or `orbit task requeue <task-id> --discard-candidate`), so an
-operator without the CLI update route has one too. In the dashboard, a task
-with a published or retained candidate also offers **Discard candidate** in
-other open statuses. The dashboard requests `detail_candidate=true` for the open
+decision. An operator requeue carries the same discard across CLI, MCP, remote
+and dashboard (`orbit task requeue <task-id> --discard-candidate --reason ...`,
+`orbit.task.recover` action `requeue` with `discard_candidate: true`, or the
+dashboard's requeue), including for any other open task carrying a stopped
+published or retained candidate; terminal tasks (`done`/`archived`), live local
+runs, unsettled claims, and non-blocked tasks with no discardable candidate are
+refused without changing history. In the dashboard, a task
+with a published or retained candidate offers **Discard candidate** in
+open statuses by requesting `detail_candidate=true` for the open
 task. Its detail then reports `published_candidate` when the evidence can be read.
 Confirm the consequences and enter a reason. The action
 records the dashboard actor and reason, discards the candidate, closes its
@@ -1005,14 +1037,22 @@ next run's `candidate_resume` authenticates. Otherwise it blocks the task
 instead of admitting a successor that would fail before implementation: the
 diagnosis names the failed predicate, and a `final_recovery_unresumable_publication`
 history entry records it as `reason` (`source_machine`, `task_machine`,
-`claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind` or
-`local_identity_missing`). Discard the candidate
+`claimed_input`, `task_set`, `local_pull`, `execution_claim`, `job_kind`,
+`local_identity_missing` or `pr_checkpoint_missing`). For the identity
+refusals, discard the candidate
 (`orbit task update <task-id> --status backlog --discard-candidate`) so the
 next run implements fresh, or use explicit source repair. Owner-source
-identity refusals end with the same reason code, except
+refusals end with the same reason code, except
 `local_identity_missing`, which keeps the retained `source repair refused:
 local identity missing` refusal. That block is the requeue guard and is
-unchanged. A later `candidate_resume` that still meets an operator-decision
+unchanged. `pr_checkpoint_missing` means the run pushed without an
+authenticated successful `pr_open` checkpoint, so the successor has no
+authenticated pull request to adopt. For an initial publication without
+inherited source-repair input, discard the candidate and retry fresh; explicit
+source repair cannot admit it. The failed-open exception is limited to a
+failed `pr_open` whose failed source already carries operator source-repair
+input and whose failed attempt is authenticated. It does not widen source-
+repair admission. A later `candidate_resume` that still meets an operator-decision
 refusal (no unique requeue binding, a publication that predates the current
 binding, a pushed head that is not the reviewed publication head, a retained
 local branch that moved, a source that is not an exact
@@ -1226,7 +1266,15 @@ commit, preparation, synchronization, review corrections, push and PR
 checkpoints must authenticate the published head P and candidate. The origin
 repository and current open, unmerged PR must match the bound identity; the
 remote branch and PR must name the bound branch and both heads must equal P
-exactly, with automatic merge disabled. Normally the retained local branch
+exactly, with automatic merge disabled, unless explicit operator source repair
+authenticates a **base-only merge** commit M on the remote branch and PR head
+(two-parent merge with first parent P, second parent an advancing commit on the
+first-parent lineage of `origin/<base_branch>`, exact clean merge tree equal to
+`git merge-tree --write-tree --no-messages P M^2`, unchanged task specification
+and no discard since the source started). For a verified base-only merge,
+`binding.head_sha` is M (the remote lease), `binding.candidate_head_sha` is P,
+`binding.base_only_merge` binds `(P, M^2, M^{tree})`, and the local branch must
+be at P or M. Normally the retained local branch
 also points to P. It may instead
 point to an unpublished candidate tip T when the source run's current
 host-certified clean base-chase checkpoints form an unambiguous chain from P
@@ -1239,13 +1287,13 @@ its edits (below) or discard them.
 
 The lineage check is separate from the publication checks above, and it runs
 first. Every newer execution of the task must be an acknowledged replacement: a
-conclusively stopped, cancelled or owner-local failed run (a failed one with a
-settled final recovery). For an inline
+conclusively stopped, cancelled, failed-before-source (with settled final
+recovery) or held-before-source owner-local run. For an inline
 publication, a completion retry whose publication checkpoints match the original
 is also acknowledged. The task must be bound to the newest of them. A
-footprint-held run is `held`, so it is not an acknowledged replacement, and its
-recommitted `commit` checkpoint does not match the original for a completion
-retry either. Inspection therefore refuses before the branch is bound, and the
+footprint-held run passed candidate adoption and recorded its own `commit`
+checkpoint, so it is neither a held-before-source replacement nor a matching
+completion retry. Inspection therefore refuses before the branch is bound, and the
 identical-tree recommit is not an input here. The next ordinary delivery adopts
 it instead (see *A cancelled published source repair*).
 
@@ -1710,14 +1758,19 @@ no commit, push, PR or landing-push checkpoint, step or step-start audit row.
 Gate and auto-dispatch wrappers are not bindings and are skipped. A run is
 either:
 
-- **cancelled**. Its retained files are left intact; or
+- **cancelled**. Its retained files are left intact;
 - **failed before producing source**, with a settled final recovery
   (escalated or requeued). It stopped at or before candidate adoption: no step
   after `resume_candidate` has a state or a step-start audit row, adoption did
-  not succeed, its failure handoff (if any) recorded `no_candidate`, and its
-  retained worktree has no uncommitted changes. A failed run that reached
-  implementation or left work behind is a resume candidate; resume or discard
-  it explicitly instead.
+  not succeed or record output, its failure handoff (if any) recorded
+  `no_candidate`, and its retained worktree has no uncommitted changes. A failed
+  run that reached implementation or left work behind is a resume candidate;
+  resume or discard it explicitly instead; or
+- **held before producing source**. It conclusively stopped `held` at or before
+  candidate adoption under the same pre-adoption, audit, no-handoff and clean
+  worktree guards without running final recovery. A held run that passed
+  candidate adoption (such as a footprint-held run) or left uncommitted work is
+  still refused; its receipts and historical run state are never edited.
 
 Missing, live, foreign, claimed, unsettled or candidate-producing runs anywhere
 in that chain refuse inspection, as does a publishing run older than the
@@ -2147,8 +2200,8 @@ An operator attempting to recover a held or blocked delivery may meet two common
   orbit task requeue <task-id> --discard-candidate --reason '<reason for fresh run>'
   ```
   (or `orbit task update <task-id> --status backlog --discard-candidate`).
-- **A task in `review` cannot be requeued:**
-  `orbit task requeue` accepts only tasks currently in `blocked` status (`only a blocked task can be requeued; <task-id> is review`).
+- **A task in `review` cannot be requeued without discarding:**
+  `orbit task requeue` without `--discard-candidate` accepts only tasks currently in `blocked` status (`only a blocked task can be requeued; <task-id> is review`).
   When the task's published candidate is unchanged and its PR is open at the
   recorded head with every required check green (or zero required checks
   confirmed by the forge), return it to `backlog` with
@@ -2156,11 +2209,9 @@ An operator attempting to recover a held or blocked delivery may meet two common
   publication.
   To continue editing a held run's published candidate, use
   [explicit source repair](#repair-a-held-runs-published-candidate).
-  To retire the candidate and implement afresh, move the task to `backlog` with
-  `--discard-candidate`.
-  ```bash
-  orbit task update <task-id> --status backlog --discard-candidate
-  ```
+  To retire the stopped candidate and implement afresh, discard it with
+  `orbit task requeue <task-id> --discard-candidate --reason '<reason>'` (or
+  move the task to `backlog` with `orbit task update <task-id> --status backlog --discard-candidate`).
   This discards the preserved candidate, closes any unmerged Orbit pull request, and returns
   the task to `backlog` for fresh execution. If no live run watches the pull request, see
   also [A conflicting or red pull request no run is watching](#a-conflicting-or-red-pull-request-no-run-is-watching).
@@ -2321,7 +2372,8 @@ but a later run may try the same head and blocker while budget remains.
 
 **A held `auto_fix_stopped` task.** The stopped leaf is `held`, not failed, so
 `orbit task update <id> --status backlog` refuses it (`is held, not a conclusively
-stopped failed delivery`), and `orbit task requeue` takes only a blocked task.
+stopped failed delivery`), and `orbit task requeue` without `--discard-candidate`
+takes only a blocked task.
 `orbit run cancel` does not stop a held run: it emits both
 `pipeline.run.cancel.requested` and `pipeline.run.cancel.completed` audit
 records with the same `request_id`. The completion record reports
@@ -2570,6 +2622,11 @@ settlement starts no work, so another task's execution claim on the same files d
 not refuse it. The task's other open Orbit pull requests close as on any landing.
 `orbit task settle-merged <task-id>` names the reason a task does not settle, such
 as its own live claim or no merge into its target branch.
+When reviewer validation cannot authenticate the published head, the refusal
+names the missing evidence or the reviewed and expected published heads. Inspect
+the delivery's review and validation records before resolving the discrepancy;
+settlement never accepts a different reviewed head. Once the evidence is resolved,
+run `orbit task settle-merged <task-id>` again in the owning workspace.
 
 ### A delivered pull request whose checks passed and nobody is left to merge it
 

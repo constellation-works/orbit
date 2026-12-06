@@ -285,9 +285,12 @@ fn build_toolset_not_enabled(
         Some(role) => format!("this server's '{role}' MCP role does not enable it"),
         None => "this server does not enable it".to_string(),
     };
+    // The prose names the tool as `tools/call` takes it; the structured
+    // `tool` field and the CLI example keep the canonical spelling.
+    let advertised = mcp_advertised_tool_name(tool);
     let subject = match action {
-        Some(action) => format!("action '{action}' of tool '{tool}'"),
-        None => format!("tool '{tool}'"),
+        Some(action) => format!("action '{action}' of tool '{advertised}'"),
+        None => format!("tool '{advertised}'"),
     };
     let enable_clause = if role_names.is_empty() {
         format!(

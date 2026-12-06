@@ -11,8 +11,17 @@ and entry points live in [`docs/architecture/`](docs/architecture/README.md), on
 crate; design intent lives in `docs/design/`. Add crate detail there, not here.
 
 Orbit is a Rust workspace of layered crates. **Lower layers never depend on higher ones.**
-[`scripts/check-dependency-direction.sh`](scripts/check-dependency-direction.sh) enforces every
-crate edge, so a new edge means updating that script and the table below in the same PR.
+[`scripts/check-dependency-direction.sh`](scripts/check-dependency-direction.sh) reads Cargo
+metadata and enforces manifest-declared `orbit-*` dependency rows from workspace crates. A new
+Cargo dependency means updating that script and the table below in the same PR. The guard does
+not inspect Rust compile-time asset reads: `orbit-runtime` embeds Core-owned tag instructions,
+activity definitions and job workflows from `crates/orbit-core/assets/` in
+[`crates/orbit-runtime/src/host/exec/assets.rs`](crates/orbit-runtime/src/host/exec/assets.rs)
+(the catalog's canonical location is documented in
+[`crates/orbit-runtime/AGENTS.md`](crates/orbit-runtime/AGENTS.md)); `orbit-mcp` inlines Web-owned
+`marked.umd.js` and `purify.min.js` from `crates/orbit-web/assets/dashboard/vendor/` in
+[`crates/orbit-mcp/src/adapter/presentation.rs`](crates/orbit-mcp/src/adapter/presentation.rs),
+which Web also embeds in [`crates/orbit-web/src/assets.rs`](crates/orbit-web/src/assets.rs).
 [`scripts/check-architecture-map.py`](scripts/check-architecture-map.py) enforces STD-02 §R43:
 every workspace crate appears in the table below, every top-level module appears in its crate
 page's `## Ownership by module` section, every code-formatted repository path exists, and every
@@ -50,7 +59,7 @@ its serde shapes are persisted contracts.
 | [`orbit-tools`](docs/architecture/orbit-tools.md) | internal | Built-in and external tool registry, plugin tool loading/execution, MCP tool rules, and the `gh` CLI contract. | common, exec, policy, types (dev: tools) |
 | [`orbit-agent`](docs/architecture/orbit-agent.md) | internal | Provider CLI runtimes, request/response projections, and redacted audit blob sinks. | common, types |
 | [`orbit-clock`](docs/architecture/orbit-clock.md) | internal | Host sweep clock (`clock.toml`, launchd/systemd templates, install, pause/resume, cadence, convergence, and health). | common |
-| [`orbit-automation`](docs/architecture/orbit-automation.md) | internal | Deterministic scheduling domain for routines, auto-tasks, CEL condition triggers, delivery/review rules, and state checkpoints. | clock, common, store, types |
+| [`orbit-automation`](docs/architecture/orbit-automation.md) | internal | Deterministic scheduling domain for routines, auto-tasks, CEL condition triggers, delivery/review rules, and state checkpoints. | common, store, types |
 | [`orbit-engine`](docs/architecture/orbit-engine.md) | internal | Activity/job execution engine, template/condition evaluation, sandboxed provider dispatch, and deterministic VCS/PR automation actions. | agent, common, exec, store, tools, types (dev: engine) |
 | [`orbit-runtime`](docs/architecture/orbit-runtime.md) | internal | Runtime kernel (`RuntimeKernel`), stores, event bus, audit, reservations, plugin host, host probes, and tool execution below application use cases. | common, config, engine, exec, policy, search, store, tools, types (dev: runtime) |
 | [`orbit-mcp`](docs/architecture/orbit-mcp.md) | internal | Model Context Protocol transport over rmcp (stdio, TCP listener, SSH proxy, federated mux, toolsets, and presentation). | common, registry, tools, types (dev: mcp) |
@@ -86,7 +95,7 @@ Edge rules the guard enforces beyond the table:
 Inside `orbit-store`, `crates/orbit-store/src/driver/file` and `crates/orbit-store/src/driver/sqlite` are private, implement one technology
 each and never import each other; SQLite writer connections stay private to their driver. Record shapes live in `contract` and concrete records live in `repository`. Only `boundary`
 sequences writes across the canonical task files, the registry index and host reservations.
-The `migrate` layer runs import, export, repair and layout upgrades, and `compose` builds the stores. The same
+The `migrate` layer runs import, export, repair and layout upgrades, and each store type provides its constructors. The same
 guard enforces these arrows; see [orbit-store](docs/architecture/orbit-store.md).
 
 ## Stability tiers

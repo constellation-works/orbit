@@ -6,6 +6,7 @@
 //! `gemini` declares no `inspection_args`.
 
 use chrono::Utc;
+use orbit_core::app::task;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_engine::Dispatch;
@@ -352,7 +353,7 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
         )
         .unwrap();
 
-    let row = fx.runtime.get_task_row(&task).unwrap();
+    let row = task::get_task_row(&fx.runtime, &task).unwrap();
     let eligibility = orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &row)
         .unwrap()
         .expect("the detail readout stays up");
@@ -371,7 +372,7 @@ fn unreadable_pilot_comments_are_not_reported_as_not_held() {
     );
 
     let plain = proposed_task(&fx, "A proposed task with no pilot warning");
-    let plain_row = fx.runtime.get_task_row(&plain).unwrap();
+    let plain_row = task::get_task_row(&fx.runtime, &plain).unwrap();
     assert!(
         orbit_core::app::run::escalation_triage_eligibility_json(&fx.runtime, &plain_row)
             .unwrap()

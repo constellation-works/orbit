@@ -3,40 +3,225 @@
 //! release evidence; transient failures still release within a per-task budget.
 
 use orbit_core::app::run::JobRunCancelOutcome;
-use orbit_engine::Dispatch;
-use orbit_engine::HostEnvironment;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
+use orbit_core::app::task;
 use orbit_core::unit::distributed::{
-    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PullCrewWindow,
+    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationReport, LeafHydrationRequest,
+    LeafSettlement, PullCrewWindow,
 };
+use orbit_engine::{Dispatch, DispatchError, HostEnvironment};
 use orbit_store::contract::ClaimSettlementKind;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedHold, ClaimFailureClass, CrewExclusion,
-    CrewExclusionSource, FORGE_UNAVAILABLE_ERROR_CODE, ForgeUnavailableHold,
-    PROVIDER_FAILURE_HOLD_EVENT, ProviderFailureClass, ProviderFailureHold,
+    CrewExclusionSource, DeliveryRefusal, FORGE_UNAVAILABLE_ERROR_CODE, ForgeUnavailableHold,
+    PROVIDER_FAILURE_HOLD_EVENT, ProviderFailureClass, ProviderFailureHold, StepFailureCode,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
 /// The candidate branch and head the claimed leaves below commit.
 const BRANCH: &str = "orbit/claimed-candidate";
+
 const HEAD: &str = "c0ffee0000000000000000000000000000000001";
+
 /// The error a `claude` leaf fails with when its provider refuses the login.
 const UNAUTHORIZED: &str =
     "[provider_unavailable] claude provider authentication failure (HTTP 401)";
 
-/// Record `outputs` as the steps `leaf` completed, the way its pipeline
-/// state holds them when it stops.
-fn leaf_completed(pair: &Pair, leaf: &str, outputs: Value) {
+const CODEX_CREWS: &str = "\
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.luna]
+provider = \"codex\"
+model = \"gpt-luna\"
+";
+
+const CLAUDE_OPUS: &str = "[crews.opus]\nprovider = \"claude\"\nmodel = \"claude-opus\"\n";
+
+const WORKTREE_JOB_YAML: &str = r#"schemaVersion: 2
+kind: Job
+metadata:
+  name: task_claimed_pr_pipeline
+spec:
+  state: enabled
+  steps:
+    - id: worktree
+      target: activity:worktree_setup
+      retry:
+        max_attempts: 4
+        initial_backoff_ms: 10
+        backoff_cap_ms: 50
+        backoff_strategy: exponential
+      default_input:
+        task_ids: "{{ input.task_ids }}"
+        base: "{{ input.base_branch }}"
+        base_sync: "{{ input.base_sync }}"
+        dependency_delivery: ignore
+"#;
+
+/// An operator's read of one follower run record, through the follower's own
+/// `orbit.workflow.run.observe`; `alter` stands in for a follower that answers
+/// otherwise.
+type Alter<'a> = Box<dyn Fn(&str, Value) -> Result<Value, OrbitError> + 'a>;
+
+struct FollowerShow<'a> {
+    pair: &'a Pair,
+    alter: Alter<'a>,
+    asked: std::cell::RefCell<Vec<(String, String)>>,
+}
+
+impl<'a> FollowerShow<'a> {
+    fn new(pair: &'a Pair) -> Self {
+        Self::altered(pair, |_, answer| Ok(answer))
+    }
+
+    fn altered(
+        pair: &'a Pair,
+        alter: impl Fn(&str, Value) -> Result<Value, OrbitError> + 'a,
+    ) -> Self {
+        Self {
+            pair,
+            alter: Box::new(alter),
+            asked: Default::default(),
+        }
+    }
+
+    /// A follower that answers as it does, except `edit` rewrites the answer
+    /// about its drain run (`of_drain`) or about a leaf run (otherwise).
+    fn edited(pair: &'a Pair, of_drain: bool, edit: fn(&mut Value)) -> Self {
+        Self::altered(pair, move |_, mut answer| {
+            if (answer["job_id"] == "workspace_pull_pipeline") == of_drain {
+                edit(&mut answer);
+            }
+            Ok(answer)
+        })
+    }
+}
+
+impl FollowerRunObserver for FollowerShow<'_> {
+    fn observe_run(&self, machine_id: &str, run_id: &str) -> Result<Value, OrbitError> {
+        self.asked
+            .borrow_mut()
+            .push((machine_id.to_string(), run_id.to_string()));
+        let mut answer = observe_run_tool(&self.pair.follower, run_id, true)?;
+        // The fixture's drain run is created without its input and host; a
+        // real one records the destination it pulls from and where it ran.
+        if answer["job_id"] == "workspace_pull_pipeline" {
+            answer["input"] = json!({"destination": self.pair.destination});
+            answer["executed_on"] = json!({"machine_id": self.pair.wire.caller});
+        }
+        (self.alter)(run_id, answer)
+    }
+}
+
+struct Unreachable;
+
+impl OwnerCoordinator for Unreachable {
+    fn call(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
+        Err(OrbitError::UnreachableDestination(
+            "ssh: connect to host owner port 22: Connection timed out".into(),
+        ))
+    }
+}
+
+/// Shared owner/follower fixture holding one running claimed leaf and its task.
+struct Claimed {
+    pair: Pair,
+    drain: String,
+    leaf: String,
+    task: String,
+}
+
+impl Claimed {
+    fn on(crews: &[Option<&str>]) -> Self {
+        let pair = Pair::with_crews(crews);
+        let drain = pair.run_drain();
+        let leaf = pair.running_leaf(&drain, 1);
+        let task = pair.claimed_task(&leaf);
+        Self {
+            pair,
+            drain,
+            leaf,
+            task,
+        }
+    }
+
+    fn sol() -> Self {
+        Self::on(&[Some("sol")])
+    }
+
+    fn completed(crews: &[Option<&str>], outputs: Value) -> Self {
+        let fx = Self::on(crews);
+        leaf_completed(&fx.pair, &fx.leaf, outputs);
+        fx
+    }
+
+    fn fail_settle(&self, error: &str) -> Value {
+        fail_and_settle(&self.pair, &self.drain, &self.leaf, error)
+    }
+
+    fn settle(&self) -> Value {
+        settle_only(&self.pair, &self.drain)
+    }
+
+    fn end_settle(
+        &self,
+        step: (usize, &str),
+        state: JobRunState,
+        code: Option<&str>,
+        message: String,
+    ) -> Value {
+        end_and_settle(
+            &self.pair,
+            &self.drain,
+            &self.leaf,
+            step,
+            state,
+            code,
+            message,
+        )
+    }
+
+    fn settlement(&self) -> Value {
+        settlement_of(&self.pair, &self.leaf)
+    }
+
+    fn only_settlement(&self) -> LeafSettlement {
+        only_settlement(&self.pair)
+    }
+
+    fn status(&self) -> String {
+        self.pair.owner_status(&self.task)
+    }
+
+    fn phase(&self) -> Value {
+        self.pair.owner_claim_for_leaf(&self.leaf)["claim"]["phase"].clone()
+    }
+
+    fn bound(&self, route: Arc<dyn OwnerCoordinator>) -> OrbitRuntime {
+        bound_to(&self.pair.follower, &self.pair, &self.leaf, route)
+    }
+}
+
+fn edit_run_state(pair: &Pair, leaf: &str, edit: impl FnOnce(&mut PipelineState)) {
     let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
         .unwrap()
         .expect("the leaf's pipeline state");
-    for (step, output) in outputs.as_object().expect("step outputs") {
-        state.pipeline[step] = output.clone();
-    }
+    edit(&mut state);
     orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+}
+
+/// Record `outputs` as the steps `leaf` completed, the way its pipeline
+/// state holds them when it stops.
+fn leaf_completed(pair: &Pair, leaf: &str, outputs: Value) {
+    edit_run_state(pair, leaf, |state| {
+        for (step, output) in outputs.as_object().expect("step outputs") {
+            state.pipeline[step] = output.clone();
+        }
+    });
 }
 
 /// What a claimed PR leaf's steps leave once its candidate is committed and
@@ -48,11 +233,17 @@ fn prepared() -> Value {
     })
 }
 
+fn synchronized() -> Value {
+    let mut outputs = prepared();
+    outputs["sync_base"] =
+        json!({"head": BRANCH, "head_sha": HEAD, "base": "main", "base_sha": "b0"});
+    outputs
+}
+
 /// [`prepared`] and what a leaf leaves once it has pushed its branch and
 /// opened pull request 42, with its before-landing review admitted.
 fn pushed() -> Value {
-    let mut outputs = prepared();
-    outputs["sync_base"] = json!({"head": BRANCH, "head_sha": HEAD});
+    let mut outputs = synchronized();
     outputs["review_gate_admit"] = json!({"applies": false});
     outputs["review_gate_settle"] = json!({"applies": false});
     outputs["validate"] = json!({"decision": "passed"});
@@ -86,6 +277,40 @@ fn settlement_of(pair: &Pair, leaf: &str) -> Value {
         .expect("the leaf's settlement was delivered")
 }
 
+fn settlements(pair: &Pair) -> Vec<LeafSettlement> {
+    orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap()
+}
+
+#[track_caller]
+fn only_settlement(pair: &Pair) -> LeafSettlement {
+    let items = settlements(pair);
+    let [settlement] = items.as_slice() else {
+        panic!("one settled claim: {items:?}");
+    };
+    settlement.clone()
+}
+
+#[track_caller]
+fn assert_acct(record: &LeafSettlement, outcome: &str, counts: bool, reason: &str, ctx: &str) {
+    assert_eq!(
+        serde_json::to_value(record).unwrap()["accounting"],
+        json!({"outcome": outcome, "counts_as_failure": counts, "reason": reason}),
+        "{ctx}"
+    );
+}
+
+fn pull_failure_class(pair: &Pair, leaf: &str) -> Option<ClaimFailureClass> {
+    orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, leaf)
+        .unwrap()
+        .expect("claimed leaf")
+        .failure_class
+}
+
+fn owner_sql(pair: &Pair, sql: &str) -> usize {
+    let conn = pair.wire.owner.sqlite_store().unwrap().connection();
+    conn.lock().unwrap().execute(sql, ()).unwrap()
+}
+
 /// A pass that only settles: its window is over, so it requests no claim.
 fn settle_only(pair: &Pair, drain: &str) -> Value {
     pair.pass_over(drain, json!({"window_expired": true}))
@@ -95,21 +320,6 @@ fn settle_only(pair: &Pair, drain: &str) -> Value {
 fn fail_and_settle(pair: &Pair, drain: &str, leaf: &str, error: &str) -> Value {
     pair.leaf_fails_with(leaf, error);
     settle_only(pair, drain)
-}
-
-/// An owner with one backlog task per entry of `crews`, and a fresh drain
-/// whose launched leaf claimed the first: the pair, drain, leaf and task.
-fn claimed_on(crews: &[Option<&str>]) -> (Pair, String, String, String) {
-    let pair = Pair::with_crews(crews);
-    let drain = pair.run_drain();
-    let leaf = pair.running_leaf(&drain, 1);
-    let task = pair.claimed_task(&leaf);
-    (pair, drain, leaf, task)
-}
-
-/// [`claimed_on`] for one task on the `sol` crew.
-fn claimed_sol() -> (Pair, String, String, String) {
-    claimed_on(&[Some("sol")])
 }
 
 /// The branch and head the claim of `leaf` carries to resume, if it carries one.
@@ -122,11 +332,61 @@ fn kept_candidate(pair: &Pair, leaf: &str) -> Option<(String, String)> {
 }
 
 /// `leaf`'s claim resumes the candidate [`prepared`] committed.
+#[track_caller]
 fn assert_resumes_candidate(pair: &Pair, leaf: &str, context: &str) {
     assert_eq!(
         kept_candidate(pair, leaf),
         Some((BRANCH.into(), HEAD.into())),
         "{context}: the claim carries the kept candidate"
+    );
+}
+
+#[track_caller]
+fn assert_pull_resumes(pair: &Pair, drain: &str, task: &str, ctx: &str) -> String {
+    let next = pair.running_leaf(drain, 1);
+    assert_eq!(pair.claimed_task(&next), task, "{ctx}: pulled again");
+    assert_resumes_candidate(pair, &next, ctx);
+    next
+}
+
+#[track_caller]
+fn assert_candidate(
+    cand: &Value,
+    step: Option<&str>,
+    published: Option<bool>,
+    pr: Option<&str>,
+    ctx: &str,
+) {
+    assert_eq!(cand["branch"], BRANCH, "{ctx}: {cand}");
+    assert_eq!(cand["head_sha"], HEAD, "{ctx}: {cand}");
+    if let Some(step_id) = step {
+        assert_eq!(cand["failed_step_id"], step_id, "{ctx}: {cand}");
+    }
+    if let Some(flag) = published {
+        assert_eq!(cand["published"], flag, "{ctx}: {cand}");
+    }
+    if let Some(num) = pr {
+        assert_eq!(cand["pull_request"], num, "{ctx}: {cand}");
+    }
+}
+
+#[track_caller]
+fn assert_calm(pair: &Pair, drain: &str, ctx: &str) {
+    assert_eq!(sol_exclusion(pair, drain), None, "{ctx}: crew kept");
+    assert_eq!(
+        window(pair, drain).host_suppressed,
+        None,
+        "{ctx}: host kept"
+    );
+}
+
+#[track_caller]
+fn assert_no_blocked_recovery(pair: &Pair, ctx: &str) {
+    assert!(
+        task::blocked_recovery_view(&pair.wire.owner, Utc::now())
+            .unwrap()
+            .is_empty(),
+        "{ctx}"
     );
 }
 
@@ -165,15 +425,16 @@ fn cancel_leaf(pair: &Pair, leaf: &str, reason: &str, block: bool) {
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled, "{cancel:?}");
 }
 
-/// End `leaf` at its `step_index`th step, activity `target`, in `state`.
-fn end_leaf_at(
+/// End `leaf` at its `step_index`th step, activity `target`, in `state` and settle once.
+fn end_and_settle(
     pair: &Pair,
+    drain: &str,
     leaf: &str,
     (step_index, target): (usize, &str),
     state: JobRunState,
     error_code: Option<&str>,
     message: String,
-) {
+) -> Value {
     let now = Utc::now();
     pair.follower_jobs
         .complete_job_run_step(
@@ -197,6 +458,7 @@ fn end_leaf_at(
     pair.follower_jobs
         .finalize_job_run(leaf, state, now, None)
         .unwrap();
+    settle_only(pair, drain)
 }
 
 /// `runtime` bound to `leaf`'s claim, as the leaf's worker is, calling the
@@ -226,6 +488,69 @@ fn bound_to(
         .unwrap()
 }
 
+fn git_head(repo: &Path, rev: &str) -> String {
+    git(repo, &["rev-parse", rev]).trim().to_string()
+}
+
+fn commit_file(repo: &Path, file: &str, content: &str, msg: &str) -> String {
+    std::fs::write(repo.join(file), content).unwrap();
+    git(repo, &["add", file]);
+    git(repo, &["commit", "-q", "-m", msg]);
+    git_head(repo, "HEAD")
+}
+
+fn det_action(runtime: &OrbitRuntime, name: &str, input: &Value) -> Result<Value, OrbitError> {
+    orbit_engine::execute_deterministic_action(
+        &orbit_core::test_support::EngineHost::new(runtime),
+        name,
+        &json!({}),
+        input,
+        false,
+        &std::collections::HashMap::new(),
+        None,
+    )
+}
+
+fn run_det(runtime: &OrbitRuntime, name: &str, input: &Value) -> Value {
+    orbit_core::test_support::EngineHost::new(runtime)
+        .run_deterministic(name, &json!({}), input, ToolContext::default())
+        .unwrap()
+}
+
+fn observe_run_tool(
+    runtime: &OrbitRuntime,
+    run_id: &str,
+    operator: bool,
+) -> Result<Value, OrbitError> {
+    let caps = if operator {
+        BTreeSet::from([McpCapability::Operator])
+    } else {
+        BTreeSet::new()
+    };
+    orbit_core::test_support::EngineHost::new(runtime).run_tool_with_context(
+        "orbit.workflow.run.observe",
+        json!({"id": run_id}),
+        ToolContext {
+            session_context: ToolSessionContext {
+                effective_capabilities: caps,
+                ..ToolSessionContext::default()
+            },
+            ..ToolContext::default()
+        },
+    )
+}
+
+fn baseline_hold(base_sha: &str, command: &str) -> BaselineRedHold {
+    BaselineRedHold {
+        base_ref: "main".into(),
+        base_sha: base_sha.into(),
+        command: command.into(),
+        run_id: String::new(),
+        selection: None,
+        failures: Default::default(),
+    }
+}
+
 /// ORB-14717: settle the actual handoff fetch error as the last failed
 /// step of a claimed leaf. A timeout releases finished work; an unknown
 /// remote ref retains the existing candidate failure and blocks the task.
@@ -234,24 +559,13 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
         let leaf = super::claimed_review::ReviewedLeaf::admit();
         let pair = &leaf.pair;
         let repo = &pair.follower_repo;
-        let action = |name: &str, input: &Value| {
-            orbit_engine::execute_deterministic_action(
-                &orbit_core::test_support::EngineHost::new(&leaf.bound),
-                name,
-                &json!({}),
-                input,
-                false,
-                &std::collections::HashMap::new(),
-                None,
-            )
-        };
         let mut input = json!({
             "workspace_path": repo,
             "base_sync": "local",
             "base_sha": leaf.base.commit,
             "pull_request": "7",
         });
-        let validated = action("claim_validate", &input).unwrap();
+        let validated = det_action(&leaf.bound, "claim_validate", &input).unwrap();
         input["candidate"] = validated["candidate"].clone();
         input["validation"] = validated["validation"].clone();
         input["base_sync"] = json!("remote");
@@ -274,7 +588,7 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
                 &["remote", "set-url", "origin", remote.to_str().unwrap()],
             );
         }
-        let error = action("claim_handoff", &input)
+        let error = det_action(&leaf.bound, "claim_handoff", &input)
             .expect_err("the final fetch cannot resolve the remote base")
             .to_string();
         assert!(
@@ -285,7 +599,7 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
             }),
             "{error}"
         );
-        let head = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
+        let head = git_head(repo, "HEAD");
         leaf_completed(
             pair,
             &leaf.leaf,
@@ -297,29 +611,26 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
                 "pin_validation": validated,
             }),
         );
-        let job = orbit_engine::activity_job::load_job_asset(
-            &std::fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("assets/jobs/task_claimed_pr_pipeline.yaml"),
-            )
-            .unwrap(),
-        )
-        .unwrap()
-        .spec;
+        let job_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_claimed_pr_pipeline.yaml");
+        let job =
+            orbit_engine::activity_job::load_job_asset(&std::fs::read_to_string(job_path).unwrap())
+                .unwrap()
+                .spec;
         let step_index = job
             .steps
             .iter()
             .position(|step| step.id == "handoff")
             .unwrap();
-        end_leaf_at(
+        let pass = end_and_settle(
             pair,
+            &leaf.drain,
             &leaf.leaf,
             (step_index, "claim_handoff"),
             JobRunState::Failed,
             None,
             error,
         );
-        let pass = settle_only(pair, &leaf.drain);
         let settlement = settlement_of(pair, &leaf.leaf);
         let (kind, class, status) = if timeout {
             ("Release", "transient", "backlog")
@@ -336,11 +647,7 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
         );
         assert_eq!(pair.owner_status(&leaf.task), status, "{pass}");
         assert_eq!(
-            orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf.leaf)
-                .unwrap()
-                .unwrap()
-                .failure_class
-                .map(|class| class.as_str()),
+            pull_failure_class(pair, &leaf.leaf).map(|cls| cls.as_str()),
             Some(class)
         );
     }
@@ -356,16 +663,19 @@ fn released(
     class: &str,
     progress: impl Fn(&Pair, &str),
 ) -> (Pair, String, Value) {
-    let (pair, drain, leaf, task) = claimed_on(crews);
-    assert_eq!(task, pair.tasks[0], "the `sol` task is claimed first");
-    progress(&pair, &leaf);
-    let pass = fail_and_settle(&pair, &drain, &leaf, error);
-    assert_eq!(pair.owner_status(&task), "backlog", "{pass}");
+    let ctx = Claimed::on(crews);
+    assert_eq!(
+        ctx.task, ctx.pair.tasks[0],
+        "the `sol` task is claimed first"
+    );
+    progress(&ctx.pair, &ctx.leaf);
+    let pass = ctx.fail_settle(error);
+    assert_eq!(ctx.status(), "backlog", "{pass}");
     assert_eq!(
         pass["consecutive_failures"], 0,
         "a release is no failure: {pass}"
     );
-    let release = &settlement_of(&pair, &leaf)["Release"];
+    let release = &ctx.settlement()["Release"];
     assert_eq!(release["failure"]["class"], class, "{release}");
     assert_eq!(release["failure"]["crew"], "sol", "{release}");
     assert!(
@@ -374,24 +684,18 @@ fn released(
             .is_some_and(|reason| !reason.contains("[") && !reason.is_empty()),
         "the reason quotes the error without Orbit's marker: {release}"
     );
-    assert_eq!(
-        pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
-        "revoked"
-    );
+    assert_eq!(ctx.phase(), "revoked");
     assert!(
-        comments_of(&pair.owner_task(&task)).contains(class),
+        comments_of(&ctx.pair.owner_task(&ctx.task)).contains(class),
         "the release comment names the class: {}",
-        pair.owner_task(&task)
+        ctx.pair.owner_task(&ctx.task)
     );
-    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
-        .unwrap()
-        .expect("claimed leaf");
     assert_eq!(
-        claim.failure_class.map(|class| class.as_str()),
+        pull_failure_class(&ctx.pair, &ctx.leaf).map(|cls| cls.as_str()),
         Some(class),
         "`orbit run show <leaf>` exposes the class under its pull claim"
     );
-    (pair, drain, pass)
+    (ctx.pair, ctx.drain, pass)
 }
 
 /// [`released`] for one `sol` task and a leaf that did nothing before it failed.
@@ -437,9 +741,8 @@ fn crew_failures_release_the_claim_and_exclude_the_crew_for_the_window() {
             CrewExclusionSource::LeafReleased
         };
         assert_eq!(exclusion.source, source, "{class}: {exclusion:?}");
-        let task = &pair.tasks[0];
         assert!(
-            exclusion.reason.contains(task.as_str()),
+            exclusion.reason.contains(pair.tasks[0].as_str()),
             "{class}: {exclusion:?}"
         );
         assert_eq!(window(&pair, &drain).host_suppressed, None, "{class}");
@@ -449,9 +752,9 @@ fn crew_failures_release_the_claim_and_exclude_the_crew_for_the_window() {
         let last = pair.wire.calls("orbit.task.pull");
         let excluded = last.last().expect("the pass asked again")["crews"]["excluded"].clone();
         assert!(
-            excluded.as_array().is_some_and(|excluded| excluded
-                .iter()
-                .any(|exclusion| exclusion["crew"] == "sol")),
+            excluded
+                .as_array()
+                .is_some_and(|list| list.iter().any(|item| item["crew"] == "sol")),
             "{class}: the owner is told the crew is excluded: {excluded}"
         );
         assert_eq!(pair.owner_claims().len(), 1, "{class}: not pulled back");
@@ -459,11 +762,13 @@ fn crew_failures_release_the_claim_and_exclude_the_crew_for_the_window() {
         let leaf = pair.leaf_runs()[0].clone();
         let candidate = &settlement_of(&pair, &leaf)["Release"]["failure"]["candidate"];
         if after_push {
-            assert_eq!(candidate["branch"], BRANCH, "{candidate}");
-            assert_eq!(candidate["head_sha"], HEAD, "{candidate}");
-            assert_eq!(candidate["published"], true, "{candidate}");
-            assert_eq!(candidate["pull_request"], "42", "{candidate}");
-            assert_eq!(candidate["failed_step_id"], "pin_validation", "{candidate}");
+            assert_candidate(
+                candidate,
+                Some("pin_validation"),
+                Some(true),
+                Some("42"),
+                class,
+            );
         } else {
             assert!(candidate.is_null(), "nothing was committed: {candidate}");
         }
@@ -502,9 +807,9 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
     ] {
         let blocker = orbit_types::workflow::AgentBlocker {
             kind: kind.to_string(),
-            evidence: "cannot record the pending generation switch: Operation not permitted \
-                       (os error 1)"
-                .to_string(),
+            evidence:
+                "cannot record the pending generation switch: Operation not permitted (os error 1)"
+                    .to_string(),
             requires_os: None,
         };
         let error = format!(
@@ -516,20 +821,11 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
         });
         let leaf = pair.leaf_runs()[0].clone();
         let candidate = &settlement_of(&pair, &leaf)["Release"]["failure"]["candidate"];
-        assert_eq!(candidate["branch"], BRANCH, "{kind}: {candidate}");
-        assert_eq!(candidate["head_sha"], HEAD, "{kind}: {candidate}");
-        assert_eq!(candidate["pull_request"], "42", "{kind}: {candidate}");
+        assert_candidate(candidate, None, None, Some("42"), kind);
 
         // A new drain: this one's window excluded the crew the transient
         // release ran on.
-        let drain = pair.run_drain();
-        let next = pair.running_leaf(&drain, 1);
-        assert_eq!(
-            pair.claimed_task(&next),
-            pair.tasks[0],
-            "{kind}: pulled again"
-        );
-        assert_resumes_candidate(&pair, &next, kind);
+        assert_pull_resumes(&pair, &pair.run_drain(), &pair.tasks[0], kind);
     }
 }
 
@@ -537,66 +833,56 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
 /// failures, from the leaf's recorded step code; a leaf interrupted any other
 /// way stays a failure. The claim is released to the backlog either way.
 fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
-    let (pair, drain, leaf, task) = claimed_sol();
+    let ctx = Claimed::sol();
     orbit_core::app::run::record_upgrade_interruption_for_test(
-        &pair.follower,
-        &leaf,
+        &ctx.pair.follower,
+        &ctx.leaf,
         4242,
         orbit_common::fs::generation::ParticipantRole::Drain,
     );
-    assert_eq!(pair.run_state(&leaf), JobRunState::Interrupted);
-    settle_only(&pair, &drain);
-    assert_eq!(pair.owner_status(&task), "backlog");
-    let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    let [settlement] = settlements.as_slice() else {
-        panic!("one settled claim: {settlements:?}");
-    };
+    assert_eq!(ctx.pair.run_state(&ctx.leaf), JobRunState::Interrupted);
+    ctx.settle();
+    assert_eq!(ctx.status(), "backlog");
+    let settlement = ctx.only_settlement();
     assert_eq!(settlement.failure_class, Some(ClaimFailureClass::Transient));
-    assert_eq!(
-        serde_json::to_value(settlement).unwrap()["accounting"],
-        json!({"outcome": "upgrade_paused", "counts_as_failure": false, "reason": "upgrade_quiesce"}),
+    assert_acct(
+        &settlement,
+        "upgrade_paused",
+        false,
+        "upgrade_quiesce",
+        "upgrade pause",
     );
 
-    let (pair, drain, leaf, _) = claimed_sol();
-    end_leaf_at(
-        &pair,
-        &leaf,
+    let ctx = Claimed::sol();
+    ctx.end_settle(
         (1, "implement_one"),
         JobRunState::Interrupted,
         Some("process_not_found"),
         "the worker process is gone: reason=process_not_found".into(),
     );
-    settle_only(&pair, &drain);
-    let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    let [settlement] = settlements.as_slice() else {
-        panic!("one settled claim: {settlements:?}");
-    };
+    let settlement = ctx.only_settlement();
     assert_eq!(settlement.failure_class, Some(ClaimFailureClass::Transient));
-    assert_eq!(
-        serde_json::to_value(settlement).unwrap()["accounting"],
-        json!({"outcome": "failure", "counts_as_failure": true, "reason": "settlement_failure"}),
+    assert_acct(
+        &settlement,
+        "failure",
+        true,
+        "settlement_failure",
+        "non-upgrade interrupt",
     );
 }
 
 /// A provider-limit release is a designed wait only when the leaf recorded
 /// the typed root cause. Other provider errors and missing evidence fail closed.
 fn provider_limit_settlement_accounting_uses_recorded_root() {
-    let (pair, drain, leaf, task) = claimed_sol();
-    end_leaf_at(
-        &pair,
-        &leaf,
+    let ctx = Claimed::sol();
+    ctx.end_settle(
         (0, "implement_one"),
         JobRunState::Held,
         Some("provider_limit"),
         "held on a provider usage limit".into(),
     );
-    settle_only(&pair, &drain);
-    assert_eq!(pair.owner_status(&task), "backlog");
-    let records =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    let record = &records[0];
+    assert_eq!(ctx.status(), "backlog");
+    let record = ctx.only_settlement();
     assert_eq!(record.kind, Some(ClaimSettlementKind::Release));
     assert_eq!(record.evidence, "provider_unavailable");
     assert_eq!(record.failure_class, Some(ClaimFailureClass::Provider));
@@ -611,12 +897,12 @@ fn provider_limit_settlement_accounting_uses_recorded_root() {
             .as_deref(),
         Some("provider_limit")
     );
-    assert_eq!(
-        serde_json::to_value(record).unwrap()["accounting"],
-        json!({
-            "outcome": "provider_limit_hold", "counts_as_failure": false,
-            "reason": "provider_limit"
-        })
+    assert_acct(
+        &record,
+        "provider_limit_hold",
+        false,
+        "provider_limit",
+        "recorded limit",
     );
 
     // Historical typed settlement records remain readable without newer fields.
@@ -627,34 +913,24 @@ fn provider_limit_settlement_accounting_uses_recorded_root() {
     .unwrap();
     assert_eq!(historical.kind, ClaimSettlementKind::Release);
 
-    let removed = pair
-        .wire
-        .owner
-        .sqlite_store()
-        .unwrap()
-        .connection()
-        .lock()
-        .unwrap()
-        .execute(
-            "DELETE FROM task_coordination_rows WHERE kind = 'distributed-leaf-run-evidence-v1'",
-            (),
-        )
-        .unwrap();
-    assert_eq!(removed, 1);
-    let records =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    assert_eq!(records[0].run_evidence.root_cause_state, "unrecorded");
-    assert_eq!(
-        serde_json::to_value(&records[0]).unwrap()["accounting"],
-        json!({"outcome": "failure", "counts_as_failure": true, "reason": "settlement_failure"})
+    forget_leaf_evidence(&ctx.pair, 1);
+    let unrecorded = ctx.only_settlement();
+    assert_eq!(unrecorded.run_evidence.root_cause_state, "unrecorded");
+    assert_acct(
+        &unrecorded,
+        "failure",
+        true,
+        "settlement_failure",
+        "deleted evidence",
     );
 
     let (pair, _, _) = a_released_failure(UNAUTHORIZED, "provider");
-    let records =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    assert_eq!(
-        serde_json::to_value(&records[0]).unwrap()["accounting"],
-        json!({"outcome": "failure", "counts_as_failure": true, "reason": "settlement_failure"})
+    assert_acct(
+        &only_settlement(&pair),
+        "failure",
+        true,
+        "settlement_failure",
+        "401",
     );
 }
 
@@ -667,71 +943,45 @@ fn policy_decision_settlement_accounting_uses_recorded_root() {
     ) {
         return;
     }
+    let blocked = Some("task_blocked_by_agent");
+    let prefix = "[task_blocked_by_agent] kind=unresolved_policy_decision";
     for (code, message, expected) in [
-        (
-            Some("task_blocked_by_agent"),
-            "[task_blocked_by_agent] kind=unresolved_policy_decision\nNeed an approved policy",
-            true,
-        ),
-        (
-            Some("task_blocked_by_agent"),
-            "[task_blocked_by_agent] kind=unresolved_policy_decision\n   ",
-            false,
-        ),
-        (
-            Some("task_blocked_by_agent"),
-            "[task_blocked_by_agent] kind=unresolved_policy_decision!\nBad kind",
-            false,
-        ),
-        (
-            Some("other_error"),
-            "[task_blocked_by_agent] kind=unresolved_policy_decision\nNeed policy",
-            false,
-        ),
-        (
-            Some("task_blocked_by_agent"),
-            "ordinary candidate failure",
-            false,
-        ),
+        (blocked, format!("{prefix}\nNeed an approved policy"), true),
+        (blocked, format!("{prefix}\n   "), false),
+        (blocked, format!("{prefix}!\nBad kind"), false),
+        (Some("other_error"), format!("{prefix}\nNeed policy"), false),
+        (blocked, "ordinary candidate failure".into(), false),
     ] {
-        let (pair, drain, leaf, _) = claimed_sol();
-        end_leaf_at(
-            &pair,
-            &leaf,
+        let ctx = Claimed::sol();
+        ctx.end_settle(
             (0, "implement_one"),
             JobRunState::Failed,
             code,
-            message.into(),
+            message.clone(),
         );
-        settle_only(&pair, &drain);
-        let records =
-            orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-        let record = &records[0];
+        let record = ctx.only_settlement();
         assert_eq!(record.kind, Some(ClaimSettlementKind::Fail));
         assert_eq!(record.failure_class, Some(ClaimFailureClass::Candidate));
-        let accounting = serde_json::to_value(record).unwrap()["accounting"].clone();
-        let wanted = if expected {
-            json!({
-                "outcome": "policy_decision_hold", "counts_as_failure": false,
-                "reason": "unresolved_policy_decision"
-            })
+        let (outcome, counts, reason) = if expected {
+            ("policy_decision_hold", false, "unresolved_policy_decision")
         } else {
-            json!({"outcome": "failure", "counts_as_failure": true, "reason": "candidate_failure"})
+            ("failure", true, "candidate_failure")
         };
-        assert_eq!(accounting, wanted, "{code:?}: {message:?}");
+        assert_acct(
+            &record,
+            outcome,
+            counts,
+            reason,
+            &format!("{code:?}: {message:?}"),
+        );
         if expected {
-            pair.wire.owner.sqlite_store().unwrap().connection().lock().unwrap().execute(
-                "DELETE FROM task_coordination_rows WHERE kind = 'distributed-leaf-run-evidence-v1'",
-                (),
-            ).unwrap();
-            let records =
-                orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false)
-                    .unwrap();
-            assert_eq!(
-                serde_json::to_value(&records[0]).unwrap()["accounting"],
-                json!({
-                    "outcome": "failure", "counts_as_failure": true, "reason": "candidate_failure"
-                })
+            forget_leaf_evidence(&ctx.pair, 1);
+            assert_acct(
+                &ctx.only_settlement(),
+                "failure",
+                true,
+                "candidate_failure",
+                "no evidence",
             );
         }
     }
@@ -743,11 +993,7 @@ fn policy_decision_settlement_accounting_uses_recorded_root() {
 fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
     let (pair, _, _) = a_released_failure(UNAUTHORIZED, "provider");
     let leaf = pair.leaf_runs()[0].clone();
-    let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    let [settlement] = settlements.as_slice() else {
-        panic!("one settled claim: {settlements:?}");
-    };
+    let settlement = only_settlement(&pair);
     assert_eq!(settlement.task_id, pair.tasks[0]);
     assert_eq!(settlement.machine_id, pair.wire.caller);
     assert_eq!(settlement.leaf_run_id.as_deref(), Some(leaf.as_str()));
@@ -798,72 +1044,6 @@ fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
     );
 }
 
-/// An operator's read of one follower run record, through the follower's own
-/// `orbit.workflow.run.observe`; `alter` stands in for a follower that answers
-/// otherwise.
-type Alter<'a> = Box<dyn Fn(&str, Value) -> Result<Value, OrbitError> + 'a>;
-
-struct FollowerShow<'a> {
-    pair: &'a Pair,
-    alter: Alter<'a>,
-    asked: std::cell::RefCell<Vec<(String, String)>>,
-}
-
-impl<'a> FollowerShow<'a> {
-    fn new(pair: &'a Pair) -> Self {
-        Self::altered(pair, |_, answer| Ok(answer))
-    }
-
-    fn altered(
-        pair: &'a Pair,
-        alter: impl Fn(&str, Value) -> Result<Value, OrbitError> + 'a,
-    ) -> Self {
-        Self {
-            pair,
-            alter: Box::new(alter),
-            asked: Default::default(),
-        }
-    }
-
-    /// A follower that answers as it does, except `edit` rewrites the answer
-    /// about its drain run (`of_drain`) or about a leaf run (otherwise).
-    fn edited(pair: &'a Pair, of_drain: bool, edit: fn(&mut Value)) -> Self {
-        Self::altered(pair, move |_, mut answer| {
-            if (answer["job_id"] == "workspace_pull_pipeline") == of_drain {
-                edit(&mut answer);
-            }
-            Ok(answer)
-        })
-    }
-}
-
-impl FollowerRunObserver for FollowerShow<'_> {
-    fn observe_run(&self, machine_id: &str, run_id: &str) -> Result<Value, OrbitError> {
-        self.asked
-            .borrow_mut()
-            .push((machine_id.to_string(), run_id.to_string()));
-        let mut answer = orbit_core::test_support::EngineHost::new(&self.pair.follower)
-            .run_tool_with_context(
-                "orbit.workflow.run.observe",
-                json!({"id": run_id}),
-                ToolContext {
-                    session_context: ToolSessionContext {
-                        effective_capabilities: BTreeSet::from([McpCapability::Operator]),
-                        ..ToolSessionContext::default()
-                    },
-                    ..ToolContext::default()
-                },
-            )?;
-        // The fixture's drain run is created without its input and host; a
-        // real one records the destination it pulls from and where it ran.
-        if answer["job_id"] == "workspace_pull_pipeline" {
-            answer["input"] = json!({"destination": self.pair.destination});
-            answer["executed_on"] = json!({"machine_id": self.pair.wire.caller});
-        }
-        (self.alter)(run_id, answer)
-    }
-}
-
 /// What a follower that holds no run `run` answers.
 fn no_such_run(run: &str) -> OrbitError {
     OrbitError::NotFound {
@@ -875,30 +1055,37 @@ fn no_such_run(run: &str) -> OrbitError {
 
 /// The settled claim's evidence as the owner lists it.
 fn run_evidence_of(pair: &Pair) -> orbit_core::unit::distributed::LeafRunEvidenceView {
-    let [settlement] = &orbit_core::unit::distributed::leaf_settlements(
-        &pair.wire.owner,
-        None,
-        false,
-    )
-    .unwrap()[..] else {
-        panic!("one settled claim");
-    };
-    settlement.run_evidence.clone()
+    only_settlement(pair).run_evidence
 }
 
 /// Settle `claims` claims as a build that predates the evidence: the owner
 /// holds the settlements and none of the leaves' run records.
 fn forget_leaf_evidence(pair: &Pair, claims: usize) {
-    let connection = pair.wire.owner.sqlite_store().unwrap().connection();
-    let removed = connection
-        .lock()
-        .unwrap()
-        .execute(
-            "DELETE FROM task_coordination_rows WHERE kind = 'distributed-leaf-run-evidence-v1'",
-            (),
-        )
-        .unwrap();
+    let removed = owner_sql(
+        pair,
+        "DELETE FROM task_coordination_rows WHERE kind = 'distributed-leaf-run-evidence-v1'",
+    );
     assert_eq!(removed, claims, "each settlement recorded the evidence");
+}
+
+fn hydrate_report(
+    pair: &Pair,
+    observer: &FollowerShow<'_>,
+    limit: Option<usize>,
+    recheck: bool,
+    after_claim_id: Option<String>,
+) -> LeafHydrationReport {
+    orbit_core::unit::distributed::hydrate_leaf_run_evidence(
+        &pair.wire.owner,
+        &LeafHydrationRequest {
+            recheck,
+            limit,
+            after_claim_id,
+            ..LeafHydrationRequest::default()
+        },
+        observer,
+    )
+    .unwrap()
 }
 
 fn hydrate(
@@ -906,15 +1093,7 @@ fn hydrate(
     observer: &FollowerShow<'_>,
     recheck: bool,
 ) -> Vec<(LeafHydrationOutcome, Option<String>)> {
-    let report = orbit_core::unit::distributed::hydrate_leaf_run_evidence(
-        &pair.wire.owner,
-        &LeafHydrationRequest {
-            recheck,
-            ..LeafHydrationRequest::default()
-        },
-        observer,
-    )
-    .unwrap();
+    let report = hydrate_report(pair, observer, None, recheck, None);
     assert_eq!(report.remaining, 0);
     report
         .rows
@@ -948,10 +1127,9 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
     );
     assert!(legacy.job_id.is_none() && legacy.build.is_none() && legacy.root_cause.is_none());
     assert!(
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false)
-            .unwrap()
+        settlements(&pair)
             .iter()
-            .all(|settlement| settlement.run_evidence.build.is_none()),
+            .all(|row| row.run_evidence.build.is_none()),
         "no current build is substituted"
     );
 
@@ -973,58 +1151,8 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
 
     // Refusals leave the claim without evidence.
     let machine = pair.wire.caller.clone();
-    let leaf_edit = |edit: fn(&mut Value)| FollowerShow::edited(&pair, false, edit);
-    let drain_edit = |edit: fn(&mut Value)| FollowerShow::edited(&pair, true, edit);
-    let cases: Vec<(&str, LeafHydrationOutcome, FollowerShow<'_>)> = vec![
-        (
-            "another machine's run",
-            LeafHydrationOutcome::Mismatch,
-            leaf_edit(|answer| answer["executed_on"]["machine_id"] = json!("hm_other")),
-        ),
-        (
-            "another task's run",
-            LeafHydrationOutcome::Mismatch,
-            leaf_edit(|answer| answer["task_ids"] = json!(["ORB-9"])),
-        ),
-        (
-            "not a claimed leaf job",
-            LeafHydrationOutcome::Mismatch,
-            leaf_edit(|answer| answer["job_id"] = json!("some_other_job")),
-        ),
-        (
-            "a run still going",
-            LeafHydrationOutcome::Mismatch,
-            leaf_edit(|answer| answer["state"] = json!("running")),
-        ),
-        (
-            "a drain that pulls from another owner",
-            LeafHydrationOutcome::Mismatch,
-            drain_edit(|answer| {
-                answer["input"]["destination"]["owner_workspace_id"] = json!("ws_other")
-            }),
-        ),
-        (
-            "a drain of another machine",
-            LeafHydrationOutcome::Mismatch,
-            drain_edit(|answer| answer["executed_on"]["machine_id"] = json!("hm_other")),
-        ),
-        (
-            "a follower that holds no such run",
-            LeafHydrationOutcome::Absent,
-            FollowerShow::altered(&pair, |run, _| Err(no_such_run(run))),
-        ),
-        (
-            "a follower that cannot be reached",
-            LeafHydrationOutcome::Unreachable,
-            FollowerShow::altered(&pair, |_, _| {
-                Err(OrbitError::UnreachableDestination(
-                    "connection refused".into(),
-                ))
-            }),
-        ),
-    ];
-    for (name, expected, observer) in cases {
-        let rows = hydrate(&pair, &observer, false);
+    let assert_refused = |name: &str, expected: LeafHydrationOutcome, obs: FollowerShow<'_>| {
+        let rows = hydrate(&pair, &obs, false);
         assert_eq!(rows.len(), 1, "{name}: {rows:?}");
         assert_eq!(rows[0].0, expected, "{name}: {rows:?}");
         assert!(rows[0].1.is_some(), "{name}: says why");
@@ -1034,14 +1162,52 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
             "{name}: nothing was recorded"
         );
         assert!(
-            observer
-                .asked
-                .borrow()
-                .iter()
-                .all(|(host, _)| *host == machine),
+            obs.asked.borrow().iter().all(|(host, _)| *host == machine),
             "{name}: only the claim's own follower is asked"
         );
+    };
+    type PatchCase = (&'static str, bool, fn(&mut Value));
+    let patch_cases: [PatchCase; 6] = [
+        ("another machine's run", false, |ans| {
+            ans["executed_on"]["machine_id"] = json!("hm_other")
+        }),
+        ("another task's run", false, |ans| {
+            ans["task_ids"] = json!(["ORB-9"])
+        }),
+        ("not a claimed leaf job", false, |ans| {
+            ans["job_id"] = json!("some_other_job")
+        }),
+        ("a run still going", false, |ans| {
+            ans["state"] = json!("running")
+        }),
+        ("a drain that pulls from another owner", true, |ans| {
+            ans["input"]["destination"]["owner_workspace_id"] = json!("ws_other")
+        }),
+        ("a drain of another machine", true, |ans| {
+            ans["executed_on"]["machine_id"] = json!("hm_other")
+        }),
+    ];
+    for (name, of_drain, edit) in patch_cases {
+        assert_refused(
+            name,
+            LeafHydrationOutcome::Mismatch,
+            FollowerShow::edited(&pair, of_drain, edit),
+        );
     }
+    assert_refused(
+        "a follower that holds no such run",
+        LeafHydrationOutcome::Absent,
+        FollowerShow::altered(&pair, |run, _| Err(no_such_run(run))),
+    );
+    assert_refused(
+        "a follower that cannot be reached",
+        LeafHydrationOutcome::Unreachable,
+        FollowerShow::altered(&pair, |_, _| {
+            Err(OrbitError::UnreachableDestination(
+                "connection refused".into(),
+            ))
+        }),
+    );
 
     // The follower's record is kept, as hydrated evidence.
     let observer = FollowerShow::new(&pair);
@@ -1050,12 +1216,24 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
         vec![(LeafHydrationOutcome::Hydrated, None)]
     );
     let hydrated = run_evidence_of(&pair);
-    assert_eq!(hydrated.provenance, Some("hydrated"));
-    assert_eq!(hydrated.job_id, sent.job_id);
-    assert_eq!(hydrated.build, sent.build);
-    assert_eq!(hydrated.build_state, sent.build_state);
-    assert_eq!(hydrated.root_cause, sent.root_cause);
-    assert_eq!(hydrated.root_cause_state, "recorded");
+    assert_eq!(
+        (
+            hydrated.provenance,
+            &hydrated.job_id,
+            &hydrated.build,
+            hydrated.build_state
+        ),
+        (
+            Some("hydrated"),
+            &sent.job_id,
+            &sent.build,
+            sent.build_state
+        )
+    );
+    assert_eq!(
+        (&hydrated.root_cause, hydrated.root_cause_state),
+        (&sent.root_cause, "recorded")
+    );
 
     // Hydration changed no claim, task or run.
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"], claim["claim"]);
@@ -1064,14 +1242,9 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
 
     // A claim holding evidence is not observed again unless asked.
     assert!(
-        orbit_core::unit::distributed::hydrate_leaf_run_evidence(
-            &pair.wire.owner,
-            &LeafHydrationRequest::default(),
-            &observer
-        )
-        .unwrap()
-        .rows
-        .is_empty()
+        hydrate_report(&pair, &observer, None, false, None)
+            .rows
+            .is_empty()
     );
     assert_eq!(
         hydrate(&pair, &observer, true),
@@ -1122,34 +1295,40 @@ fn hydration_observes_stored_runs_without_reconciliation() {
         let reservations = || {
             let conn = store.connection();
             let conn = conn.lock().unwrap();
-            let mut stmt = conn.prepare("SELECT reservation_id, released_at FROM task_reservations ORDER BY reservation_id").unwrap();
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                })
-                .unwrap();
-            rows.map(Result::unwrap).collect::<Vec<_>>()
+            let sql =
+                "SELECT reservation_id, released_at FROM task_reservations ORDER BY reservation_id";
+            let mut stmt = conn.prepare(sql).unwrap();
+            stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
         };
-        {
-            let conn = store.connection();
-            conn.lock().unwrap().execute(
-                "INSERT INTO task_reservations (reservation_id, workspace_orbit_dir, workspace_id, task_ids_json, files_json, actor, created_at, expires_at, owner_run_id) VALUES (?1, ?2, ?3, ?4, '[]', 'fixture', '2020-01-01T00:00:00Z', '2999-01-01T00:00:00Z', ?5)",
-                rusqlite::params!["fixture-reservation", pair.follower_repo.join(".orbit").to_string_lossy().as_ref(), workspace, json!([pair.tasks[0]]).to_string(), leaf],
-            ).unwrap();
-        }
+        store
+            .connection()
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO task_reservations (reservation_id, workspace_orbit_dir, workspace_id, \
+                 task_ids_json, files_json, actor, created_at, expires_at, owner_run_id) \
+                 VALUES (?1, ?2, ?3, ?4, '[]', 'fixture', '2020-01-01T00:00:00Z', '2999-01-01T00:00:00Z', ?5)",
+                rusqlite::params![
+                    "fixture-reservation",
+                    pair.follower_repo.join(".orbit").to_string_lossy().as_ref(),
+                    workspace,
+                    json!([pair.tasks[0]]).to_string(),
+                    leaf
+                ],
+            )
+            .unwrap();
         let before_reservations = reservations();
         assert_eq!(
             before_reservations,
             vec![("fixture-reservation".to_string(), None)]
         );
-        let denied = orbit_core::test_support::EngineHost::new(&pair.follower)
-            .run_tool_with_context(
-                "orbit.workflow.run.observe",
-                json!({"id": leaf}),
-                ToolContext::default(),
-            );
         assert!(
-            denied.is_err(),
+            observe_run_tool(&pair.follower, &leaf, false).is_err(),
             "an agent without operator authority is refused"
         );
         let observer = FollowerShow::new(&pair);
@@ -1175,23 +1354,20 @@ fn hydration_observes_stored_runs_without_reconciliation() {
 /// only the first page forever.
 fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
     let pair = Pair::with_crews(&[Some("sol"), Some("sol")]);
-    let mut leaves = vec![];
-    for _ in 0..2 {
-        // A fresh drain: the previous release excluded `sol` from the old window.
-        let drain = pair.run_drain();
-        let leaf = pair.running_leaf(&drain, 1);
-        fail_and_settle(&pair, &drain, &leaf, UNAUTHORIZED);
-        leaves.push(leaf);
-    }
-    let [first, second] = &leaves[..] else {
-        unreachable!()
-    };
-    assert_ne!(second, first);
+    let leaves: Vec<String> = (0..2)
+        .map(|_| {
+            // A fresh drain: the previous release excluded `sol` from the old window.
+            let drain = pair.run_drain();
+            let leaf = pair.running_leaf(&drain, 1);
+            fail_and_settle(&pair, &drain, &leaf, UNAUTHORIZED);
+            leaf
+        })
+        .collect();
+    assert_ne!(leaves[1], leaves[0]);
 
-    let settlements =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    assert_eq!(settlements.len(), 2, "{settlements:?}");
-    let selected: BTreeSet<String> = settlements.iter().map(|s| s.claim_id.clone()).collect();
+    let items = settlements(&pair);
+    assert_eq!(items.len(), 2, "{items:?}");
+    let selected: BTreeSet<String> = items.iter().map(|item| item.claim_id.clone()).collect();
     forget_leaf_evidence(&pair, 2);
 
     let claims = || -> Vec<Value> {
@@ -1206,7 +1382,7 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
 
     // One leaf's run is gone from its follower; the other's is available,
     // whichever order the newest-first selection visits them in.
-    let absent_leaf = first.clone();
+    let absent_leaf = leaves[0].clone();
     let observer = FollowerShow::altered(&pair, move |run, answer| {
         if run == absent_leaf {
             Err(no_such_run(run))
@@ -1214,39 +1390,29 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
             Ok(answer)
         }
     });
-    let page = |after: Option<String>, recheck: bool| {
-        orbit_core::unit::distributed::hydrate_leaf_run_evidence(
-            &pair.wire.owner,
-            &LeafHydrationRequest {
-                limit: Some(1),
-                recheck,
-                after_claim_id: after,
-                ..LeafHydrationRequest::default()
-            },
-            &observer,
-        )
-        .unwrap()
-    };
 
     // Two bounded pages visit both claims exactly once, whether they hydrate
     // (`recheck` false) or, once hydrated, replay (`recheck`).
     for (recheck, kept) in [(false, "Hydrated"), (true, "Replayed")] {
-        let page1 = page(None, recheck);
-        assert_eq!(page1.rows.len(), 1, "{page1:?}");
-        assert_eq!(page1.remaining, 1, "{page1:?}");
+        let page1 = hydrate_report(&pair, &observer, Some(1), recheck, None);
+        assert_eq!((page1.rows.len(), page1.remaining), (1, 1), "{page1:?}");
         let cursor = page1
             .next_after_claim_id
             .clone()
             .expect("a continuation while claims remain");
         assert_eq!(cursor, page1.rows[0].claim_id);
-        let page2 = page(Some(cursor), recheck);
-        assert_eq!(page2.rows.len(), 1, "{page2:?}");
-        assert_eq!(page2.remaining, 0, "{page2:?}");
+        let page2 = hydrate_report(&pair, &observer, Some(1), recheck, Some(cursor));
+        assert_eq!((page2.rows.len(), page2.remaining), (1, 0), "{page2:?}");
         assert_eq!(page2.next_after_claim_id, None, "{page2:?}");
         assert_ne!(page1.rows[0].claim_id, page2.rows[0].claim_id);
         let rows = || [&page1, &page2].into_iter().flat_map(|page| &page.rows);
-        let visited: BTreeSet<String> = rows().map(|row| row.claim_id.clone()).collect();
-        assert_eq!(visited, selected, "every selected claim is visited");
+        assert_eq!(
+            rows()
+                .map(|row| row.claim_id.clone())
+                .collect::<BTreeSet<_>>(),
+            selected,
+            "every selected claim is visited"
+        );
         let outcomes: BTreeSet<String> = rows().map(|row| format!("{:?}", row.outcome)).collect();
         assert_eq!(
             outcomes,
@@ -1285,26 +1451,17 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
 /// cannot tie to the run the claim bound.
 fn a_settlement_naming_another_leaf_run_records_no_evidence() {
     for another_run in [true, false] {
-        let (pair, drain, leaf, task) = claimed_sol();
+        let ctx = Claimed::sol();
         let report = if another_run {
             json!({"run_id": "someone-elses-leaf", "job_id": "task_claimed_pr_pipeline"})
         } else {
-            json!({"run_id": leaf, "job_id": "  "})
+            json!({"run_id": ctx.leaf, "job_id": "  "})
         };
-        *pair.wire.leaf_run_override.lock().unwrap() = Some(report.clone());
-        fail_and_settle(
-            &pair,
-            &drain,
-            &leaf,
-            "[provider_unavailable] claude provider outage (HTTP 401)",
-        );
-        assert_eq!(pair.owner_status(&task), "backlog");
-        assert_eq!(
-            pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
-            "revoked",
-            "{report}: the claim settles"
-        );
-        let evidence = run_evidence_of(&pair);
+        *ctx.pair.wire.leaf_run_override.lock().unwrap() = Some(report.clone());
+        ctx.fail_settle("[provider_unavailable] claude provider outage (HTTP 401)");
+        assert_eq!(ctx.status(), "backlog");
+        assert_eq!(ctx.phase(), "revoked", "{report}: the claim settles");
+        let evidence = run_evidence_of(&ctx.pair);
         assert_eq!(evidence.provenance, None, "{report}: {evidence:?}");
         assert_eq!(evidence.build_state, "unrecorded");
         assert_eq!(evidence.job_id, None);
@@ -1337,22 +1494,22 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
             "owner_route",
         ),
     ] {
-        let (pair, drain, leaf, task) = claimed_on(&[Some("sol"), Some("luna")]);
-        leaf_completed(&pair, &leaf, prepared());
-        let pass = fail_and_settle(&pair, &drain, &leaf, error);
-        assert_eq!(pair.owner_status(&task), "blocked", "{class}: {pass}");
-        let settlement = settlement_of(&pair, &leaf);
+        let ctx = Claimed::completed(&[Some("sol"), Some("luna")], prepared());
+        let pass = ctx.fail_settle(error);
+        assert_eq!(ctx.status(), "blocked", "{class}: {pass}");
+        let settlement = ctx.settlement();
         assert_eq!(settlement["Release"]["failure"]["class"], class);
-        assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
-        assert!(
-            pair.wire
-                .owner
-                .blocked_recovery_view(Utc::now())
-                .unwrap()
-                .is_empty(),
-            "operator prerequisites must not spend another recovery agent"
+        assert_eq!(ctx.phase(), "failed");
+        assert_no_blocked_recovery(
+            &ctx.pair,
+            "operator prerequisites must not spend another recovery agent",
         );
-        let attention = pair
+        let operator = ToolSessionContext {
+            effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
+            ..Default::default()
+        };
+        let attention = ctx
+            .pair
             .wire
             .owner
             .execute_tool_command_dispatch_with_session_context(
@@ -1361,10 +1518,7 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
                 None,
                 None,
                 orbit_core::adapter::command::ToolEntryPoint::Mcp,
-                ToolSessionContext {
-                    effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
-                    ..Default::default()
-                },
+                operator,
             )
             .map(|outcome| outcome.value)
             .expect("blocked attention");
@@ -1372,7 +1526,7 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|item| item["refs"]["task_id"] == task)
+            .find(|item| item["refs"]["task_id"] == ctx.task)
             .unwrap_or_else(|| panic!("held task needs operator attention: {attention:#}"));
         let reason = settlement["Release"]["failure"]["reason"].as_str().unwrap();
         assert!(
@@ -1381,24 +1535,23 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
                 .is_some_and(|summary| summary.contains(reason)),
             "attention preserves the leaf reason: {item}"
         );
-        let window = window(&pair, &drain);
-        let suppressed = window
+        let win = window(&ctx.pair, &ctx.drain);
+        let suppressed = win
             .host_suppressed
             .clone()
-            .unwrap_or_else(|| panic!("{class} suppresses the host: {window:?}"));
+            .unwrap_or_else(|| panic!("{class} suppresses the host: {win:?}"));
         assert!(suppressed.contains(class), "{class}: {suppressed}");
-        assert!(window.runs_nothing(), "{class}");
+        assert!(win.runs_nothing(), "{class}");
         assert!(
-            window
-                .describe()
+            win.describe()
                 .iter()
                 .any(|line| line.starts_with("host suppressed:")),
             "{class}: {:?}",
-            window.describe()
+            win.describe()
         );
 
-        let requests = pair.wire.calls("orbit.task.pull").len();
-        let pass = pair.pass(&drain);
+        let requests = ctx.pair.wire.calls("orbit.task.pull").len();
+        let pass = ctx.pair.pass(&ctx.drain);
         assert_eq!(pass["admitted"], 0, "{class}: {pass}");
         assert!(
             pass["refusal"]
@@ -1407,38 +1560,46 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
             "{class}: {pass}"
         );
         assert_eq!(
-            pair.wire.calls("orbit.task.pull").len(),
+            ctx.pair.wire.calls("orbit.task.pull").len(),
             requests,
             "{class}: a suppressed host asks the owner for nothing"
         );
 
         // A request this drain built before the release reached it, which
         // would otherwise claim the other crew's task.
-        let first = pair.wire.calls("orbit.task.pull")[0].clone();
+        let first = ctx.pair.wire.calls("orbit.task.pull")[0].clone();
         assert!(first["crews"].get("excluded").is_none(), "{class}: {first}");
-        let same = replay_pull(&pair, &format!("built-before-the-{class}-release"), false);
+        let same = replay_pull(
+            &ctx.pair,
+            &format!("built-before-the-{class}-release"),
+            false,
+        );
         assert!(same["receipt"]["claim"].is_null(), "{class}: {same:#}");
-        let held_reason = |task: &String| {
-            held_entry(&same, "crew_unavailable", task)
-                .and_then(|held| held["reason"].as_str())
-                .map(str::to_string)
-        };
         assert!(
-            held_reason(&pair.tasks[1]).is_some_and(|reason| reason.contains("host is suppressed")),
+            held_entry(&same, "crew_unavailable", &ctx.pair.tasks[1])
+                .and_then(|held| held["reason"].as_str())
+                .is_some_and(|text| text.contains("host is suppressed")),
             "{class}: the other crew's task is held from this drain too: {same:#}"
         );
-        let other = replay_pull(&pair, &format!("another-drain-{class}"), true);
+        let other = replay_pull(&ctx.pair, &format!("another-drain-{class}"), true);
         assert_eq!(
-            other["receipt"]["claim"]["task_id"], pair.tasks[1],
+            other["receipt"]["claim"]["task_id"], ctx.pair.tasks[1],
             "{class}: another drain gets unrelated work, never the held task: {other:#}"
         );
-        assert_eq!(pair.owner_status(&task), "blocked");
-        pair.wire
-            .owner
-            .requeue_blocked_task(&task, "operator resolved the prerequisite", false)
-            .expect("operator requeues the held candidate");
-        let resumed = replay_pull(&pair, &format!("operator-requeued-{class}"), true);
-        assert_eq!(resumed["receipt"]["claim"]["task_id"], task, "{resumed:#}");
+        assert_eq!(ctx.status(), "blocked");
+        task::requeue_task_as_operator(
+            &ctx.pair.wire.owner,
+            &ctx.task,
+            "operator resolved the prerequisite",
+            task::OperatorRequeueDisposition::Resume,
+            None,
+        )
+        .expect("operator requeues the held candidate");
+        let resumed = replay_pull(&ctx.pair, &format!("operator-requeued-{class}"), true);
+        assert_eq!(
+            resumed["receipt"]["claim"]["task_id"], ctx.task,
+            "{resumed:#}"
+        );
     }
 }
 
@@ -1446,20 +1607,12 @@ fn host_failures_hold_the_task_and_suppress_the_host_for_the_window() {
 /// crew keeps running. (`admission` covers the owner holding the task until
 /// the base turns green.)
 fn a_baseline_red_failure_releases_the_claim_without_excluding_the_crew() {
-    let hold = BaselineRedHold {
-        base_ref: "main".into(),
-        base_sha: "b0".into(),
-        command: "make ci-fast".into(),
-        run_id: String::new(),
-        selection: None,
-        failures: Default::default(),
-    };
+    let hold = baseline_hold("b0", "make ci-fast");
     let (pair, drain, _) = a_released_failure(
         &hold.text("`make ci-fast` fails on the base as well: rustfmt diff in listing.rs"),
         "baseline_red",
     );
-    assert_eq!(sol_exclusion(&pair, &drain), None);
-    assert_eq!(window(&pair, &drain).host_suppressed, None);
+    assert_calm(&pair, &drain, "baseline_red");
 }
 
 /// [ORB-15956] A leaf whose base was red when its gate ran, but whose base
@@ -1478,20 +1631,9 @@ fn a_leaf_whose_red_base_turned_green_keeps_its_candidate_without_a_hold() {
     let repo = &pair.follower_repo;
     git(repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
-    std::fs::write(repo.join("Makefile"), "ci-lint:\n\t@exit 2\n").unwrap();
-    git(repo, &["add", "-A"]);
-    git(repo, &["commit", "-q", "-m", "red base"]);
-    let red = git(repo, &["rev-parse", "HEAD"]).trim().to_string();
-    std::fs::write(repo.join("Makefile"), "ci-lint:\n\t@echo lint-ok\n").unwrap();
-    git(repo, &["commit", "-q", "-am", "fix lint"]);
-    let hold = BaselineRedHold {
-        base_ref: "main".into(),
-        base_sha: red.clone(),
-        command: "make ci-lint".into(),
-        run_id: String::new(),
-        selection: None,
-        failures: Default::default(),
-    };
+    let red = commit_file(repo, "Makefile", "ci-lint:\n\t@exit 2\n", "red base");
+    commit_file(repo, "Makefile", "ci-lint:\n\t@echo lint-ok\n", "fix lint");
+    let hold = baseline_hold(&red, "make ci-lint");
     // The host has already checked the moved base, as its hold refresh does;
     // settlement only reads that recorded result.
     assert!(matches!(
@@ -1520,8 +1662,10 @@ fn a_leaf_whose_red_base_turned_green_keeps_its_candidate_without_a_hold() {
         release["baseline_red"].is_null(),
         "a green base holds nothing: {release}"
     );
-    let candidate = &release["failure"]["candidate"];
-    assert_eq!(candidate["head_sha"], HEAD, "{release}");
+    assert_eq!(
+        release["failure"]["candidate"]["head_sha"], HEAD,
+        "{release}"
+    );
     let owner_task = pair.owner_task(&task);
     assert!(
         !owner_task["history"]
@@ -1531,10 +1675,21 @@ fn a_leaf_whose_red_base_turned_green_keeps_its_candidate_without_a_hold() {
             .any(|entry| entry["event"] == BASELINE_RED_HOLD_EVENT),
         "{owner_task:#}"
     );
+    assert_pull_resumes(&pair, &drain, &task, "red base turned green");
+}
 
-    let next = pair.running_leaf(&drain, 1);
-    assert_eq!(pair.claimed_task(&next), task, "the task is pulled again");
-    assert_resumes_candidate(&pair, &next, "red base turned green");
+fn push_forge_hold(head_sha: &str, attempts: u32) -> ForgeUnavailableHold {
+    let now = Utc::now();
+    ForgeUnavailableHold {
+        target_ref: format!("refs/heads/{BRANCH}"),
+        head_sha: head_sha.into(),
+        attempts,
+        waited_ms: 7_190_000,
+        diagnostic: "! [remote rejected] (Internal Server Error)".into(),
+        step_id: "push".into(),
+        held_at: now,
+        held_since: now - chrono::TimeDelta::hours(2),
+    }
 }
 
 /// [ORB-14617] A claimed leaf whose delivery push the forge kept refusing
@@ -1545,37 +1700,20 @@ fn a_leaf_whose_red_base_turned_green_keeps_its_candidate_without_a_hold() {
 /// keeps offering the crew, and the owner hands the task straight back to it
 /// with the kept candidate, which only this host has.
 fn a_forge_held_leaf_releases_the_claim_naming_its_head_and_keeps_the_crew() {
-    let (pair, drain, leaf, task) = claimed_sol();
-    let mut outputs = prepared();
-    outputs["sync_base"] = json!({"head": BRANCH, "head_sha": HEAD});
+    let mut outputs = synchronized();
     outputs["review_gate_admit"] = json!({"applies": true});
     outputs["review_gate_settle"] = json!({"applies": true, "reviewed_head_sha": HEAD});
     outputs["validate"] = json!({"decision": "passed"});
-    leaf_completed(&pair, &leaf, outputs);
-    let now = Utc::now();
-    let hold = ForgeUnavailableHold {
-        target_ref: format!("refs/heads/{BRANCH}"),
-        head_sha: HEAD.into(),
-        attempts: 30,
-        waited_ms: 7_190_000,
-        diagnostic: "! [remote rejected] (Internal Server Error)".into(),
-        step_id: "push".into(),
-        held_at: now,
-        held_since: now - chrono::TimeDelta::hours(2),
-    };
-    end_leaf_at(
-        &pair,
-        &leaf,
+    let ctx = Claimed::completed(&[Some("sol")], outputs);
+    let pass = ctx.end_settle(
         (0, "diagnostic"),
         JobRunState::Held,
         Some(FORGE_UNAVAILABLE_ERROR_CODE),
-        hold.text("step `push` held: the forge refused the push"),
+        push_forge_hold(HEAD, 30).text("step `push` held: the forge refused the push"),
     );
 
-    let pass = settle_only(&pair, &drain);
-
-    assert_eq!(pair.owner_status(&task), "backlog", "{pass}");
-    let release = &settlement_of(&pair, &leaf)["Release"];
+    assert_eq!(ctx.status(), "backlog", "{pass}");
+    let release = &ctx.settlement()["Release"];
     let failure = &release["failure"];
     assert_eq!(failure["class"], "transient", "{failure}");
     let reason = failure["reason"].as_str().unwrap_or_default();
@@ -1585,65 +1723,40 @@ fn a_forge_held_leaf_releases_the_claim_naming_its_head_and_keeps_the_crew() {
     );
     assert!(!reason.contains('['), "no Orbit marker or JSON: {failure}");
     assert_eq!(release["forge_hold"]["head_sha"], HEAD, "{release}");
-    let candidate = &failure["candidate"];
-    assert_eq!(candidate["head_sha"], HEAD, "{candidate}");
-    assert_eq!(candidate["failed_step_id"], "push", "{candidate}");
-    let comments = comments_of(&pair.owner_task(&task));
+    assert_candidate(
+        &failure["candidate"],
+        Some("push"),
+        None,
+        None,
+        "forge hold",
+    );
+    let comments = comments_of(&ctx.pair.owner_task(&ctx.task));
     assert!(
         comments.contains(HEAD) && comments.contains("held this claim while the forge refused"),
         "the release names the kept head and why: {comments}"
     );
-
-    assert_eq!(sol_exclusion(&pair, &drain), None, "the crew stays offered");
-    assert_eq!(window(&pair, &drain).host_suppressed, None);
-    let next = pair.running_leaf(&drain, 1);
-    assert_eq!(
-        pair.claimed_task(&next),
-        task,
-        "the owner hands the task back to the same drain"
-    );
-    assert_resumes_candidate(&pair, &next, "forge hold");
+    assert_calm(&ctx.pair, &ctx.drain, "forge hold");
+    assert_pull_resumes(&ctx.pair, &ctx.drain, &ctx.task, "forge hold");
 }
 
 /// A held leaf's persisted hold outranks whatever its step message carries;
 /// the scenario above, with no persisted hold, reads the legacy message.
 fn a_persisted_forge_hold_outranks_the_hold_in_a_held_message() {
-    let (pair, drain, leaf, _task) = claimed_sol();
-    leaf_completed(&pair, &leaf, prepared());
-    let now = Utc::now();
-    let persisted = ForgeUnavailableHold {
-        target_ref: format!("refs/heads/{BRANCH}"),
-        head_sha: HEAD.into(),
-        attempts: 30,
-        waited_ms: 7_190_000,
-        diagnostic: "! [remote rejected] (Internal Server Error)".into(),
-        step_id: "push".into(),
-        held_at: now,
-        held_since: now - chrono::TimeDelta::hours(2),
-    };
-    let message = ForgeUnavailableHold {
-        head_sha: "legacy-message-head".into(),
-        attempts: 2,
-        ..persisted.clone()
-    }
-    .text("step `push` held: the forge refused the push");
-    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
-        .unwrap()
-        .expect("the leaf's pipeline state");
-    state.pull_drain.forge_hold = Some(persisted);
-    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
-    end_leaf_at(
-        &pair,
-        &leaf,
+    let ctx = Claimed::completed(&[Some("sol")], prepared());
+    let persisted = push_forge_hold(HEAD, 30);
+    let message = push_forge_hold("legacy-message-head", 2)
+        .text("step `push` held: the forge refused the push");
+    edit_run_state(&ctx.pair, &ctx.leaf, |state| {
+        state.pull_drain.forge_hold = Some(persisted)
+    });
+    ctx.end_settle(
         (0, "diagnostic"),
         JobRunState::Held,
         Some(FORGE_UNAVAILABLE_ERROR_CODE),
         message,
     );
 
-    settle_only(&pair, &drain);
-
-    let release = &settlement_of(&pair, &leaf)["Release"];
+    let release = &ctx.settlement()["Release"];
     let reason = release["failure"]["reason"].as_str().unwrap_or_default();
     assert!(
         reason.contains(HEAD) && reason.contains("30 times"),
@@ -1656,20 +1769,19 @@ fn a_persisted_forge_hold_outranks_the_hold_in_a_held_message() {
 /// The candidate's own failure, and a task its final recovery judged, still
 /// block the task — typed, so `orbit run show` says which.
 fn a_candidate_failure_still_blocks_the_task() {
-    let (pair, drain, leaf, task) = claimed_sol();
-    let pass = fail_and_settle(&pair, &drain, &leaf, "cargo test: 3 tests failed");
-    assert_eq!(pair.owner_status(&task), "blocked", "{pass}");
-    let failed = &settlement_of(&pair, &leaf)["Fail"];
+    let ctx = Claimed::sol();
+    let pass = ctx.fail_settle("cargo test: 3 tests failed");
+    assert_eq!(ctx.status(), "blocked", "{pass}");
+    let failed = &ctx.settlement()["Fail"];
     assert_eq!(failed["failure"]["class"], "candidate", "{failed}");
     assert!(failed["failure"]["review_decision_pending"].is_null());
     let legacy_failure: orbit_store::contract::ClaimFailure =
         serde_json::from_value(failed["failure"].clone()).unwrap();
     assert!(!legacy_failure.review_decision_pending);
-    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
-    let owner_record =
-        &orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap()[0];
+    assert_eq!(ctx.phase(), "failed");
+    let owner_record = ctx.only_settlement();
     assert_eq!(
-        serde_json::to_value(owner_record).unwrap()["review_decision_pending"],
+        serde_json::to_value(&owner_record).unwrap()["review_decision_pending"],
         false,
         "the settlements JSON must distinguish markerless candidate failures"
     );
@@ -1686,60 +1798,57 @@ fn a_candidate_failure_still_blocks_the_task() {
         "the owner keeps the failure settlement typed: {owner_record:?}"
     );
     assert_eq!(
-        orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
-            .unwrap()
-            .expect("claimed leaf")
-            .failure_class,
+        pull_failure_class(&ctx.pair, &ctx.leaf),
         Some(ClaimFailureClass::Candidate)
     );
     assert_eq!(
-        sol_exclusion(&pair, &drain),
+        sol_exclusion(&ctx.pair, &ctx.drain),
         None,
         "a candidate failure is no host's"
     );
     // [ORB-21840] A markerless candidate failure stays a failure.
-    assert_eq!(
-        serde_json::to_value(owner_record).unwrap()["accounting"],
-        json!({"outcome": "failure", "counts_as_failure": true, "reason": "candidate_failure"}),
+    assert_acct(
+        &owner_record,
+        "failure",
+        true,
+        "candidate_failure",
+        "markerless candidate",
     );
 
     // A claim settled before the owner recorded settlements keeps no typed
     // evidence: it stays explicit as unrecorded and still counts.
-    let rewritten = pair
-        .wire
-        .owner
-        .sqlite_store()
-        .unwrap()
-        .connection()
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE task_coordination_rows \
-             SET payload_json = json_remove(payload_json, '$.settlement') \
-             WHERE kind = 'distributed-claim-lifecycle-v1' \
-             AND json_extract(payload_json, '$.settlement') IS NOT NULL",
-            (),
-        )
-        .unwrap();
-    assert_eq!(rewritten, 1, "one settled claim");
-    let legacy =
-        &orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap()[0];
-    assert_eq!((legacy.kind, legacy.evidence), (None, "unrecorded"));
-    assert_eq!(
-        serde_json::to_value(legacy).unwrap()["accounting"],
-        json!({"outcome": "unrecorded", "counts_as_failure": true, "reason": "unrecorded"}),
+    let rewritten = owner_sql(
+        &ctx.pair,
+        "UPDATE task_coordination_rows \
+         SET payload_json = json_remove(payload_json, '$.settlement') \
+         WHERE kind = 'distributed-claim-lifecycle-v1' \
+         AND json_extract(payload_json, '$.settlement') IS NOT NULL",
     );
-    assert_eq!(pair.owner_status(&task), "blocked");
+    assert_eq!(rewritten, 1, "one settled claim");
+    let legacy = ctx.only_settlement();
+    assert_eq!((legacy.kind, legacy.evidence), (None, "unrecorded"));
+    assert_acct(
+        &legacy,
+        "unrecorded",
+        true,
+        "unrecorded",
+        "legacy unrecorded",
+    );
+    assert_eq!(ctx.status(), "blocked");
 }
 
 /// [ORB-21840] Only a failed candidate settlement can be a before-landing
 /// review's designed wait: a pending-decision flag on any other settlement
 /// is malformed evidence and stays a failure, with that reason.
 fn a_pending_decision_flag_on_a_release_stays_a_failure() {
-    let pair = Pair::with_crews(&[Some("sol")]);
-    let drain = pair.run_drain();
-    let leaf = pair.running_leaf(&drain, 1);
-    let claim = pair.admission(&leaf).receipt.unwrap().claim.unwrap();
+    let ctx = Claimed::sol();
+    let claim = ctx
+        .pair
+        .admission(&ctx.leaf)
+        .receipt
+        .unwrap()
+        .claim
+        .unwrap();
     let settlement = ClaimMutation::Release(ClaimEvidence {
         summary: Some("released by follower drain".into()),
         failure: Some(orbit_store::contract::ClaimFailure {
@@ -1754,30 +1863,26 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
             owner_busy: false,
             delivery_hold: false,
             os_requirement: None,
+            upgrade_pending: false,
         }),
         ..ClaimEvidence::default()
     });
-    pair.wire
+    ctx.pair
+        .wire
         .call(
             "",
             "orbit.drain.claim.settle",
-            json!({"claim_id": claim.claim_id, "run_id": leaf, "settlement": settlement}),
+            json!({"claim_id": claim.claim_id, "run_id": ctx.leaf, "settlement": settlement}),
         )
         .unwrap();
-    let [record] = &orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false)
-        .unwrap()[..]
-    else {
-        panic!("one settlement");
-    };
+    let record = ctx.only_settlement();
     assert!(record.review_decision_pending, "{record:?}");
-    assert_eq!(
-        serde_json::to_value(record).unwrap()["accounting"],
-        json!({
-            "outcome": "failure",
-            "counts_as_failure": true,
-            "reason": "review_decision_pending_without_candidate_failure",
-        }),
-        "the reason text alone never makes a hold"
+    assert_acct(
+        &record,
+        "failure",
+        true,
+        "review_decision_pending_without_candidate_failure",
+        "the reason text alone never makes a hold",
     );
 }
 
@@ -1787,29 +1892,21 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
 /// the reason redacted, so neither an operator nor the codebase analytics
 /// need the claim settlement to read it.
 fn a_failed_leaf_names_its_cause_in_owner_history() {
-    let (pair, drain, leaf, task) = claimed_sol();
-    let mut synchronized = prepared();
-    synchronized["sync_base"] =
-        json!({"head": BRANCH, "head_sha": HEAD, "base": "main", "base_sha": "b0"});
-    leaf_completed(&pair, &leaf, synchronized);
-    let pass = fail_and_settle(
-        &pair,
-        &drain,
-        &leaf,
-        "cargo test: 3 tests failed; request sent Bearer fixture-secret-token",
-    );
-    assert_eq!(pair.owner_status(&task), "blocked", "{pass}");
-    let failure = &settlement_of(&pair, &leaf)["Fail"]["failure"];
+    let ctx = Claimed::completed(&[Some("sol")], synchronized());
+    let pass =
+        ctx.fail_settle("cargo test: 3 tests failed; request sent Bearer fixture-secret-token");
+    assert_eq!(ctx.status(), "blocked", "{pass}");
+    let failure = &ctx.settlement()["Fail"]["failure"];
     assert_eq!(failure["class"], "candidate", "{failure}");
     let failed_step = failure["candidate"]["failed_step_id"]
         .as_str()
         .unwrap_or_else(|| panic!("the kept candidate names its failed step: {failure}"));
-    let executed_on = &pair.owner_claim_for_leaf(&leaf)["claim"]["executed_on"];
+    let executed_on = &ctx.pair.owner_claim_for_leaf(&ctx.leaf)["claim"]["executed_on"];
     let host = executed_on["machine_name"]
         .as_str()
         .or(executed_on["machine_id"].as_str())
         .expect("the claim names its host");
-    let owner = pair.owner_task(&task);
+    let owner = ctx.pair.owner_task(&ctx.task);
     let entry = owner["history"]
         .as_array()
         .and_then(|history| {
@@ -1820,23 +1917,23 @@ fn a_failed_leaf_names_its_cause_in_owner_history() {
         })
         .unwrap_or_else(|| panic!("an owner claim_failed entry: {owner:#}"));
     assert_eq!(entry["to_status"], "blocked", "{entry}");
+    let expected_note = format!(
+        "claimed leaf failed: host={host}, run_id={}, evidence=failure, \
+         failure_class=candidate, failed_step={failed_step}, error=cargo test: 3 tests \
+         failed; request sent Bearer [REDACTED_AUTH]",
+        ctx.leaf
+    );
     assert_eq!(
         entry["note"].as_str(),
-        Some(
-            format!(
-                "claimed leaf failed: host={host}, run_id={leaf}, evidence=failure, \
-                 failure_class=candidate, failed_step={failed_step}, error=cargo test: 3 tests \
-                 failed; request sent Bearer [REDACTED_AUTH]"
-            )
-            .as_str()
-        ),
+        Some(expected_note.as_str()),
         "the note carries the settlement's cause, redacted: {entry}"
     );
 
     // The Blocked ranking reads the cause off the note, and off the claim's
     // settlement for an entry written before the note existed.
     let run_failures = || {
-        let view = pair
+        let view = ctx
+            .pair
             .wire
             .owner
             .run_tool(
@@ -1854,12 +1951,12 @@ fn a_failed_leaf_names_its_cause_in_owner_history() {
     assert_eq!(tasks, 1, "a candidate failure is the work's: {causes}");
     let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
         &orbit_store::maintenance::task_registry::task_registry_path(
-            &pair.wire.owner.global_root(),
+            &ctx.pair.wire.owner.global_root(),
         ),
     )
     .unwrap();
     let events = registry
-        .find_task_binding(&task)
+        .find_task_binding(&ctx.task)
         .unwrap()
         .expect("owner task binding")
         .canonical_path
@@ -1877,7 +1974,7 @@ fn a_failed_leaf_names_its_cause_in_owner_history() {
         .collect::<String>();
     std::fs::write(&events, rows).unwrap();
     assert!(
-        pair.owner_task(&task)["history"]
+        ctx.pair.owner_task(&ctx.task)["history"]
             .as_array()
             .unwrap()
             .iter()
@@ -1917,20 +2014,25 @@ fn cancelling_a_launched_claimed_leaf_returns_its_task_to_backlog_with_the_reaso
     let release = &settlement_of(&pair, &leaf)["Release"];
     assert_eq!(release["failure"]["class"], "operator_cancel", "{release}");
     // [ORB-21840] A cancellation keeps its own accounting outcome.
-    let listed =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    assert_eq!(
-        serde_json::to_value(&listed[0]).unwrap()["accounting"],
-        json!({"outcome": "operator_cancel", "counts_as_failure": false, "reason": "operator_cancel"}),
+    assert_acct(
+        &only_settlement(&pair),
+        "operator_cancel",
+        false,
+        "operator_cancel",
+        "cancel",
     );
-    assert_eq!(release["failure"]["candidate"]["branch"], BRANCH);
-    assert_eq!(release["failure"]["candidate"]["head_sha"], HEAD);
+    assert_candidate(
+        &release["failure"]["candidate"],
+        None,
+        None,
+        None,
+        "operator cancel",
+    );
     assert_eq!(
         pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
         "revoked"
     );
-    assert_eq!(sol_exclusion(&pair, &drain), None);
-    assert_eq!(window(&pair, &drain).host_suppressed, None);
+    assert_calm(&pair, &drain, "operator cancel");
 
     let next = pair.running_leaf(&drain, 1);
     assert_eq!(pair.claimed_task(&next), pair.tasks[1]);
@@ -1954,8 +2056,11 @@ fn cancelling_a_launched_claimed_leaf_returns_its_task_to_backlog_with_the_reaso
     let later = replay_pull(&pair, "after-the-operator-cancel-window", true);
     assert_eq!(later["receipt"]["claim"]["task_id"], task.as_str());
     let resumed = &later["receipt"]["task"]["resume_candidate"];
-    assert_eq!(resumed["branch"], BRANCH, "{later:#}");
-    assert_eq!(resumed["head_sha"], HEAD, "{later:#}");
+    assert_eq!(
+        (resumed["branch"].clone(), resumed["head_sha"].clone()),
+        (json!(BRANCH), json!(HEAD)),
+        "{later:#}"
+    );
 }
 
 /// An operator who cancels a launched claimed leaf with `--block` asks for the
@@ -2000,7 +2105,7 @@ fn a_third_budgeted_release_within_a_day_blocks_the_task_with_every_reason() {
     assert!(worker.stopped());
     assert_eq!(pair.owner_status(&task), "backlog");
 
-    for (n, reason) in reasons.iter().enumerate() {
+    for (attempt, reason) in reasons.iter().enumerate() {
         // A cancel suppresses its task only for the drain that admitted it;
         // later drains can retry the task while the task-wide budget persists.
         let drain = pair.run_drain();
@@ -2012,8 +2117,12 @@ fn a_third_budgeted_release_within_a_day_blocks_the_task_with_every_reason() {
         );
         leaf_completed(&pair, &leaf, prepared());
         let pass = fail_and_settle(&pair, &drain, &leaf, reason);
-        let expected = if n == 0 { "backlog" } else { "blocked" };
-        assert_eq!(pair.owner_status(&task), expected, "release {n}: {pass}");
+        let expected = if attempt == 0 { "backlog" } else { "blocked" };
+        assert_eq!(
+            pair.owner_status(&task),
+            expected,
+            "release {attempt}: {pass}"
+        );
     }
 
     let owner = pair.owner_task(&task);
@@ -2039,14 +2148,13 @@ fn a_third_budgeted_release_within_a_day_blocks_the_task_with_every_reason() {
         comment.contains("rebalancing hosts"),
         "the operator cancel is counted: {comment}"
     );
-    let phases = pair
+    let phases: Vec<String> = pair
         .owner_claims()
         .iter()
         .map(|claim| claim["claim"]["phase"].as_str().unwrap().to_string())
-        .collect::<Vec<_>>();
+        .collect();
     let count = |wanted: &str| phases.iter().filter(|phase| *phase == wanted).count();
-    assert_eq!(count("revoked"), 2, "{phases:?}");
-    assert_eq!(count("failed"), 1, "{phases:?}");
+    assert_eq!((count("revoked"), count("failed")), (2, 1), "{phases:?}");
 }
 
 /// [ORB-14260] A claimed PR leaf whose committed candidate could not be
@@ -2056,68 +2164,64 @@ fn a_third_budgeted_release_within_a_day_blocks_the_task_with_every_reason() {
 /// leaf, whose `resume_candidate` step continues it; a spec change retires
 /// it, and the claim after implements fresh.
 fn a_base_conflict_keeps_the_candidate_and_the_next_claim_resumes_it() {
-    let (pair, drain, leaf, task) = claimed_on(&[None]);
-    leaf_completed(&pair, &leaf, prepared());
-    let pass = fail_and_settle(
-        &pair,
-        &drain,
-        &leaf,
+    let ctx = Claimed::completed(&[None], prepared());
+    let pass = ctx.fail_settle(
         "sync_base: rebase onto origin/main conflicted in src/f0.rs; conflict recovery could \
          not resolve it",
     );
-    assert_eq!(pair.owner_status(&task), "backlog", "{pass}");
-    let failure = &settlement_of(&pair, &leaf)["Release"]["failure"];
+    assert_eq!(ctx.status(), "backlog", "{pass}");
+    let failure = &ctx.settlement()["Release"]["failure"];
     assert_eq!(failure["class"], "base_conflict", "{failure}");
     let candidate = &failure["candidate"];
-    assert_eq!(candidate["branch"], BRANCH, "{candidate}");
-    assert_eq!(candidate["head_sha"], HEAD, "{candidate}");
-    assert_eq!(candidate["failed_step_id"], "sync_base", "{candidate}");
-    assert_eq!(candidate["source_run_id"], leaf.as_str(), "{candidate}");
+    assert_candidate(candidate, Some("sync_base"), None, None, "base conflict");
+    assert_eq!(candidate["source_run_id"], ctx.leaf.as_str(), "{candidate}");
     assert!(
         candidate.get("published").is_none(),
         "never pushed: {candidate}"
     );
     assert!(
-        comments_of(&pair.owner_task(&task)).contains(BRANCH),
+        comments_of(&ctx.pair.owner_task(&ctx.task)).contains(BRANCH),
         "the release names the kept candidate: {}",
-        pair.owner_task(&task)
+        ctx.pair.owner_task(&ctx.task)
     );
-    assert_eq!(sol_exclusion(&pair, &drain), None, "no crew is excluded");
-    assert_eq!(window(&pair, &drain).host_suppressed, None);
+    assert_calm(&ctx.pair, &ctx.drain, "base conflict");
 
-    let next = pair.running_leaf(&drain, 1);
-    assert_eq!(pair.claimed_task(&next), task, "the task is pulled again");
-    assert_resumes_candidate(&pair, &next, "base conflict");
-    let input = pair
+    let next = assert_pull_resumes(&ctx.pair, &ctx.drain, &ctx.task, "base conflict");
+    let input = ctx
+        .pair
         .follower_jobs
         .get_job_run(&next)
         .unwrap()
         .and_then(|run| run.input)
         .expect("leaf input");
     assert_eq!(input["resume_candidate"]["head_sha"], HEAD, "{input}");
-    assert_eq!(input["resume_candidate"]["source_run_id"], leaf.as_str());
+    assert_eq!(
+        input["resume_candidate"]["source_run_id"],
+        ctx.leaf.as_str()
+    );
 
     // The task's spec changes while its candidate waits: the candidate no
     // longer answers it.
     fail_and_settle(
-        &pair,
-        &drain,
+        &ctx.pair,
+        &ctx.drain,
         &next,
         "[transient_failure] the network dropped",
     );
-    pair.wire
+    ctx.pair
+        .wire
         .owner
         .run_tool(
             "orbit.task.update",
-            json!({"id": task, "description": "A different change than the candidate made."}),
+            json!({"id": ctx.task, "description": "A different change than the candidate made."}),
         )
         .expect("change the task's spec");
     // A new drain: this one's window may have excluded the crew the
     // transient release ran on.
-    let fresh = pair.running_leaf(&pair.run_drain(), 1);
-    assert_eq!(pair.claimed_task(&fresh), task);
+    let fresh = ctx.pair.running_leaf(&ctx.pair.run_drain(), 1);
+    assert_eq!(ctx.pair.claimed_task(&fresh), ctx.task);
     assert_eq!(
-        kept_candidate(&pair, &fresh),
+        kept_candidate(&ctx.pair, &fresh),
         None,
         "a spec change retires the kept candidate"
     );
@@ -2126,59 +2230,48 @@ fn a_base_conflict_keeps_the_candidate_and_the_next_claim_resumes_it() {
 /// An operator's `orbit task update --discard-candidate` retires a kept
 /// candidate: the task's next claim implements fresh.
 fn a_discarded_candidate_is_not_resumed() {
-    let (pair, drain, leaf, task) = claimed_on(&[None]);
-    leaf_completed(&pair, &leaf, prepared());
-    fail_and_settle(
-        &pair,
-        &drain,
-        &leaf,
-        "rebase onto main conflicted in src/f0.rs",
-    );
-    assert_eq!(pair.owner_status(&task), "backlog");
+    let ctx = Claimed::completed(&[None], prepared());
+    ctx.fail_settle("rebase onto main conflicted in src/f0.rs");
+    assert_eq!(ctx.status(), "backlog");
 
-    pair.wire
-        .owner
-        .update_task_with_identity(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                discard_candidate: true,
-                ..Default::default()
-            },
-            None,
-            None,
-        )
-        .expect("discard the candidate");
-    let next = pair.running_leaf(&drain, 1);
-    assert_eq!(pair.claimed_task(&next), task);
+    task::update_task_with_identity(
+        &ctx.pair.wire.owner,
+        &ctx.task,
+        orbit_core::app::task::TaskUpdateParams {
+            discard_candidate: true,
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("discard the candidate");
+    let next = ctx.pair.running_leaf(&ctx.drain, 1);
+    assert_eq!(ctx.pair.claimed_task(&next), ctx.task);
     assert_eq!(
-        kept_candidate(&pair, &next),
+        kept_candidate(&ctx.pair, &next),
         None,
         "a discarded candidate is not resumed"
     );
+}
+
+#[track_caller]
+fn assert_owner_route_release(ctx: &Claimed, message: &str, code: &StepFailureCode) {
+    ctx.pair.leaf_fails_with_code(&ctx.leaf, message, code);
+    ctx.settle();
+    let failure = &ctx.settlement()["Release"]["failure"];
+    assert_eq!(failure["class"], "owner_route", "{failure}");
+    assert_eq!(ctx.status(), "blocked");
 }
 
 /// [ORB-14257] A worker step whose call to the owner never reached it fails
 /// typed as an owner-route failure. Its `owner_route` release evidence
 /// holds the task for an operator without blaming the candidate.
 fn a_lost_owner_route_fails_the_step_as_owner_route() {
-    struct Unreachable;
-    impl OwnerCoordinator for Unreachable {
-        fn call(
-            &self,
-            _name: &str,
-            _input: Value,
-            _session: ToolSessionContext,
-        ) -> Result<Value, OrbitError> {
-            Err(OrbitError::UnreachableDestination(
-                "ssh: connect to host owner port 22: Connection timed out".into(),
-            ))
-        }
-    }
-    let (pair, drain, leaf, task) = claimed_sol();
-    let bound = bound_to(&pair.follower, &pair, &leaf, Arc::new(Unreachable));
+    let ctx = Claimed::sol();
+    let bound = ctx.bound(Arc::new(Unreachable));
 
     let error = bound
-        .run_tool("orbit.task.show", json!({"id": task}))
+        .run_tool("orbit.task.show", json!({"id": ctx.task}))
         .expect_err("the owner is unreachable");
     assert!(
         matches!(error, OrbitError::UnreachableDestination(_)),
@@ -2192,22 +2285,13 @@ fn a_lost_owner_route_fails_the_step_as_owner_route() {
     let code = error
         .step_failure_code()
         .expect("a typed step-failure code");
-    assert_eq!(
-        code,
-        orbit_types::workflow::StepFailureCode::OwnerRouteUnavailable,
-        "{message}"
-    );
+    assert_eq!(code, StepFailureCode::OwnerRouteUnavailable, "{message}");
     assert_eq!(
         ClaimFailureClass::of_step_failure_code(Some(&code), Some(&message)),
         Some(ClaimFailureClass::OwnerRoute),
         "{message}"
     );
-
-    pair.leaf_fails_with_code(&leaf, &message, &code);
-    settle_only(&pair, &drain);
-    let failure = &settlement_of(&pair, &leaf)["Release"]["failure"];
-    assert_eq!(failure["class"], "owner_route", "{failure}");
-    assert_eq!(pair.owner_status(&task), "blocked");
+    assert_owner_route_release(&ctx, &message, &code);
 }
 
 /// Envelope loading goes through the same owner route: a claimed runtime
@@ -2217,85 +2301,56 @@ fn a_lost_owner_route_fails_the_step_as_owner_route() {
 /// without blaming the candidate. A non-owner load failure keeps the
 /// existing untyped diagnostic.
 fn a_lost_owner_route_during_envelope_loading_fails_as_owner_route() {
-    struct Unreachable;
-    impl OwnerCoordinator for Unreachable {
-        fn call(
-            &self,
-            _name: &str,
-            _input: Value,
-            _session: ToolSessionContext,
-        ) -> Result<Value, OrbitError> {
-            Err(OrbitError::UnreachableDestination(
-                "ssh: connect to host owner port 22: Connection timed out".into(),
-            ))
-        }
-    }
     struct Broken;
     impl OwnerCoordinator for Broken {
-        fn call(
-            &self,
-            _name: &str,
-            _input: Value,
-            _session: ToolSessionContext,
-        ) -> Result<Value, OrbitError> {
+        fn call(&self, _: &str, _: Value, _: ToolSessionContext) -> Result<Value, OrbitError> {
             Err(OrbitError::InvalidInput("owner store unavailable".into()))
         }
     }
-    let (pair, drain, leaf, task) = claimed_sol();
-    let bound = bound_to(&pair.follower, &pair, &leaf, Arc::new(Unreachable));
+    let ctx = Claimed::sol();
+    let bound = ctx.bound(Arc::new(Unreachable));
 
     let error = Dispatch::task_context_for_agent_input(
         &orbit_core::test_support::EngineHost::new(&bound),
-        &leaf,
+        &ctx.leaf,
         "implement_one",
-        &json!({"task_id": task}),
+        &json!({"task_id": ctx.task}),
     )
     .expect_err("the owner is unreachable during envelope loading");
     assert!(
-        matches!(
-            error,
-            orbit_engine::DispatchError::OwnerRouteUnavailable { .. }
-        ),
+        matches!(error, DispatchError::OwnerRouteUnavailable { .. }),
         "envelope loading retains owner-route typing: {error:?}"
     );
     let code = error
         .step_failure_code()
         .expect("a typed step-failure code");
-    assert_eq!(
-        code,
-        orbit_types::workflow::StepFailureCode::OwnerRouteUnavailable
-    );
+    assert_eq!(code, StepFailureCode::OwnerRouteUnavailable);
     assert_eq!(
         error.failure_code(),
         orbit_types::workflow::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE
     );
     let message = error.to_string();
     assert!(
-        message.contains(&format!("load task `{task}`"))
+        message.contains(&format!("load task `{}`", ctx.task))
             && message.contains("Connection timed out")
             && !message.contains("[owner_route_unavailable]"),
         "the diagnostic is preserved without a stamped marker: {message}"
     );
 
-    let broken = bound_to(&pair.follower, &pair, &leaf, Arc::new(Broken));
+    let broken = ctx.bound(Arc::new(Broken));
     let untyped = Dispatch::task_context_for_agent_input(
         &orbit_core::test_support::EngineHost::new(&broken),
-        &leaf,
+        &ctx.leaf,
         "implement_one",
-        &json!({"task_id": task}),
+        &json!({"task_id": ctx.task}),
     )
     .expect_err("a non-owner load failure still fails the envelope");
     assert!(
-        matches!(untyped, orbit_engine::DispatchError::CliInvocationFailed(_)),
+        matches!(untyped, DispatchError::CliInvocationFailed(_)),
         "non-owner failures keep the untyped diagnostic: {untyped:?}"
     );
     assert_eq!(untyped.step_failure_code(), None, "{untyped}");
-
-    pair.leaf_fails_with_code(&leaf, &message, &code);
-    settle_only(&pair, &drain);
-    let failure = &settlement_of(&pair, &leaf)["Release"]["failure"];
-    assert_eq!(failure["class"], "owner_route", "{failure}");
-    assert_eq!(pair.owner_status(&task), "blocked");
+    assert_owner_route_release(&ctx, &message, &code);
 }
 
 /// [ORB-15088] An owner that times out waiting on a task lock answers
@@ -2342,23 +2397,25 @@ fn an_owner_lock_timeout_is_retried_and_never_settles_as_a_base_conflict() {
         }
     }
 
-    let (pair, drain, leaf, task) = claimed_sol();
+    let ctx = Claimed::sol();
     let owner = Arc::new(BusyOwner {
-        owner: super::claimed_review::ToOwner(pair.wire.owner.clone()),
+        owner: super::claimed_review::ToOwner(ctx.pair.wire.owner.clone()),
         busy: AtomicUsize::new(2),
         calls: AtomicUsize::new(0),
     });
-    let bound = bound_to(&pair.follower, &pair, &leaf, owner.clone());
+    let bound = ctx.bound(owner.clone());
     let retried_read = || {
         orbit_core::test_support::with_owner_read_retry_wait(
             |_| std::thread::sleep(Duration::from_millis(1)),
-            || bound.get_task(&task),
+            || task::get_task(&bound, &ctx.task),
         )
     };
 
     // Two busy answers are retried through: the envelope's task load succeeds.
-    let loaded = retried_read().expect("retried past the busy owner");
-    assert_eq!(loaded.id, task);
+    assert_eq!(
+        retried_read().expect("retried past the busy owner").id,
+        ctx.task
+    );
     assert_eq!(
         owner.calls.load(Ordering::SeqCst),
         3,
@@ -2384,11 +2441,10 @@ fn an_owner_lock_timeout_is_retried_and_never_settles_as_a_base_conflict() {
 
     // The leaf stopped at synchronizing its committed candidate, where an
     // untyped failure settles as a base conflict.
-    leaf_completed(&pair, &leaf, prepared());
-    fail_and_settle(&pair, &drain, &leaf, &message);
-    let failure = &settlement_of(&pair, &leaf)["Release"]["failure"];
-    assert_eq!(failure["class"], "transient", "{failure}");
-    assert_eq!(pair.owner_status(&task), "backlog");
+    leaf_completed(&ctx.pair, &ctx.leaf, prepared());
+    ctx.fail_settle(&message);
+    assert_eq!(ctx.settlement()["Release"]["failure"]["class"], "transient");
+    assert_eq!(ctx.status(), "backlog");
 }
 
 /// [ORB-14695] A claimed leaf whose provider account hit its usage limit
@@ -2398,33 +2454,26 @@ fn an_owner_lock_timeout_is_retried_and_never_settles_as_a_base_conflict() {
 /// excludes no crew: the follower's provider-limit store holds the reading
 /// that does, and only until it lapses (`provider_limit/gate.rs`).
 fn a_provider_limit_releases_the_claim_outside_the_release_budget() {
-    let config = "\
-[workflow]
-default_crew = \"sol\"
-
-[crews.sol]
-provider = \"codex\"
-model = \"gpt-sol\"
-
-[crews.luna]
-provider = \"codex\"
-model = \"gpt-luna\"
-
-[crews.opus]
-provider = \"claude\"
-model = \"claude-opus\"
-";
-    let pair = Pair::with_configs(config, config, &[Some("sol")]);
+    let config = format!("[workflow]\ndefault_crew = \"sol\"\n\n{CODEX_CREWS}\n{CLAUDE_OPUS}");
+    let pair = Pair::with_configs(&config, &config, &[Some("sol")]);
     let task = pair.tasks[0].clone();
     let limit = "[provider_limit] provider=codex resets_at=2026-10-09T22:42:00Z cli subprocess \
          exited with code 1: codex provider reported a usage limit: You've hit your usage limit. \
          Upgrade to Pro or try again at 3:42 PM.";
-    for n in 1..=3 {
+    for release_index in 1..=3 {
         let drain = pair.run_drain();
         let leaf = pair.running_leaf(&drain, 1);
-        assert_eq!(pair.claimed_task(&leaf), task, "release {n}: pulled again");
+        assert_eq!(
+            pair.claimed_task(&leaf),
+            task,
+            "release {release_index}: pulled again"
+        );
         let pass = fail_and_settle(&pair, &drain, &leaf, limit);
-        assert_eq!(pair.owner_status(&task), "backlog", "release {n}: {pass}");
+        assert_eq!(
+            pair.owner_status(&task),
+            "backlog",
+            "release {release_index}: {pass}"
+        );
 
         let failure = &settlement_of(&pair, &leaf)["Release"]["failure"];
         assert_eq!(failure["class"], "provider", "{failure}");
@@ -2440,7 +2489,7 @@ model = \"claude-opus\"
         let excluded = window(&pair, &drain).excluded;
         assert!(
             excluded.is_empty(),
-            "release {n}: a limit release excludes no crew for the window: {excluded:?}"
+            "release {release_index}: a limit release excludes no crew for the window: {excluded:?}"
         );
     }
 
@@ -2475,20 +2524,8 @@ fn a_provider_refusal_releases_the_claim_under_an_owner_provider_hold() {
     ) {
         return;
     }
-    const CODEX: &str = "\
-[crews.sol]
-provider = \"codex\"
-model = \"gpt-sol\"
-
-[crews.luna]
-provider = \"codex\"
-model = \"gpt-luna\"
-";
-    let mixed = format!(
-        "[workflow]\ndefault_crew = \"opus\"\n\n{CODEX}\n[crews.opus]\nprovider = \"claude\"\n\
-         model = \"claude-opus\"\n"
-    );
-    let codex_only = format!("[workflow]\ndefault_crew = \"sol\"\n\n{CODEX}");
+    let mixed = format!("[workflow]\ndefault_crew = \"opus\"\n\n{CODEX_CREWS}\n{CLAUDE_OPUS}");
+    let codex_only = format!("[workflow]\ndefault_crew = \"sol\"\n\n{CODEX_CREWS}");
     let refusal = "[provider_refusal] provider=codex cli subprocess exited with code 1: codex \
          provider refused the request: This content was flagged for possible cybersecurity risk.";
     for (config, another_provider) in [(mixed.as_str(), true), (codex_only.as_str(), false)] {
@@ -2512,7 +2549,7 @@ model = \"gpt-luna\"
             "the provider works here, so the window keeps the crew"
         );
 
-        let history = pair.wire.owner.get_task_history(&task).unwrap();
+        let history = task::get_task_history(&pair.wire.owner, &task).unwrap();
         let entry = history.last().expect("history");
         assert_eq!(entry.event, PROVIDER_FAILURE_HOLD_EVENT, "{entry:?}");
         assert_eq!(entry.to_status, Some(TaskStatus::Backlog), "{entry:?}");
@@ -2522,9 +2559,10 @@ model = \"gpt-luna\"
             "the history carries the refusal: {note}"
         );
         let hold = ProviderFailureHold::from_text(note).expect("the note carries the hold");
-        assert_eq!(hold.class, ProviderFailureClass::Refusal);
-        assert_eq!(hold.provider.as_deref(), Some("codex"));
-        assert_eq!(hold.run_id, leaf);
+        assert_eq!(
+            (hold.class, hold.provider.as_deref(), hold.run_id.as_str()),
+            (ProviderFailureClass::Refusal, Some("codex"), leaf.as_str())
+        );
         assert!(
             hold.excludes("sol") && hold.excludes("luna") && !hold.excludes("opus"),
             "every Codex crew: {hold:?}"
@@ -2543,14 +2581,7 @@ model = \"gpt-luna\"
         );
 
         // The owner's own admission draws another provider, or waits.
-        let backlog = orbit_core::test_support::EngineHost::new(&pair.wire.owner)
-            .run_deterministic(
-                "list_backlog_tasks",
-                &json!({}),
-                &json!({}),
-                ToolContext::default(),
-            )
-            .unwrap();
+        let backlog = run_det(&pair.wire.owner, "list_backlog_tasks", &json!({}));
         let admitted = backlog["task_ids"]
             .as_array()
             .is_some_and(|ids| ids.iter().any(|id| id == task.as_str()));
@@ -2558,7 +2589,7 @@ model = \"gpt-luna\"
         if !another_provider {
             let excluded = backlog["excluded"]
                 .as_array()
-                .and_then(|excluded| excluded.iter().find(|entry| entry["id"] == task.as_str()))
+                .and_then(|list| list.iter().find(|item| item["id"] == task.as_str()))
                 .unwrap_or_else(|| panic!("the task waits out the hold: {backlog:#}"));
             assert_eq!(excluded["reason"], "provider_backoff", "{excluded}");
             assert!(
@@ -2569,6 +2600,76 @@ model = \"gpt-luna\"
             );
         }
     }
+}
+
+fn init_origin_and_worktree_job(pair: &Pair) -> PathBuf {
+    let origin = pair._root.path().join("origin.git");
+    let origin_str = origin.to_str().unwrap();
+    git(pair._root.path(), &["init", "--bare", "-q", origin_str]);
+    std::fs::write(pair.follower_repo.join(".gitignore"), ".orbit/\n").unwrap();
+    std::fs::write(pair.follower_repo.join("base.txt"), "v1\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "Orbit Test"],
+        &["config", "user.email", "orbit-test@example.invalid"],
+        &["add", ".gitignore", "base.txt"],
+        &["commit", "-q", "-m", "base v1"],
+        &["remote", "add", "origin", origin_str],
+        &["push", "-q", "-u", "origin", "main"],
+    ] {
+        git(&pair.follower_repo, args);
+    }
+
+    orbit_core::bootstrap::init::init_workspace_at_root(
+        &pair.follower.global_root(),
+        orbit_core::bootstrap::init::InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("deploy shipped activities");
+    let jobs_dir = pair.follower.global_root().join("resources/jobs");
+    std::fs::create_dir_all(&jobs_dir).unwrap();
+    std::fs::write(
+        jobs_dir.join("task_claimed_pr_pipeline.yaml"),
+        WORKTREE_JOB_YAML,
+    )
+    .unwrap();
+    origin
+}
+
+fn launch_pending_leaf(pair: &Pair, drain: &str) -> (String, String, OrbitRuntime) {
+    let leaf = pair.queued_leaf(drain, 1);
+    for mutation in [
+        LocalPullMutation::Bound,
+        LocalPullMutation::LaunchIntent,
+        LocalPullMutation::Launched,
+    ] {
+        pair.advance(&leaf, mutation);
+    }
+    let task = pair.claimed_task(&leaf);
+    let bound = bound_to(
+        &pair.follower,
+        pair,
+        &leaf,
+        Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
+    );
+    (leaf, task, bound)
+}
+
+fn seed_worktree(pair: &Pair, drain: &str, ctx: &str) -> (String, String, OrbitRuntime, Value) {
+    let (leaf, task, bound) = launch_pending_leaf(pair, drain);
+    let input = json!({
+        "run_id": leaf,
+        "task_ids": [task],
+        "base": "main",
+        "base_sync": "remote",
+        "dependency_delivery": "ignore",
+    });
+    let seeded = det_action(&bound, "worktree_setup", &input)
+        .unwrap_or_else(|error| panic!("{ctx}: {error:?}"));
+    (leaf, task, bound, seeded)
 }
 
 /// [ORB-26784] A claimed delivery leaf whose `worktree_setup` refuses a
@@ -2585,132 +2686,43 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
     ) {
         return;
     }
-    use orbit_types::workflow::DeliveryRefusal;
-
     let pair = Pair::with_crews(&[Some("sol"), Some("sol"), Some("sol")]);
-    let origin = pair._root.path().join("origin.git");
-    git(
-        pair._root.path(),
-        &["init", "--bare", "-q", origin.to_str().unwrap()],
-    );
-    git(&pair.follower_repo, &["init", "-q", "-b", "main"]);
-    git(&pair.follower_repo, &["config", "user.name", "Orbit Test"]);
-    git(
-        &pair.follower_repo,
-        &["config", "user.email", "orbit-test@example.invalid"],
-    );
-    std::fs::write(pair.follower_repo.join(".gitignore"), ".orbit/\n").unwrap();
-    std::fs::write(pair.follower_repo.join("base.txt"), "v1\n").unwrap();
-    git(&pair.follower_repo, &["add", ".gitignore", "base.txt"]);
-    git(&pair.follower_repo, &["commit", "-q", "-m", "base v1"]);
-    git(
-        &pair.follower_repo,
-        &["remote", "add", "origin", origin.to_str().unwrap()],
-    );
-    git(&pair.follower_repo, &["push", "-q", "-u", "origin", "main"]);
-
-    orbit_core::bootstrap::init::init_workspace_at_root(
-        &pair.follower.global_root(),
-        orbit_core::bootstrap::init::InitOptions {
-            global_only: true,
-            refresh_defaults: true,
-            ..Default::default()
-        },
-    )
-    .expect("deploy shipped activities");
-    let jobs_dir = pair.follower.global_root().join("resources/jobs");
-    std::fs::create_dir_all(&jobs_dir).unwrap();
-    std::fs::write(
-        jobs_dir.join("task_claimed_pr_pipeline.yaml"),
-        serde_json::to_string(&json!({
-            "schemaVersion": 2,
-            "kind": "Job",
-            "metadata": {"name": "task_claimed_pr_pipeline"},
-            "spec": {
-                "state": "enabled",
-                "steps": [{
-                    "id": "worktree",
-                    "target": "activity:worktree_setup",
-                    "retry": {
-                        "max_attempts": 4,
-                        "initial_backoff_ms": 10,
-                        "backoff_cap_ms": 50,
-                        "backoff_strategy": "exponential",
-                    },
-                    "default_input": {
-                        "task_ids": "{{ input.task_ids }}",
-                        "base": "{{ input.base_branch }}",
-                        "base_sync": "{{ input.base_sync }}",
-                        "dependency_delivery": "ignore",
-                    },
-                }],
-            },
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
+    let origin = init_origin_and_worktree_job(&pair);
     let drain = pair.run_drain();
-    let launch_pending_leaf = |pair: &Pair| {
-        let leaf = pair.queued_leaf(&drain, 1);
-        pair.advance(&leaf, LocalPullMutation::Bound);
-        pair.advance(&leaf, LocalPullMutation::LaunchIntent);
-        pair.advance(&leaf, LocalPullMutation::Launched);
-        leaf
+    let assert_task_acct = |task: &str, outcome: &str, counts: bool, reason: &str| {
+        let items = settlements(&pair);
+        let row = items
+            .iter()
+            .find(|row| row.task_id == task)
+            .unwrap_or_else(|| panic!("settled leaf for {task}"));
+        assert_acct(row, outcome, counts, reason, task);
+    };
+    let run_worker = |bound: &OrbitRuntime, leaf: &str| {
+        orbit_core::app::run::execute_pipeline_run_worker(bound, leaf)
     };
 
     // 1. Stale retained branch: leaf holds with `delivery_stale_branch`, keeps
     //    branch and worktree untouched, blocks owner task for operator
     //    inspection without suppressing host/crew, and settles as `delivery_hold`.
-    let leaf_stale = launch_pending_leaf(&pair);
-    let task_stale = pair.claimed_task(&leaf_stale);
-    let bound_stale = bound_to(
-        &pair.follower,
-        &pair,
-        &leaf_stale,
-        Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
-    );
-    let seeded = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&bound_stale),
-        "worktree_setup",
-        &json!({}),
-        &json!({
-            "run_id": leaf_stale,
-            "task_ids": [task_stale],
-            "base": "main",
-            "base_sync": "remote",
-            "dependency_delivery": "ignore",
-        }),
-        false,
-        &std::collections::HashMap::new(),
-        None,
-    )
-    .expect("seed retained worktree at base v1");
+    let (leaf_stale, task_stale, bound_stale, seeded) =
+        seed_worktree(&pair, &drain, "seed retained worktree at base v1");
     let stale_checkout = PathBuf::from(seeded["workspace_path"].as_str().unwrap());
     let stale_branch = seeded["head_ref"].as_str().unwrap().to_string();
-    std::fs::write(stale_checkout.join("candidate.txt"), "inspect me\n").unwrap();
-    git(&stale_checkout, &["add", "candidate.txt"]);
-    git(
+    let retained_tip = commit_file(
         &stale_checkout,
-        &["commit", "-q", "-m", "retained candidate"],
+        "candidate.txt",
+        "inspect me\n",
+        "retained candidate",
     );
-    let retained_tip = git(&stale_checkout, &["rev-parse", "HEAD"])
-        .trim()
-        .to_string();
 
-    std::fs::write(pair.follower_repo.join("base.txt"), "v2\n").unwrap();
-    git(&pair.follower_repo, &["commit", "-q", "-am", "base v2"]);
+    let base_v2 = commit_file(&pair.follower_repo, "base.txt", "v2\n", "base v2");
     git(&pair.follower_repo, &["push", "-q", "origin", "main"]);
-    let base_v2 = git(&pair.follower_repo, &["rev-parse", "HEAD"])
-        .trim()
-        .to_string();
 
-    let err = orbit_core::app::run::execute_pipeline_run_worker(&bound_stale, &leaf_stale)
-        .expect_err("stale branch refuses setup");
+    let err = run_worker(&bound_stale, &leaf_stale).expect_err("stale branch refuses setup");
     assert!(
         matches!(
             err,
-            orbit_common::OrbitError::DeliveryRefused {
+            OrbitError::DeliveryRefused {
                 refusal: DeliveryRefusal::StaleBranch,
                 ..
             }
@@ -2726,25 +2738,25 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         "{step:?}"
     );
     let step_msg = step.error_message.as_deref().unwrap_or_default();
-    assert!(
-        step_msg.contains("worktree setup refusing stale branch")
-            && step_msg.contains(&stale_branch)
-            && step_msg.contains(&retained_tip)
-            && step_msg.contains(&base_v2)
-            && step_msg.contains("untouched"),
-        "step diagnostic must carry inspection details: {step_msg}"
-    );
+    for needle in [
+        "worktree setup refusing stale branch",
+        &stale_branch,
+        &retained_tip,
+        &base_v2,
+        "untouched",
+    ] {
+        assert!(
+            step_msg.contains(needle),
+            "step diagnostic missing {needle}: {step_msg}"
+        );
+    }
     assert_eq!(
-        git(&stale_checkout, &["rev-parse", "HEAD"]).trim(),
+        git_head(&stale_checkout, "HEAD"),
         retained_tip,
         "retained worktree HEAD stays untouched"
     );
     assert_eq!(
-        git(
-            &pair.follower_repo,
-            &["rev-parse", &format!("refs/heads/{stale_branch}")]
-        )
-        .trim(),
+        git_head(&pair.follower_repo, &format!("refs/heads/{stale_branch}")),
         retained_tip,
         "retained branch tip stays untouched"
     );
@@ -2765,76 +2777,26 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         settlement["Release"]["failure"]["class"], "environment",
         "{settlement}"
     );
-    assert!(
-        pair.wire
-            .owner
-            .blocked_recovery_view(Utc::now())
-            .unwrap()
-            .is_empty(),
-        "stale-branch hold must not spawn blocked recovery"
-    );
-    let owner_task = pair.owner_task(&task_stale);
-    let task_comments = comments_of(&owner_task);
-    assert!(
-        task_comments.contains("worktree setup refusing stale branch")
-            && task_comments.contains(&stale_branch)
-            && task_comments.contains("Inspect the leftover"),
-        "owner task carries actionable inspection evidence: {task_comments}"
-    );
-    let listed =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    let stale_record = listed
-        .iter()
-        .find(|row| row.task_id == task_stale)
-        .expect("settled stale-branch leaf");
-    assert_eq!(
-        serde_json::to_value(stale_record).unwrap()["accounting"],
-        json!({
-            "outcome": "delivery_hold",
-            "counts_as_failure": false,
-            "reason": "delivery_stale_branch",
-        }),
-        "{stale_record:?}"
-    );
-    assert_eq!(
-        window(&pair, &drain).host_suppressed,
-        None,
-        "task-local stale branch must not suppress the host"
-    );
-    assert_eq!(
-        sol_exclusion(&pair, &drain),
-        None,
-        "task-local stale branch must not exclude the crew"
-    );
+    assert_no_blocked_recovery(&pair, "stale-branch hold must not spawn blocked recovery");
+    let task_comments = comments_of(&pair.owner_task(&task_stale));
+    for needle in [
+        "worktree setup refusing stale branch",
+        stale_branch.as_str(),
+        "Inspect the leftover",
+    ] {
+        assert!(
+            task_comments.contains(needle),
+            "owner task missing inspection evidence {needle}: {task_comments}"
+        );
+    }
+    assert_task_acct(&task_stale, "delivery_hold", false, "delivery_stale_branch");
+    assert_calm(&pair, &drain, "task-local stale branch");
 
     // 2. Valid matching branch on the same drain still proceeds.
-    let leaf_valid = launch_pending_leaf(&pair);
-    let task_valid = pair.claimed_task(&leaf_valid);
-    let bound_valid = bound_to(
-        &pair.follower,
-        &pair,
-        &leaf_valid,
-        Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
-    );
-    let valid_seeded = orbit_engine::execute_deterministic_action(
-        &orbit_core::test_support::EngineHost::new(&bound_valid),
-        "worktree_setup",
-        &json!({}),
-        &json!({
-            "run_id": leaf_valid,
-            "task_ids": [task_valid],
-            "base": "main",
-            "base_sync": "remote",
-            "dependency_delivery": "ignore",
-        }),
-        false,
-        &std::collections::HashMap::new(),
-        None,
-    )
-    .expect("seed matching branch at base v2");
+    let (leaf_valid, _, bound_valid, valid_seeded) =
+        seed_worktree(&pair, &drain, "seed matching branch at base v2");
     assert_eq!(valid_seeded["base_sha"], base_v2);
-    orbit_core::app::run::execute_pipeline_run_worker(&bound_valid, &leaf_valid)
-        .expect("matching branch proceeds through worker setup");
+    run_worker(&bound_valid, &leaf_valid).expect("matching branch proceeds through worker setup");
     assert_eq!(pair.run_state(&leaf_valid), JobRunState::Success);
     let valid_state = orbit_core::app::run::read_run_state(&pair.follower, &leaf_valid)
         .unwrap()
@@ -2851,34 +2813,12 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
 
     // 3. Unrelated setup failure remains a counted failure.
     git(&origin, &["update-ref", "-d", "refs/heads/main"]);
-    let leaf_fail = launch_pending_leaf(&pair);
-    let task_fail = pair.claimed_task(&leaf_fail);
-    let bound_fail = bound_to(
-        &pair.follower,
-        &pair,
-        &leaf_fail,
-        Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
-    );
-    let _ = orbit_core::app::run::execute_pipeline_run_worker(&bound_fail, &leaf_fail)
-        .expect_err("missing base ref fails setup");
+    let (leaf_fail, task_fail, bound_fail) = launch_pending_leaf(&pair, &drain);
+    let _ = run_worker(&bound_fail, &leaf_fail).expect_err("missing base ref fails setup");
     assert_eq!(pair.run_state(&leaf_fail), JobRunState::Failed);
     settle_only(&pair, &drain);
     assert_eq!(pair.owner_status(&task_fail), "blocked");
-    let listed =
-        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
-    let fail_record = listed
-        .iter()
-        .find(|row| row.task_id == task_fail)
-        .expect("settled unrelated setup failure");
-    assert_eq!(
-        serde_json::to_value(fail_record).unwrap()["accounting"],
-        json!({
-            "outcome": "failure",
-            "counts_as_failure": true,
-            "reason": "candidate_failure",
-        }),
-        "{fail_record:?}"
-    );
+    assert_task_acct(&task_fail, "failure", true, "candidate_failure");
 }
 
 // Related boundary scenarios share the isolated table fixture.

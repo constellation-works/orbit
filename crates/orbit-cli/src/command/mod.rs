@@ -13,6 +13,7 @@ pub mod config;
 
 pub(crate) mod confirmation;
 
+pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
 pub mod evolution;
@@ -22,6 +23,7 @@ pub mod gc;
 pub mod host;
 pub(crate) mod host_route;
 pub mod init;
+pub mod inventory;
 pub mod job;
 pub mod locks;
 pub mod log;
@@ -117,6 +119,7 @@ pub enum Commands {
     Audit(audit::AuditCommand),
     Log(log::LogCommand),
     Doctor(doctor::DoctorCommand),
+    Ps(inventory::PsCommand),
 
     // ── Analytics ──
     Agents(agents::AgentsCommand),
@@ -135,6 +138,7 @@ pub enum Commands {
 
     // ── Advanced ──
     Application(application::ApplicationCommand),
+    Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
     Evolution(evolution::EvolutionCommand),
     Experiment(experiment::ExperimentCommand),

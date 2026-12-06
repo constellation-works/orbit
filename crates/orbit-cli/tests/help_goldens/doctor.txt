@@ -27,22 +27,32 @@ Options:
           Release only task reservations whose owner/task state is conclusively inactive
 
       --fix-state-directory-permissions
-          Restrict writable Orbit state directories to owner-only access, excluding run worktrees, Cargo target trees, and child symlinks (Unix only)
+          Restrict writable Orbit state directories to owner-only access (Unix only)
+          
+          Excludes run worktrees, Cargo target trees, and child symlinks.
 
       --remove-graph
           Remove retired graph state from this worktree and the shared workspace
 
       --fix-stale-artifacts
-          Retire deprecated skills, jobs, activities, auto-tasks, and routines that Orbit itself wrote. Locally modified ones are preserved, not deleted
+          Retire deprecated skills, jobs, activities, auto-tasks and routines Orbit wrote
+          
+          Locally modified ones are preserved, not deleted.
 
       --fix-orphan-task-stores
-          Delete empty unclaimed task-store partitions, and populated partitions whose bound checkout is absent beneath a populated, readable immediate parent directory (including their task bundles). Unowned or unreachable populated partitions (including empty, missing, or unreadable checkout parents) are never touched. Requires --confirm
+          Delete orphaned task-store partitions (requires --confirm)
+          
+          Deletes empty unclaimed task-store partitions, and populated partitions whose bound checkout is absent beneath a populated, readable immediate parent directory (including their task bundles). Unowned or unreachable populated partitions (including empty, missing, or unreadable checkout parents) are never touched. Requires --confirm.
 
       --fix-automation-pins
-          Delete this Orbit root and workspace's own state-routine attempt pins that no consumer or live run still names. Legacy shared pins, other roots' and workspaces' pins, in-use pins and unrecognized refs are kept and reported. Refuses while a routine sweep runs
+          Delete this workspace's unused state-routine attempt pins
+          
+          Deletes this Orbit root and workspace's own pins that no consumer or live run still names. Legacy shared pins, other roots' and workspaces' pins, in-use pins and unrecognized refs are kept and reported. Refuses, deleting nothing, while the lock it shares with sweeps and other cleanups is busy.
 
       --fix-retired-config-keys
-          Back up config.toml and remove retired, deprecated or unknown keys, preserving translated review settings. Refuses legacy after-landing policies until manually migrated
+          Back up config.toml and remove retired, deprecated or unknown keys
+          
+          Preserves translated review settings. Refuses legacy after-landing policies until manually migrated.
 
       --fix-missing-pr-refs
           Restore missing review-task pull request references from the owner's accepted follower handoffs, preserving claim and landing state

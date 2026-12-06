@@ -1,6 +1,8 @@
 //! A kept inline publication whose final recovery left its fix uncommitted
 //! while a required check stayed red: the operator adopts the exact edits.
 
+use orbit_core::app::task;
+
 use super::failed_publication::escalated_completion_fixture;
 use super::inline_publication::refused_without_effects;
 use super::*;
@@ -140,8 +142,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     assert_eq!(replayed["run_id"], id.as_str());
     assert_eq!(replayed["replayed"], true);
     let reservations = |f: &Fixture| {
-        f.runtime
-            .get_task_history(&f.task)
+        task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == "source_repair_reserved")
@@ -175,9 +176,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
         resumed["repair"]["retained_patch"]["sha256"],
         bound["sha256"]
     );
-    let applied = f
-        .runtime
-        .get_task_history(&f.task)
+    let applied = task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "source_repair_retained_patch_applied")
@@ -187,9 +186,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     assert_eq!(applied[0]["source_run_id"], f.source.run_id);
     assert_eq!(applied[0]["sha256"], bound["sha256"]);
     assert_eq!(applied[0]["run_id"], id.as_str());
-    let log = f
-        .runtime
-        .get_task_artifact(&f.task, &format!("validation/{id}/0.json"))
+    let log = task::get_task_artifact(&f.runtime, &f.task, &format!("validation/{id}/0.json"))
         .unwrap()
         .unwrap();
     let log: Value = serde_json::from_slice(&log.content).unwrap();

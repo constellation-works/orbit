@@ -39,6 +39,7 @@ impl MetadataCursor {
             || (self.created_at == next.created_at && self.id < next.id)
     }
 }
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MetadataRequest {
@@ -299,8 +300,7 @@ fn collect_metadata_scan(
         let page: MetadataPage = serde_json::from_value(value)
             .map_err(|_| invalid_metadata("malformed page response"))?;
         if page.schema_version != 1
-            || page.scan_id.len() != 64
-            || !page.scan_id.bytes().all(|ch| ch.is_ascii_hexdigit())
+            || !orbit_types::identity::is_sha256_hex(&page.scan_id)
             || request
                 .scan_id
                 .as_ref()

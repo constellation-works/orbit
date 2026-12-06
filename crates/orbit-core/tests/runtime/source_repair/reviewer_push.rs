@@ -5,6 +5,11 @@
 //! afresh. A moved remote or local head, a receipt that does not attest the
 //! push, a changed specification or a live owner stays refused with nothing
 //! written, and a repeated requeue starts nothing new.
+
+use orbit_core::app::task;
+use orbit_engine::RunLifecycle;
+use std::path::Path;
+
 use super::escalated_publication::green_forge;
 use super::failed_publication::escalate;
 use super::handoff_requeue::{
@@ -12,11 +17,11 @@ use super::handoff_requeue::{
 };
 use super::published_owner::save_run;
 use super::*;
-use orbit_engine::RunLifecycle;
-use std::path::Path;
 
 const SETTLE: &str = "landing_review_gate_settle";
+
 const VALIDATE: &str = "landing_review_validate";
+
 const LANDING_PUSH: &str = "landing_push";
 
 /// A receipt case: its name and how it rewrites the handoff receipt.
@@ -162,9 +167,7 @@ fn a_held_incomplete_review_requeue_resumes_the_attested_reviewer_head() {
     assert_ne!(f.head, published);
     // A repeated requeue starts nothing and writes no second binding.
     assert!(requeue(&f, false).is_err());
-    let preserved = f
-        .runtime
-        .get_task_history(&f.task)
+    let preserved = task::get_task_history(&f.runtime, &f.task)
         .unwrap()
         .into_iter()
         .filter(|entry| entry.event == "published_owner_requeued")
@@ -226,16 +229,16 @@ fn unattested_or_moved_reviewer_heads_stay_refused() {
 /// Criteria edited after the review are refused before anything moves.
 fn a_changed_specification_refuses_the_reviewer_head() {
     let (f, _, _) = held_reviewer_push_fixture();
-    f.runtime
-        .update_task_as_human(
-            &f.task,
-            orbit_core::application::task::TaskUpdateParams {
-                acceptance_criteria: Some(vec!["A different guarantee".into()]),
-                ..Default::default()
-            },
-            "human".into(),
-        )
-        .unwrap();
+    task::update_task_as_human(
+        &f.runtime,
+        &f.task,
+        orbit_core::app::task::TaskUpdateParams {
+            acceptance_criteria: Some(vec!["A different guarantee".into()]),
+            ..Default::default()
+        },
+        "human".into(),
+    )
+    .unwrap();
     let error = refused(&f, false, "changed specification");
     assert!(error.contains("specification changed"), "{error}");
 }

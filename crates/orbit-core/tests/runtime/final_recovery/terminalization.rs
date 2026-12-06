@@ -2,14 +2,12 @@
 //! [ORB-13994] The run failure must preserve its own requeue while ordinary
 //! backlog tasks and the other recovery outcomes keep their behavior.
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
     FinalRecoveryApplied, TaskAutomationUpdate, V2AuditWriter, WORKFLOW_RUN_FAILED_EVENT,
@@ -24,6 +22,8 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, JobTargetType,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{Fixture, fixture};
 
@@ -337,7 +337,7 @@ fn a_later_resume_target_records_the_downgrade_on_the_task() {
         "review",
         TaskStatus::InProgress,
     );
-    let comments = fixture.runtime.get_task_comments(&task).unwrap();
+    let comments = task::get_task_comments(&fixture.runtime, &task).unwrap();
     let downgrades: Vec<_> = comments
         .iter()
         .filter(|comment| {
@@ -405,7 +405,7 @@ fn a_requeue_survives_failed_run_terminalization_even_if_the_outcome_write_fails
                     assert_eq!(after[field], before[field], "cleanup changed {field}");
                 }
                 assert_eq!(after["job_run_id"], run, "keep the run link for diagnosis");
-                let history = fixture.runtime.get_task_history(&task).unwrap();
+                let history = task::get_task_history(&fixture.runtime, &task).unwrap();
                 let requeues: Vec<_> = history
                     .iter()
                     .filter(|entry| entry.event == "final_recovery_requeued")
@@ -526,7 +526,7 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
                     "{kind}: cleanup changed {field}"
                 );
             }
-            let history = fixture.runtime.get_task_history(&task).unwrap();
+            let history = task::get_task_history(&fixture.runtime, &task).unwrap();
             assert_eq!(
                 history.iter().filter(|entry| entry.event == event).count(),
                 1
@@ -546,15 +546,16 @@ fn other_recovery_outcomes_survive_failed_run_terminalization() {
 /// does not open the failure activity.
 fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     let fixture = fixture("[\"sol\"]");
-    let task = fixture
-        .runtime
-        .add_task(TaskAddParams {
+    let task = orbit_core::app::task::add_task(
+        &fixture.runtime,
+        TaskAddParams {
             title: "Already done with an open proposal".into(),
             plan: "Propose the definition change.".into(),
             granted_tools: vec!["orbit.auto_task:update".into()],
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let task_id = task.id;
     fixture
         .runtime
@@ -593,35 +594,34 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
         )
         .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        fixture
-            .runtime
-            .update_task_with_identity(
-                &task_id,
-                TaskUpdateParams {
-                    status: Some(status),
-                    ..Default::default()
-                },
-                None,
-                None,
-            )
-            .unwrap();
-    }
-    fixture
-        .runtime
-        .clone()
-        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
-            "human:operator",
-        ))
-        .force_update_task_with_identity(
+        orbit_core::app::task::update_task_with_identity(
+            &fixture.runtime,
             &task_id,
             TaskUpdateParams {
-                status: Some(TaskStatus::Done),
+                status: Some(status),
                 ..Default::default()
             },
             None,
             None,
         )
-        .expect("a human force still completes a task that has an unapplied proposal");
+        .unwrap();
+    }
+    orbit_core::app::task::force_update_task_with_identity(
+        &fixture
+            .runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            )),
+        &task_id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("a human force still completes a task that has an unapplied proposal");
     assert_eq!(fixture.status(&task_id), "done");
     let run = fixture.pipeline_run(&task_id, "task_pr_pipeline");
     let handoffs = AtomicUsize::new(0);
@@ -736,7 +736,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
             .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(fixture.status(&task), "blocked", "{case}");
-        let history = fixture.runtime.get_task_history(&task).unwrap();
+        let history = task::get_task_history(&fixture.runtime, &task).unwrap();
         assert_eq!(
             history
                 .iter()

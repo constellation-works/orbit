@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::{EvidenceRun, FulfilmentRefusal};
 use crate::OrbitRuntime;
-use crate::application::task::recovery_checkout_path;
+use crate::app::task::recovery_checkout_path;
 
 /// The only `codeql` command a fulfilment runs, relative to the held checkout.
 const CODEQL_SCRIPT: &str = "scripts/codeql-rust-local.sh";

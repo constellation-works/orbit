@@ -4,6 +4,7 @@
 //! pilot finish records the approvals and admits the approved work. The
 //! deterministic steps run in an isolated child against real stores; the
 //! agent pilot's output is supplied as fixture data.
+
 mod advisory;
 #[cfg(unix)]
 mod explicit_pilot_reuse;
@@ -18,7 +19,9 @@ mod unresolved_footprint;
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams, TaskWriteScreen};
+use orbit_core::app::task;
+use orbit_core::app::task::TaskWriteScreen;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -31,8 +34,8 @@ use orbit_types::task::{
 };
 use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{
-    ChildDispatch, DeliveryEvidenceGap, ExecutorDef, JobRunState, JobRunTrigger, JobTargetType,
-    LandingMethod, LandingObservationStatus, PipelineState,
+    ChildDispatch, DeliveryEvidenceGap, JobRunState, JobRunTrigger, JobTargetType, LandingMethod,
+    LandingObservationStatus, PipelineState,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -45,10 +48,12 @@ struct Workspace {
     runtime: OrbitRuntime,
     repo: PathBuf,
 }
+
 impl Workspace {
     fn new() -> Self {
         Self::with_config("")
     }
+
     fn with_config(extra_config: &str) -> Self {
         let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let global = root.path().join("home/.orbit");
@@ -102,21 +107,25 @@ impl Workspace {
             repo,
         }
     }
+
     fn git(&self, args: &[&str]) -> String {
         let mut command = crate::git_test_support::command();
         let output = command.args(args).current_dir(&self.repo).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     }
+
     fn commit(&self, message: &str) -> String {
         self.commit_file("README.md", &format!("{message}\n"), message)
     }
+
     fn commit_file(&self, path: &str, contents: &str, message: &str) -> String {
         std::fs::write(self.repo.join(path), contents).unwrap();
         self.git(&["add", path]);
         self.git(&["commit", "-m", message]);
         self.git(&["rev-parse", "HEAD"])
     }
+
     fn branch_commit_file(
         &self,
         branch: &str,
@@ -129,19 +138,23 @@ impl Workspace {
         self.git(&["checkout", "main"]);
         sha
     }
+
     fn merge(&self, branch: &str, message: &str) -> String {
         self.git(&["merge", "--no-ff", branch, "-m", message]);
         self.git(&["rev-parse", "HEAD"])
     }
+
     fn side_commit(&self) -> String {
         self.git(&["checkout", "-b", "side"]);
         let sha = self.commit("side change");
         self.git(&["checkout", "main"]);
         sha
     }
+
     fn add(&self, params: TaskAddParams) -> Task {
-        self.runtime.add_task(params).unwrap()
+        task::add_task(&self.runtime, params).unwrap()
     }
+
     fn proposed_params(
         title: &str,
         tags: &[&str],
@@ -160,6 +173,7 @@ impl Workspace {
             ..Default::default()
         }
     }
+
     fn task(
         &self,
         title: &str,
@@ -169,12 +183,15 @@ impl Workspace {
     ) -> Task {
         self.add(Self::proposed_params(title, tags, context, complexity))
     }
+
     fn readme_task(&self, title: &str) -> Task {
         self.task(title, &[], &["file:README.md"], TaskComplexity::Low)
     }
+
     fn tagged_task(&self, title: &str, tags: &[&str]) -> Task {
         self.task(title, tags, &["file:README.md"], TaskComplexity::Low)
     }
+
     fn readme_finding(
         &self,
         title: &str,
@@ -183,52 +200,62 @@ impl Workspace {
     ) -> Task {
         self.finding(title, description, &["file:README.md"], relations)
     }
+
     fn drain(&self) -> String {
         self.running("workspace_auto_pipeline", json!({"approve_proposed": true}))
     }
+
     fn jobs(&self) -> std::sync::Arc<JobRuns> {
         orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.runtime.workspace_id().unwrap(),
         )
     }
+
     fn crewed_task(&self, title: &str, crew: Option<&str>) -> Task {
         self.task_with_crew(title, &[], &["file:README.md"], TaskComplexity::Low, crew)
     }
+
     fn run_state(&self, run_id: &str) -> PipelineState {
         orbit_core::app::run::read_run_state(&self.runtime, run_id)
             .unwrap()
             .unwrap()
     }
+
     fn drain_report(&self, drain: &str) -> orbit_types::workflow::DrainApprovalReport {
         self.run_state(drain).pull_drain.drain_approvals.unwrap()
     }
+
     fn history(&self, task: &Task) -> Vec<orbit_types::task::TaskHistoryEntry> {
-        self.runtime.get_task_history(&task.id).unwrap()
+        task::get_task_history(&self.runtime, &task.id).unwrap()
     }
+
     fn approval_entry(&self, task: &Task) -> orbit_types::task::TaskHistoryEntry {
         self.history(task)
             .into_iter()
             .find(|entry| entry.event == "proposal_approved")
             .expect("approve transition")
     }
+
     fn last_comment(&self, task: &Task) -> orbit_types::task::TaskComment {
-        self.runtime
-            .get_task_comments(&task.id)
+        task::get_task_comments(&self.runtime, &task.id)
             .unwrap()
             .pop()
             .unwrap()
     }
+
     fn apply_ok(&self, run_id: &str, assessments: Vec<Value>, authority: Value) -> Value {
         let applied = self.apply(run_id, assessments, authority).unwrap();
         assert_eq!(applied["status"], "succeeded", "{applied}");
         applied
     }
+
     fn pilot_ok(&self, drain: &str, pilot: &str, assessments: Vec<Value>) -> Value {
         let applied = self.pilot(drain, pilot, assessments).unwrap();
         assert_eq!(applied["status"], "succeeded", "{applied}");
         applied
     }
+
     fn sweep_ok(&self, task: &Task, assessed: Value) -> Value {
         let sweep = self.running("ci_failure_sweep_pipeline", json!({}));
         self.apply_ok(
@@ -241,6 +268,7 @@ impl Workspace {
             }}),
         )
     }
+
     fn finding(
         &self,
         title: &str,
@@ -258,6 +286,7 @@ impl Workspace {
         params.relations = relations;
         self.add(params)
     }
+
     /// Catalog job the observation reads when a run has no pinned snapshot.
     fn install_delivery_job(&self) {
         let resources = self.runtime.paths().global_dir.join("resources");
@@ -279,6 +308,7 @@ impl Workspace {
         )
         .unwrap();
     }
+
     /// A successful catalog-backed delivery whose merge checkpoint names `landed`.
     fn record_landed_delivery(&self, task: &Task, landed: &str) {
         self.install_delivery_job();
@@ -329,6 +359,7 @@ impl Workspace {
         }
         orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
     }
+
     /// The same delivery job, pinned as a present file that does not parse.
     fn pin_malformed_delivery(&self, task: &Task) {
         self.install_delivery_job();
@@ -349,6 +380,7 @@ impl Workspace {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "kind: Job\nmetadata:\n  name: [broken\n").unwrap();
     }
+
     /// A successful local fast-forward. `landed` is the commit the base is at
     /// after `git merge --ff-only`; `None` is an older checkpoint that records
     /// the merge and omits that commit. `commit_sha` is still written on the
@@ -431,6 +463,7 @@ impl Workspace {
         }
         orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
     }
+
     fn task_with_crew(
         &self,
         title: &str,
@@ -443,15 +476,22 @@ impl Workspace {
         params.crew = crew.map(ToString::to_string);
         self.add(params)
     }
+
     fn creation_task(&self, title: &str) -> Task {
         let mut params = Self::proposed_params(title, &[], &[], TaskComplexity::Low);
         params.plan = "Edit README.md and add src/new.rs.".into();
         params.context_files = vec!["file:README.md".to_string(), NEW_FILE.to_string()];
-        self.runtime
-            .add_task_screened(params, &TaskWriteScreen::unbound(true), None, None)
-            .unwrap()
-            .task
+        task::add_task_screened(
+            &self.runtime,
+            params,
+            &TaskWriteScreen::unbound(true),
+            None,
+            None,
+        )
+        .unwrap()
+        .task
     }
+
     fn foreign_runtime(&self) -> OrbitRuntime {
         let root = self.repo.parent().unwrap().join("foreign");
         std::fs::create_dir_all(root.join(".orbit")).unwrap();
@@ -465,57 +505,79 @@ impl Workspace {
             .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
             .with_automation_machine_identity(Some("fixture-machine".into()))
     }
+
     fn complete_foreign_task(&self, task: &Task) {
         let params = TaskUpdateParams {
             status: Some(TaskStatus::Done),
             execution_summary: Some("Foreign prerequisite completed.".into()),
             ..Default::default()
         };
-        self.foreign_runtime()
-            .update_task_with_identity(&task.id, params, Some("codex".into()), None)
-            .unwrap();
+        task::update_task_with_identity(
+            &self.foreign_runtime(),
+            &task.id,
+            params,
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
     }
+
     fn foreign_task(&self, title: &str, status: TaskStatus) -> Task {
         let runtime = self.foreign_runtime();
         let mut params = Self::proposed_params(title, &[], &[], TaskComplexity::Low);
         params.status = Some(status);
-        runtime.add_task(params).unwrap()
+        task::add_task(&runtime, params).unwrap()
     }
+
     fn edit(&self, task: &Task, params: TaskUpdateParams) {
-        self.runtime
-            .update_task_with_identity(&task.id, params, Some("codex".into()), None)
-            .unwrap();
+        task::update_task_with_identity(
+            &self.runtime,
+            &task.id,
+            params,
+            Some("codex".into()),
+            None,
+        )
+        .unwrap();
     }
+
     fn edit_with(&self, task: &Task, update: impl FnOnce(&mut TaskUpdateParams)) {
         let mut params = TaskUpdateParams::default();
         update(&mut params);
         self.edit(task, params);
     }
+
     fn comment(&self, task: &Task) {
         self.edit_with(task, |p| p.comment = Some("Still relevant.".into()));
     }
+
     fn rename(&self, task: &Task) {
         self.edit_with(task, |p| {
             p.title = Some(format!("{} (revised)", task.title))
         });
     }
+
     fn edit_description(&self, task: &Task) {
         let value = format!("{} The description changed.", task.description);
         self.edit_with(task, |p| p.description = Some(value));
     }
+
     fn edit_plan(&self, task: &Task) {
         let value = format!("{} Verify the updated plan.", task.plan);
         self.edit_with(task, |p| p.plan = Some(value));
     }
+
     fn edit_context(&self, task: &Task) {
         self.edit_with(task, |p| p.context_files = Some(vec![NEW_FILE.to_string()]));
     }
+
     fn last_event(&self, task: &Task) -> String {
         self.history(task).pop().unwrap().event
     }
+
     fn pilot_failed(&self, pilot: &str) {
         self.finish(pilot, JobRunState::Failed);
     }
+
     fn finish(&self, run_id: &str, state: JobRunState) {
         let jobs = self.jobs();
         if jobs.get_job_run(run_id).unwrap().unwrap().state == JobRunState::Pending {
@@ -525,9 +587,11 @@ impl Workspace {
         jobs.finalize_job_run(run_id, state, Utc::now(), None)
             .unwrap();
     }
+
     fn status(&self, task: &Task) -> TaskStatus {
-        self.runtime.get_task(&task.id).unwrap().status
+        task::get_task(&self.runtime, &task.id).unwrap().status
     }
+
     fn action(&self, action: &str, input: Value) -> Result<Value, String> {
         let mut input = input;
         if action == "apply_task_pilot_results"
@@ -552,6 +616,7 @@ impl Workspace {
             .run_deterministic(action, &json!({}), &input, ToolContext::default())
             .map_err(|error| error.to_string())
     }
+
     fn running(&self, job: &str, input: Value) -> String {
         let jobs = self.jobs();
         let run = jobs
@@ -563,6 +628,7 @@ impl Workspace {
             .unwrap();
         run.run_id
     }
+
     fn pilot_child(&self, drain: &str, task_ids: &Value) -> String {
         let pilot = self.running("task_pilot_pipeline", json!({ "task_ids": task_ids }));
         let mut state = self.run_state(drain);
@@ -577,10 +643,12 @@ impl Workspace {
         orbit_core::app::run::write_run_state(&self.runtime, drain, &state).unwrap();
         pilot
     }
+
     fn select(&self, drain: &str) -> Value {
         let input = json!({ "approve_proposed": true, "run_id": drain });
         self.action("select_proposed_approvals", input).unwrap()
     }
+
     fn pilot(&self, drain: &str, pilot: &str, assessments: Vec<Value>) -> Result<Value, String> {
         let applied = self.apply(
             pilot,
@@ -595,10 +663,12 @@ impl Workspace {
         self.finish(pilot, state);
         applied
     }
+
     fn record(&self, drain: &str) -> Value {
         self.action("record_proposed_approvals", json!({ "run_id": drain }))
             .unwrap()
     }
+
     fn apply(
         &self,
         run_id: &str,
@@ -629,16 +699,19 @@ impl Workspace {
         }
         self.action("apply_task_pilot_results", input)
     }
+
     fn set_trigger(&self, run_id: &str, trigger: JobRunTrigger) {
         let mut state = self.run_state(run_id);
         state.trigger = Some(trigger);
         orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
     }
+
     fn checkpoint_prepare(&self, run_id: &str, prepared: &Value) {
         let mut state = self.run_state(run_id);
         state.record_step(0, JobRunState::Success, Some(prepared.clone()), None);
         orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
     }
+
     fn prepare_named(&self, run_id: &str, task_ids: &[String]) -> Value {
         let input = json!({
             "task_ids": task_ids, "workspace_path": self.repo,
@@ -647,9 +720,11 @@ impl Workspace {
         self.action("prepare_task_pilot", input)
             .unwrap_or_else(|error| panic!("prepare {run_id}: {error}"))
     }
+
     fn apply_unpromoted(&self, run_id: &str, prepared: &Value, task: &Task) -> Value {
         self.apply_unpromoted_assessment(run_id, prepared, assessment(task))
     }
+
     fn apply_unpromoted_assessment(
         &self,
         run_id: &str,
@@ -667,6 +742,7 @@ impl Workspace {
         self.action("apply_task_pilot_results", input)
             .unwrap_or_else(|error| panic!("apply without promotion: {error}"))
     }
+
     fn pilot_applications(&self, task: &Task) -> usize {
         self.history(task)
             .iter()
@@ -674,7 +750,9 @@ impl Workspace {
             .count()
     }
 }
+
 const NEW_FILE: &str = "file:src/new.rs";
+
 fn assessment(task: &Task) -> Value {
     json!({
         "task_id": task.id,
@@ -689,6 +767,7 @@ fn assessment(task: &Task) -> Value {
         "duplicate_of": null, "already_landed": null,
     })
 }
+
 fn held_field<'a>(selection: &'a Value, task: &Task, field: &str) -> Option<&'a str> {
     selection["held"]
         .as_array()?
@@ -696,31 +775,39 @@ fn held_field<'a>(selection: &'a Value, task: &Task, field: &str) -> Option<&'a 
         .find(|held| held["task_id"] == task.id.as_str())?[field]
         .as_str()
 }
+
 fn held_reason<'a>(selection: &'a Value, task: &Task) -> Option<&'a str> {
     held_field(selection, task, "reason")
 }
+
 fn held_detail<'a>(selection: &'a Value, task: &Task) -> Option<&'a str> {
     held_field(selection, task, "detail")
 }
+
 fn assert_task_ids(selection: &Value, tasks: &[&Task]) {
     let ids = json!(tasks.iter().map(|task| task.id.clone()).collect::<Vec<_>>());
     assert_eq!(selection["task_ids"], ids, "{selection}");
 }
+
 fn assert_held(selection: &Value, task: &Task, reason: &str) {
     assert_eq!(held_reason(selection, task), Some(reason), "{selection}");
 }
+
 fn assert_held_detail(selection: &Value, task: &Task, needle: &str) {
     assert!(
         held_detail(selection, task).is_some_and(|d| d.contains(needle)),
         "{selection}"
     );
 }
+
 fn assert_status(ws: &Workspace, task: &Task, status: TaskStatus) {
     assert_eq!(ws.status(task), status, "task {}", task.title);
 }
+
 fn assert_classification(applied: &Value, key: &str, expected: &str) {
     assert_eq!(applied[key][0]["classification"], expected, "{applied}");
 }
+
 fn duplicate_assessment(task: &Task, original: &Task, keep_context: bool) -> Value {
     let mut duplicated = assessment(task);
     if keep_context {
@@ -730,11 +817,13 @@ fn duplicate_assessment(task: &Task, original: &Task, keep_context: bool) -> Val
         json!({"task_id": original.id, "evidence": "Both tasks make the same README edit."});
     duplicated
 }
+
 fn harness() -> (Workspace, String) {
     let ws = Workspace::new();
     let drain = ws.drain();
     (ws, drain)
 }
+
 fn harness_for(seconds: u64) -> (Workspace, String) {
     let ws = Workspace::new();
     let drain = ws.running(
@@ -743,6 +832,7 @@ fn harness_for(seconds: u64) -> (Workspace, String) {
     );
     (ws, drain)
 }
+
 fn assert_crew_partition(ws: &Workspace, drain: &str, first: &[&Task], deferred: &Task) {
     let selection = ws.select(drain);
     assert_task_ids(&selection, first);
@@ -767,6 +857,7 @@ fn assert_crew_partition(ws: &Workspace, drain: &str, first: &[&Task], deferred:
     assert_eq!(next["candidate_count"], 1, "{next}");
     assert_eq!(next["deferred_candidates"], 0, "{next}");
 }
+
 fn explicit_pilot(ws: &Workspace, task: &Task) -> (String, Value) {
     let run = ws.running("task_pilot_pipeline", json!({"task_ids": [task.id]}));
     ws.set_trigger(&run, JobRunTrigger::cli());
@@ -779,16 +870,19 @@ fn explicit_pilot(ws: &Workspace, task: &Task) -> (String, Value) {
     );
     (run, prepared)
 }
+
 fn apply_verified_outside(ws: &Workspace, assessments: Vec<Value>) {
     let pilot = ws.running("task_pilot_pipeline", json!({}));
     ws.apply_ok(&pilot, assessments, json!({}));
 }
+
 fn verified_cases(cases: &[(&Task, String)]) -> Vec<Value> {
     cases
         .iter()
         .map(|(task, evidence)| verified_no_diff(task, evidence))
         .collect()
 }
+
 fn assert_closed_sorted(selection: &Value, tasks: &[&Task]) {
     let mut closed = selection["closed"].as_array().unwrap().clone();
     closed.sort_by_key(|id| id.as_str().unwrap().to_string());
@@ -796,6 +890,7 @@ fn assert_closed_sorted(selection: &Value, tasks: &[&Task]) {
     expected.sort_by_key(|id| id.as_str().unwrap().to_string());
     assert_eq!(closed, expected, "{selection}");
 }
+
 fn assert_verified_no_diff_outside(
     ws: &Workspace,
     drain: &str,
@@ -818,6 +913,7 @@ fn assert_verified_no_diff_outside(
     }
     selection
 }
+
 fn assert_tag_holds_at_drain(ws: &Workspace, drain: &str, task: &Task, reason: &str) {
     let selection = ws.select(drain);
     assert_eq!(selection["task_ids"], json!([]), "it costs no pilot work");
@@ -827,11 +923,13 @@ fn assert_tag_holds_at_drain(ws: &Workspace, drain: &str, task: &Task, reason: &
     assert_classification(&applied, "drain_approval", reason);
     assert_status(ws, task, TaskStatus::Proposed);
 }
+
 fn assert_prepare_excluded(prepared: &Value, reason: &str) {
     assert_eq!(prepared["task_count"], 0, "{prepared}");
     assert_eq!(prepared["excluded_by_reason"][reason], 1, "{prepared}");
     assert_eq!(prepared["partitions"], json!([]), "{prepared}");
 }
+
 fn creation_hold_scenario(failed_pilot: bool) {
     let (ws, drain) = harness();
     let original = (!failed_pilot).then(|| ws.readme_task("original"));
@@ -927,6 +1025,7 @@ fn creation_hold_scenario(failed_pilot: bool) {
         assert!(selected(&ws.select(&drain), &creating));
     }
 }
+
 fn assert_approved_by_drain(ws: &Workspace, tasks: &[&Task], drain: &str) {
     for task in tasks {
         assert_status(ws, task, TaskStatus::Backlog);
@@ -945,6 +1044,7 @@ fn assert_approved_by_drain(ws: &Workspace, tasks: &[&Task], drain: &str) {
         );
     }
 }
+
 /// A drain approval written before `proposal_approved` carried a typed
 /// decision names the drain only in its note; the drain's report still
 /// counts the task as its approval, and another drain's note does not.
@@ -954,7 +1054,7 @@ fn a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain() {
     let other = ws.readme_task("other");
     for (task, approver) in [(&legacy, drain.as_str()), (&other, "jrun-other-drain")] {
         let note = format!("approved by auto drain {approver} after task-pilot verification");
-        ws.runtime.approve_task(&task.id, Some(note), None).unwrap();
+        task::approve_task(&ws.runtime, &task.id, Some(note), None).unwrap();
         assert_eq!(ws.approval_entry(task).decision, None, "note-only shape");
     }
     let pilot = ws.pilot_child(&drain, &json!([legacy.id.clone(), other.id.clone()]));
@@ -963,6 +1063,7 @@ fn a_legacy_note_only_drain_approval_is_still_attributed_to_its_drain() {
     assert_eq!(recorded["approved"], json!([legacy.id]), "{recorded}");
     assert_eq!(recorded["approved_count"], 1, "{recorded}");
 }
+
 fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass() {
     let (ws, drain) = harness_for(3600);
     let tagged = ws.task(
@@ -1035,6 +1136,7 @@ fn tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pa
     assert_eq!(ws.record(&drain)["approved"], json!([]));
     assert_eq!(ws.drain_report(&drain).approved_total, 2);
 }
+
 fn unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons() {
     let (ws, drain) = harness();
     let unassessed = ws.task(
@@ -1069,6 +1171,7 @@ fn unqualified_and_pilot_held_tasks_stay_proposed_with_their_reasons() {
     assert_held(&next, &duplicate, "duplicate");
     assert_eq!(next["held_by_reason"]["duplicate"], 1);
 }
+
 fn no_auto_approve_is_held_by_every_promotion_authority() {
     let (ws, drain) = harness();
     let opted_out = ws.tagged_task("opted out", &["no-auto-approve", "no-diff-expected"]);
@@ -1085,6 +1188,7 @@ fn no_auto_approve_is_held_by_every_promotion_authority() {
     assert_classification(&applied, "ci_sweep_admission", "no-auto-approve");
     assert_status(&ws, &filed, TaskStatus::Proposed);
 }
+
 fn no_drain_is_held_by_drain_auto_approval() {
     let (ws, drain) = harness();
     let held = ws.tagged_task(
@@ -1093,6 +1197,7 @@ fn no_drain_is_held_by_drain_auto_approval() {
     );
     assert_tag_holds_at_drain(&ws, &drain, &held, "no-drain");
 }
+
 fn drain_authority_is_verified_before_any_approval() {
     let ws = Workspace::new();
     let task = ws.readme_task("scoped");
@@ -1111,12 +1216,15 @@ fn drain_authority_is_verified_before_any_approval() {
     assert!(refused.contains("did not dispatch"), "{refused}");
     assert_status(&ws, &task, TaskStatus::Proposed);
 }
+
 fn a_pilot_hold_on_a_creation_target_task_survives_until_the_task_really_changes() {
     creation_hold_scenario(false);
 }
+
 fn an_unresolved_pilot_of_a_creation_target_task_is_retried_only_after_a_real_change() {
     creation_hold_scenario(true);
 }
+
 fn an_undecided_pilot_is_not_run_again_by_a_later_drain_until_the_task_really_changes() {
     let (ws, drain) = harness();
     let ordinary = ws.readme_task("ordinary");
@@ -1137,6 +1245,7 @@ fn an_undecided_pilot_is_not_run_again_by_a_later_drain_until_the_task_really_ch
     ws.rename(&ordinary);
     assert_task_ids(&ws.select(&later), &[&ordinary]);
 }
+
 /// A hold written before `task_pilot_unresolved` carried a typed decision
 /// names its run only in the JSON note; the held reason still names it.
 fn a_legacy_note_only_undecided_pilot_still_holds_with_its_run() {
@@ -1152,6 +1261,7 @@ fn a_legacy_note_only_undecided_pilot_still_holds_with_its_run() {
         "task-pilot run jrun-legacy-undecided left no decision",
     );
 }
+
 fn a_task_independent_pilot_failure_does_not_hold_the_task() {
     let ws = Workspace::new();
     let ordinary = ws.readme_task("ordinary");
@@ -1220,11 +1330,13 @@ fn fail_pilot_prepare_step(ws: &Workspace, pilot: &str, error_message: &str) {
         .unwrap();
     ws.finish(pilot, JobRunState::Failed);
 }
+
 fn selected(selection: &Value, task: &Task) -> bool {
     selection["task_ids"]
         .as_array()
         .is_some_and(|ids| ids.contains(&json!(task.id)))
 }
+
 fn proposed_candidates_of_mixed_crews_are_selected_homogeneously_and_deferred() {
     let (ws, drain) = harness_for(3600);
     let task_a1 = ws.crewed_task("task_a1", Some("sol"));
@@ -1232,6 +1344,7 @@ fn proposed_candidates_of_mixed_crews_are_selected_homogeneously_and_deferred() 
     let task_a2 = ws.crewed_task("task_a2", Some("sol"));
     assert_crew_partition(&ws, &drain, &[&task_a1, &task_a2], &task_b);
 }
+
 fn candidates_with_no_crew_are_never_bundled_with_crewed_candidates() {
     let (ws, drain) = harness_for(3600);
     let uncrewed_1 = ws.crewed_task("uncrewed_1", None);
@@ -1239,6 +1352,7 @@ fn candidates_with_no_crew_are_never_bundled_with_crewed_candidates() {
     let uncrewed_2 = ws.crewed_task("uncrewed_2", None);
     assert_crew_partition(&ws, &drain, &[&uncrewed_1, &uncrewed_2], &crewed);
 }
+
 fn verified_no_diff(task: &Task, evidence: &str) -> Value {
     let mut verified = assessment(task);
     verified["context_files_after"] = json!([]);
@@ -1247,6 +1361,7 @@ fn verified_no_diff(task: &Task, evidence: &str) -> Value {
     verified["assessment_rationale"] = json!("The fix is already on the base branch.");
     verified
 }
+
 fn verified_no_diff_merge_proof_uses_only_the_first_parent_change() {
     let ws = Workspace::new();
     ws.branch_commit_file("unrelated", "side.txt", "unrelated\n", "unrelated");
@@ -1287,6 +1402,7 @@ fn verified_no_diff_merge_proof_uses_only_the_first_parent_change() {
         "a merge's second-parent diff must not make it cover the finding: {selection}"
     );
 }
+
 fn an_auto_minted_verified_no_diff_is_archived_only_with_ancestor_proof() {
     let ws = Workspace::new();
     let landed = ws.commit("the fix");
@@ -1340,6 +1456,7 @@ fn an_auto_minted_verified_no_diff_is_archived_only_with_ancestor_proof() {
     assert_eq!(report.closed, vec![covered.id.clone()]);
     assert_eq!(report.held_by_reason["pilot_verified_no_diff"], 3);
 }
+
 fn a_verified_no_diff_citing_only_the_findings_own_commits_is_held() {
     let ws = Workspace::new();
     let older = ws.commit("older change");
@@ -1405,6 +1522,7 @@ fn a_verified_no_diff_citing_only_the_findings_own_commits_is_held() {
         "only the later commit is named as covering: {comment:?}"
     );
 }
+
 fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
     let ws = Workspace::new();
     let culprit = ws.commit("the culprit");
@@ -1474,6 +1592,7 @@ fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
         ],
     );
 }
+
 fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
     let ws = Workspace::new();
     let older = ws.commit("older readme change");
@@ -1575,6 +1694,7 @@ fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
         "the fast-forward culprit is not covering: {comment:?}"
     );
 }
+
 fn a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_finding() {
     let ws = Workspace::new();
     let culprit = ws.branch_commit_file("culprit", "README.md", "culprit readme\n", "the culprit");
@@ -1624,6 +1744,7 @@ fn a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_fin
         ],
     );
 }
+
 fn a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count() {
     let ws = Workspace::new();
     // About 4% of 7-char abbreviations are all digits: recommit until one is.
@@ -1647,6 +1768,7 @@ fn a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count() {
         &[(&own_culprit, None)],
     );
 }
+
 fn an_orchestrator_filed_verified_no_diff_is_held_with_its_evidence_and_never_closed() {
     let ws = Workspace::new();
     let landed = ws.commit("the fix");
@@ -1685,6 +1807,7 @@ fn an_orchestrator_filed_verified_no_diff_is_held_with_its_evidence_and_never_cl
     assert_held_detail(&readiness["approvals"], &filed, &evidence);
     assert_status(&ws, &filed, TaskStatus::Proposed);
 }
+
 fn the_ci_sweep_closes_a_verified_no_diff_by_the_same_proof() {
     let ws = Workspace::new();
     let landed = ws.commit("the fix");
@@ -1712,6 +1835,7 @@ fn the_ci_sweep_closes_a_verified_no_diff_by_the_same_proof() {
     assert_eq!(decision["closed"], false, "{applied}");
     assert_status(&ws, &uncited, TaskStatus::Proposed);
 }
+
 fn append_history(
     ws: &Workspace,
     task: &Task,
@@ -1724,7 +1848,7 @@ fn append_history(
         &orbit_store::maintenance::task_registry::task_registry_path(&ws.runtime.global_root()),
     )
     .unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         ws.runtime.workspace_id().unwrap(),
         ws.runtime.sqlite_store().unwrap(),
@@ -1753,6 +1877,7 @@ fn append_history(
         .update_task_history(&task.id, params)
         .unwrap();
 }
+
 /// The note-only shape `task_pilot_unresolved` had before its typed decision.
 fn append_unresolved_pilot_entry(ws: &Workspace, task: &Task, pilot_run_id: &str) {
     let note = json!({"pilot_run_id": pilot_run_id}).to_string();
@@ -1955,6 +2080,7 @@ crate::scenario_table!(
     a_failed_repilot_of_a_stale_assessment_still_holds,
     a_stale_assessment_on_a_claimed_task_still_holds
 );
+
 crate::scenario_table!(
     tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass_scenarios,
     tasks_filed_mid_window_are_approved_by_tag_or_fields_and_admitted_the_same_pass,
@@ -1974,18 +2100,22 @@ crate::scenario_table!(
     an_auto_minted_verified_no_diff_is_archived_only_with_ancestor_proof,
     a_verified_no_diff_citing_only_the_findings_own_commits_is_held
 );
+
 crate::scenario_table!(
     an_unreadable_culprit_delivery_holds_a_relation_only_finding_scenarios,
     an_unreadable_culprit_delivery_holds_a_relation_only_finding
 );
+
 crate::scenario_table!(
     a_local_fast_forward_culprit_stays_excluded_until_a_later_repair_scenarios,
     a_local_fast_forward_culprit_stays_excluded_until_a_later_repair
 );
+
 crate::scenario_table!(
     a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_finding_scenarios,
     a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_finding
 );
+
 crate::scenario_table!(
     a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count_scenarios,
     a_culprit_named_by_an_all_digit_abbreviation_still_does_not_count,

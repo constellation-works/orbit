@@ -3,9 +3,11 @@
 //! [ORB-24150] The same report carries the implementing model, and is
 //! accepted for a claim the owner holds no settlement record for.
 
-use super::*;
 use orbit_core::app::agent::ClaimedEffortOutcome;
+use orbit_core::app::task;
 use orbit_types::identity::ReasoningEffort;
+
+use super::*;
 
 /// A pulled attempt whose follower settled it (an operator cancel releases
 /// it) without reporting an effort, as a follower that predates the report
@@ -676,17 +678,16 @@ fn a_re_crewed_task_keys_each_late_attempt_to_its_reported_crew() {
     set_follower_run_crew(&pair, &first_leaf, "luna");
     record_follower_launch_on(&pair, &first_leaf, ReasoningEffort::High, "model-luna");
 
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                crew: Some(Some("opus".into())),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("operator crew update");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        orbit_core::app::task::TaskUpdateParams {
+            crew: Some(Some("opus".into())),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("operator crew update");
 
     let second_drain = pair.run_drain();
     let second_leaf = pair.running_leaf(&second_drain, 1);
@@ -769,17 +770,16 @@ fn a_crewless_late_report_is_not_keyed_to_a_history_crew_of_another_model() {
     let (leaf, claim) = settle_next_claim_without_a_record(&pair, &pair.run_drain());
     assert_eq!(pair.claimed_task(&leaf), re_crewed);
     late_report(&pair, &claim, &leaf, None, "model-opus");
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &re_crewed,
-            orbit_core::application::task::TaskUpdateParams {
-                crew: Some(Some("opus".into())),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("operator crew update");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &re_crewed,
+        orbit_core::app::task::TaskUpdateParams {
+            crew: Some(Some("opus".into())),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("operator crew update");
 
     // What records `opus` running `model-opus`: the re-crewed task's next
     // claim, reported by a follower that names its crew.

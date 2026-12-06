@@ -1,7 +1,8 @@
 //! Receipt-derived pilot identity through the public task-detail HTTP boundary.
 
 use chrono::{Duration, SecondsFormat, Utc};
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::app::task;
+use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::test_support::fixture_store::InvocationInsertParams;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::ActivityCrewDraw;
@@ -20,25 +21,24 @@ fn task_detail_attributes_the_producing_pilot_activity() {
             let mut tasks = Vec::new();
             // Purpose beats legacy; missing evidence never borrows wrapper/task identity.
             for case in 0..9 {
-                let task = fixture.runtime.add_task(TaskAddParams {
+                let task = task::add_task(&fixture.runtime, TaskAddParams {
                 title: format!("Pilot activity attribution {case}"),
                 description: "A retained pilot receipt with a Terra wrapper, Haiku pilot and Sol implementer.".into(),
                 status: Some(TaskStatus::Backlog),
                 crew: Some("sol".into()),
                 ..Default::default()
             }).unwrap();
-                fixture
-                    .runtime
-                    .force_update_task_with_identity(
-                        &task.id,
-                        TaskUpdateParams {
-                            implemented_by: Some(Some("sol".into())),
-                            ..Default::default()
-                        },
-                        None,
-                        None,
-                    )
-                    .unwrap();
+                task::force_update_task_with_identity(
+                    &fixture.runtime,
+                    &task.id,
+                    TaskUpdateParams {
+                        implemented_by: Some(Some("sol".into())),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
                 let run_id = format!("jrun-task-hands-{case}");
                 pilot_run(
                     &fixture,
@@ -79,9 +79,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                     &[],
                     &["file:src/pilot.rs"],
                 );
-                let operation = fixture
-                    .runtime
-                    .get_task_comments(&task.id)
+                let operation = task::get_task_comments(&fixture.runtime, &task.id)
                     .unwrap()
                     .last()
                     .unwrap()
@@ -102,7 +100,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                         &[],
                         &["file:src/pilot.rs"],
                     );
-                    let comments = fixture.runtime.get_task_comments(&task.id).unwrap();
+                    let comments = task::get_task_comments(&fixture.runtime, &task.id).unwrap();
                     let repaired = comments.last().unwrap().receipt().unwrap().operation_id;
                     state.pipeline["apply_repairs"] =
                         json!({"tasks": [{"task_id": task.id, "operation_id": repaired}]});
@@ -213,9 +211,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                 }
                 assert_eq!(detail["implemented_by"], "sol");
                 assert_eq!(
-                    fixture
-                        .runtime
-                        .get_task_comments(&tasks[case].0)
+                    task::get_task_comments(&fixture.runtime, &tasks[case].0)
                         .unwrap()
                         .len(),
                     count,
@@ -237,37 +233,39 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
         || {
             let fixture = Fixture::new();
             let add = |title: &str, agent: &str, model: &str, crew: &str| {
-                fixture
-                    .runtime
-                    .add_task_with_identity(
-                        TaskAddParams {
-                            title: title.into(),
-                            description: "Stored attribution crews.".into(),
-                            status: Some(TaskStatus::Backlog),
-                            crew: Some(crew.into()),
-                            orchestrator: Some("opus".into()),
-                            plan: "Plan.".into(),
-                            ..Default::default()
-                        },
-                        Some(agent.into()),
-                        Some(model.into()),
-                    )
-                    .unwrap()
+                task::add_task_with_options(
+                    &fixture.runtime,
+                    TaskAddParams {
+                        title: title.into(),
+                        description: "Stored attribution crews.".into(),
+                        status: Some(TaskStatus::Backlog),
+                        crew: Some(crew.into()),
+                        orchestrator: Some("opus".into()),
+                        plan: "Plan.".into(),
+                        ..Default::default()
+                    },
+                    task::TaskAddOptions {
+                        agent: Some(agent.into()),
+                        model: Some(model.into()),
+                        ..Default::default()
+                    },
+                )
+                .map(|(task, _)| task)
+                .unwrap()
             };
             let set = |id: &str, planned: &str, implemented: &str| {
-                fixture
-                    .runtime
-                    .force_update_task_with_identity(
-                        id,
-                        TaskUpdateParams {
-                            planned_by: Some(Some(planned.into())),
-                            implemented_by: Some(Some(implemented.into())),
-                            ..Default::default()
-                        },
-                        None,
-                        None,
-                    )
-                    .unwrap();
+                task::force_update_task_with_identity(
+                    &fixture.runtime,
+                    id,
+                    TaskUpdateParams {
+                        planned_by: Some(Some(planned.into())),
+                        implemented_by: Some(Some(implemented.into())),
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                )
+                .unwrap();
             };
             // Created on a model exactly one crew runs, planned by a qualified
             // crew reference, implemented under a provider-level label, and

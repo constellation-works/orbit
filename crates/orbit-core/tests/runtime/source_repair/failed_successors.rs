@@ -4,15 +4,19 @@
 //! candidate adoption, each settled by final recovery, before an operator
 //! inspects explicit source repair. Every such binding is set aside only
 //! while it provably produced no source; any other newer run still refuses.
+
+use orbit_core::app::task;
+use orbit_engine::RunLifecycle;
+use orbit_types::workflow::JobRun;
+
 use super::failed_publication::escalate;
 use super::published_owner::{next, publication, requeue, save_run};
 use super::*;
-use orbit_engine::RunLifecycle;
-use orbit_types::workflow::JobRun;
 
 /// The fixture job's `resume_candidate` (candidate adoption) step and the
 /// step after it.
 const ADOPTION: u32 = 6;
+
 const AFTER_ADOPTION: u32 = 7;
 
 /// Record one step-start audit row for `run`, as the host writes before the
@@ -145,7 +149,10 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     let (mut first, _) = failed_pre_adoption(&f, true);
     let (second, _) = failed_pre_adoption(&f, true);
     assert_eq!(
-        f.runtime.get_task(&f.task).unwrap().job_run_id.as_deref(),
+        task::get_task(&f.runtime, &f.task)
+            .unwrap()
+            .job_run_id
+            .as_deref(),
         Some(second.run_id.as_str())
     );
 
@@ -229,7 +236,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
     let second_state = orbit_core::app::run::read_run_state(&f.runtime, &second.run_id)
         .unwrap()
         .unwrap();
-    let stopped = "conclusively stopped cancelled or failed owner-local replacement";
+    let stopped = "conclusively stopped cancelled, failed or held owner-local replacement";
     let evidence = "candidate/publication evidence";
     let passed = "passed candidate adoption";
     type Case = (
@@ -429,8 +436,7 @@ pub(super) fn failed_successor_chain_keeps_every_neighboring_refusal() {
         "{refused}"
     );
     assert!(
-        !f.runtime
-            .get_task_history(&f.task)
+        !task::get_task_history(&f.runtime, &f.task)
             .unwrap()
             .iter()
             .any(|entry| entry.event == "source_repair_reserved"),

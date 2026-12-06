@@ -5,24 +5,26 @@ use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
+use super::super::prepare::hydration_test_hook;
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::contracts::EngineHostPort;
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
-
-use super::super::prepare::hydration_test_hook;
 
 fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
-    runtime
-        .add_task(TaskAddParams {
+    task::add_task(
+        runtime,
+        TaskAddParams {
             title: title.to_string(),
             description: format!("{title} description"),
             acceptance_criteria: vec![format!("{title} is done")],
             plan: format!("{title} plan"),
             status: Some(status),
             ..Default::default()
-        })
-        .expect("add task")
+        },
+    )
+    .expect("add task")
 }
 
 fn run(workspace: &Workspace, action: &str, input: Value) -> Value {
@@ -121,13 +123,11 @@ fn outcome<'a>(output: &'a Value, task_id: &str) -> &'a Value {
 }
 
 fn assert_not_piloted(workspace: &Workspace, task_id: &str) {
-    let task = workspace.runtime.get_task(task_id).expect("task");
+    let task = task::get_task(&workspace.runtime, task_id).expect("task");
     assert_eq!(task.status, TaskStatus::InProgress);
     assert!(task.context_files.is_empty(), "{:?}", task.context_files);
     assert!(
-        workspace
-            .runtime
-            .get_task_history(task_id)
+        task::get_task_history(&workspace.runtime, task_id)
             .expect("history")
             .iter()
             .all(|entry| entry.event != "task_pilot_applied"),
@@ -143,15 +143,15 @@ fn automatic_admission_between_selection_and_hydration_settles_superseded() {
     let (admitted_id, promoted_id) = (admitted.id.clone(), promoted.id.clone());
     let prepared = prepare_racing(&workspace, &[], move |runtime| {
         admit(runtime, &admitted_id);
-        runtime
-            .update_task(
-                &promoted_id,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Backlog),
-                    ..Default::default()
-                },
-            )
-            .expect("promote");
+        task::update_task(
+            runtime,
+            &promoted_id,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .expect("promote");
     });
     // The admitted task leaves the pilot; the promoted one is still selected
     // and is assessed against its status after the promotion.
@@ -176,9 +176,7 @@ fn automatic_admission_between_selection_and_hydration_settles_superseded() {
     );
     assert_not_piloted(&workspace, &admitted.id);
     assert_eq!(
-        workspace
-            .runtime
-            .get_task(&promoted.id)
+        task::get_task(&workspace.runtime, &promoted.id)
             .expect("promoted")
             .context_files,
         ["file:README.md"]
@@ -230,7 +228,7 @@ fn unliftable_required_tool_is_a_blocking_pilot_finding() {
     }))
     .expect("task create fixture");
     let task = {
-        use crate::application::task::TaskRecords;
+        use crate::app::task::TaskRecords;
         workspace
             .runtime
             .stores()

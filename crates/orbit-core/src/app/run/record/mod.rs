@@ -167,6 +167,11 @@ pub(crate) use worker_exit::{
     NO_EXIT_OBSERVED, ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT,
     WorkerExit,
 };
+// Linux workers write stop evidence and unix tests read it back; no other build uses these names.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+pub(crate) use worker_exit::{
+    SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
+};
 pub use worker_limit::{
     DrainWorkerLimitChange, DrainWorkerLimitChangeProfile, DrainWorkerLimitOutcome,
     DrainWorkerLimitRequest, active_drain_run_id, set_drain_worker_limit,
@@ -175,6 +180,8 @@ pub(crate) use worker_scope::{
     SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, WorkerScopeCgroup, event_count, stat_value,
 };
 
+#[cfg(feature = "test-support")]
+pub(crate) use delivery::delivery_repository_reads;
 #[cfg(feature = "test-support")]
 pub use root_cause::with_run_root_cause_write_hook;
 

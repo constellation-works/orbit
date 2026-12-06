@@ -16,6 +16,7 @@ use super::release_fixture::{FakeBinary, Fixture, TEST_TARGET, request};
 
 /// Larger than every release input limit; sparse, so it costs no disk.
 const OVERSIZED_INPUT_BYTES: u64 = 1 << 30;
+
 const RELEASE_METADATA_LIMIT_BYTES: usize = 256 * 1024;
 
 fn read_http_request_head(stream: &mut impl Read) -> Vec<u8> {

@@ -3,26 +3,6 @@ Rebuild the task search index from the task store
 Usage: orbit search reindex [OPTIONS]
 
 Options:
-      --kind <KIND>
-          Restrict results to one corpus kind
-          
-          [default: all]
-          [possible values: task, friction, decision, all]
-
-      --limit <LIMIT>
-          Maximum total results returned (across all kinds when --kind all; round-robin per kind to ensure fair representation). 0 uses the default: 10
-          
-          [default: 10]
-
-      --tag <TAGS>
-          Filter by tag (AND semantics). Applies to task and friction results; decision requests carry no tags
-
-      --all
-          Include every status for the queried kind. Task defaults to proposed/backlog/in-progress/review/blocked; --all adds done/rejected/archived/someday. Friction defaults to open; --all adds triaged/resolved. Decision defaults to answered; --all adds open/superseded/expired
-
-      --status <STATUS>
-          Explicit per-kind status override, e.g. task:open,friction:open,decision:superseded. task:open covers proposed/backlog/in-progress/review/blocked. Overrides --all for the named kind
-
   -h, --help
           Print help (see a summary with '-h')
 

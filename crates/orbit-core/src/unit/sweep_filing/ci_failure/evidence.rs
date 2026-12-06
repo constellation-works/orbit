@@ -4,7 +4,10 @@
 use orbit_common::OrbitError;
 use orbit_engine::ci_run_event::is_branch_event;
 use orbit_tools::github_cli::strip_ansi_sequences;
-use orbit_types::workflow::{CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError};
+use orbit_types::workflow::{
+    BoundCiDiagnosticUnit, CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError,
+    DecodedCiDiagnosticUnit,
+};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +19,25 @@ use crate::unit::sweep_filing::bounded_error;
 /// The reason a current failure with no complete investigation carries.
 pub(super) const NOT_INVESTIGATED_MESSAGE: &str =
     "a current CI failure has no complete investigation and cannot be filed safely";
+
+/// One captured CI failure row from a sweep snapshot, with its
+/// `diagnostic_unit` decoded once at filing intake.
+#[derive(Debug, Clone)]
+pub(super) struct CapturedFailure {
+    pub(super) row: Value,
+    pub(super) diagnostic_unit: DecodedCiDiagnosticUnit,
+}
+
+impl CapturedFailure {
+    /// Decode one snapshot failure row at the filing intake boundary.
+    pub(super) fn decode(row: Value) -> Self {
+        let diagnostic_unit = BoundCiDiagnosticUnit::decode_snapshot(row.get("diagnostic_unit"));
+        Self {
+            row,
+            diagnostic_unit,
+        }
+    }
+}
 
 /// A failure filing holds back, with the gaps that hold it. `row` is the
 /// failure's identifying fields; `reasons` is emitted after them.
@@ -112,25 +134,26 @@ pub(super) fn partition_retryable_errors(
 /// is recorded. What changes is that a deferred failure now says so in its own entry
 /// instead of silently withholding its neighbours.
 pub(super) fn split_deferred_failures(
-    failures: &[Value],
+    failures: &[CapturedFailure],
     run_errors: &BTreeMap<String, Vec<CiRetryableError>>,
     schema_version: u64,
-) -> (Vec<Value>, Vec<DeferredFailure>) {
+) -> (Vec<CapturedFailure>, Vec<DeferredFailure>) {
     let mut complete = Vec::new();
     let mut deferred = Vec::new();
     for failure in failures {
-        let mut reasons = run_id_key(failure)
+        let row = &failure.row;
+        let mut reasons = run_id_key(row)
             .and_then(|run_id| run_errors.get(&run_id))
             .into_iter()
             .flatten()
             .filter(|error| {
                 error.job_id.as_ref().is_none_or(Value::is_null)
-                    || error.job_id.as_ref() == failure.get("job_id")
+                    || error.job_id.as_ref() == row.get("job_id")
             })
             .cloned()
             .collect::<Vec<_>>();
         if reasons.is_empty()
-            && failure.get("investigated").and_then(Value::as_bool) == Some(true)
+            && row.get("investigated").and_then(Value::as_bool) == Some(true)
             && let Some(message) = job_evidence_gap(failure, schema_version)
         {
             reasons.push(
@@ -139,11 +162,11 @@ pub(super) fn split_deferred_failures(
                     CiErrorOperation::JobEvidenceIdentity,
                     message,
                 )
-                .with_run_id(failure.get("run_id"))
-                .with_job_id(failure.get("job_id")),
+                .with_run_id(row.get("run_id"))
+                .with_job_id(row.get("job_id")),
             );
         }
-        let investigated = failure.get("investigated").and_then(Value::as_bool) == Some(true);
+        let investigated = row.get("investigated").and_then(Value::as_bool) == Some(true);
         if reasons.is_empty() && investigated {
             complete.push(failure.clone());
             continue;
@@ -155,21 +178,24 @@ pub(super) fn split_deferred_failures(
                     CiErrorOperation::CurrentFailureNotInvestigated,
                     NOT_INVESTIGATED_MESSAGE,
                 )
-                .with_run_id(failure.get("run_id")),
+                .with_run_id(row.get("run_id")),
             );
         }
-        let row = json!({
-            "job_id": failure.get("job_id"),
-            "failed_jobs": failure.get("failed_jobs"),
-            "run_id": failure.get("run_id"),
-            "url": failure.get("url"),
-            "workflow": failure.get("workflow"),
-            "head_branch": failure.get("head_branch"),
-            "ref_kind": failure.get("ref_kind"),
+        let deferred_row = json!({
+            "job_id": row.get("job_id"),
+            "failed_jobs": row.get("failed_jobs"),
+            "run_id": row.get("run_id"),
+            "url": row.get("url"),
+            "workflow": row.get("workflow"),
+            "head_branch": row.get("head_branch"),
+            "ref_kind": row.get("ref_kind"),
             "investigated": investigated,
             "retryable": true,
         });
-        deferred.push(DeferredFailure { row, reasons });
+        deferred.push(DeferredFailure {
+            row: deferred_row,
+            reasons,
+        });
     }
     (complete, deferred)
 }
@@ -180,20 +206,20 @@ pub(super) fn split_deferred_failures(
 /// this check at filing keeps a replayed or hand-constructed snapshot from
 /// filing a repair after the branch is already green.
 pub(super) fn exclude_already_repaired(
-    failures: Vec<Value>,
+    failures: Vec<CapturedFailure>,
     evidence: &Value,
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<CapturedFailure>, Vec<Value>) {
     let mut remaining = Vec::new();
     let mut repaired = Vec::new();
     for failure in failures {
-        let Some(green) = newer_green_branch_run(&failure, evidence) else {
+        let Some(green) = newer_green_branch_run(&failure.row, evidence) else {
             remaining.push(failure);
             continue;
         };
         repaired.push(json!({
-            "run_id": failure.get("run_id"),
-            "workflow": failure.get("workflow"),
-            "head_branch": failure.get("head_branch"),
+            "run_id": failure.row.get("run_id"),
+            "workflow": failure.row.get("workflow"),
+            "head_branch": failure.row.get("head_branch"),
             "reason": "newer_push_run_green",
             "superseded_by": green,
         }));
@@ -288,17 +314,18 @@ pub(super) fn repaired_audit(mut audit: Value, already_repaired: &[Value]) -> Va
 /// Old snapshots did not bind the run log or its checkout scan to the named
 /// job. They remain readable audit evidence, but must be recollected before
 /// filing; inferring attribution from job order would repeat the original bug.
-fn job_evidence_gap(failure: &Value, schema_version: u64) -> Option<String> {
+fn job_evidence_gap(failure: &CapturedFailure, schema_version: u64) -> Option<String> {
+    let row = &failure.row;
     if schema_version < 2 {
         return Some(
             "legacy run-scoped evidence has no verified job binding; recollect this run"
                 .to_string(),
         );
     }
-    let Some(job_id) = failure.get("job_id").and_then(Value::as_u64) else {
+    let Some(job_id) = row.get("job_id").and_then(Value::as_u64) else {
         return Some("failure has no numeric job identity".to_string());
     };
-    let jobs = failure.get("failed_jobs").and_then(Value::as_array);
+    let jobs = row.get("failed_jobs").and_then(Value::as_array);
     let Some(job) = jobs
         .filter(|jobs| jobs.len() == 1)
         .and_then(|jobs| jobs.first())
@@ -306,7 +333,7 @@ fn job_evidence_gap(failure: &Value, schema_version: u64) -> Option<String> {
         return Some("failure must identify exactly one supplying job".to_string());
     };
     if job.get("job_id").and_then(Value::as_u64) != Some(job_id)
-        || failure.get("log_job_id").and_then(Value::as_u64) != Some(job_id)
+        || row.get("log_job_id").and_then(Value::as_u64) != Some(job_id)
     {
         return Some("diagnostic evidence is not bound to the named job".to_string());
     }
@@ -317,39 +344,39 @@ fn job_evidence_gap(failure: &Value, schema_version: u64) -> Option<String> {
     {
         return Some("failed step identity is missing or ambiguous within this job".to_string());
     }
-    if failure["diagnostic_unit"]["kind"] == "runner_failure_regions"
-        && selected_diagnostic(failure).is_none()
-    {
+    let selected = selected_diagnostic_unit(failure);
+    if failure.diagnostic_unit.is_failure_regions() && selected.is_none() {
         return Some(
             "failure regions have invalid completeness, omission accounting or attribution"
                 .to_string(),
         );
     }
-    if let Some(text) = selected_diagnostic(failure)
-        && error_signature(text, &value_string(&job["failed_steps"][0], "name")).step_fallback
+    if let Some(unit) = selected
+        && error_signature(unit.text(), &value_string(&job["failed_steps"][0], "name"))
+            .step_fallback
     {
         return Some("selected evidence contains no concrete diagnostic".to_string());
     }
-    if failure["log_source_complete"] == false {
+    if row["log_source_complete"] == false {
         return Some("job log source is incomplete".to_string());
     }
-    if selected_diagnostic(failure).is_none()
-        && (strip_ansi_sequences(&value_string(failure, "log_excerpt"))
+    if selected.is_none()
+        && (strip_ansi_sequences(&value_string(row, "log_excerpt"))
             .trim()
             .is_empty()
-            || failure.get("log_truncated").and_then(Value::as_bool) != Some(false))
+            || row.get("log_truncated").and_then(Value::as_bool) != Some(false))
     {
         return Some("job diagnostic evidence is missing or truncated".to_string());
     }
-    if value_string(failure, "log_source") == "job_api_log"
-        && failure
+    if value_string(row, "log_source") == "job_api_log"
+        && row
             .get("log_source_jobs")
             .and_then(Value::as_array)
             .is_none_or(|jobs| jobs.len() != 1 || jobs[0]["job_id"].as_u64() != Some(job_id))
     {
         return Some("fallback log evidence belongs to a different or unknown job".to_string());
     }
-    let identity = &failure["checkout_identity"];
+    let identity = &row["checkout_identity"];
     let state = match identity["state"].as_str() {
         Some("observed") => "observed",
         Some("incomplete") => "incomplete",
@@ -360,7 +387,7 @@ fn job_evidence_gap(failure: &Value, schema_version: u64) -> Option<String> {
     let provenance = &identity["provenance"];
     let job_id_matches = provenance["job_id"].as_u64() == Some(job_id);
     let provenance_complete = provenance["complete"].as_bool() == Some(true);
-    let checkout_sha_count = failure
+    let checkout_sha_count = row
         .get("actual_checkout_shas")
         .and_then(Value::as_array)
         .map_or(0, |shas| shas.len());
@@ -377,50 +404,27 @@ fn job_evidence_gap(failure: &Value, schema_version: u64) -> Option<String> {
 /// Additive schema-2 evidence. Old snapshots remain conservative when their
 /// display was truncated; a complete command or explicitly partial failure
 /// regions from a completely scanned command can replace that display.
-pub(super) fn selected_diagnostic(failure: &Value) -> Option<&str> {
-    let unit = &failure["diagnostic_unit"];
-    let job = failure["failed_jobs"].as_array()?.first()?;
+pub(super) fn selected_diagnostic_unit(
+    failure: &CapturedFailure,
+) -> Option<&BoundCiDiagnosticUnit> {
+    let unit = failure.diagnostic_unit.as_bound()?;
+    let row = &failure.row;
+    let job = row["failed_jobs"].as_array()?.first()?;
     let step = job["failed_steps"].as_array()?.first()?["name"].as_str()?;
-    let text = unit["text"].as_str()?;
-    let complete_command = unit["kind"] == "runner_command" && unit["complete"] == true;
-    let failure_regions = valid_failure_regions(unit) && failure["log_source_complete"] == true;
-    ((complete_command || failure_regions)
-        && unit["job_id"].as_u64()? == failure["job_id"].as_u64()?
-        && unit["step"].as_str()? == step
-        && !text.trim().is_empty()
-        && text.len() <= 262_144)
-        .then_some(text)
+    let job_id = row["job_id"].as_u64()?;
+    if !unit.matches_binding(job_id, step) {
+        return None;
+    }
+    if unit.as_failure_regions().is_some() && row["log_source_complete"] != true {
+        return None;
+    }
+    Some(unit)
 }
 
-/// Region completeness describes selection and command boundaries, never full
-/// retention. Reject malformed or contradictory omission accounting at filing.
-pub(super) fn valid_failure_regions(unit: &Value) -> bool {
-    let Some(total) = unit["command_bytes"].as_u64() else {
-        return false;
-    };
-    let Some(retained) = unit["retained_source_bytes"].as_u64() else {
-        return false;
-    };
-    let Some(omitted) = unit["omitted_bytes"].as_u64() else {
-        return false;
-    };
-    let Some(assertions) = unit["assertion_payload_omitted_bytes"].as_u64() else {
-        return false;
-    };
-    unit["kind"] == "runner_failure_regions"
-        && unit["complete"] == false
-        && unit["command_complete"] == true
-        && unit["selection_complete"] == true
-        && retained > 0
-        && omitted > 0
-        && retained.checked_add(omitted) == Some(total)
-        && assertions <= omitted
-        && unit["failure_anchor_count"]
-            .as_u64()
-            .is_some_and(|count| count > 0)
-        && unit["text"].as_str().is_some_and(|text| {
-            text.len() <= 65_536 && unit["returned_bytes"].as_u64() == Some(text.len() as u64)
-        })
+/// The selected diagnostic text for a failure row whose bound unit passed
+/// binding and source-completeness checks.
+pub(super) fn selected_diagnostic(failure: &CapturedFailure) -> Option<&str> {
+    selected_diagnostic_unit(failure).map(BoundCiDiagnosticUnit::text)
 }
 
 /// The deferred entries' reasons, flattened back into the error list shape.
@@ -470,7 +474,7 @@ pub(super) fn deferral_audit(mut audit: Value, deferred: &[DeferredFailure]) -> 
     audit
 }
 
-pub(super) fn audit_summary(evidence: &Value, failures: &[Value]) -> Value {
+pub(super) fn audit_summary(evidence: &Value, failures: &[CapturedFailure]) -> Value {
     let latest_run_ids = evidence
         .get("latest_runs")
         .and_then(Value::as_array)
@@ -482,12 +486,12 @@ pub(super) fn audit_summary(evidence: &Value, failures: &[Value]) -> Value {
         .unwrap_or_default();
     let current_failure_run_ids = failures
         .iter()
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter_map(|run| run.row.get("run_id").cloned())
         .collect::<Vec<_>>();
     let investigated_failure_run_ids = failures
         .iter()
-        .filter(|run| run.get("investigated").and_then(Value::as_bool) == Some(true))
-        .filter_map(|run| run.get("run_id").cloned())
+        .filter(|run| run.row.get("investigated").and_then(Value::as_bool) == Some(true))
+        .filter_map(|run| run.row.get("run_id").cloned())
         .collect::<Vec<_>>();
     // Errors collection already demoted after repeating across sweeps: they
     // never block filing, but the sweep's audit still names them.
@@ -542,7 +546,7 @@ pub(super) fn pending_audit(mut audit: Value, pending: &[Value]) -> Value {
 
 pub(super) fn filing_audit(
     mut audit: Value,
-    filed: &[crate::application::task::CiSweepFilingEvidence],
+    filed: &[crate::app::task::CiSweepFilingEvidence],
     skipped_existing: &[Value],
 ) -> Value {
     let created_task_ids = filed.iter().map(|entry| &entry.task_id).collect::<Vec<_>>();

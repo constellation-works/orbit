@@ -57,6 +57,7 @@ fn typed(operation_id: Option<&str>) -> Option<&str> {
 /// only) a ` (operation_id=<id>)` suffix after the summary. Returns the id
 /// and the remaining text. Retire once no live task holds a pre-typed
 /// receipt (30 days after the typed field shipped, from 2026-10-12).
+// compat-until: 2026-11-10 (5e9c4bc6b434)
 fn legacy_text_receipt(text: &str, note: bool) -> Option<(&str, &str)> {
     const PREFIX: &str = "operation_id=";
     let (first, body) = text.split_once('\n').unwrap_or((text, ""));

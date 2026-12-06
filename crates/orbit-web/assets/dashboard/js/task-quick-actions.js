@@ -1,14 +1,14 @@
 // Orbit dashboard task row quick actions: the Approve, Ship and remote-run controls a row shows, with their pending and failed state.
 
-import { bindRunLink, captureWorkspaceVisit, getWorkspace, el, postJson, isAggregateView, submissionNoticeLines } from './common.js';
+import { bindRunLink, captureWorkspaceVisit, getWorkspace, el, postJson, isAggregateView } from './common.js';
 import { drainReadinessFor } from './drain-waits.js';
-import { claimedReviewApproval, handoffApprovalRequest, invalidateDistributedConsole, registeredMachineHost } from './distributed.js';
-import { taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, pullRequestLink } from './task-shared.js';
+import { registeredMachineHost } from './distributed.js';
+import { taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskMutationPath, pullRequestLink } from './task-shared.js';
 import { humanCrewFor, scheduleFeedbackExpiry } from './task-crew.js';
 import * as taskShared from './task-shared.js';
 import { approvalDecision } from './task-decision.js';
 import { selectTask, stopRowInteraction } from './task-nav.js';
-import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES } from './task-actions.js';
+import { APPROVE_STATUSES, PULL_REQUEST_LINK_STATUSES, SHIP_STATUSES, handoffApproval, postShip, holdReviewApproval, readReviewClaim } from './task-actions.js';
 
 // Row shortcuts (Approve on proposed or review tasks, Ship on backlog): the
 // pending or failed state of each, keyed by workspace-scoped task identity, so a refresh repaints it.
@@ -221,56 +221,54 @@ export function buildQuickActionError(task, context) {
 async function runQuickAction(task, kind, context) {
   const visit = captureWorkspaceVisit();
   const dispatchKey = taskShared.taskDispatchIdentity(task);
-  const requestPath = visit.path(kind === "ship" ? taskWorkspacePath(task, "/api/workflows/ship") : taskMutationPath(task, "/approve"));
   if (!canRunQuickAction(task)) return;
-  if (quickActionState.get(taskShared.taskDispatchIdentity(task))?.kind === "pending") return;
-  if (kind === "ship" && taskState.shipInFlightTaskIds.has(taskShared.taskDispatchIdentity(task))) return;
-  quickActionState.set(taskShared.taskDispatchIdentity(task), { kind: "pending", text: kind });
+  if (quickActionState.get(dispatchKey)?.kind === "pending") return;
+  if (kind === "ship" && taskState.shipInFlightTaskIds.has(dispatchKey)) return;
+  // The detail's Approve shares this guard; hold it until the approval settles.
+  let releaseApproval = null;
+  if (kind === "approve" && task.status === "review") {
+    releaseApproval = holdReviewApproval(task, visit);
+    if (!releaseApproval) return;
+  }
+  quickActionState.set(dispatchKey, { kind: "pending", text: kind });
   if (kind === "ship") taskState.shipInFlightTaskIds.add(dispatchKey);
   rerender(context);
   let dispatched = false;
   try {
     if (kind === "ship") {
-      const result = await postJson(requestPath, { task_ids: [task.id] });
-      taskState.shipInFlightTaskIds.delete(dispatchKey);
+      const notice = await postShip(task, visit);
       dispatched = true;
       if (!visit.isCurrent()) return;
-      const runId = result && result.run_id ? result.run_id : "(no run id)";
-      const state = result && result.state ? result.state : "submitted";
-      taskState.taskActionNotice = [`${task.id}: ship run ${runId} ${state}`, ...submissionNoticeLines(result)].join("\n");
+      taskState.taskActionNotice = notice;
     } else {
       let claimed = null;
       if (task.status === "review") {
-        try {
-          claimed = await claimedReviewApproval(task.id);
-        } catch (_) {
-          // As in the detail panel, an unreadable claim leaves the owner to decide.
-        }
+        // As in the detail panel, an unreadable claim leaves the owner to decide.
+        claimed = await readReviewClaim(task);
         if (!visit.isCurrent()) return;
         if (claimed?.refusal) throw new Error(claimed.refusal);
       }
-      if (claimed?.claim) {
-        const request = handoffApprovalRequest(claimed.claim);
-        invalidateDistributedConsole();
-        await postJson(visit.path(request.path), request.body);
-      } else {
-        await postJson(requestPath, {});
-      }
+      const handoff = handoffApproval(task, claimed);
+      if (handoff) await postJson(visit.path(handoff.path), handoff.body);
+      else await postJson(visit.path(taskMutationPath(task, "/approve")), {});
       dispatched = true;
       if (!visit.isCurrent()) return;
-      taskState.taskActionNotice = claimed?.claim
-        ? `${task.id}: handoff approved; the owner landing job completes it`
+      taskState.taskActionNotice = handoff
+        ? handoff.notice
         : `${task.id} approved and moved to ${task.status === "review" ? "done" : "backlog"}`;
     }
-    quickActionState.delete(taskShared.taskDispatchIdentity(task));
+    quickActionState.delete(dispatchKey);
     await refreshTasks(context);
   } catch (error) {
-    if (kind === "ship" && !dispatched) taskState.shipInFlightTaskIds.delete(dispatchKey);
     if (!visit.isCurrent()) return;
-    quickActionState.set(taskShared.taskDispatchIdentity(task), { kind: "error", text: dispatched
+    // A typed refusal's remedy names the next step; keep it with the message.
+    const remedy = error && typeof error.remedy === "string" && error.remedy ? ` ${error.remedy}` : "";
+    quickActionState.set(dispatchKey, { kind: "error", text: dispatched
       ? `${kind === "ship" ? "Ship" : "Approval"} was accepted, but the view could not refresh: ${error.message || String(error)}. Reload the page to update it.`
-      : `${kind} failed: ${error.message || String(error)}`, at: Date.now() });
+      : `${kind} failed: ${error.message || String(error)}${remedy}`, at: Date.now() });
     rerender(context);
-    scheduleFeedbackExpiry(quickActionState, taskShared.taskDispatchIdentity(task), context, QUICK_ACTION_ERROR_MS);
+    scheduleFeedbackExpiry(quickActionState, dispatchKey, context, QUICK_ACTION_ERROR_MS);
+  } finally {
+    if (releaseApproval) releaseApproval();
   }
 }

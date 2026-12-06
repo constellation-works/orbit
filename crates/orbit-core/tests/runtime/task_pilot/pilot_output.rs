@@ -4,7 +4,8 @@
 //! path. A `user_facing_ui` finding adds the `ui` tag and never removes one.
 //! Fixtures drive the real prepare and apply actions in isolated children.
 
-use orbit_core::application::task::TaskAddParams;
+use orbit_core::app::task;
+use orbit_core::app::task::TaskAddParams;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
@@ -14,16 +15,18 @@ use super::Workspace;
 
 impl Workspace {
     fn pilot_task(&self, title: &str) -> Task {
-        self.runtime
-            .add_task(TaskAddParams {
+        task::add_task(
+            &self.runtime,
+            TaskAddParams {
                 title: title.into(),
                 description: format!("Prepare {title}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
                 plan: "Inspect README.md.".into(),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     }
 
     fn prepare_partitioned(&self, task_ids: &[&str], max_partition_size: usize) -> Value {
@@ -86,7 +89,9 @@ fn host_index_applies_to_a_missing_or_wrong_partition_index() {
             "{decision}"
         );
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().context_files,
+            task::get_task(&workspace.runtime, &task.id)
+                .unwrap()
+                .context_files,
             ["file:README.md"]
         );
     }
@@ -233,9 +238,9 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
         ("null", vec![], Some(Value::Null), vec![]),
     ];
     for (label, tags, finding, expected) in cases {
-        let task = workspace
-            .runtime
-            .add_task(TaskAddParams {
+        let task = task::add_task(
+            &workspace.runtime,
+            TaskAddParams {
                 title: label.into(),
                 description: format!("Prepare {label}."),
                 acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
@@ -243,8 +248,9 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
                 tags: tags.iter().map(ToString::to_string).collect(),
                 status: Some(TaskStatus::Proposed),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let prepared = workspace.prepare_partitioned(&[&task.id], 1);
         let mut pilot = result(&task.id, Some(0));
         if let Some(finding) = finding {
@@ -253,7 +259,7 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
         let applied = workspace.apply_results(&prepared, json!([pilot]));
         assert_eq!(applied["applied_count"], 1, "{label}: {applied}");
         assert_eq!(
-            workspace.runtime.get_task(&task.id).unwrap().tags,
+            task::get_task(&workspace.runtime, &task.id).unwrap().tags,
             expected,
             "{label}"
         );
@@ -267,9 +273,7 @@ fn a_ui_finding_adds_the_ui_tag_and_never_removes_one() {
     let refused = workspace.apply_results(&prepared, json!([pilot]));
     assert_eq!(refused["repair_count"], 1, "{refused}");
     assert!(
-        workspace
-            .runtime
-            .get_task(&task.id)
+        task::get_task(&workspace.runtime, &task.id)
             .unwrap()
             .tags
             .is_empty()
@@ -311,7 +315,9 @@ fn a_run_prepared_before_the_proof_existed_applies_its_result_without_one() {
     assert_eq!(applied["status"], "succeeded", "{applied}");
     assert_eq!(applied["applied_count"], 1, "{applied}");
     assert_eq!(
-        workspace.runtime.get_task(&task.id).unwrap().context_files,
+        task::get_task(&workspace.runtime, &task.id)
+            .unwrap()
+            .context_files,
         ["file:README.md"]
     );
 }

@@ -78,6 +78,12 @@ const CLAUDE_REVOKED_TOKEN: &str = r#"{"is_error":true,"api_error_status":401,"r
 const CANARY_MISS_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \
  '{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"canary\":\"KT2NJ4\"},\"error\":null}'\n";
 
+/// A child that declares the host-owned canary code itself, without the host
+/// having verified a miss.
+#[cfg(unix)]
+const CANARY_DECLARED_SCRIPT: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \
+ '{\"schemaVersion\":1,\"status\":\"failed\",\"result\":{},\"error\":{\"code\":\"image_not_seen\",\"message\":\"no image\"}}'\n";
+
 /// Read the staged PNG the way the provider receives it (`--image`) and return
 /// the code it draws. The script fails closed if it cannot read the file.
 #[cfg(unix)]
@@ -164,6 +170,7 @@ struct CanaryDispatch {
     returned: Option<String>,
     canary_seen: Option<bool>,
     audit_seen: Option<bool>,
+    failure_code: Option<orbit_types::workflow::StepFailureCode>,
 }
 
 /// Outcome of one threaded image-input dispatch: `error_display` is `None`
@@ -205,6 +212,7 @@ struct ScriptHost {
     admitted_env: Vec<(String, String)>,
     image_input: Option<orbit_types::workflow::ExecutorImageInput>,
 }
+
 impl ScriptHost {
     fn new(path: &Path) -> Self {
         Self::new_with_args(path, Vec::new())
@@ -1483,6 +1491,7 @@ fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
         "the returned code should be the staged canary, got {code:?}"
     );
     assert_eq!(seen.audit_seen, Some(true));
+    assert_eq!(seen.failure_code, None);
 
     let miss = dispatch_canary(
         "image_input_probe",
@@ -1503,6 +1512,10 @@ fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
         miss.message
     );
     assert_eq!(miss.audit_seen, Some(false));
+    assert_eq!(
+        miss.failure_code, None,
+        "a probe miss carries no failure code"
+    );
 
     let delivery = dispatch_canary(
         "image_delivery",
@@ -1521,6 +1534,27 @@ fn probe_records_a_returned_canary_and_a_miss_without_failing_the_probe()
     );
     assert_eq!(delivery.canary_seen, Some(false));
     assert_eq!(delivery.audit_seen, Some(false));
+    assert_eq!(
+        delivery.failure_code,
+        Some(orbit_types::workflow::StepFailureCode::ImageNotSeen),
+        "the host-verified delivery miss carries the typed code"
+    );
+
+    let declared = dispatch_canary(
+        "image_delivery",
+        "delivery-declared",
+        "declarer",
+        CANARY_DECLARED_SCRIPT,
+    )?;
+    assert!(!declared.success, "a declared failure still fails");
+    assert_eq!(
+        declared.audit_seen, None,
+        "a failed turn is not canary-checked"
+    );
+    assert_eq!(
+        declared.failure_code, None,
+        "a child's own `image_not_seen` declaration is not a verified miss"
+    );
     Ok(())
 }
 
@@ -1575,6 +1609,7 @@ fn dispatch_canary(
             .and_then(|canary| canary.get("seen"))
             .and_then(Value::as_bool),
         audit_seen,
+        failure_code: outcome.failure_code,
     })
 }
 

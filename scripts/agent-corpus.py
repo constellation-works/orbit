@@ -55,7 +55,8 @@ def corpus_documents(corpus):
                     continue
                 name = DOCUMENT_NAME.fullmatch(path.name)
                 if isinstance(meta, dict) and "first_seen" in meta and name and name["number"]:
-                    numbered_kinds.add(meta.get("type"))
+                    if isinstance(meta.get("type"), str):
+                        numbered_kinds.add(meta["type"])
     for path in sorted(corpus.rglob("*.md")):
         if path.name == "INDEX.md":
             continue
@@ -79,7 +80,7 @@ def corpus_documents(corpus):
         number, slug = name.groups()
         kind = meta.get("type")
         relative = path.relative_to(corpus).as_posix()
-        if kind not in KINDS or path.parent != corpus / KINDS[kind]:
+        if not isinstance(kind, str) or kind not in KINDS or path.parent != corpus / KINDS[kind]:
             raise ValueError(f"{path}: type must match its direct type directory")
         if kind not in numbered_kinds:
             number, slug = None, path.stem
@@ -97,7 +98,7 @@ def corpus_documents(corpus):
             numbers[kind].add(number)
             if not valid_first_seen(meta.get("first_seen")):
                 raise ValueError(f"{path}: numbered documents require a valid first_seen (YYYY-MM-DD)")
-        if meta.get("status") not in {"active", "draft", "resolved", "superseded"}:
+        if not isinstance(meta.get("status"), str) or meta["status"] not in {"active", "draft", "resolved", "superseded"}:
             raise ValueError(f"{path}: invalid status")
         for key in ("applies_to", "links"):
             if not isinstance(meta.get(key), list) or any(not isinstance(v, str) or not v for v in meta[key]):
@@ -154,9 +155,20 @@ def outbox_records(value):
     elif isinstance(value, dict):
         if "value" in value:
             yield from outbox_records(value["value"])
-        for event in value.get("history", []):
+        history = value.get("history", [])
+        if not isinstance(history, list):
+            raise ValueError("invalid corpus history")
+        for event in history:
+            if not isinstance(event, dict):
+                raise ValueError("invalid corpus history event")
             if event.get("event") == "agent_corpus_append" and event.get("by") == "system":
-                yield json.loads(event["note"])
+                note = event.get("note")
+                if not isinstance(note, str):
+                    raise ValueError("invalid corpus append note")
+                record = json.loads(note)
+                if not isinstance(record, dict):
+                    raise ValueError("invalid corpus append record")
+                yield record
 
 
 def materialize(repo, corpus, sources, rows):

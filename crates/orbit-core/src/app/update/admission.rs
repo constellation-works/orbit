@@ -10,6 +10,9 @@ use orbit_common::fs::generation::{
     authority_root,
 };
 
+#[cfg(test)]
+type ObservationHook = Box<dyn FnMut(&Path)>;
+
 /// An admission that can pin the installed candidate's generation.
 pub(super) trait Pinnable {
     fn pin(
@@ -250,6 +253,56 @@ pub fn admission_authorities(
         push_unique_authority(&mut roots, workspace_root.to_path_buf())?;
     }
     Ok(roots)
+}
+
+/// Resolve the same authorities for a read-only inventory, retaining each
+/// readable root when another cannot be resolved or validated.
+pub fn observed_admission_authorities(
+    env: &orbit_common::Env,
+    root_override: Option<&Path>,
+    workspace_root: Option<&Path>,
+) -> (Vec<PathBuf>, Vec<String>) {
+    let candidates = [
+        Some(crate::runtime::resolve_generation_root(env, root_override)),
+        Some(crate::runtime::resolve_global_root(env)),
+        workspace_root.map(|root| Ok(root.to_path_buf())),
+    ];
+    let mut roots = Vec::with_capacity(3);
+    let mut errors = Vec::new();
+    for candidate in candidates.into_iter().flatten() {
+        match candidate {
+            Ok(root) => match observed_authority_root(&root) {
+                Ok(identity) if !roots.contains(&identity) => roots.push(identity),
+                Ok(_) => {}
+                Err(error) => errors.push(format!(
+                    "generation authority '{}' cannot be read: {error}",
+                    root.display()
+                )),
+            },
+            Err(error) => errors.push(format!("generation authority cannot be resolved: {error}")),
+        }
+    }
+    (roots, errors)
+}
+
+// Inventory reads the validated identity itself, so retargeting an alias cannot
+// redirect a deduplicated observation. Revalidating a prior root here could
+// instead reject an unrelated candidate that remains readable.
+fn observed_authority_root(root: &Path) -> Result<PathBuf, OrbitError> {
+    let result = authority_root(root);
+    #[cfg(test)]
+    OBSERVATION_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook(root);
+        }
+    });
+    result
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static OBSERVATION_HOOK: std::cell::RefCell<Option<ObservationHook>> =
+        std::cell::RefCell::new(None);
 }
 
 fn push_unique_authority(roots: &mut Vec<PathBuf>, root: PathBuf) -> Result<(), OrbitError> {

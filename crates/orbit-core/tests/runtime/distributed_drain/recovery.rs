@@ -1,7 +1,20 @@
 //! Final recovery of claimed leaves.
 
-use super::*;
+use orbit_core::app::task;
 use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
+use orbit_store::contract::ClaimFinalRecovery;
+use orbit_types::workflow::ShipMode;
+
+use super::*;
+
+const DELIVERY_BASE: &str = "agent-main";
+
+#[derive(Debug)]
+struct Checkout {
+    branch: String,
+    head: String,
+    clean: String,
+}
 
 /// [ORB-13964, ORB-14635] The owner recovers the settled follower failure,
 /// even when an unrelated local run has the same machine-local ID. Explicit
@@ -11,7 +24,7 @@ use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 fn recovery_uses_machine_bound_run_evidence_and_its_own_crew_draw() {
     use std::os::unix::fs::PermissionsExt;
 
-    use orbit_core::application::task::{
+    use orbit_core::app::task::{
         BLOCKED_TASK_RECOVERY_JOB, BlockedRecoveryInput, EpisodeDisposition, FinalRecoveryRecord,
     };
     use orbit_types::workflow::{ExecutorSandboxKind, FINAL_RECOVERY_CREWS_KEY};
@@ -169,7 +182,7 @@ model = "fixture-b"
     executor.sandbox = Some(ExecutorSandboxKind::Off);
     owner.upsert_executor_def(&executor).unwrap();
 
-    let views = owner.blocked_recovery_view(Utc::now()).unwrap();
+    let views = task::blocked_recovery_view(&owner, Utc::now()).unwrap();
     assert_eq!(views.len(), 1);
     let view = &views[0];
     assert_eq!(view.disposition, EpisodeDisposition::Eligible);
@@ -179,8 +192,7 @@ model = "fixture-b"
         episode_key: view.episode.key(),
         block_source: view.episode.source.as_str().to_string(),
         failed_run_id: view.episode.failed_run_id.clone(),
-        observed: owner
-            .final_recovery_revision(&owner.get_task(&task_id).unwrap())
+        observed: task::final_recovery_revision(&owner, &task::get_task(&owner, &task_id).unwrap())
             .unwrap(),
     };
     let job =
@@ -237,10 +249,11 @@ model = "fixture-b"
             .unwrap()
     );
     assert_eq!(
-        owner.get_task(&task_id).unwrap().status.to_string(),
+        task::get_task(&owner, &task_id).unwrap().status.to_string(),
         "backlog"
     );
-    let record = FinalRecoveryRecord::last(&owner.get_task_history(&task_id).unwrap()).unwrap();
+    let record =
+        FinalRecoveryRecord::last(&task::get_task_history(&owner, &task_id).unwrap()).unwrap();
     assert_eq!(record.run_id, recovery.run_id);
     assert_eq!(record.decision, "requeue");
     assert_eq!(record.outcome, "requeued");
@@ -307,15 +320,17 @@ model = "fixture-b"
         local_jobs
             .finalize_job_run(&run.run_id, JobRunState::Failed, Utc::now(), None)
             .unwrap();
-        let task = owner
-            .add_task(orbit_core::application::task::TaskAddParams {
+        let task = task::add_task(
+            &owner,
+            orbit_core::app::task::TaskAddParams {
                 title: "Local recovery evidence".into(),
                 plan: "Exercise recorded run evidence".into(),
                 crew: Some("sol".into()),
                 complexity: orbit_types::task::TaskComplexity::Low,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         orbit_core::test_support::EngineHost::new(&owner)
             .apply_task_automation_update(
                 &task.id,
@@ -337,7 +352,7 @@ model = "fixture-b"
                 },
             )
             .unwrap();
-        let task = owner.get_task(&task.id).unwrap();
+        let task = task::get_task(&owner, &task.id).unwrap();
         assert_eq!(task.job_run_machine, location);
         let shown = owner
             .run_tool("orbit.task.show", json!({"id": task.id}))
@@ -350,8 +365,7 @@ model = "fixture-b"
                 .unwrap(),
             (Some("codex".into()), Some("codex".into()))
         );
-        let view = owner
-            .blocked_recovery_view(Utc::now())
+        let view = task::blocked_recovery_view(&owner, Utc::now())
             .unwrap()
             .into_iter()
             .find(|view| view.episode.task_id == task.id)
@@ -361,7 +375,7 @@ model = "fixture-b"
             episode_key: view.episode.key(),
             block_source: view.episode.source.as_str().into(),
             failed_run_id: view.episode.failed_run_id,
-            observed: owner.final_recovery_revision(&task).unwrap(),
+            observed: task::final_recovery_revision(&owner, &task).unwrap(),
         };
         let recovery =
             orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
@@ -377,7 +391,7 @@ model = "fixture-b"
 /// from a successful local collision nor be vetoed by its live process.
 #[test]
 fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
     use orbit_types::task::TaskStatus;
 
     if !isolated(
@@ -419,33 +433,36 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
     jobs.finalize_job_run(&leaf, JobRunState::Success, Utc::now(), None)
         .unwrap();
     for status in [TaskStatus::InProgress, TaskStatus::Review] {
-        owner
-            .update_task_as_human(
-                &task,
-                TaskUpdateParams {
-                    status: Some(status),
-                    plan: Some("Verify completion evidence".into()),
-                    execution_summary: Some(String::new()),
-                    ..Default::default()
-                },
-                "human:fixture".into(),
-            )
-            .unwrap();
+        task::update_task_as_human(
+            owner,
+            &task,
+            TaskUpdateParams {
+                status: Some(status),
+                plan: Some("Verify completion evidence".into()),
+                execution_summary: Some(String::new()),
+                ..Default::default()
+            },
+            "human:fixture".into(),
+        )
+        .unwrap();
     }
     assert!(
-        owner
-            .update_task_as_human(
-                &task,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Done),
-                    ..Default::default()
-                },
-                "human:fixture".into()
-            )
-            .is_err(),
+        task::update_task_as_human(
+            owner,
+            &task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Done),
+                ..Default::default()
+            },
+            "human:fixture".into()
+        )
+        .is_err(),
         "ORB-14635: a successful local collision must not supply evidence for a foreign task"
     );
-    assert_eq!(owner.get_task(&task).unwrap().status, TaskStatus::Review);
+    assert_eq!(
+        task::get_task(owner, &task).unwrap().status,
+        TaskStatus::Review
+    );
 
     // Seed the other collision shape with the same verified live process.
     // Re-delivering Start to a terminal run is deliberately a no-op.
@@ -460,18 +477,21 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
         jobs.get_job_run(&leaf).unwrap().unwrap().state,
         JobRunState::Running
     );
-    owner
-        .update_task_as_human(
-            &task,
-            TaskUpdateParams {
-                status: Some(TaskStatus::Done),
-                execution_summary: Some("Follower stopped; work independently verified".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("ORB-14635: an unrelated live local run must not veto foreign completion");
-    assert_eq!(owner.get_task(&task).unwrap().status, TaskStatus::Done);
+    task::update_task_as_human(
+        owner,
+        &task,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            execution_summary: Some("Follower stopped; work independently verified".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("ORB-14635: an unrelated live local run must not veto foreign completion");
+    assert_eq!(
+        task::get_task(owner, &task).unwrap().status,
+        TaskStatus::Done
+    );
     assert_eq!(
         jobs.get_job_run(&leaf).unwrap().unwrap().state,
         JobRunState::Running
@@ -594,7 +614,7 @@ fn a_claimed_leaf_final_recovery_decision_is_applied_by_the_owner_through_settle
 /// carried by the failure settlement, still returns the task to the backlog.
 #[test]
 fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
-    use orbit_core::application::task::FINAL_RECOVERY_REQUEUED_EVENT;
+    use orbit_core::app::task::FINAL_RECOVERY_REQUEUED_EVENT;
     use orbit_types::task::TaskStatus;
     use orbit_types::tool::WorkerInvocation;
 
@@ -630,9 +650,8 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
             Arc::new(ToOwner(owner.clone())),
         )
         .unwrap();
-    let observed = owner
-        .final_recovery_revision(&owner.get_task(&task).unwrap())
-        .unwrap();
+    let observed =
+        task::final_recovery_revision(owner, &task::get_task(owner, &task).unwrap()).unwrap();
 
     bound
         .run_tool(
@@ -640,15 +659,14 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
             json!({"body": "The golden fixtures timed out.", "model": "codex"}),
         )
         .expect("the recovery records a friction during the claim");
-    let history = owner.get_task_history(&task).unwrap();
+    let history = task::get_task_history(owner, &task).unwrap();
     assert_eq!(
         history.last().map(|entry| entry.event.as_str()),
         Some("claim_friction"),
         "{history:#?}"
     );
-    let current = owner
-        .final_recovery_revision(&owner.get_task(&task).unwrap())
-        .unwrap();
+    let current =
+        task::final_recovery_revision(owner, &task::get_task(owner, &task).unwrap()).unwrap();
     assert!(
         current.updated_at > observed.updated_at,
         "the friction must advance the owner's update time"
@@ -703,8 +721,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
         )),
         "{comments}"
     );
-    let requeued = owner
-        .get_task_history(&task)
+    let requeued = task::get_task_history(owner, &task)
         .unwrap()
         .into_iter()
         .find(|entry| entry.event == FINAL_RECOVERY_REQUEUED_EVENT)
@@ -833,14 +850,14 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
     );
 
     // The operator runs the requeue the action names.
-    pair.wire
-        .owner
-        .requeue_blocked_task(
-            &task,
-            "requeue after the claimed leaf exhausted its review budget",
-            false,
-        )
-        .expect("the owner requeues the blocked task");
+    task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "requeue after the claimed leaf exhausted its review budget",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues the blocked task");
     assert_eq!(pair.owner_status(&task), "backlog");
 
     let drain = pair.run_drain();
@@ -894,9 +911,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     }
     let pair = Pair::new(1);
     let kept_records = |task: &str| {
-        pair.wire
-            .owner
-            .get_task_history(task)
+        task::get_task_history(&pair.wire.owner, task)
             .unwrap()
             .into_iter()
             .filter(|entry| entry.event == CLAIM_CANDIDATE_KEPT_EVENT)
@@ -911,11 +926,14 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
     assert_eq!(kept_records(&task), 0, "no candidate, no record");
-    let requeued = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "nothing to keep", false)
-        .expect("the owner requeues the blocked task");
+    let requeued = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "nothing to keep",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues the blocked task");
     assert!(requeued["resumes"].is_null(), "{requeued:#}");
     assert!(
         requeued["next_step"]
@@ -961,22 +979,24 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     assert_eq!(kept_records(&task), 1, "the kept candidate is recorded");
 
     // The operator rewrites the task: the candidate implements the old one.
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A rewritten task the candidate does not implement.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("the operator edits the task");
-    let refused = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the candidate", false)
-        .expect_err("a candidate the task outgrew is not resumed");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some("A rewritten task the candidate does not implement.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("the operator edits the task");
+    let refused = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
     assert!(
         refused.contains("specification changed")
@@ -999,17 +1019,19 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         Some(orbit_store::contract::CandidateFreshReason::SpecChanged)
     );
     assert!(
-        owner
-            .task_has_discardable_candidate(&owner.get_task(&task).unwrap())
+        task::task_has_discardable_candidate(owner, &task::get_task(owner, &task).unwrap())
             .unwrap(),
         "a spec-changed candidate is discardable"
     );
 
-    let discarded = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "start over on the rewritten task", true)
-        .expect("the owner discards the candidate");
+    let discarded = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "start over on the rewritten task",
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        None,
+    )
+    .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");
     assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
     // The discard outranks the spec change, so nothing is left to discard.
@@ -1018,14 +1040,18 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         Some(orbit_store::contract::CandidateFreshReason::Discarded)
     );
     assert!(
-        !owner
-            .task_has_discardable_candidate(&owner.get_task(&task).unwrap())
+        !task::task_has_discardable_candidate(owner, &task::get_task(owner, &task).unwrap())
             .unwrap(),
         "a discarded candidate is no longer discardable"
     );
-    let repeated = owner
-        .discard_task_candidate_as(&task, "again", "dashboard")
-        .expect_err("a repeated discard has nothing to discard");
+    let repeated = task::requeue_task_as_operator(
+        owner,
+        &task,
+        "again",
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        Some("dashboard"),
+    )
+    .expect_err("a repeated discard has nothing to discard");
     assert!(
         repeated.to_string().contains("no candidate to discard"),
         "{repeated}"
@@ -1053,9 +1079,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     }
     let pair = Pair::new(1);
     let requeue_note = |task: &str| {
-        pair.wire
-            .owner
-            .get_task_history(task)
+        task::get_task_history(&pair.wire.owner, task)
             .unwrap()
             .into_iter()
             .rev()
@@ -1098,11 +1122,14 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let kept = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the pushed candidate", false)
-        .expect("the owner requeues onto the candidate claim A kept");
+    let kept = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the pushed candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("the owner requeues onto the candidate claim A kept");
     assert_eq!(kept["resumes"]["source"], "claim", "{kept:#}");
     assert_eq!(kept["resumes"]["head_sha"], head.as_str(), "{kept:#}");
     assert_eq!(kept["resumes"]["branch"], branch.as_str(), "{kept:#}");
@@ -1127,11 +1154,14 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
 
-    let again = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "the later claim kept nothing", false)
-        .expect("requeue still names the candidate the next claim resumes");
+    let again = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "the later claim kept nothing",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect("requeue still names the candidate the next claim resumes");
     assert_eq!(again["resumes"]["source"], "claim", "{again:#}");
     assert_eq!(again["resumes"]["head_sha"], head.as_str(), "{again:#}");
     assert_eq!(again["resumes"]["branch"], branch.as_str(), "{again:#}");
@@ -1166,22 +1196,24 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     pair.leaf_fails_with(&next, "worktree setup failed before a candidate");
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
-    pair.wire
-        .owner
-        .update_task_as_human(
-            &task,
-            orbit_core::application::task::TaskUpdateParams {
-                description: Some("A rewritten task the candidate does not implement.".into()),
-                ..Default::default()
-            },
-            "human:fixture".into(),
-        )
-        .expect("the operator edits the task");
-    let refused = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "keep the candidate", false)
-        .expect_err("a candidate the task outgrew is not resumed");
+    task::update_task_as_human(
+        &pair.wire.owner,
+        &task,
+        orbit_core::app::task::TaskUpdateParams {
+            description: Some("A rewritten task the candidate does not implement.".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .expect("the operator edits the task");
+    let refused = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "keep the candidate",
+        task::OperatorRequeueDisposition::Resume,
+        None,
+    )
+    .expect_err("a candidate the task outgrew is not resumed");
     let refused = refused.to_string();
     assert!(
         refused.contains("specification changed")
@@ -1191,11 +1223,14 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     );
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
 
-    let discarded = pair
-        .wire
-        .owner
-        .requeue_blocked_task(&task, "start over on the rewritten task", true)
-        .expect("the owner discards the candidate");
+    let discarded = task::requeue_task_as_operator(
+        &pair.wire.owner,
+        &task,
+        "start over on the rewritten task",
+        task::OperatorRequeueDisposition::DiscardCandidate,
+        None,
+    )
+    .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");
     assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
     let drain = pair.run_drain();
@@ -1212,7 +1247,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
 /// the worker API after an operator has acted (or without any intervention).
 #[test]
 fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
-    use orbit_core::application::task::TaskUpdateParams;
+    use orbit_core::app::task::TaskUpdateParams;
     use orbit_store::contract::ClaimFinalRecovery;
     use orbit_types::task::TaskStatus;
 
@@ -1259,34 +1294,34 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                     run_id: leaf.clone(),
                 }),
             );
-            owner
-                .mutate_execution_claim(
-                    Some(&context),
-                    &format!("pull-fail:{}", claim.claim_id),
-                    &ClaimMutation::Fail(evidence.clone()),
-                )
-                .unwrap();
+            task::mutate_execution_claim(
+                owner,
+                Some(&context),
+                &format!("pull-fail:{}", claim.claim_id),
+                &ClaimMutation::Fail(evidence.clone()),
+            )
+            .unwrap();
             assert_eq!(
-                owner.get_task(&claim.task_id).unwrap().status,
+                task::get_task(owner, &claim.task_id).unwrap().status,
                 TaskStatus::Blocked
             );
             // No recovery marker exists yet: this is the winning committed
             // failure, interrupted before its best-effort applier ran.
             match intervention {
                 "description" | "criteria" => {
-                    owner
-                        .update_task_as_human(
-                            &claim.task_id,
-                            TaskUpdateParams {
-                                description: (intervention == "description")
-                                    .then(|| "operator revised request".into()),
-                                acceptance_criteria: (intervention == "criteria")
-                                    .then(|| vec!["operator revised criterion".into()]),
-                                ..Default::default()
-                            },
-                            "human:fixture".into(),
-                        )
-                        .unwrap();
+                    task::update_task_as_human(
+                        owner,
+                        &claim.task_id,
+                        TaskUpdateParams {
+                            description: (intervention == "description")
+                                .then(|| "operator revised request".into()),
+                            acceptance_criteria: (intervention == "criteria")
+                                .then(|| vec!["operator revised criterion".into()]),
+                            ..Default::default()
+                        },
+                        "human:fixture".into(),
+                    )
+                    .unwrap();
                 }
                 "episode" => {
                     for status in [
@@ -1294,41 +1329,41 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                         TaskStatus::InProgress,
                         TaskStatus::Blocked,
                     ] {
-                        owner
-                            .update_task_as_human(
-                                &claim.task_id,
-                                TaskUpdateParams {
-                                    status: Some(status),
-                                    ..Default::default()
-                                },
-                                "human:fixture".into(),
-                            )
-                            .unwrap();
-                    }
-                }
-                _ => {
-                    // Run bookkeeping may advance updated_at without granting
-                    // a new lifecycle episode or invalidating this recovery.
-                    owner
-                        .update_task_as_human(
+                        task::update_task_as_human(
+                            owner,
                             &claim.task_id,
                             TaskUpdateParams {
-                                execution_summary: Some("settlement transport retried".into()),
+                                status: Some(status),
                                 ..Default::default()
                             },
                             "human:fixture".into(),
                         )
                         .unwrap();
+                    }
+                }
+                _ => {
+                    // Run bookkeeping may advance updated_at without granting
+                    // a new lifecycle episode or invalidating this recovery.
+                    task::update_task_as_human(
+                        owner,
+                        &claim.task_id,
+                        TaskUpdateParams {
+                            execution_summary: Some("settlement transport retried".into()),
+                            ..Default::default()
+                        },
+                        "human:fixture".into(),
+                    )
+                    .unwrap();
                 }
             }
             let input = json!({"claim_id": claim.claim_id, "run_id": leaf, "settlement": {"Fail": evidence}});
-            let before = owner.get_task(&claim.task_id).unwrap();
+            let before = task::get_task(owner, &claim.task_id).unwrap();
             let replay = pair
                 .wire
                 .call("", "orbit.drain.claim.settle", input.clone())
                 .unwrap();
             assert_eq!(replay["phase"], "failed");
-            let after = owner.get_task(&claim.task_id).unwrap();
+            let after = task::get_task(owner, &claim.task_id).unwrap();
             if intervention == "none" {
                 let expected = match decision {
                     FinalRecoveryDecision::Reject { .. } => TaskStatus::Rejected,
@@ -1345,13 +1380,669 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
                 assert_eq!(after.description, before.description);
                 assert_eq!(after.acceptance_criteria, before.acceptance_criteria);
             }
-            let history = owner.get_task_history(&claim.task_id).unwrap();
-            let comments = owner.get_task_comments(&claim.task_id).unwrap();
+            let history = task::get_task_history(owner, &claim.task_id).unwrap();
+            let comments = task::get_task_comments(owner, &claim.task_id).unwrap();
             pair.wire
                 .call("", "orbit.drain.claim.settle", input)
                 .unwrap();
-            assert_eq!(owner.get_task_history(&claim.task_id).unwrap(), history);
-            assert_eq!(owner.get_task_comments(&claim.task_id).unwrap(), comments);
+            assert_eq!(
+                task::get_task_history(owner, &claim.task_id).unwrap(),
+                history
+            );
+            assert_eq!(
+                task::get_task_comments(owner, &claim.task_id).unwrap(),
+                comments
+            );
         }
     }
+}
+
+/// [ORB-32197] A claimed `complete_no_diff` is judged against the owner's
+/// configured delivery base. PR delivery uses the remote-tracking ref, so
+/// evidence that has landed on the bare origin is accepted while the
+/// same-named local branch stays stale and is not moved. Local delivery
+/// keeps that local branch and does not fetch. A commit the remote does not
+/// have, a missing ref or remote, and a failure revision the operator has
+/// moved all stay refused, and a second settlement writes nothing more.
+#[test]
+fn claimed_complete_no_diff_uses_the_configured_delivery_base() {
+    if !isolated(
+        module_path!(),
+        "claimed_complete_no_diff_uses_the_configured_delivery_base",
+    ) {
+        return;
+    }
+    pr_evidence_on_the_remote_reaches_review_without_moving_the_local_branch();
+    pr_evidence_absent_from_the_remote_is_refused_after_one_refresh();
+    pr_missing_ref_or_remote_is_refused_without_a_fetch();
+    local_delivery_uses_the_local_branch_and_does_not_fetch();
+    a_moved_failure_revision_is_refused_without_a_fetch();
+    an_absorbed_sync_base_failure_completes_to_review_through_settlement();
+    a_sync_base_conflict_without_a_no_diff_decision_still_releases();
+}
+
+fn pr_evidence_on_the_remote_reaches_review_without_moving_the_local_branch() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+    let before = checkout_of(&repo);
+    assert_eq!(tracking_tip(&repo), stale, "tracking starts stale");
+
+    let settled = settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    assert!(
+        !launch_refused(&settled),
+        "a failed leaf is settled, not relaunched: {settled}"
+    );
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains("outcome=completed status=review"),
+        "{comments}"
+    );
+    assert!(
+        comments.contains(&format!("base_ref: refs/remotes/origin/{DELIVERY_BASE}")),
+        "the owner must name its remote-tracking base, not the follower's or the local branch: {comments}"
+    );
+    assert!(
+        !comments.contains("status=done"),
+        "claimed recovery stays at review: {comments}"
+    );
+    assert_eq!(
+        tracking_tip(&repo),
+        evidence,
+        "one refresh fetched the remote"
+    );
+    assert_checkout_unchanged(&repo, &before);
+
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let replay = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", settles[0].clone())
+        .expect("replayed settlement");
+    assert_eq!(replay["phase"], "failed", "{replay}");
+    let after = pair.owner_task(&task);
+    for field in ["status", "comments", "history"] {
+        assert_eq!(after[field], applied[field], "{field} changed on replay");
+    }
+    assert_eq!(tracking_tip(&repo), evidence, "replay must not fetch again");
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn pr_evidence_absent_from_the_remote_is_refused_after_one_refresh() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let remote_tip = publish_then_rewind(&repo, &stale);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-q", "-m", "never pushed"],
+    );
+    let absent = git_line(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["reset", "--hard", "--quiet", &stale]);
+    let before = checkout_of(&repo);
+    assert_ne!(absent, remote_tip);
+    assert_eq!(tracking_tip(&repo), stale);
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &absent);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(comments.contains("complete_no_diff refused"), "{comments}");
+    assert!(
+        comments.contains("was refreshed by one fetch"),
+        "the bounded refresh must run and still refuse: {comments}"
+    );
+    assert_eq!(
+        tracking_tip(&repo),
+        remote_tip,
+        "the one fetch updates the tracking ref to the remote and no further"
+    );
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn pr_missing_ref_or_remote_is_refused_without_a_fetch() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let tip = seed_local_base(&repo);
+    let before = checkout_of(&repo);
+    assert!(!ref_exists(&repo, &tracking_ref()));
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &tip);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(comments.contains("does not resolve"), "{comments}");
+    assert!(
+        comments.contains("no refresh fetch was performed"),
+        "{comments}"
+    );
+    assert!(
+        !ref_exists(&repo, &tracking_ref()),
+        "a missing ref is not created"
+    );
+    assert_checkout_unchanged(&repo, &before);
+
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-q", "-m", "only local"],
+    );
+    let evidence = git_line(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["update-ref", &tracking_ref(), &stale]);
+    git(&repo, &["reset", "--hard", "--quiet", &stale]);
+    let before = checkout_of(&repo);
+    assert_eq!(tracking_tip(&repo), stale);
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains("not a remote-tracking ref"),
+        "a ref with no configured remote is not fetched: {comments}"
+    );
+    assert!(
+        comments.contains("no refresh fetch was performed"),
+        "{comments}"
+    );
+    assert_eq!(
+        tracking_tip(&repo),
+        stale,
+        "no fetch moved the tracking ref"
+    );
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn local_delivery_uses_the_local_branch_and_does_not_fetch() {
+    let pair = bound_owner(ShipMode::Local);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-q", "-m", "on the local branch"],
+    );
+    let evidence = git_line(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["update-ref", &tracking_ref(), &stale]);
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "/this/origin/does/not/exist"],
+    );
+    let before = checkout_of(&repo);
+    assert_eq!(before.branch, evidence, "evidence is the local branch tip");
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains(&format!("base_ref: {DELIVERY_BASE}")),
+        "{comments}"
+    );
+    assert!(
+        !comments.contains("refs/remotes/"),
+        "local delivery must not name a remote-tracking ref: {comments}"
+    );
+    assert_eq!(tracking_tip(&repo), stale, "local delivery does not fetch");
+    assert_checkout_unchanged(&repo, &before);
+
+    let pair = bound_owner(ShipMode::Local);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+    let before = checkout_of(&repo);
+    assert_eq!(tracking_tip(&repo), stale);
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains("not a remote-tracking ref"),
+        "evidence that exists only on the remote is not fetched for local delivery: {comments}"
+    );
+    assert_eq!(tracking_tip(&repo), stale, "local refusal does not fetch");
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn a_moved_failure_revision_is_refused_without_a_fetch() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let record = pair.admission(&leaf);
+    let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence_commit = publish_then_rewind(&repo, &stale);
+    let before = checkout_of(&repo);
+    let owner = &pair.wire.owner;
+    let evidence = ClaimEvidence {
+        summary: Some("implementation failed".into()),
+        final_recovery: Some(ClaimFinalRecovery {
+            fault: Default::default(),
+            run_id: leaf.clone(),
+            decision: FinalRecoveryDecision::CompleteNoDiff {
+                evidence_commit,
+                rationale: "landed on the remote base".into(),
+            },
+        }),
+        ..Default::default()
+    };
+    let context = ClaimInvocation::trusted_worker(
+        claim.task_id.clone(),
+        claim.claim_id.clone(),
+        FOLLOWER.into(),
+        Some(ClaimRun {
+            machine_id: FOLLOWER.into(),
+            run_id: leaf.clone(),
+        }),
+    );
+    task::mutate_execution_claim(
+        owner,
+        Some(&context),
+        &format!("pull-fail:{}", claim.claim_id),
+        &ClaimMutation::Fail(evidence.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task(owner, &claim.task_id).unwrap().status,
+        orbit_types::task::TaskStatus::Blocked
+    );
+    task::update_task_as_human(
+        owner,
+        &claim.task_id,
+        task::TaskUpdateParams {
+            description: Some("operator revised request".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    let input = json!({
+        "claim_id": claim.claim_id,
+        "run_id": leaf,
+        "settlement": {"Fail": evidence}
+    });
+    let settled = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", input.clone())
+        .unwrap();
+    assert_eq!(settled["phase"], "failed", "{settled}");
+    let applied = task::get_task(owner, &claim.task_id).unwrap();
+    assert_eq!(applied.status, orbit_types::task::TaskStatus::Blocked);
+    assert_eq!(applied.description, "operator revised request");
+    let comments = task::get_task_comments(owner, &claim.task_id).unwrap();
+    let text = comments
+        .iter()
+        .map(|comment| comment.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("changed after the failure"),
+        "a moved failure revision stays fail-closed: {text}"
+    );
+    assert_eq!(tracking_tip(&repo), stale, "the refusal does not fetch");
+    assert_checkout_unchanged(&repo, &before);
+
+    let history = task::get_task_history(owner, &claim.task_id).unwrap();
+    let comments = task::get_task_comments(owner, &claim.task_id).unwrap();
+    pair.wire
+        .call("", "orbit.drain.claim.settle", input)
+        .unwrap();
+    assert_eq!(
+        task::get_task_history(owner, &claim.task_id).unwrap(),
+        history
+    );
+    assert_eq!(
+        task::get_task_comments(owner, &claim.task_id).unwrap(),
+        comments
+    );
+    assert_checkout_unchanged(&repo, &before);
+}
+
+/// [ORB-32229] A leaf that stopped at `sync_base` because its candidate was
+/// absorbed by the base, with a verified `complete_no_diff` decision, fails its
+/// claim carrying the decision instead of releasing as a `base_conflict`, and
+/// the owner applies it to `review`.
+fn an_absorbed_sync_base_failure_completes_to_review_through_settlement() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+
+    let settled = settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &leaf,
+        &task,
+        Some(&evidence),
+        "[candidate_absorbed] git_rebase: conflict recovery left 'orbit/claimed-candidate' on \
+         base 'main' with no candidate commit",
+    );
+    assert!(!launch_refused(&settled), "{settled}");
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let fail = &settles[0]["settlement"]["Fail"];
+    assert!(
+        settles[0]["settlement"].get("Release").is_none(),
+        "an absorbed candidate is not released: {settles:?}"
+    );
+    assert_eq!(fail["final_recovery"]["run_id"], leaf.as_str(), "{fail}");
+    assert_eq!(
+        fail["final_recovery"]["decision"]["decision"], "complete_no_diff",
+        "{fail}"
+    );
+    assert_eq!(fail["failure"]["class"], "candidate", "{fail}");
+    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    assert!(
+        comment_text(&applied).contains("outcome=completed status=review"),
+        "{applied:#}"
+    );
+}
+
+/// [ORB-32229] A genuine `sync_base` conflict, with no no-diff decision, keeps
+/// releasing as a `base_conflict` back to the backlog.
+fn a_sync_base_conflict_without_a_no_diff_decision_still_releases() {
+    let pair = bound_owner(ShipMode::Pr);
+    let (drain, leaf, task) = admitted(&pair);
+
+    settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &leaf,
+        &task,
+        None,
+        "sync_base: rebase onto origin/main conflicted in src/f0.rs; conflict recovery could \
+         not resolve it",
+    );
+    // The released task is pulled again, so pick this leaf's settlement.
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    let settlement = &settles
+        .iter()
+        .find(|settle| settle["run_id"] == leaf.as_str())
+        .expect("the leaf's settlement")["settlement"];
+    assert_eq!(
+        settlement["Release"]["failure"]["class"], "base_conflict",
+        "{settlement}"
+    );
+    assert!(settlement.get("Fail").is_none(), "{settlement}");
+    assert_eq!(
+        pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
+        "revoked"
+    );
+}
+
+fn bound_owner(mode: ShipMode) -> Pair {
+    let pair = Pair::with_owner_host("", "", &[None], |owner| {
+        let repo = owner.paths().repo_root.clone();
+        calm_host(
+            OrbitRuntime::from_roots_with_binding(
+                &owner.global_root(),
+                &repo.join(".orbit"),
+                orbit_core::runtime::WorkspaceRuntimeBinding {
+                    logical_workspace_id: owner.workspace_id().unwrap(),
+                    task_partition_id: owner.workspace_id().unwrap(),
+                    owner_machine_id: Some(OWNER.into()),
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: mode,
+                    base_branch: Some(DELIVERY_BASE.into()),
+                },
+            )
+            .unwrap()
+            .with_automation_machine_identity(Some(OWNER.into())),
+        )
+    });
+    if mode == ShipMode::Local {
+        let local = Pair::follower_of(
+            pair._root.clone(),
+            pair.wire.owner.clone(),
+            pair.owner_repo.clone(),
+            pair.tasks.clone(),
+            OWNER,
+        );
+        *local.wire.local.lock().unwrap() = true;
+        local
+    } else {
+        pair
+    }
+}
+
+fn admitted(pair: &Pair) -> (String, String, String) {
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task = pair.claimed_task(&leaf);
+    (drain, leaf, task)
+}
+
+fn settle_through_drain(pair: &Pair, drain: &str, leaf: &str, task: &str, evidence: &str) -> Value {
+    settle_decision_through_drain(pair, drain, leaf, task, Some(evidence), "implement failed")
+}
+
+/// [`settle_through_drain`] for a leaf whose committed candidate stopped at
+/// `sync_base`, failing with `error`; `evidence` is the covering commit of a
+/// `complete_no_diff` decision, or no decision at all.
+fn settle_sync_base_through_drain(
+    pair: &Pair,
+    drain: &str,
+    leaf: &str,
+    task: &str,
+    evidence: Option<&str>,
+    error: &str,
+) -> Value {
+    let mut state = pair
+        .follower_jobs
+        .read_run_state(leaf)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let run = pair
+                .follower_jobs
+                .get_job_run(leaf)
+                .unwrap()
+                .expect("leaf run");
+            PipelineState::new(leaf.to_string(), run.job_id, json!({}))
+        });
+    state.pipeline["commit"] = json!({"commit_sha": "c0ffee0000000000000000000000000000000001"});
+    state.pipeline["prepare_branch"] = json!({
+        "head": "orbit/claimed-candidate",
+        "head_sha": "c0ffee0000000000000000000000000000000001",
+        "base": DELIVERY_BASE,
+        "base_sha": "b0",
+    });
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    settle_decision_through_drain(pair, drain, leaf, task, evidence, error)
+}
+
+fn settle_decision_through_drain(
+    pair: &Pair,
+    drain: &str,
+    leaf: &str,
+    task: &str,
+    evidence: Option<&str>,
+    error: &str,
+) -> Value {
+    let mut state = pair
+        .follower_jobs
+        .read_run_state(leaf)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let run = pair
+                .follower_jobs
+                .get_job_run(leaf)
+                .unwrap()
+                .expect("leaf run");
+            PipelineState::new(leaf.to_string(), run.job_id, json!({}))
+        });
+    state.final_recovery = Some(FinalRecoveryCheckpoint {
+        fault: Default::default(),
+        key: FinalRecoveryKey {
+            run_id: leaf.to_string(),
+            attempt: 1,
+        },
+        failed_step_id: "implement".into(),
+        task_id: task.to_string(),
+        observed: None,
+        repair_commit: None,
+        resume_context: None,
+        base_ref: Some("main".into()),
+        admitted_at: Utc::now(),
+        decision: evidence.map(|evidence| FinalRecoveryDecision::CompleteNoDiff {
+            evidence_commit: evidence.to_string(),
+            rationale: "the covering commit is already on the delivery base".into(),
+        }),
+        outcome: Some(FinalRecoveryCheckpointOutcome::Settled {
+            detail: "recorded for the claim settlement".into(),
+        }),
+    });
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    pair.leaf_fails_with(leaf, error);
+    pair.pass(drain)
+}
+
+fn checkout_of(repo: &Path) -> Checkout {
+    Checkout {
+        branch: git_line(repo, &["rev-parse", &format!("refs/heads/{DELIVERY_BASE}")]),
+        head: git_line(repo, &["symbolic-ref", "HEAD"]),
+        clean: git(repo, &["status", "--porcelain"]).trim().to_string(),
+    }
+}
+
+fn assert_checkout_unchanged(repo: &Path, before: &Checkout) {
+    let after = checkout_of(repo);
+    assert_eq!(after.branch, before.branch, "the owner branch moved");
+    assert_eq!(after.head, before.head, "the owner HEAD moved");
+    assert_eq!(after.clean, before.clean, "the owner worktree changed");
+    assert_eq!(
+        before.clean, "",
+        "the fixture checkout was not clean: {before:?}"
+    );
+}
+
+fn comment_text(task: &Value) -> String {
+    task["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|comment| comment["message"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tracking_ref() -> String {
+    format!("refs/remotes/origin/{DELIVERY_BASE}")
+}
+
+fn tracking_tip(repo: &Path) -> String {
+    git_line(repo, &["rev-parse", &tracking_ref()])
+}
+
+fn ref_exists(repo: &Path, spec: &str) -> bool {
+    crate::git_test_support::command()
+        .arg("-C")
+        .arg(repo)
+        .args(["show-ref", "--verify", "--quiet", spec])
+        .status()
+        .expect("git show-ref")
+        .success()
+}
+
+fn git_line(repo: &Path, args: &[&str]) -> String {
+    git(repo, args).trim().to_string()
+}
+
+fn seed_local_base(repo: &Path) -> String {
+    std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
+    git(repo, &["init", "-q", "-b", DELIVERY_BASE]);
+    git(repo, &["config", "core.bare", "false"]);
+    git(repo, &["config", "protocol.file.allow", "always"]);
+    git(
+        repo,
+        &[
+            "symbolic-ref",
+            "HEAD",
+            &format!("refs/heads/{DELIVERY_BASE}"),
+        ],
+    );
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "stale local base"]);
+    git_line(repo, &["rev-parse", "HEAD"])
+}
+
+fn attach_origin(repo: &Path) {
+    let bare = repo.parent().unwrap().join("origin.git");
+    git(
+        repo.parent().unwrap(),
+        &[
+            "init",
+            "--bare",
+            "-q",
+            "-b",
+            DELIVERY_BASE,
+            bare.to_str().unwrap(),
+        ],
+    );
+    git(repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(
+        repo,
+        &[
+            "push",
+            "--quiet",
+            "origin",
+            &format!("HEAD:refs/heads/{DELIVERY_BASE}"),
+        ],
+    );
+    git(
+        repo,
+        &[
+            "fetch",
+            "--quiet",
+            "origin",
+            &format!("+refs/heads/{DELIVERY_BASE}:refs/remotes/origin/{DELIVERY_BASE}"),
+        ],
+    );
+}
+
+fn publish_then_rewind(repo: &Path, stale: &str) -> String {
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "landed on the remote",
+        ],
+    );
+    let evidence = git_line(repo, &["rev-parse", "HEAD"]);
+    git(
+        repo,
+        &[
+            "push",
+            "--quiet",
+            "origin",
+            &format!("HEAD:refs/heads/{DELIVERY_BASE}"),
+        ],
+    );
+    git(repo, &["update-ref", &tracking_ref(), stale]);
+    git(repo, &["reset", "--hard", "--quiet", stale]);
+    evidence
 }

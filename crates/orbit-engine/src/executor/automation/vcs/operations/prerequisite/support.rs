@@ -7,6 +7,7 @@ use super::super::super::completion_deadline::Deadline;
 pub(in super::super) fn unreadable(reason: &str) -> OrbitError {
     OrbitError::workflow_evidence_unavailable(reason)
 }
+
 pub(in super::super) fn api(
     process_env: &orbit_common::Env,
     deadline: Deadline,
@@ -22,6 +23,7 @@ pub(in super::super) fn api(
     )?;
     serde_json::from_str(&response.stdout).map_err(|_| unreadable("invalid API JSON"))
 }
+
 pub(in super::super) fn complete_list<'a>(
     value: &'a Value,
     key: &str,
@@ -32,6 +34,7 @@ pub(in super::super) fn complete_list<'a>(
     }
     Ok(list)
 }
+
 pub(in super::super) fn encoded(value: &str) -> String {
     value
         .bytes()

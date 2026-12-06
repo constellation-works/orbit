@@ -6,14 +6,15 @@
 //! module makes that visible once per stall, beside the record `run show`
 //! and readiness read. It never changes what is admitted.
 //!
-//! The `dedupe-key` line in the body names the drain, the head and the
-//! stall's start, so a retried pass reuses the record a race or an earlier
-//! failure to persist the friction's id already filed.
+//! The typed dedupe key (also echoed on the body's `dedupe-key` line for
+//! older consumers) names the drain, the head and the stall's start, so a
+//! retried pass reuses the record a race or an earlier failure to persist the
+//! friction's id already filed.
 
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::FrictionAddParams;
-use orbit_types::record::FrictionStatus;
+use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::{GapFitHead, GapFitHeadMiss, GapFitHeadStall};
 use std::fmt::Write as _;
 
@@ -71,10 +72,10 @@ fn file(
     miss: &GapFitHeadMiss,
     stall: &GapFitHeadStall,
 ) -> Result<String, OrbitError> {
-    let key = format!(
+    let key = FrictionDedupeKey::new(format!(
         "gap-fit-stuck-head:{run_id}:{task_id}:{}",
         stall.since.to_rfc3339()
-    );
+    ))?;
     let named = title.map_or_else(
         || task_id.to_string(),
         |title| format!("{task_id} ({title})"),
@@ -124,7 +125,7 @@ fn file(
         .map(str::to_string)
         .into_iter()
         .collect();
-    let stored = frictions.add_or_reuse(
+    let stored = frictions.add_or_reuse_with_key(
         &key,
         FrictionAddParams {
             model: "system".to_string(),
@@ -136,6 +137,7 @@ fn file(
             tags,
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )?;

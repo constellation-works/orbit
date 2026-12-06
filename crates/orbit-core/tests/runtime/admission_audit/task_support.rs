@@ -1,8 +1,7 @@
 #![allow(missing_docs)]
 
-use std::process::Command;
-
 use orbit_core::runtime::OrbitRuntime;
+use std::process::Command;
 use tempfile::tempdir_in;
 
 /// Names the one test a re-executed child of this test binary runs in-process.

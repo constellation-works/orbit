@@ -4,9 +4,6 @@
 //! run-store copy, and only the newest certified attempt vouches for the step
 //! — across a leaf rewriting the run store, a restart, and a persist failure.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use chrono::Utc;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -14,14 +11,22 @@ use orbit_engine::RebaseRecoveryAttemptScope;
 use orbit_engine::Recovery;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const STEP: &str = "sync_base";
+
 const CANDIDATE: &str = "1111111111111111111111111111111111111111";
+
 const PINNED: &str = "2222222222222222222222222222222222222222";
+
 const ADVANCED: &str = "3333333333333333333333333333333333333333";
+
 const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 const HEAD_C: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 struct Fixture {
@@ -412,14 +417,17 @@ crate::scenario_table!(
     a_resumed_run_certifies_its_second_recovery_of_one_step,
     a_resumed_run_certifies_its_second_recovery_of_one_step_scenario
 );
+
 crate::scenario_table!(
     a_certified_attempt_whose_copy_failed_is_reissued_unchanged,
     a_certified_attempt_whose_copy_failed_is_reissued_unchanged_scenario
 );
+
 crate::scenario_table!(
     the_host_reports_each_reserved_attempt_and_certifies_a_chase_as_the_newest,
     the_host_reports_each_reserved_attempt_and_certifies_a_chase_as_the_newest_scenario
 );
+
 crate::scenario_table!(
     fresh_preparation_certificates_bind_all_observations_across_restart,
     fresh_preparation_certificates_bind_all_observations_across_restart_scenario

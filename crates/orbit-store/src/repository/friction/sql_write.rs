@@ -2,12 +2,14 @@
 
 use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
 use orbit_common::{OrbitError, StorageLayer};
-use orbit_types::record::FrictionRecord;
+use orbit_types::record::{FrictionDedupeKey, FrictionRecord};
 
 use super::queries::encode_timestamp;
 use crate::Tx;
 
-/// Writes the record row and replaces its denormalized tag rows.
+/// Writes the record row and replaces its denormalized tag rows. The
+/// `friction_records` triggers assign any missing hub identity as part of the
+/// same statement, including writes from legacy import and rehome.
 ///
 /// `friction_record_tags` exists so a tag filter is an index probe instead of
 /// a JSON scan; `tags_json` stays the ordered source of truth for the record's
@@ -19,6 +21,7 @@ pub(super) fn upsert_record(
     month: &str,
     seq: u32,
     legacy_path: Option<&str>,
+    automatic_dedupe_key: Option<&FrictionDedupeKey>,
 ) -> Result<(), OrbitError> {
     let conn = tx.connection();
     let tags_json = serde_json::to_string(&record.tags)
@@ -27,8 +30,8 @@ pub(super) fn upsert_record(
         "INSERT INTO friction_records (
              workspace_id, friction_id, month, seq, title, model, status, created_at,
              resolved_at, during_task, resolved_by_task, tags_json, body, legacy_path,
-             rehome_to
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             rehome_to, automatic_dedupe_key
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(workspace_id, friction_id) DO UPDATE SET
              title = excluded.title,
              model = excluded.model,
@@ -39,7 +42,11 @@ pub(super) fn upsert_record(
              resolved_by_task = excluded.resolved_by_task,
              tags_json = excluded.tags_json,
              body = excluded.body,
-             rehome_to = excluded.rehome_to",
+             rehome_to = excluded.rehome_to,
+             automatic_dedupe_key = COALESCE(
+                 friction_records.automatic_dedupe_key,
+                 excluded.automatic_dedupe_key
+             )",
         rusqlite::params![
             workspace_id,
             record.id,
@@ -56,6 +63,7 @@ pub(super) fn upsert_record(
             record.body,
             legacy_path,
             record.rehome_to,
+            automatic_dedupe_key.map(FrictionDedupeKey::as_str),
         ],
     )
     .map_err(|error| {
@@ -97,4 +105,23 @@ pub(super) fn next_month_seq(
             |row| row.get(0),
         )
         .map_err(sqlite_store_error)
+}
+
+/// Replace applicability independently of the taxonomy and origin.
+pub(super) fn set_applicability(
+    tx: &Tx<'_>,
+    workspace_id: &str,
+    id: &str,
+    targets: &[String],
+) -> Result<(), OrbitError> {
+    let targets = serde_json::to_string(targets)
+        .map_err(|error| OrbitError::Store(format!("serialize friction applicability: {error}")))?;
+    tx.connection()
+        .execute(
+            "UPDATE friction_records SET applicable_workspace_ids = ?3
+             WHERE workspace_id = ?1 AND friction_id = ?2",
+            rusqlite::params![workspace_id, id, targets],
+        )
+        .map_err(sqlite_store_error)?;
+    Ok(())
 }

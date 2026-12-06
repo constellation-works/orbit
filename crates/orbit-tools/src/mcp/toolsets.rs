@@ -22,7 +22,8 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
         | "orbit.task.update"
         | "orbit.task.artifact.put"
         | "orbit.friction.add"
-        | "orbit.friction.update" => T::TasksWrite,
+        | "orbit.friction.update"
+        | "orbit.friction.stats" => T::TasksWrite,
         "orbit.task.block_triage" => T::TaskTriage,
         "orbit.task.reconcile_review"
         | "orbit.task.recover_claim"
@@ -44,7 +45,7 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
         | "orbit.workflow.refresh"
         | "orbit.workflow.auto"
         | "orbit.workflow.run.resume" => T::Dispatch,
-        "orbit.pipeline.invoke" => T::Pipelines,
+        "orbit.pipeline.invoke" | "orbit.pipeline.cancel" | "orbit.config.set" => T::Pipelines,
         "orbit.routine.control" => T::Routines,
         "orbit.auto_task.add"
         | "orbit.auto_task.list"
@@ -61,9 +62,6 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
             T::Resident
         }
         _ if name.starts_with("orbit.experiment.") => T::Experiments,
-        // Crew memory is dormant machinery: only a dreaming run or a run in
-        // a memory experiment arm is served it, by its dispatch stamp.
-        _ if name.starts_with("orbit.memory.") => T::RunBound,
         _ if name.starts_with("orbit.agents.") || name.starts_with("orbit.crew.") => T::Analytics,
         _ => return None,
     };

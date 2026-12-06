@@ -2,8 +2,8 @@
 title: Operator Attention — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-05
+last_validated: 2026-12-05
 status: Draft
 feature: operator-attention
 doc_role: design
@@ -70,7 +70,7 @@ scope ─▶ select kinds ─▶ read sources ─▶ derive items ─▶ fold �
   status, tags, crew and orchestrator for filtering, and only tasks in a status a kind can
   occupy (`proposed`, `blocked`, `review`, and `backlog`/`proposed` for holds) are hydrated for
   comments or history. The existing `--pilot-warnings` residual in
-  `application/task/listing.rs` already does the per-proposed-task comment read; the adapter
+  `app/task/row.rs` already does the per-proposed-task comment read; the adapter
   reuses it rather than adding a second scan.
 
 Failures are per source: an adapter that errors or times out contributes a `degraded` entry
@@ -102,7 +102,7 @@ dashboard reading "the same feed" a later, small step.
 - **Tool**: `orbit.attention`, `read_only`, with the public item filters in
   [attention-filters](./specs/attention-filters.md) in snake_case and the envelope in
   [attention-item](./specs/attention-item.md#response-envelope). MCP also accepts `wait_grant`
-  for the shell-wait flow. Seeing an item never changes it; every `next` is advice. The
+  for the shell-wait flow ([ORB-25277]). Seeing an item never changes it; every `next` is advice. The
   federated aggregator's destination hop adds the reserved `candidate_read` input, which is
   not a filter, has no CLI flag, and is refused for every other caller
   ([attention-federation](./specs/attention-federation.md#candidate-read)). Neither input is a
@@ -267,7 +267,9 @@ Slice 1 also measures per-source cost on the real workspace so explicit polling 
 - [ORB-21170] — slice 3: `ci_red` and `friction_untriaged`
 - [ORB-21171] — slice 4: federation across workspaces and hosts, and `host_unhealthy`
 - [ORB-21680] — made CI attention use the fetched base-branch head
-- [ORB-25277] — shell wait through a session-minted read grant
+- [ORB-25254] — let a live resident cycle read the runtime kinds and host health for its covered workspaces
+- [ORB-24862] — bounded a run that declares a deadline by that deadline for `run_stuck`
+- [ORB-25277] — added shell wait through a session-minted read grant
 - [ORB-22808] — fixed the former `[attention]` bounds at their defaults and deprecated the keys
 - [ORB-29623] — designed slice 5: the hold record and the `held_ready` kind
 - [ORB-29656] — slice 5, phase 1: the hold record and the optional `hold` input

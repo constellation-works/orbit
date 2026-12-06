@@ -24,7 +24,7 @@
 //! fresh workspace report [`WorkspaceDoctorStatus::Skipped`], and probe
 //! failures become `Warning`/`Error` rows instead of aborting the whole
 //! diagnosis. The cheap probes shared with the dashboard's
-//! `/healthz?detailed=true` ([`DoctorCommands::health_check_store_writable`])
+//! `/healthz?detailed=true` (`Command::StoreWritable`)
 //! also live here.
 //!
 //! The full read-only report — the workspace checks plus the host rows
@@ -33,8 +33,11 @@
 //! ([`doctor_report_probes`]). `orbit doctor` runs it after any requested
 //! repair, and the dashboard's Health › Doctor panel runs each probe under
 //! its own time bound, so both surfaces report the same checks with the same
-//! fields ([`doctor_row_json`]). Repairs stay on [`DoctorCommands`] and are
+//! fields ([`doctor_row_json`]). Repairs are separate commands and are
 //! never part of the report.
+//!
+//! Tier: composing. Names: skill, task, run, automation, review, gc, search, plugin,
+//! auto_task, routine.
 
 mod activity_catalog;
 
@@ -51,8 +54,6 @@ mod command;
 mod git_protection;
 
 mod host;
-
-mod host_workspace;
 
 mod permission;
 
@@ -72,6 +73,7 @@ mod standing_drain;
 
 mod system;
 
+mod provider_telemetry;
 mod task;
 
 mod worker_containment;
@@ -86,6 +88,7 @@ use std::sync::Arc;
 
 use fs2::FileExt;
 use orbit_common::{Env, OrbitError};
+use orbit_exec::BwrapProbeOutcome;
 use orbit_store::contract::AdmissionReceiptStorage;
 use orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION;
 use orbit_types::policy::FsCheckResult;
@@ -97,7 +100,6 @@ use serde::Serialize;
 use super::exec::{self, App, Operation};
 use crate::Core;
 use crate::OrbitRuntime;
-use crate::bootstrap::linux_sandbox_host::BwrapProbeOutcome;
 
 pub use crate::app::automation::AttemptPinCleanup;
 pub use artifact::{
@@ -107,22 +109,29 @@ pub use artifact::{
 use automation::*;
 use command::*;
 pub use command::{
-    DoctorCommands, DoctorProbe, OrphanTaskStoreRemoval, WorkspaceDoctorResult,
-    WorkspaceDoctorStatus, kernel_workspace_doctor,
+    DoctorProbe, OrphanTaskStoreRemoval, WorkspaceDoctorResult, WorkspaceDoctorStatus,
+    kernel_workspace_doctor, remove_retired_graph_state, remove_stale_lock_files,
 };
 pub use host::{
     BrowserKit, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
     UnreachableTaskStorePartition,
 };
+pub use permission::repair_state_directory_permissions;
+pub use provider_telemetry::{ToolTelemetry, ToolTelemetryStatus};
 pub use report::{
     doctor_report_probes, doctor_row_json, misplaced_plugin_enablement_row, run_doctor_report,
 };
-pub use retired_config::RetiredConfigKeyRepair;
+pub use retired_config::{RetiredConfigKeyRepair, remove_retired_config_keys};
 #[cfg(feature = "test-support")]
 pub use scan_worker::DoctorWorkerSpawnRefusal;
 pub(crate) use system::{collect_lock_files, disk_space_check, process_is_alive};
 use task::*;
 use workspace::*;
+
+/// Provides the host workspace convergence diagnostic.
+pub(crate) trait WorkspaceConvergencePort {
+    fn host_workspace_convergence_row(&self) -> WorkspaceDoctorResult;
+}
 
 /// What the doctor app can be asked to do.
 pub enum Command<'a> {
@@ -253,28 +262,12 @@ pub enum Outcome {
 /// host facts its row reports.
 pub struct Providers {
     /// The executor definitions, each with the launcher found for its
-    /// `command`.
-    pub executors: Vec<(ExecutorDef, Option<PathBuf>)>,
+    /// `command` and its tool-telemetry classification.
+    pub executors: Vec<(ExecutorDef, Option<PathBuf>, ToolTelemetry)>,
     /// A fresh Bubblewrap probe, when an executor uses `linux-bwrap`.
     pub linux_probe: Option<BwrapProbeOutcome>,
     /// The provider-limit rows, each with the provider it concerns.
     pub limit_findings: Vec<(Option<String>, WorkspaceDoctorResult)>,
-}
-
-/// Why a doctor command failed.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The command refused or failed.
-    #[error(transparent)]
-    Flow(#[from] OrbitError),
-}
-
-impl From<Error> for crate::Error {
-    fn from(error: Error) -> Self {
-        match error {
-            Error::Flow(error) => error,
-        }
-    }
 }
 
 struct DoctorApp<'a>(std::marker::PhantomData<&'a ()>);
@@ -282,7 +275,7 @@ struct DoctorApp<'a>(std::marker::PhantomData<&'a ()>);
 impl<'a> App for DoctorApp<'a> {
     type Command = Command<'a>;
     type Outcome = Outcome;
-    type Error = Error;
+    type Error = crate::Error;
 
     /// The row the command line recorded before: the `doctor` noun as an
     /// admin action, never decided against a governance row.
@@ -307,7 +300,7 @@ impl<'a> App for DoctorApp<'a> {
         operation.audit_role("admin").without_command_row()
     }
 
-    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, Error> {
+    fn run(core: &Core, command: Command<'a>) -> Result<Outcome, crate::Error> {
         Ok(match command {
             Command::Report {
                 repairs,
@@ -334,7 +327,8 @@ impl<'a> App for DoctorApp<'a> {
                 Outcome::Probed(probe.run(core.runtime(), &env, false, host.as_ref()))
             }
             Command::StoreWritable => {
-                Outcome::StoreWritable(core.runtime().health_check_store_writable()?)
+                core.runtime().check_sqlite_store_writable()?;
+                Outcome::StoreWritable("store database accepts writes".to_string())
             }
         })
     }

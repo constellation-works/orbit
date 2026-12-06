@@ -7,7 +7,8 @@ use orbit_types::workflow::{SWEEP_CURSOR_ARTIFACT, SkipIfUnchanged, SweepCursorS
 use crate::OrbitRuntime;
 use crate::app::auto_task::change_probe::newest_completed_sweep;
 use crate::app::auto_task::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
-use crate::application::task::{TaskAddParams, TaskUpdateParams};
+use crate::app::task;
+use crate::app::task::{TaskAddParams, TaskUpdateParams};
 
 fn runtime() -> OrbitRuntime {
     OrbitRuntime::in_memory().expect("build in-memory runtime")
@@ -25,39 +26,41 @@ fn precondition(tags: &[&str], legacy_tags: &[&str]) -> SkipIfUnchanged {
 
 /// One completed sweep chore carrying `tags`, with an optional cursor artifact.
 fn completed_sweep(runtime: &OrbitRuntime, tags: &[&str], cursor: Option<&str>) -> String {
-    let task = runtime
-        .add_task(TaskAddParams {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
             title: "Review recently merged changes".to_string(),
             tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
             task_type: Some(orbit_types::task::TaskType::Chore),
             ..TaskAddParams::default()
-        })
-        .expect("add sweep");
+        },
+    )
+    .expect("add sweep");
     if let Some(content) = cursor {
-        runtime
-            .update_task(
-                &task.id,
-                TaskUpdateParams {
-                    upsert_artifacts: vec![TaskArtifact::from_text(
-                        SWEEP_CURSOR_ARTIFACT,
-                        content.to_string(),
-                    )],
-                    ..Default::default()
-                },
-            )
-            .expect("attach cursor artifact");
-    }
-    runtime
-        .force_update_task_with_identity(
+        task::update_task(
+            runtime,
             &task.id,
             TaskUpdateParams {
-                status: Some(TaskStatus::Done),
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    SWEEP_CURSOR_ARTIFACT,
+                    content.to_string(),
+                )],
                 ..Default::default()
             },
-            None,
-            None,
         )
-        .expect("complete sweep");
+        .expect("attach cursor artifact");
+    }
+    task::force_update_task_with_identity(
+        runtime,
+        &task.id,
+        TaskUpdateParams {
+            status: Some(TaskStatus::Done),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .expect("complete sweep");
     task.id.to_string()
 }
 
