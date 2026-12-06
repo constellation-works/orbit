@@ -23,6 +23,7 @@ use self::schema::SelectorAdvertisement;
 use crate::McpHost;
 
 type CachedNameMap = Result<Arc<HashMap<String, String>>, rmcp::ErrorData>;
+
 type ListToolsCache = HashMap<(SelectorAdvertisement, Option<String>), Arc<ListToolsResult>>;
 
 /// Keep derived caches with the snapshot they were built from, so an older

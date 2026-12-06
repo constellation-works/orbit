@@ -480,6 +480,7 @@ impl RoutedSession for SshRoutedSession {
         let outcome = session.call_internal_drain(name, arguments);
         self.settle_dispatch(outcome)
     }
+
     fn snapshot(&mut self) -> Result<DestinationSnapshot, OrbitError> {
         if let Some(snapshot) = &self.snapshot {
             return Ok(snapshot.clone());
@@ -509,6 +510,7 @@ impl RoutedSession for SshRoutedSession {
         self.tools = Some(tools.clone());
         Ok(tools)
     }
+
     fn supports_tool_argument(&mut self, name: &str, argument: &str) -> Result<bool, OrbitError> {
         self.advertised_tools()?;
         Ok(self
