@@ -397,17 +397,22 @@ before you tear down.
 Orbit has no rename command. Move the tasks to a workspace registered under
 the new name, then retire the old one. Keep this order: `remove` before
 `teardown` leaves the old task data behind, and teardown then refuses the old
-name.
+name. Use two distinct checkouts: Orbit cannot register the replacement name
+in the old checkout while the old workspace is still registered.
+
+Choose a persistent archive path outside both checkouts that remains available
+until the import succeeds. The commands below use
+`$HOME/old-name-tasks.tar.zst`; use the same path in both checkouts.
 
 1. Export the tasks while the old workspace is still registered. Run this in
    the old checkout:
 
    ```bash
-   orbit task export --output old-name-tasks.tar.zst
+   orbit task export --output "$HOME/old-name-tasks.tar.zst"
    ```
 
-2. Register the checkout under the new name, in the checkout the new name should
-   use:
+2. Register the distinct checkout under the new name, in the checkout the new
+   name should use:
 
    ```bash
    orbit workspace init --name new-name
@@ -428,7 +433,7 @@ name.
    `--task-workspace`, the tasks would go to the removed workspace:
 
    ```bash
-   orbit task import old-name-tasks.tar.zst --task-workspace <ws-id> --on-conflict fail
+   orbit task import "$HOME/old-name-tasks.tar.zst" --task-workspace <ws-id> --on-conflict fail
    ```
 
    `fail` aborts the whole import at the first ID collision instead of
