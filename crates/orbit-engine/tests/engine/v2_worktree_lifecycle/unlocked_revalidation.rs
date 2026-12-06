@@ -10,6 +10,7 @@
 use super::*;
 
 const RUN: &str = "jrun-unlocked-revalidation";
+
 const TASK: &str = "T-NARROW";
 
 /// A run's checkout with one committed code change, validated through the

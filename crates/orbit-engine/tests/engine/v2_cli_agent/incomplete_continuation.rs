@@ -16,8 +16,10 @@ use std::process::Command;
 use super::*;
 
 const INCOMPLETE: &str = r#"{"schemaVersion":1,"status":"failed","result":{"remaining_work":["wire the evaluator","add the integration test"]},"error":{"code":"implementation_incomplete","message":"The evaluator and its integration test were not implemented."}}"#;
+
 const SUCCESS: &str =
     r#"{"schemaVersion":1,"status":"success","result":{"summary":"done"},"error":null}"#;
+
 const MISSING_PARTIAL: &str = r#"{"schemaVersion":1,"status":"failed","result":{},"error":{"code":"lost_candidate","message":"the partial edit was gone"}}"#;
 
 struct ContinuationHost {

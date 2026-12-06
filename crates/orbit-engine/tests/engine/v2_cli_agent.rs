@@ -212,6 +212,7 @@ struct ScriptHost {
     admitted_env: Vec<(String, String)>,
     image_input: Option<orbit_types::workflow::ExecutorImageInput>,
 }
+
 impl ScriptHost {
     fn new(path: &Path) -> Self {
         Self::new_with_args(path, Vec::new())

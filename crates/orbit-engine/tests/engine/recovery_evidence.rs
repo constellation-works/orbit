@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 const RUN: &str = "jrun-recovery-evidence";
+
 const ACTIVITIES: [&str; 2] = ["step_failure_recovery", "pr_conflict_recovery"];
 
 struct Host {
