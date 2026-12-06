@@ -2994,61 +2994,75 @@ for position, value in enumerate(tokens):
 # non-forwarder definition does not shadow it. The same holds for a definition
 # inside a cfg-gated `#[macro_use]` module: the whole module may be absent, so
 # its non-forwarder macros never shadow, however they are gated themselves.
-item_macros = set()
-visible_scopes = []
-gated_scopes = []
-depth = 0
-index = 0
-forwarded_end = None
-while index < len(tokens):
-    value = tokens[index]
-    if value == "macro_rules" and all(visible_scopes):
-        name = forwarder_name(index)
-        if name is not None:
-            item_macros.add(name)
-        elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
-                and not any(gated_scopes) and not cfg_gates_module(index)):
-            item_macros.discard(tokens[index + 2])
-    qualified = (index >= 2 and tokens[index - 1] == "::"
-                 and tokens[index - 2] in ("crate", "self")
-                 and (index < 3 or tokens[index - 3] != "::"))
-    unqualified = index == 0 or tokens[index - 1] != "::"
-    if (depth == 0 and index + 2 < len(tokens)
-            and ((unqualified and value in item_macros)
-                 or (qualified and value in exported_macros))
-            and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
-        opening = tokens[index + 2]
-        closing = {"(": ")", "[": "]", "{": "}"}[opening]
-        nesting = 1
-        end = index + 3
-        while end < len(tokens) and nesting:
-            nesting += (tokens[end] == opening) - (tokens[end] == closing)
-            end += 1
-        if nesting == 0:
-            forwarded_end = end - 1
-            index += 3
+# A root `use` of a forwarder binds its name in the path namespace, so a
+# qualified call through that import resolves to the forwarder even without
+# `#[macro_export]`. `use` is order-independent, so rescan until no new
+# imported forwarder appears; each pass rebuilds the bindings from scratch.
+while True:
+    exported_before = len(exported_macros)
+    bindings = []
+    root_modules = set()
+    item_macros = set()
+    visible_scopes = []
+    gated_scopes = []
+    depth = 0
+    index = 0
+    forwarded_end = None
+    while index < len(tokens):
+        value = tokens[index]
+        if value == "macro_rules" and all(visible_scopes):
+            name = forwarder_name(index)
+            if name is not None:
+                item_macros.add(name)
+            elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
+                    and not any(gated_scopes) and not cfg_gates_module(index)):
+                item_macros.discard(tokens[index + 2])
+        qualified = (index >= 2 and tokens[index - 1] == "::"
+                     and tokens[index - 2] in ("crate", "self")
+                     and (index < 3 or tokens[index - 3] != "::"))
+        unqualified = index == 0 or tokens[index - 1] != "::"
+        if (depth == 0 and index + 2 < len(tokens)
+                and ((unqualified and value in item_macros)
+                     or (qualified and value in exported_macros))
+                and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
+            opening = tokens[index + 2]
+            closing = {"(": ")", "[": "]", "{": "}"}[opening]
+            nesting = 1
+            end = index + 3
+            while end < len(tokens) and nesting:
+                nesting += (tokens[end] == opening) - (tokens[end] == closing)
+                end += 1
+            if nesting == 0:
+                forwarded_end = end - 1
+                index += 3
+                continue
+        if index == forwarded_end:
+            forwarded_end = None
+            index += 1
             continue
-    if index == forwarded_end:
-        forwarded_end = None
+        if (value == "mod" and depth == 0 and index + 1 < len(tokens)
+                and not cfg_gates_module(index)):
+            root_modules.add(tokens[index + 1].removeprefix("r#"))
+        if value == "use" and depth == 0:
+            first_binding = len(bindings)
+            end = use_tree(index + 1)
+            for relative, bound in bindings[first_binding:]:
+                if len(relative) == 1 and relative[0] in item_macros and bound != "_":
+                    exported_macros.add(bound)
+            index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
+            continue
+        if value in ("{", "(", "["):
+            depth += 1
+            visible_scopes.append(value == "{" and is_macro_use_module(index))
+            gated_scopes.append(visible_scopes[-1] and cfg_gates_module(index - 2))
+        elif value in ("}", ")", "]"):
+            depth = max(0, depth - 1)
+            if visible_scopes:
+                visible_scopes.pop()
+                gated_scopes.pop()
         index += 1
-        continue
-    if (value == "mod" and depth == 0 and index + 1 < len(tokens)
-            and not cfg_gates_module(index)):
-        root_modules.add(tokens[index + 1].removeprefix("r#"))
-    if value == "use" and depth == 0:
-        end = use_tree(index + 1)
-        index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
-        continue
-    if value in ("{", "(", "["):
-        depth += 1
-        visible_scopes.append(value == "{" and is_macro_use_module(index))
-        gated_scopes.append(visible_scopes[-1] and cfg_gates_module(index - 2))
-    elif value in ("}", ")", "]"):
-        depth = max(0, depth - 1)
-        if visible_scopes:
-            visible_scopes.pop()
-            gated_scopes.pop()
-    index += 1
+    if len(exported_macros) == exported_before:
+        break
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.
 # A declared root module occupies the type namespace. A builder function can
