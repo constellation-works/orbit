@@ -36,7 +36,7 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                 "\nkept task-store partition {} ({} task bundle(s)); its task ids stay taken. \
                  To delete this data, run `orbit workspace teardown {} --confirm` before \
                  removal; after removal, teardown needs the checkout registered again with \
-                 `orbit workspace init`. \
+                 `orbit workspace init --name {}`. \
                  The task-registry workspace binding is retained as checkout evidence \
                  so `orbit doctor` can classify it. If the checkout is absent \
                  beneath a populated, readable immediate parent with no checkout \
@@ -48,6 +48,7 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                  access and run doctor again.",
                 partition.path.display(),
                 partition.task_bundles,
+                result.workspace,
                 result.workspace,
             ));
         }

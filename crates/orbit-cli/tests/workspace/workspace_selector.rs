@@ -266,7 +266,9 @@ fn workspace_remove_deregisters_deleted_checkout_by_name_id_and_path() {
 fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
     let temp = tempdir().expect("tempdir");
     let home = temp.path().join("home");
-    let kept_repo = temp.path().join("kept");
+    // The checkout directory differs from the workspace name, so a bare
+    // `workspace init` would pick another name and could not restore it.
+    let kept_repo = temp.path().join("checkout-dir");
     orbit_common::fs::io::create_private_dir_all(&home).expect("home");
     crate::git_repo::SeededRepo::new(&kept_repo).build();
     let global_root = home.join(".orbit");
@@ -318,6 +320,10 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
         removal_text.contains("orbit workspace teardown kept --confirm"),
         "remove must say teardown comes before removal to delete the data: {removal_text}"
     );
+    assert!(
+        removal_text.contains("`orbit workspace init --name kept`"),
+        "remove must name the original workspace name for re-registration: {removal_text}"
+    );
 
     let unknown = run_orbit_as_operator(
         &kept_repo,
@@ -332,20 +338,29 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
         "a selector with no retained partition keeps the plain refusal: {unknown_stderr}"
     );
 
-    let refused = run_orbit_as_operator(
-        &kept_repo,
-        &home,
-        &["workspace", "teardown", "kept", "--confirm"],
-    )
-    .failure();
-    let refused_stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
     let checkout = kept_repo.canonicalize().expect("kept checkout");
-    assert!(
-        refused_stderr.contains("unknown workspace selector 'kept'")
-            && refused_stderr.contains("orbit workspace init")
-            && refused_stderr.contains(&checkout.display().to_string()),
-        "refusal must name the re-register route and the checkout: {refused_stderr}"
-    );
+    let mut printed_commands = Vec::new();
+    for selector in [
+        "kept",
+        "ws_kept",
+        checkout.to_str().expect("utf-8 checkout"),
+    ] {
+        let refused = run_orbit_as_operator(
+            &kept_repo,
+            &home,
+            &["workspace", "teardown", selector, "--confirm"],
+        )
+        .failure();
+        let refused_stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+        assert!(
+            refused_stderr.contains(&format!("unknown workspace selector '{selector}'"))
+                && refused_stderr.contains("`orbit workspace init --name kept`")
+                && refused_stderr.contains(&checkout.display().to_string()),
+            "refusal must name the original workspace name, the re-register route and the \
+             checkout: {refused_stderr}"
+        );
+        printed_commands.push(refused_stderr);
+    }
     assert!(
         bundle.is_dir(),
         "refused teardown must keep the task bundle"
@@ -355,13 +370,26 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
         "refused teardown must keep the checkout's .orbit"
     );
 
-    run_orbit(&kept_repo, &home, &["workspace", "init", "--name", "kept"]).success();
-    run_orbit_as_operator(
-        &kept_repo,
-        &home,
-        &["workspace", "teardown", "kept", "--confirm"],
-    )
-    .success();
+    // Follow the printed recovery commands verbatim.
+    let printed = &printed_commands[0];
+    let printed_command = |program: &str| -> Vec<String> {
+        let start = printed
+            .find(&format!("`orbit {program}"))
+            .unwrap_or_else(|| panic!("printed `orbit {program}` command: {printed}"));
+        let rest = &printed[start + 1..];
+        let command = &rest[..rest.find('`').expect("closing backtick")];
+        command
+            .split_whitespace()
+            .skip(1)
+            .map(str::to_string)
+            .collect()
+    };
+    let init_args = printed_command("workspace init");
+    let teardown_args = printed_command("workspace teardown");
+    let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
+    let teardown_args: Vec<&str> = teardown_args.iter().map(String::as_str).collect();
+    run_orbit(&kept_repo, &home, &init_args).success();
+    run_orbit_as_operator(&kept_repo, &home, &teardown_args).success();
     assert!(
         !partition.exists(),
         "teardown after re-registering must delete the retained partition"
