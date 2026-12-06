@@ -2811,13 +2811,14 @@ def use_tree(index, prefix=()):
 
 bindings = []
 root_modules = set()
-cfg_any = ["cfg", "(", "any", "(", ")", ")"]
 
 
-def cfg_disables_module(index):
-    # A false cfg attribute removes the declaration before Rust resolves names.
-    # In particular, it must not hide an active `use` alias in the same type
-    # namespace from the fixed-point builder alias resolver below.
+def cfg_gates_module(index):
+    # A cfg attribute makes the declaration conditional: it is absent from at
+    # least one configuration, such as `cfg(any())` everywhere or `cfg(test)`
+    # in production. Rust then resolves the same name through an active `use`
+    # alias in that configuration, so a conditional module must not hide the
+    # alias from the fixed-point builder alias resolver below.
     item_start = index
     if item_start and tokens[item_start - 1] == ")":
         depth = 0
@@ -2847,7 +2848,7 @@ def cfg_disables_module(index):
                     break
         if opening is None or opening == 0 or tokens[opening - 1] != "#":
             break
-        if tokens[opening + 1:end] == cfg_any:
+        if tokens[opening + 1:opening + 3] == ["cfg", "("]:
             return True
         item_start = opening - 1
     return False
@@ -2864,7 +2865,7 @@ index = 0
 while index < len(tokens):
     value = tokens[index]
     if (value == "mod" and depth == 0 and index + 1 < len(tokens)
-            and not cfg_disables_module(index)):
+            and not cfg_gates_module(index)):
         root_modules.add(tokens[index + 1].removeprefix("r#"))
     if value == "use" and depth == 0:
         end = use_tree(index + 1)
