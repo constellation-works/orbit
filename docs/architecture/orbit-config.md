@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-config: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-06
 tags: [architecture, orbit-config]
 ---
 
@@ -9,7 +9,7 @@ tags: [architecture, orbit-config]
 
 ## What it owns
 
-Owner of `config.toml`: key registry, global-over-workspace layering, provenance, resolved views, comment-preserving atomic edits via `ConfigStore`. Security keys replace rather than merge, and `[machine]` is global-only. Callers pass explicit roots, so the crate never discovers the cwd or `$HOME`.
+Owner of `config.toml`: key registry, workspace-over-global layering, provenance, resolved views, comment-preserving atomic edits via `ConfigStore`. Ordinary keys inherit per key: a workspace value overrides the matching global value, and global fills omissions. Three replace-only security keys (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) never inherit from global once a workspace policy layer exists, so an omitted one takes its built-in default. A workspace file holding only `[plugin_enablement]` is not a policy layer. `[machine]` is global-only: a workspace file that supplies it is refused. Callers pass explicit roots, so the crate never discovers the cwd or `$HOME`.
 
 ## Main modules and types
 
@@ -40,7 +40,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `document`: Admitted `config.toml` document paths, no-follow I/O, and TOML parsing below layering; imports `orbit-common` only.
 - `experiment_keys`: Workflow keys explicitly admitted for task-local experiment overrides; imports `orbit-common` and `serde_json` only.
 - `human_crew_seed`: Global `config.toml` seeding of the operator's human crew during `orbit init`; imports `crew_defaults`, `raw`, `resolved`, `store`, `orbit-common`, and `orbit-types`.
-- `layering`: Global-over-workspace configuration merging and source provenance; also defines the public `ResolvedConfig::load` convenience method in `crates/orbit-config/src/layering/load.rs`; imports lower config modules, `resolved`, `orbit-common`, and `orbit-types`.
+- `layering`: Workspace-over-global configuration merging and source provenance; also defines the public `ResolvedConfig::load` convenience method in `crates/orbit-config/src/layering/load.rs`; imports lower config modules, `resolved`, `orbit-common`, and `orbit-types`.
 - `lock_modes`: Ordered per-path footprint lock modes (`workflow.lock_modes`); imports `orbit-common` and `serde` only.
 - `memory_limit`: Grammar and parser for worker memory limits (`machine.worker_memory_*`); imports `std` and `serde` only.
 - `operation`: Typed review timing and operation preferences; imports `document`, `orbit-common`, and `orbit-types`.
