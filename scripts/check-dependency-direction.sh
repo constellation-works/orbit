@@ -2879,12 +2879,78 @@ def cfg_gates_module(index):
     return any(cfg_attribute_gates(attribute) for attribute in item_attributes(index))
 
 
+def cfg_predicate_value(attribute, at=0):
+    # Constant-fold the cfg predicate that starts at `attribute[at]`. Returns
+    # `(value, next)`: True or False when every configuration agrees (`all()`,
+    # `any()`, `not(..)`, `true`, `false` and trailing commas fold), None when
+    # it depends on the build (`test`, `feature = ".."`) or cannot be parsed.
+    if at >= len(attribute):
+        return None, at
+    name = attribute[at]
+    at += 1
+    if attribute[at:at + 1] == ["="]:
+        # The string literal after `=` was dropped by the tokenizer.
+        return None, at + 1
+    if attribute[at:at + 1] != ["("]:
+        return {"true": True, "false": False}.get(name), at
+    at += 1
+    values = []
+    while at < len(attribute) and attribute[at] != ")":
+        value, at = cfg_predicate_value(attribute, at)
+        values.append(value)
+        if attribute[at:at + 1] == [","]:
+            at += 1
+        elif attribute[at:at + 1] != [")"]:
+            return None, len(attribute)
+    at += 1
+    if name == "any":
+        value = (True if True in values
+                 else False if all(entry is False for entry in values) else None)
+    elif name == "all":
+        value = (False if False in values
+                 else True if all(entry is True for entry in values) else None)
+    elif name == "not" and len(values) == 1 and values[0] is not None:
+        value = not values[0]
+    else:
+        value = None
+    return value, at
+
+
+def applied_cfg_values(attribute):
+    # Yield the folded value of every `cfg(..)` the attribute always applies:
+    # itself, or the ones inside a `cfg_attr(<always true>, ..)`.
+    if attribute[:2] == ["cfg", "("] and attribute[-1:] == [")"]:
+        yield cfg_predicate_value(attribute[2:-1])[0]
+    elif attribute[:2] == ["cfg_attr", "("] and attribute[-1:] == [")"]:
+        inner = attribute[2:-1]
+        condition, at = cfg_predicate_value(inner)
+        if condition is not True or inner[at:at + 1] != [","]:
+            return
+        depth = 0
+        start = at + 1
+        for cursor in range(start, len(inner) + 1):
+            if cursor < len(inner) and inner[cursor] in ("(", "[", "{"):
+                depth += 1
+            elif cursor < len(inner) and inner[cursor] in (")", "]", "}"):
+                depth -= 1
+            elif depth == 0 and (cursor == len(inner) or inner[cursor] == ","):
+                if cursor > start:
+                    yield from applied_cfg_values(inner[start:cursor])
+                start = cursor + 1
+
+
+def attributes_remove_item(attributes):
+    # An item whose attributes always apply a cfg that is false in every
+    # configuration never exists, nor does anything inside it. This covers
+    # `cfg(any())`, `cfg(not(all()))`, trailing commas, `cfg(false)` and an
+    # always-applied `cfg_attr(all(), cfg(any()))`.
+    return any(value is False
+               for attribute in attributes
+               for value in applied_cfg_values(attribute))
+
+
 def cfg_removes_item(index):
-    # `#[cfg(any())]` and `#[cfg(not(all()))]` are false in every
-    # configuration, so the item (and everything inside it) never exists.
-    never_present = (["cfg", "(", "any", "(", ")", ")"],
-                     ["cfg", "(", "not", "(", "all", "(", ")", ")", ")"])
-    return any(attribute in never_present for attribute in item_attributes(index))
+    return attributes_remove_item(item_attributes(index))
 
 
 def item_attributes(index):
@@ -2923,10 +2989,10 @@ def item_attributes(index):
         item_start = opening - 1
 
 
-def inner_cfg_gates_body(opening):
-    # Inner attributes at the start of a module body configure the module
-    # itself, so `mod name { #![cfg(any())] ... }` is absent from some
-    # configuration just as an outer cfg on the declaration would be.
+def inner_attributes(opening):
+    # Yield the token lists of the inner attributes at the start of the body
+    # that opens at `opening`. An unterminated attribute ends the walk with
+    # None so callers can treat the body as unparseable.
     cursor = opening + 1
     while tokens[cursor:cursor + 3] == ["#", "!", "["]:
         depth = 0
@@ -2940,11 +3006,24 @@ def inner_cfg_gates_body(opening):
                     end = position
                     break
         if end is None:
-            return False
-        if cfg_attribute_gates(tokens[cursor + 3:end]):
-            return True
+            yield None
+            return
+        yield tokens[cursor + 3:end]
         cursor = end + 1
-    return False
+
+
+def inner_cfg_gates_body(opening):
+    # Inner attributes at the start of a module body configure the module
+    # itself, so `mod name { #![cfg(any())] ... }` is absent from some
+    # configuration just as an outer cfg on the declaration would be.
+    return any(attribute is not None and cfg_attribute_gates(attribute)
+               for attribute in inner_attributes(opening))
+
+
+def inner_cfg_removes_body(opening):
+    # The same inner attributes remove the module from every configuration.
+    return attributes_remove_item(
+        attribute for attribute in inner_attributes(opening) if attribute is not None)
 
 
 # Recognize the simple item-forwarding macro form without treating arbitrary
@@ -3037,8 +3116,9 @@ def is_macro_use_module(opening):
 # the crate-root path namespace, so a qualified `crate::name!` or `self::name!`
 # call resolves to it regardless of textual scope or order.
 # Only a definition the compiler sees installs that binding: tokens under
-# `stringify!` are a string, and a module (or macro) behind `#[cfg(any())]`
-# never exists, so neither registers an export.
+# `stringify!` are a string, and a module (or macro) whose cfg is false in every
+# configuration, by an outer or leading inner attribute, never exists, so
+# neither registers an export.
 exported_macros = set()
 inert_scopes = []
 for position, value in enumerate(tokens):
@@ -3047,7 +3127,8 @@ for position, value in enumerate(tokens):
             (position >= 2 and tokens[position - 1] == "!"
              and tokens[position - 2] == "stringify")
             or (value == "{" and position >= 2 and tokens[position - 2] == "mod"
-                and cfg_removes_item(position - 2)))
+                and (cfg_removes_item(position - 2)
+                     or inner_cfg_removes_body(position))))
     elif value in ("}", ")", "]"):
         if inert_scopes:
             inert_scopes.pop()
