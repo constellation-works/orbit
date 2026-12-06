@@ -104,7 +104,7 @@ pub(super) fn apply_handoff_settlement_sidecars(conn: &Connection) -> Result<(),
 /// and `$.claim.run_context.run_id`. The bind-uniqueness check compares
 /// `bound_run`, which is the leaf run and not the admission run, so that
 /// lookup has its own expression. Keep each expression identical to the
-/// statement in `task_commit_journal/coordination.rs`, including spacing:
+/// statement in `repository/task_coordination.rs`, including spacing:
 /// SQLite matches an expression index only when the text is the same.
 ///
 /// Index-only and additive: an older binary keeps reading and writing the

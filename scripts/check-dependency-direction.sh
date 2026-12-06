@@ -2271,6 +2271,7 @@ if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::m
 fi
 
 for retired_path in \
+  "$store_src/boundary/journal" \
   "$store_src/boundary/import.rs" \
   "$store_src/boundary/restore.rs" \
   "$store_src/boundary/reindex.rs" \
