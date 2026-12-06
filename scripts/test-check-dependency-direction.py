@@ -285,7 +285,7 @@ class RelativeImportTests(unittest.TestCase):
         )
         with self.fixture_files(runtime, {
             "lib.rs": source,
-            "stored/probe.rs": "pub use crate::OwnedBinding;\n",
+            "stored/probe.rs": "pub use crate::assembly::Binding;\n",
         }):
             compiled = subprocess.run(
                 ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
@@ -295,6 +295,20 @@ class RelativeImportTests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.check_files({
+            "lib.rs": source,
+            "base/direct.rs": "use crate::{assembly::Binding};\n",
+            "stored/relative.rs": "use super::super::assembly::Binding;\n",
+            "host/chained.rs": "use crate::OwnedBinding;\n",
+        }, rejected=False, base=runtime)
+        self.check_rejected_exact_rows(runtime, [
+            (f"{layer}/value_{index}.rs", path, 1)
+            for index, (layer, path) in enumerate((
+                ("base", "fn f() { crate::assembly(); }\n"),
+                ("stored", "use crate::assembly;\n"),
+                ("host", "use super::super::assembly;\n"),
+            ))
+        ], shared={"lib.rs": source})
 
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
