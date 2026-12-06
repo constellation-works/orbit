@@ -715,6 +715,40 @@ class RelativeImportTests(unittest.TestCase):
         with self.subTest(case="qualified import of forwarder alias"):
             source = prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + call
             self.check_runtime_macro_scope(source, rejected=True)
+    def test_runtime_item_macro_import_alias_bare_and_raw_calls(self):
+        # A root import binds a forwarder under another name. The bare name
+        # reaches it unless a nearer textual stringifier of that name shadows
+        # it, and `r#invoke` names the same macro as `invoke` [ORB-33261].
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! invoke {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            body = f"pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            for case, imported, call, rejected in (
+                ("bare call of renamed import", "use emit as invoke;\n", "invoke!", True),
+                ("self call of renamed import", "use emit as invoke;\n", "self::invoke!", True),
+                ("raw import, self call", "use emit as r#invoke;\n", "self::r#invoke!", True),
+                ("raw import, plain self call", "use emit as r#invoke;\n", "self::invoke!", True),
+                ("plain import, raw self call", "use emit as invoke;\n", "self::r#invoke!", True),
+                ("raw import, bare call", "use emit as r#invoke;\n", "invoke!", True),
+                ("chained renamed import", "use emit as invoke;\nuse invoke as again;\n", "again!", True),
+            ):
+                with self.subTest(case=case, delimiter=opening):
+                    self.check_runtime_macro_scope(
+                        prelude + forwarder + imported + f"{call}{opening}" + body, rejected=rejected)
+            with self.subTest(case="bare call before the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"invoke!{opening}" + body + "use emit as invoke;\n",
+                    rejected=True)
+            with self.subTest(case="bare stringifier shadows the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "use emit as invoke;\n" + stringifier + alias
+                    + f"invoke!{opening}" + body, rejected=False)
+            with self.subTest(case="raw bare stringifier shadows the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "use emit as invoke;\n" + stringifier + alias
+                    + f"r#invoke!{opening}" + body, rejected=False)
 
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
