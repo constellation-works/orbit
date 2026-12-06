@@ -82,6 +82,84 @@ existing request unchanged. These commands are CLI only:
 | `orbit decision rule-auto <rule> <on\|off>` | Turns auto on or off for one current rule in the workspace's decision corpus. `<rule>` is `topic/rule` or a unique rule ID. The command rewrites that rule's file. Commit the change. |
 | `orbit decision reverse <id>` | Re-opens a request that a precedent or model answered, and restores the task status that answer recorded. Operator only. |
 
+## Decisions raised by a plugin
+
+An enabled plugin can ask a human to decide what to do with one of its own
+objects. Grant the plugin `orbit.decision.plugin_raise` in its manifest's
+`spec.permissions.orbit_tools`. The call must come from the plugin's
+authenticated callback in the workspace; Orbit identifies the plugin from the
+callback. The resulting request has the `plugin_request` gate. It does not
+require a decision channel, although a channel can deliver and submit answers.
+
+First, the operator must allow the plugin's apply tool on the host, outside an
+agent run or plugin callback:
+
+```bash
+orbit decision apply-tool allow inventory.apply_decision
+orbit decision apply-tool list
+orbit decision apply-tool revoke inventory.apply_decision
+```
+
+Use the installed tool's `<namespace>.<verb>` name. It must belong to the
+plugin and be declared mutating, `agent_callable: false`, and
+`mcp_scope: none`. Allowing it is host-local consent to run it when a human
+answers, and is pinned to the installed plugin's manifest digest. A changed
+manifest suspends the consent; inspect the upgrade and allow the tool again to
+consent to the new digest. Revoking consent prevents subsequent applies.
+
+From the plugin callback, call `orbit.decision.plugin_raise` with input like:
+
+```json
+{
+  "subject": "item-42",
+  "summary": "Should this item be published?",
+  "answers": [
+    {"id": "publish", "label": "Publish", "consequence": "The item becomes visible."},
+    {"id": "hold", "label": "Hold", "consequence": "The item stays private."}
+  ],
+  "recommended": "hold",
+  "apply": {
+    "tool": "inventory.apply_decision",
+    "input": {"item_id": "item-42"},
+    "revision": "v3"
+  }
+}
+```
+
+`subject` is a stable plugin object identifier. Optionally supply `task_id` to
+attach the request to an open task; omit it to use the plugin's holder task.
+`summary` is required and may contain up to 600 characters. Supply two to four
+answers, each with a unique `id`, a one-line `label` and a one-line
+`consequence`. IDs match `[a-z][a-z0-9_]{0,31}`. `recommended` is optional;
+when present it names one of those IDs. Both `subject` and `apply.revision`
+are 1–128 printable characters.
+
+The required `apply` object names the allowed plugin tool, the object revision,
+and the input pinned for the eventual call. `input` must be a JSON object of at
+most 8 KiB and must not contain a top-level `decision` key: Orbit adds that
+key with the request ID, answer, revision, human, answer surface and note.
+The plugin should check the revision before changing its object. Raising again
+for the same plugin, subject and revision on the same task returns the open
+request; a new revision replaces it. A workspace permits at most 50 open
+plugin requests, and each plugin at most 20.
+
+To withdraw the open request, call the same tool with only the subject,
+`withdraw: true`, and the same `task_id` if one was supplied:
+
+```json
+{"subject": "item-42", "withdraw": true}
+```
+
+When a human answers, Orbit first checks that the plugin and tool are still
+available and allowed at the request's recorded manifest digest. If that check
+fails, the answer is refused and the request stays open. Otherwise Orbit records
+the answer and a pending apply under the task lock, then releases the lock and
+calls the plugin tool once. The outcome is recorded separately. The answer
+remains final if the apply fails or times out; a timeout has an unknown outcome,
+and Orbit does not retry it. Inspect the request and plugin object before taking
+further action. An upgrade can supersede an existing request, so re-allowing a
+new digest does not authorize an old request at its previous digest.
+
 ## Enable requests in a workspace
 
 The rest of this page sets up a decision channel. You need a plugin that
