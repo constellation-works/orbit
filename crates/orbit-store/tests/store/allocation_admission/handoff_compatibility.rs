@@ -44,7 +44,7 @@ fn handoff_attribution_keeps_older_lifecycle_readers_and_replays_working() {
             ..ClaimAttribution::default()
         });
     let mutation = ClaimMutation::AcceptHandoff(delivery.handoff.clone());
-    let boundary = &delivery.owner.backends.commit_boundary;
+    let boundary = &delivery.owner.backends.task.coordination;
     let first = boundary
         .mutate_execution_claim(Some(&auth), "handoff", &mutation)
         .unwrap();
@@ -89,7 +89,8 @@ fn handoff_attribution_keeps_older_lifecycle_readers_and_replays_working() {
     let reopened = Coordinated::open(delivery.owner.root());
     let states = reopened
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .inspect_execution_claims()
         .unwrap();
     assert_eq!(states[0].settlement, state.settlement);
@@ -172,7 +173,7 @@ fn persisted_handoffs_upgrade_atomically_without_changing_receipts_or_authority(
     }
     let delivery = Delivery::admit(done_ship());
     delivery.accept(Some(OWNER_POLICY)).unwrap();
-    let boundary = &delivery.owner.backends.commit_boundary;
+    let boundary = &delivery.owner.backends.task.coordination;
     let expected = boundary
         .execution_claim_state(&delivery.claim.claim_id)
         .unwrap()
@@ -321,7 +322,8 @@ fn persisted_handoffs_upgrade_atomically_without_changing_receipts_or_authority(
     assert_eq!(
         reopened
             .backends
-            .commit_boundary
+            .task
+            .coordination
             .execution_claim_state(&delivery.claim.claim_id)
             .unwrap()
             .unwrap()
@@ -367,7 +369,8 @@ fn already_open_inline_writers_are_refused_atomically_at_the_store_boundary() {
     let before = delivery
         .owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .resolve_execution_claims()
         .unwrap();
     let stable_projection = |claims: Vec<ClaimInspection>| {
@@ -401,7 +404,8 @@ fn already_open_inline_writers_are_refused_atomically_at_the_store_boundary() {
         let mut after = delivery
             .owner
             .backends
-            .commit_boundary
+            .task
+            .coordination
             .resolve_execution_claims()
             .unwrap();
         for (after_claim, before_claim) in after.iter_mut().zip(&before) {
@@ -487,7 +491,8 @@ fn persisted_selective_only_claim_accepts_a_non_light_pr_handoff() {
     let found = delivery
         .owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .lookup_admission(
             &AdmissionIdentity::trusted_remote(delivery.claim.executed_on.clone()),
             "first",

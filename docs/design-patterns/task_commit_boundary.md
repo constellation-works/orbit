@@ -215,6 +215,20 @@ duplicated, and `TaskCommitBoundary::coordination_rows` reads them back after re
 The boundary stores `payload_json` without interpreting it: receipt schema, claim phases,
 replay semantics, and retention belong to the caller, not here.
 
+Call execution-claim rules through `backends.task.coordination`. This
+`TaskCoordination` holds the partition's `Arc<TaskCommitBoundary>` and uses
+its sections, record operations and commit. Ordinary task and reservation
+writers consult the same rules inside their existing sections.
+
+Opening a boundary installs `CommitChecks` from the claim unit before any
+journal recovery. The commit calls the unscoped-write guard inside admission.
+It prepares evidence under the bundle lock, asks for the overlap notice that
+goes into the deciding SQLite transaction, and stamps failure receipts inside
+that transaction. Deferred apply and crash replay record lease overlaps and
+apply the evidence from the persisted intent. The checks borrow the boundary
+running the operation, so opening a partition can replay before returning its
+first shared handle.
+
 Internal claim lifecycle uses the same boundary. `ClaimInvocation` is supplied by trusted
 runtime code, never deserialized from tool input. Current claim, machine, immutable bound run,
 and phase are checked under exclusive serialization; the SQL decision also compares the old

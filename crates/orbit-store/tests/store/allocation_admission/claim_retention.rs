@@ -86,7 +86,7 @@ fn a_recorded_guarded_mutation_replays_before_its_guard() {
     let owner = Coordinated::open(root.path());
     owner.create_task_in("guarded", &["src/a.rs"]);
     let attempt = owner.bound_attempt("guarded");
-    let boundary = &owner.backends.commit_boundary;
+    let boundary = &owner.backends.task.coordination;
     let mutation = friction();
     let refuse = || {
         Err(orbit_common::OrbitError::InvalidInput(

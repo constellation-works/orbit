@@ -103,7 +103,7 @@ impl Coordinated {
         self.artifact_store().get_task_artifact(id, path).unwrap()
     }
     fn mutate(&self, auth: &ClaimInvocation, id: &str, mutation: &ClaimMutation) -> ClaimResult {
-        let boundary = &self.backends.commit_boundary;
+        let boundary = &self.backends.task.coordination;
         boundary.mutate_execution_claim(Some(auth), id, mutation)
     }
     fn put_evidence(
@@ -157,7 +157,7 @@ impl Coordinated {
             .unwrap()
     }
     fn claims(&self) -> Vec<ExecutionClaim> {
-        self.backends.commit_boundary.execution_claims().unwrap()
+        self.backends.task.coordination.execution_claims().unwrap()
     }
     fn try_pull(&self, request: &AdmissionRequest) -> Result<AdmissionLookup, OrbitError> {
         self.try_pull_with_ordering(request, &AdmissionOrdering::default())
@@ -180,7 +180,8 @@ impl Coordinated {
             machine_name: Some("display".into()),
         };
         self.backends
-            .commit_boundary
+            .task
+            .coordination
             .admit_task(orbit_store::AdmissionCall {
                 identity: &AdmissionIdentity::trusted_remote(location),
                 request,
@@ -372,7 +373,7 @@ impl Delivery {
         }
     }
     fn approve(&self) -> ClaimResult {
-        let boundary = &self.owner.backends.commit_boundary;
+        let boundary = &self.owner.backends.task.coordination;
         let accepted = boundary.accepted_handoff(&self.claim.claim_id)?;
         let operator = self
             .operator()
@@ -1562,7 +1563,7 @@ allocation_test!(
         let (delivery, issued) = reviewed(ReviewVerdict::AcceptWithFixes);
         delivery.accept(None).expect("passing evidence is accepted");
         delivery.assert_status(TaskStatus::Review);
-        let boundary = &delivery.owner.backends.commit_boundary;
+        let boundary = &delivery.owner.backends.task.coordination;
         assert_eq!(
             boundary
                 .accepted_review_certificate(&delivery.claim.claim_id)

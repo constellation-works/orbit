@@ -78,14 +78,14 @@ pub struct TaskV2Store {
     envelope_cache: EnvelopeCache,
     /// Hydrated rows reused across listings; see [`row_cache`].
     row_cache: RowCache,
-    /// The partition's durable commit boundary
+    /// The execution claims and shared commit boundary for this partition
     /// ([`crate::CoordinatedWorkspaceBackends::workspace_coordinated_backends`]).
     ///
     /// Every ordinary mutation runs inside the boundary and every read settles
     /// an interrupted commit before exposing state, so an admission decision
     /// can read readiness and publish without a task write slipping in
     /// between.
-    pub(super) coordination: Arc<TaskCommitBoundary>,
+    pub(super) coordination: crate::claim::TaskCoordination,
 }
 
 impl TaskV2Store {
@@ -102,7 +102,7 @@ impl TaskV2Store {
             workspace_id,
             envelope_cache: EnvelopeCache::default(),
             row_cache: RowCache::default(),
-            coordination,
+            coordination: crate::claim::TaskCoordination::new(coordination),
         }
     }
 
@@ -112,14 +112,14 @@ impl TaskV2Store {
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
-        self.coordination.enter_ordinary(op)
+        self.coordination.commit_boundary().enter_ordinary(op)
     }
 
     /// Settle an interrupted commit before a read exposes task state. One
     /// existence check when nothing is pending.
     #[track_caller]
     pub(super) fn ensure_recovered(&self) -> Result<(), OrbitError> {
-        self.coordination.recover_if_pending()
+        self.coordination.commit_boundary().recover_if_pending()
     }
 }
 

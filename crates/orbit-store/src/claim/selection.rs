@@ -16,11 +16,11 @@ use orbit_types::task::{Task, TaskStatus, satisfy_completed_archived_dependencie
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use super::admission::canonical_footprint;
 use super::lifecycle::DrainReleases;
 use crate::contract::*;
-use crate::repository::task_bundle::{TaskIndexSelector, task_history_from_events};
+use crate::repository::task_bundle::task_history_from_events;
 
 /// Which workspace partitions a dependency read may reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -321,14 +321,14 @@ impl Screen<'_> {
     }
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// The partition's backlog and in-flight tasks, read under the ordinary
     /// (shared) boundary, with the statuses the backlog's dependencies have.
     pub(super) fn admission_snapshot(
         &self,
         ordering: &AdmissionOrdering,
     ) -> Result<AdmissionSnapshot, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             let filter = TaskIndexFilter {
                 statuses: vec![
                     TaskStatus::Backlog,
@@ -337,12 +337,7 @@ impl TaskCommitBoundary {
                 ],
                 ..TaskIndexFilter::default()
             };
-            let (tasks, indexed) = TaskIndexSelector::select_for_admission(
-                &self.registry,
-                &self.bundle_store,
-                &self.workspace_id,
-                filter,
-            )?;
+            let (tasks, indexed) = self.boundary.select_for_admission(filter)?;
             let known = tasks
                 .iter()
                 .map(|task| (task.id.clone(), task.status))
@@ -398,33 +393,20 @@ impl TaskCommitBoundary {
                 statuses.insert(dependency.clone(), *status);
                 continue;
             }
-            let Some(binding) = self.registry.find_task_binding(dependency)? else {
+            let Some(binding) = self.boundary.find_task_binding(dependency)? else {
                 continue;
             };
-            let bundle = if binding.partition_id == self.workspace_id {
-                self.bundle_store.read_bundle_if_settled(dependency)?
+            let bundle = if binding.partition_id == self.boundary.workspace_id() {
+                self.boundary.read_bundle_if_settled(dependency)?
             } else if reach == DependencyReach::Partition {
                 return Ok(None);
             } else {
                 // Inside a host-wide admission section the host lock excludes
                 // every partition's ordinary writers, so this cannot move
                 // there.
-                let owner = TaskCommitBoundary {
-                    store: self.store.clone(),
-                    registry: self.registry.clone(),
-                    bundle_store: crate::repository::task_bundle::TaskBundleStoreV2::new(
-                        self.registry.clone(),
-                        binding.partition_id.clone(),
-                    ),
-                    workspace_id: binding.partition_id.clone(),
-                    partition_dir: self
-                        .registry
-                        .workspace_partition_dir(&binding.partition_id)?,
-                    lock_options: self.lock_options,
-                };
-                owner.verify_journal_binding()?;
+                let owner = self.boundary.for_partition(&binding.partition_id)?;
                 owner.recover_if_pending()?;
-                match owner.bundle_store.read_bundle_lightweight(dependency) {
+                match owner.read_bundle_lightweight(dependency) {
                     Ok(bundle) => Some(bundle),
                     Err(OrbitError::NotFound { .. }) => None,
                     Err(error) => return Err(error),
@@ -464,9 +446,9 @@ impl TaskCommitBoundary {
     ) -> Result<InFlight, OrbitError> {
         let bundles = if snapshot.indexed {
             let mut ids = self
-                .registry
+                .boundary
                 .indexed_task_ids_filtered(
-                    &self.workspace_id,
+                    self.boundary.workspace_id(),
                     &TaskIndexFilter {
                         statuses: vec![TaskStatus::InProgress, TaskStatus::Review],
                         ..TaskIndexFilter::default()
@@ -477,11 +459,11 @@ impl TaskCommitBoundary {
             ids.extend(snapshot.in_flight.iter().cloned());
             let mut bundles = Vec::with_capacity(ids.len());
             for id in &ids {
-                bundles.extend(self.bundle_store.read_bundle_if_settled(id)?);
+                bundles.extend(self.boundary.read_bundle_if_settled(id)?);
             }
             bundles
         } else {
-            self.bundle_store.list_bundles()?
+            self.boundary.list_bundles()?
         };
         let tasks = bundles
             .into_iter()

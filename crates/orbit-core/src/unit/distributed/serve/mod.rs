@@ -40,7 +40,7 @@ mod settlement;
 pub use admission::compact_admission_receipts;
 pub use binding::serve_claim_bind;
 pub(crate) use handoff::{observe_accepted_claim_handoff, observe_landing_handoff};
-pub(crate) use identity::{admission_boundary, admitted_claim_receipt, claim_receipt};
+pub(crate) use identity::{admission_claims, admitted_claim_receipt, claim_receipt};
 pub(crate) use late_effort::serve_claim_effort_with_crew;
 pub use late_effort::{LateEffortReportResult, serve_claim_effort};
 pub use model::TaskPullResponse;

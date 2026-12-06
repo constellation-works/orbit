@@ -3,13 +3,14 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{ReviewCertificate, handoff::*};
 
 use super::super::lifecycle::{decode, invalid};
-use super::{HANDOFF, START, TaskCommitBoundary};
+use super::{HANDOFF, START, TaskCoordination};
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub fn landing_start_requests(&self) -> Result<Vec<LandingStartRequest>, OrbitError> {
-        self.enter_ordinary(|| {
-            self.coordination_rows(START)?
+        self.boundary.enter_ordinary(|| {
+            self.boundary
+                .coordination_rows(START)?
                 .iter()
                 .map(|r| decode(&r.payload_json))
                 .collect()
@@ -20,8 +21,9 @@ impl TaskCommitBoundary {
     /// attribution matches a landed pull request against these to name the
     /// task it delivered.
     pub fn accepted_handoffs(&self) -> Result<Vec<AcceptedHandoff>, OrbitError> {
-        self.enter_ordinary(|| {
-            self.coordination_rows(HANDOFF)?
+        self.boundary.enter_ordinary(|| {
+            self.boundary
+                .coordination_rows(HANDOFF)?
                 .iter()
                 .map(|r| decode(&r.payload_json))
                 .collect()
@@ -39,7 +41,8 @@ impl TaskCommitBoundary {
         &self,
         claim_id: &str,
     ) -> Result<Option<AcceptedHandoff>, OrbitError> {
-        self.coordination_row(HANDOFF, claim_id)?
+        self.boundary
+            .coordination_row(HANDOFF, claim_id)?
             .map(|r| decode(&r.payload_json))
             .transpose()
     }
@@ -51,7 +54,7 @@ impl TaskCommitBoundary {
         &self,
         claim_id: &str,
     ) -> Result<Option<ReviewCertificate>, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             let Some(accepted) = self.find_accepted_handoff(claim_id)? else {
                 return Ok(None);
             };

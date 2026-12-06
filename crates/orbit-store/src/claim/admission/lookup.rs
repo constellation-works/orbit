@@ -2,24 +2,46 @@
 
 use orbit_common::OrbitError;
 
-use super::super::TaskCommitBoundary;
 use super::{RECEIPT_KIND, StoredReceipt, receipt_key};
+use crate::claim::TaskCoordination;
 use crate::claim::lifecycle::codec;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
+    /// Narrow in SQL by the indexed task id before decoding; keep the exact
+    /// task and phase checks because a payload may mention the task in
+    /// another field as well, and a settled claim shares the id.
+    pub(crate) fn protecting_claim_for_task(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<ExecutionClaim>, OrbitError> {
+        for row in self
+            .boundary
+            .enter_ordinary(|| self.boundary.execution_claim_rows_for_task(task_id))?
+        {
+            let claim: ExecutionClaim = decode_claim(&row.payload_json)?;
+            if claim.task_id == task_id && claim.phase.protects_footprint() {
+                return Ok(Some(claim));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl TaskCoordination {
     pub(super) fn receipt_row(
         &self,
         machine: &str,
         request: &str,
     ) -> Result<Option<TaskCoordinationRow>, OrbitError> {
         let key = receipt_key(machine, request)?;
-        self.coordination_row(RECEIPT_KIND, &key)
+        self.boundary.coordination_row(RECEIPT_KIND, &key)
     }
 
     pub fn execution_claims(&self) -> Result<Vec<ExecutionClaim>, OrbitError> {
-        self.enter_ordinary(|| {
-            self.coordination_rows(codec::CLAIM)?
+        self.boundary.enter_ordinary(|| {
+            self.boundary
+                .coordination_rows(codec::CLAIM)?
                 .iter()
                 .map(|row| codec::decode(&row.payload_json))
                 .collect()
@@ -32,10 +54,10 @@ impl TaskCommitBoundary {
     /// re-checks [`ExecutionClaimPhase::protects_footprint`] after decode;
     /// census then keeps only `Claimed` and `Running`.
     pub(crate) fn footprint_protecting_claims(&self) -> Result<Vec<ExecutionClaim>, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             Ok(self
-                .store
-                .execution_claim_rows_protecting_footprint(&self.workspace_id)?
+                .boundary
+                .execution_claim_rows_protecting_footprint()?
                 .iter()
                 .map(|row| decode_claim(&row.payload_json))
                 .collect::<Result<Vec<_>, _>>()?
@@ -51,18 +73,18 @@ impl TaskCommitBoundary {
     pub(crate) fn partition_and_host_protecting_claims(
         &self,
     ) -> Result<(Vec<ExecutionClaim>, Vec<ExecutionClaim>), OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             let mut local = Vec::new();
             let mut host = Vec::new();
             for (workspace_id, row) in self
-                .store
+                .boundary
                 .host_execution_claim_rows_protecting_footprint()?
             {
                 let claim: ExecutionClaim = decode_claim(&row.payload_json)?;
                 if !claim.phase.protects_footprint() {
                     continue;
                 }
-                if workspace_id == self.workspace_id {
+                if workspace_id == self.boundary.workspace_id() {
                     local.push(claim.clone());
                 }
                 host.push(claim);
@@ -73,28 +95,10 @@ impl TaskCommitBoundary {
 
     /// One claim by its indexed identity, after settling any pending commit.
     fn execution_claim(&self, claim_id: &str) -> Result<Option<ExecutionClaim>, OrbitError> {
-        self.coordination_row(codec::CLAIM, claim_id)?
+        self.boundary
+            .coordination_row(codec::CLAIM, claim_id)?
             .map(|row| codec::decode(&row.payload_json))
             .transpose()
-    }
-
-    /// Narrow in SQL by the indexed task id before decoding; keep the exact
-    /// task and phase checks because a payload may mention the task in
-    /// another field as well, and a settled claim shares the id.
-    pub(crate) fn protecting_claim_for_task(
-        &self,
-        task_id: &str,
-    ) -> Result<Option<ExecutionClaim>, OrbitError> {
-        for row in self.enter_ordinary(|| {
-            self.store
-                .execution_claim_rows_for_task(&self.workspace_id, task_id)
-        })? {
-            let claim: ExecutionClaim = decode_claim(&row.payload_json)?;
-            if claim.task_id == task_id && claim.phase.protects_footprint() {
-                return Ok(Some(claim));
-            }
-        }
-        Ok(None)
     }
 
     /// Reconciliation does not reapply old binary or ship compatibility checks.
@@ -108,7 +112,7 @@ impl TaskCommitBoundary {
         identity: &AdmissionIdentity,
         request_id: &str,
     ) -> Result<AdmissionLookup, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             let Some(row) = self.receipt_row(&identity.location().machine_id, request_id)? else {
                 return Ok(AdmissionLookup::NotFound);
             };

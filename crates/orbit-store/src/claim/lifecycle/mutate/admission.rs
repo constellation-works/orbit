@@ -1,13 +1,13 @@
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 
-use super::super::super::TaskCommitBoundary;
 use super::super::codec::RECEIPT;
 use super::super::{encode, invalid};
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 use crate::repository::task_bundle;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Check native/landing authority and reserve a base update through the
     /// claim journal, never the generic task writer fenced by this live claim.
     pub fn reserve_handoff_base_update(
@@ -16,7 +16,7 @@ impl TaskCommitBoundary {
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
         use orbit_types::workflow::{PrBaseUpdateAdmission, decide_pr_base_update};
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let authority = self.claim_authority(auth, false)?;
             self.check_base_update_scope(auth, &authority.state, request)?;
             let history = task_bundle::task_history_from_events(authority.bundle.events);
@@ -46,7 +46,7 @@ impl TaskCommitBoundary {
         use orbit_types::workflow::{
             CI_RERUN_RESERVED_EVENT, CiRerunAdmission, decide_ci_rerun_with_policy,
         };
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let authority = self.claim_authority(auth, false)?;
             self.check_handoff_landing(auth, &authority.state)?;
             self.check_live_landing_attempt(auth, handoff_id)?;
@@ -183,11 +183,12 @@ impl TaskCommitBoundary {
         // admission section. A recorded mutation replays before any guard,
         // since the guard only gates a first commit.
         let recorded = self
-            .store
-            .task_coordination_row(&self.workspace_id, RECEIPT, &receipt_id)?
+            .boundary
+            .task_coordination_row(RECEIPT, &receipt_id)?
             .is_some();
         let replayed = if recorded {
-            self.enter_ordinary(|| self.replay_claim_receipt(auth, mutation, &receipt_id, &input))?
+            self.boundary
+                .enter_ordinary(|| self.replay_claim_receipt(auth, mutation, &receipt_id, &input))?
         } else {
             None
         };
@@ -196,7 +197,7 @@ impl TaskCommitBoundary {
                 result,
                 committed: false,
             },
-            None => self.with_admission(|| {
+            None => self.boundary.with_admission(|| {
                 if let Some(guard) = guard {
                     guard()?;
                 }

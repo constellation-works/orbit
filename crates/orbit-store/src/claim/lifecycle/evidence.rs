@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use super::super::{TaskCommitBoundary, TaskCommitIntent};
 use super::invalid;
+use crate::boundary::TaskCommitIntent;
+use crate::claim::TaskCoordination;
 use crate::contract::{ClaimCommitEffects, ClaimEvidence, ClaimRun};
 use crate::driver::file::task_bundle::{jsonl_valid_prefix_len, truncate_jsonl_file};
 use crate::repository::task_bundle::{
@@ -25,7 +26,7 @@ use crate::repository::task_bundle::{
     task_from_bundle,
 };
 
-impl TaskCommitBoundary {
+impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
     /// Measure the failure's committed task, while its bundle is still locked,
     /// and stamp the receipt rows written by that same journal transaction.
     pub(crate) fn stamp_failure_revision(
@@ -129,7 +130,7 @@ impl TaskCommitBoundary {
             .collect();
         if !comments.is_empty() {
             let path = self
-                .bundle_store
+                .boundary
                 .bundle_path(&intent.task_id)?
                 .join(TASK_COMMENTS_FILE_NAME);
             intent.evidence.comments_len = Some(jsonl_valid_prefix_len(&path)?);
@@ -193,7 +194,7 @@ impl TaskCommitBoundary {
                 reject_reserved_artifact(REVIEW_REPORT_HISTORY_ARTIFACT, true)?;
             }
             let history = review_report_history(
-                &self.bundle_store.bundle_path(&intent.task_id)?,
+                &self.boundary.bundle_path(&intent.task_id)?,
                 &files,
                 &evidence.artifacts,
                 actor,
@@ -298,7 +299,7 @@ impl TaskCommitBoundary {
                 }
             }
             let root = self
-                .bundle_store
+                .boundary
                 .bundle_path(&intent.task_id)?
                 .join(TASK_ARTIFACTS_DIR_NAME)
                 .join("files");
@@ -339,18 +340,18 @@ impl TaskCommitBoundary {
 
     pub(crate) fn apply_claim_evidence(&self, intent: &TaskCommitIntent) -> Result<(), OrbitError> {
         let id = &intent.task_id;
-        let root = self.bundle_store.bundle_path(id)?;
+        let root = self.boundary.bundle_path(id)?;
         if let Some(plan) = &intent.evidence.plan {
-            self.bundle_store
+            self.boundary
                 .rewrite_document(id, TaskDocumentV2::Plan, plan)?;
         }
         if let Some(summary) = &intent.evidence.summary {
-            self.bundle_store
+            self.boundary
                 .rewrite_document(id, TaskDocumentV2::ExecutionSummary, summary)?;
         }
         if let Some(len) = intent.evidence.comments_len {
             truncate_jsonl_file(&root.join(TASK_COMMENTS_FILE_NAME), len)?;
-            self.bundle_store
+            self.boundary
                 .append_comments(id, &intent.evidence.comments)?;
         }
         for artifact in &intent.evidence.artifacts {
@@ -365,7 +366,7 @@ impl TaskCommitBoundary {
                 .map_err(|e| OrbitError::from_write_io(&destination, e))?;
         }
         if let Some(manifest) = &intent.evidence.manifest {
-            self.bundle_store.rewrite_artifact_manifest(id, manifest)?;
+            self.boundary.rewrite_artifact_manifest(id, manifest)?;
         }
         Ok(())
     }

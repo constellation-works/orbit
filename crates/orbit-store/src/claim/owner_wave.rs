@@ -18,10 +18,9 @@ use orbit_types::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use super::selection::DependencyReach;
 use crate::contract::*;
-use crate::repository::task_bundle::TaskBundleStoreV2;
 
 const OWNER_WAVE_KIND: &str = "owner-wave-admission-v1";
 
@@ -38,7 +37,7 @@ struct OwnerWaveRow {
     expires_at: DateTime<Utc>,
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Admit `candidates` for the owner's local drain inside the partition's
     /// admission section, in order. A candidate whose task a live execution
     /// claim holds, or whose footprint overlaps a claim without a known
@@ -60,17 +59,18 @@ impl TaskCommitBoundary {
         if candidates.is_empty() {
             return Ok(Vec::new());
         }
-        if let Some(admissions) = self.with_admission(|| {
+        if let Some(admissions) = self.boundary.with_admission(|| {
             self.admit_owner_wave_locked(candidates, owner_machine_id, DependencyReach::Partition)
         })? {
             return Ok(admissions);
         }
-        self.with_host_admission(|| {
-            self.admit_owner_wave_locked(candidates, owner_machine_id, DependencyReach::Host)
-        })?
-        .ok_or_else(|| {
-            OrbitError::Store("a host-wide owner-wave admission did not complete".into())
-        })
+        self.boundary
+            .with_host_admission(|| {
+                self.admit_owner_wave_locked(candidates, owner_machine_id, DependencyReach::Host)
+            })?
+            .ok_or_else(|| {
+                OrbitError::Store("a host-wide owner-wave admission did not complete".into())
+            })
     }
 
     fn admit_owner_wave_locked(
@@ -92,7 +92,7 @@ impl TaskCommitBoundary {
                 no_diff_task_ids.insert(claim.task_id.as_str());
             }
         }
-        let lock_modes = self.store.footprint_lock_modes();
+        let lock_modes = self.boundary.footprint_lock_modes();
         let expires_at = Utc::now() + Duration::seconds(OWNER_WAVE_VISIBILITY_SECONDS);
         let mut lane_holders = match owner_machine_id {
             Some(machine) => self.perf_lane_holders_locked(
@@ -165,8 +165,7 @@ impl TaskCommitBoundary {
         // One row per task, replaced by its next admission, and the whole
         // wave in one transaction: a wave that fails publishes none of
         // its footprints.
-        self.store
-            .upsert_sql_task_coordination_rows(&self.workspace_id, &rows)?;
+        self.boundary.upsert_sql_task_coordination_rows(&rows)?;
         Ok(Some(admissions))
     }
 
@@ -177,13 +176,12 @@ impl TaskCommitBoundary {
     ) -> Result<Vec<String>, OrbitError> {
         let now = Utc::now();
         let mut tasks = Vec::new();
-        for partition_id in self.registry.partition_ids()? {
-            if partition_id == self.workspace_id {
+        for partition_id in self.boundary.partition_ids()? {
+            if partition_id == self.boundary.workspace_id() {
                 continue;
             }
-            let bundle_store = TaskBundleStoreV2::new(self.registry.clone(), partition_id.clone());
             for row in self
-                .store
+                .boundary
                 .task_coordination_rows(&partition_id, OWNER_WAVE_KIND)?
             {
                 let wave: OwnerWaveRow = serde_json::from_str(&row.payload_json)
@@ -191,7 +189,10 @@ impl TaskCommitBoundary {
                 if wave.expires_at <= now {
                     continue;
                 }
-                let envelope = match bundle_store.read_envelope_if_settled(&wave.task_id) {
+                let envelope = match self
+                    .boundary
+                    .partition_envelope_if_settled(&partition_id, &wave.task_id)
+                {
                     Ok(envelope) => envelope,
                     Err(OrbitError::NotFound { .. }) => None,
                     Err(error) => return Err(error),
@@ -217,8 +218,8 @@ impl TaskCommitBoundary {
         let now = Utc::now();
         let mut footprints = Vec::new();
         for row in self
-            .store
-            .task_coordination_rows(&self.workspace_id, OWNER_WAVE_KIND)?
+            .boundary
+            .task_coordination_rows(self.boundary.workspace_id(), OWNER_WAVE_KIND)?
         {
             let wave: OwnerWaveRow = serde_json::from_str(&row.payload_json)
                 .map_err(|error| OrbitError::Store(error.to_string()))?;
@@ -226,7 +227,7 @@ impl TaskCommitBoundary {
                 continue;
             }
             let backlog = self
-                .bundle_store
+                .boundary
                 .read_bundle_if_settled(&wave.task_id)?
                 .is_some_and(|bundle| bundle.envelope.status == TaskStatus::Backlog);
             if backlog {

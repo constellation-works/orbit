@@ -6,11 +6,11 @@ use orbit_types::task::{ReservationOwnerMetadata, Task, TaskStatus};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::TaskCommitBoundary;
 use super::{
     ADMISSION_RESERVATION_TTL_SECONDS, AdmissionCall, RECEIPT_KIND, StoredReceipt,
     admission_refusal, digest, receipt_key,
 };
+use crate::claim::TaskCoordination;
 use crate::claim::lifecycle::{codec, fresh_offer_history};
 use crate::claim::selection::{AdmissionSnapshot, DependencyReach, Screen};
 use crate::contract::*;
@@ -18,7 +18,7 @@ use crate::repository::task_bundle::{
     task_comment_from_row, task_from_bundle, task_history_from_events,
 };
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// One internal owner admission. Identity and resolved ship authority are
     /// trusted arguments supplied after authorization, never payload identity.
     /// No local run, worktree, branch or public pull endpoint is created here.
@@ -92,10 +92,14 @@ impl TaskCommitBoundary {
             seen_at: chrono::Utc::now(),
         });
         let admit = |reach| self.admit_locked(call, &snapshot, census.as_ref(), reach);
-        if let Some(lookup) = self.with_admission(|| admit(DependencyReach::Partition))? {
+        if let Some(lookup) = self
+            .boundary
+            .with_admission(|| admit(DependencyReach::Partition))?
+        {
             return Ok(lookup);
         }
-        self.with_host_admission(|| admit(DependencyReach::Host))?
+        self.boundary
+            .with_host_admission(|| admit(DependencyReach::Host))?
             .ok_or_else(|| OrbitError::Store("a host-wide admission refused a dependency".into()))
     }
 
@@ -105,7 +109,7 @@ impl TaskCommitBoundary {
     ) -> Result<String, OrbitError> {
         Ok(format!(
             "claim-{}",
-            digest(&(&self.workspace_id, receipt_key))?
+            digest(&(self.boundary.workspace_id(), receipt_key))?
         ))
     }
 
@@ -119,7 +123,7 @@ impl TaskCommitBoundary {
     ) -> TaskReservationReserveParams {
         TaskReservationReserveParams {
             workspace_orbit_dir: orbit_dir.to_string_lossy().into_owned(),
-            workspace_id: Some(self.workspace_id.clone()),
+            workspace_id: Some(self.boundary.workspace_id().to_owned()),
             task_ids: vec![task_id.to_string()],
             requested_files: footprint.to_vec(),
             stored_files: footprint.to_vec(),
@@ -171,10 +175,9 @@ impl TaskCommitBoundary {
         let (claims, host_claims) = self.partition_and_host_protecting_claims()?;
         let drain_released =
             self.drain_releases(&identity.location().machine_id, &request.run_context.run_id)?;
-        let reservations = self.store.inspect_active_task_reservations(
-            &orbit_dir.to_string_lossy(),
-            Some(&self.workspace_id),
-        )?;
+        let reservations = self
+            .boundary
+            .inspect_active_task_reservations(&orbit_dir.to_string_lossy())?;
         let owner_wave = self.owner_wave_footprints_locked()?;
         let perf_lane_holders = self.perf_lane_holders_locked(
             &identity.location().machine_id,
@@ -196,7 +199,7 @@ impl TaskCommitBoundary {
             reservations: &reservations,
             owner_wave: &owner_wave,
             perf_lane_holders: &perf_lane_holders,
-            lock_modes: self.store.footprint_lock_modes(),
+            lock_modes: self.boundary.footprint_lock_modes(),
             executor_host_os,
             census,
             tag_label_requirements: &ordering.tag_label_requirements,
@@ -250,7 +253,7 @@ impl TaskCommitBoundary {
             }
             // Only a survivor is re-read, and every fact is judged again on
             // what this section reads.
-            let Some(bundle) = self.bundle_store.read_bundle_if_settled(&selected.id)? else {
+            let Some(bundle) = self.boundary.read_bundle_if_settled(&selected.id)? else {
                 receipt.queue_depth = receipt.queue_depth.saturating_sub(1);
                 continue;
             };
@@ -367,7 +370,7 @@ impl TaskCommitBoundary {
                 resume_candidate: resume_candidate.as_ref(),
                 affinity,
             };
-            let committed = self.commit_locked_effects(
+            let committed = self.boundary.commit_locked_effects(
                 &params,
                 &mut |reservation| build_claim_receipt_rows(&row_input, reservation),
                 &effects,
@@ -383,8 +386,7 @@ impl TaskCommitBoundary {
                 .lookup_admission(identity, &request.request_id)
                 .map(Some);
         }
-        self.store.insert_task_coordination_row(
-            &self.workspace_id,
+        self.boundary.insert_task_coordination_row(
             &codec::row(
                 RECEIPT_KIND,
                 &key,

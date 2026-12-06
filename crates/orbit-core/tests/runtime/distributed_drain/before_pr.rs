@@ -15,7 +15,7 @@ use orbit_store::contract::{
     ExecutionLocation, HandoffReviewObservation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::{AdmissionCall, TaskCommitBoundary};
+use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::identity::lower_hex;
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::AutoTaskDefinition;
@@ -201,7 +201,7 @@ impl ReviewedHandoff {
             }),
             ..admission_ship_contract()
         };
-        let boundary = TaskCommitBoundary::new(
+        let boundary = TaskCoordination::open(
             owner.sqlite_store().unwrap(),
             TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
             owner.workspace_id().unwrap(),

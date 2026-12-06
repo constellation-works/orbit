@@ -31,7 +31,8 @@ fn targeted_claim_reads_ignore_unrelated_payloads_and_refuse_missing_claims() {
     let identity = AdmissionIdentity::trusted_local(target.executed_on.clone());
     let lookup = owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .lookup_admission(&identity, &request.request_id)
         .unwrap();
     let AdmissionLookup::Found { current_claim, .. } = lookup else {
@@ -74,12 +75,14 @@ fn targeted_claim_reads_ignore_unrelated_payloads_and_refuse_missing_claims() {
     };
     owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .mutate_execution_claim(Some(&auth), "bind", &bind)
         .unwrap();
     let AdmissionLookup::Found { current_claim, .. } = owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .lookup_admission(&identity, &request.request_id)
         .unwrap()
     else {
@@ -94,7 +97,8 @@ fn targeted_claim_reads_ignore_unrelated_payloads_and_refuse_missing_claims() {
     .unwrap();
     let AdmissionLookup::Found { current_claim, .. } = owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .lookup_admission(&identity, &request.request_id)
         .unwrap()
     else {
@@ -103,7 +107,8 @@ fn targeted_claim_reads_ignore_unrelated_payloads_and_refuse_missing_claims() {
     assert!(current_claim.is_none());
     let refused = owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .mutate_execution_claim(Some(&auth), "bind", &bind)
         .expect_err("missing claim must not replay launch authority");
     assert_eq!(refused.claim_refusal(), Some(ClaimRefusalKind::StaleClaim));
@@ -131,7 +136,8 @@ fn inspection_joins_only_matching_states_and_preserves_legacy_defaults() {
     let run = leaf_run(&bound);
     owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .mutate_execution_claim(
             Some(&auth),
             "bind",
@@ -169,7 +175,8 @@ fn inspection_joins_only_matching_states_and_preserves_legacy_defaults() {
     for states in [
         owner
             .backends
-            .commit_boundary
+            .task
+            .coordination
             .inspect_execution_claims()
             .unwrap(),
         owner

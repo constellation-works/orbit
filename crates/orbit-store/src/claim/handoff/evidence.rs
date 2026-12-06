@@ -8,7 +8,7 @@ use orbit_types::workflow::{KnownRedValidation, handoff::*};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::lifecycle::invalid;
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use super::review::known_red_validation;
 use crate::contract::*;
 
@@ -36,7 +36,7 @@ enum NoDiffDecision {
     SkippedNoDiffExpected,
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub(super) fn artifact_bytes(
         &self,
         task_id: &str,
@@ -44,7 +44,7 @@ impl TaskCommitBoundary {
     ) -> Result<Vec<u8>, OrbitError> {
         orbit_types::task::validate_relative_artifact_path(&reference.path)?;
         // Full bundle read verifies the manifest and payload digests before exposure.
-        let bundle = self.bundle_store.read_bundle(task_id)?;
+        let bundle = self.boundary.read_bundle(task_id)?;
         let file = bundle
             .artifact_manifest
             .as_ref()
@@ -54,7 +54,7 @@ impl TaskCommitBoundary {
             return Err(invalid("validation artifact changed"));
         }
         let artifacts_root = self
-            .bundle_store
+            .boundary
             .bundle_path(task_id)?
             .join(orbit_types::task::TASK_ARTIFACTS_DIR_NAME);
         let Some(bytes) =
@@ -217,7 +217,7 @@ impl TaskCommitBoundary {
             no_diff_expected = report.decision == NoDiffDecision::SkippedNoDiffExpected;
             if no_diff_expected
                 && !self
-                    .bundle_store
+                    .boundary
                     .read_bundle_lightweight(&handoff.task_id)?
                     .envelope
                     .tags
@@ -249,9 +249,7 @@ impl TaskCommitBoundary {
             let proof: AlreadyLandedEvidence =
                 serde_json::from_slice(&self.artifact_bytes(&handoff.task_id, evidence)?)
                     .map_err(|e| invalid(&format!("invalid already-landed evidence: {e}")))?;
-            let bundle = self
-                .bundle_store
-                .read_bundle_lightweight(&handoff.task_id)?;
+            let bundle = self.boundary.read_bundle_lightweight(&handoff.task_id)?;
             let comments = bundle
                 .comments
                 .iter()
@@ -325,7 +323,7 @@ impl TaskCommitBoundary {
             return Ok(false);
         }
         Ok(self
-            .bundle_store
+            .boundary
             .read_bundle_lightweight(&handoff.task_id)?
             .envelope
             .tags
@@ -349,7 +347,7 @@ impl TaskCommitBoundary {
             return Ok(false);
         };
         Ok(self
-            .bundle_store
+            .boundary
             .read_bundle_lightweight(&handoff.task_id)?
             .envelope
             .tags

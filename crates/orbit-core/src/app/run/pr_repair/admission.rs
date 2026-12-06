@@ -272,7 +272,7 @@ pub(crate) fn admit_handoff_base_update(
     )
     .with_handoff_observation(observation);
     crate::app::port::JobDrain(rt)
-        .owner_commit_boundary()?
+        .owner_task_coordination()?
         .reserve_handoff_base_update(&auth, request)
 }
 
@@ -398,7 +398,7 @@ pub(crate) fn admit_ci_rerun(
         )
         .with_handoff_observation(observation);
         return crate::app::port::JobDrain(rt)
-            .owner_commit_boundary()?
+            .owner_task_coordination()?
             .reserve_handoff_ci_rerun(
                 &auth,
                 handoff_id,

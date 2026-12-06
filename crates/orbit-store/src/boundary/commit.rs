@@ -48,7 +48,7 @@ impl TaskCommitBoundary {
         params: &TaskCoordinationCommitParams,
     ) -> Result<TaskCoordinationCommitOutcome, OrbitError> {
         self.with_admission(|| {
-            self.refuse_unscoped_claim_write(&params.task_id)?;
+            (self.checks.refuse_unscoped_claim_write)(self, &params.task_id)?;
             self.commit_locked(params)
         })
     }
@@ -182,7 +182,8 @@ impl TaskCommitBoundary {
 
         let (intent, intent_json) = hold_step(INTENT_STEP, || {
             let mut intent = self.build_intent(&bundle, params)?;
-            self.prepare_claim_evidence(
+            (self.checks.prepare_claim_evidence)(
+                self,
                 &mut intent,
                 &bundle,
                 evidence,
@@ -215,7 +216,7 @@ impl TaskCommitBoundary {
             }
         })?;
 
-        let lease_notice = self.task_lease_notice(&intent.envelope)?;
+        let lease_notice = (self.checks.task_lease_notice)(self, &intent.envelope)?;
         let decided = match hold_step(DECIDE_STEP, || {
             self.store.commit_task_commit_journal_effects(
                 &journal_id,
@@ -223,9 +224,13 @@ impl TaskCommitBoundary {
                 &params.rows,
                 &mut |reservation| {
                     let mut rows = make_rows(reservation)?;
-                    if params.status_event.as_deref() == Some("claim_failed") {
-                        self.stamp_failure_revision(&mut rows, &bundle, &intent)?;
-                    }
+                    (self.checks.stamp_failure_revision)(
+                        self,
+                        params.status_event.as_deref(),
+                        &mut rows,
+                        &bundle,
+                        &intent,
+                    )?;
                     Ok(rows)
                 },
                 effects,
@@ -314,8 +319,8 @@ impl TaskCommitBoundary {
             )?;
         }
         self.apply_events(intent)?;
-        self.record_task_lease_overlaps(&intent.envelope)?;
-        self.apply_claim_evidence(intent)?;
+        (self.checks.record_task_lease_overlaps)(self, &intent.envelope)?;
+        (self.checks.apply_claim_evidence)(self, intent)?;
         self.bundle_store
             .rewrite_envelope(&intent.task_id, &intent.envelope)?;
         self.store.finish_task_commit_journal(journal_id)?;

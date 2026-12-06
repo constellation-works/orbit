@@ -3,18 +3,18 @@
 use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 
-use super::super::TaskCommitBoundary;
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Upsert `entry` as its machine's census row [ORB-17304].
     pub fn record_executor_census(&self, entry: &ExecutorCensusEntry) -> Result<(), OrbitError> {
-        self.store.upsert_executor_census(&self.workspace_id, entry)
+        self.boundary.upsert_executor_census(entry)
     }
 
     /// Every census row of this workspace, however old.
     pub fn recorded_executor_census(&self) -> Result<Vec<ExecutorCensusEntry>, OrbitError> {
-        self.store.executor_census_rows(&self.workspace_id)
+        self.boundary.executor_census_rows()
     }
 
     /// The census rows live at `now`: each seen within
@@ -26,8 +26,8 @@ impl TaskCommitBoundary {
         now: chrono::DateTime<chrono::Utc>,
     ) -> Result<Vec<ExecutorCensusEntry>, OrbitError> {
         let (mut live, stale): (Vec<_>, Vec<_>) = self
-            .store
-            .executor_census_rows(&self.workspace_id)?
+            .boundary
+            .executor_census_rows()?
             .into_iter()
             .partition(|entry| entry.fresh(now));
         if !stale.is_empty() {

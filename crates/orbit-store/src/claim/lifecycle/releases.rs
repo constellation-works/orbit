@@ -2,12 +2,12 @@ use chrono::Utc;
 use orbit_common::OrbitError;
 use std::collections::BTreeMap;
 
-use super::super::TaskCommitBoundary;
 use super::codec::{FRICTION, RELEASE_BUDGET_WINDOW_HOURS};
 use super::{decode, decode_state};
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// What a drain run on `machine_id` already gave back for a task-scoped
     /// operator cancel or failures that blame its host. Admission keeps each
     /// such task from that drain for the rest of its window, even when a
@@ -22,7 +22,7 @@ impl TaskCommitBoundary {
         run_id: &str,
     ) -> Result<DrainReleases, OrbitError> {
         let mut released = DrainReleases::default();
-        for row in self.lifecycle_rows_for_claim_run(run_id)? {
+        for row in self.boundary.lifecycle_rows_for_claim_run(run_id)? {
             let state = decode_state(&row.payload_json)?;
             if state.claim.executed_on.machine_id != machine_id
                 || state.claim.run_context.run_id != run_id
@@ -162,8 +162,8 @@ impl TaskCommitBoundary {
         machine_id: &str,
     ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
         let rows = self
-            .store
-            .lifecycle_rows_for_claim_task(&self.workspace_id, &task.id)?;
+            .boundary
+            .stored_lifecycle_rows_for_claim_task(&task.id)?;
         self.candidate_offer_with(task, machine_id, &rows, &|recorded| {
             Ok(history.iter().any(|entry| {
                 entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT
@@ -181,7 +181,7 @@ impl TaskCommitBoundary {
         task_id: &str,
         review: &mut InterruptedReview,
     ) -> Result<(), OrbitError> {
-        let bundle = self.bundle_store.read_bundle(task_id)?;
+        let bundle = self.boundary.read_bundle(task_id)?;
         let Some(file) = bundle.artifact_manifest.and_then(|manifest| {
             manifest
                 .files
@@ -190,7 +190,7 @@ impl TaskCommitBoundary {
         }) else {
             return Ok(());
         };
-        let bundle_dir = self.bundle_store.bundle_path(task_id)?;
+        let bundle_dir = self.boundary.bundle_path(task_id)?;
         let Some(path) =
             crate::repository::task_bundle::resolve_v2_artifact_file_path(&bundle_dir, &file.blob)?
         else {
@@ -220,10 +220,10 @@ impl TaskCommitBoundary {
         task: &orbit_types::task::Task,
         machine_id: &str,
     ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
-        let rows = self.lifecycle_rows_for_claim_task(&task.id)?;
+        let rows = self.boundary.lifecycle_rows_for_claim_task(&task.id)?;
         self.candidate_offer_with(task, machine_id, &rows, &|recorded| {
             Ok(self
-                .bundle_store
+                .boundary
                 .read_bundle_lightweight(&task.id)?
                 .events
                 .iter()
@@ -333,7 +333,7 @@ impl TaskCommitBoundary {
         task_id: &str,
     ) -> Result<orbit_types::task::Task, OrbitError> {
         Ok(crate::repository::task_bundle::task_from_bundle(
-            self.bundle_store.read_bundle(task_id)?,
+            self.boundary.read_bundle(task_id)?,
         ))
     }
 
@@ -375,7 +375,7 @@ impl TaskCommitBoundary {
                 .map_err(|e| OrbitError::Store(e.to_string()))
         };
         let mut releases = Vec::new();
-        for row in self.lifecycle_rows_for_claim_task(task_id)? {
+        for row in self.boundary.lifecycle_rows_for_claim_task(task_id)? {
             let state = decode_state(&row.payload_json)?;
             if state.claim.task_id != task_id {
                 continue;
@@ -403,7 +403,7 @@ impl TaskCommitBoundary {
         mut result: ClaimMutationResult,
         receipt_id: &str,
     ) -> Result<ClaimMutationResult, OrbitError> {
-        if let Some(row) = self.coordination_row(FRICTION, receipt_id)? {
+        if let Some(row) = self.boundary.coordination_row(FRICTION, receipt_id)? {
             result.friction = Some(decode(&row.payload_json)?);
         }
         Ok(result)

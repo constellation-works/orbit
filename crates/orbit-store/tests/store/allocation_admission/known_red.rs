@@ -54,7 +54,8 @@ impl Delivery {
         };
         self.owner
             .backends
-            .commit_boundary
+            .task
+            .coordination
             .mutate_execution_claim(
                 Some(&self.worker()),
                 "known-red-log",

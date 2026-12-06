@@ -1,11 +1,11 @@
 use orbit_common::{ClaimRefusalKind, OrbitError};
 
-use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, RECEIPT};
 use super::super::{MutationReceipt, decode, invalid};
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// The recorded outcome of the mutation `receipt_id` names, or `None`
     /// when it has none. A receipt recorded for different input is refused.
     pub(super) fn replay_claim_receipt(
@@ -15,7 +15,7 @@ impl TaskCommitBoundary {
         receipt_id: &str,
         input: &str,
     ) -> Result<Option<ClaimMutationResult>, OrbitError> {
-        let Some(receipt) = self.coordination_row(RECEIPT, receipt_id)? else {
+        let Some(receipt) = self.boundary.coordination_row(RECEIPT, receipt_id)? else {
             return Ok(None);
         };
         let receipt: MutationReceipt = decode(&receipt.payload_json)?;
@@ -51,6 +51,7 @@ impl TaskCommitBoundary {
         // after handoff, failure, or revocation; other receipts are advisory outcomes.
         if let ClaimMutation::Bind { run, .. } = mutation {
             let current: ExecutionClaim = self
+                .boundary
                 .coordination_row(CLAIM, &auth.claim_id)?
                 .map(|row| decode(&row.payload_json))
                 .transpose()?

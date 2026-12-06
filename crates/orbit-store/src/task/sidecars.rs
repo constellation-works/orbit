@@ -77,7 +77,10 @@ impl TaskV2Store {
         if ids.is_empty() {
             return Vec::new();
         }
-        if !matches!(self.coordination.has_nothing_to_recover(), Ok(true)) {
+        if !matches!(
+            self.coordination.commit_boundary().has_nothing_to_recover(),
+            Ok(true)
+        ) {
             return ids.iter().map(|id| self.read_task_history(id)).collect();
         }
         let slots = self.settled_events_slots(ids);
@@ -99,14 +102,23 @@ impl TaskV2Store {
         &self,
         ids: &[String],
     ) -> Result<crate::contract::ObservedTaskHistories, OrbitError> {
-        if !self.coordination.has_nothing_to_recover()? {
+        if !self
+            .coordination
+            .commit_boundary()
+            .has_nothing_to_recover()?
+        {
             return Ok(crate::contract::ObservedTaskHistories::Pending);
         }
         if ids.is_empty() {
             return Ok(crate::contract::ObservedTaskHistories::Settled(Vec::new()));
         }
         let slots = self.settled_events_slots(ids);
-        if slots.iter().any(Option::is_none) || !self.coordination.has_nothing_to_recover()? {
+        if slots.iter().any(Option::is_none)
+            || !self
+                .coordination
+                .commit_boundary()
+                .has_nothing_to_recover()?
+        {
             return Ok(crate::contract::ObservedTaskHistories::Pending);
         }
         let mut histories = Vec::with_capacity(slots.len());
@@ -123,7 +135,11 @@ impl TaskV2Store {
         &self,
         ids: &[String],
     ) -> Vec<Option<crate::contract::TaskHistoryReadOutcome>> {
-        if !self.coordination.is_active_on_current_thread() {
+        if !self
+            .coordination
+            .commit_boundary()
+            .is_active_on_current_thread()
+        {
             parallel_chunks(
                 ids,
                 PARALLEL_HISTORY_READ_MIN_TASKS,
@@ -164,7 +180,11 @@ impl TaskV2Store {
         id: &str,
         read: SettledSidecarRead<T>,
     ) -> Result<Option<Option<Vec<T>>>, OrbitError> {
-        if !self.coordination.has_nothing_to_recover()? {
+        if !self
+            .coordination
+            .commit_boundary()
+            .has_nothing_to_recover()?
+        {
             return Ok(None);
         }
         self.read_settled_sidecar(id, read)
@@ -237,7 +257,11 @@ impl TaskV2Store {
         ids: &[String],
     ) -> Result<BTreeMap<String, String>, OrbitError> {
         let mut stamps = BTreeMap::new();
-        if !self.coordination.has_nothing_to_recover()? {
+        if !self
+            .coordination
+            .commit_boundary()
+            .has_nothing_to_recover()?
+        {
             return Ok(stamps);
         }
         for id in ids {
@@ -281,7 +305,11 @@ impl TaskV2Store {
         &self,
         ids: &[String],
     ) -> Result<BTreeMap<String, String>, OrbitError> {
-        if !self.coordination.has_nothing_to_recover()? {
+        if !self
+            .coordination
+            .commit_boundary()
+            .has_nothing_to_recover()?
+        {
             return Ok(BTreeMap::new());
         }
         // Join all helpers before propagating an error; a panic supplies no proof.

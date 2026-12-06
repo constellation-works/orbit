@@ -10,10 +10,10 @@ use orbit_types::workflow::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::lifecycle::invalid;
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Judge a handoff's review disposition against the review contract its
     /// claim captured [ORB-13895]. Acceptance passes the owner's observation
     /// and requires it for before-PR evidence; approval and landing recheck
@@ -43,7 +43,7 @@ impl TaskCommitBoundary {
         }
         let security_review = requires_security_state_review(
             &self
-                .bundle_store
+                .boundary
                 .read_bundle_lightweight(&handoff.task_id)?
                 .envelope
                 .tags,

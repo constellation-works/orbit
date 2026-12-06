@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use crate::contract::*;
 
 pub(super) use admit::{
@@ -33,7 +33,7 @@ pub(super) const RECEIPT_KIND: &str = "distributed-admission-receipt-v1";
 
 pub const ADMISSION_RESERVATION_TTL_SECONDS: u32 = 14_400;
 /// The in-section re-check of assessment-scoped holds a caller gives
-/// [`TaskCommitBoundary::admit_task`]: the candidate with the comments and
+/// [`TaskCoordination::admit_task`]: the candidate with the comments and
 /// history read with it, to the hold's diagnostic, or `None` when it is free.
 pub type ValidationHold<'a> =
     dyn Fn(&Task, &[TaskComment], &[TaskHistoryEntry]) -> Result<Option<String>, OrbitError> + 'a;

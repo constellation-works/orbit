@@ -2,10 +2,10 @@ use chrono::Utc;
 use orbit_common::fs::io::hold_step;
 use orbit_common::{ClaimRefusalKind, OrbitError};
 
-use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, RECEIPT, STATE};
 use super::super::{ClaimAuthority, MutationReceipt, invalid, row};
 use super::decide::ClaimDecision;
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
 /// Steps of a claim mutation's admission section, so a long hold's report
@@ -24,7 +24,7 @@ struct PreparedClaimCommit {
     result: ClaimMutationResult,
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub(super) fn mutate_claim_locked(
         &self,
         auth: &ClaimInvocation,
@@ -57,7 +57,7 @@ impl TaskCommitBoundary {
         let prepared =
             self.prepare_claim_commit(auth, receipt_id, input, decision, old, old_state)?;
         let outcome = hold_step(COMMIT_STEP, || {
-            self.commit_locked_effects(
+            self.boundary.commit_locked_effects(
                 &prepared.params,
                 &mut |_| Ok(prepared.params.rows.clone()),
                 &prepared.effects,
@@ -158,6 +158,7 @@ impl TaskCommitBoundary {
                     // The commit stamps the owner-measured failure revision on
                     // the receipt, so the winner and a replay use one baseline.
                     let receipt = self
+                        .boundary
                         .coordination_row(RECEIPT, receipt_id)?
                         .ok_or_else(|| invalid("committed claim receipt missing"))?;
                     super::super::decode::<MutationReceipt>(&receipt.payload_json)?.result

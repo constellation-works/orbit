@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_store::TaskCommitBoundary;
+use orbit_store::TaskCoordination;
 use orbit_store::contract::{AdmissionReceipt, DrainLeafOccupancy, LocalPullAdmission};
 use orbit_types::workflow::ResourceThrottle;
 
@@ -72,8 +72,8 @@ impl JobDrainPort for JobPort<'_> {
         super::contract::owner_completion_authority(self.0)
     }
 
-    fn owner_commit_boundary(&self) -> Result<TaskCommitBoundary, OrbitError> {
-        super::serve::admission_boundary(self.0)
+    fn owner_task_coordination(&self) -> Result<TaskCoordination, OrbitError> {
+        super::serve::admission_claims(self.0)
     }
 
     fn held_claimed_leaf_stage(

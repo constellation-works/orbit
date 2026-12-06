@@ -8,9 +8,9 @@ use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::handoff::LandingRetryRequest;
 use orbit_types::workflow::{PrBaseUpdateReservation, handoff};
 
-use super::super::super::TaskCommitBoundary;
 use super::super::{encode, invalid};
 use super::decide::ClaimDecision;
+use crate::claim::TaskCoordination;
 use crate::claim::landing::{ExternalMerge, LandingCommit, LandingStop, LandingStopRequest};
 use crate::contract::*;
 use crate::repository::task_bundle;
@@ -71,7 +71,7 @@ impl ClaimDecision {
             self.state.preserved_candidate = Some(kept);
             self.params
                 .append_history
-                .extend(TaskCommitBoundary::kept_candidate_entry(
+                .extend(TaskCoordination::kept_candidate_entry(
                     &self.claim,
                     self.state.preserved_candidate.as_ref(),
                 ));
@@ -79,7 +79,7 @@ impl ClaimDecision {
     }
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub(super) fn decide_attach_landing_retry(
         &self,
         auth: &ClaimInvocation,

@@ -11,6 +11,39 @@ use crate::boundary::TaskCommitBoundary;
 use crate::claim::TaskCoordination;
 use crate::repository::task_index::TaskRegistryStore;
 
+impl TaskCommitBoundary {
+    /// Open a partition and replay any interrupted commit using its claim rules.
+    pub fn new(
+        store: Store,
+        registry: TaskRegistryStore,
+        workspace_id: String,
+    ) -> Result<Self, orbit_common::OrbitError> {
+        Self::new_with_checks(store, registry, workspace_id, &crate::claim::COMMIT_CHECKS)
+    }
+
+    /// Observation-only handle: no directory creation, lock files, or marker
+    /// writes on a settled partition. It still refuses a partition bound to
+    /// a different coordination journal, which only reads the marker.
+    ///
+    /// Recovery is fenced before exposure here too: an unsettled journal
+    /// row whose lease nobody holds (a dead lease, or one whose unsynced
+    /// name a host crash lost) is replayed when this handle may write, and
+    /// refused with a recovery-required error when it may not. Observation
+    /// never exposes the unapplied sidecars as settled.
+    pub fn for_observation(
+        store: Store,
+        registry: TaskRegistryStore,
+        workspace_id: String,
+    ) -> Result<Self, orbit_common::OrbitError> {
+        Self::for_observation_with_checks(
+            store,
+            registry,
+            workspace_id,
+            &crate::claim::COMMIT_CHECKS,
+        )
+    }
+}
+
 pub struct WorkspaceTaskBackends {
     pub task: Arc<TaskV2Store>,
     pub coordination: TaskCoordination,
@@ -119,14 +152,12 @@ impl CoordinatedWorkspaceBackends {
         )?);
         let task =
             TaskV2Store::with_commit_boundary(registry, workspace_id, Arc::clone(&commit_boundary));
+        let coordination = task.coordination.clone();
         Ok(CoordinatedWorkspaceBackends {
-            task: WorkspaceTaskBackends::new(
-                task,
-                TaskCoordination::new(Arc::clone(&commit_boundary)),
-            ),
+            task: WorkspaceTaskBackends::new(task, coordination.clone()),
             reservation: TaskReservationRepository {
                 store,
-                coordination: Arc::clone(&commit_boundary),
+                coordination,
             },
             commit_boundary,
         })

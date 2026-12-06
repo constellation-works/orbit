@@ -5,11 +5,11 @@
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::workflow::SteeringWatermark;
 
-use super::super::TaskCommitBoundary;
 use super::decode_state;
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// The steering records a claimed leaf's promotion gate and prompts read
     /// from the owner: its own claim's watermark, and the watermark the
     /// task's most recent other claim left. Refused as `stale_claim` exactly
@@ -22,7 +22,7 @@ impl TaskCommitBoundary {
         if auth.operator {
             return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
         }
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let authority = self.claim_authority(auth, false)?;
             if authority.claim.phase != ExecutionClaimPhase::Running {
                 return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
@@ -52,7 +52,7 @@ impl TaskCommitBoundary {
         except: Option<&str>,
     ) -> Result<Option<SteeringWatermark>, OrbitError> {
         let mut latest: Option<(chrono::DateTime<chrono::FixedOffset>, SteeringWatermark)> = None;
-        for row in self.lifecycle_rows_for_claim_task(task_id)? {
+        for row in self.boundary.lifecycle_rows_for_claim_task(task_id)? {
             let state = decode_state(&row.payload_json)?;
             if state.claim.task_id != task_id || except == Some(state.claim.claim_id.as_str()) {
                 continue;

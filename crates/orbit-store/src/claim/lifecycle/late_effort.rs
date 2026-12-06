@@ -4,15 +4,15 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 
-use super::super::TaskCommitBoundary;
 use super::codec::{CLAIM, HANDOFF_SETTLEMENT, LATE_LEAF_CREW, LATE_LEAF_EFFORT, LATE_LEAF_MODEL};
 use super::{decode, invalid, row};
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
 /// The task history event a claim's pull writes; its note names the claim.
 const PULLED_BY_EVENT: &str = "pulled_by";
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Record `effort` (`None` for the provider default) and, when given,
     /// `model` as what the settled claim `claim_id`'s leaf ran its
     /// implementing agent at and on, as `machine_id` reports it after the
@@ -38,10 +38,10 @@ impl TaskCommitBoundary {
         crew: Option<String>,
         model: Option<String>,
     ) -> Result<LateLeafReportWrite, OrbitError> {
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let claim: ExecutionClaim = self
-                .store
-                .task_coordination_row(&self.workspace_id, CLAIM, claim_id)?
+                .boundary
+                .task_coordination_row(CLAIM, claim_id)?
                 .map(|row| decode(&row.payload_json))
                 .transpose()?
                 .ok_or_else(|| invalid("unknown claim"))?;
@@ -70,8 +70,8 @@ impl TaskCommitBoundary {
                 ));
             }
             let handoff = self
-                .store
-                .task_coordination_row(&self.workspace_id, HANDOFF_SETTLEMENT, claim_id)?
+                .boundary
+                .task_coordination_row(HANDOFF_SETTLEMENT, claim_id)?
                 .map(|row| decode::<ClaimSettlementRecord>(&row.payload_json))
                 .transpose()?;
             let settlement = handoff.or(state.settlement);
@@ -159,8 +159,7 @@ impl TaskCommitBoundary {
                 || matches!(model_write, Some(LateLeafModelWrite::Conflict { .. }));
             if !conflict {
                 if effort_write == LateLeafEffortWrite::Recorded {
-                    self.store.insert_task_coordination_row(
-                        &self.workspace_id,
+                    self.boundary.insert_task_coordination_row(
                         &row(LATE_LEAF_EFFORT, claim_id, &effort_report)?,
                         None,
                     )?;
@@ -168,15 +167,13 @@ impl TaskCommitBoundary {
                 if let (Some(LateLeafModelWrite::Recorded), Some(report)) =
                     (&model_write, &model_report)
                 {
-                    self.store.insert_task_coordination_row(
-                        &self.workspace_id,
+                    self.boundary.insert_task_coordination_row(
                         &row(LATE_LEAF_MODEL, claim_id, report)?,
                         None,
                     )?;
                 }
                 if let Some(report) = &crew_enrichment {
-                    self.store.insert_task_coordination_row(
-                        &self.workspace_id,
+                    self.boundary.insert_task_coordination_row(
                         &row(LATE_LEAF_CREW, claim_id, report)?,
                         None,
                     )?;
@@ -194,8 +191,8 @@ impl TaskCommitBoundary {
         kind: &str,
         claim_id: &str,
     ) -> Result<Option<T>, OrbitError> {
-        self.store
-            .task_coordination_row(&self.workspace_id, kind, claim_id)?
+        self.boundary
+            .task_coordination_row(kind, claim_id)?
             .map(|row| decode::<T>(&row.payload_json))
             .transpose()
     }
@@ -203,7 +200,7 @@ impl TaskCommitBoundary {
     /// Whether the claim's task history records a pull that names this
     /// claim: the owner's own record that the claim's machine pulled it.
     fn history_names_pull(&self, claim: &ExecutionClaim) -> Result<bool, OrbitError> {
-        let bundle = self.bundle_store.read_bundle_lightweight(&claim.task_id)?;
+        let bundle = self.boundary.read_bundle_lightweight(&claim.task_id)?;
         Ok(bundle.events.iter().any(|event| {
             event.event_type == PULLED_BY_EVENT
                 && event

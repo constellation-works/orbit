@@ -6,20 +6,20 @@ use orbit_types::workflow::handoff::HandoffDelivery;
 use std::collections::BTreeSet;
 
 use super::super::lifecycle::invalid;
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use crate::contract::{
     ClaimCommitEffects, ClaimWorkerUpdate, TaskCoordinationCommitOutcome,
     TaskCoordinationCommitParams,
 };
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Repair only a review task's missing PR reference, using the owner's
     /// accepted handoffs as evidence. Ambiguous deliveries are refused. This
     /// narrow journal write preserves all claim, reservation and landing state.
     pub fn repair_missing_handoff_pr_ref(&self, task_id: &str) -> Result<bool, OrbitError> {
-        self.with_admission(|| {
-            self.flush_deferred_apply(task_id)?;
-            let bundle = self.bundle_store.read_bundle_lightweight(task_id)?;
+        self.boundary.with_admission(|| {
+            self.boundary.flush_deferred_apply(task_id)?;
+            let bundle = self.boundary.read_bundle_lightweight(task_id)?;
             if bundle.envelope.status != TaskStatus::Review
                 || bundle.envelope.external_refs.iter().any(|reference| {
                     reference.system == GITHUB_PR_EXTERNAL_REF_SYSTEM
@@ -57,7 +57,7 @@ impl TaskCommitBoundary {
                 }),
                 ..Default::default()
             };
-            match self.commit_locked_effects(
+            match self.boundary.commit_locked_effects(
                 &params, &mut |_| Ok(Vec::new()), &effects, &Default::default(), None,
             )? {
                 TaskCoordinationCommitOutcome::Committed(_) => Ok(true),

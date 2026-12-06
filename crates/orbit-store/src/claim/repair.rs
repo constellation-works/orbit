@@ -12,7 +12,7 @@
 //! objects and ran its implementation. Any other follower never takes the
 //! repair. The owner may, once [`REPAIR_OWNER_FALLBACK_SECONDS`] have passed
 //! since the landing stopped without that executor pulling it: its
-//! `orbit run auto` drain reads [`TaskCommitBoundary::pending_repairs`] each
+//! `orbit run auto` drain reads [`TaskCoordination::pending_repairs`] each
 //! pass, reports a repair still inside the window as waiting on the named
 //! executor, and for one past it starts a repair-only pull against itself
 //! ([`AdmissionOrdering::repairs_only`]). That pull is admitted here like any
@@ -54,7 +54,7 @@ use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery, LandingS
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use super::admission::{
     ClaimReceiptRowsInput, admission_placeholder_rows, build_claim_receipt_rows,
 };
@@ -73,7 +73,7 @@ struct RepairCandidate<'a> {
     repair: ClaimRepair,
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Admit the first pending repair this pull may take, as a new claim.
     ///
     /// Returns `Ok(Some(true))` when a repair claim was committed,
@@ -124,7 +124,7 @@ impl TaskCommitBoundary {
         &self,
         owner: &AdmissionIdentity,
     ) -> Result<Vec<PendingRepair>, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             Ok(self
                 .live_claim_states_locked()?
                 .into_iter()
@@ -240,6 +240,7 @@ impl TaskCommitBoundary {
         let footprint = superseded.footprint.clone();
         let machine_id = receipt.machine_id.clone();
         let old_claim = self
+            .boundary
             .coordination_row(CLAIM, &superseded.claim_id)?
             .ok_or_else(|| OrbitError::Store("repair-pending claim row is missing".into()))?;
         let mut revoked = superseded.clone();
@@ -254,7 +255,10 @@ impl TaskCommitBoundary {
         effects
             .replacements
             .push((old_claim, row(CLAIM, &superseded.claim_id, &revoked)?));
-        if let Some(old_state) = self.coordination_row(STATE, &superseded.claim_id)? {
+        if let Some(old_state) = self
+            .boundary
+            .coordination_row(STATE, &superseded.claim_id)?
+        {
             let mut settled = decode_state(&old_state.payload_json)?;
             settled.claim = revoked;
             settled.last_event = "repair_admitted".into();
@@ -300,7 +304,7 @@ impl TaskCommitBoundary {
             resume_candidate: None,
             affinity: None,
         };
-        let outcome = self.commit_locked_effects(
+        let outcome = self.boundary.commit_locked_effects(
             &params,
             &mut |reservation| build_claim_receipt_rows(&row_input, reservation),
             &effects,

@@ -11,27 +11,27 @@ use orbit_types::task::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use crate::contract::{ExecutionClaim, TaskIndexFilter};
-use crate::repository::task_bundle::TaskBundleStoreV2;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Read `task_id`'s settled envelope from whichever workspace partition on
     /// this host holds it.
     fn read_envelope_across_partitions(
         &self,
         task_id: &str,
     ) -> Result<Option<TaskEnvelopeV2>, OrbitError> {
-        let foreign_partition = match self.registry.find_task_binding(task_id)? {
-            Some(binding) if binding.partition_id != self.workspace_id => {
+        let foreign_partition = match self.boundary.find_task_binding(task_id)? {
+            Some(binding) if binding.partition_id != self.boundary.workspace_id() => {
                 Some(binding.partition_id)
             }
             _ => None,
         };
         match foreign_partition {
-            Some(partition_id) => TaskBundleStoreV2::new(self.registry.clone(), partition_id)
-                .read_envelope_if_settled(task_id),
-            None => self.bundle_store.read_envelope_if_settled(task_id),
+            Some(partition_id) => self
+                .boundary
+                .partition_envelope_if_settled(&partition_id, task_id),
+            None => self.boundary.read_envelope_if_settled(task_id),
         }
     }
 
@@ -110,14 +110,14 @@ impl TaskCommitBoundary {
                 .collect(),
             ..TaskIndexFilter::default()
         };
-        let mut partitions = self.registry.partition_ids()?;
-        partitions.insert(self.workspace_id.clone());
+        let mut partitions = self.boundary.partition_ids()?;
+        partitions.insert(self.boundary.workspace_id().to_owned());
         for partition_id in partitions {
-            if partition_id == self.workspace_id && !in_flight_tasks.is_empty() {
+            if partition_id == self.boundary.workspace_id() && !in_flight_tasks.is_empty() {
                 continue;
             }
             for id in self
-                .registry
+                .boundary
                 .indexed_task_ids_filtered(&partition_id, &filter)?
             {
                 if !protecting.contains(id.as_str()) && self.cached_needs_perf_lane(&id, &known)? {

@@ -11,13 +11,13 @@ use orbit_types::workflow::{
     UpgradeReadmissionEpisode, upgrade_attempt_token,
 };
 
-use super::super::super::TaskCommitBoundary;
 use super::super::codec::{
     OWNER_BUSY_RELEASE_ALLOWANCE, RELEASE_BUDGET, RELEASE_BUDGET_WINDOW_HOURS,
 };
 use super::super::invalid;
 use super::super::releases::release_budget_comment;
 use super::decide::{ClaimDecision, leaf_run_evidence_row, stale_claim};
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 use crate::repository::task_bundle;
 
@@ -44,7 +44,7 @@ enum UpgradeRelease {
     Exhausted(String),
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub(super) fn decide_release(
         &self,
         auth: &ClaimInvocation,

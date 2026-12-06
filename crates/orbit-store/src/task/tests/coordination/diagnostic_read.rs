@@ -63,11 +63,15 @@ fn reporting_store(owner: &Owner) -> TaskV2Store {
     TaskV2Store::with_commit_boundary(
         TaskRegistryStore::open(&task_registry_path(owner.root.path())).expect("open registry"),
         PARTITION.into(),
-        Arc::new(owner.boundary_with(FileLockOptions {
-            timeout: HANDSHAKE_TIMEOUT,
-            warn_held_after: Some(Duration::ZERO),
-            ..FileLockOptions::default()
-        })),
+        Arc::clone(
+            owner
+                .boundary_with(FileLockOptions {
+                    timeout: HANDSHAKE_TIMEOUT,
+                    warn_held_after: Some(Duration::ZERO),
+                    ..FileLockOptions::default()
+                })
+                .commit_boundary(),
+        ),
     )
 }
 
@@ -315,6 +319,7 @@ fn a_diagnostic_read_waits_for_an_in_flight_bundle_outside_the_boundary() {
         let (candidates, page, held, waited) = while_in_flight(
             move || {
                 let outcome = writer
+                    .commit_boundary()
                     .commit_task_transition(&params)
                     .expect("commit transition");
                 assert!(matches!(
@@ -325,6 +330,7 @@ fn a_diagnostic_read_waits_for_an_in_flight_bundle_outside_the_boundary() {
             |release| {
                 owner
                     .boundary
+                    .commit_boundary()
                     .with_admission(|| Ok(()))
                     .expect("an admission passes the held apply");
                 let index = reader.observe_task_status_index().expect("read index");

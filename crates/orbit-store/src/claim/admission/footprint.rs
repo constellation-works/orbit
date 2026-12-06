@@ -3,16 +3,25 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 
-use super::super::TaskCommitBoundary;
 use super::canonical_footprint;
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
+    pub(crate) fn refuse_unscoped_claim_write(&self, task_id: &str) -> Result<(), OrbitError> {
+        if let Some(claim) = self.protecting_claim_for_task(task_id)? {
+            return Err(OrbitError::InvalidInput(active_claim_reason(&claim)));
+        }
+        Ok(())
+    }
+}
+
+impl TaskCoordination {
     pub(crate) fn is_no_diff_claim(&self, task_id: &str) -> Result<bool, OrbitError> {
         if validate_orb_task_id(task_id).is_err() {
             return Ok(false);
         }
-        let holder = match self.bundle_store.read_envelope_if_settled(task_id) {
+        let holder = match self.boundary.read_envelope_if_settled(task_id) {
             Ok(holder) => holder,
             Err(OrbitError::NotFound { .. }) => None,
             Err(error) => return Err(error),
@@ -33,8 +42,8 @@ impl TaskCommitBoundary {
             return Ok(());
         }
         let checkout = self
-            .registry
-            .find_workspace_checkout(&self.workspace_id)?
+            .boundary
+            .find_workspace_checkout()?
             .ok_or_else(|| OrbitError::Store("claimed workspace checkout is unavailable".into()))?;
         if files.is_empty() {
             return Ok(());
@@ -47,7 +56,7 @@ impl TaskCommitBoundary {
             }
         }
         if let Some(conflicting_claim) =
-            claim_refusing_work_start(protecting, &canonical, self.store.footprint_lock_modes())
+            claim_refusing_work_start(protecting, &canonical, self.boundary.footprint_lock_modes())
         {
             return Err(OrbitError::InvalidInput(format!(
                 "task footprint overlaps an execution claim (task {}, run {})",
@@ -57,18 +66,11 @@ impl TaskCommitBoundary {
         Ok(())
     }
 
-    pub(crate) fn refuse_unscoped_claim_write(&self, task_id: &str) -> Result<(), OrbitError> {
-        if let Some(claim) = self.protecting_claim_for_task(task_id)? {
-            return Err(OrbitError::InvalidInput(active_claim_reason(&claim)));
-        }
-        Ok(())
-    }
-
     pub(crate) fn frozen_claim_conflicts(
         &self,
         files: &[String],
     ) -> Result<Vec<TaskLockConflict>, OrbitError> {
-        let lock_modes = self.store.footprint_lock_modes();
+        let lock_modes = self.boundary.footprint_lock_modes();
         Ok(self
             .footprint_protecting_claims()?
             .iter()

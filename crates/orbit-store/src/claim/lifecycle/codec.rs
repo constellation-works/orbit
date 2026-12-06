@@ -61,14 +61,8 @@ pub(in super::super) fn decode<T: serde::de::DeserializeOwned>(
 /// decode goes through here, so a test can count what one section decodes.
 pub(in super::super) fn decode_state(value: &str) -> Result<ClaimInspection, OrbitError> {
     #[cfg(test)]
-    STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
+    crate::boundary::section_probe::STATE_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
     decode(value)
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Claim lifecycle rows decoded on this thread.
-    pub(crate) static STATE_DECODES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(in super::super) fn row<T: Serialize>(
