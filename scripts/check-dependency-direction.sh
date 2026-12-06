@@ -2244,8 +2244,9 @@ fi
 
 # orbit-store is intentionally one crate, but its internal persistence graph
 # is directional: contract is a leaf; each driver is
-# isolated; task writes across drivers belong to the commit boundary; the task
-# store sits above the boundary and repositories sit below both.
+# isolated; task writes across drivers belong to the commit boundary; the claim
+# rules sit above the boundary, the task store above both, and repositories
+# below all three.
 store_src="$repo_root/crates/orbit-store/src"
 if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
   dependency_matches -n '\brusqlite\b' \
@@ -2274,6 +2275,15 @@ if ! super_chains_into "$store_src" boundary 'crate::task|crate::migrate' named-
   fail=1
 fi
 
+# The claim rules sit above the commit protocol. `boundary` may still import
+# `claim` until the rules stop being methods of `TaskCommitBoundary` (slice 6 of
+# docs/design/architecture-restructure/specs/store-boundary.md); that rule joins
+# the one above then.
+if ! super_chains_into "$store_src" claim 'crate::task|crate::migrate' named-path include-tests; then
+  echo "orbit-store claim rules must not import the task store or migrations"
+  fail=1
+fi
+
 if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate' named-path include-tests; then
   echo "orbit-store task bundle repository must not import the task boundary or migrations"
   fail=1
@@ -2287,6 +2297,7 @@ for retired_path in \
   "$store_src/boundary/reindex.rs" \
   "$store_src/boundary/v2" \
   "$store_src/boundary/operations.rs" \
+  "$store_src/boundary/coordination" \
   "$store_src/backend" \
   "$store_src/contracts" \
   "$store_src/compose" \

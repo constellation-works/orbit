@@ -678,12 +678,12 @@
     },
     "orbit-store": {
       "test_function_paths": [
-        "boundary/coordination/tests/boundary.rs::a_status_observation_passes_a_queued_writer_that_ordinary_reads_wait_for",
-        "boundary/coordination/tests/boundary.rs::an_admission_is_not_starved_by_overlapping_reentrant_ordinary_sections",
-        "boundary/coordination/tests/boundary.rs::nested_reads_never_queue_behind_writers_they_hold_back",
-        "boundary/coordination/tests/lock_holders.rs::a_partition_wait_names_its_exclusive_holder",
-        "boundary/coordination/tests/lock_holders.rs::a_partition_wait_names_its_shared_holders",
-        "boundary/coordination/tests/lock_holders.rs::a_section_held_past_its_threshold_reports_its_label_and_duration",
+        "boundary/tests/boundary.rs::a_status_observation_passes_a_queued_writer_that_ordinary_reads_wait_for",
+        "boundary/tests/boundary.rs::an_admission_is_not_starved_by_overlapping_reentrant_ordinary_sections",
+        "boundary/tests/boundary.rs::nested_reads_never_queue_behind_writers_they_hold_back",
+        "boundary/tests/lock_holders.rs::a_partition_wait_names_its_exclusive_holder",
+        "boundary/tests/lock_holders.rs::a_partition_wait_names_its_shared_holders",
+        "boundary/tests/lock_holders.rs::a_section_held_past_its_threshold_reports_its_label_and_duration",
         "driver/file/task_bundle/bundle_io/tests/jsonl.rs::append_under_symlinked_bundle_dir_leaves_target_directory_untouched",
         "driver/file/task_bundle/bundle_io/tests/write.rs::interrupted_bundle_publish_never_exposes_partial_final_directory",
         "driver/sqlite/authority/schema/tests/schema.rs::newer_authority_schemas_keep_safe_writers_or_hold_reads_or_refuse",

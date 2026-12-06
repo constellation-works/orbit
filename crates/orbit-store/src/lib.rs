@@ -13,6 +13,7 @@
 )]
 
 mod boundary;
+mod claim;
 pub mod contract;
 mod driver;
 mod file_store;
@@ -66,8 +67,8 @@ pub mod recovery_authority {
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
 pub mod test_support {
-    pub use crate::boundary::coordination::fallback_hook::with_repair_owner_fallback_elapsed;
-    pub use crate::boundary::coordination::task_write_hold_hook::with_task_commit_write_hold;
+    pub use crate::boundary::task_write_hold_hook::with_task_commit_write_hold;
+    pub use crate::claim::fallback_hook::with_repair_owner_fallback_elapsed;
     pub use crate::repository::recovery_authority::seed_legacy_authority_certificate;
     pub use crate::repository::task_bundle::lock_timeout_hook::with_task_commit_lock_timeout;
 
@@ -147,7 +148,8 @@ pub mod test_support {
 
 use chrono::{DateTime, Utc};
 
-pub use boundary::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
+pub use boundary::TaskCommitBoundary;
+pub use claim::{AdmissionCall, TaskCoordination, admission_refusal};
 pub use contract::incident::{
     CauseBasis, DOCTOR_FINDINGS_MESSAGE_PREFIX, FailureClass, FailureIncident,
     FailureIncidentQuery, FailureIncidentReport, IncidentCause, IncidentEventRef,

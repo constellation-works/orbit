@@ -14,11 +14,11 @@ its reservation in the host store database. Anything that must publish all of th
 independently committed writes, and cannot roll an already-published `task.yaml` back. The
 boundary makes the decision in one place and replays everything else from it.
 
-Implementation: `crates/orbit-store/src/boundary/coordination/` (protocol, serialization,
-recovery) over `crates/orbit-store/src/repository/task_commit_journal.rs`, `task_coordination.rs` and `executor_census.rs` (the SQL). Bundle storage, registry bindings and index selection live in
+Implementation: `crates/orbit-store/src/boundary/` (protocol, serialization, recovery), with
+the execution-claim rules in `crates/orbit-store/src/claim/`, over `crates/orbit-store/src/repository/task_commit_journal.rs`, `task_coordination.rs` and `executor_census.rs` (the SQL). Bundle storage, registry bindings and index selection live in
 `crates/orbit-store/src/repository/task_bundle/`. The bundle file format lives in
 `crates/orbit-store/src/driver/file/task_bundle/`. Claimed and ordinary artifact writes share the
-evidence helpers in `boundary/coordination/lifecycle/evidence.rs`. Bulk task import, restore and
+evidence helpers in `crates/orbit-store/src/claim/lifecycle/evidence.rs`. Bulk task import, restore and
 reindex live in `crates/orbit-store/src/migrate/task/`. The task record as a caller holds it,
 `TaskV2Store` with its document, history, artifact and reservation repositories, lives in
 `crates/orbit-store/src/task/` above the boundary; the reservation SQL stays in

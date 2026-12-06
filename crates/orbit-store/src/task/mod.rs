@@ -44,7 +44,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::boundary::coordination::TaskCommitBoundary;
+use crate::boundary::TaskCommitBoundary;
 use crate::contract::{
     RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
     TaskHistoryUpdateParams,

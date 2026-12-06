@@ -9,7 +9,7 @@ use super::TaskCommitBoundary;
 use super::admission::canonical_footprint;
 use crate::repository::task_reservation::notices::LeaseOverlapNotice;
 
-pub(super) struct TaskLeaseNotice {
+pub(crate) struct TaskLeaseNotice {
     orbit_dir: String,
     workspace_id: String,
     task_id: String,
@@ -18,7 +18,7 @@ pub(super) struct TaskLeaseNotice {
 }
 
 impl TaskLeaseNotice {
-    pub(super) fn lease_overlap_event(&self) -> LeaseOverlapNotice<'_> {
+    pub(crate) fn lease_overlap_event(&self) -> LeaseOverlapNotice<'_> {
         LeaseOverlapNotice {
             orbit_dir: &self.orbit_dir,
             workspace_id: Some(&self.workspace_id),
@@ -33,7 +33,7 @@ impl TaskLeaseNotice {
 }
 
 impl TaskCommitBoundary {
-    pub(super) fn task_lease_notice(
+    pub(crate) fn task_lease_notice(
         &self,
         envelope: &TaskEnvelopeV2,
     ) -> Result<Option<TaskLeaseNotice>, OrbitError> {

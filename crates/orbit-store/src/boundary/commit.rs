@@ -123,57 +123,6 @@ impl TaskCommitBoundary {
         self.recover_in(Section::here("recovery"))
     }
 
-    fn recover_in(&self, section: Section) -> Result<(), OrbitError> {
-        self.shared(&self.host_lock_target(), section, || {
-            self.recover_locked(section)
-        })
-    }
-
-    fn recover_locked(&self, section: Section) -> Result<(), OrbitError> {
-        self.exclusive(&self.lock_target(), section, || {
-            let _depth = BoundaryDepth::enter(&self.partition_dir);
-            for record in self
-                .store
-                .unsettled_task_commit_journal(&self.workspace_id)?
-            {
-                // A committer that still holds its lease is applying after
-                // its own section, and settles its row itself.
-                if probe_file_lock(&self.commit_lease(&record.task_id)?)? == FileLockProbe::Held {
-                    continue;
-                }
-                match record.state {
-                    TaskCommitJournalState::Prepared => {
-                        self.store.abort_task_commit_journal(&record.journal_id)?;
-                    }
-                    TaskCommitJournalState::Committed => {
-                        let intent: TaskCommitIntent = serde_json::from_str(&record.intent_json)
-                            .map_err(|error| {
-                                OrbitError::Store(format!(
-                                    "task commit journal '{}' carries an unreadable intent: {error}",
-                                    record.journal_id
-                                ))
-                            })?;
-                        // A committer that released its lease after this
-                        // listing has applied its row; replay only one still
-                        // committed under the bundle lock.
-                        self.bundle_store
-                            .with_bundle_replay_lock(&intent.task_id, || {
-                                match self.store.task_commit_journal_state(&record.journal_id)? {
-                                    Some(TaskCommitJournalState::Committed) => {
-                                        self.apply_committed(&record.journal_id, &intent)
-                                    }
-                                    _ => Ok(()),
-                                }
-                            })?;
-                    }
-                    TaskCommitJournalState::Applied | TaskCommitJournalState::Aborted => {}
-                }
-            }
-            self.clear_dead_commit_leases()?;
-            self.clear_pending_marker()
-        })
-    }
-
     pub(super) fn commit_locked(
         &self,
         params: &TaskCoordinationCommitParams,
@@ -198,7 +147,7 @@ impl TaskCommitBoundary {
         )
     }
 
-    pub(super) fn commit_locked_effects(
+    pub(crate) fn commit_locked_effects(
         &self,
         params: &TaskCoordinationCommitParams,
         make_rows: &mut impl FnMut(
@@ -336,6 +285,119 @@ impl TaskCommitBoundary {
         }
     }
 
+    /// Roll a committed decision onto the bundle. Idempotent: the recorded
+    /// pre-apply length makes a repeat run produce the same bytes as the
+    /// first, whether the first appended nothing, part of a row, or all of
+    /// them. Caller holds the task's bundle lock.
+    pub(super) fn apply_committed(
+        &self,
+        journal_id: &str,
+        intent: &TaskCommitIntent,
+    ) -> Result<(), OrbitError> {
+        if !(1..=COMMIT_INTENT_SCHEMA_VERSION).contains(&intent.schema_version) {
+            return Err(OrbitError::Store(format!(
+                "task commit journal '{journal_id}' uses unsupported intent schema {}",
+                intent.schema_version
+            )));
+        }
+        let bundle_dir = self.bundle_store.bundle_path(&intent.task_id)?;
+        validate_log_bound(
+            &bundle_dir.join(TASK_EVENTS_FILE_NAME),
+            intent.events_len,
+            "task commit journal",
+        )?;
+        if let Some(len) = intent.evidence.comments_len {
+            validate_log_bound(
+                &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+                len,
+                "task commit journal",
+            )?;
+        }
+        self.apply_events(intent)?;
+        self.record_task_lease_overlaps(&intent.envelope)?;
+        self.apply_claim_evidence(intent)?;
+        self.bundle_store
+            .rewrite_envelope(&intent.task_id, &intent.envelope)?;
+        self.store.finish_task_commit_journal(journal_id)?;
+        if let Err(error) = self
+            .registry
+            .replace_task_index(&self.workspace_id, &intent.envelope)
+        {
+            orbit_common::tracing::warn!(
+                target: "orbit.store.task_commit",
+                task_id = %intent.task_id,
+                workspace_id = %self.workspace_id,
+                error = %error,
+                "task commit was published but the generated task index update failed",
+            );
+        }
+        Ok(())
+    }
+
+    /// Truncate the history to its pre-apply length and append the intent's
+    /// rows.
+    pub(super) fn apply_events(&self, intent: &TaskCommitIntent) -> Result<(), OrbitError> {
+        let bundle_dir = self.bundle_store.bundle_path(&intent.task_id)?;
+        truncate_jsonl_file(&bundle_dir.join(TASK_EVENTS_FILE_NAME), intent.events_len)?;
+        self.bundle_store
+            .append_events(&intent.task_id, &intent.events)
+    }
+
+    pub(super) fn pending_marker_path(&self) -> PathBuf {
+        self.partition_dir.join(PENDING_MARKER_FILE)
+    }
+
+    fn recover_in(&self, section: Section) -> Result<(), OrbitError> {
+        self.shared(&self.host_lock_target(), section, || {
+            self.recover_locked(section)
+        })
+    }
+
+    fn recover_locked(&self, section: Section) -> Result<(), OrbitError> {
+        self.exclusive(&self.lock_target(), section, || {
+            let _depth = BoundaryDepth::enter(&self.partition_dir);
+            for record in self
+                .store
+                .unsettled_task_commit_journal(&self.workspace_id)?
+            {
+                // A committer that still holds its lease is applying after
+                // its own section, and settles its row itself.
+                if probe_file_lock(&self.commit_lease(&record.task_id)?)? == FileLockProbe::Held {
+                    continue;
+                }
+                match record.state {
+                    TaskCommitJournalState::Prepared => {
+                        self.store.abort_task_commit_journal(&record.journal_id)?;
+                    }
+                    TaskCommitJournalState::Committed => {
+                        let intent: TaskCommitIntent = serde_json::from_str(&record.intent_json)
+                            .map_err(|error| {
+                                OrbitError::Store(format!(
+                                    "task commit journal '{}' carries an unreadable intent: {error}",
+                                    record.journal_id
+                                ))
+                            })?;
+                        // A committer that released its lease after this
+                        // listing has applied its row; replay only one still
+                        // committed under the bundle lock.
+                        self.bundle_store
+                            .with_bundle_replay_lock(&intent.task_id, || {
+                                match self.store.task_commit_journal_state(&record.journal_id)? {
+                                    Some(TaskCommitJournalState::Committed) => {
+                                        self.apply_committed(&record.journal_id, &intent)
+                                    }
+                                    _ => Ok(()),
+                                }
+                            })?;
+                    }
+                    TaskCommitJournalState::Applied | TaskCommitJournalState::Aborted => {}
+                }
+            }
+            self.clear_dead_commit_leases()?;
+            self.clear_pending_marker()
+        })
+    }
+
     /// Derive the bundle-side half of the commit from the state read under
     /// the boundary.
     fn build_intent(
@@ -461,64 +523,6 @@ impl TaskCommitBoundary {
         Ok(())
     }
 
-    /// Roll a committed decision onto the bundle. Idempotent: the recorded
-    /// pre-apply length makes a repeat run produce the same bytes as the
-    /// first, whether the first appended nothing, part of a row, or all of
-    /// them. Caller holds the task's bundle lock.
-    pub(super) fn apply_committed(
-        &self,
-        journal_id: &str,
-        intent: &TaskCommitIntent,
-    ) -> Result<(), OrbitError> {
-        if !(1..=COMMIT_INTENT_SCHEMA_VERSION).contains(&intent.schema_version) {
-            return Err(OrbitError::Store(format!(
-                "task commit journal '{journal_id}' uses unsupported intent schema {}",
-                intent.schema_version
-            )));
-        }
-        let bundle_dir = self.bundle_store.bundle_path(&intent.task_id)?;
-        validate_log_bound(
-            &bundle_dir.join(TASK_EVENTS_FILE_NAME),
-            intent.events_len,
-            "task commit journal",
-        )?;
-        if let Some(len) = intent.evidence.comments_len {
-            validate_log_bound(
-                &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
-                len,
-                "task commit journal",
-            )?;
-        }
-        self.apply_events(intent)?;
-        self.record_task_lease_overlaps(&intent.envelope)?;
-        self.apply_claim_evidence(intent)?;
-        self.bundle_store
-            .rewrite_envelope(&intent.task_id, &intent.envelope)?;
-        self.store.finish_task_commit_journal(journal_id)?;
-        if let Err(error) = self
-            .registry
-            .replace_task_index(&self.workspace_id, &intent.envelope)
-        {
-            orbit_common::tracing::warn!(
-                target: "orbit.store.task_commit",
-                task_id = %intent.task_id,
-                workspace_id = %self.workspace_id,
-                error = %error,
-                "task commit was published but the generated task index update failed",
-            );
-        }
-        Ok(())
-    }
-
-    /// Truncate the history to its pre-apply length and append the intent's
-    /// rows.
-    pub(super) fn apply_events(&self, intent: &TaskCommitIntent) -> Result<(), OrbitError> {
-        let bundle_dir = self.bundle_store.bundle_path(&intent.task_id)?;
-        truncate_jsonl_file(&bundle_dir.join(TASK_EVENTS_FILE_NAME), intent.events_len)?;
-        self.bundle_store
-            .append_events(&intent.task_id, &intent.events)
-    }
-
     /// Abandon an undecided commit. Nothing on the bundle changed, so this
     /// only has to retire the journal row and the lease; failing here leaves
     /// the lease dead and the bundle closed until recovery succeeds.
@@ -537,10 +541,6 @@ impl TaskCommitBoundary {
             .bundle_path(task_id)?
             .join(TASK_EVENTS_FILE_NAME);
         jsonl_valid_prefix_len(&path)
-    }
-
-    pub(super) fn pending_marker_path(&self) -> PathBuf {
-        self.partition_dir.join(PENDING_MARKER_FILE)
     }
 
     fn clear_pending_marker(&self) -> Result<(), OrbitError> {

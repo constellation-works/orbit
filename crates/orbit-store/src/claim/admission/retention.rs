@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::super::Section;
 use super::{RECEIPT_KIND, StoredReceipt, TaskCommitBoundary, digest};
-use crate::boundary::coordination::lifecycle::codec;
+use crate::claim::lifecycle::codec;
 use crate::contract::{AdmissionReceiptMaintenance, AdmissionReceiptStorage, ExecutionClaimPhase};
 
 impl TaskCommitBoundary {

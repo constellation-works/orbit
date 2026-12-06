@@ -6,8 +6,8 @@ use rusqlite::Connection;
 use std::time::Duration;
 
 use super::claim_section::Owner;
-use crate::boundary::coordination::CLAIM;
-use crate::boundary::coordination::{claim_decodes, reset_claim_decodes};
+use crate::claim::CLAIM;
+use crate::claim::{claim_decodes, reset_claim_decodes};
 use crate::contract::*;
 use crate::repository::task_coordination::CLAIM_ROWS_FOR_TASK_SQL;
 

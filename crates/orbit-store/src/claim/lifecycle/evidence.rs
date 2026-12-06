@@ -28,7 +28,7 @@ use crate::repository::task_bundle::{
 impl TaskCommitBoundary {
     /// Measure the failure's committed task, while its bundle is still locked,
     /// and stamp the receipt rows written by that same journal transaction.
-    pub(in super::super) fn stamp_failure_revision(
+    pub(crate) fn stamp_failure_revision(
         &self,
         rows: &mut [crate::contract::TaskCoordinationRow],
         bundle: &TaskBundleV2,
@@ -63,7 +63,7 @@ impl TaskCommitBoundary {
         Ok(())
     }
 
-    pub(in super::super) fn prepare_claim_evidence(
+    pub(crate) fn prepare_claim_evidence(
         &self,
         intent: &mut TaskCommitIntent,
         bundle: &TaskBundleV2,
@@ -337,10 +337,7 @@ impl TaskCommitBoundary {
         Ok(())
     }
 
-    pub(in super::super) fn apply_claim_evidence(
-        &self,
-        intent: &TaskCommitIntent,
-    ) -> Result<(), OrbitError> {
+    pub(crate) fn apply_claim_evidence(&self, intent: &TaskCommitIntent) -> Result<(), OrbitError> {
         let id = &intent.task_id;
         let root = self.bundle_store.bundle_path(id)?;
         if let Some(plan) = &intent.evidence.plan {

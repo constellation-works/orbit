@@ -4,7 +4,7 @@ use orbit_types::task::TaskStatus;
 use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, STATE};
 use super::super::{ClaimAuthority, decode, invalid};
-use crate::boundary::coordination::lifecycle::decode_pulled_by;
+use crate::claim::lifecycle::decode_pulled_by;
 use crate::contract::*;
 use crate::repository::task_bundle::TaskBundleV2;
 

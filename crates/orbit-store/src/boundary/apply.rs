@@ -91,6 +91,13 @@ impl Drop for ApplyScope {
 }
 
 impl TaskCommitBoundary {
+    pub(super) fn release_commit_lease(lease: LeaseFile) -> Result<(), OrbitError> {
+        let path = lease.path().to_path_buf();
+        lease
+            .release()
+            .map_err(|error| OrbitError::from_write_io(&path, error))
+    }
+
     /// Hand a decided commit to this thread's outermost admission section, or
     /// apply it now outside one.
     pub(super) fn defer_apply(&self, apply: DeferredApply) -> Result<(), OrbitError> {
@@ -113,7 +120,7 @@ impl TaskCommitBoundary {
 
     /// Apply this thread's queued commit of `task_id`, so a later commit of
     /// the task in the same section builds on its bundle.
-    pub(super) fn flush_deferred_apply(&self, task_id: &str) -> Result<(), OrbitError> {
+    pub(crate) fn flush_deferred_apply(&self, task_id: &str) -> Result<(), OrbitError> {
         let queued = DEFERRED.with(|frames| {
             let mut frames = frames.borrow_mut();
             let frame = frames
@@ -127,6 +134,90 @@ impl TaskCommitBoundary {
             Some(frame.applies.remove(index))
         });
         queued.map_or(Ok(()), |apply| self.apply_deferred(apply))
+    }
+
+    /// Name this task's commit lease, locked by this process, before its
+    /// commit prepares.
+    pub(super) fn take_commit_lease(&self, task_id: &str) -> Result<LeaseFile, OrbitError> {
+        let path = self.commit_lease(task_id)?;
+        LeaseFile::acquire(&path).map_err(|error| OrbitError::from_write_io(&path, error))
+    }
+
+    pub(super) fn commit_lease(&self, task_id: &str) -> Result<PathBuf, OrbitError> {
+        commit_lease_path(&self.bundle_store.bundle_path(task_id)?).ok_or_else(|| {
+            OrbitError::Store(format!(
+                "task '{task_id}' has no partition for its commit lease"
+            ))
+        })
+    }
+
+    /// Replay any unsettled commit no live committer holds the lease of.
+    ///
+    /// A lease is not durable, so a host crash can lose one whose decision
+    /// survived, and then nothing in the partition says the commit is owed.
+    /// Every process opens its boundary before it reads the partition, so
+    /// checking the journal here settles such a commit after the restart.
+    pub(super) fn recover_unowned_commits(&self) -> Result<(), OrbitError> {
+        if BoundaryDepth::active(&self.partition_dir) {
+            return Ok(());
+        }
+        if self.has_unowned_unsettled_commit()? {
+            return self.recover();
+        }
+        Ok(())
+    }
+
+    /// Whether an unsettled journal row's lease nobody holds: its committer
+    /// is gone, whether it left a dead lease file or a host crash lost the
+    /// lease's (unsynced) name while its decision survived.
+    pub(super) fn has_unowned_unsettled_commit(&self) -> Result<bool, OrbitError> {
+        for record in self
+            .store
+            .unsettled_task_commit_journal(&self.workspace_id)?
+        {
+            if probe_file_lock(&self.commit_lease(&record.task_id)?)? != FileLockProbe::Held {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a commit in this partition was interrupted: a lease its dead
+    /// committer left, the pending marker older versions held for the
+    /// whole of a commit, or an unsettled journal row whose lease nobody
+    /// holds (including one whose lease name a host crash lost).
+    pub(crate) fn interrupted_commit(&self) -> Result<bool, OrbitError> {
+        if self.dead_commit_lease()? || self.pending_marker_path().try_exists()? {
+            return Ok(true);
+        }
+        self.has_unowned_unsettled_commit()
+    }
+
+    /// Whether any task's commit lease outlived its committer. Staged leases
+    /// (dot-prefixed) never carry a decision; recovery clears them.
+    pub(super) fn dead_commit_lease(&self) -> Result<bool, OrbitError> {
+        for path in self.commit_leases()? {
+            let staged = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_none_or(|name| name.starts_with('.'));
+            if !staged && probe_file_lock(&path)? == FileLockProbe::Free {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Remove every lease nobody holds. Caller holds the partition
+    /// exclusively, so no committer is naming a new one.
+    pub(super) fn clear_dead_commit_leases(&self) -> Result<(), OrbitError> {
+        for path in self.commit_leases()? {
+            if probe_file_lock(&path)? == FileLockProbe::Free {
+                remove_path_if_exists(&path)
+                    .map_err(|error| OrbitError::from_write_io(&path, error))?;
+            }
+        }
+        Ok(())
     }
 
     fn apply_deferred(&self, apply: DeferredApply) -> Result<(), OrbitError> {
@@ -171,97 +262,6 @@ impl TaskCommitBoundary {
         Err(OrbitError::Store(
             "simulated crash before the commit finished applying".into(),
         ))
-    }
-
-    /// Name this task's commit lease, locked by this process, before its
-    /// commit prepares.
-    pub(super) fn take_commit_lease(&self, task_id: &str) -> Result<LeaseFile, OrbitError> {
-        let path = self.commit_lease(task_id)?;
-        LeaseFile::acquire(&path).map_err(|error| OrbitError::from_write_io(&path, error))
-    }
-
-    pub(super) fn commit_lease(&self, task_id: &str) -> Result<PathBuf, OrbitError> {
-        commit_lease_path(&self.bundle_store.bundle_path(task_id)?).ok_or_else(|| {
-            OrbitError::Store(format!(
-                "task '{task_id}' has no partition for its commit lease"
-            ))
-        })
-    }
-
-    pub(super) fn release_commit_lease(lease: LeaseFile) -> Result<(), OrbitError> {
-        let path = lease.path().to_path_buf();
-        lease
-            .release()
-            .map_err(|error| OrbitError::from_write_io(&path, error))
-    }
-
-    /// Replay any unsettled commit no live committer holds the lease of.
-    ///
-    /// A lease is not durable, so a host crash can lose one whose decision
-    /// survived, and then nothing in the partition says the commit is owed.
-    /// Every process opens its boundary before it reads the partition, so
-    /// checking the journal here settles such a commit after the restart.
-    pub(super) fn recover_unowned_commits(&self) -> Result<(), OrbitError> {
-        if BoundaryDepth::active(&self.partition_dir) {
-            return Ok(());
-        }
-        if self.has_unowned_unsettled_commit()? {
-            return self.recover();
-        }
-        Ok(())
-    }
-
-    /// Whether an unsettled journal row's lease nobody holds: its committer
-    /// is gone, whether it left a dead lease file or a host crash lost the
-    /// lease's (unsynced) name while its decision survived.
-    pub(super) fn has_unowned_unsettled_commit(&self) -> Result<bool, OrbitError> {
-        for record in self
-            .store
-            .unsettled_task_commit_journal(&self.workspace_id)?
-        {
-            if probe_file_lock(&self.commit_lease(&record.task_id)?)? != FileLockProbe::Held {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Whether a commit in this partition was interrupted: a lease its dead
-    /// committer left, the pending marker older versions held for the
-    /// whole of a commit, or an unsettled journal row whose lease nobody
-    /// holds (including one whose lease name a host crash lost).
-    pub(super) fn interrupted_commit(&self) -> Result<bool, OrbitError> {
-        if self.dead_commit_lease()? || self.pending_marker_path().try_exists()? {
-            return Ok(true);
-        }
-        self.has_unowned_unsettled_commit()
-    }
-
-    /// Whether any task's commit lease outlived its committer. Staged leases
-    /// (dot-prefixed) never carry a decision; recovery clears them.
-    pub(super) fn dead_commit_lease(&self) -> Result<bool, OrbitError> {
-        for path in self.commit_leases()? {
-            let staged = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_none_or(|name| name.starts_with('.'));
-            if !staged && probe_file_lock(&path)? == FileLockProbe::Free {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// Remove every lease nobody holds. Caller holds the partition
-    /// exclusively, so no committer is naming a new one.
-    pub(super) fn clear_dead_commit_leases(&self) -> Result<(), OrbitError> {
-        for path in self.commit_leases()? {
-            if probe_file_lock(&path)? == FileLockProbe::Free {
-                remove_path_if_exists(&path)
-                    .map_err(|error| OrbitError::from_write_io(&path, error))?;
-            }
-        }
-        Ok(())
     }
 
     fn commit_leases(&self) -> Result<Vec<PathBuf>, OrbitError> {

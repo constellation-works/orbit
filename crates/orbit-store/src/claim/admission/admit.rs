@@ -11,8 +11,8 @@ use super::{
     ADMISSION_RESERVATION_TTL_SECONDS, AdmissionCall, RECEIPT_KIND, StoredReceipt,
     admission_refusal, digest, receipt_key,
 };
-use crate::boundary::coordination::lifecycle::{codec, fresh_offer_history};
-use crate::boundary::coordination::selection::{AdmissionSnapshot, DependencyReach, Screen};
+use crate::claim::lifecycle::{codec, fresh_offer_history};
+use crate::claim::selection::{AdmissionSnapshot, DependencyReach, Screen};
 use crate::contract::*;
 use crate::repository::task_bundle::{
     task_comment_from_row, task_from_bundle, task_history_from_events,
@@ -99,7 +99,7 @@ impl TaskCommitBoundary {
             .ok_or_else(|| OrbitError::Store("a host-wide admission refused a dependency".into()))
     }
 
-    pub(in crate::boundary::coordination) fn admission_claim_id(
+    pub(in crate::claim) fn admission_claim_id(
         &self,
         receipt_key: &str,
     ) -> Result<String, OrbitError> {
@@ -109,7 +109,7 @@ impl TaskCommitBoundary {
         ))
     }
 
-    pub(in crate::boundary::coordination) fn admission_reservation_params(
+    pub(in crate::claim) fn admission_reservation_params(
         &self,
         orbit_dir: &Path,
         task_id: &str,
@@ -399,20 +399,20 @@ impl TaskCommitBoundary {
     }
 }
 
-pub(in crate::boundary::coordination) struct ClaimReceiptRowsInput<'a> {
-    pub(in crate::boundary::coordination) identity: &'a AdmissionIdentity,
-    pub(in crate::boundary::coordination) request: &'a AdmissionRequest,
-    pub(in crate::boundary::coordination) task: &'a Task,
-    pub(in crate::boundary::coordination) footprint: &'a [String],
-    pub(in crate::boundary::coordination) receipt: &'a AdmissionReceipt,
-    pub(in crate::boundary::coordination) receipt_key: &'a str,
-    pub(in crate::boundary::coordination) claim_id: &'a str,
-    pub(in crate::boundary::coordination) repair: Option<&'a ClaimRepair>,
-    pub(in crate::boundary::coordination) resume_candidate: Option<&'a ClaimCandidateRef>,
-    pub(in crate::boundary::coordination) affinity: Option<AdmissionAffinity>,
+pub(in crate::claim) struct ClaimReceiptRowsInput<'a> {
+    pub(in crate::claim) identity: &'a AdmissionIdentity,
+    pub(in crate::claim) request: &'a AdmissionRequest,
+    pub(in crate::claim) task: &'a Task,
+    pub(in crate::claim) footprint: &'a [String],
+    pub(in crate::claim) receipt: &'a AdmissionReceipt,
+    pub(in crate::claim) receipt_key: &'a str,
+    pub(in crate::claim) claim_id: &'a str,
+    pub(in crate::claim) repair: Option<&'a ClaimRepair>,
+    pub(in crate::claim) resume_candidate: Option<&'a ClaimCandidateRef>,
+    pub(in crate::claim) affinity: Option<AdmissionAffinity>,
 }
 
-pub(in crate::boundary::coordination) fn admission_placeholder_rows(
+pub(in crate::claim) fn admission_placeholder_rows(
     receipt_key: &str,
     claim_id: &str,
 ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {
@@ -422,7 +422,7 @@ pub(in crate::boundary::coordination) fn admission_placeholder_rows(
     ])
 }
 
-pub(in crate::boundary::coordination) fn build_claim_receipt_rows(
+pub(in crate::claim) fn build_claim_receipt_rows(
     input: &ClaimReceiptRowsInput<'_>,
     reservation: Option<&TaskReservationReserveResult>,
 ) -> Result<Vec<TaskCoordinationRow>, OrbitError> {

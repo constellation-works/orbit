@@ -7,7 +7,8 @@ use super::{
     TaskReservationRepository, TaskV2Store,
 };
 use crate::Store;
-use crate::boundary::{TaskCommitBoundary, TaskCoordination};
+use crate::boundary::TaskCommitBoundary;
+use crate::claim::TaskCoordination;
 use crate::repository::task_index::TaskRegistryStore;
 
 pub struct WorkspaceTaskBackends {

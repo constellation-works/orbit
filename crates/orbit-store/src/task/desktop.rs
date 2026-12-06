@@ -3,7 +3,7 @@
 use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 
 use super::*;
-use crate::boundary::coordination::active_claim_reason;
+use crate::claim::active_claim_reason;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use crate::driver::file::task_bundle::PendingWriteGuard;
 

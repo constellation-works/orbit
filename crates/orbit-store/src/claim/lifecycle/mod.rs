@@ -10,14 +10,14 @@ mod releases;
 mod retention;
 mod steering;
 
-use orbit_types::task::{ArtifactManifestV2, TaskCommentRowV2, TaskStatus};
+use orbit_types::task::TaskStatus;
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{ClaimInspection, ClaimMutationResult, ExecutionClaim, TaskCoordinationRow};
 use crate::repository::task_bundle::TaskBundleV2;
 
 #[cfg(test)]
-pub(super) use codec::STATE_DECODES;
+pub(crate) use codec::STATE_DECODES;
 pub(super) use codec::{CLAIM, STATE, decode, decode_state, encode, invalid, row};
 pub(crate) use evidence::{coverage_witness, reject_reserved_artifact, review_report_history};
 pub(super) use releases::{DrainReleases, fresh_offer_history};
@@ -26,17 +26,6 @@ pub(super) use releases::{DrainReleases, fresh_offer_history};
 struct MutationReceipt {
     input: String,
     result: ClaimMutationResult,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(super) struct EvidenceIntent {
-    summary: Option<String>,
-    #[serde(default)]
-    plan: Option<String>,
-    pub(super) comments_len: Option<u64>,
-    comments: Vec<TaskCommentRowV2>,
-    artifacts: Vec<orbit_types::task::TaskArtifact>,
-    manifest: Option<ArtifactManifestV2>,
 }
 
 /// What [`super::TaskCommitBoundary::claim_authority`] established about a claim.
