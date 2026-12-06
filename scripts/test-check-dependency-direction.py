@@ -2311,6 +2311,39 @@ class RelativeImportTests(unittest.TestCase):
             with self.subTest(relative=relative):
                 self.check_rows([(relative, source)], rejected=True, base=store)
 
+    def test_task_store_and_boundary_root_exports_are_directional(self):
+        # [ORB-33053] lib.rs re-exports the task store and the commit boundary
+        # at the crate root. Each lower layer refuses the owning module and
+        # that root spelling, grouped or not; legal downward edges stay open.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("contract/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("contract/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("contract/task_grouped.rs", "use crate::{Other, TaskHistoryRepository};\n"),
+            ("driver/file/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("driver/file/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("driver/file/boundary_root.rs", "use crate::TaskCommitBoundary;\n"),
+            ("driver/sqlite/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("driver/sqlite/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("repository/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("repository/task_root.rs", "use crate::TaskV2Store;\n"),
+            ("repository/boundary_path.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+            ("repository/boundary_grouped.rs", "use crate::{Other, AdmissionCall};\n"),
+            ("repository/task_bundle/boundary_root.rs", "use crate::TaskCommitBoundary;\n"),
+            ("repository/task_bundle/boundary_path.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+            ("boundary/task_path.rs", "use crate::task::TaskV2Store;\n"),
+            ("boundary/task_root.rs", "use crate::TaskV2Store;\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/own_task.rs", "use super::task::Probe;\n"),
+            ("driver/file/contract.rs", "use crate::contract::Probe;\n"),
+            ("repository/driver.rs", "use crate::driver::sqlite::Probe;\n"),
+            ("repository/root_store.rs", "use crate::Store;\n"),
+            ("repository/task_bundle/contract.rs", "use crate::contract::Probe;\n"),
+            ("boundary/repository.rs", "use crate::repository::Probe;\n"),
+            ("boundary/driver.rs", "use crate::driver::file::Probe;\n"),
+        ], rejected=False, base=store)
+
     def test_retired_orbit_store_fs_path_is_rejected(self):
         retired = self.root / "crates/orbit-store/src/fs"
         retired.mkdir()
