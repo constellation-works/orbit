@@ -2882,13 +2882,14 @@ def cfg_gates_module(index):
         attribute = tokens[opening + 1:end]
         if attribute[:2] == ["cfg", "("] and attribute not in always_present:
             return True
-        # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the
-        # predicate holds, so an item with any non-trivial inner cfg is absent
-        # from some configuration, even beside a literal `cfg(all())`.
-        if attribute[:2] == ["cfg_attr", "("] and any(
+        # `any()` is false in every configuration, so its attributes are
+        # never applied. Otherwise conservatively treat a non-trivial inner
+        # cfg as capable of removing the item in some configuration.
+        if (attribute[:2] == ["cfg_attr", "("]
+                and attribute[2:6] != ["any", "(", ")", ","] and any(
                 attribute[at:at + 2] == ["cfg", "("]
                 and not any(attribute[at:at + len(gate)] == gate for gate in always_present)
-                for at in range(2, len(attribute))):
+                for at in range(2, len(attribute)))):
             return True
         item_start = opening - 1
     return False
