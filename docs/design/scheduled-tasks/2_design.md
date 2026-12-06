@@ -58,13 +58,28 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     error naming the time. The tool surface has no override.
 - **An operator can override it with an explicit ship.** The CLI
   (`orbit run ship <ids>`) and the dashboard's Ship can submit the task
-  ahead of `not_before` ([ORB-25082]). The override is recorded only after
-  all non-overridable ship checks pass and before the run is submitted; the
-  worker then starts at once. The `schedule_overridden` history event names the
-  operator and scheduled time. Every admission route reads that event, so
-  the override holds for that `not_before` value, including if submission
-  then fails; changing `not_before` reinstates the hold. The CLI's hidden
-  `--ignore-schedule` flag remains a no-op for compatibility.
+  ahead of `not_before` ([ORB-25082]). A named ship applies two kinds of
+  check, and only the first kind refuses the whole request:
+  - **Request-wide checks** run on every named task before anything is
+    recorded. One failure refuses the request and writes no override: the
+    task's status and task-pilot admission holds, host OS,
+    `requires_labels`, the browser kit for a `ui` task, the crew allowlist
+    and the delivery route. The request is also refused when the named
+    preview leaves no dispatchable task.
+  - **Per-task dispatch holds** are the exclusions the named preview applies
+    one task at a time, such as an active task-pilot preparation. The other
+    named tasks still dispatch. The submitter does not consult these
+    exclusions before it records overrides.
+
+  The override is recorded once those checks pass, for each named task that
+  its `not_before` still holds, before the run is submitted; the worker then
+  starts at once. A mixed request can therefore record an override for a
+  held task that the run skips because another named task is dispatchable.
+  The `schedule_overridden` history event names the operator and scheduled
+  time. Every admission route reads that event, so the override holds for
+  that `not_before` value, including if submission then fails; changing
+  `not_before` reinstates the hold. The CLI's hidden `--ignore-schedule` flag
+  remains a no-op for compatibility.
 - **Precision is "at or after", not "at".** The schedule hold lifts on the
   next admission pass after `not_before`.
   Other admission exclusions still apply, and dispatch requires the remaining
@@ -128,9 +143,9 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     (`app/run/pipeline_action/gate/admission.rs`) and worktree
     admission (`admit_task_for_workflow_as_system`, reached from
     `adapter/engine_host/runtime_host/claims.rs`). Tool ship enforces the
-    hold; an operator's CLI or dashboard ship may override it after the
-    non-overridable ship checks pass. A resumed or replayed gate re-checks
-    the hold.
+    hold; an operator's CLI or dashboard ship may override it once the
+    request-wide checks pass, under the rules in [The hold](#the-hold). A
+    resumed or replayed gate re-checks the hold.
     Source repair checks the hold before reserving or readmitting a backlog
     task; a linked replay reconciles its existing run first. An unlinked
     reservation waits until the hold lifts.
@@ -168,6 +183,18 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
   routines.
 - **Calendar honesty.** A consumer that shows only the scheduled time will
   mislead. The started-at time must be shown beside it once known.
+- **A mixed named ship can leave an override the run skipped.** Overrides
+  follow the request-wide checks, not the named preview's per-task holds. A
+  request naming a ready task and a scheduled task under an active
+  task-pilot preparation dispatches only the ready task, yet the held task
+  keeps its `schedule_overridden` event. Once the pilot hold clears,
+  automatic admission honours that event and can start the held task,
+  although the operator's ship never ran it. The race test
+  (`crates/orbit-core/tests/runtime/task_pilot/races.rs`) covers the
+  single-task refusal, not a mixed request's override. Until the submitter
+  records overrides only for tasks the preview dispatches, read
+  `schedule_overridden` as "the operator named this task at that time", not
+  as "the run dispatched it".
 
 ## Phasing
 
