@@ -1270,8 +1270,12 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let before = workspace.pins();
     assert_eq!(before.len(), leaked.len() + 7);
 
-    let lock = orbit_common::fs::routine_sweep_lock::try_acquire_routine_sweep_lock(
-        &workspace.runtime.global_root().join("state"),
+    let lock = orbit_common::fs::io::try_acquire_exclusive_file_lock(
+        &workspace
+            .runtime
+            .global_root()
+            .join("state/routine-sweep.lock"),
+        "routine sweep",
     )
     .unwrap()
     .unwrap();
