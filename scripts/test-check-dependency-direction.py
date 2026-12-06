@@ -38,6 +38,9 @@ GUARD_RUNS_LOCK = threading.Lock()
 # of lists, and `test_deferred_batches_report_as_expected` runs the batches the
 # other cases handed over in few guard runs (see dependency_guard_batches.py).
 DEFERRED = None
+# Bounded wait for the macro-scope fixture compiler (STD-03 §R17, §R22): a
+# stalled rustc must not block the guard assertions or fixture cleanup.
+RUSTC_COMPILE_TIMEOUT_SECONDS = 60
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
@@ -398,11 +401,21 @@ class RelativeImportTests(unittest.TestCase):
             "lib.rs": source,
             "stored/mod.rs": "pub use crate::foundation::Value;\n",
         }):
-            compiled = subprocess.run(
-                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                capture_output=True, text=True,
-            )
+            try:
+                compiled = subprocess.run(
+                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                     "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                    capture_output=True, text=True,
+                    timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
+                )
+            except subprocess.TimeoutExpired as error:
+                # subprocess.run kills and reaps the child before raising, so
+                # the fixture cleanup below still runs.
+                self.fail(
+                    "rustc fixture compile timed out after "
+                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
+                    f"stdout={error.stdout!r} stderr={error.stderr!r}"
+                )
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
             self.assertEqual(result.stderr, "", result.stderr)
