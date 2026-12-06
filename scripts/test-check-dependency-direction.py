@@ -273,6 +273,29 @@ class RelativeImportTests(unittest.TestCase):
                     "stored/probe.rs": "pub use crate::Composed;\n",
                 }, rejected=False, base=runtime)
 
+    def test_runtime_builder_value_alias_does_not_shadow_module_path(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build() {} }\n"
+            "pub mod assembly { pub use crate::base::Binding; }\n"
+            "pub use crate::builder::build as assembly;\n"
+            "pub use crate::assembly::Binding as OwnedBinding;\n"
+            '#[path = "stored/probe.rs"]\npub mod stored;\n'
+        )
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/probe.rs": "pub use crate::OwnedBinding;\n",
+        }):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.

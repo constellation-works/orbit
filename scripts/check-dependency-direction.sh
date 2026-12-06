@@ -2786,6 +2786,7 @@ def use_tree(index, prefix=()):
 
 
 bindings = []
+root_modules = set()
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
 # widen the crate-root builder set. Braces inside a collected crate-root `use`
@@ -2794,6 +2795,8 @@ depth = 0
 index = 0
 while index < len(tokens):
     value = tokens[index]
+    if value == "mod" and depth == 0 and index + 1 < len(tokens):
+        root_modules.add(tokens[index + 1].removeprefix("r#"))
     if value == "use" and depth == 0:
         end = use_tree(index + 1)
         index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
@@ -2805,11 +2808,15 @@ while index < len(tokens):
     index += 1
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.
+# A declared root module occupies the type namespace. A builder function can
+# share its spelling in the value namespace, but cannot make paths through that
+# module builder-owned. The builder module itself is the initial exception.
 names = {"builder"}
 while True:
     previous = len(names)
     for relative, bound in bindings:
-        if relative and relative[0] in names:
+        if (relative and relative[0] in names
+                and (relative[0] == "builder" or relative[0] not in root_modules)):
             if relative[-1] == "*":
                 print("builder glob re-export", file=sys.stderr)
                 sys.exit(1)
