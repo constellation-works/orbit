@@ -341,9 +341,11 @@ The workflow uses three credentials, each for one purpose:
   membership preflight and the Registry GitHub token exchange. Do not
   substitute a personal `gh` credential or the Homebrew TAP token, and never
   paste the PAT into workflow inputs or logs.
-- `GITHUB_TOKEN` is the read-only token Actions issues to each run. The
-  `verify-release` job uses it as the release-lookup credential, to read the
-  published GitHub Release and its tag.
+- `GITHUB_TOKEN` is the read-only token GitHub Actions issues separately to
+  each job. The `verify-release` job uses its token for the GitHub Release and
+  tag lookups. The `publish` job uses its own token when the pinned
+  `actions/checkout` action checks out the verified commit; its `token` input
+  defaults to `github.token`.
 - The short-lived Registry token, issued by the exchange, is the publish
   credential. The publish step uses it and nothing else.
 
