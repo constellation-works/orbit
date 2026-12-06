@@ -1040,6 +1040,13 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     position: absolute;
     inset: calc(-1 * var(--phone-band)) -3px;
   }
+  /* Search open/close keep their 1px frame, so their padding box is 2px
+     shorter than the 34px frame; one extra bleed pixel per side restores the
+     same 44px hitbox the borderless controls get from the band alone. The
+     :is() keeps the IDs so this outranks the shared rule above. */
+  .topbar :is(#phone-search-open, #phone-search-close)::before {
+    inset: calc(-1 * var(--phone-band) - 1px) -3px;
+  }
   .topbar #task-create-open > span { display: none; }
   .topbar :is(button, a):focus-visible { outline-offset: -2px; }
 
