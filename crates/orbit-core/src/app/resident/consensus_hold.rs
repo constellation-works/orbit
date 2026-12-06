@@ -434,8 +434,8 @@ impl ConsensusHold<'_> {
 
     /// Re-check any live configuration setting bindings on `consensus_call`
     /// requests. A changed setting, or a bound workspace that no longer
-    /// resolves, lapses an open or unused approved request, while leaving
-    /// executed or in-doubt requests intact.
+    /// resolves, opens or reads its config, lapses an open or unused approved
+    /// request, while leaving executed or in-doubt requests intact.
     pub(super) fn refresh_setting_bindings(
         &self,
         requests: &mut [DecisionRequest],
@@ -533,7 +533,24 @@ impl ConsensusHold<'_> {
             },
         };
         let roots = ConfigRoots::new(runtime.global_root(), runtime.shared_root());
-        let effective = load_effective_config(runtime.env(), &roots)?;
+        let effective = match load_effective_config(runtime.env(), &roots) {
+            Ok(effective) => effective,
+            // The home workspace's own config is this runtime's to read, so
+            // its error propagates. A bound workspace that opened but whose
+            // live config cannot be read lapses, as one that cannot open does.
+            Err(error) => match &setting.workspace {
+                None => return Err(error),
+                Some(workspace) => {
+                    tracing::warn!(
+                        workspace = %workspace,
+                        key = %setting.key,
+                        error = %error,
+                        "setting binding target workspace config is unreadable"
+                    );
+                    return Ok(Some("setting workspace unavailable".into()));
+                }
+            },
+        };
         let current = effective
             .value_for(&setting.key)
             .filter(|value| !value.is_null());

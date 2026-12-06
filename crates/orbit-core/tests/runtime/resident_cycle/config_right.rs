@@ -268,6 +268,109 @@ fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
 
 #[cfg(unix)]
 #[test]
+fn config_binding_lapses_when_the_target_config_is_unreadable() {
+    use orbit_common::OrbitError;
+    use orbit_types::task::CONSENSUS_CALL_APPROVE;
+    use orbit_types::workflow::ConsensusCallState;
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::config_right::config_binding_lapses_when_the_target_config_is_unreadable",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let (other_id, _other, other_root) = super::friction_update::add_host_workspace(&mut fx);
+    let other_config = other_root.path().join("other/.orbit/config.toml");
+    let home_id = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Config subject");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &watched,
+        &[&home_id, &other_id],
+        &["config"],
+    );
+    let run = fx.cycle_run(&mandate, "resident-unreadable-config");
+    fx.begin_cycle(&run, Utc::now());
+    let other_call = json!({
+        "key": "workflow.default_crew", "value": "\"new\"", "old_value": "\"sol\"",
+        "workspace": other_id, "model": "codex",
+        "consensus": {"reason": "tune", "undo": "restore"}
+    });
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call("orbit.config.set", other_call.clone())
+            .unwrap_err();
+        assert!(error.contains("consensus_held"), "{error}");
+    });
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let id = listed[0].id.clone();
+
+    // The target workspace still opens (the catalog returns the same runtime),
+    // but its live config no longer parses.
+    std::fs::write(&other_config, "[workflow\n").unwrap();
+
+    // Listing lapses the request with a reason instead of failing.
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let call = listed
+        .iter()
+        .find(|request| request.id == id)
+        .and_then(|request| request.consensus_call.as_deref())
+        .unwrap();
+    assert_eq!(call.state, ConsensusCallState::Lapsed);
+    assert_eq!(
+        call.lapse_reason.as_deref(),
+        Some("setting workspace unavailable")
+    );
+
+    // An answer to the lapsed request is a refusal, never an execution error.
+    let error = match task::answer_decision_request_as_human(
+        &fx.runtime,
+        &id,
+        CONSENSUS_CALL_APPROVE,
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a lapsed request takes no answer"),
+    };
+    assert!(
+        matches!(error, OrbitError::DecisionRefused { .. }),
+        "{error}"
+    );
+
+    // A held call on the home workspace is still held, and its request stays
+    // open beside the lapsed one.
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call(
+                "orbit.config.set",
+                json!({
+                    "key": "workflow.default_crew", "value": "\"new\"", "old_value": "\"sol\"",
+                    "workspace": home_id, "model": "codex",
+                    "consensus": {"reason": "tune home", "undo": "restore"}
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("consensus_held"), "{error}");
+    });
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let home = listed
+        .iter()
+        .find(|request| request.id != id)
+        .and_then(|request| request.consensus_call.as_deref())
+        .unwrap();
+    assert_ne!(home.state, ConsensusCallState::Lapsed);
+}
+
+#[cfg(unix)]
+#[test]
 fn config_set_refuses_floor_keys_and_a_changed_old_value() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::config_right::config_set_refuses_floor_keys_and_a_changed_old_value",
