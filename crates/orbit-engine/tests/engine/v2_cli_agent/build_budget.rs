@@ -1,10 +1,12 @@
 //! Real held-slot admission through the public agent dispatch boundary.
+
 use std::io::BufRead;
 use std::process::{Command, Stdio};
 
 use super::*;
 
 struct Holder(std::process::Child);
+
 impl Drop for Holder {
     fn drop(&mut self) {
         let _ = self.0.kill();
