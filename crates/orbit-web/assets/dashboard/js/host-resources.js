@@ -34,13 +34,6 @@ const CPU_UTILIZATION_MEASURE = 'cpu utilization: the share of CPU time across o
 const IO_MEASURE = 'io: the share of the last minute in which every runnable task was stalled on disk I/O (Linux pressure stall, full avg60).';
 const LABELS = { cpu: 'load', memory: 'mem', disk: 'disk', io: 'io' };
 
-/// The resources a host reports, in block order. Disk I/O stall exists only on
-/// hosts with pressure stall information (Linux), so `io` follows the other
-/// three only when the payload carries it.
-export function hostResources(payload) {
-  return payload?.io ? [...RESOURCES, 'io'] : RESOURCES;
-}
-
 /// CPU load as a multiple of online cores ("1.6×"), the unit the rail block
 /// and the Drain card's throttle note state a load reading in. `percent` is
 /// the host API's cpu percent, where 100 means every core is busy. A

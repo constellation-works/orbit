@@ -415,13 +415,6 @@ async function runAction(task, kind, detail, body, btnNode, context, opts = {}) 
 
 const reviewApprovalKey = (task, visit) => `${visit.revision}:${task.id}`;
 
-/// True while an approval of this review task is in progress, from its claim
-/// read through the POST and the refresh. Both the detail's Approve and a row's
-/// Approve check it.
-export function reviewApprovalInFlight(task, visit) {
-  return reviewApprovalsInFlight.has(reviewApprovalKey(task, visit));
-}
-
 /// Take the shared approval guard for this review task and visit. Returns the
 /// release function, or null when an approval already holds it. The holder
 /// releases it once its approval settles, so the other control stays refused
