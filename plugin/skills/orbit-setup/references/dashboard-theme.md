@@ -3,7 +3,7 @@
 The **Theme** control offers three choices: **Dark**, **Light** and **System**.
 Orbit has used two forms of the control:
 
-- **Icon control** (post-v0.57.0 development builds that include the icon-choices change): three icon buttons.
+- **Icon control** (v0.58.0 and later, and post-v0.57.0 development builds that include the icon-choices change): three icon buttons.
   - **Dark** (moon): the default, the dark palette.
   - **Light** (sun): the light palette.
   - **System** (monitor): light or dark, following the operating system's
@@ -17,9 +17,11 @@ Orbit 0.56.0 and later; an older dashboard has no **Theme** control.
 
 ## Find the control
 
-- On builds with the **icon control**, find **Theme** in the dashboard's top
-  bar on wider screens. At phone widths (760 pixels or narrower), choose
-  **More** in the bottom navigation; **Theme** is in the footer of that dialog.
+- On builds with the **icon control** (v0.58.0 and later), find **Theme** in
+  the dashboard's top bar on screens wider than 760 pixels. At 760 pixels or
+  narrower, the control moves out of the top bar into the footer of the
+  **More** dialog: choose **More** in the bottom navigation, then look in that
+  dialog's footer for **Theme**.
 - On builds with the **dropdown**, including v0.56.0, v0.57.0 and development
   builds before the icon-choices change, find **Theme** in the top bar at every
   width.
@@ -27,11 +29,11 @@ Orbit 0.56.0 and later; an older dashboard has no **Theme** control.
 
 ## Which control you have
 
-The icon control has three buttons: **Dark** (moon), **Light** (sun) and
-**System** (monitor). On a phone, open **More** to see them. The dropdown is a
-box labelled **Theme** that shows the current choice — **Dark**, **Light** or
-**System** — and stays in the top bar, including on phones. To confirm in the
-browser's developer console, run
+The icon control (v0.58.0 and later) has three buttons: **Dark** (moon),
+**Light** (sun) and **System** (monitor). On a phone, open **More** and look in
+the dialog's footer. The dropdown is a box labelled **Theme** that shows the
+current choice — **Dark**, **Light** or **System** — and stays in the top bar,
+including on phones. To confirm in the browser's developer console, run
 `document.getElementById("dashboard-theme").tagName`: it prints `"DIV"` for
 the icon control and `"SELECT"` for the dropdown.
 
