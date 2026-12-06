@@ -36,12 +36,16 @@ jobs:
             exit 1
           fi
 
+          # Keep the read-only Actions token out of child environments and argv.
+          # curl reads its Authorization header from the config on stdin.
+          export -n GITHUB_TOKEN
           tag_path="$(jq -rn --arg value "$RELEASE_TAG" '$value | @uri')"
           request_json() {
-            curl --fail --location --silent --show-error \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $GITHUB_TOKEN" \
-              "$1"
+            printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" |
+              curl --fail --location --silent --show-error \
+                --config - \
+                --header "Accept: application/vnd.github+json" \
+                "$1"
           }
 
           release_json="$(request_json "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$tag_path")"
