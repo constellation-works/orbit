@@ -79,6 +79,7 @@ use std::time::Instant;
 use super::super::base::claim::{failure_identities, normalize_output};
 use super::super::build_output::bind_host_output;
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment, default_python_cache_prefix};
+use crate::executor::automation::vcs::baseline::guard::GuardReport;
 use crate::executor::automation::vcs::baseline::{diagnostic, hold_failures};
 
 pub(in crate::executor::automation::vcs) use super::capture::capture;
@@ -141,6 +142,9 @@ pub(in crate::executor::automation::vcs) struct RequiredCommandRun {
     /// Normalized complete diagnostics, independent of bounded log capture.
     /// Absent for passing or identified runs and empty diagnostics; never known red.
     pub(in crate::executor::automation::vcs) diagnostic_fingerprint: Option<String>,
+    /// The guards a failed `make ci-guards` run names as failed, with their
+    /// own first diagnostic lines, for the step error.
+    pub(in crate::executor::automation::vcs) guard_report: Option<GuardReport>,
     /// The timeout allowance in milliseconds the command ran under [ORB-15350].
     pub(in crate::executor::automation::vcs) timeout_ms: u64,
     /// Advisory elapsed and admission evidence; never used to judge a pass.
@@ -265,8 +269,19 @@ impl RequiredCommandRun {
         baseline: &str,
         logs: &str,
     ) -> String {
-        let failures = hold_failures(self.failures.iter().cloned(), &self.output)
-            .describe()
+        // Named guard failures lead with the guard and its own diagnostic:
+        // the output tail is only the last guards' timings.
+        let failures = self
+            .guard_report
+            .as_ref()
+            .filter(|_| self.failures.is_empty())
+            .map(|report| {
+                bounded_validation_text(
+                    &orbit_types::workflow::neutralize_control_plane_markers(&report.describe()),
+                    2048,
+                )
+            })
+            .or_else(|| hold_failures(self.failures.iter().cloned(), &self.output).describe())
             .unwrap_or_else(|| "no failing test named".to_string());
         let command = orbit_types::workflow::neutralize_control_plane_markers(&self.command);
         let baseline = orbit_types::workflow::neutralize_control_plane_markers(baseline);
@@ -630,20 +645,20 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
     let first_failure = infrastructure_failure
         .as_ref()
         .and_then(|_| first_failure_cause(&format!("{}\n{}", outcome.stdout, outcome.stderr)));
+    let guard_report = (!passed)
+        .then(|| GuardReport::parse(command, &outcome.stdout, &outcome.stderr))
+        .flatten();
     let diagnostic_fingerprint = (!passed && failures.is_empty())
-        .then(|| {
-            diagnostic::guard_fingerprint(command, &outcome.stdout, &outcome.stderr).or_else(|| {
-                if command.trim() == "make ci-guards"
-                    && (outcome.stdout.contains("ci-guardrails: FAILED ")
-                        || outcome.stderr.contains("ci-guardrails: FAILED "))
-                {
-                    return None;
-                }
-                diagnostic::diagnostic_fingerprint(
-                    &format!("{}\n{}", outcome.stdout, outcome.stderr),
-                    workspace_path,
-                )
-            })
+        .then(|| match &guard_report {
+            // A named guard failure is compared by its guard names and their
+            // own diagnostics; incomplete evidence has no fingerprint, never
+            // the whole-output hash that successful guards' timings would
+            // vary.
+            Some(report) => report.fingerprint(workspace_path),
+            None => diagnostic::diagnostic_fingerprint(
+                &format!("{}\n{}", outcome.stdout, outcome.stderr),
+                workspace_path,
+            ),
         })
         .flatten();
     let mut output = capture(&outcome.stdout, &outcome.stderr);
@@ -674,6 +689,7 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
         summary,
         failures,
         diagnostic_fingerprint,
+        guard_report,
         timeout_ms,
         timing,
     })

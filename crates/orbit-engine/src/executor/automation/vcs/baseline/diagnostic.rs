@@ -8,87 +8,25 @@ use std::sync::OnceLock;
 use super::super::base::claim::normalize_output;
 use super::super::required::command::VALIDATION_PATH_LINE;
 
-/// The index checker reports this particular failure entirely on stderr. Only
-/// recognize its complete, unambiguous guard record; other named guard
-/// failures remain inconclusive.
-pub(in crate::executor::automation::vcs) fn guard_fingerprint(
-    command: &str,
-    stdout: &str,
-    stderr: &str,
-) -> Option<String> {
-    if command.trim() != "make ci-guards" {
-        return None;
-    }
-    const DETAIL: &str =
-        "error: docs/design/FEATURES.md is stale; run scripts/generate-doc-indexes.sh";
-    const FAILURE: &str = "ci-guardrails: FAILED generate-doc-indexes.sh (exit 1)";
-    let combined = format!("{stdout}\n{stderr}");
-    if combined.to_ascii_lowercase().contains("truncated")
-        || stdout.lines().any(|line| {
-            let lower = line.to_ascii_lowercase();
-            lower.contains("error:") || lower.contains("failed")
-        })
-    {
-        return None;
-    }
-    let mut state = 0;
-    for line in stderr
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        if line == DETAIL {
-            if state != 0 {
-                return None;
-            }
-            state = 1;
-        } else if line == FAILURE {
-            if state != 2 {
-                return None;
-            }
-            state = 3;
-        } else if line.starts_with("ci-guardrails: ") && line.ends_with(" s") {
-            // Per-guard timing is not failure detail.
-            if state == 1 {
-                let time = line
-                    .strip_prefix("ci-guardrails: generate-doc-indexes.sh ")?
-                    .strip_suffix(" s")?;
-                if time.is_empty() || !time.chars().all(|c| c.is_ascii_digit() || c == '.') {
-                    return None;
-                }
-                state = 2;
-            } else if state == 2 {
-                return None;
-            }
-        } else if line.starts_with("make: *** ") && line.ends_with(" Error 1") {
-            // Make's wrapper reports the guardrail script's status.
-            if state != 3 {
-                return None;
-            }
-        } else {
-            let phase = line.strip_prefix("ci-guardrails-phase: ")?;
-            let (name, rest) = phase.split_once(" wall_seconds=")?;
-            let seconds = rest.strip_suffix(" exit=1")?;
-            if state != 3
-                || !matches!(name, "guard-pool" | "repository-guards")
-                || seconds.is_empty()
-                || !seconds.chars().all(|c| c.is_ascii_digit())
-            {
-                return None;
-            }
-        }
-    }
-    (state == 3).then(|| {
-        format!(
-            "diagnostic fingerprint sha256:{}",
-            sha256_hex(format!("{DETAIL}\n{FAILURE}").as_bytes())
-        )
-    })
-}
-
 /// Hash complete, normalized diagnostic lines. Keep this separate from parsed
 /// failures: a fingerprint can establish a hold, never test-only known red.
 pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Option<String> {
+    let mut lines = normalized_lines(output, root)?;
+    if lines.is_empty() {
+        return None;
+    }
+    lines.sort_unstable();
+    Some(format!(
+        "diagnostic fingerprint sha256:{}",
+        sha256_hex(lines.join("\n").as_bytes())
+    ))
+}
+
+/// Output lines with ANSI codes, whitespace runs, workspace and temporary
+/// paths, build progress and elapsed times normalized away, in output order.
+/// `None` when the output marks an omission (so it is incomplete) or the
+/// patterns are unavailable.
+pub(super) fn normalized_lines(output: &str, root: &Path) -> Option<Vec<String>> {
     static PATTERNS: OnceLock<Option<[Regex; 4]>> = OnceLock::new();
     let [temporary, elapsed, progress, omission] = PATTERNS
         .get_or_init(|| {
@@ -143,12 +81,5 @@ pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Opt
             lines.push(line);
         }
     }
-    if lines.is_empty() {
-        return None;
-    }
-    lines.sort_unstable();
-    Some(format!(
-        "diagnostic fingerprint sha256:{}",
-        sha256_hex(lines.join("\n").as_bytes())
-    ))
+    Some(lines)
 }

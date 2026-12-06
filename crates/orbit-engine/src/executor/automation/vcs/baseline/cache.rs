@@ -32,7 +32,9 @@ const CACHE_DIR: &str = "orbit-baseline";
 /// earlier results can contain unrecognized credential boundary fragments.
 /// Version 11 computes named guard fingerprints from complete streams;
 /// older cached fingerprints cannot establish that comparison.
-pub(super) const CACHE_SCHEMA_VERSION: u32 = 11;
+/// Version 12 fingerprints every named guard failure by guard name and its own
+/// diagnostics, not only the stale feature index; earlier fingerprints differ.
+pub(super) const CACHE_SCHEMA_VERSION: u32 = 12;
 
 pub(in super::super) struct CachePaths {
     pub(super) result: PathBuf,
