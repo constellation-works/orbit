@@ -4,8 +4,10 @@
 //! The catalogue is every governed operation ([`GOVERNED_OPERATIONS`]) plus
 //! every builtin tool the operation registry declares. A governed operation
 //! carries its default list as data; a registry tool that is not governed
-//! ships `no_approval`, so every write a resident mandate can perform today
-//! runs unchanged until the operator lists it.
+//! ships `no_approval`, except `orbit.auto_task.add` and
+//! `orbit.auto_task.update`, which ship `leader_approval`. Resident writes
+//! therefore run unchanged until the operator lists them, apart from those
+//! two auto-task writes, which are held for leader approval by default.
 
 use orbit_types::workflow::ConsensusList;
 use std::collections::BTreeMap;
