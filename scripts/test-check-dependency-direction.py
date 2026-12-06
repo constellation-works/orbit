@@ -336,29 +336,30 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_runtime_item_macro_root_alias(self):
         runtime = self.root / "crates/orbit-runtime/src"
-        for opening, closing in (("(", ")"), ("[", "]")):
-            for module in ("builder", "base"):
-                with self.subTest(delimiter=opening, module=module):
-                    source = (
-                        f"pub mod {module} {{ pub struct Value; }}\n"
-                        "macro_rules! export_items { ($item:item) => { $item }; }\n"
-                        f"export_items!{opening}pub use crate::{module} as foundation;{closing};\n"
-                        "pub mod stored;\n"
-                    )
-                    with self.fixture_files(runtime, {
-                        "lib.rs": source,
-                        "stored/mod.rs": "pub use crate::foundation::Value;\n",
-                    }):
-                        compiled = subprocess.run(
-                            ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                             "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                            capture_output=True, text=True,
+        for separator in ("", ";"):
+            for opening, closing in (("(", ")"), ("[", "]")):
+                for module in ("builder", "base"):
+                    with self.subTest(separator=separator, delimiter=opening, module=module):
+                        source = (
+                            f"pub mod {module} {{ pub struct Value; }}\n"
+                            f"macro_rules! export_items {{ ($item:item) => {{ $item }}{separator} }}\n"
+                            f"export_items!{opening}pub use crate::{module} as foundation;{closing};\n"
+                            "pub mod stored;\n"
                         )
-                        self.assertEqual(compiled.returncode, 0, compiled.stderr)
-                        result = self.run_guard()
-                        self.assertEqual(result.returncode, int(module == "builder"), result.stdout + result.stderr)
-                        if module == "builder":
-                            self.assertIn("stored/mod.rs:1", result.stdout)
+                        with self.fixture_files(runtime, {
+                            "lib.rs": source,
+                            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+                        }):
+                            compiled = subprocess.run(
+                                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                                capture_output=True, text=True,
+                            )
+                            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+                            result = self.run_guard()
+                            self.assertEqual(result.returncode, int(module == "builder"), result.stdout + result.stderr)
+                            if module == "builder":
+                                self.assertIn("stored/mod.rs:1", result.stdout)
 
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a

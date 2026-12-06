@@ -2859,14 +2859,15 @@ def cfg_disables_module(index):
 # Recognize the simple item-forwarding macro form without treating arbitrary
 # macro arguments as exports. In particular, `stringify!` does not emit items.
 item_macros = set()
-for cursor in range(len(tokens) - 17):
+for cursor in range(len(tokens) - 16):
     head = tokens[cursor:cursor + 7]
     if head[:2] != ["macro_rules", "!"] or head[3:6] != ["{", "(", "$"]:
         continue
     name, variable = head[2], head[6]
-    if tokens[cursor + 7:cursor + 18] == [
-        ":", "item", ")", "=", ">", "{", "$", variable, "}", ";", "}",
-    ]:
+    if (tokens[cursor + 7:cursor + 16] == [
+            ":", "item", ")", "=", ">", "{", "$", variable, "}",
+        ] and (tokens[cursor + 16:cursor + 17] == ["}"]
+               or tokens[cursor + 16:cursor + 18] == [";", "}"])):
         item_macros.add(name)
 
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
