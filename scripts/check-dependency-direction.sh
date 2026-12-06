@@ -2849,11 +2849,20 @@ bindings = []
 root_modules = set()
 
 
+def strip_raw_identifier(token):
+    # Raw identifiers (`r#any`, `r#cfg`) name the same item as the plain
+    # spelling, so cfg classifiers must compare the stripped form [ORB-33176].
+    return token[2:] if token.startswith("r#") else token
+
+
 def cfg_attribute_gates(attribute):
     # `attribute` holds the tokens between `[` and `]`. Returns True when the
     # attribute can make its item absent from some configuration.
     # A predicate list may end in a comma at any nesting depth, so drop each
     # comma that directly precedes a closing parenthesis before comparing.
+    # Raw identifiers name the same attribute or operator as the plain
+    # spelling, so compare the stripped form.
+    attribute = [strip_raw_identifier(token) for token in attribute]
     attribute = [
         token for at, token in enumerate(attribute)
         if not (token == "," and attribute[at + 1:at + 2] == [")"])]
@@ -2896,7 +2905,7 @@ def cfg_predicate_value(attribute, at=0):
         has_value = True
         if at >= len(attribute):
             return None, at
-        name = attribute[at]
+        name = strip_raw_identifier(attribute[at])
         at += 1
         if attribute[at:at + 1] == ["="]:
             # The string literal after `=` was dropped by the tokenizer.
@@ -2941,9 +2950,11 @@ def cfg_predicate_value(attribute, at=0):
 def applied_cfg_values(attribute):
     # Yield the folded value of every `cfg(..)` the attribute always applies:
     # itself, or the ones inside a `cfg_attr(<always true>, ..)`.
-    if attribute[:2] == ["cfg", "("] and attribute[-1:] == [")"]:
+    # Raw identifiers name the same attribute as the plain spelling.
+    head = [strip_raw_identifier(token) for token in attribute[:2]]
+    if head == ["cfg", "("] and attribute[-1:] == [")"]:
         yield cfg_predicate_value(attribute[2:-1])[0]
-    elif attribute[:2] == ["cfg_attr", "("] and attribute[-1:] == [")"]:
+    elif head == ["cfg_attr", "("] and attribute[-1:] == [")"]:
         inner = attribute[2:-1]
         condition, at = cfg_predicate_value(inner)
         if condition is not True or inner[at:at + 1] != [","]:
