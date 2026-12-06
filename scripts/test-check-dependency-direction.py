@@ -650,6 +650,34 @@ class RelativeImportTests(unittest.TestCase):
             self.check_runtime_macro_scope(
                 prelude + disabled + f"mod live {body}" + call, rejected=True)
 
+    def test_runtime_item_macro_qualified_call_uses_imported_forwarder(self):
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            body = f"pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            with self.subTest(case="root-imported forwarder, self path", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "pub(crate) use emit;\n" + f"self::emit!{opening}" + body,
+                    rejected=True)
+            with self.subTest(case="call before the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"self::emit!{opening}" + body + "pub(crate) use emit;\n",
+                    rejected=True)
+            with self.subTest(case="renamed import of forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "pub(crate) use emit as forward;\n" + f"self::forward!{opening}" + body,
+                    rejected=True)
+            with self.subTest(case="import of stringifier stays legal", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + stringifier + alias + "pub(crate) use emit;\n" + f"self::emit!{opening}" + body,
+                    rejected=False)
+            with self.subTest(case="stringifier shadows forwarder before import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + stringifier + alias + "pub(crate) use emit;\n"
+                    + f"self::emit!{opening}" + body, rejected=False)
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.
