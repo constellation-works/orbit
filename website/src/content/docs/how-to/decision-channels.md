@@ -97,7 +97,6 @@ agent run or plugin callback:
 ```bash
 orbit decision apply-tool allow inventory.apply_decision
 orbit decision apply-tool list
-orbit decision apply-tool revoke inventory.apply_decision
 ```
 
 Use the installed tool's `<namespace>.<verb>` name. It must belong to the
@@ -105,7 +104,7 @@ plugin and be declared mutating, `agent_callable: false`, and
 `mcp_scope: none`. Allowing it is host-local consent to run it when a human
 answers, and is pinned to the installed plugin's manifest digest. A changed
 manifest suspends the consent; inspect the upgrade and allow the tool again to
-consent to the new digest. Revoking consent prevents subsequent applies.
+consent to the new digest.
 
 From the plugin callback, call `orbit.decision.plugin_raise` with input like:
 
@@ -124,6 +123,13 @@ From the plugin callback, call `orbit.decision.plugin_raise` with input like:
     "revision": "v3"
   }
 }
+```
+
+To prevent future answers from admitting an apply with this tool, revoke
+consent on the host:
+
+```bash
+orbit decision apply-tool revoke inventory.apply_decision
 ```
 
 `subject` is a stable plugin object identifier. Optionally supply `task_id` to
@@ -150,15 +156,18 @@ To withdraw the open request, call the same tool with only the subject,
 {"subject": "item-42", "withdraw": true}
 ```
 
-When a human answers, Orbit first checks that the plugin and tool are still
-available and allowed at the request's recorded manifest digest. If that check
-fails, the answer is refused and the request stays open. Otherwise Orbit records
-the answer and a pending apply under the task lock, then releases the lock and
-calls the plugin tool once. The outcome is recorded separately. The answer
-remains final if the apply fails or times out; a timeout has an unknown outcome,
-and Orbit does not retry it. Inspect the request and plugin object before taking
-further action. An upgrade can supersede an existing request, so re-allowing a
-new digest does not authorize an old request at its previous digest.
+When a human answers, Orbit checks that the plugin and tool are still available
+and allowed at the request's recorded manifest digest. If that check fails, the
+answer is refused and the request stays open. Otherwise Orbit records the answer
+and a pending apply under the task lock, then releases the lock and calls the
+plugin tool once. The apply outcome is recorded separately. Revoking consent
+after the answer is admitted does not guarantee that its apply will stop; it may
+still complete. After answering, run `orbit decision show '<request-id>'` to
+check the apply outcome before taking further action. The answer remains final
+if the apply fails or times out; a timeout has an unknown outcome, and Orbit
+does not retry it. Inspect the plugin object before deciding what to do next. An
+upgrade can supersede an existing request, so re-allowing a new digest does not
+authorize an old request at its previous digest.
 
 ## Enable requests in a workspace
 
