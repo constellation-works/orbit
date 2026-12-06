@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "Task/Reservation Commit Boundary"
-last_validated: 2026-11-01
+last_validated: 2026-12-05
 ---
 # Task/Reservation Commit Boundary
 
@@ -69,10 +69,29 @@ Display reads take no section at all. The dashboard board and task detail, readi
 fleet drains rows built from it), Jobs title labels and resource profiles' `no-diff-expected`
 lookup read through the `TaskV2Store::observe_*` methods (`task/observation.rs`). Those
 answer from the settled snapshot: the generated index validated without persisting proofs, settled
-envelopes and bundles, and registry projections. They never settle a pending commit or repair the
-index, so a held writer cannot stall them. A bundle a writer holds in flight reads as absent,
-and a stale index row is read from its envelope. A task detail or board page that the snapshot
-cannot serve, such as a bundle whose interrupted commit awaits replay, falls back to the
+envelopes and bundles, and registry projections. They never settle a pending commit, repair the
+index or enter the commit boundary, so no partition section can stall them. A read they make can
+still wait on the lock of the task's own bundle, and the two kinds of read differ in whether they
+take it:
+
+- **Metadata-only observation** selects candidates from index rows and envelopes. An envelope read
+  holds no bundle lock: a bundle whose envelope a live writer is rewriting reads as absent, and a
+  coordinated commit's decided envelope can supply a row while its apply still runs, so the listed
+  status can already be the decided one. A stale index row is the exception. It is read from its
+  settled bundle under that bundle's shared lock, so it waits as full hydration does. An
+  `EnvelopeOnly` page is built from the envelope alone, with no comments, history, artifacts or
+  body documents.
+- **Full bundle hydration** (a full row or task detail) reads the whole bundle under its shared
+  per-bundle lock, unless a freshness stamp serves a remembered row. A writer holding that
+  bundle's lock delays the read, including the whole apply of a commit that selection chose by
+  its decided envelope. An apply does not hold the partition boundary, so that wait is confined to
+  reads of that one task's bundle: other tasks' reads, and partition sections that do not read it,
+  proceed.
+
+Three mechanisms stay distinct. The per-bundle read lock is taken by full reads, by stale-row
+reads and by writers on that bundle. The partition boundary is never entered by observation. The
+coordinated fallback settles what the snapshot cannot serve: a bundle whose interrupted commit
+awaits replay is refused by observation, and a task detail or board page then takes the
 coordinated read, which settles it. Admission and task mutation keep their coordinated reads.
 Nothing observed may feed a decision that admits or writes.
 
