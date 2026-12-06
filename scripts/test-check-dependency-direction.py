@@ -408,6 +408,31 @@ class RelativeImportTests(unittest.TestCase):
         self.check_rejected_exact_rows(runtime, [("stored/mod.rs", "pub use crate::foundation::Value;\n", 1)],
                                        shared={"lib.rs": stringified + "pub use crate::builder as foundation;\n"})
 
+    def test_runtime_test_only_same_named_module_keeps_builder_alias(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(test)]\npub mod assembly { pub fn build() {} }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::build;\n",
+        }):
+            for flags in ((), ("--test",)):
+                compiled = subprocess.run(
+                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                     *flags, "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("stored/mod.rs:1:pub use crate::assembly::build;", result.stdout)
+            self.assertIn("orbit-runtime stored must not name builder", result.stdout)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
