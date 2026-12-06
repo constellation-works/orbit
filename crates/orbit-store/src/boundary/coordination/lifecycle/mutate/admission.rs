@@ -5,6 +5,7 @@ use super::super::super::TaskCommitBoundary;
 use super::super::codec::RECEIPT;
 use super::super::{encode, invalid};
 use crate::contract::*;
+use crate::repository::task_bundle;
 
 impl TaskCommitBoundary {
     /// Check native/landing authority and reserve a base update through the
@@ -18,7 +19,7 @@ impl TaskCommitBoundary {
         self.with_admission(|| {
             let authority = self.claim_authority(auth, false)?;
             self.check_base_update_scope(auth, &authority.state, request)?;
-            let history = crate::boundary::v2::task_history_from_events(authority.bundle.events);
+            let history = task_bundle::task_history_from_events(authority.bundle.events);
             let decision = decide_pr_base_update(&history, request);
             if matches!(decision, PrBaseUpdateAdmission::Reserved) {
                 let mutation = ClaimMutation::ReserveBaseUpdate(request.clone());
@@ -62,7 +63,7 @@ impl TaskCommitBoundary {
             {
                 return Err(invalid("CI retry differs from accepted handoff"));
             }
-            let history = crate::boundary::v2::task_history_from_events(authority.bundle.events);
+            let history = task_bundle::task_history_from_events(authority.bundle.events);
             let decision = decide_ci_rerun_with_policy(&history, plan, policy, now_ms);
             if matches!(decision, CiRerunAdmission::Reserved) {
                 let mutation = ClaimMutation::RecordLandingHistory {

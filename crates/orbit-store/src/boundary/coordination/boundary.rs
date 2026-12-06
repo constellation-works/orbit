@@ -35,40 +35,6 @@ pub(crate) mod task_write_hold_hook {
         }
     }
 }
-/// A shorter acquisition deadline for the boundary sections one thread
-/// enters, so a downstream test of what follows a lock timeout waits seconds
-/// instead of the production 30 s.
-#[cfg(feature = "test-support")]
-pub(crate) mod lock_timeout_hook {
-    use orbit_common::fs::io::FileLockOptions;
-    use std::cell::Cell;
-    use std::time::Duration;
-
-    thread_local! {
-        static TIMEOUT: Cell<Option<Duration>> = const { Cell::new(None) };
-    }
-
-    pub(crate) fn applied(mut options: FileLockOptions) -> FileLockOptions {
-        if let Some(timeout) = TIMEOUT.with(Cell::get) {
-            options.timeout = timeout;
-        }
-        options
-    }
-
-    /// Run `operation` with every task-commit boundary section it enters on
-    /// this thread failing acquisition after `timeout`, restoring the
-    /// previous deadline on return or unwind. Other threads keep theirs.
-    pub fn with_task_commit_lock_timeout<T>(timeout: Duration, operation: impl FnOnce() -> T) -> T {
-        struct Restore(Option<Duration>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                TIMEOUT.with(|slot| slot.set(self.0));
-            }
-        }
-        let _restore = Restore(TIMEOUT.with(|slot| slot.replace(Some(timeout))));
-        operation()
-    }
-}
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
@@ -84,7 +50,9 @@ use super::{
     COORDINATION_LOCK_FILE, COORDINATION_LOCK_LABEL, REQUIRED_MARKER_FILE, TaskCommitBoundary,
 };
 use crate::Store;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
+use crate::repository::task_bundle::TaskBundleStoreV2;
+#[cfg(feature = "test-support")]
+use crate::repository::task_bundle::lock_timeout_hook;
 use crate::repository::task_index::TaskRegistryStore;
 
 /// A boundary section held this long logs its label and duration on release:
@@ -611,7 +579,7 @@ fn host_lock_for_partition(partition: &Path) -> PathBuf {
 #[cfg(test)]
 pub(crate) mod section_probe {
     use super::super::lifecycle::STATE_DECODES;
-    use crate::boundary::v2_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
+    use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
     use orbit_common::fs::io::durability_syncs_requested;
     use std::cell::{Cell, RefCell};
     use std::time::{Duration, Instant};

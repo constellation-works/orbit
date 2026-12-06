@@ -87,7 +87,7 @@ impl EnvelopeStamp {
 }
 
 #[derive(Default)]
-pub(super) struct EnvelopeCache {
+pub(crate) struct EnvelopeCache {
     entries: Mutex<HashMap<String, CachedEnvelope>>,
 }
 
@@ -195,12 +195,12 @@ impl EnvelopeCache {
 
 /// [`EnvelopeStamp::persisted`] for any store file the same writes replace
 /// or append to, such as a bundle's event and comment logs.
-pub(super) fn persisted_file_stamp(path: &Path) -> Option<String> {
+pub(crate) fn persisted_file_stamp(path: &Path) -> Option<String> {
     file_stamp(path)?.persisted()
 }
 
 /// [`persisted_file_stamp`] from metadata the caller already holds.
-pub(super) fn persisted_metadata_stamp(metadata: &Metadata) -> Option<String> {
+pub(crate) fn persisted_metadata_stamp(metadata: &Metadata) -> Option<String> {
     metadata_stamp(metadata).persisted()
 }
 

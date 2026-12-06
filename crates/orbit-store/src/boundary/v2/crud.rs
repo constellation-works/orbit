@@ -424,7 +424,7 @@ impl TaskV2Store {
         }
         Ok(self
             .read_registered_owner_bundle(&binding)?
-            .map(|bundle| super::sidecars::task_history_from_events(bundle.events)))
+            .map(|bundle| super::task_history_from_events(bundle.events)))
     }
 
     /// The partition the registry binds `id` to, when a workspace on this

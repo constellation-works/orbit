@@ -11,9 +11,9 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
 use super::v2::*;
-use crate::boundary::v2::repair_gate::RepairGate;
-use crate::boundary::v2_bundle::LISTING_BUNDLE_READS;
 use crate::contract::{TaskDocumentUpdateParams, TaskListFilter, TaskListHydration};
+use crate::repository::task_bundle::LISTING_BUNDLE_READS;
+use crate::repository::task_bundle::RepairGate;
 
 const WORKSPACE: &str = "orbit-test-123456";
 const RETIRED_WORKSPACE: &str = "orbit-test-654321";

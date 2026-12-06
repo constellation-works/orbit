@@ -3,12 +3,12 @@ use orbit_types::task::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::index::IndexUsable;
 use super::*;
 use crate::contract::{
     TaskCandidateKey, TaskCandidateKeys, TaskCandidates, TaskLifecycleStamp, TaskListFilter,
     TaskListHydration, TaskPage, TaskResidualFilter, TaskRow,
 };
+use crate::repository::task_bundle::IndexUsable;
 
 impl TaskV2Store {
     /// How many candidates a page selects: all of them when a residual
@@ -990,7 +990,7 @@ impl TaskV2Store {
     pub(crate) fn row_from_bundle(&self, mut bundle: TaskBundleV2) -> Result<TaskRow, OrbitError> {
         let comments = std::mem::take(&mut bundle.comments)
             .into_iter()
-            .map(super::sidecars::task_comment_from_row)
+            .map(super::task_comment_from_row)
             .collect();
         let mut artifacts = bundle
             .artifact_manifest
@@ -1002,7 +1002,7 @@ impl TaskV2Store {
         Ok(TaskRow {
             task,
             comments,
-            history: super::sidecars::task_history_from_events(events),
+            history: super::task_history_from_events(events),
             artifacts,
         })
     }

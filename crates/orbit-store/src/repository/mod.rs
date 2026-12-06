@@ -37,6 +37,7 @@ pub(crate) mod script_grant;
 pub(crate) mod session_log;
 pub(crate) mod skill;
 mod task_artifact;
+pub(crate) mod task_bundle;
 pub(crate) mod task_commit_journal;
 pub(crate) mod task_coordination;
 mod task_document;

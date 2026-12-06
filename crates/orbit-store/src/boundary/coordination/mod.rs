@@ -117,16 +117,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::Store;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
 use crate::contract::{ClaimInspection, ClaimInvocation, OwnerWaveAdmission, OwnerWaveCandidate};
+use crate::repository::task_bundle::TaskBundleStoreV2;
 use crate::repository::task_index::TaskRegistryStore;
 // Shared with sibling modules through `super::`.
 use boundary::{BoundaryDepth, Section};
 
 pub use admission::{AdmissionCall, admission_refusal};
+pub(crate) use lifecycle::{coverage_witness, reject_reserved_artifact, review_report_history};
 
-#[cfg(feature = "test-support")]
-pub(crate) use boundary::lock_timeout_hook;
 #[cfg(feature = "test-support")]
 pub(crate) use boundary::task_write_hold_hook;
 #[cfg(feature = "test-support")]

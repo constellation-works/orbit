@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use super::super::apply::apply_fault::{self, Fault};
 use super::claim_section::Owner;
-use crate::boundary::v2_bundle::COMMIT_LEASE_DIR;
 use crate::contract::{ExecutionClaimPhase, RetentionWorkspaceScope, TaskCommitJournalState};
+use crate::repository::task_bundle::COMMIT_LEASE_DIR;
 
 /// The partition's commit leases, by name.
 pub(super) fn leases(owner: &Owner) -> Vec<std::path::PathBuf> {

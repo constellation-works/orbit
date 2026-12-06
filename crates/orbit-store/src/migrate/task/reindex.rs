@@ -10,10 +10,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::local_task_number;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
 use crate::driver::file::task_bundle::{
     bundle_lock_target, is_unpublished_stub, reap_unpublished_stub, recover_pending_bundle_at,
 };
+use crate::repository::task_bundle::TaskBundleStoreV2;
 use crate::repository::task_index::TaskRegistryStore;
 
 /// Most bundle locks one reindex holds at once. Each held lock keeps a file

@@ -16,9 +16,6 @@ use super::{
     BoundaryDepth, COMMIT_INTENT_SCHEMA_VERSION, PENDING_MARKER_FILE, Section, TaskCommitBoundary,
     TaskCommitIntent,
 };
-use crate::boundary::v2::sequencing::next_sequence;
-use crate::boundary::v2::tags_changed_event;
-use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::{
     TaskCommitJournalState, TaskCoordinationCommit, TaskCoordinationCommitOutcome,
     TaskCoordinationCommitParams,
@@ -26,6 +23,8 @@ use crate::contract::{
 use crate::driver::file::task_bundle::{
     jsonl_valid_prefix_len, truncate_jsonl_file, validate_log_bound,
 };
+use crate::repository;
+use crate::repository::task_bundle::{TaskBundleV2, next_sequence, tags_changed_event};
 use crate::repository::task_commit_journal::JournalCommitOutcome;
 
 static JOURNAL_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -355,7 +354,7 @@ impl TaskCommitBoundary {
         // A landing's retry work commits with its transition into done, so
         // the journal replays both or neither.
         let pending_resolves =
-            crate::boundary::v2::pending_done_resolves(bundle, &params.actor, now, transition);
+            repository::task_bundle::pending_done_resolves(bundle, &params.actor, now, transition);
         for entry in params.append_history.iter().chain(&pending_resolves) {
             events.push(TaskEventRowV2 {
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
@@ -446,7 +445,7 @@ impl TaskCommitBoundary {
         bundle: &TaskBundleV2,
         actor: &str,
     ) -> Result<(), OrbitError> {
-        let (sealed, event) = crate::boundary::v2::make_creation_grant(
+        let (sealed, event) = crate::repository::task_bundle::make_creation_grant(
             bundle,
             &intent.events,
             &intent.envelope.context_files,
