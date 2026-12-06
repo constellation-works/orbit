@@ -2846,11 +2846,14 @@ root_modules = set()
 def cfg_attribute_gates(attribute):
     # `attribute` holds the tokens between `[` and `]`. Returns True when the
     # attribute can make its item absent from some configuration.
+    # A predicate list may end in a comma at any nesting depth, so drop each
+    # comma that directly precedes a closing parenthesis before comparing.
+    attribute = [
+        token for at, token in enumerate(attribute)
+        if not (token == "," and attribute[at + 1:at + 2] == [")"])]
     always_present = (
         ["cfg", "(", "all", "(", ")", ")"],
         ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
-        ["cfg", "(", "not", "(", "any", "(", ")", ")", ",", ")"],
-        ["cfg", "(", "not", "(", "any", "(", ")", ",", ")", ")"],
     )
     if attribute[:2] == ["cfg", "("]:
         return attribute not in always_present
