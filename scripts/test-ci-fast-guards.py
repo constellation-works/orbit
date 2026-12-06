@@ -4598,6 +4598,7 @@ runpy.run_path(sys.argv[1], run_name='__main__')
         spec.loader.exec_module(module)
         id_continue_only = (
             "\u037a",
+            "\u309b", "\u309c",
             "\ufc5e", "\ufc5f", "\ufc60", "\ufc61", "\ufc62", "\ufc63",
             "\ufdfa", "\ufdfb",
             "\ufe70", "\ufe72", "\ufe74", "\ufe76", "\ufe78", "\ufe7a",

@@ -183,6 +183,7 @@ IDENTIFIER_JOINERS = frozenset("$\u200c\u200d")
 # ID_Continue code points excluded by Python's XID_Continue-based test.
 IDENTIFIER_ID_CONTINUE_ONLY = frozenset(
     "\u037a"
+    "\u309b\u309c"
     "\ufc5e\ufc5f\ufc60\ufc61\ufc62\ufc63"
     "\ufdfa\ufdfb"
     "\ufe70\ufe72\ufe74\ufe76\ufe78\ufe7a\ufe7c\ufe7e"
@@ -196,8 +197,9 @@ def continues_identifier(char):
     """Whether one code point can continue an ECMAScript identifier.
 
     Accept Python's XID_Continue code points, the ID_Continue-only code points
-    U+037A, U+FC5E–U+FC63, U+FDFA, U+FDFB, U+FE70, U+FE72, U+FE74, U+FE76,
-    U+FE78, U+FE7A, U+FE7C and U+FE7E, plus `$`, U+200C and U+200D.
+    U+037A, U+309B, U+309C, U+FC5E–U+FC63, U+FDFA, U+FDFB, U+FE70, U+FE72,
+    U+FE74, U+FE76, U+FE78, U+FE7A, U+FE7C and U+FE7E, plus `$`, U+200C
+    and U+200D.
     """
     return (len(char) == 1 and (char in IDENTIFIER_JOINERS
                                 or char in IDENTIFIER_ID_CONTINUE_ONLY
