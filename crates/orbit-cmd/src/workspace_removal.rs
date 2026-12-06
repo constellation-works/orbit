@@ -4,6 +4,7 @@
 //! failed deletion remains retryable with the same selector.
 
 use orbit_common::OrbitError;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 use std::path::{Path, PathBuf};
@@ -230,9 +231,10 @@ fn unregistered_teardown_selector(
         return Ok(unknown_teardown_selector(selector));
     };
     Ok(OrbitError::InvalidInput(format!(
-        "unknown workspace selector '{selector}'; its task partition was kept by `orbit workspace remove`. Re-register the checkout with `orbit workspace init --name {}` in '{}', then run `orbit workspace teardown {selector} --confirm`",
-        retained.workspace_name,
-        retained.repo_root.display()
+        "unknown workspace selector '{selector}'; its task partition was kept by `orbit workspace remove`. Re-register the checkout with `orbit workspace init --name {}` in '{}', then run `orbit workspace teardown {} --confirm`",
+        quote_posix_arg_if_needed(&retained.workspace_name),
+        retained.repo_root.display(),
+        quote_posix_arg_if_needed(selector),
     )))
 }
 
