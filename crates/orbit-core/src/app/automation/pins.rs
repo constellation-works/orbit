@@ -400,8 +400,9 @@ pub fn pin_attempt_source(
 pub fn release_unreferenced_attempt_pins(
     runtime: &OrbitRuntime,
 ) -> Result<AttemptPinCleanup, OrbitError> {
-    let Some(_lock) =
-        orbit_store::try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))?
+    let Some(_lock) = orbit_common::fs::routine_sweep_lock::try_acquire_routine_sweep_lock(
+        &runtime.global_root().join("state"),
+    )?
     else {
         return Err(OrbitError::InvalidInput(
             "a routine sweep is evaluating consumers; retry --fix-automation-pins after it \

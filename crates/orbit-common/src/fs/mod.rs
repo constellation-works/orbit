@@ -17,6 +17,8 @@ pub mod path_filter;
 pub mod path_glob;
 pub mod physical;
 pub mod reverse_lines;
+/// Host-global advisory lock that admits one routine sweep pass at a time.
+pub mod routine_sweep_lock;
 pub mod selector;
 
 pub use io::open_read_only_no_follow;

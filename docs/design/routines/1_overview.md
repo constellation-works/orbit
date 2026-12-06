@@ -146,7 +146,7 @@ fragmentation this feature exists to end.
 | Registry-neutral loading, due computation and sweep kernel; Core assembly and status | `crates/orbit-automation/src/routines/`, `crates/orbit-core/src/app/routine/` | Done — [ORB-10021], [ORB-12236] |
 | Local identity/catalog composition, workspace discovery, and runtime construction | `crates/orbit-cmd/src/registry/routines.rs`, `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-registry/src/machine_identity.rs`, `crates/orbit-registry/src/workspace_registry/` | Done — [ORB-12236], [ORB-12725] |
 | Host-local scheduler state (fires, pauses) | `crates/orbit-store/src/repository/routine.rs` | Done — [ORB-10021] |
-| Sweep advisory lock (flock, host-global) | `crates/orbit-store/src/fs/routine_sweep_lock.rs` | Done — [ORB-10021] |
+| Sweep advisory lock (flock, host-global) | `crates/orbit-common/src/fs/routine_sweep_lock.rs` | Done — [ORB-10021] |
 | `orbit clock tick` and compatibility `orbit sweep` CLI entrypoints | `crates/orbit-cli/src/command/clock/tick.rs`, `crates/orbit-cli/src/command/sweep.rs` | Done — [ORB-12237] |
 | `orbit routine` CLI (`list/show/pause/resume/init`) | `crates/orbit-cli/src/command/routine/` | Done — [ORB-10021] |
 | `orbit clock` CLI (`status/pause/enable/repair/set/tick`) | `crates/orbit-cli/src/command/clock/` | Done — [ORB-10720], [ORB-12237] |

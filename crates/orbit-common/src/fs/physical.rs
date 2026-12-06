@@ -127,6 +127,24 @@ pub fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// Canonicalize `path`, or when that fails collapse `.` and `..` by name.
+pub fn normalize_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
+}
+
 /// Resolve symlinks in `path`, tolerating a not-yet-existing tail (writes /
 /// creates): canonicalize the nearest existing ancestor and rejoin the missing
 /// components. [ORB-00418]

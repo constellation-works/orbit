@@ -1,4 +1,5 @@
 use orbit_common::fs::io::sqlite_synchronous;
+use orbit_common::fs::physical::normalize_path;
 use orbit_common::storage::sqlite::{
     apply_default_pragmas, is_readonly_or_access_sqlite_error, pragma, sqlite_error,
     sqlite_store_error,
@@ -10,7 +11,6 @@ use std::sync::{Arc, Mutex, TryLockError};
 
 use super::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
-use crate::fs::path_safety::normalize_path;
 
 /// Task index database handle: one writer connection behind a mutex plus a
 /// read-only connection pool, the same shape as [`crate::Store`]. Under WAL

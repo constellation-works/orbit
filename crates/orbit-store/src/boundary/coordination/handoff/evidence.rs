@@ -58,7 +58,10 @@ impl TaskCommitBoundary {
             .bundle_path(task_id)?
             .join(orbit_types::task::TASK_ARTIFACTS_DIR_NAME);
         let Some(bytes) =
-            crate::fs::path_safety::read_contained_artifact_blob(&artifacts_root, &file.blob)?
+            crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob(
+                &artifacts_root,
+                &file.blob,
+            )?
         else {
             return Err(OrbitError::Io(format!(
                 "artifact blob '{}' is missing",

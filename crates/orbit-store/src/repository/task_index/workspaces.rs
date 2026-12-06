@@ -1,6 +1,7 @@
 //! Workspace and checkout bindings: binding, rebinding, registration,
 //! repository fingerprints, lookups and retirement.
 
+use orbit_common::fs::physical::normalize_path;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workspace::{git_remotes_equivalent, validate_source_repository_fingerprint};
@@ -18,7 +19,6 @@ use super::store::TaskRegistryStore;
 use crate::contract::{
     BindWorkspaceParams, RegisterWorkspaceParams, WorkspaceBinding, WorkspaceCheckoutBinding,
 };
-use crate::fs::path_safety::normalize_path;
 use crate::now_string;
 
 impl TaskRegistryStore {

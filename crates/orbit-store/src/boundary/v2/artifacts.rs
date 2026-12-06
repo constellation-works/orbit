@@ -30,7 +30,10 @@ impl TaskV2Store {
             // Absence is an error. Skipping the entry would change the result
             // count and the stable path order callers observe.
             let Some(content) =
-                crate::fs::path_safety::read_contained_artifact_blob(&artifacts_root, &file.blob)?
+                crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob(
+                    &artifacts_root,
+                    &file.blob,
+                )?
             else {
                 return Err(OrbitError::Io(format!(
                     "artifact blob '{}' is missing",
@@ -106,10 +109,11 @@ impl TaskV2Store {
             return Ok(None);
         };
         let bundle_dir = self.bundle_store.bundle_path(id)?;
-        let Some(content) = crate::fs::path_safety::read_contained_artifact_blob(
-            &bundle_dir.join(TASK_ARTIFACTS_DIR_NAME),
-            &file.blob,
-        )?
+        let Some(content) =
+            crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob(
+                &bundle_dir.join(TASK_ARTIFACTS_DIR_NAME),
+                &file.blob,
+            )?
         else {
             return Ok(None);
         };
@@ -227,7 +231,10 @@ impl TaskV2Store {
                     atomic_write_bytes(&destination, &artifact.content)
                         .map_err(|err| OrbitError::from_write_io(&destination, err))
                 };
-                match crate::fs::path_safety::read_contained_artifact_blob(&artifacts_root, &blob) {
+                match crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob(
+                    &artifacts_root,
+                    &blob,
+                ) {
                     Ok(Some(existing)) if existing == artifact.content => {}
                     Ok(Some(_)) => {
                         return Err(OrbitError::Store(format!(
@@ -240,7 +247,11 @@ impl TaskV2Store {
                     // comparing the outside target. `atomic_write_bytes`
                     // renames over that entry and does not follow it.
                     Ok(None) => write_blob()?,
-                    Err(crate::fs::path_safety::BlobReadError::OutsideRoot(_)) => {
+                    Err(
+                        crate::driver::file::task_bundle::artifact_blob::BlobReadError::OutsideRoot(
+                            _,
+                        ),
+                    ) => {
                         write_blob()?;
                     }
                     Err(err) => return Err(err.into()),

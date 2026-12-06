@@ -1,9 +1,9 @@
 //! Host-global sweep advisory lock.
 
-use orbit_common::OrbitError;
 use std::path::Path;
 
-use crate::fs::lock::{self, FileLockGuard};
+use crate::OrbitError;
+use crate::fs::io::{FileLockGuard, try_acquire_exclusive_file_lock};
 
 /// Lock file name under the global state dir guarding one sweep pass per host.
 const SWEEP_LOCK_FILE: &str = "routine-sweep.lock";
@@ -25,6 +25,7 @@ pub fn try_acquire_routine_sweep_lock(
     global_state_dir: &Path,
 ) -> Result<Option<RoutineSweepLock>, OrbitError> {
     let path = global_state_dir.join(SWEEP_LOCK_FILE);
-    Ok(lock::try_acquire_exclusive(&path, "routine sweep")?
+    Ok(try_acquire_exclusive_file_lock(&path, "routine sweep")
+        .map_err(OrbitError::from)?
         .map(|guard| RoutineSweepLock { _guard: guard }))
 }

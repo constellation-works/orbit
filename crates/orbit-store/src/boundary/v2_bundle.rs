@@ -25,7 +25,7 @@ use crate::driver::file::task_bundle::{
     read_verified_manifest_blob, recover_pending_write, write_bundle_at,
 };
 use crate::driver::file::task_bundle::{bundle_lock_target, bundle_writer_holds};
-use crate::fs::yaml::write_yaml_durable_with;
+use crate::driver::file::yaml::write_yaml_durable_with;
 use crate::repository::task_index::{TaskBundleBinding, TaskRegistryStore};
 
 pub(crate) use crate::driver::file::task_bundle::{TaskBundleV2, TaskDocumentV2, TaskSearchDocs};
@@ -339,8 +339,8 @@ impl TaskBundleStoreV2 {
                     return Ok(None);
                 };
                 if binding.partition_id != self.workspace_id
-                    || crate::fs::path_safety::normalize_path(&binding.canonical_path)
-                        != crate::fs::path_safety::normalize_path(&bundle_dir)
+                    || orbit_common::fs::physical::normalize_path(&binding.canonical_path)
+                        != orbit_common::fs::physical::normalize_path(&bundle_dir)
                 {
                     return Err(OrbitError::Store(
                         "creation task registration does not match its workspace and bundle".into(),
@@ -692,7 +692,7 @@ impl TaskBundleStoreV2 {
     ) -> Result<(), OrbitError> {
         validate_envelope_for(task_id, envelope)?;
         let path = self.envelope_path(task_id)?;
-        let yaml = crate::fs::yaml::serialize_yaml_with(envelope, |err| {
+        let yaml = crate::driver::file::yaml::serialize_yaml_with(envelope, |err| {
             OrbitError::Store(err.to_string())
         })?;
         atomic_write_text_volatile(&path, &yaml)

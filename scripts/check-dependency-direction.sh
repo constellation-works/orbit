@@ -2240,7 +2240,7 @@ if dependency_matches -n 'ResolvedConfig::load|ConfigRoots::' \
 fi
 
 # orbit-store is intentionally one crate, but its internal persistence graph
-# is directional: contract and shared fs mechanics are leaves; each driver is
+# is directional: contract is a leaf; each driver is
 # isolated; task writes across drivers belong to the commit boundary.
 store_src="$repo_root/crates/orbit-store/src"
 if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
@@ -2265,11 +2265,6 @@ if ! super_chains_into "$store_src" boundary 'crate::migrate' named-path; then
   fail=1
 fi
 
-if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path; then
-  echo "orbit-store filesystem primitives must not import drivers or orchestration"
-  fail=1
-fi
-
 for retired_path in \
   "$store_src/boundary/journal" \
   "$store_src/boundary/import.rs" \
@@ -2279,6 +2274,7 @@ for retired_path in \
   "$store_src/contracts" \
   "$store_src/compose" \
   "$store_src/file" \
+  "$store_src/fs" \
   "$store_src/sqlite" \
   "$store_src/state_io" \
   "$store_src/task_migration" \

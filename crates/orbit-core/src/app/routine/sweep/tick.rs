@@ -138,7 +138,9 @@ pub fn run_sweep_pass(
     // recorded itself as the holder is in flight — not merely that the OS
     // refused the lock, which a descriptor inherited by a child this process
     // forked can also do [ORB-12532].
-    let lock = orbit_store::try_acquire_routine_sweep_lock(&global_root.join("state"))?;
+    let lock = orbit_common::fs::routine_sweep_lock::try_acquire_routine_sweep_lock(
+        &global_root.join("state"),
+    )?;
     let Some(_lock) = lock else {
         return Ok(SweepOutcome {
             machine_name: local_machine.machine_name,

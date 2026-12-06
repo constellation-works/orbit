@@ -399,7 +399,7 @@
     "reason": "Isolated --exact child waited with .output(). Baselined until it moves to run_child_test."
   },
   {
-    "path": "crates/orbit-store/src/fs/tests/lock.rs",
+    "path": "crates/orbit-common/src/fs/io/tests/lock.rs",
     "function": "sigkilled_holder_releases_lock",
     "call": ".spawn()",
     "ordinal": 0,

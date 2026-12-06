@@ -1,6 +1,7 @@
 //! Pure task-bundle file persistence: codecs, atomic publication, and bundle
 //! stable lock identity. Registry coordination lives in the task repository.
 
+pub(crate) mod artifact_blob;
 pub(crate) mod bundle_io;
 mod lock;
 mod migrations;
