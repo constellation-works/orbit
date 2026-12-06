@@ -403,8 +403,7 @@ pub fn release_unreferenced_attempt_pins(
 ) -> Result<AttemptPinCleanup, OrbitError> {
     let Some(_lock) = try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))? else {
         return Err(OrbitError::InvalidInput(
-            "a routine sweep is evaluating consumers; retry --fix-automation-pins after it \
-             finishes"
+            "the routine sweep lock is busy; retry --fix-automation-pins when it is available"
                 .into(),
         ));
     };
