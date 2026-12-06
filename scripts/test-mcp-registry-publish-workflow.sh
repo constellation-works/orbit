@@ -764,6 +764,12 @@ if [[ "$MCP_TEST_CASE" == invalid-response ]]; then
   printf '%s\n' '{"registry_token":""}'
   exit 0
 fi
+if [[ "$MCP_TEST_CASE" == multi-document-response ]]; then
+  printf '%s\n%s\n' \
+    '{"registry_token":"fixture-short-lived-registry-jwt","expires_at":123}' \
+    '{"registry_token":"fixture-second-registry-jwt","expires_at":456}'
+  exit 0
+fi
 printf '%s\n' '{"registry_token":"fixture-short-lived-registry-jwt","expires_at":123}'
 EOF
   chmod 700 "$case_dir/bin/curl"
@@ -861,6 +867,21 @@ EOF
   run_login_case invalid-response nonzero || return
   if [[ -e "$token_file" ]]; then
     echo "property failed: invalid exchange left a token file" >&2
+    return 1
+  fi
+  run_login_case multi-document-response nonzero || return
+  if [[ -e "$token_file" ]]; then
+    echo "property failed: a multi-document exchange response left a token file" >&2
+    return 1
+  fi
+  if ! grep -F -x -q -- \
+    "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" \
+    "$output"; then
+    echo "property failed: a multi-document exchange response did not print the fixed authentication diagnostic" >&2
+    return 1
+  fi
+  if grep -F -q -- 'fixture-second-registry-jwt' "$output"; then
+    echo "property failed: exchange response contents reached the workflow output" >&2
     return 1
   fi
   run_login_case unsafe-token nonzero 'bad"token' || return

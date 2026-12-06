@@ -259,8 +259,11 @@ jobs:
             echo "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" >&2
             exit 1
           fi
-          if ! jq -ce 'select(.registry_token | type == "string" and length > 0) |
-            {token: .registry_token, method: "github", registry: "https://registry.modelcontextprotocol.io"}' \
+          # Accept exactly one exchange object, as the pinned publisher does.
+          if ! jq -sce 'if length == 1 and (.[0] | type == "object") and
+              (.[0].registry_token | type == "string" and length > 0)
+            then .[0] | {token: .registry_token, method: "github", registry: "https://registry.modelcontextprotocol.io"}
+            else empty end' \
             "$response_file" >"$registry_token_file" 2>/dev/null; then
             rm -f "$registry_token_file"
             echo "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" >&2
