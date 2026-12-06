@@ -496,7 +496,10 @@ class RelativeImportTests(unittest.TestCase):
         cases = (
             ("#[cfg(not(any()),)]", "#[cfg(any(),)]"),
             ("#[cfg(not(any(),))]", "#[cfg(not(all(),))]"),
+            ("#[cfg(all(),)]", "#[cfg(any(),)]"),
+            ("#[cfg(not(any(),),)]", "#[cfg(not(all(),),)]"),
             ("#[cfg_attr(all(), cfg(not(any()),))]", "#[cfg_attr(all(), cfg(any(),))]"),
+            ("#[cfg_attr(all(), cfg(all(),),)]", "#[cfg_attr(all(), cfg(any(),),)]"),
         )
         for active_gate, disabled_gate in cases:
             with self.subTest(active_gate=active_gate):
