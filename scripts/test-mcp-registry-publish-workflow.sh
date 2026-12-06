@@ -598,10 +598,15 @@ install_membership_fixtures() {
     >"$fixtures/owner.json"
   jq -n '[{state: "pending", role: "admin", organization: {login: "constellation-works"}}]' \
     >"$fixtures/pending.json"
-  jq -n '[{state: "active", organization: {login: "constellation-works"}}]' \
-    >"$fixtures/malformed.json"
+  jq -n --arg response_note "$raw_auth_payload" \
+    '[{state: "active", organization: {login: "constellation-works"}, note: $response_note}]' \
+    >"$fixtures/missing-role.json"
+  jq -n --arg response_note "$raw_auth_payload" \
+    '[{role: "admin", organization: {login: "constellation-works"}, note: $response_note}]' \
+    >"$fixtures/missing-state.json"
   jq -n '[{state: "active", role: "member", organization: {login: "another-org"}}]' \
     >"$fixtures/missing.json"
+  printf 'not-json:%s\n' "$raw_auth_payload" >"$fixtures/invalid-json.json"
 }
 
 assert_membership_preflight() {
@@ -662,7 +667,9 @@ case "$MCP_TEST_CASE:$url" in
   member:*) cat "$MCP_TEST_FIXTURES/member.json" ;;
   owner:*) cat "$MCP_TEST_FIXTURES/owner.json" ;;
   pending:*) cat "$MCP_TEST_FIXTURES/pending.json" ;;
-  malformed:*) cat "$MCP_TEST_FIXTURES/malformed.json" ;;
+  missing-role:*) cat "$MCP_TEST_FIXTURES/missing-role.json" ;;
+  missing-state:*) cat "$MCP_TEST_FIXTURES/missing-state.json" ;;
+  invalid-json:*) cat "$MCP_TEST_FIXTURES/invalid-json.json" ;;
   missing:*) cat "$MCP_TEST_FIXTURES/missing.json" ;;
   *) echo "unexpected membership fixture $MCP_TEST_CASE" >&2; exit 64 ;;
 esac
@@ -695,16 +702,32 @@ EOF
   }
 
   run_membership_case admin-page-two 0 true || return
+  if ! grep -F -x -q -- \
+    "constellation-works membership: state=active role=admin" \
+    "$case_dir/admin-page-two.output"; then
+    echo "property failed: a valid administrator membership was not recognized" >&2
+    return 1
+  fi
   run_membership_case member nonzero false || return
   run_membership_case owner nonzero false || return
   run_membership_case pending nonzero false || return
   run_membership_case missing nonzero false || return
-  run_membership_case malformed nonzero false || return
+  run_membership_case missing-role nonzero false || return
+  run_membership_case missing-state nonzero false || return
+  run_membership_case invalid-json nonzero false || return
   run_membership_case api-error nonzero false || return
-  if ! grep -F -q -- "GitHub membership lookup failed" "$case_dir/api-error.output"; then
-    echo "property failed: a membership lookup failure was not replaced with the sanitized message" >&2
-    return 1
-  fi
+  local lookup_diagnostic="GitHub membership lookup failed; verify the dedicated token is valid and has Organization permissions: Members read"
+  local failed_case
+  for failed_case in api-error invalid-json missing-role missing-state; do
+    if ! grep -F -x -q -- "$lookup_diagnostic" "$case_dir/$failed_case.output"; then
+      echo "property failed: membership case $failed_case did not print the fixed lookup diagnostic" >&2
+      return 1
+    fi
+    if grep -F -q -- 'jq:' "$case_dir/$failed_case.output"; then
+      echo "property failed: membership case $failed_case exposed jq parser output" >&2
+      return 1
+    fi
+  done
   run_membership_case unset-token nonzero false "" || return
   run_membership_case unsafe-token nonzero false 'bad"token' || return
   if [[ -s "$case_dir/unset-token.requests" || -s "$case_dir/unsafe-token.requests" ]]; then

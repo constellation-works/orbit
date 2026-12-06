@@ -170,19 +170,38 @@ jobs:
                 "$1"
           }
 
+          membership_lookup_failed() {
+            echo "GitHub membership lookup failed; verify the dedicated token is valid and has Organization permissions: Members read" >&2
+            exit 1
+          }
+
           page=1
           membership=''
           while :; do
             if ! response="$(github_get "https://api.github.com/user/memberships/orgs?state=active&per_page=100&page=$page" 2>/dev/null)"; then
-              echo "GitHub membership lookup failed; verify the dedicated token is valid and has Organization permissions: Members read" >&2
-              exit 1
+              membership_lookup_failed
             fi
-            selected="$(jq -c '[.[] | select(.organization.login == "constellation-works") | {state, role}]' <<<"$response")"
+            if ! selected="$(jq -ce '
+              if type != "array" then error("expected membership array") else
+                [.[] | select((.organization | type == "object") and .organization.login == "constellation-works") | {state, role}]
+              end
+            ' <<<"$response" 2>/dev/null)"; then
+              membership_lookup_failed
+            fi
             if [[ "$selected" != '[]' ]]; then
-              membership="$selected"
+              if ! membership="$(jq -ce '
+                if length == 1 and
+                   (.[0].state | type == "string" and length > 0) and
+                   (.[0].role | type == "string" and length > 0)
+                then .
+                else error("membership fields are missing")
+                end
+              ' <<<"$selected" 2>/dev/null)"; then
+                membership_lookup_failed
+              fi
               break
             fi
-            if [[ "$(jq 'length' <<<"$response")" -lt 100 ]]; then
+            if [[ "$(jq 'length' <<<"$response" 2>/dev/null)" -lt 100 ]]; then
               break
             fi
             ((page += 1))
@@ -193,8 +212,16 @@ jobs:
             echo "MCP_REGISTRY_PAT_TOKEN needs an active constellation-works admin membership; do not broaden permissions automatically" >&2
             exit 1
           fi
-          state="$(jq -er '.[0].state' <<<"$membership")"
-          role="$(jq -er '.[0].role' <<<"$membership")"
+          state="$(jq -er '.[0].state' <<<"$membership" 2>/dev/null)" || membership_lookup_failed
+          role="$(jq -er '.[0].role' <<<"$membership" 2>/dev/null)" || membership_lookup_failed
+          case "$state" in
+            active|pending) ;;
+            *) membership_lookup_failed ;;
+          esac
+          case "$role" in
+            admin|member) ;;
+            *) membership_lookup_failed ;;
+          esac
           echo "constellation-works membership: state=$state role=$role"
           if [[ "$state" != "active" || "$role" != "admin" ]]; then
             echo "MCP_REGISTRY_PAT_TOKEN needs an active constellation-works admin membership; do not broaden permissions automatically" >&2
