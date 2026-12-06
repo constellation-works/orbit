@@ -4697,6 +4697,39 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 self.git("reset", "-q", "--hard", "HEAD")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def nested_quote_diagnostic(self, outer, inner, nested):
+        return f"console.debug({outer}diagnostic: \\\n/* {inner}{nested}{inner} */{outer});\n"
+
+    def test_nested_quotes_in_continued_string_are_not_a_surviving_label(self):
+        # The text after a line continuation is string content, so quotes nested
+        # in it neither render the label elsewhere nor hide the stale doc.
+        for outer, inner in (("'", '"'), ('"', "'")):
+            with self.subTest(outer=outer):
+                result = self.remove_label_keeping({
+                    "js/diagnostic.js": self.nested_quote_diagnostic(outer, inner, self.LABEL),
+                })
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.assertIn(f"{self.DOC}:3", result.stderr)
+
+    def test_editing_continued_string_with_nested_quotes_is_not_a_removal(self):
+        diagnostic = "js/diagnostic.js"
+        for outer, inner in (("'", '"'), ('"', "'")):
+            with self.subTest(outer=outer):
+                path = self.root / self.PANEL.rsplit("/", 2)[0] / diagnostic
+                path.write_text(self.nested_quote_diagnostic(outer, inner, self.LABEL))
+                self.panel.write_text("export const title = 'New Panel';\n")
+                self.doc.write_text("# Overview\n\nThe New Panel lists things.\n")
+                self.git("add", ".")
+                self.git("commit", "-qm", "diagnostic base")
+                self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+                path.write_text(self.nested_quote_diagnostic(outer, inner, "unrelated text"))
+                self.doc.write_text(f"# Overview\n\nThe {self.LABEL} panel lists things.\n")
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
     def test_division_across_lines_before_block_comment_does_not_keep_label(self):
         for source in (
             f'const ratio = (ready\n    && pending) / 2; /* "{self.LABEL}" */\n',
