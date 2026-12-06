@@ -323,6 +323,12 @@ fn run_deterministic(
                     }
                 }
                 match error {
+                    OrbitError::WorktreeMetadataUnavailable(message) => {
+                        DispatchError::WorktreeMetadataUnavailable {
+                            action: spec.action.clone(),
+                            message,
+                        }
+                    }
                     OrbitError::DeliveryRefused { refusal, message } => {
                         DispatchError::DeliveryRefused {
                             action: spec.action.clone(),

@@ -410,7 +410,7 @@ fn preflight_worktree_metadata(
     let git_dir = git_output(process_env, worktree, &["rev-parse", "--absolute-git-dir"])?;
     let git_dir = Path::new(&git_dir);
     let failure = |error: std::io::Error| {
-        OrbitError::Execution(format!(
+        OrbitError::WorktreeMetadataUnavailable(format!(
             "native delivery cannot write linked-worktree Git metadata at `{}`: {error}; \
              restore write access for the pipeline process before retrying. Agent sandbox \
              Git metadata restrictions are separate and must remain in place",

@@ -77,7 +77,9 @@ into stored step rows.
 Worktree setup checks that the native delivery process can create and remove a
 private directory in the linked worktree's Git administrative directory before
 starting the implementer. A refusal names the directory and requires restoring
-native pipeline access. The implementer sandbox intentionally denies writes to
+native pipeline access. A claimed worker reports this as an environment failure;
+the owner retains the claim evidence for operator inspection instead of treating
+it as a failed candidate. The implementer sandbox intentionally denies writes to
 Git metadata; its denial is not evidence that native `sync_base` lacks access.
 The check does not change sandbox permissions or modify candidate and claim data.
 

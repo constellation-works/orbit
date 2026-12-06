@@ -295,6 +295,9 @@ pub enum OrbitError {
     /// A workflow or operation could not finish and has no narrower failure classification.
     #[error("execution failed: {0}")]
     Execution(String),
+    /// Native delivery cannot write linked-worktree Git metadata on this host.
+    #[error("execution failed: {0}")]
+    WorktreeMetadataUnavailable(String),
     /// No configured automatic crew remains after recorded model refusals.
     #[error("{0}")]
     ProviderModelAccessHold(String),
@@ -725,6 +728,9 @@ impl OrbitError {
         match self {
             Self::InvalidInput(message) => Self::InvalidInput(format!("{message}{suffix}")),
             Self::Execution(message) => Self::Execution(format!("{message}{suffix}")),
+            Self::WorktreeMetadataUnavailable(message) => {
+                Self::WorktreeMetadataUnavailable(format!("{message}{suffix}"))
+            }
             Self::Store(message) => Self::Store(format!("{message}{suffix}")),
             Self::StoreWritableOpenOwed(message) => {
                 Self::StoreWritableOpenOwed(format!("{message}{suffix}"))
