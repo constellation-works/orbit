@@ -365,10 +365,13 @@ selected membership state and role, never tokens, authorization headers, raw
 JWTs, or raw authentication responses.
 
 The workflow downloads `mcp-publisher` v1.8.1 for Linux amd64 and verifies its
-SHA-256 before validating metadata, authenticating, and publishing. A failed
-lookup, login or publish prints a fixed message and never the tool's own output. It is safe
-to rerun only after resolving a failed preflight or public-readback error; npm
-versions and release tags are immutable.
+SHA-256 before validating metadata, authenticating, and publishing. An HTTP
+lookup failure, invalid membership JSON, or selected membership missing its
+state or role prints the fixed `GitHub membership lookup failed` diagnostic;
+parser output and the response body are not logged. Login and publish failures
+also print fixed messages instead of the tool's output. It is safe to rerun only
+after resolving a failed preflight or public-readback error; npm versions and
+release tags are immutable.
 
 ## Continuous npm-install verification
 
