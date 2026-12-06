@@ -372,20 +372,8 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
 
     // Follow the printed recovery commands verbatim.
     let printed = &printed_commands[0];
-    let printed_command = |program: &str| -> Vec<String> {
-        let start = printed
-            .find(&format!("`orbit {program}"))
-            .unwrap_or_else(|| panic!("printed `orbit {program}` command: {printed}"));
-        let rest = &printed[start + 1..];
-        let command = &rest[..rest.find('`').expect("closing backtick")];
-        command
-            .split_whitespace()
-            .skip(1)
-            .map(str::to_string)
-            .collect()
-    };
-    let init_args = printed_command("workspace init");
-    let teardown_args = printed_command("workspace teardown");
+    let init_args = printed_orbit_args(printed, "workspace init");
+    let teardown_args = printed_orbit_args(printed, "workspace teardown");
     let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
     let teardown_args: Vec<&str> = teardown_args.iter().map(String::as_str).collect();
     run_orbit(&kept_repo, &home, &init_args).success();
@@ -397,6 +385,109 @@ fn workspace_remove_keeps_partition_and_teardown_names_the_reregister_route() {
     assert!(
         !kept_repo.join(".orbit").exists(),
         "teardown after re-registering must delete the checkout's .orbit"
+    );
+}
+
+fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metacharacters() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let kept_repo = temp.path().join("checkout dir");
+    orbit_common::fs::io::create_private_dir_all(&home).expect("home");
+    crate::git_repo::SeededRepo::new(&kept_repo).build();
+    let global_root = home.join(".orbit");
+    // Whitespace, a quote, an expansion and a separator: each one splits or
+    // rewrites the printed command when it is not quoted.
+    let name = "my project's $HOME; x";
+
+    run_orbit(
+        &kept_repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "retain-host",
+            "--task-prefix",
+            "RET",
+        ],
+    )
+    .success();
+    run_orbit(&kept_repo, &home, &["workspace", "init", "--name", name]).success();
+    let task = run_orbit_json(
+        &kept_repo,
+        &home,
+        &[
+            "task",
+            "add",
+            "--title",
+            "kept",
+            "--complexity",
+            "low",
+            "--json",
+        ],
+    );
+    let partition = orbit_cmd::task_store_partition_path(&global_root, "ws_my-project-s-home-x");
+    let bundle = partition.join(task["id"].as_str().expect("created task id"));
+    assert!(bundle.is_dir(), "fixture must hold a task bundle");
+
+    let removed = run_orbit_as_operator(&kept_repo, &home, &["workspace", "remove", name]);
+    let removed = removed.success();
+    let output = removed.get_output();
+    let removal_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Refuse by checkout path: the printed teardown must read back as that
+    // path in one argument, though the path holds a space.
+    let checkout = kept_repo.canonicalize().expect("kept checkout");
+    let checkout_arg = checkout.to_str().expect("utf-8 checkout");
+    let refused = run_orbit_as_operator(
+        &kept_repo,
+        &home,
+        &["workspace", "teardown", checkout_arg, "--confirm"],
+    )
+    .failure();
+    let refused_stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+    assert_eq!(
+        printed_orbit_args(&refused_stderr, "workspace teardown"),
+        ["workspace", "teardown", checkout_arg, "--confirm"],
+        "refused teardown must print the checkout path as one argument: {refused_stderr}"
+    );
+    assert!(
+        bundle.is_dir(),
+        "refused teardown must keep the task bundle"
+    );
+
+    // Each removal-printed command must read back as the literal name in one argument.
+    let expected_init = ["workspace", "init", "--name", name];
+    let expected_teardown = ["workspace", "teardown", name, "--confirm"];
+    assert_eq!(
+        printed_orbit_args(&removal_text, "workspace init"),
+        expected_init,
+        "removal must print a re-register command that restores the name: {removal_text}"
+    );
+    assert_eq!(
+        printed_orbit_args(&removal_text, "workspace teardown"),
+        expected_teardown,
+        "removal must print a teardown command for the name: {removal_text}"
+    );
+
+    // Follow the removal's printed route verbatim: re-register, then teardown.
+    let init_args = printed_orbit_args(&removal_text, "workspace init");
+    let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
+    run_orbit(&kept_repo, &home, &init_args).success();
+    let teardown_args = printed_orbit_args(&removal_text, "workspace teardown");
+    let teardown_args: Vec<&str> = teardown_args.iter().map(String::as_str).collect();
+    run_orbit_as_operator(&kept_repo, &home, &teardown_args).success();
+    assert!(
+        !partition.exists(),
+        "teardown along the printed route must delete the retained partition"
+    );
+    assert!(
+        !kept_repo.join(".orbit").exists(),
+        "teardown along the printed route must delete the checkout's .orbit"
     );
 }
 
@@ -1546,6 +1637,49 @@ fn task_titles(value: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Arguments after `orbit` of the first `orbit <program> …` command quoted in
+/// a printed recovery message, split the way a POSIX shell splits it.
+fn printed_orbit_args(printed: &str, program: &str) -> Vec<String> {
+    let start = printed
+        .find(&format!("`orbit {program}"))
+        .unwrap_or_else(|| panic!("printed `orbit {program}` command: {printed}"));
+    let rest = &printed[start + 1..];
+    let command = &rest[..rest.find('`').expect("closing backtick")];
+    shell_words(command).into_iter().skip(1).collect()
+}
+
+/// Split one command line into words as a POSIX shell reads the forms that
+/// `quote_posix_arg` emits: whitespace separates words, `'…'` is literal, and
+/// a backslash outside quotes takes the next character literally.
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = command.chars();
+    let mut in_single = false;
+    while let Some(character) = chars.next() {
+        if in_single {
+            if character == '\'' {
+                in_single = false;
+            } else {
+                word.get_or_insert_with(String::new).push(character);
+            }
+        } else if character == '\'' {
+            in_single = true;
+            word.get_or_insert_with(String::new);
+        } else if character == '\\' {
+            let escaped = chars.next().expect("escaped character");
+            word.get_or_insert_with(String::new).push(escaped);
+        } else if character.is_whitespace() {
+            words.extend(word.take());
+        } else {
+            word.get_or_insert_with(String::new).push(character);
+        }
+    }
+    assert!(!in_single, "unterminated quote in {command}");
+    words.extend(word);
+    words
+}
+
 fn run_orbit(cwd: &Path, home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
     let mut command = cargo_bin_cmd!("orbit");
     // ORB-11300: this fixture exercises selector resolution, so the inherited
@@ -1782,6 +1916,11 @@ fn workspace_selector_contracts_0() {
         (
             "workspace_remove_keeps_partition_and_teardown_names_the_reregister_route",
             workspace_remove_keeps_partition_and_teardown_names_the_reregister_route as fn(),
+        ),
+        (
+            "workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metacharacters",
+            workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metacharacters
+                as fn(),
         ),
         (
             "global_workspace_flag_selects_by_name_and_id_from_a_foreign_checkout",
