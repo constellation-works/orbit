@@ -488,6 +488,36 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + forwarder + f"#[cfg({predicate})]\n#[macro_use]\nmod nested {{\n"
                     + stringifier + "}\n" + alias + call, rejected=rejected)
 
+    def test_runtime_trailing_comma_cfg_macro_use_module_shadowing(self):
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\n"
+        prelude += "pub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        cases = (
+            ("#[cfg(not(any()),)]", "#[cfg(any(),)]"),
+            ("#[cfg(not(any(),))]", "#[cfg(not(all(),))]"),
+            ("#[cfg_attr(all(), cfg(not(any()),))]", "#[cfg_attr(all(), cfg(any(),))]"),
+        )
+        for active_gate, disabled_gate in cases:
+            with self.subTest(active_gate=active_gate):
+                source = (
+                    prelude + forwarder + active_gate + "\n#[macro_use]\nmod nested {\n"
+                    + stringifier + "}\n"
+                    + "pub use crate::base::shared as foundation;\n"
+                    + "emit!(pub use crate::builder as foundation;);\n"
+                    + "pub mod stored;\n"
+                )
+                self.check_runtime_macro_scope(source, rejected=False)
+
+            with self.subTest(disabled_gate=disabled_gate):
+                source = (
+                    prelude + forwarder + disabled_gate + "\n#[macro_use]\nmod nested {\n"
+                    + stringifier + "}\n"
+                    + "emit!(pub use crate::builder as foundation;);\n"
+                    + "pub mod stored;\n"
+                )
+                self.check_runtime_macro_scope(source, rejected=True)
+
     def test_runtime_item_macro_qualified_call_uses_exported_forwarder(self):
         export = "#[macro_export]\n"
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
