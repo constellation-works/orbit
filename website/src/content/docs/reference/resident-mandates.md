@@ -515,10 +515,10 @@ orbit resident control <task id> stop --reason "Goal dropped"
 
 `--reason` is required. `pause` and `resume` accept a configured seat name in
 place of the task id. `stop`, `wake`, `takeover` and `release` need the
-mandate's task id. Any caller that can write the assignment may call
-`control`, because no action widens authority. An action that does not fit the
-current state is refused. A live cycle is never interrupted: it writes its
-checkpoint and ends at its boundary.
+mandate's task id. Writing the assignment does not allow `control`: the caller
+needs a capability, as [Who may call control](#who-may-call-control) explains.
+An action that does not fit the current state is refused. A live cycle is never
+interrupted: it writes its checkpoint and ends at its boundary.
 
 On a mandate task id, the action appends a `resident_control` event to that
 assignment's history. The reply is the task id, the action, the state it left,
@@ -533,6 +533,26 @@ the seat and that task id. When no live mandate is moved, the reason is stored
 on the seat, not in a task history. The reply includes the seat and the live
 mandate task id if one exists, or a null task id if the seat is empty. Resume of a stopped seat is that empty-seat path: it lifts the
 stop so the keeper may open the next shift.
+
+### Who may call control
+
+`control` needs a capability on the calling session: `agent`, `operator` or
+`runner`. A caller that holds none is refused with a capability denial that
+names no grants, and the refused call writes nothing. The capability decides
+only admission. A control action does not change the resident's authority, so
+an agent-class caller may use every action.
+
+Each route resolves its caller as follows:
+
+| Route | Capability it resolves to | Admitted |
+|---|---|---|
+| Terminal CLI: standard input and standard error are both terminals, and the process declares no agent | `operator` | Yes |
+| CLI process that declares an agent: an agent name or model in its environment, a managed run, or an agent actor kind | `agent` | Yes |
+| Any other CLI process: not both standard streams on a terminal, and no agent declaration | None | No |
+| MCP session: the session's own grants, whatever terminal or environment hosts the server. `agent` for a server started without `--operator`, `operator` for one started with it, and `runner` for a session a workflow run starts | As granted | Yes, while the session holds one of the three |
+
+Setting `ORBIT_OPERATOR` resolves a CLI process to `operator` whatever its
+terminal or agent declaration, and each use is logged.
 
 ## Stalled residents
 
