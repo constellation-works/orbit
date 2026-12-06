@@ -96,8 +96,10 @@
 //! read-only, and it therefore stays outside the boundary.
 
 mod apply;
+mod claim_port;
 mod commit;
 mod journal_commit;
+mod record;
 mod section;
 
 use orbit_types::task::{ArtifactManifestV2, TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2};
@@ -107,12 +109,13 @@ use std::path::PathBuf;
 use crate::Store;
 use crate::repository::task_bundle::TaskBundleStoreV2;
 use crate::repository::task_index::TaskRegistryStore;
+use section::{BoundaryDepth, Section};
 
 #[cfg(test)]
 pub(crate) use apply::{apply_fault, publish_checkpoint, slow_apply};
+pub(crate) use claim_port::CommitChecks;
 #[cfg(test)]
 pub(crate) use section::section_probe;
-pub(crate) use section::{BoundaryDepth, Section};
 
 #[cfg(feature = "test-support")]
 pub(crate) use section::task_write_hold_hook;
@@ -156,13 +159,14 @@ pub(crate) struct TaskCommitIntent {
 /// and [`TaskCommitBoundary::commit_task_transition`] for the integration entry
 /// point.
 pub struct TaskCommitBoundary {
-    pub(crate) store: Store,
-    pub(crate) registry: TaskRegistryStore,
-    pub(crate) bundle_store: TaskBundleStoreV2,
-    pub(crate) workspace_id: String,
-    pub(crate) partition_dir: PathBuf,
+    checks: &'static CommitChecks,
+    store: Store,
+    registry: TaskRegistryStore,
+    bundle_store: TaskBundleStoreV2,
+    workspace_id: String,
+    partition_dir: PathBuf,
     /// Deadlines and holder diagnostics for the host and partition locks.
-    pub(crate) lock_options: orbit_common::fs::io::FileLockOptions,
+    lock_options: orbit_common::fs::io::FileLockOptions,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

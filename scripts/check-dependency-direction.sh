@@ -1988,10 +1988,10 @@ guard_upper_layer() {
   fi
 }
 guard_upper_layer app/automation '' \
-  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary' \
+  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_claims' \
   "$core_src"
 guard_upper_layer app/review '' \
-  'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
+  'admission_claims|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
   "$core_src"
 
 # The moved pull drain still reaches the adapter through PullTransportPort and
@@ -2265,20 +2265,16 @@ if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::re
   fail=1
 fi
 
-if ! super_chains_into "$store_src" repository 'crate::boundary|crate::task|crate::migrate' named-path include-tests; then
-  echo "orbit-store repository must not import the task boundary, the task store or migrations"
+if ! super_chains_into "$store_src" repository 'crate::boundary|crate::claim|crate::task|crate::migrate' named-path include-tests; then
+  echo "orbit-store repository must not import the task boundary, claim rules, the task store or migrations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" boundary 'crate::task|crate::migrate' named-path include-tests; then
-  echo "orbit-store boundary must not import the task store or migrations"
+if ! super_chains_into "$store_src" boundary 'crate::claim|crate::task|crate::migrate' named-path include-tests; then
+  echo "orbit-store boundary must not import claim rules, the task store or migrations"
   fail=1
 fi
 
-# The claim rules sit above the commit protocol. `boundary` may still import
-# `claim` until the rules stop being methods of `TaskCommitBoundary` (slice 6 of
-# docs/design/architecture-restructure/specs/store-boundary.md); that rule joins
-# the one above then.
 if ! super_chains_into "$store_src" claim 'crate::task|crate::migrate' named-path include-tests; then
   echo "orbit-store claim rules must not import the task store or migrations"
   fail=1

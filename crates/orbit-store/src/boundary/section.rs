@@ -87,14 +87,14 @@ thread_local! {
 /// entered it. Its label is what the lock's holder record, a waiter's
 /// contention warning and a long hold's release report name.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Section {
+pub(super) struct Section {
     kind: &'static str,
     caller: &'static Location<'static>,
 }
 
 impl Section {
     #[track_caller]
-    pub(crate) fn here(kind: &'static str) -> Self {
+    pub(super) fn here(kind: &'static str) -> Self {
         Self {
             kind,
             caller: Location::caller(),
@@ -111,7 +111,7 @@ impl Section {
     }
 }
 
-pub(crate) struct BoundaryDepth;
+pub(super) struct BoundaryDepth;
 
 impl BoundaryDepth {
     pub(super) fn enter(partition: &Path) -> Self {
@@ -160,16 +160,18 @@ impl Drop for StatusObservation {
 }
 
 impl TaskCommitBoundary {
-    pub fn new(
+    pub(crate) fn new_with_checks(
         store: Store,
         registry: TaskRegistryStore,
         workspace_id: String,
+        checks: &'static super::CommitChecks,
     ) -> Result<Self, OrbitError> {
         let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
         create_private_dir_all(&partition_dir)
             .map_err(|error| OrbitError::from_write_io(&partition_dir, error))?;
         let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone());
         let boundary = Self {
+            checks,
             store,
             registry,
             bundle_store,
@@ -211,23 +213,16 @@ impl TaskCommitBoundary {
         Ok(boundary)
     }
 
-    /// Observation-only handle: no directory creation, lock files, or marker
-    /// writes on a settled partition. It still refuses a partition bound to
-    /// a different coordination journal, which only reads the marker.
-    ///
-    /// Recovery is fenced before exposure here too: an unsettled journal
-    /// row whose lease nobody holds (a dead lease, or one whose unsynced
-    /// name a host crash lost) is replayed when this handle may write, and
-    /// refused with a recovery-required error when it may not. Observation
-    /// never exposes the unapplied sidecars as settled.
-    pub fn for_observation(
+    pub(crate) fn for_observation_with_checks(
         store: Store,
         registry: TaskRegistryStore,
         workspace_id: String,
+        checks: &'static super::CommitChecks,
     ) -> Result<Self, OrbitError> {
         let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
         let bundle_store = TaskBundleStoreV2::new(registry.clone(), workspace_id.clone());
         let boundary = Self {
+            checks,
             store,
             registry,
             bundle_store,
@@ -328,6 +323,19 @@ impl TaskCommitBoundary {
         applies.finish(self, result)
     }
 
+    /// Inspect under the shared host and partition locks without triggering recovery.
+    #[track_caller]
+    pub(crate) fn with_inspection<T>(
+        &self,
+        kind: &'static str,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        let section = Section::here(kind);
+        self.shared(&self.host_lock_target(), section, || {
+            self.shared(&self.lock_target(), section, op)
+        })
+    }
+
     /// The same boundary with another lock policy, so a test can contend
     /// within milliseconds instead of the production deadlines.
     #[cfg(test)]
@@ -336,7 +344,7 @@ impl TaskCommitBoundary {
         self
     }
 
-    pub(crate) fn verify_journal_binding(&self) -> Result<(), OrbitError> {
+    pub(super) fn verify_journal_binding(&self) -> Result<(), OrbitError> {
         let marker = self.partition_dir.join(REQUIRED_MARKER_FILE);
         if marker.try_exists()? {
             let path: PathBuf = serde_json::from_str(&std::fs::read_to_string(marker)?)
@@ -435,7 +443,7 @@ impl TaskCommitBoundary {
     }
 
     /// Hold `target` shared for `section`, under this boundary's lock policy.
-    pub(crate) fn shared<T>(
+    pub(super) fn shared<T>(
         &self,
         target: &Path,
         section: Section,
@@ -455,11 +463,11 @@ impl TaskCommitBoundary {
         exclusive_section(target, section, self.lock_options, op)
     }
 
-    pub(crate) fn host_lock_target(&self) -> PathBuf {
+    pub(super) fn host_lock_target(&self) -> PathBuf {
         host_lock_for_partition(&self.partition_dir)
     }
 
-    pub(crate) fn lock_target(&self) -> PathBuf {
+    pub(super) fn lock_target(&self) -> PathBuf {
         self.partition_dir.join(COORDINATION_LOCK_FILE)
     }
 
@@ -578,13 +586,13 @@ fn host_lock_for_partition(partition: &Path) -> PathBuf {
 /// partition-scoped section from a host-wide one.
 #[cfg(test)]
 pub(crate) mod section_probe {
-    use crate::claim::STATE_DECODES;
     use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
     use orbit_common::fs::io::durability_syncs_requested;
     use std::cell::{Cell, RefCell};
     use std::time::{Duration, Instant};
 
     thread_local! {
+        pub(crate) static STATE_DECODES: Cell<u64> = const { Cell::new(0) };
         static DEPTH: Cell<u32> = const { Cell::new(0) };
         pub(crate) static SECTIONS: RefCell<Vec<SectionCost>> = const { RefCell::new(Vec::new()) };
     }

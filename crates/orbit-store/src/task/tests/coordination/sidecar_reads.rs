@@ -53,6 +53,7 @@ fn a_settled_history_read_does_not_wait_for_a_partition_section() {
 
     let read_during_hold = owner
         .boundary
+        .commit_boundary()
         .with_admission(|| {
             let task_id = task_id.clone();
             std::thread::spawn(move || {

@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 
 use super::super::lifecycle::{encode, invalid, row};
 use super::review::review_refused;
-use super::{HANDOFF, TaskCommitBoundary};
+use super::{HANDOFF, TaskCoordination};
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub(in super::super) fn accept_typed_handoff(
         &self,
         auth: &ClaimInvocation,
@@ -33,7 +33,7 @@ impl TaskCommitBoundary {
         if auth.operator
             || state.claim.phase != ExecutionClaimPhase::Running
             || handoff.schema_version != 1
-            || handoff.workspace_id != self.workspace_id
+            || handoff.workspace_id != self.boundary.workspace_id()
             || handoff.task_id != auth.task_id
             || handoff.claim_id != auth.claim_id
             || handoff.machine_id != bound.machine_id
@@ -98,8 +98,8 @@ impl TaskCommitBoundary {
         let mut footprint = state.claim.footprint.clone();
         if !handoff.footprint_widening.is_empty() {
             let checkout = self
-                .registry
-                .find_workspace_checkout(&self.workspace_id)?
+                .boundary
+                .find_workspace_checkout()?
                 .ok_or_else(|| invalid("claimed workspace checkout unavailable"))?;
             let mut additions = BTreeSet::new();
             for path in &handoff.footprint_widening {
@@ -126,7 +126,7 @@ impl TaskCommitBoundary {
                 }
             }
             let additions = additions.into_iter().collect::<Vec<_>>();
-            let bundle = self.bundle_store.read_bundle_lightweight(&auth.task_id)?;
+            let bundle = self.boundary.read_bundle_lightweight(&auth.task_id)?;
             let mut context = bundle.envelope.context_files;
             for selector in &additions {
                 if !context.contains(selector) {
@@ -271,7 +271,7 @@ impl TaskCommitBoundary {
         // `regression_from` in this same commit.
         if !handoff.regression_from.is_empty() {
             let mut relations = self
-                .bundle_store
+                .boundary
                 .read_bundle_lightweight(&auth.task_id)?
                 .envelope
                 .relations;
@@ -288,8 +288,8 @@ impl TaskCommitBoundary {
                     });
                 }
             }
-            self.registry
-                .validate_task_relations(&self.workspace_id, &auth.task_id, &relations)
+            self.boundary
+                .validate_task_relations(&auth.task_id, &relations)
                 .map_err(|error| {
                     invalid(&format!(
                         "the handoff's regression_from attribution was refused: {error}"

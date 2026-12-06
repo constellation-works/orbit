@@ -7,10 +7,10 @@ use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::handoff::TaskHandoff;
 
-use super::super::super::TaskCommitBoundary;
 use super::super::codec::{HANDOFF_SETTLEMENT, LEAF_RUN_EVIDENCE};
 use super::super::{decode_state, invalid, row};
 use super::landing::LandingHistoryRecord;
+use crate::claim::TaskCoordination;
 use crate::claim::landing::ExternalMerge;
 use crate::contract::*;
 use crate::repository::task_bundle::TaskBundleV2;
@@ -64,7 +64,7 @@ impl ClaimDecision {
     }
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Decide what `mutation` does, one arm per mutation kind.
     pub(super) fn decide_claim_mutation(
         &self,
@@ -225,6 +225,7 @@ impl TaskCommitBoundary {
         }
         // One host-qualified leaf cannot belong to two attempts, even after settlement.
         if self
+            .boundary
             .lifecycle_rows_for_bound_run(&run.run_id)?
             .iter()
             .any(|r| decode_state(&r.payload_json).is_ok_and(|s| s.bound_run.as_ref() == Some(run)))

@@ -135,7 +135,7 @@ pub(crate) use review_port::ReviewPort;
 )]
 pub use serve::{LateEffortReportResult, TaskPullResponse, serve_claim_effort};
 pub(crate) use serve::{
-    admission_boundary, admitted_claim_receipt, observe_accepted_claim_handoff,
+    admission_claims, admitted_claim_receipt, observe_accepted_claim_handoff,
     observe_landing_handoff, serve_claim_effort_with_crew,
 };
 pub use serve::{

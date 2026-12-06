@@ -4,10 +4,10 @@ use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::workflow::handoff::*;
 
 use super::super::lifecycle::{decode, invalid, row};
-use super::{AUTHORIZATION, HANDOFF, REVOCATION, START, TaskCommitBoundary};
+use super::{AUTHORIZATION, HANDOFF, REVOCATION, START, TaskCoordination};
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     pub(super) fn add_handoff_authorization(
         &self,
         accepted: &AcceptedHandoff,
@@ -16,13 +16,13 @@ impl TaskCommitBoundary {
         params: &mut TaskCoordinationCommitParams,
     ) -> Result<(), OrbitError> {
         let id = &accepted.handoff_id;
-        if self.coordination_row(AUTHORIZATION, id)?.is_some() {
+        if self.boundary.coordination_row(AUTHORIZATION, id)?.is_some() {
             return Ok(()); // One immutable authorization and one start per exact handoff.
         }
         let authorization = HandoffAuthorization {
             authorization_id: format!("authorization-{id}"),
             handoff_id: id.clone(),
-            workspace_id: self.workspace_id.clone(),
+            workspace_id: self.boundary.workspace_id().to_owned(),
             task_id: accepted.handoff.task_id.clone(),
             claim_id: accepted.handoff.claim_id.clone(),
             candidate: accepted.handoff.candidate.clone(),
@@ -95,12 +95,16 @@ impl TaskCommitBoundary {
         params: &mut TaskCoordinationCommitParams,
         effects: &mut ClaimCommitEffects,
     ) -> Result<(), OrbitError> {
-        if self.coordination_row(HANDOFF, &auth.claim_id)?.is_none() {
+        if self
+            .boundary
+            .coordination_row(HANDOFF, &auth.claim_id)?
+            .is_none()
+        {
             return Ok(());
         }
         let accepted = self.accepted_handoff(&auth.claim_id)?;
         let id = &accepted.handoff_id;
-        let Some(old) = self.coordination_row(START, id)? else {
+        let Some(old) = self.boundary.coordination_row(START, id)? else {
             return Ok(());
         };
         let mut start: LandingStartRequest = decode(&old.payload_json)?;
@@ -133,6 +137,7 @@ impl TaskCommitBoundary {
         handoff_id: &str,
     ) -> Result<bool, OrbitError> {
         Ok(self
+            .boundary
             .coordination_row(START, handoff_id)?
             .map(|raw| decode::<LandingStartRequest>(&raw.payload_json))
             .transpose()?
@@ -147,6 +152,7 @@ impl TaskCommitBoundary {
         accepted: &AcceptedHandoff,
     ) -> Result<HandoffAuthorization, OrbitError> {
         let raw = self
+            .boundary
             .coordination_row(AUTHORIZATION, &accepted.handoff_id)?
             .ok_or_else(|| invalid("handoff awaits completion approval"))?;
         let authorization: HandoffAuthorization = decode(&raw.payload_json)?;
@@ -156,6 +162,7 @@ impl TaskCommitBoundary {
             return Err(invalid("completion authorization scope mismatch"));
         }
         if self
+            .boundary
             .coordination_row(REVOCATION, &accepted.handoff_id)?
             .is_some()
         {
@@ -175,7 +182,7 @@ impl TaskCommitBoundary {
         state: LandingStartState,
         effects: &mut ClaimCommitEffects,
     ) -> Result<(), OrbitError> {
-        let Some(old) = self.coordination_row(START, handoff_id)? else {
+        let Some(old) = self.boundary.coordination_row(START, handoff_id)? else {
             return Err(invalid("no pending landing request for this handoff"));
         };
         let mut start: LandingStartRequest = decode(&old.payload_json)?;
@@ -224,7 +231,7 @@ impl TaskCommitBoundary {
             &observation.light_delivery,
         )?;
         let authorization = self.current_landing_authorization(&accepted)?;
-        if authorization.workspace_id != self.workspace_id
+        if authorization.workspace_id != self.boundary.workspace_id()
             || authorization.task_id != auth.task_id
             || authorization.claim_id != auth.claim_id
         {

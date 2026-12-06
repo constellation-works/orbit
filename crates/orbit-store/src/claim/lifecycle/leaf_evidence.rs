@@ -3,12 +3,12 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 
-use super::super::TaskCommitBoundary;
 use super::codec::{CLAIM, LEAF_RUN_EVIDENCE};
 use super::{decode, invalid, row};
+use crate::claim::TaskCoordination;
 use crate::contract::*;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Record `report` as the leaf-run evidence of the settled claim
     /// `claim_id`, read from its executing host after the fact.
     ///
@@ -23,10 +23,10 @@ impl TaskCommitBoundary {
         claim_id: &str,
         report: LeafRunReport,
     ) -> Result<LeafEvidenceWrite, OrbitError> {
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let claim: ExecutionClaim = self
-                .store
-                .task_coordination_row(&self.workspace_id, CLAIM, claim_id)?
+                .boundary
+                .task_coordination_row(CLAIM, claim_id)?
                 .map(|row| decode(&row.payload_json))
                 .transpose()?
                 .ok_or_else(|| invalid("unknown claim"))?;
@@ -63,8 +63,8 @@ impl TaskCommitBoundary {
                 },
             };
             let existing = self
-                .store
-                .task_coordination_row(&self.workspace_id, LEAF_RUN_EVIDENCE, claim_id)?
+                .boundary
+                .task_coordination_row(LEAF_RUN_EVIDENCE, claim_id)?
                 .map(|row| decode::<LeafRunEvidence>(&row.payload_json))
                 .transpose()?;
             if let Some(existing) = existing {
@@ -74,8 +74,7 @@ impl TaskCommitBoundary {
                     LeafEvidenceWrite::Conflict(Box::new(existing))
                 });
             }
-            self.store.insert_task_coordination_row(
-                &self.workspace_id,
+            self.boundary.insert_task_coordination_row(
                 &row(LEAF_RUN_EVIDENCE, claim_id, &evidence)?,
                 None,
             )?;

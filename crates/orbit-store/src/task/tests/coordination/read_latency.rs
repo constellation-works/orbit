@@ -111,6 +111,7 @@ fn stalled_report<T>(
         let holder = scope.spawn(move || {
             tracing::dispatcher::with_default(&dispatch, || {
                 boundary
+                    .commit_boundary()
                     .with_admission(|| {
                         hold_step("bounded operation", || {
                             std::thread::sleep(Duration::from_millis(80))

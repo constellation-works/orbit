@@ -5,34 +5,11 @@ use orbit_common::OrbitError;
 use orbit_types::task::{TaskEnvelopeV2, TaskStatus, is_no_diff_expected};
 use serde_json::json;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use super::admission::canonical_footprint;
-use crate::repository::task_reservation::notices::LeaseOverlapNotice;
+use crate::repository::task_reservation::notices::TaskLeaseNotice;
 
-pub(crate) struct TaskLeaseNotice {
-    orbit_dir: String,
-    workspace_id: String,
-    task_id: String,
-    paths: Vec<String>,
-    event_key: String,
-}
-
-impl TaskLeaseNotice {
-    pub(crate) fn lease_overlap_event(&self) -> LeaseOverlapNotice<'_> {
-        LeaseOverlapNotice {
-            orbit_dir: &self.orbit_dir,
-            workspace_id: Some(&self.workspace_id),
-            holder: &self.task_id,
-            paths: &self.paths,
-            kind: "overlap",
-            payload: json!({"task_id": self.task_id}),
-            event_key: &self.event_key,
-            landing: None,
-        }
-    }
-}
-
-impl TaskCommitBoundary {
+impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
     pub(crate) fn task_lease_notice(
         &self,
         envelope: &TaskEnvelopeV2,
@@ -43,12 +20,12 @@ impl TaskCommitBoundary {
         {
             return Ok(None);
         }
-        let Some(checkout) = self.registry.find_workspace_checkout(&self.workspace_id)? else {
+        let Some(checkout) = self.boundary.find_workspace_checkout()? else {
             return Ok(None);
         };
         let paths = canonical_footprint(&envelope.context_files, &checkout.repo_root)?;
         let orbit_dir = checkout.orbit_dir.to_string_lossy().into_owned();
-        let workspace_id = self.workspace_id.clone();
+        let workspace_id = self.boundary.workspace_id().to_owned();
         let task_id = envelope.id.clone();
         let event_key = format!("task:{}:{}", envelope.id, json!(paths));
         Ok(Some(TaskLeaseNotice {
@@ -65,7 +42,7 @@ impl TaskCommitBoundary {
         envelope: &TaskEnvelopeV2,
     ) -> Result<(), OrbitError> {
         if let Some(notice) = self.task_lease_notice(envelope)? {
-            self.store
+            self.boundary
                 .record_lease_overlaps(&notice.lease_overlap_event())?;
         }
         Ok(())

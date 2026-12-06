@@ -17,7 +17,7 @@ use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::PostDeployRecord;
 use orbit_types::workflow::handoff::*;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use super::lifecycle::{decode, invalid, row};
 use crate::contract::*;
 
@@ -47,15 +47,16 @@ pub(super) struct ExternalMerge<'a> {
     pub(super) verified_candidate_head: Option<&'a str>,
 }
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// The immutable operator receipt for this handoff and request key.
     pub fn landing_retry_receipt(
         &self,
         handoff_id: &str,
         request_key: &str,
     ) -> Result<Option<LandingRetryReceipt>, OrbitError> {
-        self.enter_ordinary(|| {
-            self.coordination_row(RETRY, &retry_id(handoff_id, request_key))?
+        self.boundary.enter_ordinary(|| {
+            self.boundary
+                .coordination_row(RETRY, &retry_id(handoff_id, request_key))?
                 .map(|r| decode(&r.payload_json))
                 .transpose()
         })
@@ -67,14 +68,15 @@ impl TaskCommitBoundary {
         handoff_id: &str,
         number: u32,
     ) -> Result<Option<LandingAttempt>, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             if let Some(raw) = self.attempt_row(handoff_id)? {
                 let attempt: LandingAttempt = decode(&raw.payload_json)?;
                 if attempt.attempt == number {
                     return Ok(Some(attempt));
                 }
             }
-            self.coordination_row(HISTORY, &format!("{handoff_id}:{number}"))?
+            self.boundary
+                .coordination_row(HISTORY, &format!("{handoff_id}:{number}"))?
                 .map(|r| decode(&r.payload_json))
                 .transpose()
         })
@@ -92,6 +94,7 @@ impl TaskCommitBoundary {
         self.check_handoff_landing(auth, state)?;
         let receipt: LandingRetryReceipt = decode(
             &self
+                .boundary
                 .coordination_row(RETRY, &retry_id(&request.handoff_id, &request.request_key))?
                 .ok_or_else(|| invalid("retry receipt missing"))?
                 .payload_json,
@@ -120,6 +123,7 @@ impl TaskCommitBoundary {
         let LandingCommit { params, effects } = commit;
         let receipt: LandingRetryReceipt = decode(
             &self
+                .boundary
                 .coordination_row(RETRY, &retry_id(handoff_id, request_key))?
                 .ok_or_else(|| invalid("retry receipt missing"))?
                 .payload_json,
@@ -222,7 +226,7 @@ impl TaskCommitBoundary {
         &self,
         attempt: &LandingAttempt,
     ) -> Result<String, OrbitError> {
-        let snapshot = self.store.read()?;
+        let snapshot = self.boundary.snapshot()?;
         let jobs = snapshot.job_run();
         let run_id = attempt
             .job_run_id
@@ -230,7 +234,7 @@ impl TaskCommitBoundary {
             .ok_or_else(|| invalid("terminal owner landing job evidence required"))?;
         if jobs
             .get_automation_key(
-                &self.workspace_id,
+                self.boundary.workspace_id(),
                 &format!("landing:{}:{}", attempt.handoff_id, attempt.attempt),
             )?
             .as_deref()
@@ -239,7 +243,7 @@ impl TaskCommitBoundary {
             return Err(invalid("landing job does not match the owner dispatch key"));
         }
         let run = jobs
-            .get(&self.workspace_id, run_id)?
+            .get(self.boundary.workspace_id(), run_id)?
             .ok_or_else(|| invalid("terminal owner landing job evidence missing"))?;
         if run.job_id != "task_landing_pipeline"
             || run
@@ -267,8 +271,9 @@ impl TaskCommitBoundary {
     /// The latest attempt for each handoff. Historical stops remain available
     /// through `landing_attempt_record`. Read-only owner inspection.
     pub fn landing_attempts(&self) -> Result<Vec<LandingAttempt>, OrbitError> {
-        self.enter_ordinary(|| {
-            self.coordination_rows(ATTEMPT)?
+        self.boundary.enter_ordinary(|| {
+            self.boundary
+                .coordination_rows(ATTEMPT)?
                 .iter()
                 .map(|r| decode(&r.payload_json))
                 .collect()
@@ -282,7 +287,7 @@ impl TaskCommitBoundary {
     }
 
     fn attempt_row(&self, handoff_id: &str) -> Result<Option<TaskCoordinationRow>, OrbitError> {
-        self.coordination_row(ATTEMPT, handoff_id)
+        self.boundary.coordination_row(ATTEMPT, handoff_id)
     }
 
     /// The live attempt for this claim's accepted handoff, with the row it was
@@ -711,10 +716,7 @@ impl TaskCommitBoundary {
             task_spec_digest: self.full_task(&auth.task_id)?.spec_digest(),
             recorded_at: Utc::now().to_rfc3339(),
         });
-        let events = self
-            .bundle_store
-            .read_bundle_lightweight(&auth.task_id)?
-            .events;
+        let events = self.boundary.read_bundle_lightweight(&auth.task_id)?.events;
         let spent = landing_repairs_spent(events.iter().map(|event| event.event_type.as_str()));
         if spent >= LANDING_REPAIR_BUDGET {
             self.revoke_handoff_authority(

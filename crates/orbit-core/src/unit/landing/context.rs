@@ -25,7 +25,7 @@ pub(crate) fn handoff_landing_context(
     let (claim, accepted) = task::landing_claim(rt, handoff_id)?;
     // [ORB-15677] The hosted checks the accepted review owed the owner,
     // read from the certificate the handoff pinned and acceptance judged.
-    let owed_hosted_checks = crate::unit::distributed::admission_boundary(rt)?
+    let owed_hosted_checks = crate::unit::distributed::admission_claims(rt)?
         .accepted_review_certificate(&accepted.handoff.claim_id)?
         .map(|certificate| {
             certificate

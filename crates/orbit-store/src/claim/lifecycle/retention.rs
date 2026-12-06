@@ -10,15 +10,15 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 
-use super::super::TaskCommitBoundary;
 use super::codec::{CLAIM, FRICTION, RECEIPT, STATE};
 use super::{decode, decode_state};
+use crate::claim::TaskCoordination;
 use crate::contract::ExecutionClaim;
 
 /// Days a settled claim's mutation receipts outlive its last mutation.
 const SETTLED_RECEIPT_RETENTION_DAYS: i64 = 7;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Prune after a mutation that left its claim settled. Failure is logged
     /// and never undoes or fails the committed mutation; the next settlement
     /// retries.
@@ -27,7 +27,7 @@ impl TaskCommitBoundary {
         if let Err(error) = self.prune_settled_claim_receipts(cutoff) {
             orbit_common::tracing::warn!(
                 target: "orbit.store.claim_retention",
-                workspace_id = %self.workspace_id,
+                workspace_id = %self.boundary.workspace_id(),
                 %error,
                 "pruning settled claim mutation receipts failed; the next settlement retries",
             );
@@ -41,33 +41,28 @@ impl TaskCommitBoundary {
         &self,
         settled_before: DateTime<Utc>,
     ) -> Result<usize, OrbitError> {
-        self.enter_ordinary(|| {
+        self.boundary.enter_ordinary(|| {
             // Start from what can be deleted: only a claim carrying a
             // receipt older than the cutoff can lose one, so with no such
             // receipt this is one statement and no claim payload is decoded.
-            let candidates = self.store.claim_ids_with_receipts_before(
-                &self.workspace_id,
-                RECEIPT,
-                &settled_before.to_rfc3339(),
-            )?;
+            let candidates = self
+                .boundary
+                .claim_ids_with_receipts_before(RECEIPT, &settled_before.to_rfc3339())?;
             if candidates.is_empty() {
                 return Ok(0);
             }
             let mut settled = Vec::new();
             for claim_id in candidates {
-                let Some(row) =
-                    self.store
-                        .task_coordination_row(&self.workspace_id, CLAIM, &claim_id)?
-                else {
+                let Some(row) = self.boundary.task_coordination_row(CLAIM, &claim_id)? else {
                     continue;
                 };
                 let claim: ExecutionClaim = decode(&row.payload_json)?;
                 if claim.phase.is_unsettled() {
                     continue;
                 }
-                let Some(state) =
-                    self.store
-                        .task_coordination_row(&self.workspace_id, STATE, &claim.claim_id)?
+                let Some(state) = self
+                    .boundary
+                    .task_coordination_row(STATE, &claim.claim_id)?
                 else {
                     continue;
                 };
@@ -81,8 +76,7 @@ impl TaskCommitBoundary {
             if settled.is_empty() {
                 return Ok(0);
             }
-            self.store.delete_claim_mutation_receipts(
-                &self.workspace_id,
+            self.boundary.delete_claim_mutation_receipts(
                 RECEIPT,
                 FRICTION,
                 &settled,

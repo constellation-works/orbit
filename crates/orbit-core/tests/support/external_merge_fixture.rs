@@ -25,7 +25,7 @@ use orbit_store::contract::{
     ExecutionClaimPhase, ExecutionLocation, HandoffObservation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::{AdmissionCall, TaskCommitBoundary};
+use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::ExternalRef;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::ReviewTiming;
@@ -523,8 +523,8 @@ impl Fixture {
         task::get_task(&self.runtime, task_id).unwrap().status
     }
 
-    pub(crate) fn boundary(&self) -> TaskCommitBoundary {
-        TaskCommitBoundary::new(
+    pub(crate) fn boundary(&self) -> TaskCoordination {
+        TaskCoordination::open(
             self.runtime.sqlite_store().unwrap(),
             TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap(),
             self.runtime.workspace_id().unwrap(),

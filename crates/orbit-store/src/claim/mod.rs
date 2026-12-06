@@ -1,9 +1,10 @@
 //! Execution-claim rules: admission, selection, handoff, landing, lifecycle,
 //! repair, owner wave and perf lane. They run inside the commit protocol of
-//! [`crate::boundary`] and are inherent methods of [`TaskCommitBoundary`].
+//! [`crate::boundary`] as methods of [`TaskCoordination`].
 
 mod admission;
 mod branch_observation;
+mod commit_check;
 mod handoff;
 mod landing;
 mod lease_notices;
@@ -13,12 +14,9 @@ mod perf_lane;
 mod repair;
 mod selection;
 
-use orbit_common::OrbitError;
 use std::sync::Arc;
 
-use crate::contract::{ClaimInspection, ClaimInvocation, OwnerWaveAdmission, OwnerWaveCandidate};
-// Shared with child modules through `super::`.
-use crate::boundary::{Section, TaskCommitBoundary, TaskCommitIntent};
+use crate::boundary::TaskCommitBoundary;
 
 pub(crate) use admission::active_claim_reason;
 pub use admission::{AdmissionCall, admission_refusal};
@@ -26,8 +24,7 @@ pub use admission::{AdmissionCall, admission_refusal};
 pub(crate) use admission::{
     ValidationHold, canonical_footprint, claim_decodes, reset_claim_decodes,
 };
-#[cfg(test)]
-pub(crate) use lifecycle::STATE_DECODES;
+pub(crate) use commit_check::COMMIT_CHECKS;
 #[cfg(test)]
 pub(crate) use lifecycle::codec::CLAIM;
 pub(crate) use lifecycle::{coverage_witness, reject_reserved_artifact, review_report_history};
@@ -37,33 +34,36 @@ pub(crate) use selection::after_selection;
 #[cfg(feature = "test-support")]
 pub(crate) use repair::fallback_hook;
 
-/// A workspace's task coordination over its commit boundary.
+/// Execution-claim rules for one workspace. The public handle shares its
+/// boundary through an `Arc`. The commit checks borrow that same boundary
+/// during a decision or replay, including recovery while a partition opens.
 #[derive(Clone)]
-pub struct TaskCoordination {
-    boundary: Arc<TaskCommitBoundary>,
+pub struct TaskCoordination<B = Arc<TaskCommitBoundary>> {
+    boundary: B,
 }
 
 impl TaskCoordination {
-    pub(crate) fn new(boundary: Arc<TaskCommitBoundary>) -> Self {
+    /// Open the commit boundary and execution claims of one partition.
+    pub fn open(
+        store: crate::Store,
+        registry: crate::repository::task_index::TaskRegistryStore,
+        workspace_id: String,
+    ) -> Result<Self, orbit_common::OrbitError> {
+        Ok(Self::new(Arc::new(TaskCommitBoundary::new_with_checks(
+            store,
+            registry,
+            workspace_id,
+            &COMMIT_CHECKS,
+        )?)))
+    }
+
+    /// Use the claim rules on an existing partition.
+    pub fn new(boundary: Arc<TaskCommitBoundary>) -> Self {
         Self { boundary }
     }
 
-    /// Admit the owner's drain wave in order.
-    pub fn admit_owner_wave(
-        &self,
-        candidates: &[OwnerWaveCandidate],
-        owner_machine_id: Option<&str>,
-    ) -> Result<Vec<OwnerWaveAdmission>, OrbitError> {
-        self.boundary.admit_owner_wave(candidates, owner_machine_id)
-    }
-
-    /// Settle an interrupted commit, then read execution claims.
-    pub fn resolve_execution_claims(&self) -> Result<Vec<ClaimInspection>, OrbitError> {
-        self.boundary.resolve_execution_claims()
-    }
-
-    /// Refuse a worker invocation whose claim lost its authority.
-    pub fn verify_worker_claim(&self, invocation: &ClaimInvocation) -> Result<(), OrbitError> {
-        self.boundary.verify_worker_claim(invocation)
+    /// The protocol shared with ordinary task and reservation writers.
+    pub fn commit_boundary(&self) -> &Arc<TaskCommitBoundary> {
+        &self.boundary
     }
 }

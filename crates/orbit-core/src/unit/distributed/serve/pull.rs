@@ -10,7 +10,7 @@ use crate::unit::distributed::ensure_distributed_mutation_available;
 ///
 /// Refusal order follows the spec: the distributed gate and destination
 /// authority first, then the trusted caller identity, then the store's
-/// shape/version/mode/policy ladder inside [`orbit_store::TaskCommitBoundary::admit_task`].
+/// shape/version/mode/policy ladder inside [`orbit_store::TaskCoordination::admit_task`].
 /// A new request must carry the ship contract this owner resolves now — the
 /// one the probe reported — because the receipt freezes it; a replay keeps
 /// whatever its original request carried and is compared byte-for-byte.
@@ -26,9 +26,9 @@ pub fn serve_task_pull(
         session,
         request.run_context.machine_name.as_deref(),
     )?;
-    let boundary = super::identity::admission_boundary(rt)?;
+    let claims = super::identity::admission_claims(rt)?;
     if matches!(
-        boundary.lookup_admission(&identity, &request.request_id)?,
+        claims.lookup_admission(&identity, &request.request_id)?,
         AdmissionLookup::NotFound
     ) {
         let mut owner = crate::unit::distributed::contract::owner_ship_contract_for(
@@ -54,7 +54,7 @@ pub fn serve_task_pull(
             )));
         }
     }
-    match super::admission::admit_pull_request(rt, &boundary, &identity, request)? {
+    match super::admission::admit_pull_request(rt, &claims, &identity, request)? {
         AdmissionLookup::Found {
             receipt,
             current_claim,

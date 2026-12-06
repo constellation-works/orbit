@@ -1,14 +1,14 @@
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::TaskStatus;
 
-use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, STATE};
 use super::super::{ClaimAuthority, decode, invalid};
+use crate::claim::TaskCoordination;
 use crate::claim::lifecycle::decode_pulled_by;
 use crate::contract::*;
 use crate::repository::task_bundle::TaskBundleV2;
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// The claim `auth` acts under, refused as `stale_claim` unless it is the
     /// task's current, unsettled claim, held by the invoking machine and bound
     /// run, with the task in the status the claim's phase implies. Every claim
@@ -20,6 +20,7 @@ impl TaskCommitBoundary {
         recovering: bool,
     ) -> Result<ClaimAuthority, OrbitError> {
         let row = self
+            .boundary
             .coordination_row(CLAIM, &auth.claim_id)?
             .ok_or_else(|| OrbitError::claim_refused(ClaimRefusalKind::StaleClaim))?;
         let claim: ExecutionClaim = decode(&row.payload_json)?;
@@ -39,13 +40,13 @@ impl TaskCommitBoundary {
         {
             return Err(invalid("claim binding is inconsistent with phase"));
         }
-        let state_row = self.coordination_row(STATE, &claim.claim_id)?;
+        let state_row = self.boundary.coordination_row(STATE, &claim.claim_id)?;
         if !auth.operator
             && (auth.machine_id != claim.executed_on.machine_id || auth.run != state.bound_run)
         {
             return Err(OrbitError::claim_refused(ClaimRefusalKind::StaleClaim));
         }
-        let bundle = self.bundle_store.read_bundle_lightweight(&claim.task_id)?;
+        let bundle = self.boundary.read_bundle_lightweight(&claim.task_id)?;
         check_current_pull(&bundle, &claim)?;
         let expected_status = expected_task_status(claim.phase);
         if bundle.envelope.status != expected_status {
@@ -76,7 +77,7 @@ impl TaskCommitBoundary {
         {
             return Err(invalid("invalid claim invocation"));
         }
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let authority = self.claim_authority(auth, false)?;
             if !matches!(
                 authority.claim.phase,

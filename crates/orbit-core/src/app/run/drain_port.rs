@@ -14,7 +14,7 @@
 //! below `distributed`, which drives them.
 
 use orbit_common::OrbitError;
-use orbit_store::TaskCommitBoundary;
+use orbit_store::TaskCoordination;
 use orbit_store::contract::{DrainLeafOccupancy, LocalPullAdmission};
 use orbit_types::workflow::{JobRun, ResourceThrottle};
 
@@ -75,7 +75,7 @@ pub(crate) trait JobDrainPort {
     fn handoff_completion_authority(&self) -> Option<String>;
 
     /// The task commit boundary owner admissions are reserved through.
-    fn owner_commit_boundary(&self) -> Result<TaskCommitBoundary, OrbitError>;
+    fn owner_task_coordination(&self) -> Result<TaskCoordination, OrbitError>;
 
     /// The leaf stage of the claimed leaf this host still holds a pull
     /// admission for on `task_id`, with the leaf's run ID and recorded state

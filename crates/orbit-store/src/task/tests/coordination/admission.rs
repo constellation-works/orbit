@@ -55,7 +55,7 @@ struct Owner {
     _root: Option<TempDir>,
     root: PathBuf,
     partition: &'static str,
-    boundary: Arc<TaskCommitBoundary>,
+    boundary: crate::TaskCoordination,
     tasks: Arc<TaskV2Store>,
     repo: PathBuf,
     orbit_dir: PathBuf,
@@ -106,7 +106,7 @@ impl Owner {
             _root: None,
             root: root.to_path_buf(),
             partition,
-            boundary: backends.commit_boundary,
+            boundary: backends.task.coordination,
             tasks,
             repo,
             orbit_dir,
@@ -544,7 +544,7 @@ fn a_grant_never_takes_a_footprint_the_owner_wave_admitted_before_its_section() 
         ..Spec::new("free", TaskStatus::Backlog, "src/free.rs")
     });
 
-    let boundary = Arc::clone(&owner.boundary);
+    let boundary = owner.boundary.clone();
     let wave = vec![owner.wave_candidate(&local)];
     let admitted = Rc::new(std::cell::RefCell::new(None));
     let recorded = Rc::clone(&admitted);

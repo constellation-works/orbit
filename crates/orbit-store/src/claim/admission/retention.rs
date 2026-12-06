@@ -3,32 +3,28 @@
 use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 
-use super::super::Section;
-use super::{RECEIPT_KIND, StoredReceipt, TaskCommitBoundary, digest};
+use super::{RECEIPT_KIND, StoredReceipt, TaskCoordination, digest};
 use crate::claim::lifecycle::codec;
 use crate::contract::{AdmissionReceiptMaintenance, AdmissionReceiptStorage, ExecutionClaimPhase};
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Read logical receipt counts and bytes without recovering interrupted
     /// commits. Like claim inspection, this diagnostic never repairs state.
     pub fn inspect_admission_receipt_storage(&self) -> Result<AdmissionReceiptStorage, OrbitError> {
-        let section = Section::here("receipt inspection");
-        self.shared(&self.host_lock_target(), section, || {
-            self.shared(&self.lock_target(), section, || {
-                if self.interrupted_commit()? {
-                    return Err(OrbitError::Store(
-                        "receipt inspection unavailable until pending commit is recovered".into(),
-                    ));
-                }
-                self.admission_receipt_storage_locked()
-            })
+        self.boundary.with_inspection("receipt inspection", || {
+            if self.boundary.interrupted_commit()? {
+                return Err(OrbitError::Store(
+                    "receipt inspection unavailable until pending commit is recovered".into(),
+                ));
+            }
+            self.admission_receipt_storage_locked()
         })
     }
 
     /// Compact idle and settled receipts that no longer authorize a kept PR,
     /// atomically with admission and claim mutations. No identity is deleted.
     pub fn compact_admission_receipts(&self) -> Result<AdmissionReceiptMaintenance, OrbitError> {
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             // Read lifecycle state under the same boundary as receipt updates.
             // Failed/revoked claims still need their original ship contract to
             // authorize external settlement of a PR they kept, even without an
@@ -50,8 +46,8 @@ impl TaskCommitBoundary {
                 .collect();
             let mut compacted = Vec::new();
             for existing in self
-                .store
-                .task_coordination_rows(&self.workspace_id, RECEIPT_KIND)?
+                .boundary
+                .task_coordination_rows(self.boundary.workspace_id(), RECEIPT_KIND)?
             {
                 let StoredReceipt::Full { receipt } = codec::decode(&existing.payload_json)? else {
                     continue;
@@ -69,8 +65,8 @@ impl TaskCommitBoundary {
                 };
                 compacted.push(codec::row(RECEIPT_KIND, &existing.row_id, &tombstone)?);
             }
-            self.store
-                .upsert_sql_task_coordination_rows(&self.workspace_id, &compacted)?;
+            self.boundary
+                .upsert_sql_task_coordination_rows(&compacted)?;
             Ok(AdmissionReceiptMaintenance {
                 compacted_receipts: compacted.len() as u64,
                 storage: self.admission_receipt_storage_locked()?,
@@ -81,8 +77,8 @@ impl TaskCommitBoundary {
     fn admission_receipt_storage_locked(&self) -> Result<AdmissionReceiptStorage, OrbitError> {
         let mut usage = AdmissionReceiptStorage::default();
         for row in self
-            .store
-            .task_coordination_rows(&self.workspace_id, RECEIPT_KIND)?
+            .boundary
+            .task_coordination_rows(self.boundary.workspace_id(), RECEIPT_KIND)?
         {
             let category = match codec::decode::<StoredReceipt>(&row.payload_json)? {
                 StoredReceipt::Full { .. } => &mut usage.full_receipts,
@@ -92,8 +88,8 @@ impl TaskCommitBoundary {
             category.logical_payload_bytes += row.payload_json.len() as u64;
         }
         for row in self
-            .store
-            .task_coordination_rows(&self.workspace_id, codec::RECEIPT)?
+            .boundary
+            .task_coordination_rows(self.boundary.workspace_id(), codec::RECEIPT)?
         {
             usage.claim_mutation_receipts.count += 1;
             usage.claim_mutation_receipts.logical_payload_bytes += row.payload_json.len() as u64;

@@ -10,7 +10,7 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::TaskArtifact;
 
-use super::TaskCommitBoundary;
+use super::TaskCoordination;
 use crate::contract::{
     BranchObservationOutcome, ClaimCommitEffects, ClaimEvidence, DEFERRED_BRANCH_OBSERVATION_KIND,
     DeferredBranchObservation, TaskCoordinationCommitOutcome, TaskCoordinationCommitParams,
@@ -34,7 +34,7 @@ use crate::repository::task_bundle::normalize_v2_artifact_path;
 // - the in-memory `TaskUpdated` event: read only by session event listings.
 // Differences that remain are the blob layout and the recorded creator/origin.
 
-impl TaskCommitBoundary {
+impl TaskCoordination {
     /// Queue or retain one observation under the same exclusive boundary as
     /// claim settlement. Retries retain one artifact. Only a deferred receipt
     /// owns a coordination row.
@@ -52,7 +52,7 @@ impl TaskCommitBoundary {
         stored.schema_version = 1;
         stored.applied = false;
         stored.artifact_path = normalize_v2_artifact_path(&observation.artifact_path)?;
-        self.with_admission(|| {
+        self.boundary.with_admission(|| {
             let protecting = self.protecting_claim_for_task(&stored.task_id)?;
             stored.claiming_run_id = protecting
                 .as_ref()
@@ -71,9 +71,9 @@ impl TaskCommitBoundary {
                 });
             }
 
-            let existing =
-                self.store
-                    .task_coordination_row(&self.workspace_id, &row.kind, &row.row_id)?;
+            let existing = self
+                .boundary
+                .task_coordination_row(&row.kind, &row.row_id)?;
             let recorded = self.artifact_recorded(&stored.task_id, &stored.artifact_path)?;
             let comment_recorded = self.comment_recorded(&stored)?;
             let queued_unapplied = match &existing {
@@ -115,7 +115,7 @@ impl TaskCommitBoundary {
                 },
                 ..Default::default()
             };
-            match self.commit_locked_effects(
+            match self.boundary.commit_locked_effects(
                 &params,
                 &mut |_| Ok(params.rows.clone()),
                 &effects,
@@ -141,8 +141,7 @@ impl TaskCommitBoundary {
         evidence: &mut ClaimEvidence,
         effects: &mut ClaimCommitEffects,
     ) -> Result<(), OrbitError> {
-        let rows = self.store.task_coordination_rows_with_prefix(
-            &self.workspace_id,
+        let rows = self.boundary.task_coordination_rows_with_prefix(
             DEFERRED_BRANCH_OBSERVATION_KIND,
             &format!("{task_id}:"),
         )?;
@@ -198,15 +197,11 @@ impl TaskCommitBoundary {
     /// Caller holds the exclusive admission section, so no settlement or
     /// receipt insertion can change this row between its read and write.
     fn insert_or_revive(&self, incoming: &TaskCoordinationRow) -> Result<(), OrbitError> {
-        let Some(existing) = self.store.task_coordination_row(
-            &self.workspace_id,
-            &incoming.kind,
-            &incoming.row_id,
-        )?
+        let Some(existing) = self
+            .boundary
+            .task_coordination_row(&incoming.kind, &incoming.row_id)?
         else {
-            return self
-                .store
-                .insert_task_coordination_row(&self.workspace_id, incoming, None);
+            return self.boundary.insert_task_coordination_row(incoming, None);
         };
         let observation: DeferredBranchObservation =
             serde_json::from_str(&existing.payload_json)
@@ -220,11 +215,10 @@ impl TaskCommitBoundary {
         {
             return Ok(());
         }
-        if self.store.replace_task_coordination_payload(
-            &self.workspace_id,
-            &existing,
-            &incoming.payload_json,
-        )? {
+        if self
+            .boundary
+            .replace_task_coordination_payload(&existing, &incoming.payload_json)?
+        {
             Ok(())
         } else {
             Err(OrbitError::Store(
@@ -242,10 +236,7 @@ impl TaskCommitBoundary {
         let Some(message) = &observation.comment else {
             return Ok(true);
         };
-        let bundle = match self
-            .bundle_store
-            .read_bundle_lightweight(&observation.task_id)
-        {
+        let bundle = match self.boundary.read_bundle_lightweight(&observation.task_id) {
             Ok(bundle) => bundle,
             Err(OrbitError::NotFound { .. }) => return Ok(false),
             Err(error) => return Err(error),
@@ -254,7 +245,7 @@ impl TaskCommitBoundary {
     }
 
     fn artifact_recorded(&self, task_id: &str, path: &str) -> Result<bool, OrbitError> {
-        let bundle = match self.bundle_store.read_bundle_lightweight(task_id) {
+        let bundle = match self.boundary.read_bundle_lightweight(task_id) {
             Ok(bundle) => bundle,
             Err(OrbitError::NotFound { .. }) => return Ok(false),
             Err(error) => return Err(error),
