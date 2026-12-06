@@ -4608,6 +4608,7 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             "while (ready) /[/*]/.test(input) && showWarning();",
             "if (ready) hide(); else /[/*]/.test(input) && showWarning();",
             "do /[/*]/.test(input); while (ready);",
+            "if (ready) {hide()}else /[/*]/.test(input) && showWarning();",
         ):
             with self.subTest(body=body):
                 result = self.remove_label_keeping({
@@ -4661,6 +4662,9 @@ runpy.run_path(sys.argv[1], run_name='__main__')
             "controls.else / count",
             "controls.do / count",
             "controls . in / count",
+            "℘in / count",
+            "a・do / count",
+            "\\u{03b1}in / count",
             "$do / count",
             "αdo / count",
             "a\u0301do / count",

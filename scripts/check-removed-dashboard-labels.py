@@ -30,7 +30,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import unicodedata
 
 from removal_diff_base import comparison_base
 
@@ -178,27 +177,40 @@ REGEX_KEYWORDS = frozenset({
     "return", "throw", "case", "yield", "await", "typeof", "void", "delete",
     "instanceof", "in", "of", "else", "do",
 })
+# Identifier code points outside the Unicode ID_Continue tables: `$` and the
+# zero-width joiners.
+IDENTIFIER_JOINERS = frozenset("$\u200c\u200d")
+# A `\u{...}` escape in source spells one identifier code point, so a keyword
+# right after it is the tail of that identifier.
+BRACED_ESCAPE_END = re.compile(r"\\u\{[0-9A-Fa-f]+\}$")
+
+
+def continues_identifier(char):
+    """Whether `char` can continue an ECMAScript identifier.
+
+    Python's `isidentifier` on a one-letter prefix tests XID_Continue, which
+    covers ID_Continue and its Other_ID_Continue code points (such as U+30FB,
+    KATAKANA MIDDLE DOT) and the marks and connectors a fixed set would miss.
+    """
+    return char in IDENTIFIER_JOINERS or ("x" + char).isidentifier()
 
 
 def trailing_keyword(text, keywords):
     """The word in `keywords` that ends `text`, or None.
 
     A word after `.` or `?.` is a property name (`controls.do`), and a word
-    inside a longer identifier (`$do`) is an identifier; neither is a keyword.
+    inside a longer identifier (`$do`, `\u2118in`, `\\u{03b1}in`) is an identifier;
+    neither is a keyword.
     """
     match = re.search(r"([A-Za-z_$][\w$]*)\s*$", text)
     if match is None or match.group(1) not in keywords:
         return None
-    # JavaScript identifiers can contain Unicode letters, combining marks,
-    # connector punctuation and joiners, even before an ASCII keyword suffix.
-    if match.start():
-        previous = text[match.start() - 1]
-        if (previous in "$_\u200c\u200d\u00b7\u0387\u19da"
-                or "\u1369" <= previous <= "\u1371"
-                or unicodedata.category(previous)[0] == "L"
-                or unicodedata.category(previous) in {"Nl", "Mn", "Mc", "Nd", "Pc"}):
-            return None
-    if re.search(r"\.\s*$", text[:match.start()]):
+    before = text[:match.start()]
+    # The identifier before the keyword may end in any identifier code point,
+    # or in a braced escape that spells one (`\u{03b1}`).
+    if before and (continues_identifier(before[-1]) or BRACED_ESCAPE_END.search(before)):
+        return None
+    if re.search(r"\.\s*$", before):
         return None
     return match.group(1)
 
