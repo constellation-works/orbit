@@ -1,7 +1,9 @@
 //! Exercise the exported test guard in a child, including visible skip output.
+
 use orbit_exec::SandboxExecApplyProbe;
 
 const CHILD: &str = "apply_probe::refused_apply_fixture";
+
 const FAILURE: &str =
     "permissive profile exited with Some(71): sandbox-exec: sandbox_apply: Operation not permitted";
 
