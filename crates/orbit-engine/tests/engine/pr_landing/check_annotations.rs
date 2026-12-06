@@ -2,6 +2,7 @@
 //! diagnostics, through the public private-VCS boundary and a substitute
 //! `gh`: only a complete, unchanged answer bound to the repository, pull
 //! request, head, check run and app the caller named is returned.
+
 use super::*;
 
 #[test]

@@ -1,4 +1,5 @@
 //! Cancelled and timed-out jobs rerun from the conclusion when the log is unreadable.
+
 use super::*;
 
 const AWAIT_CANCELLED: &str = "\
