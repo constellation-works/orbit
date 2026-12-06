@@ -80,13 +80,22 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
 /// attempt bounded by `deadline` and the single timeout retry bounded by
 /// `retry_deadline`.
 ///
-/// The fetch writes only objects and a ref private to this call
-/// (`refs/orbit/pilot-source/…`, deleted again before returning): no
-/// remote-tracking ref, tag or `FETCH_HEAD`. Nothing it writes is shared with
-/// another Orbit fetch, so it takes no lock and a slow remote never holds up
-/// another workspace fetch; a stalled remote is still killed at the deadline.
-/// A timed-out fetch is retried once more with the retry per-attempt deadline;
-/// non-timeout failures still fail immediately without retrying.
+/// The fetch writes only objects and a ref private to each attempt
+/// (`refs/orbit/pilot-source/…`): no remote-tracking ref, tag or `FETCH_HEAD`.
+/// Nothing it writes is shared with another Orbit fetch, so it takes no lock
+/// and a slow remote never holds up another workspace fetch; a stalled remote
+/// is still killed at the deadline.
+///
+/// Two kinds of retry keep separate budgets:
+/// - A timed-out fetch is retried once, with `retry_deadline`.
+/// - A non-zero Git exit is retried only for local ref-update contention
+///   (`cannot lock ref` or `unable to update local ref`, not an auth or
+///   network failure), within `GIT_FETCH_CAS_ATTEMPTS` attempts in total,
+///   with a short pause between them. Any other failure returns at once.
+///
+/// Removing the private ref is best effort and happens only after a successful
+/// fetch: a failed removal is logged, not returned, and a leftover only keeps
+/// its commit reachable. Error returns do not attempt removal.
 pub(in crate::app::task::pilot) fn fetch_origin_branch(
     action: &str,
     workspace: &Path,
