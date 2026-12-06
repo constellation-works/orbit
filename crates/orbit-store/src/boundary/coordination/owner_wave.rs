@@ -20,8 +20,8 @@ use std::collections::BTreeSet;
 
 use super::TaskCommitBoundary;
 use super::selection::DependencyReach;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
 use crate::contract::*;
+use crate::repository::task_bundle::TaskBundleStoreV2;
 
 const OWNER_WAVE_KIND: &str = "owner-wave-admission-v1";
 

@@ -5,32 +5,21 @@
 //! The `sidecars` module owns comments and history row reads.
 //! The `creation_grant` module carries a task's context creation grant through envelope revisions.
 //! The `index` module owns generated index reads, rebuilds, bundle translation, and task locking helpers.
-//! The `repair_gate` module bounds repeated automatic index rebuilds that keep failing over unchanged bundles.
-//! The `envelope_cache` module owns freshness-stamped reuse of parsed envelopes.
 //! The `observation` module owns informational display reads that never enter the commit boundary.
 //! The `query` module owns in-memory, sidecar, and artifact query matching.
 //! The `relations` module owns relation construction and replacement helpers.
-//! The `sequencing` module owns monotonic event and comment sequence calculations.
-//! The `artifact_paths` module owns artifact path normalization and safe resolution.
-//! The `acceptance` module owns acceptance-criteria rendering and parsing.
 
-mod acceptance;
-mod artifact_paths;
 mod artifacts;
 mod bundle_stamp;
 mod creation_grant;
 mod crud;
 pub(crate) mod desktop;
-mod envelope_cache;
 mod index;
 pub(crate) mod listing;
-
 mod observation;
 mod query;
 mod relations;
-mod repair_gate;
 mod row_cache;
-pub(crate) mod sequencing;
 mod sidecars;
 mod updates;
 
@@ -38,7 +27,6 @@ use chrono::Utc;
 use orbit_common::fs::io::atomic_write_bytes;
 use orbit_common::security::release::sha256_hex;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_types::identity::OrbitId;
 use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactManifestV2, ExternalRef, TASK_ARTIFACT_FILES_DIR_NAME,
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_ARTIFACTS_DIR_NAME, Task, TaskArtifact, TaskComment,
@@ -47,32 +35,29 @@ use orbit_types::task::{
 };
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::boundary::coordination::TaskCommitBoundary;
-use crate::boundary::v2_bundle::{TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2};
 use crate::contract::{
     RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
-    TaskHistoryUpdateParams, sort_task_created_desc_id_asc,
+    TaskHistoryUpdateParams,
+};
+#[cfg(doc)]
+use crate::repository::task_bundle::envelope_cache;
+use crate::repository::task_bundle::{
+    EnvelopeCache, TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2, creation_state, next_event_id,
+    next_sequence, normalize_v2_artifact_path, parallel_chunks, parse_acceptance,
+    pending_done_resolves, persisted_file_stamp, render_acceptance, tags_changed_event,
+    task_and_events_from_bundle, task_comment_from_row, task_from_bundle, task_history_from_events,
 };
 use crate::repository::task_index::{TaskIndexFilter, TaskRegistryStore};
-use acceptance::{parse_acceptance, render_acceptance};
-use creation_grant::{append_creation_grant, creation_state, reject_forged_grant};
-use envelope_cache::{EnvelopeCache, EnvelopeStamp, persisted_file_stamp};
+use creation_grant::{append_creation_grant, reject_forged_grant};
 use relations::{relations_from_create_params, replace_relations};
 use row_cache::RowCache;
-use sequencing::{next_event_id, next_sequence};
 
-pub(crate) use artifact_paths::normalize_v2_artifact_path;
-pub(crate) use artifact_paths::resolve_v2_artifact_file_path;
-pub(crate) use artifacts::{coverage_witness, reject_reserved_artifact, review_report_history};
-pub(crate) use creation_grant::make_creation_grant;
-pub(crate) use index::TaskIndexSelector;
-pub(crate) use sidecars::{task_comment_from_row, task_history_from_events};
 #[cfg(test)]
 pub(crate) use updates::pending_document_write_checkpoint;
-pub(crate) use updates::{pending_done_resolves, tags_changed_event};
 
 pub struct TaskV2Store {
     registry: TaskRegistryStore,
@@ -127,29 +112,6 @@ impl TaskV2Store {
     }
 }
 
-pub(crate) fn task_from_bundle(bundle: TaskBundleV2) -> Task {
-    task_and_events_from_bundle(bundle).0
-}
-
-fn task_and_events_from_bundle(bundle: TaskBundleV2) -> (Task, Vec<TaskEventRowV2>) {
-    let _span = orbit_common::tracing::trace_span!(
-        target: "orbit.store.task_query",
-        "task_bundle_materialization",
-        task_id = %bundle.envelope.id,
-    )
-    .entered();
-    let hold = orbit_types::task::TaskHold::from_events(&bundle.envelope.tags, &bundle.events);
-    let mut task = Task::from_envelope_parts(
-        bundle.envelope,
-        bundle.description,
-        parse_acceptance(&bundle.acceptance),
-        bundle.plan,
-        bundle.execution_summary,
-    );
-    task.hold = hold;
-    (task, bundle.events)
-}
-
 pub(super) fn stamp_pending_events(
     bundle_events: &mut [TaskEventRowV2],
     pending_events: &mut [TaskEventRowV2],
@@ -162,42 +124,6 @@ pub(super) fn stamp_pending_events(
     for event in &mut bundle_events[start..] {
         event.stamp_human_provenance(provenance);
     }
-}
-
-fn parallel_chunks<T: Sync, R: Send>(
-    items: &[T],
-    min_items: usize,
-    max_threads: usize,
-    work: impl Fn(&[T]) -> R + Sync,
-    on_panic: impl Fn(&[T]) -> R,
-) -> Vec<R> {
-    let threads = std::thread::available_parallelism()
-        .map_or(1, |p| p.get())
-        .min(max_threads);
-    if items.len() < min_items || threads < 2 || items.is_empty() {
-        return vec![work(items)];
-    }
-    std::thread::scope(|scope| {
-        let work = &work;
-        let handles = items
-            .chunks(items.len().div_ceil(threads))
-            .map(|chunk| {
-                (
-                    chunk,
-                    std::thread::Builder::new()
-                        .spawn_scoped(scope, move || work(chunk))
-                        .ok(),
-                )
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|(chunk, handle)| match handle {
-                Some(handle) => handle.join().unwrap_or_else(|_| on_panic(chunk)),
-                None => work(chunk),
-            })
-            .collect()
-    })
 }
 
 #[cfg(test)]

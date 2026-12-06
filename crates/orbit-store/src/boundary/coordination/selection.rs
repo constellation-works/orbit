@@ -19,8 +19,8 @@ use std::path::Path;
 use super::TaskCommitBoundary;
 use super::admission::canonical_footprint;
 use super::lifecycle::DrainReleases;
-use crate::boundary::v2::{TaskIndexSelector, task_history_from_events};
 use crate::contract::*;
+use crate::repository::task_bundle::{TaskIndexSelector, task_history_from_events};
 
 /// Which workspace partitions a dependency read may reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -412,7 +412,7 @@ impl TaskCommitBoundary {
                 let owner = TaskCommitBoundary {
                     store: self.store.clone(),
                     registry: self.registry.clone(),
-                    bundle_store: crate::boundary::v2_bundle::TaskBundleStoreV2::new(
+                    bundle_store: crate::repository::task_bundle::TaskBundleStoreV2::new(
                         self.registry.clone(),
                         binding.partition_id.clone(),
                     ),
@@ -486,7 +486,7 @@ impl TaskCommitBoundary {
         let tasks = bundles
             .into_iter()
             .filter(|bundle| is_in_flight(bundle.envelope.status))
-            .map(crate::boundary::v2::task_from_bundle)
+            .map(crate::repository::task_bundle::task_from_bundle)
             .collect::<Vec<_>>();
         let footprints = tasks
             .iter()

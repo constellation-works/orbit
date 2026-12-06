@@ -8,7 +8,7 @@ last_updated: 2026-12-05
 
 # Spec: Splitting the store's task boundary
 
-> **Status: in progress.** Slices 1 and 2 are built; later slices remain proposed. It was written for the
+> **Status: in progress.** Slices 1 through 3 are built. Later slices remain proposed. It was written for the
 > operator on 2026-12-05 against Orbit at `84e4645141` [ORB-32340]. It extends
 > [2_design.md §7](../2_design.md#7-store), which named `boundary/` as "the one protocol
 > that writes two stores".
@@ -20,8 +20,8 @@ The units import in one direction. No behaviour and no persisted byte changes.
 
 ## Why This Exists
 
-`boundary/` is 72 files and 21,446 lines, close to the size of `repository/` (23,925).
-It holds five things:
+Before the split, `boundary/` held 72 files and 21,446 lines, close to the size of `repository/` (23,925).
+It held five things:
 
 | What | Files in `boundary/` | Lines |
 |---|---|---|
@@ -111,16 +111,17 @@ The task store calling the protocol and the claim rules is with the order and st
 
 ## Slices
 
-Slices 1 to 5 are moves: whole items and whole `impl` blocks, no body change, visibility
-widened to `pub(crate)` only where the move needs it. Tests move with the code they
-test. Each slice adds the gate rule its units can already meet and updates
+Slices 1 to 5 move whole items and whole `impl` blocks. Slice 3 allows mechanical
+module-path substitutions at existing qualified call sites. Visibility widens to
+`pub(crate)` only where needed. Tests move with the code they exercise. Each slice adds the gate rule its units
+can already meet and updates
 `docs/architecture/orbit-store.md`, `crates/orbit-store/AGENTS.md` and the pattern page.
 
 | # | Slice | Kind | What | About |
 |---|---|---|---|---|
 | 1 | Bulk maintenance (built) | move | `import.rs`, `restore.rs`, `reindex.rs` and three helpers of `boundary/mod.rs` to `migrate/task/` | 1,100 lines |
 | 2 | Journal rows (built) | move | `journal/` to three `repository/` files | 750 |
-| 3 | Bundle store | move | `v2_bundle.rs` and the bundle helpers of `v2/` to `repository/task_bundle/` | 1,300 |
+| 3 | Bundle store (built) | move | Bundle storage, row helpers and index selection to `repository/task_bundle/`. Shared `coverage_witness`, `reject_reserved_artifact` and `review_report_history` to `boundary/coordination/lifecycle/evidence.rs`. | 2,642 repository lines + 128 evidence lines |
 | 4 | Task store | move | `v2/`, `operations.rs`, the three forwarding repositories and `TaskReservationRepository` to `task/` | 7,400 |
 | 5 | Claim rules | move | the rest of `coordination/` to `claim/`; the protocol's five files become `boundary/` | 9,500 |
 | 6 | Claims as their own type | change | the rules stop being methods of `TaskCommitBoundary`; the boundary's sections, row access and commit become its API; the two guards go through the port | not sized |
@@ -145,8 +146,8 @@ The slices touch the gate script and the architecture page, so they run one at a
   planned here.
 - **The journal rows stay methods of `Store`.** `repository/` reaches a record through
   `Snapshot` and `Tx` elsewhere; these open their own transactions.
-- **Files past 800 lines** stay as they are (`v2/updates.rs`, `v2/listing.rs`,
-  `v2/index.rs`, `v2_bundle.rs`, `coordination/landing.rs`; STD-02 R18).
+- **Files past 800 lines** keep their existing responsibilities (`v2/updates.rs`,
+  `v2/listing.rs`, `repository/task_bundle/store.rs`, `coordination/landing.rs`; STD-02 R18).
 
 ## Checks before a slice is filed
 
@@ -159,16 +160,16 @@ Each is an assumption this spec makes and did not verify.
   calls `enter_ordinary` and `frozen_claim_conflicts`; the protocol imports
   `task_reservation::notices` and `reserve_files_in_tx`. Whether `mod.rs` (329 lines)
   splits cleanly along that line was not checked.
-- **The conversions have no upward call of their own.** `task_from_bundle` and the
-  others are assumed to need only contract and driver types.
+- **The bundle repository has no upward call.** Slice 3 verified the conversions and
+  selector use bundle data, contract types and registry operations.
 - **The port is enough for the two guards.** `refuse_unscoped_claim_write` and
   `record_task_lease_overlaps` are called by the commit and by ordinary writes. That
   the commit can take them as a supplied check was not tried.
 - **Slice 5 widens four fields.** `store`, `registry`, `bundle_store` and
   `workspace_id` of `TaskCommitBoundary` become `pub(crate)` until slice 6.
 - **Lock order and replay are untouched by a move.** The protocol takes the host lock
-  before the partition lock and replays from the journal. No slice changes a body, but
-  nothing was compiled or run.
+  before the partition lock and replays from the journal. The design survey did not
+  compile or run the moves.
 
 ## Choices for the operator
 

@@ -1,9 +1,7 @@
-use orbit_types::workflow::{
-    REVIEW_REPORT_ARTIFACT, REVIEW_REPORT_HISTORY_ARTIFACT, ReviewReport, ReviewReportHistory,
-    ReviewReportRevision,
-};
-
 use super::*;
+use crate::boundary::coordination::{
+    coverage_witness, reject_reserved_artifact, review_report_history,
+};
 
 impl TaskV2Store {
     pub(crate) fn get_task_artifacts(
@@ -322,95 +320,6 @@ impl TaskV2Store {
 /// worker's evidence or failure settlement runs after the reviewer stopped,
 /// so it retains the revision and leaves any gap to settlement rather than
 /// discarding the rest of the evidence.
-pub(crate) fn review_report_history(
-    bundle_dir: &Path,
-    held: &BTreeMap<String, ArtifactManifestFileV2>,
-    artifacts: &[TaskArtifact],
-    actor: &str,
-    now: chrono::DateTime<Utc>,
-    reviewer_can_correct: bool,
-) -> Result<Option<TaskArtifact>, OrbitError> {
-    let Some(report) = artifacts.iter().rev().find(|artifact| {
-        normalize_v2_artifact_path(&artifact.path).ok().as_deref() == Some(REVIEW_REPORT_ARTIFACT)
-    }) else {
-        return Ok(None);
-    };
-    let Ok(parsed) = ReviewReport::parse(&report.content) else {
-        return Ok(None);
-    };
-    if reviewer_can_correct {
-        ReviewReportHistory::check_required_record_ids(&parsed)?;
-    }
-    let mut history = match held.get(REVIEW_REPORT_HISTORY_ARTIFACT) {
-        Some(file) => {
-            let path = resolve_v2_artifact_file_path(bundle_dir, &file.blob)?.ok_or_else(|| {
-                OrbitError::Store(format!(
-                    "{REVIEW_REPORT_HISTORY_ARTIFACT} blob {} is missing",
-                    file.blob
-                ))
-            })?;
-            let content = fs::read(&path).map_err(|err| OrbitError::Io(err.to_string()))?;
-            ReviewReportHistory::parse(&content)?
-        }
-        None => {
-            // A report written before revision retention was introduced is
-            // still an obligation source. Import the held report before
-            // replacing it, in this same locked manifest rewrite. Otherwise
-            // the first new-version put can erase a required failure before
-            // settlement ever has a chance to observe it.
-            let mut history = ReviewReportHistory::default();
-            if let Some(file) = held.get(REVIEW_REPORT_ARTIFACT) {
-                let path = resolve_v2_artifact_file_path(bundle_dir, &file.blob)?.ok_or_else(|| {
-                    OrbitError::Store(format!(
-                        "legacy {REVIEW_REPORT_ARTIFACT} blob {} is missing; refusing to replace evidence whose obligations cannot be established",
-                        file.blob
-                    ))
-                })?;
-                let content = fs::read(&path).map_err(|err| OrbitError::Io(err.to_string()))?;
-                let legacy = ReviewReport::parse(&content).map_err(|error| {
-                    OrbitError::Store(format!(
-                        "legacy {REVIEW_REPORT_ARTIFACT} is unreadable; refusing to replace evidence whose obligations cannot be established: {error}"
-                    ))
-                })?;
-                history.record(ReviewReportRevision {
-                    attempt_id: legacy.attempt_id,
-                    sha256: sha256_hex(&content),
-                    observed_at: file.created_at,
-                    recorded_by: file.created_by.clone(),
-                    verdict: legacy.verdict,
-                    validation: legacy.validation,
-                    record_id_contract_checked: None,
-                })?;
-            }
-            history
-        }
-    };
-    // Name the dropped record while the reviewer can still correct it; at
-    // settlement nobody could.
-    if reviewer_can_correct {
-        history.check_record_continuity(&parsed)?;
-    }
-    let recorded = history.record(ReviewReportRevision {
-        attempt_id: parsed.attempt_id,
-        sha256: sha256_hex(&report.content),
-        observed_at: now,
-        recorded_by: actor.to_string(),
-        verdict: parsed.verdict,
-        validation: parsed.validation,
-        record_id_contract_checked: Some(reviewer_can_correct),
-    })?;
-    if !recorded {
-        return Ok(None);
-    }
-    Ok(Some(TaskArtifact {
-        path: REVIEW_REPORT_HISTORY_ARTIFACT.to_string(),
-        media_type: "application/json".to_string(),
-        content: serde_json::to_vec_pretty(&history)
-            .map_err(|err| OrbitError::Store(err.to_string()))?,
-        created_by: None,
-    }))
-}
-
 fn immutable_artifact_blob(path: &str, sha256: &str) -> String {
     // Keep new blobs in the already-durable files directory. The path digest
     // distinguishes equal contents at different logical artifact paths.
@@ -418,44 +327,4 @@ fn immutable_artifact_blob(path: &str, sha256: &str) -> String {
         "{TASK_ARTIFACT_FILES_DIR_NAME}/.blob-{}-{sha256}",
         sha256_hex(path.as_bytes())
     )
-}
-
-pub(crate) fn reject_reserved_artifact(path: &str, claimed: bool) -> Result<(), OrbitError> {
-    use orbit_types::workflow::automation::EVIDENCE_AUTHORITY_ARTIFACT;
-    if path == EVIDENCE_AUTHORITY_ARTIFACT {
-        return Err(OrbitError::InvalidInput(if claimed {
-            "automation evidence authority is reserved".into()
-        } else {
-            "automation evidence authority is reserved for the artifact store".into()
-        }));
-    }
-    if path == REVIEW_REPORT_HISTORY_ARTIFACT {
-        return Err(OrbitError::InvalidInput(if claimed {
-            "review report history is reserved".into()
-        } else {
-            format!("{REVIEW_REPORT_HISTORY_ARTIFACT} is reserved for the artifact store")
-        }));
-    }
-    Ok(())
-}
-
-pub(crate) fn coverage_witness(
-    task_id: &str,
-    content: &[u8],
-    run_id: &str,
-    claim: Option<orbit_types::workflow::automation::ClaimedSubmission>,
-) -> Result<TaskArtifact, OrbitError> {
-    use orbit_types::workflow::automation::{EVIDENCE_AUTHORITY_ARTIFACT, EvidenceSubmission};
-    let witness = EvidenceSubmission {
-        action_id: task_id.into(),
-        evidence_digest: sha256_hex(content),
-        run_id: run_id.into(),
-        claim,
-    };
-    Ok(TaskArtifact {
-        path: EVIDENCE_AUTHORITY_ARTIFACT.into(),
-        media_type: "application/json".into(),
-        content: serde_json::to_vec(&witness).map_err(|e| OrbitError::Store(e.to_string()))?,
-        created_by: None,
-    })
 }

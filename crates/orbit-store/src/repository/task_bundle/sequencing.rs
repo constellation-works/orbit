@@ -1,4 +1,4 @@
-use super::*;
+use orbit_types::task::{TaskCommentRowV2, TaskEventRowV2};
 
 pub(crate) trait SequencedRow {
     fn row_id(&self) -> &str;

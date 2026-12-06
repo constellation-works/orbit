@@ -2268,8 +2268,14 @@ if ! super_chains_into "$store_src" boundary 'crate::migrate' named-path; then
   fail=1
 fi
 
+if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate' crate-root include-tests; then
+  echo "orbit-store task bundle repository must not import the task boundary or migrations"
+  fail=1
+fi
+
 for retired_path in \
   "$store_src/boundary/journal" \
+  "$store_src/boundary/v2_bundle.rs" \
   "$store_src/boundary/import.rs" \
   "$store_src/boundary/restore.rs" \
   "$store_src/boundary/reindex.rs" \

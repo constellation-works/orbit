@@ -19,6 +19,7 @@ use super::super::invalid;
 use super::super::releases::release_budget_comment;
 use super::decide::{ClaimDecision, leaf_run_evidence_row, stale_claim};
 use crate::contract::*;
+use crate::repository::task_bundle;
 
 /// Why a release blocks the task instead of returning it to the backlog.
 enum ReleaseBlock {
@@ -457,7 +458,7 @@ fn return_released_task(
 /// read from the task's history inside this commit. A claim already counted
 /// changes nothing and releases as before.
 fn upgrade_readmission(decision: &ClaimDecision, failure: &ClaimFailure) -> Option<UpgradeRelease> {
-    let history = crate::boundary::v2::task_history_from_events(decision.bundle.events.clone());
+    let history = task_bundle::task_history_from_events(decision.bundle.events.clone());
     let episode = UpgradeReadmissionEpisode::of(&history);
     let claim_id = &decision.claim.claim_id;
     match episode.decide(claim_id) {

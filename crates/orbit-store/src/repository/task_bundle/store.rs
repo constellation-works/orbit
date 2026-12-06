@@ -875,7 +875,7 @@ fn read_envelope_consistently(bundle_dir: &Path) -> Result<TaskEnvelopeV2, Orbit
 fn bundle_read_lock_options() -> FileLockOptions {
     #[cfg(feature = "test-support")]
     {
-        crate::boundary::coordination::lock_timeout_hook::applied(FileLockOptions::default())
+        super::lock_timeout_hook::applied(FileLockOptions::default())
     }
     #[cfg(not(feature = "test-support"))]
     {

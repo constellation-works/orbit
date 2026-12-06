@@ -15,6 +15,7 @@ use crate::boundary::coordination::landing::{
     ExternalMerge, LandingCommit, LandingStop, LandingStopRequest,
 };
 use crate::contract::*;
+use crate::repository::task_bundle;
 
 /// Landing events an operator may record as task history.
 const RECORDABLE_LANDING_EVENTS: [&str; 5] = [
@@ -126,7 +127,7 @@ impl TaskCommitBoundary {
             ..
         } = decision;
         self.check_base_update_scope(auth, state, request)?;
-        let history = crate::boundary::v2::task_history_from_events(bundle.events.clone());
+        let history = task_bundle::task_history_from_events(bundle.events.clone());
         if !matches!(
             decide_pr_base_update(&history, request),
             PrBaseUpdateAdmission::Reserved
@@ -264,7 +265,7 @@ impl TaskCommitBoundary {
             state,
             handoff_id,
             proof,
-            &crate::boundary::v2::task_history_from_events(bundle.events.clone()),
+            &task_bundle::task_history_from_events(bundle.events.clone()),
             LandingCommit {
                 params,
                 effects: handoff_effects,
@@ -298,7 +299,7 @@ impl TaskCommitBoundary {
             state,
             handoff_id,
             &merge,
-            &crate::boundary::v2::task_history_from_events(bundle.events.clone()),
+            &task_bundle::task_history_from_events(bundle.events.clone()),
         )?;
         if self.handoff_authority_revoked(handoff_id)? {
             state.claim.phase = ExecutionClaimPhase::Revoked;

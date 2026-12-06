@@ -71,12 +71,12 @@ struct GateState {
 }
 
 /// One registry partition's repair record.
-pub(super) struct RepairGate {
+pub(crate) struct RepairGate {
     key: GateKey,
 }
 
 impl RepairGate {
-    pub(super) fn new(registry_root: &Path, workspace_id: &str) -> Self {
+    pub(crate) fn new(registry_root: &Path, workspace_id: &str) -> Self {
         Self {
             key: (registry_root.to_path_buf(), workspace_id.to_string()),
         }
@@ -84,7 +84,7 @@ impl RepairGate {
 
     /// The targets the recorded failure found unresolved, for the caller to
     /// check against the registry before [`Self::admit`].
-    pub(super) fn unresolved_targets(&self) -> BTreeSet<String> {
+    pub(crate) fn unresolved_targets(&self) -> BTreeSet<String> {
         let gates = gates();
         let Some(state) = gates.get(&self.key) else {
             return BTreeSet::new();
@@ -171,12 +171,12 @@ impl RepairGate {
     }
 
     #[cfg(test)]
-    pub(super) fn attempts(&self) -> u64 {
+    pub(crate) fn attempts(&self) -> u64 {
         gates().get(&self.key).map_or(0, |state| state.attempts)
     }
 
     #[cfg(test)]
-    pub(super) fn suppressed_reads(&self) -> u64 {
+    pub(crate) fn suppressed_reads(&self) -> u64 {
         gates()
             .get(&self.key)
             .and_then(|state| state.failure.as_ref())
@@ -184,7 +184,7 @@ impl RepairGate {
     }
 
     #[cfg(test)]
-    pub(super) fn expire_failure(&self) {
+    pub(crate) fn expire_failure(&self) {
         let now = Instant::now();
         if let Some(state) = gates().get_mut(&self.key) {
             if let Some(failure) = state.failure.as_mut() {

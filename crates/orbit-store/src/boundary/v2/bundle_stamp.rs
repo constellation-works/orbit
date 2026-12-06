@@ -4,7 +4,7 @@ use std::ffi::CStr;
 use std::fs;
 use std::path::Path;
 
-use super::envelope_cache;
+use crate::repository::task_bundle::envelope_cache;
 
 /// Renames and artifact removals move directory stamps; appends and
 /// truncations move the logs. Stamp the envelope itself too, replacing the
