@@ -44,9 +44,11 @@ use super::HostLoad;
 use crate::host::resource::RESOURCE_SAMPLE_INTERVAL;
 
 const MINUTE: TimeDelta = TimeDelta::minutes(1);
+
 /// A recorded host minute that ended longer ago than this no longer says what
 /// the host does now.
 const SETTLED_MINUTE_MAX_AGE: TimeDelta = TimeDelta::minutes(3);
+
 /// A run whose newest minute ended longer ago than this, or that started this
 /// long ago without recording one, is not recording: its next minute is not
 /// waited for.

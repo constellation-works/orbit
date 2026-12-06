@@ -34,10 +34,12 @@ use crate::RuntimeKernel;
 
 /// Hard cap on rows a kind-filtered forward page scans from one run.
 pub const RUN_EVENTS_MAX_SCAN_ROWS: usize = 50_000;
+
 /// Capacity hint for a returned page. A fixed constant rather than the
 /// caller-supplied `limit` so the allocation size never derives from request
 /// input, however large a `limit` a caller asks for.
 const RUN_EVENTS_PAGE_CAPACITY_HINT: usize = 64;
+
 const RUN_EVENTS_SOURCE: &str = "v2_envelope";
 
 /// The CLI trail's exact selectors, already resolved by the caller: a step

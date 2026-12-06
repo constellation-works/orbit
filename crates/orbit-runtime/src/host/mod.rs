@@ -60,6 +60,7 @@ impl OrbitExecutionAssets {
 
 /// The last tree each run passed full required validation on, by run id.
 pub(crate) type ValidatedTrees = Arc<Mutex<BTreeMap<String, orbit_engine::ValidatedTree>>>;
+
 /// When each pull request was last checked for an out-of-run repair, by
 /// pull request number.
 pub(crate) type PrRepairChecks = Arc<Mutex<BTreeMap<u64, Instant>>>;

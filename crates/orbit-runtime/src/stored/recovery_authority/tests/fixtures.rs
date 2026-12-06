@@ -13,9 +13,13 @@ use tempfile::TempDir;
 use super::super::RecoveryAuthority;
 
 pub(super) const RUN_ID: &str = "jrun-20260910-0001-1";
+
 pub(super) const OTHER_RUN_ID: &str = "jrun-20260910-0002-1";
+
 pub(super) const STEP_ID: &str = "sync_base";
+
 pub(super) const HEAD_BEFORE: &str = "1111111111111111111111111111111111111111";
+
 pub(super) const PINNED_BASE: &str = "3333333333333333333333333333333333333333";
 
 pub(super) fn checkpoint(run_id: &str, step_id: &str, workspace: &Path) -> Value {

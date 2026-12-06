@@ -18,6 +18,7 @@ use super::{
 
 /// `alive` below this ends the horizon: the 90th-percentile duration.
 const HORIZON_ALIVE: f64 = 0.1;
+
 /// Memory is read at the 90th percentile, because too much memory kills a
 /// process where too much CPU only slows everyone down.
 const MEMORY_PERCENTILE: (usize, usize) = (9, 10);

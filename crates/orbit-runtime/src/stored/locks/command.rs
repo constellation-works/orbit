@@ -64,6 +64,7 @@ pub enum ReservationOutcome {
         conflicts: Vec<TaskLockConflict>,
     },
 }
+
 impl ReservationOutcome {
     pub(crate) fn into_tool_output(self) -> Value {
         match self {

@@ -20,8 +20,11 @@ use super::response::{ResponseBudget, lease_active, lease_json};
 use crate::RuntimeKernel;
 
 const RENEW_TOOL: &str = "orbit.lease.renew";
+
 const RELEASE_TOOL: &str = "orbit.lease.release";
+
 const SHOW_TOOL: &str = "orbit.lease.show";
+
 const LIST_TOOL: &str = "orbit.lease.list";
 
 /// Move an active lease's `expires_at` to `ttl_seconds` (reservation

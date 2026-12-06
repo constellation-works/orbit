@@ -45,6 +45,7 @@ use crate::stored::audit::coordination::{
 use crate::stored::audit::system::AuditExecution;
 
 const COMMAND_TOOL_NAME: &str = "orbit.command.exec";
+
 const COMMAND_TARGET_TYPE: &str = "command_exec";
 
 /// Git identity forwarded to an `orbit.command.exec` child, beyond the
@@ -64,10 +65,13 @@ const COMMAND_EXEC_PASS: &[&str] = &[
 
 /// Deadline when the caller passes no `timeout_ms`.
 pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 120_000;
+
 /// Largest deadline a caller may request; larger values are clamped to it.
 pub(crate) const MAX_TIMEOUT_MS: u64 = 600_000;
+
 /// Bytes kept from each of stdout and stderr; the rest is read and dropped.
 const OUTPUT_LIMIT_BYTES: usize = 4 * 1024 * 1024;
+
 /// Fixed E2BIG recovery hint [ORB-20181]. Value-free: it never echoes argv,
 /// environment, program or paths, because the evidence does not say which input
 /// exceeded the limit.

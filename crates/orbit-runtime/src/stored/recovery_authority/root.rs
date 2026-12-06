@@ -19,6 +19,7 @@ pub(super) const AUTHORITY_DB: &str = orbit_store::recovery_authority::FILE_NAME
 /// group-readable path.
 #[cfg(unix)]
 const AUTHORITY_DIR_MODE: u32 = 0o700;
+
 #[cfg(unix)]
 const AUTHORITY_FILE_MODE: u32 = 0o600;
 

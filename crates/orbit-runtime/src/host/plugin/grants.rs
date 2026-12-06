@@ -98,6 +98,7 @@ use super::paths::{plugin_install_root, plugin_namespace_dir};
 /// decides who may read it: the directory is denied to every confined backend,
 /// which is granted its own witness file and no other.
 const GRANT_WITNESS_DIR: &str = orbit_tools::plugin::PLUGIN_GRANT_WITNESS_DIR;
+
 /// Reserved leaf for invalid row names. A leading dot cannot be a valid
 /// namespace, which must start with a lowercase letter.
 const INVALID_GRANT_WITNESS_FILE: &str = ".invalid.json";

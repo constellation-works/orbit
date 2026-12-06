@@ -32,10 +32,13 @@ pub use forecast::with_host_load_sampling_wait;
 
 /// Native samples are reused for this interval, including failed observations.
 pub const RESOURCE_CACHE_TTL: Duration = Duration::from_secs(2);
+
 /// Older samples are unknown and cannot hold admission.
 pub const RESOURCE_MAX_AGE: Duration = Duration::from_secs(15);
+
 /// High pressure must be observed across at least this interval to throttle.
 pub const RESOURCE_SUSTAIN_WINDOW: Duration = Duration::from_secs(10);
+
 /// Background sampling cadence while admission is consulted. Drains poll every
 /// 30-60s, longer than [`RESOURCE_MAX_AGE`], so without it every pass would see
 /// an observation gap, reset its hysteresis and never hold.

@@ -33,10 +33,13 @@ use std::path::{Path, PathBuf};
 use crate::RuntimeKernel;
 
 const WITNESS_SCHEMA_VERSION: u32 = 1;
+
 /// Witness format version string. A witness with an unknown
 /// `orbit.script.grant.v<N>` version refuses, per the compatibility rule.
 const WITNESS_VERSION: &str = "orbit.script.grant.v1";
+
 const WITNESS_INTEGRITY_DOMAIN: &str = "orbit.script.grant.witness.v1";
+
 const INVALID_WITNESS_FILE: &str = ".invalid.json";
 
 /// The longest timeout a grant may record, in seconds. A step's deadline is
