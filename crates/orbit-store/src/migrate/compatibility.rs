@@ -3,7 +3,7 @@
 use orbit_common::fs::generation::CompatibilityIdentity;
 use std::collections::BTreeMap;
 
-use crate::driver::sqlite::host::schema;
+use crate::driver::sqlite::host::ledger;
 use crate::driver::sqlite::task_index;
 
 /// What upgrade admission compares against the live participants: the store
@@ -13,12 +13,12 @@ use crate::driver::sqlite::task_index;
 pub fn compiled_compatibility() -> CompatibilityIdentity {
     let mut features = BTreeMap::new();
     let mut feature_floors = BTreeMap::new();
-    for (feature, newest, floor) in schema::feature_compatibility() {
+    for (feature, newest, floor) in ledger::feature_compatibility() {
         features.insert(feature.to_string(), newest);
         feature_floors.insert(feature.to_string(), floor);
     }
     CompatibilityIdentity {
-        store_schema: schema::schema_compatibility(),
+        store_schema: ledger::schema_compatibility(),
         task_registry: task_index::registry_compatibility(),
         workspace_layout: crate::migrate::layout::layout_compatibility(),
         features,

@@ -11,8 +11,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::ledger as schema;
 use super::read_pool::{ReadGuard, ReadPool};
-use super::schema;
 use crate::contract::ForwardCompatibleOpen;
 
 /// SQL name of [`unicode_lower`]. The bundled SQLite `lower()` folds ASCII

@@ -1,5 +1,6 @@
 //! Frozen schema steps for `orbit.db`, one module per table, with
-//! `MIGRATIONS` as the one ordered step list.
+//! `MIGRATIONS` as the one ordered step list. The ledger engine that runs
+//! them and reports their status lives in `super::ledger`.
 
 mod admission_forecasts;
 mod admission_reservations;
@@ -23,7 +24,7 @@ mod experiment_admissions;
 mod experiment_events;
 mod experiments;
 mod feature_ledgers;
-mod feature_schema_meta;
+mod feature_schema_ledger;
 mod friction_identity;
 mod friction_records;
 mod host_resource_minutes;
@@ -57,22 +58,13 @@ mod v2_audit_events;
 mod worker_resource_limits;
 mod workspace_ownership;
 
-use orbit_common::OrbitError;
-use rusqlite::Connection;
-use std::path::Path;
+use orbit_common::storage::sqlite::ledger::Migration;
 
-use super::ledger;
-use crate::contract::{
-    ForwardCompatibleOpen, MigrationCompatibility, StateComponent, evaluate_newer_state,
-};
+use crate::contract::MigrationCompatibility;
 #[cfg(test)]
 use introspect::{table_exists, table_has_column};
 
-pub(crate) use orbit_common::storage::sqlite::ledger::applied_migrations;
-pub use orbit_common::storage::sqlite::ledger::{
-    AppliedMigration, LedgerStamp, LedgeredDatabase, Migration, current_schema_version,
-    evaluate_newer_database, run_database_migrations,
-};
+pub(crate) use feature_ledgers::FEATURE_REGISTRIES;
 
 /// Stable ordered registry of store-database migrations. Append-only:
 /// never renumber or edit an entry that has shipped. Its body and shape-defining
@@ -140,7 +132,7 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         version: 9,
         name: "feature_schema_ledger",
         compat: MigrationCompatibility::Additive,
-        apply: feature_schema_meta::apply_feature_schema_ledger,
+        apply: feature_schema_ledger::apply_feature_schema_ledger,
     },
     // ORB-10367: carries the invocation telemetry columns
     // (`cache_create_1h_tokens`, `provider_cost_usd`) to databases that
@@ -962,132 +954,6 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         apply: consensus_lease::apply,
     },
 ];
-
-/// Highest schema version this binary knows how to produce. Public for
-/// the future `orbit migrate` surface (P3.4), alongside
-/// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 103;
-
-/// Registry metadata for one schema migration not yet recorded as applied,
-/// as surfaced by `orbit migrate --dry-run` (ORB-10012).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingSchemaMigration {
-    pub version: u32,
-    pub name: &'static str,
-}
-
-/// Read-only view of a store database's migration ledger: the recorded
-/// schema version plus the registry migrations still pending against it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SchemaLedgerStatus {
-    /// Schema version recorded in the ledger (0 for a fresh/pre-ledger or
-    /// nonexistent database).
-    pub current_version: u32,
-    /// Registry migrations newer than `current_version`, in apply order.
-    /// Empty when the database is current or newer than this binary
-    /// (compare against [`SUPPORTED_SCHEMA_VERSION`] to distinguish).
-    pub pending: Vec<PendingSchemaMigration>,
-    /// Set when the database is newer than this binary supports but only by
-    /// additive or read-compatible migrations, so it can still be opened —
-    /// read-only unless [`ForwardCompatibleOpen::writable`] (ORB-12434).
-    /// `None` also covers a newer database this binary must refuse — the
-    /// open path carries that refusal and its reason.
-    pub forward_compatible: Option<ForwardCompatibleOpen>,
-}
-
-/// Bring the store database up to the newest supported schema version,
-/// applying any pending versioned migrations (each transactional and
-/// recorded in the `schema_meta` ledger).
-///
-/// A database whose recorded schema version is newer than this binary
-/// supports is decided by its forward-compatibility record (ORB-12434):
-/// `Ok(Some(..))` means the caller may open it, read-only unless the record's
-/// newer entries are all additive ([`ForwardCompatibleOpen::writable`]), and
-/// an error means the database must not be opened at all.
-pub(crate) fn apply_schema(conn: &Connection) -> Result<Option<ForwardCompatibleOpen>, OrbitError> {
-    ledger::run_store_migrations(conn, MIGRATIONS, None)
-}
-
-pub(crate) fn apply_schema_at_path(
-    conn: &Connection,
-    path: &Path,
-) -> Result<Option<ForwardCompatibleOpen>, OrbitError> {
-    ledger::run_store_migrations(conn, MIGRATIONS, Some(path))
-}
-
-/// Inspect the migration ledger of the store database at `db_path` without
-/// opening it for writing — and therefore without triggering the automatic
-/// migrations that [`crate::Store::open`] applies or creating SQLite sidecars.
-/// A missing database reads as version 0 with every registry migration
-/// pending (opening it would create and migrate it). Powers
-/// `orbit migrate --dry-run`.
-pub fn read_schema_ledger_status(db_path: &Path) -> Result<SchemaLedgerStatus, OrbitError> {
-    let (current_version, forward_compatible) = if db_path.exists() {
-        // The shared observational opener: a raw read-only open of a
-        // checkpointed WAL database would create its `-wal` and `-shm`
-        // sidecars on the first query, or fail where it cannot.
-        let conn = orbit_common::storage::sqlite::open_observational(db_path)?.connection;
-        let current_version = current_schema_version(&conn)?;
-        let forward_compatible = if current_version > SUPPORTED_SCHEMA_VERSION {
-            orbit_common::storage::sqlite::ledger::read_compat_record(&conn)
-                .and_then(|record| {
-                    evaluate_newer_state(
-                        StateComponent::StoreSchema,
-                        current_version,
-                        SUPPORTED_SCHEMA_VERSION,
-                        record,
-                        true,
-                    )
-                })
-                .ok()
-        } else {
-            None
-        };
-        (current_version, forward_compatible)
-    } else {
-        (0, None)
-    };
-
-    Ok(SchemaLedgerStatus {
-        current_version,
-        pending: pending_schema_migrations_after(current_version),
-        forward_compatible,
-    })
-}
-
-/// This binary's schema ledger as upgrade admission compares it.
-pub(crate) fn schema_compatibility() -> orbit_common::fs::generation::LedgerCompatibility {
-    orbit_common::fs::generation::LedgerCompatibility::from_registry(
-        MIGRATIONS
-            .iter()
-            .map(|m| (m.version, m.compat.is_write_safe(), !m.compat.is_breaking())),
-    )
-}
-
-/// The frozen feature schemas as upgrade admission compares them: each
-/// feature's newest version and its newest breaking migration.
-pub(crate) fn feature_compatibility() -> Vec<(
-    &'static str,
-    u32,
-    orbit_common::fs::generation::FeatureFloor,
-)> {
-    feature_schema_meta::feature_compatibility(feature_ledgers::FEATURE_REGISTRIES)
-}
-
-/// Registry migrations newer than `current_version`, in apply order. Lets
-/// callers that already know the recorded version (e.g. via
-/// [`crate::Store::schema_version`]) list what is pending without another
-/// database open.
-pub fn pending_schema_migrations_after(current_version: u32) -> Vec<PendingSchemaMigration> {
-    MIGRATIONS
-        .iter()
-        .filter(|m| m.version > current_version)
-        .map(|m| PendingSchemaMigration {
-            version: m.version,
-            name: m.name,
-        })
-        .collect()
-}
 
 #[cfg(test)]
 mod tests;

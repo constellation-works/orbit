@@ -3,9 +3,9 @@ use orbit_common::storage::sqlite::ledger::Migration;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
 
-use super::super::super::super::ledger::run_store_migrations;
 use super::super::super::*;
 use crate::contract::MigrationCompatibility;
+use crate::driver::sqlite::host::ledger::{current_schema_version, run_store_migrations};
 
 fn ledger_rows(conn: &Connection) -> Vec<(String, String)> {
     let mut stmt = conn

@@ -8,7 +8,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError};
 
-use super::schema::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
+use super::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 use crate::fs::path_safety::normalize_path;
 

@@ -32,7 +32,7 @@ const COMPAT_KEY_PREFIX: &str = "feature.compat.";
 
 /// One entry of a frozen feature registry.
 #[derive(Clone, Copy)]
-pub(super) struct FeatureMigration {
+pub(crate) struct FeatureMigration {
     version: u32,
     name: &'static str,
     compat: MigrationCompatibility,
@@ -42,7 +42,7 @@ pub(super) struct FeatureMigration {
 impl FeatureMigration {
     /// A migration older binaries cannot run beside: it removes, renames or
     /// reinterprets state they read or write.
-    pub(super) const fn breaking(
+    pub(crate) const fn breaking(
         version: u32,
         name: &'static str,
         apply: fn(&Connection) -> Result<(), OrbitError>,
@@ -53,7 +53,7 @@ impl FeatureMigration {
     /// A one-time rewrite of existing rows into a shape older binaries
     /// already read and write, with no table or column change. Rows an older
     /// binary writes afterwards must stay correct for this one.
-    pub(super) const fn data_only(
+    pub(crate) const fn data_only(
         version: u32,
         name: &'static str,
         apply: fn(&Connection) -> Result<(), OrbitError>,
@@ -90,7 +90,7 @@ struct AppliedFeatureMigration {
 /// gap, a changed migration name, or a newer on-disk feature schema whose
 /// compatibility record names a breaking migration this registry lacks fails
 /// closed before a body runs; a newer schema with none is left as it is.
-pub(super) fn apply_feature_registry(
+pub(crate) fn apply_feature_registry(
     conn: &Connection,
     feature: &str,
     migrations: &[FeatureMigration],
@@ -141,7 +141,7 @@ pub(super) fn apply_feature_registry(
 /// What upgrade admission reports for each frozen feature registry: the
 /// newest version and the newest migration older binaries cannot run beside.
 /// Older binaries still compare both.
-pub(super) fn feature_compatibility(
+pub(crate) fn feature_compatibility(
     registries: &[(&'static str, &[FeatureMigration])],
 ) -> Vec<(&'static str, u32, FeatureFloor)> {
     registries
@@ -362,43 +362,4 @@ fn validate_migration_name(feature: &str, version: u32, name: &str) -> Result<()
     Err(OrbitError::Migration(format!(
         "feature migration '{feature}' v{version} has an invalid name; names must be normalized, non-empty, control-free, and at most {MIGRATION_NAME_MAX_BYTES} bytes"
     )))
-}
-
-/// v9 `feature_schema_ledger` migration (ORB-10319): generic append-only
-/// migration ledger for vertical feature crates. Feature versions advance
-/// independently from the Store-global schema after this one-time ownership
-/// boundary and are recorded transactionally with their feature-owned DDL.
-pub(super) fn apply_feature_schema_ledger(conn: &Connection) -> Result<(), OrbitError> {
-    conn.execute_batch(
-        r#"
-            CREATE TABLE IF NOT EXISTS feature_schema_meta (
-                feature    TEXT NOT NULL,
-                version    INTEGER NOT NULL,
-                name       TEXT NOT NULL,
-                applied_at TEXT NOT NULL,
-                PRIMARY KEY(feature, version),
-                CHECK (length(feature) > 0 AND feature = trim(feature)),
-                CHECK (
-                    typeof(version) = 'integer'
-                    AND version > 0
-                    AND version <= 4294967295
-                ),
-                CHECK (length(name) > 0 AND name = trim(name)),
-                CHECK (length(applied_at) > 0)
-            );
-
-            CREATE TRIGGER IF NOT EXISTS feature_schema_meta_immutable_update
-            BEFORE UPDATE ON feature_schema_meta
-            BEGIN
-                SELECT RAISE(ABORT, 'feature schema migration records are immutable');
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS feature_schema_meta_immutable_delete
-            BEFORE DELETE ON feature_schema_meta
-            BEGIN
-                SELECT RAISE(ABORT, 'feature schema migration records are append-only');
-            END;
-        "#,
-    )
-    .map_err(sqlite_store_error)
 }
