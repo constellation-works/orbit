@@ -2884,36 +2884,51 @@ def cfg_predicate_value(attribute, at=0):
     # `(value, next)`: True or False when every configuration agrees (`all()`,
     # `any()`, `not(..)`, `true`, `false` and trailing commas fold), None when
     # it depends on the build (`test`, `feature = ".."`) or cannot be parsed.
-    if at >= len(attribute):
-        return None, at
-    name = attribute[at]
-    at += 1
-    if attribute[at:at + 1] == ["="]:
-        # The string literal after `=` was dropped by the tokenizer.
-        return None, at + 1
-    if attribute[at:at + 1] != ["("]:
-        return {"true": True, "false": False}.get(name), at
-    at += 1
-    values = []
-    while at < len(attribute) and attribute[at] != ")":
-        value, at = cfg_predicate_value(attribute, at)
-        values.append(value)
-        if attribute[at:at + 1] == [","]:
+    stack = []
+    while True:
+        has_value = True
+        if at >= len(attribute):
+            return None, at
+        name = attribute[at]
+        at += 1
+        if attribute[at:at + 1] == ["="]:
+            # The string literal after `=` was dropped by the tokenizer.
+            value, at = None, at + 1
+        elif attribute[at:at + 1] == ["("]:
+            stack.append((name, []))
             at += 1
-        elif attribute[at:at + 1] != [")"]:
-            return None, len(attribute)
-    at += 1
-    if name == "any":
-        value = (True if True in values
-                 else False if all(entry is False for entry in values) else None)
-    elif name == "all":
-        value = (False if False in values
-                 else True if all(entry is True for entry in values) else None)
-    elif name == "not" and len(values) == 1 and values[0] is not None:
-        value = not values[0]
-    else:
-        value = None
-    return value, at
+            if attribute[at:at + 1] != [")"]:
+                continue
+            value = None  # The empty list is folded below.
+            has_value = False
+        else:
+            value = {"true": True, "false": False}.get(name)
+
+        while stack:
+            name, values = stack[-1]
+            if has_value:
+                values.append(value)
+                if attribute[at:at + 1] == [","]:
+                    at += 1
+                elif attribute[at:at + 1] != [")"]:
+                    return None, len(attribute)
+            if attribute[at:at + 1] != [")"]:
+                break
+            at += 1
+            stack.pop()
+            if name == "any":
+                value = (True if True in values
+                         else False if all(entry is False for entry in values) else None)
+            elif name == "all":
+                value = (False if False in values
+                         else True if all(entry is True for entry in values) else None)
+            elif name == "not" and len(values) == 1 and values[0] is not None:
+                value = not values[0]
+            else:
+                value = None
+            has_value = True
+        else:
+            return value, at
 
 
 def applied_cfg_values(attribute):
