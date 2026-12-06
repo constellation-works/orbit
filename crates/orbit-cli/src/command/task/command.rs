@@ -48,7 +48,6 @@ pub enum TaskSubcommand {
     Operation(TaskInvocation),
     /// Archive a task
     Archive(TaskArchiveArgs),
-    /// Show filed-vs-closed rates over time — whether the backlog is draining
     /// Re-check tasks blocked by a missing provider launcher or transient
     /// infrastructure; `--confirm` returns the cleared ones to backlog
     RecheckBlocked(TaskRecheckBlockedArgs),
