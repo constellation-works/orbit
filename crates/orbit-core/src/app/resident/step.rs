@@ -389,6 +389,7 @@ fn record_unchanged_heartbeat_skip(
         },
         actions: Vec::new(),
         decisions: Vec::new(),
+        consensus_decisions: Vec::new(),
         requests: Vec::new(),
         costs: Vec::new(),
         notes: String::new(),
@@ -988,6 +989,8 @@ pub(crate) fn synthesize_resident_checkpoint(
             },
             actions,
             decisions: Vec::new(),
+            consensus_decisions: super::ConsensusReader(rt)
+                .decisions_for_checkpoint(task_id, &cycle.cycle)?,
             requests: Vec::new(),
             costs: Vec::new(),
             notes: String::new(),

@@ -101,7 +101,9 @@ The sweep defers an uncovered alert in `awaiting_post_fix_scan` when its exact r
 
 ### `[consensus]` — resident consensus lists
 
-Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request. A seated `leader_approval` request waits for a peer verdict. Quorum, operator-only and unseated requests go to the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
+Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request. A seated `leader_approval` request waits for a peer verdict. A seated `quorum_approval` request in a group of at least three seats goes to every other seat. A split, a dissent under `all`, or two hours without a result sends the request and its tally to the operator. Operator-only and unseated requests go straight to the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
+
+`[consensus.decisions]` maps tags to the same four lists. A seated cycle raises a tagged request with `orbit.decision.raise`, `gate = "consensus_decision"` and its own mandate task ID. Unknown tags are refused. An empty tag list uses leader approval, and the strictest list applies when several tags are given. Readers can add tags to an open request. Core records no-approval decisions in the checkpoint and the resident digest.
 
 `orbit consensus show` prints the table in effect and marks each line `default` or `override`. `orbit consensus explain <operation> [name=value...]` prints the list for a call and the selector that decided it. Use `orbit consensus lead <seat>` from the operator terminal to name a leader for an active shift. `orbit consensus stats` reports shadow agreement by model family. Reads do not have a list. For a read, the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
 
@@ -121,11 +123,11 @@ operator_only = ["authority"]
 
 | Key | Default | What it does |
 |---|---|---|
-| `consensus.quorum` | `"majority"` | How many of a quorum panel's seats must agree: `"majority"` or `"all"`. Recorded only until quorum requests are built. |
+| `consensus.quorum` | `"majority"` | How many panel seats must agree on one option. `"majority"` requires more than half and `"all"` requires every voter. Orbit records the threshold when the panel opens. |
 | `consensus.leader` | `[]` | Seats preferred as leader, in order. A preferred seat can take the lease from a lower-ranked holder at cycle start. |
-| `consensus.shadow` | `true` | In shadow mode, the reader records a verdict and the operator decides. With shadow off, a peer verdict settles a leader request. Unanswered requests go to the operator after one hour. The mode is recorded when the request opens. |
+| `consensus.shadow` | `true` | In shadow mode, readers record verdicts or ballots and the operator decides. With shadow off, a leader verdict or a quorum settles the request. The leader has one hour and the panel has two. Orbit records the mode when the request opens. |
 | `consensus.tools.<list>` | `[]` | Selectors whose calls land in `<list>`. A selector is an operation id, then optional `name=value` pairs matched against the call's named input; `*` matches any value the call sets. The operation must be a write in the catalogue `orbit consensus show` prints, and each name one of its inputs; anything else fails load naming the entry. A selector sits in one list. |
-| `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. Recorded only until decision requests are routed. |
+| `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. A request with several tags uses the strictest list. |
 
 Across the global and workspace files, these lists layer by entry rather than replacing whole arrays. Duplicate selectors or decision tags within either file are refused. When the same selector or tag appears in both files, the later workspace layer's list assignment wins. All other entries from both files remain in their assigned lists.
 

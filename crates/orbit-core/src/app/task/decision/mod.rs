@@ -59,6 +59,7 @@ pub(crate) use query::{
     local_task_decision_requests, observe_local_task_decision_requests_in,
     task_decision_requests_in,
 };
+pub(crate) use raise::normalize_decision_question;
 pub use raise::raise_agent_decision_request;
 pub(crate) use raise::{has_open_plugin_decision, raise_plugin_decision};
 

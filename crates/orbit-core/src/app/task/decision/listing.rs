@@ -106,7 +106,7 @@ impl DecisionListPlan {
             .map(|name| {
                 DecisionGate::from_name(name).ok_or_else(|| {
                     OrbitError::InvalidInput(format!(
-                        "unknown decision gate `{name}`; expected agent_request, block_triage, consensus_call, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
+                        "unknown decision gate `{name}`; expected agent_request, block_triage, consensus_call, consensus_decision, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
                     ))
                 })
             })
@@ -204,9 +204,8 @@ impl DecisionWakeReads<'_> {
             .filter(|request| {
                 !request.addressed_seats.is_empty()
                     || request
-                        .consensus_call
-                        .as_ref()
-                        .is_some_and(|call| call.route.reader.is_some())
+                        .consensus_route()
+                        .is_some_and(|route| route.reader.is_some())
             })
             .collect())
     }
@@ -446,7 +445,7 @@ pub(crate) fn decision_projection_key(rt: &OrbitRuntime) -> String {
     let mut tools = rt.allowlist_known_tool_names();
     tools.sort();
     orbit_common::security::release::sha256_hex(
-        json!(["decision-projection-v5", std::env::consts::OS, tools])
+        json!(["decision-projection-v6", std::env::consts::OS, tools])
             .to_string()
             .as_bytes(),
     )
@@ -555,7 +554,7 @@ fn scan_decision_projections(
                 && snapshot.requests.iter().all(|request| {
                     request.state != DecisionRequestState::Open
                         && request.gate != DecisionGate::PluginRequest
-                        && request.gate != DecisionGate::ConsensusCall
+                        && request.consensus_route().is_none()
                 })
         });
         let (requests, history) = match cached {
@@ -828,5 +827,9 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     if let Some(call) = &request.consensus_call {
         entry["consensus_call"] = json!(call);
     }
+    if let Some(decision) = &request.consensus_decision {
+        entry["consensus_decision"] = json!(decision);
+    }
+
     entry
 }

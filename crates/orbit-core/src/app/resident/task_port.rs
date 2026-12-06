@@ -34,6 +34,15 @@ impl TaskResidentPort for TaskPort<'_> {
         ConsensusHold(self.0).apply_answer(request, answer_id, actor_label)
     }
 
+    fn raise_consensus_as_resident(
+        &self,
+        action_key: &str,
+        params: crate::app::task::AgentDecisionRaise,
+        tags: Vec<String>,
+    ) -> Result<crate::app::task::AgentDecisionRaised, OrbitError> {
+        super::ConsensusReader(self.0).raise(action_key, params, tags)
+    }
+
     fn answer_consensus_as_resident(
         &self,
         action_key: &str,

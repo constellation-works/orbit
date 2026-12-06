@@ -59,6 +59,37 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     {
         consensus_call_section(&mut out, call);
     }
+    if let Some(decision) = value
+        .get("consensus_decision")
+        .filter(|value| value.is_object())
+    {
+        let tags = decision["tags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = write!(
+            out,
+            "\nroute: {} · tags: {}",
+            text(&decision["route"]["list"]),
+            tags
+        );
+    }
+    if let Some(panel) = ["consensus_call", "consensus_decision"]
+        .into_iter()
+        .find_map(|field| value[field]["route"].get("panel"))
+    {
+        let needed = text(&panel["required"]);
+        let seats = panel["seats"].as_array().map_or(0, Vec::len);
+        let _ = write!(out, "\nquorum: {needed} of {seats}");
+        if let Some(tally) = panel["tally"].as_object() {
+            for (answer, count) in tally {
+                let _ = write!(out, "\n  `{answer}`: {count}");
+            }
+        }
+    }
     if let Some(resolution) = value.get("resolution").filter(|value| !value.is_null()) {
         let _ = write!(
             out,

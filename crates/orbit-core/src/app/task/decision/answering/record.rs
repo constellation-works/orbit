@@ -650,6 +650,21 @@ fn apply_decision_answer(
             )?;
             Ok(DecisionAnswerEffects::default())
         }
+        DecisionGate::ConsensusDecision => {
+            if orbit_types::identity::is_automation_actor(actor_label) {
+                return Err(OrbitError::decision_refused(
+                    DecisionRefusalCode::CallerNotAllowed,
+                    "this consensus decision requires the operator",
+                ));
+            }
+            if !request.awaits_operator() {
+                return Err(OrbitError::decision_refused(
+                    DecisionRefusalCode::AnswerNotApplicable,
+                    "this consensus decision still waits on its peers",
+                ));
+            }
+            Ok(DecisionAnswerEffects::default())
+        }
         DecisionGate::ConsensusCall => {
             crate::app::port::TaskResident(rt).apply_consensus_call_decision_answer(
                 request,

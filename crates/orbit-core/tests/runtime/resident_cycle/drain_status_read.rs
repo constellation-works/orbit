@@ -56,34 +56,55 @@ impl WorkspaceCatalog for HostWorkspaces {
 
 /// Attach a second registered workspace sharing the host's `global` store.
 pub(super) fn add_host_workspace(fx: &mut Fixture) -> (String, OrbitRuntime, TempDir) {
+    let (mut peers, root) = add_host_workspaces(fx, &["other"]);
+    let other = peers.pop().unwrap();
+    (other.workspace_id().unwrap(), other, root)
+}
+
+/// Attach registered peers on the same owner host.
+pub(super) fn add_host_workspaces(
+    fx: &mut Fixture,
+    names: &[&str],
+) -> (Vec<OrbitRuntime>, TempDir) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let other_repo = root.path().join("other");
-    std::fs::create_dir_all(other_repo.join(".orbit")).unwrap();
-    std::fs::write(other_repo.join(".orbit/config.toml"), CONFIG).unwrap();
-    let other_raw = OrbitRuntime::from_roots(&fx.global, &other_repo.join(".orbit")).unwrap();
-    let home_id = fx.runtime.workspace_id().unwrap();
-    let other_id = other_raw.workspace_id().unwrap();
-    assert_ne!(home_id, other_id);
+    let mut targets = vec![FederatedWorkspaceTarget {
+        workspace_id: fx.runtime.workspace_id().unwrap(),
+        name: fx.runtime.workspace_label(),
+        repo_root: fx.repo.clone(),
+    }];
+    let mut peers = Vec::new();
+    for name in names {
+        let repo = root.path().join(name);
+        std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+        std::fs::write(repo.join(".orbit/config.toml"), CONFIG).unwrap();
+        let runtime = OrbitRuntime::from_roots(&fx.global, &repo.join(".orbit")).unwrap();
+        let workspace_id = runtime.workspace_id().unwrap();
+        assert!(
+            targets
+                .iter()
+                .all(|target| target.workspace_id != workspace_id)
+        );
+        targets.push(FederatedWorkspaceTarget {
+            workspace_id,
+            name: name.to_string(),
+            repo_root: repo,
+        });
+        peers.push(runtime);
+    }
     let catalog = Arc::new(HostWorkspaces {
-        targets: vec![
-            FederatedWorkspaceTarget {
-                workspace_id: home_id,
-                name: fx.runtime.workspace_label(),
-                repo_root: fx.repo.clone(),
-            },
-            FederatedWorkspaceTarget {
-                workspace_id: other_id.clone(),
-                name: "other".into(),
-                repo_root: other_repo,
-            },
-        ],
+        targets,
         runtimes: OnceLock::new(),
     });
-    let home = fx.runtime.clone().with_workspace_catalog(catalog.clone());
-    let other = other_raw.with_workspace_catalog(catalog.clone());
-    let _ = catalog.runtimes.set(vec![home.clone(), other.clone()]);
-    fx.runtime = home;
-    (other_id, other, root)
+    fx.runtime = fx.runtime.clone().with_workspace_catalog(catalog.clone());
+    for runtime in &mut peers {
+        *runtime = runtime.clone().with_workspace_catalog(catalog.clone());
+    }
+    let _ = catalog.runtimes.set(
+        std::iter::once(fx.runtime.clone())
+            .chain(peers.iter().cloned())
+            .collect(),
+    );
+    (peers, root)
 }
 
 fn drain_status(

@@ -222,9 +222,11 @@ pub(super) async fn answer_decision(
     // authority, like a plugin page action.
     let governed = match gate {
         Some(DecisionGate::ScriptGrant) => Some(&DASHBOARD_SCRIPT_GRANT),
-        Some(DecisionGate::ResidentAuthority | DecisionGate::ConsensusCall) => {
-            Some(&DASHBOARD_RESIDENT_WRITE)
-        }
+        Some(
+            DecisionGate::ResidentAuthority
+            | DecisionGate::ConsensusCall
+            | DecisionGate::ConsensusDecision,
+        ) => Some(&DASHBOARD_RESIDENT_WRITE),
         Some(DecisionGate::PluginRequest) => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
         _ => None,
     };

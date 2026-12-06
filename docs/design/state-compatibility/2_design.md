@@ -44,7 +44,9 @@ Both registries carry a `compat: MigrationCompatibility` field per entry:
   when they write ([ORB-11994], [ORB-12078]). Layout v9
   (`skipped-step-checkpoints`, [ORB-21604]) applies the same rule to run
   state: a v8 writer cannot preserve skipped-step checkpoint markers, so
-  the migration fences v8 clients instead of letting them drop the markers.
+  the migration fences v8 clients instead of letting them drop the markers. Layout v10
+  (`resident-consensus-checkpoints`) fences clients that cannot read the new
+  field for no-approval consensus decisions in resident checkpoints.
 
 The declaration is a claim about *readers and writers that do not have the
 migration*, not about the SQL statements it runs. When in doubt, declare the

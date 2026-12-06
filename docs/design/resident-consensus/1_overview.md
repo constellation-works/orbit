@@ -5,7 +5,7 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
 stage: building
-next: "Build the quorum panel and decision tags (ORB-32079)."
+next: "Build disputes and elections (ORB-32080)."
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32074, ORB-32076]
 
 # Resident Consensus — Overview
 
-Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. Slice 1 (classify and log, [ORB-32072]) and slice 2 (hold listed calls to the operator as `consensus_call` decision requests, [ORB-32073]) are built.
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. The guard classifies and holds listed calls as `consensus_call` requests. Leader and quorum readers answer through addressed wakes, and tags route `consensus_decision` requests.
 
 ## 1. Motivation
 
@@ -32,7 +32,7 @@ Orbit has most of the parts and lacks one.
 | A risk class on each answer | `risk_tier`: `routine`, `reversible`, `irreversible`, `authority`, `spend` |
 | A log of what a resident did | The action ledger and `orbit resident digest` |
 | A resident answering a low-risk question alone | The `answer_triage` right |
-| **A resident answering another resident's request** | The reader records a verdict on a leader request. In shadow, the operator settles it |
+| **A resident answering another resident's request** | A leader reader records a verdict, or panel voters cast sealed ballots. In shadow, the operator settles the request |
 
 A mandate's rights determine the operations it may request through the resident broker; the cycle activity's tool policy must also admit each call. Consensus lists can hold particular calls for approval. The `jobs` right lets a resident invoke catalog jobs and cancel runs in covered workspaces. The `config` right lets a resident set one configuration key under a held request, never a key on the floor. The recognized `auto_task` right covers `orbit.auto_task.add` and `orbit.auto_task.update` in covered workspaces. These operations create or update a definition; the scheduler or the separate `mint` operation creates a task from it. Both definition writes default to leader approval. See [§12 of the design](./2_design.md#12-reach-four-new-rights).
 
@@ -50,14 +50,14 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 | Reader | The seat that answers a leader-list request. Never the requester |
 | Leader | The seat holding the leader lease. It reads requests and holds no other authority |
 | Term | A number that goes up each time the lease changes hands. An answer carries the term it was written under |
-| Panel | The seats that vote on a quorum request |
+| Panel | Every seat in the group except the requester, fixed when the quorum request opens |
 | Floor | The acts that are operator-only in code, whatever the lists say |
 | Shadow | A rollout mode: peers record their verdict and the operator still decides |
 | Blind seat | A seat is shown to other seats by its seat name only, with no crew, model or provider |
 
 ## 3. At a Glance
 
-Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Shadow is on by default.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Slice 7 adds the quorum panel, sealed ballots and decision tags. Shadow is on by default.
 
 | Concern | Designed in | Task |
 |---|---|---|
@@ -97,7 +97,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-32076] — built the `config` right
 - [ORB-32077] — built blind seats for resident cycle reads and consensus text checks
 - [ORB-32078] — built the leader lease and the reader, in shadow
-- [ORB-32079] — builds the quorum panel, sealed ballots and decision tags
+- [ORB-32079] — built the quorum panel, sealed ballots and decision tags
 - [ORB-32080] — builds dispute and election
 - [ORB-32069] — builds the seats this feature is keyed by (standing residents)
 
