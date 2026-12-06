@@ -63,15 +63,29 @@ caller resolved.
   refusal the human did not order.
 - **Labels grant nothing.** A role name (`captain`), `orchestrator`,
   `by_session`, `ORBIT_ACTOR` or a self-reported `model` is attribution only
-  and never adds a capability. The check reads session grants and the process
-  environment alone.
+  and never adds a capability. An MCP call is judged by its session's grants
+  alone, whatever the server's environment or terminal. A CLI call is judged
+  by the session grants it carries, then `ORBIT_OPERATOR=1`, then an agent or
+  managed-run environment declaration, then a person at an interactive
+  terminal (stdin and stderr both terminals).
 - **Effect of stop:** a stop leaves a live cycle and its worker running
-  (`handoff` is `cycle_live`); they finish on their own, and the next
-  observation drops the checkout once the run has died. A refused stop
-  writes nothing.
-- **Audit:** the mandate history records the writer (`by`), `by_session` and
-  `reason`; the audit row records the resolved capabilities, and refusals
-  stay as `denied` rows. Verify with `orbit resident show <TASK_ID>`.
+  (`handoff` is `cycle_live`). They finish on their own and keep their
+  checkout until then. The checkout is removed by the cycle's
+  `resident_finalize` step when the cycle closes, or by a later
+  `resident_observe` of the mandate once the cycle's run has died (lease
+  expired, or run terminal with its owner stopped, or run gone). A removal
+  that is refused, such as Git refusing a locked worktree or a directory this
+  run cannot prove it created, keeps the checkout. The step reports the
+  refusal as `worktree_removal_error` and does not fail. A refused stop
+  leaves the mandate and its live cycle unchanged.
+- **Audit:** the mandate's own history records each accepted control event
+  with its writer (`by`), `by_session` and `reason`. Read it with
+  `orbit resident show <TASK_ID>`, where `control.last` is the latest one.
+  Refused attempts are not in that history. Authorization decisions are audit
+  rows, accepted and refused alike: read the refusals with
+  `orbit audit list --tool orbit.resident.control --status denied`, and the
+  accepted ones with `--status success`. A refused attempt records a denial in
+  the audit log, with no capability, and leaves the mandate unchanged.
 
 An unfilled seat (`resident_stalled`, `detail.kind` `seat_unfilled`) is not a
 stalled mandate. Its actions are `orbit resident show <SEAT>` and, to hold it,
