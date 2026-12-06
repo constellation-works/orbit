@@ -103,6 +103,19 @@ impl GuardReport {
         Some(Self { failed, complete })
     }
 
+    /// Whether stderr contains a named failed-guard record, even if the rest
+    /// of that guard's output is too incomplete to parse.
+    pub(in crate::executor::automation::vcs) fn has_failed_marker(
+        command: &str,
+        stderr: &str,
+    ) -> bool {
+        command.trim() == COMMAND
+            && stderr
+                .lines()
+                .map(str::trim)
+                .any(|line| line.starts_with(FAILED_PREFIX))
+    }
+
     /// Comparable identity, or `None` when the evidence is incomplete: a
     /// repeated guard name, a failed guard with no diagnostic, truncated or
     /// unattributable output.

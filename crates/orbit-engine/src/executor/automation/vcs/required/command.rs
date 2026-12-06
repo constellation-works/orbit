@@ -655,6 +655,7 @@ pub(in crate::executor::automation::vcs) fn run_required_command<
             // the whole-output hash that successful guards' timings would
             // vary.
             Some(report) => report.fingerprint(workspace_path),
+            None if GuardReport::has_failed_marker(command, &outcome.stderr) => None,
             None => diagnostic::diagnostic_fingerprint(
                 &format!("{}\n{}", outcome.stdout, outcome.stderr),
                 workspace_path,
