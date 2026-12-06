@@ -3,7 +3,7 @@ title: Scheduled Tasks — Design
 owner: claude
 created_date: 2026-10-27
 updated_date: 2026-12-06
-last_validated: 2026-12-05
+last_validated: 2026-11-29
 status: Draft
 feature: scheduled-tasks
 doc_role: design
@@ -70,10 +70,10 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
   The admission listing still applies the other exclusions, and dispatch
   requires the remaining admission and readiness conditions to pass. The
   actual start may therefore be later; it depends on the drain or dispatcher
-  cadence (orbit-office's dispatch pass runs every 30 seconds). A host that
-  is off at that time starts the task when it next dispatches. Surfaces must
-  show the actual start as well as the scheduled time, never imply the two
-  are the same.
+  cadence. That cadence belongs to the consumer (orbit-office's dispatch pass,
+  in another repository) and is not stated here. A host that is off at that
+  time starts the task when it next dispatches. Surfaces must show the actual
+  start as well as the scheduled time, never imply the two are the same.
 - **Not work in hand:** scheduled tasks are reported as waiting
   (`orbit run readiness`, `run show`), not runnable: readiness gives
   `reason: "scheduled"`, the `detail` and `not_before`; a pull drain records
