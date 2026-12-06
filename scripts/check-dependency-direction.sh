@@ -2788,6 +2788,48 @@ def use_tree(index, prefix=()):
 
 bindings = []
 root_modules = set()
+cfg_any = ["cfg", "(", "any", "(", ")", ")"]
+
+
+def cfg_disables_module(index):
+    # A false cfg attribute removes the declaration before Rust resolves names.
+    # In particular, it must not hide an active `use` alias in the same type
+    # namespace from the fixed-point builder alias resolver below.
+    item_start = index
+    if item_start and tokens[item_start - 1] == ")":
+        depth = 0
+        for cursor in range(item_start - 1, -1, -1):
+            if tokens[cursor] == ")":
+                depth += 1
+            elif tokens[cursor] == "(":
+                depth -= 1
+                if depth == 0:
+                    if cursor and tokens[cursor - 1] == "pub":
+                        item_start = cursor - 1
+                    break
+    elif item_start and tokens[item_start - 1] == "pub":
+        item_start -= 1
+
+    while item_start and tokens[item_start - 1] == "]":
+        end = item_start - 1
+        depth = 0
+        opening = None
+        for cursor in range(end, -1, -1):
+            if tokens[cursor] == "]":
+                depth += 1
+            elif tokens[cursor] == "[":
+                depth -= 1
+                if depth == 0:
+                    opening = cursor
+                    break
+        if opening is None or opening == 0 or tokens[opening - 1] != "#":
+            break
+        if tokens[opening + 1:end] == cfg_any:
+            return True
+        item_start = opening - 1
+    return False
+
+
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
 # widen the crate-root builder set. Braces inside a collected crate-root `use`
@@ -2796,7 +2838,8 @@ depth = 0
 index = 0
 while index < len(tokens):
     value = tokens[index]
-    if value == "mod" and depth == 0 and index + 1 < len(tokens):
+    if (value == "mod" and depth == 0 and index + 1 < len(tokens)
+            and not cfg_disables_module(index)):
         root_modules.add(tokens[index + 1].removeprefix("r#"))
     if value == "use" and depth == 0:
         end = use_tree(index + 1)
