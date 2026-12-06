@@ -2672,6 +2672,75 @@ fn seed_worktree(pair: &Pair, drain: &str, ctx: &str) -> (String, String, OrbitR
     (leaf, task, bound, seeded)
 }
 
+/// Native metadata denial is a host failure all the way to the owner; the
+/// worker must preserve retained work and the sandbox's separate restrictions.
+#[cfg(unix)]
+#[test]
+fn native_metadata_denial_releases_claim_as_environment() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !isolated(
+        module_path!(),
+        "native_metadata_denial_releases_claim_as_environment",
+    ) {
+        return;
+    }
+    let pair = Pair::with_crews(&[Some("sol"), Some("sol")]);
+    init_origin_and_worktree_job(&pair);
+    let drain = pair.run_drain();
+    let (leaf, task, bound, seeded) = seed_worktree(&pair, &drain, "seed retained checkout");
+    let checkout = PathBuf::from(seeded["workspace_path"].as_str().unwrap());
+    let git_dir = PathBuf::from(git(&checkout, &["rev-parse", "--absolute-git-dir"]).trim());
+    let candidate = checkout.join("candidate.txt");
+    std::fs::write(&candidate, "retained candidate\n").unwrap();
+    let head = git_head(&checkout, "HEAD");
+    let input = json!({
+        "run_id": leaf, "task_ids": [task], "base": "main",
+        "base_sync": "remote", "dependency_delivery": "ignore"
+    });
+    det_action(&bound, "worktree_setup", &input).expect("writable metadata proceeds");
+    let original = std::fs::metadata(&git_dir).unwrap().permissions();
+    std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let denied = std::fs::create_dir(git_dir.join("rebase-merge"));
+    let result = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf);
+    std::fs::set_permissions(&git_dir, original).unwrap();
+    assert_eq!(
+        denied.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    result.expect_err("metadata denial stops worker setup");
+    let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
+    let step = run.steps.last().unwrap();
+    assert_eq!(
+        step.typed_failure_code(),
+        Some(StepFailureCode::WorktreeMetadataUnavailable)
+    );
+    let diagnostic = step.error_message.as_deref().unwrap();
+    for text in [
+        git_dir.to_str().unwrap(),
+        "restore write access",
+        "Git metadata restrictions are separate",
+    ] {
+        assert!(diagnostic.contains(text), "missing {text}: {diagnostic}");
+    }
+    assert_eq!(git_head(&checkout, "HEAD"), head);
+    assert_eq!(
+        std::fs::read_to_string(&candidate).unwrap(),
+        "retained candidate\n"
+    );
+    settle_only(&pair, &drain);
+    let settlement = settlement_of(&pair, &leaf);
+    assert_eq!(
+        settlement["Release"]["failure"]["class"], "environment",
+        "{settlement}"
+    );
+    let reason = settlement["Release"]["failure"]["reason"].as_str().unwrap();
+    assert!(reason.contains(git_dir.to_str().unwrap()), "{reason}");
+    assert!(reason.contains("restore write access"), "{reason}");
+    assert_eq!(pair.owner_status(&task), "blocked");
+    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
+}
+
 /// [ORB-26784] A claimed delivery leaf whose `worktree_setup` refuses a
 /// retained branch with unexplained history holds as `delivery_stale_branch`,
 /// leaves the branch and checkout untouched, settles for operator inspection

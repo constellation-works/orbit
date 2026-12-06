@@ -162,6 +162,10 @@ pub enum DispatchError {
     #[error("deterministic action `{action}` failed: {message}")]
     DeterministicActionFailed { action: String, message: String },
 
+    /// Native delivery cannot write linked-worktree metadata on this host.
+    #[error("deterministic action `{action}` failed: execution failed: {message}")]
+    WorktreeMetadataUnavailable { action: String, message: String },
+
     /// A completion read the host refused locally on exhausted GitHub core quota.
     #[error("deterministic action `pr_complete` failed: execution failed: {message}")]
     CompletionCoreQuota {
@@ -468,6 +472,7 @@ impl DispatchError {
                 | DispatchError::CliInvocationPermanent(_)
                 | DispatchError::GitObjectLinkEscape(_)
                 | DispatchError::FootprintUnavailable(_)
+                | DispatchError::WorktreeMetadataUnavailable { .. }
                 | DispatchError::CompletionCoreQuota { .. }
                 | DispatchError::PrOpenGraphqlQuota { .. }
                 | DispatchError::InspectionToolsUnavailable { .. }
@@ -502,6 +507,7 @@ impl DispatchError {
         }
         let text = || self.to_string();
         match self {
+            DispatchError::WorktreeMetadataUnavailable { .. } => "worktree_metadata_unavailable",
             DispatchError::WorktreeIntegrity { code, .. } => code,
             DispatchError::ClaimedPrimaryCheckoutMoved { .. } => {
                 wf::CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE
@@ -543,6 +549,9 @@ impl DispatchError {
     /// at ingestion rather than left for text classification.
     pub fn step_failure_code(&self) -> Option<orbit_types::workflow::StepFailureCode> {
         match self {
+            DispatchError::WorktreeMetadataUnavailable { .. } => {
+                Some(orbit_types::workflow::StepFailureCode::WorktreeMetadataUnavailable)
+            }
             DispatchError::OwnerRouteUnavailable { .. } => {
                 Some(orbit_types::workflow::StepFailureCode::OwnerRouteUnavailable)
             }
@@ -607,6 +616,11 @@ fn stored_output_cite(value: &Value) -> Option<String> {
 /// `docs/design-patterns/error_translation.md` [ORB-10013].
 pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
     match error {
+        DispatchError::WorktreeMetadataUnavailable { action, message } => {
+            OrbitError::WorktreeMetadataUnavailable(format!(
+                "deterministic action `{action}` failed: {message}"
+            ))
+        }
         DispatchError::ProtocolSkew(message) => OrbitError::ProtocolSkew(message),
         // The typed footprint code survives the boundary so finalization
         // holds the run instead of failing it.

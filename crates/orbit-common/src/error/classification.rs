@@ -124,7 +124,8 @@ impl OrbitError {
             OrbitError::ProviderModelAccessHold(_) => {
                 orbit_types::workflow::PROVIDER_MODEL_ACCESS_HOLD_CODE
             }
-            OrbitError::Execution(_)
+            OrbitError::WorktreeMetadataUnavailable(_)
+            | OrbitError::Execution(_)
             | OrbitError::FootprintUnavailable(_)
             | OrbitError::UpgradeAdmissionRefused(_)
             | OrbitError::PrivateVcs(_)
@@ -314,6 +315,9 @@ impl OrbitError {
             return Some(orbit_types::workflow::StepFailureCode::OwnerRouteUnavailable);
         }
         match self {
+            Self::WorktreeMetadataUnavailable(_) => {
+                Some(orbit_types::workflow::StepFailureCode::WorktreeMetadataUnavailable)
+            }
             Self::FootprintUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::FootprintUnavailable)
             }
