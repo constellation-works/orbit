@@ -333,6 +333,38 @@ pub fn partition_is_bound(global_root: &Path, partition_id: &str) -> Result<bool
         .contains(partition_id))
 }
 
+/// The checkout root of a retained partition that `selector` names: its
+/// partition id, its workspace name, or the absolute path of its bound
+/// checkout. `workspace remove` keeps that binding and the partition directory,
+/// so a teardown refused for the removed selector can name the re-register
+/// route. `None` when nothing retained matches, or the task registry does not
+/// exist yet.
+pub fn retained_checkout_for_selector(
+    global_root: &Path,
+    selector: &str,
+) -> Result<Option<PathBuf>, OrbitError> {
+    if !task_registry_path(global_root).exists() {
+        return Ok(None);
+    }
+    let tasks = open_task_registry(global_root)?;
+    let selector_path = Path::new(selector);
+    for partition_id in tasks.partition_ids()? {
+        let Some(binding) = tasks.find_workspace_checkout(&partition_id)? else {
+            continue;
+        };
+        let name = tasks
+            .find_workspace_binding(&partition_id)?
+            .map(|workspace| workspace.slug);
+        let named = partition_id == selector
+            || name.as_deref() == Some(selector)
+            || (selector_path.is_absolute() && binding.repo_root == selector_path);
+        if named && task_store_partition_path(global_root, &partition_id).is_dir() {
+            return Ok(Some(binding.repo_root));
+        }
+    }
+    Ok(None)
+}
+
 /// Copy a catalog checkout into the task registry before `workspace remove`
 /// drops the catalog rows, and describe any leftover partition directory.
 ///
