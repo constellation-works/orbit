@@ -310,6 +310,30 @@ class RelativeImportTests(unittest.TestCase):
             ))
         ], shared={"lib.rs": source})
 
+    def test_runtime_cfg_disabled_same_named_module_keeps_builder_alias_chain(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(any())]\npub mod assembly {}\n"
+            "pub use crate::builder as assembly;\n"
+            "pub use crate::assembly::build as build_runtime;\n"
+            "pub mod stored;\n"
+        )
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::build_runtime;\n",
+        }):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("orbit-runtime stored must not name builder", result.stdout)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
