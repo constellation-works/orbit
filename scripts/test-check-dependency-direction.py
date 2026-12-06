@@ -576,6 +576,26 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + quoted + f"#[cfg(any())]\nmod dead {{\n    {export}    {forwarder}}}\n"
                     + f"mod live {{\n    {export}    {forwarder}}}\n" + call, rejected=True)
 
+    def test_runtime_deep_cfg_predicates_and_exported_forwarders(self):
+        deep_true = "all(" * 1000 + "all()" + ")" * 1000
+        deep_false = "all(" * 1000 + "any()" + ")" * 1000
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "#[macro_export]\nmacro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "#[macro_export]\nmacro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "self::emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        harmless = f"#[cfg({deep_true})]\nmod harmless {{}}\n"
+        alias = "pub use crate::base as foundation;\n"
+        with self.subTest(case="legal base import"):
+            self.check_runtime_macro_scope(prelude + harmless + alias + "pub mod stored;\n", rejected=False)
+        with self.subTest(case="disabled exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + harmless + f"#[cfg({deep_false})]\nmod dead {{ {forwarder}}}\n"
+                + stringifier + alias + call, rejected=False)
+        with self.subTest(case="active exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + harmless + f"#[cfg({deep_true})]\nmod live {{ {forwarder}}}\n" + call,
+                rejected=True)
+
     def test_runtime_folded_false_cfg_module_export_does_not_register_forwarder(self):
         # A module whose cfg folds to false in every configuration (a leading
         # inner attribute, a trailing comma, an always-applied `cfg_attr`) never
