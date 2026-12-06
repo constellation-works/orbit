@@ -212,7 +212,9 @@ pub(super) fn reopen_automation_answer(
         return Err(refuse("is not an openable automation answer"));
     };
     let peer = resolution.answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR
-        && request.gate == orbit_types::task::DecisionGate::ConsensusCall;
+        && request
+            .consensus_route()
+            .is_some_and(|route| route.list != orbit_types::workflow::ConsensusList::NoApproval);
     if !peer {
         let (writer, previous, kind) = match resolution.answered_by.as_str() {
             PRECEDENT_ACTOR => {

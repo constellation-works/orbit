@@ -892,7 +892,7 @@
       },
       {
         "name": "state",
-        "description": "list: States to include; open by default, all with include_closed.",
+        "description": "list: Open by default; include_closed selects all.",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -904,13 +904,14 @@
       },
       {
         "name": "gate",
-        "description": "list: Only requests waiting on these gates.",
+        "description": "list: Filter by gate; raise: Choose one gate.",
         "param_type": "string_list",
         "required": false,
         "enum": [
           "agent_request",
           "block_triage",
           "consensus_call",
+          "consensus_decision",
           "model_answer_review",
           "pilot_admission",
           "plugin_request",
@@ -922,7 +923,7 @@
       },
       {
         "name": "task_id",
-        "description": "list: Filter by task; raise: Human-crew task ID.",
+        "description": "list: Filter by task; raise: Human-crew task or calling mandate ID.",
         "param_type": "string",
         "required": false
       },
@@ -940,13 +941,13 @@
       },
       {
         "name": "q",
-        "description": "list: Match all whitespace-separated terms in question, topic, answers, note, request or task ID (case-insensitive).",
+        "description": "list: Match every term, case-insensitively.",
         "param_type": "string",
         "required": false
       },
       {
         "name": "projection",
-        "description": "list: Full by default; summary returns one answer row, no options, binding or note.",
+        "description": "list: Full (default), or one answer row.",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -956,13 +957,13 @@
       },
       {
         "name": "limit",
-        "description": "list: Page size 1-200; default 50 for closed, else all open.",
+        "description": "list: 1-200; closed defaults to 50, open to all.",
         "param_type": "integer",
         "required": false
       },
       {
         "name": "offset",
-        "description": "list: Matches to skip before the page.",
+        "description": "list: Matching rows to skip.",
         "param_type": "integer",
         "required": false
       },
@@ -970,6 +971,12 @@
         "name": "id",
         "description": "show: Decision request ID.",
         "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "tags",
+        "description": "raise: Decision tags.",
+        "param_type": "string_list",
         "required": false
       },
       {

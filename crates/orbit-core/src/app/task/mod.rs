@@ -190,9 +190,10 @@ pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_c
 pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
+pub(crate) use decision::raise::AgentDecisionRaised;
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionWakeReads, decision_request_json, is_plugin_decision_holder,
-    resident_triage_refusal,
+    normalize_decision_question, resident_triage_refusal,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::{

@@ -62,6 +62,8 @@ pub enum DecisionGate {
     /// requester repeat the identical call once while its bindings hold,
     /// `decline` refuses it.
     ConsensusCall,
+    /// A tagged resident decision without an attached operation.
+    ConsensusDecision,
 }
 
 impl DecisionGate {
@@ -78,6 +80,7 @@ impl DecisionGate {
             "script_grant" => Some(Self::ScriptGrant),
             "plugin_request" => Some(Self::PluginRequest),
             "consensus_call" => Some(Self::ConsensusCall),
+            "consensus_decision" => Some(Self::ConsensusDecision),
             _ => None,
         }
     }
@@ -113,6 +116,7 @@ impl DecisionGate {
             Self::ScriptGrant => "script_grant",
             Self::PluginRequest => "plugin_request",
             Self::ConsensusCall => "consensus_call",
+            Self::ConsensusDecision => "consensus_decision",
         }
     }
 
@@ -133,7 +137,8 @@ impl DecisionGate {
             | Self::ResidentAuthority
             | Self::ScriptGrant
             | Self::PluginRequest
-            | Self::ConsensusCall => return Vec::new(),
+            | Self::ConsensusCall
+            | Self::ConsensusDecision => return Vec::new(),
         };
         vec![
             DecisionAnswer::plain("approve", "Approve", approved),
