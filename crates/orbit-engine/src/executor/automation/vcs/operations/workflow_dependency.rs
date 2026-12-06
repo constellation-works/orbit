@@ -1,4 +1,5 @@
 //! Static, bounded workflow dependency evidence. Expressions are never executed.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::RequiredGate;
 use serde_json::Value;

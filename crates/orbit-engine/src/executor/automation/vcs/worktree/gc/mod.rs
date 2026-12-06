@@ -5,6 +5,7 @@ mod held;
 // Other platforms retain configured host output.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod host_targets;
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod host_targets {
     use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
@@ -30,6 +31,7 @@ mod host_targets {
         Vec::new()
     }
 }
+
 mod leftovers;
 mod parked;
 mod paths;

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::answers::{PullRequestStatus, ReviewDecision, StatusCheck};
 
 const MAX_ITEMS: usize = 32;
+
 const MAX_TEXT_CHARS: usize = 512;
 
 /// Redact the complete string before truncating, so a token crossing the

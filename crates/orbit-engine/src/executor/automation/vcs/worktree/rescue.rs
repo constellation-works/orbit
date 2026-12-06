@@ -34,11 +34,14 @@ use crate::executor::automation::vcs::git::{
 
 /// The store's directory under the owning checkout.
 const RESCUE_STORE: &str = ".orbit/state/rescue/worktree-gc";
+
 /// Local ref that keeps a rescue patch's base commit reachable after GC
 /// deletes the run branch. One ref per patch file, same leaf name.
 const RESCUE_BASE_REF_PREFIX: &str = "refs/orbit/rescue/worktree-gc/";
+
 /// Largest patch GC writes; a bigger candidate keeps its worktree.
 const MAX_RESCUE_PATCH_BYTES: u64 = 16 * 1024 * 1024;
+
 /// Total the store may hold; when full, GC keeps worktrees instead.
 const MAX_RESCUE_STORE_BYTES: u64 = 256 * 1024 * 1024;
 

@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use super::v2_runtime::{RECOVERY, REVIEWER, build_writer_and_sinks, job_asset, workspace_root};
 
 const RUN: &str = "complete-review-run";
+
 const CONFLICT_RECOVERY: &str = "test_stub_pr_conflict_recovery";
 
 const LOCAL_RUN: &str = "complete-local-run";

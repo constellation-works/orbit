@@ -33,15 +33,22 @@ use std::process::Command;
 use super::git_fixture;
 
 const CHILD_ENV: &str = "ORBIT_CLAIMED_PR_REUSE_CHILD";
+
 const SANDBOX_ENV: &str = "ORBIT_CLAIMED_PR_REUSE_SANDBOX";
+
 const BASE: &str = "main";
+
 const TASK_ID: &str = "T-REUSE";
+
 /// The re-claim's leaf run.
 const RUN_ID: &str = "jrun-reuse-next";
+
 /// The earlier claim's published branch, and the one its pull request heads.
 const EARLIER: &str = "orbit/T-REUSE-aaaaaaaa";
+
 /// The branch the re-claim's worktree starts on, named for its own run.
 const OURS: &str = "orbit/T-REUSE-bbbbbbbb";
+
 const PRIOR_PR: &str = "41";
 
 /// The `gh` surface the provider adapter calls, over any number of pull

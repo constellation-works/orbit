@@ -1,4 +1,5 @@
 //! Completion routing for a verified workflow failure with no check jobs.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     PR_CANDIDATE_WORKFLOW_FAILED_EVENT, PR_CANDIDATE_WORKFLOW_FAILURE_MARKER, PrAutoFixBlocker,

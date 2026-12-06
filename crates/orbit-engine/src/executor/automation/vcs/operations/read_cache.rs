@@ -25,10 +25,12 @@ use super::super::completion_deadline::Deadline;
 
 /// How long one worktree's repository identity is reused.
 const IDENTITY_TTL: Duration = Duration::from_secs(10 * 60);
+
 /// Commit-pinned reads kept across every worktree.
 const MAX_PINNED_READS: usize = 256;
 
 type Identities = Mutex<HashMap<PathBuf, (Instant, Value)>>;
+
 type PinnedReads = Mutex<HashMap<(PathBuf, String), Value>>;
 
 fn identities() -> &'static Identities {
