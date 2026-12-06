@@ -66,7 +66,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |
-| [Operator Attention](./operator-attention/1_overview.md) | Show a hold on the dashboard and ask for it in the tag control [ORB-29658] | claude |
+| [Operator Attention](./operator-attention/1_overview.md) | — | claude |
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
 | [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |

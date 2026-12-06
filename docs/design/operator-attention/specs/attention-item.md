@@ -381,5 +381,6 @@ Specified by claude in [ORB-21164].
 
 - [ORB-21164] — specified the attention item contract
 - [ORB-22808] — fixed the attention bounds at their defaults and deprecated the `[attention]` keys
+- [ORB-25254] — let a live resident cycle read the runtime kinds and host health for its covered workspaces
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

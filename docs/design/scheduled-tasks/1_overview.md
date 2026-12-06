@@ -3,7 +3,7 @@ title: Scheduled Tasks — Overview
 owner: claude
 created_date: 2026-10-27
 updated_date: 2026-11-28
-last_validated: 2026-11-14
+last_validated: 2026-12-05
 status: Draft
 stage: shipped
 next: "Consumer calendar and Schedule picker in orbit-office"
