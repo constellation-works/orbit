@@ -470,8 +470,8 @@ and reclaim this root and workspace's unreferenced pins with:
 orbit doctor --fix-automation-pins
 ```
 
-The repair holds the routine sweep lock, so it refuses while a sweep is evaluating consumers;
-rerun it after the sweep finishes. It first requires this namespace's owner record to match
+The repair shares the routine sweep lock with sweeps and other pin cleanups. If the lock is
+busy, it refuses without deleting pins; retry when the lock is available. It first requires this namespace's owner record to match
 this root, workspace, machine and Git directory; a missing or conflicting record refuses and
 retains every owned pin. It lists the owned pins, then inventories this owner's consumers and
 this workspace's pending or running task-pilot runs. A pin is kept when an attempt is still in
