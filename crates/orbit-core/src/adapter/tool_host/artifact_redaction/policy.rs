@@ -5,7 +5,6 @@ use orbit_common::governance::codebase::CodebaseVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::experiment::ExperimentVerb;
-use orbit_common::governance::memory::MemoryVerb;
 use orbit_common::governance::operation::{OperationVerb, ParamSpec};
 use orbit_common::governance::search::SearchVerb;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
@@ -18,12 +17,6 @@ const NO_REDACTION: ActionPolicy = ActionPolicy {
     nested_arrays: &[],
     nested_objects: &[],
 };
-
-/// A memory write's file text is free prose that persists in the audit row.
-const MEMORY_WRITE_FILES: &[NestedArrayPolicy] = &[NestedArrayPolicy {
-    array_key: "files",
-    field_key: "text",
-}];
 
 /// Free text in the choices of an agent or plugin decision request.
 const DECISION_REQUEST_CHOICES: &[NestedArrayPolicy] = &[
@@ -244,20 +237,6 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             | ExperimentVerb::Show
             | ExperimentVerb::List
             | ExperimentVerb::Readout => ActionPolicy {
-                declared: verb.spec().params,
-                ..NO_REDACTION
-            },
-        },
-        // Crew memory: a write's file text redacts as free text, as does a
-        // proposal's declared free-text note; show carries only a key and a
-        // revision.
-        OrbitBuiltinAction::Memory(verb) => match verb {
-            MemoryVerb::Write => ActionPolicy {
-                declared: verb.spec().params,
-                nested_arrays: MEMORY_WRITE_FILES,
-                ..NO_REDACTION
-            },
-            MemoryVerb::Show | MemoryVerb::Propose => ActionPolicy {
                 declared: verb.spec().params,
                 ..NO_REDACTION
             },

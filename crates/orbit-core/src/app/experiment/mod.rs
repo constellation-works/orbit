@@ -10,7 +10,7 @@
 //! experiment tool handler. The handler calls [`exec`] again from inside that
 //! entry, and that call runs the flow.
 //!
-//! Tier: composing. Names: task, run, codebase, agent, crew_memory.
+//! Tier: composing. Names: task, run, codebase, agent.
 
 mod assignment;
 
@@ -25,8 +25,6 @@ mod distributed_port;
 mod job_port;
 
 mod lifecycle;
-
-mod memory_arm;
 
 mod operation;
 
@@ -59,16 +57,15 @@ use std::marker::PhantomData;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
+use lifecycle::{clone_experiment, delete_experiment, experiment_views};
 
 pub use super::tool_call::Input;
-pub(crate) use capture::validate_claimed_experiment_capture;
+pub(crate) use capture::validate_experiment_capture;
 pub use definition::{EXPERIMENT_COMPLEXITIES, experiment_metric_names, step_local_metric_names};
 pub(crate) use distributed_port::DistributedPort;
 pub use enrollment::ExperimentProgress;
 pub(crate) use job_port::JobPort;
 pub use lifecycle::{ExperimentActor, ExperimentChange, ExperimentDefinitionInput};
-use lifecycle::{clone_experiment, delete_experiment, experiment_views};
-pub(crate) use memory_arm::running_memory_experiments;
 pub(crate) use overlay::experiment_overlays_for_activity;
 pub use readout::ExperimentReadout;
 pub(crate) use tag_instruction_port::TagInstructionPort;
@@ -87,12 +84,6 @@ pub use lifecycle::{change_experiment, create_experiment, experiment_view, updat
 pub(crate) use lifecycle::{
     change_experiment, create_experiment, experiment_view, update_experiment,
 };
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use memory_arm::crew_memory_experiment_running;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use memory_arm::crew_memory_experiment_running;
-pub(crate) use memory_arm::task_in_memory_arm;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use readout::experiment_readout;

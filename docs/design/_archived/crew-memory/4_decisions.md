@@ -2,9 +2,9 @@
 title: Crew Memory — Decisions
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-27
+updated_date: 2026-12-06
 last_validated: 2026-11-09
-status: Accepted
+status: Deprecated
 feature: crew-memory
 doc_role: decisions
 type: design
@@ -17,7 +17,9 @@ related_artifacts: [ORB-23105, ORB-10736, ORB-23644, ORB-26501]
 
 # Crew Memory — Decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
+Archived after the [runtime retirement decision](#retire-the-crew-memory-runtime).
+
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
 ## Experimental until a randomised readout favours it
 
@@ -169,6 +171,24 @@ Remove everything an operator or agent sees and keep the machinery dormant:
 - Stored memory and the concluded experiments' readouts are unchanged; no migration drops a table.
 - Cost: dormant code still has to compile, pass tests and follow refactors, contrary to the [ORB-10736] precedent the first decision cited.
 - Cost: while a memory experiment runs, no operator command reads, resets or reviews memory, and a dreaming run's global proposals lapse unreviewed after four weeks. Inspecting memory means reading the store or the readout.
+
+## Retire the crew-memory runtime
+
+**Recorded 2026-12-06.** Daniel approved retirement in Formation request 1f5471f5.
+This supersedes the November decision to keep the machinery dormant. Request 6527f630
+amended step 2 of [Boson design §7](https://github.com/constellation-works/boson/blob/669fa26187413fa77eb311feb2b54e488452f075/docs/design/boson/2_design.md#7-where-it-lives).
+Delete admission capture and envelope delivery outright. The proposed plugin-context work was dropped.
+
+Before removal, the Orbit workspace owner on dk-server-2 returned zero experiments for
+`orbit.experiment.list` with status `running`. Its records for exp-57f1ef67 (shadow)
+and exp-5342a4d6 (live) both showed `concluded`. Both recorded the implement role and global memory.
+
+Leave `crew_memory_revisions`, `crew_memory_proposals` and `crew_memory_events` orphaned.
+Keep the original v87 migration, triggers and rows through upgrade and restore. Historical
+arm overlays, captures and conclusion events remain readable. The deprecated config key and
+its warning fixture stay through the compatibility window ending no earlier than 2026-12-22.
+
+- Cost: existing stores retain the space occupied by historical memory rows.
 
 ## Task References
 

@@ -21,7 +21,6 @@ use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::app::experiment;
 use crate::app::task;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
@@ -68,8 +67,7 @@ fn worker_route(action: OrbitBuiltinAction) -> Option<WorkerRoute> {
         | OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::Notice(_)
         | OrbitBuiltinAction::Resident(_)
-        | OrbitBuiltinAction::Evolution(_)
-        | OrbitBuiltinAction::Memory(_) => None,
+        | OrbitBuiltinAction::Evolution(_) => None,
         OrbitBuiltinAction::Drain(verb) => match verb {
             DrainVerb::Probe
             | DrainVerb::ReceiptLookup
@@ -369,13 +367,6 @@ fn worker_read(
         // on an earlier build asks for them at each prompt; answer "no
         // marks" until 2026-12-07 so it stays quiet, then delete the arm.
         "regression_risk" => Ok(Value::Null),
-        // Whether the owner still has a running memory experiment, crew
-        // memory's one switch. A bool only: the
-        // leaf already holds the captured block and must not receive
-        // another copy of the notes, or this workspace's memory tables.
-        "crew_memory_policy" => Ok(serde_json::json!({
-            "enabled": experiment::crew_memory_experiment_running(runtime),
-        })),
         "status_index" => serde_json::to_value(task::task_status_index(runtime)?),
         "completion_by_complexity" => serde_json::to_value(
             task::task_completion_by_complexity(runtime)?

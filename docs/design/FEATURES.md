@@ -86,12 +86,11 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
 | [User Interface](./user-interface/1_overview.md) | Build compact viewports phase 1, the small shell [ORB-29233] | gemini |
 
-### Parked (4)
+### Parked (3)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Conflict Budget](./conflict-budget/1_overview.md) | Parked for free time (Daniel, 2026-11-02); on pickup settle open questions, file phase 1 | claude |
-| [Crew Memory](./crew-memory/1_overview.md) | Parked after exp-5342a4d6's no-difference readout (2026-11-21); on pickup, run a variant experiment on the dormant machinery, such as the consolidation redesign in specs/consolidation.md | claude |
 | [Path Leases](./path-leases/1_overview.md) | Restore the config keys, CLI and MCP tools withdrawn in ORB-22808 before any host enables leases | claude |
 | [Performance admission](./performance-admission/1_overview.md) | Not pursued 2026-12-05. STD-15 governs; each repository sets its own budget. | codex |
 
@@ -101,6 +100,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | --- |
 | [Corpus Issue Recency](./_archived/corpus-issue-recency/1_overview.md) |
 | [Crew Ladder](./_archived/crew-ladder/1_scope.md) |
+| [Crew Memory](./_archived/crew-memory/1_overview.md) |
 | [Crew Performance](./_archived/crew-performance/1_scope.md) |
 | [Decision Assistance](./_archived/decision-assistance/1_scope.md) |
 | [Explore Brief](./_archived/explore-brief/1_scope.md) |

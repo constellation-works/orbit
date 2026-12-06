@@ -42,7 +42,7 @@ pub(super) fn file_experiment_promotion(
             experiment.name
         ))
     })?;
-    let overlay = ExperimentOverlay::parse(arm_name, overlay_value)?;
+    let overlay = ExperimentOverlay::parse_active(arm_name, overlay_value)?;
     let description = promotion_description(
         &experiment.id,
         &experiment.name,

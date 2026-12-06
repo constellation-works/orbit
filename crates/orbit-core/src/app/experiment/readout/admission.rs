@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct ClaimTreatment {
     pub(super) at: DateTime<Utc>,
     delivered: Option<bool>,
-    pub(super) captured_memory: Option<super::model::TaskMemoryDelivery>,
 }
 
 /// Owner-issued captures of each of `tasks`' latest claim, joined to the
@@ -62,9 +61,6 @@ pub(super) fn latest_claim_experiment_treatments(
                 .iter()
                 .find(|entry| entry.experiment == experiment)
         });
-        let captured_memory = entry
-            .and_then(|entry| entry.memory.as_ref())
-            .and_then(super::model::captured_memory_delivery);
         let delivered = match entry {
             Some(entry) if !entry.live => Some(false),
             Some(entry) => {
@@ -87,14 +83,7 @@ pub(super) fn latest_claim_experiment_treatments(
             }
             None => None,
         };
-        latest.insert(
-            task,
-            ClaimTreatment {
-                at,
-                delivered,
-                captured_memory,
-            },
-        );
+        latest.insert(task, ClaimTreatment { at, delivered });
     }
     Ok(latest)
 }

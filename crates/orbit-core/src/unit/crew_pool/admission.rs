@@ -196,7 +196,6 @@ pub(crate) fn install_auto_crew_admission(
                     crate::app::port::JobExperiment(&snapshot)
                         .install_job_experiment_capture(input)?;
                 }
-                crate::app::port::JobExperiment(&snapshot).install_job_experiment_memory(input)?;
                 return Ok(None);
             }
             crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
@@ -490,8 +489,6 @@ pub(crate) fn capture_task_crew_selection(
         }
     }
     input["crew"] = json!(selected.crew.name);
-    // Crew memory follows the crew just drawn [crew memory §5.2].
-    crate::app::port::JobExperiment(rt).install_job_experiment_memory(input)?;
     #[cfg(feature = "test-support")]
     super::selection_checkpoint::notify_crew_selection_checkpoint();
     Ok(AdmissionTaskWrites {

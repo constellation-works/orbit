@@ -303,7 +303,7 @@ dispatch stamps, and `orbit.memory.show` (ungoverned) joins them. Their rows
 are an identity floor, like the notice and resident rows: an unidentified
 caller is refused, and core admits an agent's call only from a dreaming
 task's run, for that task's key, while the run's activity lists the tools
-only then ([crew memory](../crew-memory/2_design.md) §6). Copy, export and
+only then ([crew memory](../_archived/crew-memory/2_design.md) §6). Copy, export and
 reset stay unadvertised operator verbs. `GOVERNED_TOOL_PLACEMENT` records
 write and propose advertised.
 
@@ -312,7 +312,7 @@ Current surface addition (2026-11-08): `orbit.memory.proposals`,
 unadvertised, governed `operator` operations. Listing can withdraw expired
 proposals; acceptance changes the notes every model receives, and rejection
 records the operator's decision. `GOVERNED_TOOL_PLACEMENT` records all three
-unadvertised ([crew memory](../crew-memory/2_design.md) §8).
+unadvertised ([crew memory](../_archived/crew-memory/2_design.md) §8).
 
 Current surface removal (2026-11-21): crew memory's operator verbs (history,
 export, reset, copy, proposals and proposal accept/reject) and the operator
@@ -321,7 +321,9 @@ CLI group. Show, write and propose remain as tool-only operations in the
 `run-bound` MCP toolset, served only to a managed run whose dispatch stamp
 names them, so `GOVERNED_TOOL_PLACEMENT` keeps write and propose advertised
 to that server only; the write row is governed `agent` alone
-([crew memory](../crew-memory/2_design.md) §1).
+([crew memory](../_archived/crew-memory/2_design.md) §1).
+
+On 2026-12-06 the [runtime retirement decision](../_archived/crew-memory/4_decisions.md#retire-the-crew-memory-runtime) removed the remaining three run-bound operations and grants.
 
 ### Rejected alternatives
 

@@ -12,7 +12,6 @@ use crate::app::automation::{
     AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
     AutomationReviewPort,
 };
-use crate::app::crew_memory::CrewMemoryExperimentPort;
 use crate::app::notice::NoticeResidentPort;
 use crate::app::resident::{
     ResidentActionTicket, ResidentAttentionPort, ResidentRoutineStatusPort,
@@ -254,20 +253,3 @@ pub(crate) type TaskCodebase<'a> = codebase::TaskPort<'a>;
 /// Binds `review`'s [`ReviewCandidateSizePort`] to `app::codebase`'s
 /// implementation.
 pub(crate) type ReviewCandidateSize<'a> = codebase::ReviewPort<'a>;
-
-/// Binds crew memory's experiment queries to the experiment app.
-pub(crate) struct CrewMemoryExperiment<'a>(pub(crate) &'a crate::OrbitRuntime);
-
-impl CrewMemoryExperimentPort for CrewMemoryExperiment<'_> {
-    fn running_memory_experiments(&self) -> Result<Vec<String>, orbit_common::OrbitError> {
-        super::experiment::running_memory_experiments(self.0)
-    }
-
-    fn crew_memory_experiment_running(&self) -> bool {
-        super::experiment::crew_memory_experiment_running(self.0)
-    }
-
-    fn task_in_memory_arm(&self, task_id: &str) -> Result<bool, orbit_common::OrbitError> {
-        super::experiment::task_in_memory_arm(self.0, task_id)
-    }
-}

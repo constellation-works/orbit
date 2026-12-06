@@ -1546,43 +1546,6 @@
   },
   {
     "surface": "tool",
-    "operation": "orbit.memory.propose",
-    "required_any": [
-      "agent"
-    ],
-    "verdicts": {
-      "operator_terminal": "deny",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
-    }
-  },
-  {
-    "surface": "tool",
-    "operation": "orbit.memory.show",
-    "required_any": [],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
-    }
-  },
-  {
-    "surface": "tool",
-    "operation": "orbit.memory.write",
-    "required_any": [
-      "agent"
-    ],
-    "verdicts": {
-      "operator_terminal": "deny",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
-    }
-  },
-  {
-    "surface": "tool",
     "operation": "orbit.notice.close",
     "required_any": [
       "agent",

@@ -4,7 +4,7 @@ summary: "Proposal (Draft, nothing built): one larger model consolidates every m
 last_validated: 2026-11-19
 title: Spec — Outcome-checked memory consolidation
 owner: claude
-status: Draft
+status: Deprecated
 feature: crew-memory
 tags: [crew-memory, spec, experiments, review-gate]
 related_features: [crew-memory, experiments, agent-scorecards, review-gate]
@@ -13,6 +13,8 @@ last_updated: 2026-11-19
 ---
 
 # Spec: Outcome-checked memory consolidation
+
+Archived after the [runtime retirement decision](../4_decisions.md#retire-the-crew-memory-runtime).
 
 **This is a proposal. Nothing here is built, and it changes four accepted decisions (§8), so
 the design and every slice in §10 wait for Daniel.** [2_design.md](../2_design.md) stays the
@@ -168,7 +170,7 @@ Orbit enforces the first two at write time and refuses a write that breaks one.
 
 ## 6. Measurement Changes
 
-These belong to [experiments](../../experiments/1_overview.md) and are worth having whether or
+These belong to [experiments](../../../experiments/1_overview.md) and are worth having whether or
 not memory survives.
 
 - **Reviewer strata.** For every review-derived metric the readout reports the difference

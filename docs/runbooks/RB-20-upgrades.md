@@ -1569,9 +1569,10 @@ The separate, real incompatibility in the same release is the optional `memory` 
 the field but rejects one carrying a populated memory block. The field need not exist in every
 task or receipt, so memory-free traffic stays compatible across versions.
 
-Keep fleet hosts aligned when memory experiments are in use — that remains sound operational
-advice — but its rationale is the populated-capture rejection above, not an unconditional
-database refusal at schema 88. The frozen v0.48.0 changelog entry overstates the database
+Crew memory retirement preserves the three v87 tables and their append-only triggers. Backups
+and restored databases keep all rows. Current Orbit reads the optional memory member of old
+receipts and experiment arms as historical data. New arms cannot select it. Readout schema 2
+omits the memory-specific strata and dreaming costs. Conclusion events keep their recorded readout. The frozen v0.48.0 changelog entry overstates the database
 refusal; per the RELEASING.md fix-forward policy it is left untouched, and this runbook is the
 maintained correction.
 

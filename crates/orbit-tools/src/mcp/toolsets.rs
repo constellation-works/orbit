@@ -62,9 +62,6 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
             T::Resident
         }
         _ if name.starts_with("orbit.experiment.") => T::Experiments,
-        // Crew memory is dormant machinery: only a dreaming run or a run in
-        // a memory experiment arm is served it, by its dispatch stamp.
-        _ if name.starts_with("orbit.memory.") => T::RunBound,
         _ if name.starts_with("orbit.agents.") || name.starts_with("orbit.crew.") => T::Analytics,
         _ => return None,
     };

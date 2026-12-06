@@ -430,10 +430,7 @@ The others ship `enabled: false`.
 enabled hourly; [ORB-22804] retired it (template under `routines/retired/`, its
 `crew_performance_refresh_pipeline` job in `RETIRED_ROUTINE_JOBS`) with crew-performance
 weighting.
-[ORB-23115] added `crew_memory_dream.yaml`, seeded enabled: Monday 02:00 host-local,
-`missed_run: skip`, `overlap: forbid`, targeting `job:crew_memory_dream_pipeline`; [ORB-27813] retired it
-as a shipped default (template under `routines/retired/`, its `crew_memory_dream_pipeline` job still ships).
-Its action is its own gate and mints nothing while no memory experiment runs ([crew memory](../crew-memory/2_design.md) §6.1).
+The retired `crew_memory_dream` routine targeted the retired `crew_memory_dream_pipeline` job.
 [ORB-18378] added the disabled publication default: Sunday 04:47 host-local,
 `missed_run: skip`, `overlap: forbid`, owner-only, and a successful
 `publication_unbound` skip when no publication target is configured.
@@ -1247,7 +1244,7 @@ on each owner; delivery/state admission still requires the consumer's owner mach
 - [ORB-25827] routed routine breaker reset and bypass through the shared routine-edit selection across CLI and dashboard.
 - [ORB-26124] served routine breaker `trial_phase` and `trial_expected_at` from the status payload instead of deriving them in the dashboard.
 - [ORB-26939] recorded `landed_commit` on local fast-forward merges so relation-only findings can verify covering commits.
-- [ORB-27813] retired `crew_memory_dream` as a shipped default; its job and activity still ship.
+- [ORB-27813] retired `crew_memory_dream` as a shipped default. Its job and activity were subsequently retired.
 - [ORB-27817] computed `orbit_default` from seeded filenames on `GET /api/routines` and `owner_only` rows and marked default routines on the dashboard.
 - [ORB-27908] kept Residents routine rows in sync with host-wide routine name collisions.
 - [ORB-28162] rejected host routine name collisions during workspace-scoped clock ticks.

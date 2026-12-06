@@ -177,11 +177,10 @@ pub struct ConfigOverlay {
     pub roles: Vec<OverlayRole>,
 }
 
-/// Crew memory delivery: the drawn crew's model space (and, with `global`,
-/// the reviewed global memory) reaches each dispatch in `roles` as data.
+/// Persisted shape of the retired memory member in historical arm definitions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MemoryOverlay {
+struct HistoricalMemoryOverlay {
     #[serde(default = "implement_only")]
     pub roles: Vec<OverlayRole>,
     #[serde(default)]
@@ -202,8 +201,8 @@ pub struct ExperimentOverlay {
     pub crew: Option<CrewOverlay>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<ConfigOverlay>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<MemoryOverlay>,
+    #[serde(rename = "memory", default, skip_serializing_if = "Option::is_none")]
+    historical_memory: Option<HistoricalMemoryOverlay>,
 }
 
 impl ExperimentOverlay {
@@ -215,6 +214,16 @@ impl ExperimentOverlay {
         })?;
         overlay.normalize(arm)?;
         Ok(overlay)
+    }
+
+    /// New arms and arms being activated may use only current surfaces.
+    pub(crate) fn parse_active(arm: &str, value: Value) -> Result<Self, OrbitError> {
+        if value.get("memory").is_some() {
+            return Err(OrbitError::InvalidInput(format!(
+                "arm `{arm}` uses the retired memory overlay"
+            )));
+        }
+        Self::parse(arm, value)
     }
 
     fn normalize(&mut self, arm: &str) -> Result<(), OrbitError> {
@@ -294,10 +303,6 @@ impl ExperimentOverlay {
             normalize_roles(&mut config.roles)
                 .map_err(|detail| invalid(format!("config.{detail}")))?;
         }
-        if let Some(memory) = &mut self.memory {
-            normalize_roles(&mut memory.roles)
-                .map_err(|detail| invalid(format!("memory.{detail}")))?;
-        }
         Ok(())
     }
 
@@ -309,7 +314,7 @@ impl ExperimentOverlay {
     }
 
     /// The activity roles whose dispatches receive this overlay: the roles
-    /// of its instructions, skills, tools and memory. Crew and config surfaces act
+    /// of its instructions, skills and tools. Crew and config surfaces act
     /// at admission or through workflow settings, not on a dispatch, so
     /// they name none.
     pub(crate) fn dispatch_roles(&self) -> BTreeSet<OverlayRole> {
@@ -324,19 +329,7 @@ impl ExperimentOverlay {
                 .iter()
                 .flat_map(|tools| tools.roles.iter().copied()),
         );
-        roles.extend(
-            self.memory
-                .iter()
-                .flat_map(|memory| memory.roles.iter().copied()),
-        );
         roles
-    }
-
-    /// Whether this overlay delivers crew memory to dispatches in `role`.
-    pub(crate) fn memory_for_role(&self, role: OverlayRole) -> Option<&MemoryOverlay> {
-        self.memory
-            .as_ref()
-            .filter(|memory| memory.roles.contains(&role))
     }
 
     /// The config keys this overlay sets.
@@ -546,7 +539,7 @@ pub(crate) fn parse_arms(value: Value) -> Result<Vec<ArmDefinition>, OrbitError>
         if input.control {
             controls += 1;
         }
-        let overlay = ExperimentOverlay::parse(
+        let overlay = ExperimentOverlay::parse_active(
             &name,
             input
                 .overlay

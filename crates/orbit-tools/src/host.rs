@@ -134,8 +134,6 @@ pub enum OrbitBuiltinAction {
     Resident(ResidentVerb),
     /// Capability-gap costs and evolution records.
     Evolution(orbit_common::governance::evolution::EvolutionVerb),
-    /// Crew memory spaces: the run-bound show, write and propose.
-    Memory(orbit_common::governance::memory::MemoryVerb),
 }
 
 impl OrbitBuiltinAction {
@@ -159,7 +157,6 @@ impl OrbitBuiltinAction {
             OrbitBuiltinAction::Decision(verb) => verb.tool_name(),
             OrbitBuiltinAction::Drain(verb) => verb.tool_name(),
             OrbitBuiltinAction::Evolution(verb) => verb.tool_name(),
-            OrbitBuiltinAction::Memory(verb) => verb.tool_name(),
             OrbitBuiltinAction::Experiment(verb) => verb.tool_name(),
             OrbitBuiltinAction::Friction(verb) => verb.tool_name(),
             OrbitBuiltinAction::Search(verb) => verb.tool_name(),
@@ -349,11 +346,5 @@ impl From<orbit_common::governance::evolution::EvolutionVerb> for OrbitBuiltinAc
 impl From<AttentionVerb> for OrbitBuiltinAction {
     fn from(verb: AttentionVerb) -> Self {
         Self::Attention(verb)
-    }
-}
-
-impl From<orbit_common::governance::memory::MemoryVerb> for OrbitBuiltinAction {
-    fn from(verb: orbit_common::governance::memory::MemoryVerb) -> Self {
-        Self::Memory(verb)
     }
 }

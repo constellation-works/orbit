@@ -22,7 +22,7 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
     (
         // compat-until: 2026-12-21 (3919b9564, ORB-26501)
         "crew_memory.enabled",
-        "ignored: crew memory has no switch of its own; it runs only while an experiment with a memory arm is running. Remove this key",
+        "ignored: crew memory has been retired. Remove this key",
     ),
     (
         // compat-until: 2026-12-07 (1bd67f79b9b9)

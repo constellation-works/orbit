@@ -1828,12 +1828,12 @@ done
 # a `crate::app::run` path from task is the same upward edge. The task flow
 # loop below checks each of these edges.
 
-# [ORB-28427] `notice`, `search`, `evolution` and `crew_memory` live in `app/`,
+# [ORB-28427] `notice`, `search` and `evolution` live in `app/`,
 # above `task`. `task` reaches `notice` and `evolution` only through
 # `TaskNoticePort` and `TaskEvolutionPort`, bound in `app/port.rs`, and must
-# never name any of those four apps directly. Like `resident`, those apps
+# never name any of those three apps directly. Like `resident`, those apps
 # must not import `adapter` or `bootstrap`.
-for moved_app in notice search evolution crew_memory resident; do
+for moved_app in notice search evolution resident; do
   if [[ ! -d "$core_src/app/$moved_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$moved_app" >&2
     exit 1
@@ -1865,10 +1865,10 @@ done
 # Task flows keep the lower-module rules: none names a module above task,
 # whether `tag_instructions`, `app::automation`, `app::run`, `app::agent`,
 # `app::codebase`, `app::resident`, `app::notice`, `app::search`,
-# `app::evolution` or `app::crew_memory`, or calls an inherent method that
+# or `app::evolution`, or calls an inherent method that
 # `tag_instructions`, `app::automation` or `app::review` defines. The adjacent
 # surface dispatch files may name higher apps.
-task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|crate::app::crew_memory|app::notice|app::search|app::evolution|app::crew_memory'
+task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|app::notice|app::search|app::evolution'
 for task_flow in "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path ||
     ! inherent_calls_into "$core_src" "$task_flow" \

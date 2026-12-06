@@ -562,24 +562,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         allowed: &[McpCapability::Operator],
         rationale: "deleting an experiment removes its record and event log for good, so only an operator may do it",
     },
-    // Crew memory (dormant): only its run-bound write and propose are
-    // governed, and only for the agent capability. Core then admits an
-    // agent's call only from a dreaming task's run, with the key fixed to
-    // that task's key; show stays an ungoverned read core scopes the same way.
-    GovernedOperation {
-        id: "orbit.memory.write",
-        surface: OperationSurface::Tool,
-        consensus: ConsensusList::NoApproval,
-        allowed: &[McpCapability::Agent],
-        rationale: "writing a crew memory space changes what a model will be told about its own past work, so only that model's own dreaming run may do it",
-    },
-    GovernedOperation {
-        id: "orbit.memory.propose",
-        surface: OperationSurface::Tool,
-        consensus: ConsensusList::NoApproval,
-        allowed: &[McpCapability::Agent],
-        rationale: "a global-memory proposal comes from a dreaming run's evidence; core refuses every other caller",
-    },
     // Script grants (script steps phase 1): the operator's host-local
     // consent to run one workspace script at one content digest. No Agent
     // capability, so `classify_agent_tool_grant` makes both tools
