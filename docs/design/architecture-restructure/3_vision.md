@@ -2,7 +2,7 @@
 title: Architecture Restructure — Vision
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-26
+updated_date: 2026-12-06
 last_validated: 2026-11-26
 status: Accepted
 feature: architecture-restructure
@@ -17,7 +17,7 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
 
 # Architecture Restructure — Vision
 
-§1 lists the options behind each decision in [2_design.md](2_design.md), and the questions that are still open. Daniel approved the recommended option of all eleven on 2026-11-25 ([4_decisions.md](4_decisions.md)). §2 lists the earlier work this builds on, and what would come after.
+§1 lists the options behind each decision in [2_design.md](2_design.md), and the questions left open when this proposal was approved. Daniel approved the recommended option of all eleven on 2026-11-25 ([4_decisions.md](4_decisions.md)). §2 lists the earlier work this builds on, and what would come after.
 
 ## 1. Open Questions
 
@@ -30,7 +30,7 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
    - A (recommended): functions in `orbit-core/src/app/<subject>/`. Private modules then enforce the boundary between subjects, which inherent methods on one type cannot, and the `OrbitRuntime` wrapper with its `unsafe` cast has nothing left to carry.
    - B: keep inherent methods and tighten the guard script. Nothing moves, and the guard keeps deriving method names, which edges have already regrown past once ([orbit core](../orbit-core/1_overview.md) §5 records it).
 3. **What does a flow run against?**
-   - A (recommended, his direction of 2026-11-25): a runtime in four layers, `Base`, `Stored`, `Host` and `Run`, each a struct that holds the one below, with the process's role resolved once in `Base`. A flow takes the lowest layer it needs. The kernel already has these groups flattened into one struct: 14 of its 34 fields are optional because only some processes have them. `orbit-runtime/src` is laid out as the four layers ([2_design.md §4](2_design.md#4-the-runtime-layers-that-each-add-a-capability)).
+   - A (recommended, his direction of 2026-11-25): a runtime in four layers, `Base`, `Stored`, `Host` and `Run`, each a struct that holds the one below, with the process's role resolved once in `Base`. A flow takes the lowest layer it needs. Before the four-layer carve-out, the kernel held these groups in one flattened struct: 14 of its 34 fields were optional because only some processes had them. `orbit-runtime/src` is now laid out as the four layers ([2_design.md §4](2_design.md#4-the-runtime-layers-that-each-add-a-capability)).
    - B: the kernel as one wide context holding mechanisms only. It makes the conversion a pure move, and every operation can still reach what only a drain has. This was the first draft's recommendation.
    - C: a narrow handle per app, listing the stores and effects that app may use. It is the strongest boundary, and it adds a struct and its wiring for each of about forty units before any of them has shown the need. It can be added later for one app on top of A.
    - Within A he confirmed four layers in one crate with a checked module order, with search, the recovery authority and plugins as side capabilities. A finer form, where each flow lists the groups of a layer it needs as parameters, was weighed and left out: it changes every signature in a call chain during a move that should change nothing, and it can be added later for one group.
@@ -47,7 +47,7 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
 7. **Existing table names.**
    - A (recommended): keep them and record the deviation from STD-12 §R1; new tables are singular. Most of about 88 tables are plural, and a rename is a schema step per table across hosts that run different versions, with every statement edited.
    - B: rename them in one ordered set of steps after the repositories exist, when each table's SQL is in one file.
-   - Orbit has not adopted STD-12 yet; this answer is recorded when it does.
+   - Orbit has since adopted STD-12; this deviation from §R1 is recorded in [4_decisions.md](4_decisions.md#existing-tables-keep-their-plural-names).
 8. **Environment.**
    - A (recommended): keep `env_vars.rs`, add one capture in `main`, and ban other reads with Clippy.
    - B: keep reads where they are and only require the declared constant. No capture, so code below composition still reads the environment (STD-02 §R3).
@@ -61,7 +61,9 @@ related_artifacts: [ORB-28318, ORB-27886, ORB-15932]
     - A (recommended): ratchets, environment, store, the surface boundary, the inside of core, the engine host.
     - B: the runtime first, since it is the largest pain. It is also the largest change, and it is easier once the surface can no longer reach inside.
 
-### Open, for the Orbit captain
+### Questions open when this proposal was approved
+
+These are the proposal-time questions; later decisions and implementation details are recorded in [4_decisions.md](4_decisions.md).
 
 12. Which of the current `application/` modules is an app, which a subsystem unit, and what is the order between them?
 13. Which writes bypass `with_transaction` for a reason that should stay?
