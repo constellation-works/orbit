@@ -427,33 +427,48 @@ pub(in crate::executor::automation::vcs) fn publication_lease<H: RunLifecycle + 
     let Some(lease) = input.get("lease_remote_sha").and_then(Value::as_str) else {
         return Ok(binding.head_sha.clone());
     };
-    let refused = || {
-        OrbitError::Execution(
+    if !published_in_run(host, input, &binding.branch, lease)? {
+        return Err(OrbitError::Execution(
             "push_lease_lost: source repair review lease lacks this run's successful publication"
                 .into(),
-        )
-    };
-    let id = input
+        ));
+    }
+    Ok(lease.into())
+}
+
+/// Whether the run `input` names recorded a successful `push` phase of
+/// `branch` at exactly `head` in its own pipeline job. A missing run, state
+/// or checkpoint, another run's push, or a different branch or local sha is
+/// not this run's publication.
+pub(in crate::executor::automation::vcs) fn published_in_run<H: RunLifecycle + ?Sized>(
+    host: &H,
+    input: &Value,
+    branch: &str,
+    head: &str,
+) -> Result<bool, OrbitError> {
+    let Some(id) = input
         .get("run_id")
         .or_else(|| input.get("job_run_id"))
         .and_then(Value::as_str)
-        .ok_or_else(refused)?;
-    let state = host.read_run_state(id)?.ok_or_else(refused)?;
-    let published = state.pipeline.get("push").ok_or_else(refused)?;
-    if state.run_id != id
-        || state.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
-        || published["phase"] != "push"
-        || published["branch"] != binding.branch
-        || published["local_sha"] != lease
-        || !state.step_outputs.iter().any(|(index, output)| {
+    else {
+        return Ok(false);
+    };
+    let Some(state) = host.read_run_state(id)? else {
+        return Ok(false);
+    };
+    let Some(published) = state.pipeline.get("push") else {
+        return Ok(false);
+    };
+    Ok(state.run_id == id
+        && state.job_id == orbit_types::workflow::TASK_PR_PIPELINE_JOB
+        && published["phase"] == "push"
+        && published["branch"] == branch
+        && published["local_sha"] == head
+        && state.step_outputs.iter().any(|(index, output)| {
             output == published
                 && state.step_states.get(index)
                     == Some(&orbit_types::workflow::JobRunState::Success)
-        })
-    {
-        return Err(refused());
-    }
-    Ok(lease.into())
+        }))
 }
 
 pub(in crate::executor::automation::vcs) fn exact_open_pr(
