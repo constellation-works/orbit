@@ -459,6 +459,18 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + forwarder + f"#[macro_use]\nmod nested {{\n    {stringifier}}}\n" + alias + call
                     + "pub mod stored;\n", rejected=False)
 
+    def test_runtime_item_macro_composed_cfg_module_shadowing(self):
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for predicate, rejected in (("not(any())", False), ("not(all())", True)):
+            with self.subTest(predicate=predicate):
+                alias = "" if rejected else "pub use crate::base::shared as foundation;\n"
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"#[cfg({predicate})]\n#[macro_use]\nmod nested {{\n"
+                    + stringifier + "}\n" + alias + call, rejected=rejected)
+
     def test_runtime_item_macro_qualified_call_uses_exported_forwarder(self):
         export = "#[macro_export]\n"
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
