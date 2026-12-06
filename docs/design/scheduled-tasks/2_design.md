@@ -2,13 +2,13 @@
 title: Scheduled Tasks — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-29
+updated_date: 2026-12-06
 last_validated: 2026-12-05
 status: Draft
 feature: scheduled-tasks
 doc_role: design
 type: design
-summary: "Design: let a task wait for a date — an optional not_before instant that every dispatcher honours as a self-lifting admission hold, readable by date range so a calendar can show it"
+summary: "Design: let a task wait for a date — an optional not_before instant enforced by automatic admission and tool ship, with an explicit operator CLI or dashboard ship override; readable by date range"
 tags: [tasks, admission, scheduling, calendar, distributed-drain]
 ---
 
@@ -45,32 +45,35 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
 
 - A `backlog` task whose `not_before` is later than now is excluded, and
-  `detail` names the time. The hold lifts by itself on the first admission
-  pass after the time. No clock, routine or timer is involved; whichever
-  dispatcher looks next sees that the time has passed.
-- **Every dispatcher honours it:**
+  `detail` names the time. The schedule exclusion lifts on the first
+  admission pass after the time. No clock, routine or timer is involved;
+  whichever dispatcher looks next sees that the time has passed. Other
+  admission exclusions still apply.
+- **Automatic admission and tool ship honour the hold:**
   - the workspace auto drain's backlog listing;
   - the owner's pull-drain claim admission, so followers inherit it;
-  - explicit `orbit run ship <ids>` / `orbit.workflow` action `ship`
-    ([ORB-23280]). Explicit ids skip the backlog listing, so the hold is
-    checked on this path ([ORB-19214]). A scheduled id is refused with a
-    typed `task_scheduled` error naming the time. An operator's explicit
-    ship (`orbit run ship <ids>` or the dashboard's Ship) starts it anyway,
-    since an operator's ship overrides the drain's readiness gates
-    ([ORB-25082]; `--ignore-schedule` is a hidden no-op kept for
-    compatibility). Once every
-    other ship check passes, and before the run is submitted (its worker
-    starts at once), it records a `schedule_overridden` history event naming
-    the operator and the scheduled time. Every admission route reads that
-    event, so the override holds for that `not_before` value, including
-    if the submission then fails; changing `not_before` reinstates the
-    hold. The MCP/tool surface has no override.
-- **Precision is "at or after", not "at".** The task starts on the next
-  admission pass after `not_before`, which depends on the drain or
-  dispatcher cadence (orbit-office's dispatch pass runs every 30 seconds). A
-  host that is off at that time starts the task when it next dispatches.
-  Surfaces must show the actual start as well as the scheduled time, never
-  imply the two are the same.
+  - the explicit `orbit.workflow` action `ship` ([ORB-23280]). Explicit ids
+    skip the backlog listing, so this path checks the hold directly
+    ([ORB-19214]). A scheduled id is refused with a typed `task_scheduled`
+    error naming the time. The tool surface has no override.
+- **An operator can override it with an explicit ship.** The CLI
+  (`orbit run ship <ids>`) and the dashboard's Ship can submit the task
+  ahead of `not_before` ([ORB-25082]). The override is recorded only after
+  all non-overridable ship checks pass and before the run is submitted; the
+  worker then starts at once. The `schedule_overridden` history event names the
+  operator and scheduled time. Every admission route reads that event, so
+  the override holds for that `not_before` value, including if submission
+  then fails; changing `not_before` reinstates the hold. The CLI's hidden
+  `--ignore-schedule` flag remains a no-op for compatibility.
+- **Precision is "at or after", not "at".** The schedule hold lifts on the
+  next admission pass after `not_before`.
+  The admission listing still applies the other exclusions, and dispatch
+  requires the remaining admission and readiness conditions to pass. The
+  actual start may therefore be later; it depends on the drain or dispatcher
+  cadence (orbit-office's dispatch pass runs every 30 seconds). A host that
+  is off at that time starts the task when it next dispatches. Surfaces must
+  show the actual start as well as the scheduled time, never imply the two
+  are the same.
 - **Not work in hand:** scheduled tasks are reported as waiting
   (`orbit run readiness`, `run show`), not runnable: readiness gives
   `reason: "scheduled"`, the `detail` and `not_before`; a pull drain records
@@ -122,11 +125,14 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     (`app/run/pipeline/submit/ship.rs`), the gate's dispatch re-check
     (`app/run/pipeline_action/gate/admission.rs`) and worktree
     admission (`admit_task_for_workflow_as_system`, reached from
-    `adapter/engine_host/runtime_host/claims.rs`). So a resumed or
-    replayed gate re-checks it too. Source repair checks the hold before
-    reserving or readmitting a backlog task; a linked replay reconciles its
-    existing run first. An unlinked reservation waits until the hold lifts.
-  - **Cannot start a scheduled task.** Job resume
+    `adapter/engine_host/runtime_host/claims.rs`). Tool ship enforces the
+    hold; an operator's CLI or dashboard ship may override it after the
+    non-overridable ship checks pass. A resumed or replayed gate re-checks
+    the hold.
+    Source repair checks the hold before reserving or readmitting a backlog
+    task; a linked replay reconciles its existing run first. An unlinked
+    reservation waits until the hold lifts.
+  - **Recovery does not provide a general schedule override.** Job resume
     (`reclaim_task_for_resumed_run` in `app/run/resume/plan.rs`)
     readmits a `backlog` task only for a completion repair of a requeue made
     by its own lineage's final recovery, that is, a task that had already
