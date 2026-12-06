@@ -1378,9 +1378,12 @@ for path in paths:
                          and resolved[depth] in upper)
             if named and crate_root:
                 # A further path segment resolves in the type namespace, where
-                # the declared module wins over a same-named value alias.
+                # the declared module wins over a same-named value alias. A
+                # turbofish `<` applies to the value alias itself, so only a
+                # further identifier (or glob) traverses the module [ORB-32839].
                 root_path = absolute if segments[0] == "crate" else resolved
-                if len(root_path) > 1 and root_path[0] in module_value_collisions:
+                if (len(root_path) > 1 and root_path[0] in module_value_collisions
+                        and (root_path[1] == "*" or identifier.fullmatch(root_path[1]))):
                     named = False
             if named:
                 number = source.count("\n", 0, start) + 1
