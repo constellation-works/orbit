@@ -2889,7 +2889,10 @@ def cfg_attribute_gates(attribute):
         return attribute not in always_present
     # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the predicate
     # holds, so an item with any non-trivial inner cfg is absent from some
-    # configuration, even beside a literal always-present cfg.
+    # configuration, even beside a literal always-present cfg. `any()` is false
+    # in every configuration, so its attributes are never applied.
+    if attribute[2:6] == ["any", "(", ")", ","]:
+        return False
     return attribute[:2] == ["cfg_attr", "("] and any(
         attribute[at:at + 2] == ["cfg", "("]
         and not any(
