@@ -944,15 +944,15 @@ fn status_is_stable_around_local_midnight() {
 }
 
 fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
-    let core = orbit_core::composition::core_for_command(runtime.clone());
     let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
-    run_resident_shift_keeper_tick_in_tz_for_test(
-        &core,
-        at_start,
-        &FixedOffset::east_opt(0).unwrap(),
-    )
-    .unwrap()
-    .expect("keeper decision")
+    shift_tick_at(runtime, at_start)
+}
+
+fn shift_tick_at(runtime: &OrbitRuntime, at: DateTime<Utc>) -> ResidentShiftKeeperDecision {
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    run_resident_shift_keeper_tick_in_tz_for_test(&core, at, &FixedOffset::east_opt(0).unwrap())
+        .unwrap()
+        .expect("keeper decision")
 }
 
 fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
@@ -2023,8 +2023,13 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     use orbit_store::contract::KeyedJobRunAdmission;
     use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
 
+    // Cycle leases are checked against the real clock, so this scenario opens its
+    // shift at the real time. Midnight is the start, so any tick is at or after
+    // it and the seat deadline (next midnight) stays ahead of the cycle.
     let (_temp, runtime) = keeper_shift_fixture();
-    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+    set_shift_start(&runtime, "00:00");
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick_at(&runtime, Utc::now())
+    else {
         panic!("expected an opened shift");
     };
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
