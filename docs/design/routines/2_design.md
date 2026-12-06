@@ -892,7 +892,8 @@ Per pass:
    Pending coordinators appear separately in `capacity.queued_drains` with
    their run id, submitted ceiling, completion policy, `allowed_crews` (`null`
    when unrestricted), window (`for_seconds`, `0` for a single pass),
-   `submitted_at`, the `execution.env.pass` names their submission did not hold
+   `submitted_at`, `wait_seconds`, `wait_reason` (live predecessor, unknown
+   liveness, or stopped launcher), `blocking_run_id` when known, the `execution.env.pass` names their submission did not hold
    (`env_pass_unset`, names only), and `uncredentialed_crews`: the Claude crews
    in their window when that submission recorded every listed Claude credential
    name unset. `orbit run readiness` prints each as a `Queued drain:` line, and
