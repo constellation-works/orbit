@@ -22,10 +22,10 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
 use crate::Store;
-use crate::boundary::coordination::AdmissionCall;
-use crate::boundary::coordination::TaskCommitBoundary;
-use crate::boundary::coordination::section_probe::{SECTIONS, SectionCost};
-use crate::boundary::coordination::{publish_checkpoint, slow_apply};
+use crate::boundary::TaskCommitBoundary;
+use crate::boundary::section_probe::{SECTIONS, SectionCost};
+use crate::boundary::{publish_checkpoint, slow_apply};
+use crate::claim::AdmissionCall;
 use crate::contract::*;
 use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
 use crate::repository as store_records;

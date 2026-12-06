@@ -9,7 +9,7 @@
 //! failure; everything after it is replayed until it lands.
 //!
 //! This module owns only the SQL. The protocol, its file-side apply, and the
-//! serialization boundary live in `boundary::coordination`.
+//! serialization boundary live in `boundary`.
 //!
 //! Prepare, settle and list task commit journal rows.
 

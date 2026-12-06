@@ -15,7 +15,7 @@ use std::time::Duration;
 use super::claim_section::Owner;
 use super::commit_replay::leases;
 use crate::TaskHistoryRepository;
-use crate::boundary::coordination::apply_fault::{self, Fault};
+use crate::boundary::apply_fault::{self, Fault};
 use crate::driver::file::task_bundle::{PendingWriteGuard, append_jsonl_rows};
 use crate::task::TaskV2Store;
 

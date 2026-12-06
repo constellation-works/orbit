@@ -766,7 +766,7 @@ Owner approval and revocation enter through the dashboard actions in
 landing-start outbox is read in production by
 `crates/orbit-core/src/unit/landing/dispatch.rs::dispatch_landing_requests` from
 `rt.stores().tasks().landing_start_requests()`; its task-store query is implemented in
-`crates/orbit-store/src/boundary/coordination/handoff/queries.rs`. The owner console also reads that
+`crates/orbit-store/src/claim/handoff/queries.rs`. The owner console also reads that
 task-store outbox when building its handoff projection. It survives restart without an active drain
 or sweep.
 

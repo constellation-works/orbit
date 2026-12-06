@@ -44,7 +44,7 @@ impl TaskV2Store {
         // deadlock against it (ORB-12528).
         self.in_boundary(|| {
             #[cfg(feature = "test-support")]
-            crate::boundary::coordination::task_write_hold_hook::after_boundary_acquired();
+            crate::boundary::task_write_hold_hook::after_boundary_acquired();
             self.coordination.refuse_unscoped_claim_write(id)?;
             self.bundle_store.with_bundle_write_lock(id, op)
         })

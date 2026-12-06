@@ -11,9 +11,7 @@ use orbit_types::workflow::{PrBaseUpdateReservation, handoff};
 use super::super::super::TaskCommitBoundary;
 use super::super::{encode, invalid};
 use super::decide::ClaimDecision;
-use crate::boundary::coordination::landing::{
-    ExternalMerge, LandingCommit, LandingStop, LandingStopRequest,
-};
+use crate::claim::landing::{ExternalMerge, LandingCommit, LandingStop, LandingStopRequest};
 use crate::contract::*;
 use crate::repository::task_bundle;
 

@@ -11,7 +11,7 @@ use super::super::super::TaskCommitBoundary;
 use super::super::codec::{HANDOFF_SETTLEMENT, LEAF_RUN_EVIDENCE};
 use super::super::{decode_state, invalid, row};
 use super::landing::LandingHistoryRecord;
-use crate::boundary::coordination::landing::ExternalMerge;
+use crate::claim::landing::ExternalMerge;
 use crate::contract::*;
 use crate::repository::task_bundle::TaskBundleV2;
 

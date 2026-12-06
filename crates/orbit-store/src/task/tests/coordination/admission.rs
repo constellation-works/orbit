@@ -24,10 +24,10 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::Store;
-use crate::boundary::coordination::TaskCommitBoundary;
-use crate::boundary::coordination::after_selection;
-use crate::boundary::coordination::section_probe::{SECTIONS, SectionCost};
-use crate::boundary::coordination::{AdmissionCall, ValidationHold};
+use crate::boundary::TaskCommitBoundary;
+use crate::boundary::section_probe::{SECTIONS, SectionCost};
+use crate::claim::after_selection;
+use crate::claim::{AdmissionCall, ValidationHold};
 use crate::contract::*;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 use crate::task::TaskV2Store;
@@ -260,11 +260,8 @@ impl Owner {
     fn wave_candidate(&self, task: &Task) -> OwnerWaveCandidate {
         OwnerWaveCandidate {
             task_id: task.id.clone(),
-            footprint: crate::boundary::coordination::canonical_footprint(
-                &task.context_files,
-                &self.repo,
-            )
-            .expect("canonical footprint"),
+            footprint: crate::claim::canonical_footprint(&task.context_files, &self.repo)
+                .expect("canonical footprint"),
         }
     }
 }

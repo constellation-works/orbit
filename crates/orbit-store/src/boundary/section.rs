@@ -87,14 +87,14 @@ thread_local! {
 /// entered it. Its label is what the lock's holder record, a waiter's
 /// contention warning and a long hold's release report name.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Section {
+pub(crate) struct Section {
     kind: &'static str,
     caller: &'static Location<'static>,
 }
 
 impl Section {
     #[track_caller]
-    pub(super) fn here(kind: &'static str) -> Self {
+    pub(crate) fn here(kind: &'static str) -> Self {
         Self {
             kind,
             caller: Location::caller(),
@@ -111,7 +111,7 @@ impl Section {
     }
 }
 
-pub(super) struct BoundaryDepth;
+pub(crate) struct BoundaryDepth;
 
 impl BoundaryDepth {
     pub(super) fn enter(partition: &Path) -> Self {
@@ -253,76 +253,6 @@ impl TaskCommitBoundary {
         Ok(boundary)
     }
 
-    pub(super) fn verify_journal_binding(&self) -> Result<(), OrbitError> {
-        let marker = self.partition_dir.join(REQUIRED_MARKER_FILE);
-        if marker.try_exists()? {
-            let path: PathBuf = serde_json::from_str(&std::fs::read_to_string(marker)?)
-                .map_err(|error| OrbitError::Store(error.to_string()))?;
-            if path != self.store.task_commit_database_path()? {
-                return Err(OrbitError::Store(
-                    "task partition is bound to a different coordination journal".into(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// The task-store partition this boundary serializes.
-    pub fn workspace_id(&self) -> &str {
-        &self.workspace_id
-    }
-
-    /// Run an ordinary task or reservation operation inside the boundary.
-    ///
-    /// Shared with every other ordinary participant and excluded by an
-    /// admission section. Reads take it too, so a caller cannot observe a
-    /// reservation whose task transition is still being applied.
-    #[track_caller]
-    pub fn enter_ordinary<T, F>(&self, op: F) -> Result<T, OrbitError>
-    where
-        F: FnOnce() -> Result<T, OrbitError>,
-    {
-        let section = Section::here("ordinary");
-        self.shared(&self.host_lock_target(), section, || {
-            self.enter_ordinary_locked(section, op)
-        })
-    }
-
-    fn enter_ordinary_locked<T>(
-        &self,
-        section: Section,
-        op: impl FnOnce() -> Result<T, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        let mut op = Some(op);
-        loop {
-            let result = self.shared(&self.lock_target(), section, || {
-                // A live committer holds its lease's lock until it has
-                // applied, and an older version's held the partition
-                // exclusively until it cleared its marker, so a free lease or
-                // a marker this read still sees once it gets in belongs to an
-                // interrupted commit. Drop the shared acquisition before
-                // taking recovery exclusive. Checking first and entering
-                // after made a reader that met a live commit wait for the
-                // partition twice, the second time behind any writer that had
-                // queued meanwhile (ORB-15797).
-                if !BoundaryDepth::active(&self.partition_dir)
-                    && hold_step("interrupted commit check", || self.interrupted_commit())?
-                {
-                    return Ok(None);
-                }
-                let _depth = BoundaryDepth::enter(&self.partition_dir);
-                let operation = op.take().ok_or_else(|| {
-                    OrbitError::Store("ordinary boundary operation was already consumed".into())
-                })?;
-                hold_step(OPERATION_STEP, operation).map(Some)
-            })?;
-            if let Some(result) = result {
-                return Ok(result);
-            }
-            hold_step(PENDING_RECOVERY_STEP, || self.recover_pending_in(section))?;
-        }
-    }
-
     /// Run a status-only observation whose ordinary sections on this thread
     /// pass a queued admission, recovery or commit instead of waiting behind
     /// it at the turnstile.
@@ -381,7 +311,7 @@ impl TaskCommitBoundary {
     /// any boundary section on this thread: a nested request would run under
     /// the outer section's shared hold.
     #[track_caller]
-    pub(super) fn with_host_admission<T, F>(&self, op: F) -> Result<T, OrbitError>
+    pub(crate) fn with_host_admission<T, F>(&self, op: F) -> Result<T, OrbitError>
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
@@ -398,17 +328,46 @@ impl TaskCommitBoundary {
         applies.finish(self, result)
     }
 
-    fn admission_locked<T>(
-        &self,
-        section: Section,
-        op: impl FnOnce() -> Result<T, OrbitError>,
-    ) -> Result<T, OrbitError> {
-        self.exclusive(&self.lock_target(), section, || {
-            #[cfg(test)]
-            let _probe = section_probe::SectionProbe::enter(section.kind);
-            hold_step(PENDING_RECOVERY_STEP, || self.recover_pending_in(section))?;
-            let _depth = BoundaryDepth::enter(&self.partition_dir);
-            hold_step(OPERATION_STEP, op)
+    /// The same boundary with another lock policy, so a test can contend
+    /// within milliseconds instead of the production deadlines.
+    #[cfg(test)]
+    pub(crate) fn with_lock_options(mut self, options: FileLockOptions) -> Self {
+        self.lock_options = options;
+        self
+    }
+
+    pub(crate) fn verify_journal_binding(&self) -> Result<(), OrbitError> {
+        let marker = self.partition_dir.join(REQUIRED_MARKER_FILE);
+        if marker.try_exists()? {
+            let path: PathBuf = serde_json::from_str(&std::fs::read_to_string(marker)?)
+                .map_err(|error| OrbitError::Store(error.to_string()))?;
+            if path != self.store.task_commit_database_path()? {
+                return Err(OrbitError::Store(
+                    "task partition is bound to a different coordination journal".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The task-store partition this boundary serializes.
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+
+    /// Run an ordinary task or reservation operation inside the boundary.
+    ///
+    /// Shared with every other ordinary participant and excluded by an
+    /// admission section. Reads take it too, so a caller cannot observe a
+    /// reservation whose task transition is still being applied.
+    #[track_caller]
+    pub fn enter_ordinary<T, F>(&self, op: F) -> Result<T, OrbitError>
+    where
+        F: FnOnce() -> Result<T, OrbitError>,
+    {
+        let section = Section::here("ordinary");
+        self.shared(&self.host_lock_target(), section, || {
+            self.enter_ordinary_locked(section, op)
         })
     }
 
@@ -426,7 +385,7 @@ impl TaskCommitBoundary {
     /// Lifecycle rows whose claim names `task_id`, settling an interrupted
     /// commit first. The v90 task index narrows the read; callers still
     /// re-check `claim.task_id` after decode. Row order is `row_id`.
-    pub(super) fn lifecycle_rows_for_claim_task(
+    pub(crate) fn lifecycle_rows_for_claim_task(
         &self,
         task_id: &str,
     ) -> Result<Vec<crate::contract::TaskCoordinationRow>, OrbitError> {
@@ -439,7 +398,7 @@ impl TaskCommitBoundary {
     /// Lifecycle rows whose claim was admitted by `run_id`, settling an
     /// interrupted commit first. Callers re-check `claim.run_context.run_id`.
     /// Row order is `row_id`.
-    pub(super) fn lifecycle_rows_for_claim_run(
+    pub(crate) fn lifecycle_rows_for_claim_run(
         &self,
         run_id: &str,
     ) -> Result<Vec<crate::contract::TaskCoordinationRow>, OrbitError> {
@@ -452,7 +411,7 @@ impl TaskCommitBoundary {
     /// Lifecycle rows whose bound leaf run is `run_id`, settling an
     /// interrupted commit first. Callers re-check the whole `bound_run`.
     /// Row order is `row_id`.
-    pub(super) fn lifecycle_rows_for_bound_run(
+    pub(crate) fn lifecycle_rows_for_bound_run(
         &self,
         run_id: &str,
     ) -> Result<Vec<crate::contract::TaskCoordinationRow>, OrbitError> {
@@ -476,7 +435,7 @@ impl TaskCommitBoundary {
     }
 
     /// Hold `target` shared for `section`, under this boundary's lock policy.
-    pub(super) fn shared<T>(
+    pub(crate) fn shared<T>(
         &self,
         target: &Path,
         section: Section,
@@ -496,20 +455,61 @@ impl TaskCommitBoundary {
         exclusive_section(target, section, self.lock_options, op)
     }
 
-    /// The same boundary with another lock policy, so a test can contend
-    /// within milliseconds instead of the production deadlines.
-    #[cfg(test)]
-    pub(crate) fn with_lock_options(mut self, options: FileLockOptions) -> Self {
-        self.lock_options = options;
-        self
-    }
-
-    pub(super) fn host_lock_target(&self) -> PathBuf {
+    pub(crate) fn host_lock_target(&self) -> PathBuf {
         host_lock_for_partition(&self.partition_dir)
     }
 
-    pub(super) fn lock_target(&self) -> PathBuf {
+    pub(crate) fn lock_target(&self) -> PathBuf {
         self.partition_dir.join(COORDINATION_LOCK_FILE)
+    }
+
+    fn enter_ordinary_locked<T>(
+        &self,
+        section: Section,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        let mut op = Some(op);
+        loop {
+            let result = self.shared(&self.lock_target(), section, || {
+                // A live committer holds its lease's lock until it has
+                // applied, and an older version's held the partition
+                // exclusively until it cleared its marker, so a free lease or
+                // a marker this read still sees once it gets in belongs to an
+                // interrupted commit. Drop the shared acquisition before
+                // taking recovery exclusive. Checking first and entering
+                // after made a reader that met a live commit wait for the
+                // partition twice, the second time behind any writer that had
+                // queued meanwhile (ORB-15797).
+                if !BoundaryDepth::active(&self.partition_dir)
+                    && hold_step("interrupted commit check", || self.interrupted_commit())?
+                {
+                    return Ok(None);
+                }
+                let _depth = BoundaryDepth::enter(&self.partition_dir);
+                let operation = op.take().ok_or_else(|| {
+                    OrbitError::Store("ordinary boundary operation was already consumed".into())
+                })?;
+                hold_step(OPERATION_STEP, operation).map(Some)
+            })?;
+            if let Some(result) = result {
+                return Ok(result);
+            }
+            hold_step(PENDING_RECOVERY_STEP, || self.recover_pending_in(section))?;
+        }
+    }
+
+    fn admission_locked<T>(
+        &self,
+        section: Section,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        self.exclusive(&self.lock_target(), section, || {
+            #[cfg(test)]
+            let _probe = section_probe::SectionProbe::enter(section.kind);
+            hold_step(PENDING_RECOVERY_STEP, || self.recover_pending_in(section))?;
+            let _depth = BoundaryDepth::enter(&self.partition_dir);
+            hold_step(OPERATION_STEP, op)
+        })
     }
 }
 
@@ -578,7 +578,7 @@ fn host_lock_for_partition(partition: &Path) -> PathBuf {
 /// partition-scoped section from a host-wide one.
 #[cfg(test)]
 pub(crate) mod section_probe {
-    use super::super::lifecycle::STATE_DECODES;
+    use crate::claim::STATE_DECODES;
     use crate::repository::task_bundle::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS};
     use orbit_common::fs::io::durability_syncs_requested;
     use std::cell::{Cell, RefCell};

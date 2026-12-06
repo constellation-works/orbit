@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 
 use super::super::TaskCommitBoundary;
 use super::{RECEIPT_KIND, StoredReceipt, receipt_key};
-use crate::boundary::coordination::lifecycle::codec;
+use crate::claim::lifecycle::codec;
 use crate::contract::*;
 
 impl TaskCommitBoundary {

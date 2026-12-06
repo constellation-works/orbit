@@ -121,9 +121,9 @@ can already meet and updates
 |---|---|---|---|---|
 | 1 | Bulk maintenance (built) | move | `import.rs`, `restore.rs`, `reindex.rs` and three helpers of `boundary/mod.rs` to `migrate/task/` | 1,100 lines |
 | 2 | Journal rows (built) | move | `journal/` to three `repository/` files | 750 |
-| 3 | Bundle store (built) | move | Bundle storage, row helpers and index selection to `repository/task_bundle/`. Shared `coverage_witness`, `reject_reserved_artifact` and `review_report_history` to `boundary/coordination/lifecycle/evidence.rs`. | 2,642 repository lines + 128 evidence lines |
-| 4 | Task store (built) | move | `v2/`, `operations.rs`, the three forwarding repositories, `TaskReservationRepository` and the workspace backend builder to `task/`; `active_claim_reason` to `boundary/coordination/admission/footprint.rs`. The coordination tests that drive `TaskV2Store` move to `task/tests/coordination/`. | 7,400 |
-| 5 | Claim rules | move | the rest of `coordination/` to `claim/`; the protocol's five files become `boundary/` | 9,500 |
+| 3 | Bundle store (built) | move | Bundle storage, row helpers and index selection to `repository/task_bundle/`. Shared `coverage_witness`, `reject_reserved_artifact` and `review_report_history` to `claim/lifecycle/evidence.rs`. | 2,642 repository lines + 128 evidence lines |
+| 4 | Task store (built) | move | `v2/`, `operations.rs`, the three forwarding repositories, `TaskReservationRepository` and the workspace backend builder to `task/`; `active_claim_reason` to `claim/admission/footprint.rs`. The coordination tests that drive `TaskV2Store` move to `task/tests/coordination/`. | 7,400 |
+| 5 | Claim rules (built) | move | the rest of `coordination/` to `claim/`; the protocol's five files become `boundary/` | 9,500 |
 | 6 | Claims as their own type | change | the rules stop being methods of `TaskCommitBoundary`; the boundary's sections, row access and commit become its API; the two guards go through the port | not sized |
 
 Slice 1 uses nothing from the protocol or the task store, so it can go first and alone.
