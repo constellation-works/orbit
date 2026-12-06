@@ -39,6 +39,7 @@ impl MetadataCursor {
             || (self.created_at == next.created_at && self.id < next.id)
     }
 }
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MetadataRequest {

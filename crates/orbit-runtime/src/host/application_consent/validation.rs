@@ -23,13 +23,17 @@ use crate::RuntimeKernel;
 
 /// Largest serialized operation a schema v2 consent may carry.
 const OPERATION_BUDGET_BYTES: usize = 8 * 1024;
+
 /// Largest rate-limit window, one day.
 const RATE_LIMIT_MAX_WINDOW_SECONDS: u32 = 86_400;
+
 /// Most admissions a rate limit may allow per window.
 const RATE_LIMIT_MAX_ADMISSIONS: u32 = 10_000;
+
 /// Fields that name the object a call acts on. They bind to state, never to
 /// free text.
 const IDENTITY_FIELDS: &[&str] = &["id", "name", "path", "draft"];
+
 /// Built-in fields that may carry bounded free text.
 const BUILTIN_TEXT_FIELDS: &[&str] = &["comment", "note", "plan", "execution_summary"];
 

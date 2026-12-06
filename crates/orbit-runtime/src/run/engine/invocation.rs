@@ -25,6 +25,7 @@ pub use crate::run::cost::{
 type AgentEffortKey = (Option<String>, Option<String>, Option<String>);
 
 type AgentEffortPopulation = (orbit_types::telemetry::AgentEffortUsage, BTreeSet<String>);
+
 /// Bounded by distinct crew/model/effort identities and linked task ids, without
 /// retaining another copy of the full invocation population.
 #[derive(Debug, Default)]

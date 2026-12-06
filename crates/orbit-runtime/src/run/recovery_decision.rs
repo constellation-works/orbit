@@ -29,8 +29,10 @@ use std::path::{Path, PathBuf};
 
 /// Directories from the worktree root to the slot directory.
 const SLOT_COMPONENTS: [&str; 3] = [".orbit", "tmp", "step-recovery"];
+
 /// A decision is a handful of short fields; anything larger is not one.
 const MAX_DECISION_BYTES: u64 = 16 * 1024;
+
 /// Longest step-id or run-id fragment kept in the file name.
 const MAX_NAME_FRAGMENT: usize = 48;
 

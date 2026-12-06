@@ -45,7 +45,9 @@ use crate::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 pub use orbit_common::env_vars::ORBIT_WORKSPACE_CLAIM_TOKEN as CLAIM_TOKEN_ENV;
 
 const DEFAULT_CLAIM_TTL_SECONDS: u32 = 3600;
+
 const MAX_CLAIM_TTL_SECONDS: u32 = 43_200;
+
 const CLAIM_TARGET_TYPE: &str = "workspace_claim";
 
 impl RuntimeKernel {

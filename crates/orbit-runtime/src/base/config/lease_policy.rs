@@ -12,16 +12,22 @@ use serde_json::json;
 
 /// The former `lease.enabled` default, fixed when the key was removed [ORB-22808].
 pub const PATH_LEASES_ENABLED: bool = false;
+
 /// The former `lease.default_mode` default, fixed when the key was removed [ORB-22808].
 pub const LEASE_DEFAULT_MODE: LeaseMode = LeaseMode::Advisory;
+
 /// The former `lease.hard.human` default (`allow`), fixed when the key was removed [ORB-22808].
 pub const LEASE_HARD_ALLOWED_HUMAN: bool = true;
+
 /// The former `lease.hard.agent` default (`allow`), fixed when the key was removed [ORB-22808].
 pub const LEASE_HARD_ALLOWED_AGENT: bool = true;
+
 /// The former `lease.max_priority.human` default, fixed when the key was removed [ORB-22808].
 pub const LEASE_MAX_PRIORITY_HUMAN: LeasePriority = LeasePriority::High;
+
 /// The former `lease.max_priority.agent` default, fixed when the key was removed [ORB-22808].
 pub const LEASE_MAX_PRIORITY_AGENT: LeasePriority = LeasePriority::Normal;
+
 /// The former `lease.aging_minutes` default, fixed when the key was removed [ORB-22808].
 pub const LEASE_AGING_MINUTES: u32 = 30;
 

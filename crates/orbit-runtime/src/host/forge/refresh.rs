@@ -21,6 +21,7 @@ use super::{
 const GIT_TIMEOUT_MS: u64 = 30_000;
 
 const REFRESH_HEAD_POLL_BACKOFF_SECS: [u64; 5] = [1, 2, 3, 4, 5];
+
 /// Result of inspecting whether `base_sha` can be merged cleanly into `head_sha`
 /// as one merge commit without rewriting history or resolving conflicts.
 #[derive(Debug, Clone, PartialEq, Eq)]

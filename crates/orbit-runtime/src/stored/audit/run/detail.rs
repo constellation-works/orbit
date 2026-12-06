@@ -32,31 +32,40 @@ use super::trail::{
 use crate::RuntimeKernel;
 
 const SOURCE: &str = "v2_envelope";
+
 /// Rows that decide which provider child a later row belongs to.
 const PROVIDER_STRUCTURAL_KINDS: [&str; 3] = [
     "cli_invocation_process",
     "cli_invocation_finished",
     "cli_invocation_stopped_descendant",
 ];
+
 /// Periodic rows of a running child, only the newest of which matter.
 const PROVIDER_SAMPLE_KINDS: [&str; 2] = ["cli_invocation_activity", "cli_invocation_build_budget"];
+
 const LOG_KIND: &str = "cli_invocation_finished";
 
 /// Step lifecycle rows read oldest first. A run writes a few per step.
 const STEP_LIFECYCLE_ROW_BUDGET: usize = 512;
+
 /// Newest provider spawn, completion and stopped-descendant rows. Read apart
 /// from samples so a long-running child's samples cannot push its own spawn
 /// out of the window.
 const PROVIDER_STRUCTURAL_ROW_BUDGET: usize = 256;
+
 /// Newest provider activity and build-budget samples since the oldest
 /// structural row read. Samples arrive at most every supervision interval.
 const PROVIDER_SAMPLE_ROW_BUDGET: usize = 256;
+
 /// Parent rows fetched by id to place the rows above in their steps.
 const ANCESTOR_ROW_BUDGET: usize = 256;
+
 /// Parent links followed from any one row before its step is given up.
 const MAX_ANCESTRY_DEPTH: usize = 16;
+
 /// Event ids per lookup, under SQLite's bound-parameter cap.
 const ANCESTOR_LOOKUP_CHUNK: usize = 500;
+
 /// Most audit rows a bounded progress read can load: every window budget,
 /// one probe row per windowed class, and the ancestor budget.
 pub(crate) const BOUNDED_PROGRESS_ROW_BUDGET: usize = STEP_LIFECYCLE_ROW_BUDGET
