@@ -261,6 +261,38 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
         "{self_answer}"
     );
 
+    if quorum == "majority" && !shadow {
+        // Seed records whose original seat differs from their current mandate.
+        // Keep the caller's admitted workspace and seat valid in the fixture.
+        for (source, id) in [
+            (leader_id, "dr-0000000000000001"),
+            (tagged_id, "dr-0000000000000002"),
+        ] {
+            let mut recorded = request(&fx.runtime, source);
+            recorded.id = id.into();
+            recorded.summary = Some("Fixture decision from the mandate's previous seat.".into());
+            let route = &mut recorded.consensus_decision.as_mut().unwrap().route;
+            route.reader.as_mut().unwrap().requester = first_seat.clone();
+            if let Some(panel) = route.panel.as_mut() {
+                panel.seats.retain(|seat| seat != &first_seat);
+                panel.seats.push("other".into());
+            }
+            fx.append_history(
+                &requester,
+                DECISION_REQUESTED_EVENT,
+                serde_json::to_string(&recorded).unwrap(),
+            );
+            let error = fx
+                .as_brokered_cycle(&requester, &requester_run, || {
+                    let mut input = ballot(id, "1");
+                    input["term"] = json!(term);
+                    fx.agent_call("orbit.decision.answer", input)
+                })
+                .unwrap_err();
+            assert!(error.contains("consensus_self_answer"), "{error}");
+        }
+    }
+
     select_workspace(&mut fx, first_rt.clone());
     let first_run = fx.cycle_run(&first, "quorum-first");
     let first_brief = fx.begin_cycle(&first_run, started + Duration::minutes(11));
