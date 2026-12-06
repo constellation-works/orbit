@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## 0.58.0 — 2026-12-06
+
+### Breaking Changes
+
+- **Upgrade hosts together**: The task registry moves to SQLite schema 103, and resident mandates and source-repair bindings gain persisted fields. Older binaries open upgraded state read-only and refuse the new records. ([ORB-31588])
+  Mixed 0.57 and 0.58 hosts on shared state → upgrade every owner and follower to 0.58.0 together
+- **Search reindex filters**: `orbit search reindex` no longer accepts `--all`, `--kind`, `--limit`, `--status` or `--tag`, which it never applied. Passing one is now an error. ([ORB-31635])
+  Query filters on `search reindex` removed → run `orbit search reindex` without them
+- **Activity directory variable**: The legacy `ORBIT_V2_CATALOG_DIR` fallback is gone. ([ORB-31757])
+  `ORBIT_V2_CATALOG_DIR` removed → use `ORBIT_ACTIVITY_DIR`
+- **Public Rust enums**: `StepFailureCode` gains `ImageNotSeen`, and `orbit_types::task::TaskDecision` gains `pilot_assessment_edited`. ([ORB-31997])
+  Exhaustive matches on either enum → add the new arm or a wildcard
+- **Crew memory retired**: Crew-memory tools, the dreaming job and activity, memory experiment overlays and memory-only readout fields are removed. ([ORB-32886])
+  Crew memory removed → use supported experiment overlays for new arms and stored conclusion events for original readouts
+
+### Highlights
+
+- **Resident seats**: A workspace can keep a standing resident seat. A shift keeper opens each shift and hands its summary to the next, and the dashboard's Residents view shows the seat, its crew, the live shift and the next wake. ([ORB-32069])
+- **Scoped resident rights**: Residents can hold `jobs`, `auto_task` and `config` rights, and `resident.default_rights` sets the rights a new mandate starts with. ([ORB-32074])
+- **Shared Frictions**: Frictions get hub-wide FR identifiers, shared listing and search, applicability tags and rates, and the dashboard's Frictions view reads the shared records. ([ORB-31590])
+- **`orbit ps`**: Lists the live Orbit processes on this machine and marks any that run a different executable, such as before an update takes effect. ([ORB-32469])
+- **Task list during writes**: `orbit task list` keeps answering from the index while a task writer is mid-commit. ([ORB-31415])
+
 ## 0.57.0 — 2026-12-04
 
 ### Security
