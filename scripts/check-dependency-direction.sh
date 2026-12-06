@@ -3251,9 +3251,12 @@ while True:
         if value == "use" and depth == 0:
             first_binding = len(bindings)
             end = use_tree(index + 1)
-            for relative, bound in bindings[first_binding:]:
-                if len(relative) == 1 and relative[0] in item_macros and bound != "_":
-                    exported_macros.add(bound)
+            if cfg_removes_item(index):
+                del bindings[first_binding:]
+            else:
+                for relative, bound in bindings[first_binding:]:
+                    if len(relative) == 1 and relative[0] in item_macros and bound != "_":
+                        exported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue
         if value in ("{", "(", "["):
