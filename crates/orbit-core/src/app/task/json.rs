@@ -5,9 +5,8 @@ use orbit_types::task::{ArtifactPresentation, Task, TaskArtifact, artifact_prese
 use serde_json::{Map, Value};
 
 use super::{
-    TaskLintReport, TaskRow, task_fields_response_json_projected,
-    task_fields_response_json_projected_hydrated, task_record_json, task_reference_status_index,
-    task_row_with_sidecars, task_show_json,
+    TaskLintReport, TaskRow, task_fields_response_json_projected_hydrated, task_record_json,
+    task_reference_status_index, task_row_with_sidecars, task_show_json,
 };
 use crate::OrbitRuntime;
 use crate::app::tool_fields::serialize_error;
@@ -33,16 +32,8 @@ pub(crate) fn serialize_task_lint_report(report: &TaskLintReport) -> Result<Valu
     serde_json::to_value(report).map_err(serialize_error("serialize task lint report"))
 }
 
-pub(crate) fn task_fields_to_json(
-    runtime: &OrbitRuntime,
-    task: &Task,
-    fields: &[String],
-    keyed_single: bool,
-) -> Result<Value, OrbitError> {
-    task_fields_response_json_projected(runtime, task, fields, keyed_single)
-}
-
-/// [`task_fields_to_json`] over the row `orbit.task.show` already hydrated,
+/// One task reduced to the requested show fields, over the row
+/// `orbit.task.show` already hydrated,
 /// so its sidecar fields do not re-read the store.
 pub(crate) fn task_fields_to_json_from_row(
     runtime: &OrbitRuntime,

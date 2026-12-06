@@ -423,5 +423,15 @@
     "identifier": "revisions",
     "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
     "reason": "The performance protocol records the two benchmark revisions in its evidence."
+  },
+  {
+    "identifier": "consent",
+    "doc": "docs/design/plugins/specs/install-time-build.md",
+    "reason": "Names the unrelated consent column of the build-consent record, not the removed application consent test helper."
+  },
+  {
+    "identifier": "consent",
+    "doc": "docs/design/resident-consensus/2_design.md",
+    "reason": "Names the unrelated word consent in the resident-consensus consent-time floor, not the removed application consent test helper."
   }
 ]

@@ -78,7 +78,6 @@ pub const ORBIT_PRODUCT_MARKER: &str = ".orbit-product";
 /// well, with nothing granted back [ORB-25955].
 pub(super) const PLUGIN_GLOBAL_READ_DENY_DIRS: &[&str] = &[
     "state/plugin-callbacks",
-    orbit_common::fs::path::APPLICATION_CONSENT_WITNESS_DIR,
     "plugins/.grants",
     "state/plugins",
     PLUGIN_SECRET_STORE_DIR,

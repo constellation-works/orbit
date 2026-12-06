@@ -1,10 +1,8 @@
-//! The review app: distributed claim provenance, owner handoff actions and
-//! operator consent for scoped applications.
+//! The review app: distributed claim provenance and owner handoff actions.
 //!
 //! Neither noun is in the operation registry, so [`Command`] is written by
-//! hand: the command line's `application` consent/rotate/revoke verbs, the
-//! dashboard's read-only claim console and its governed owner handoff and
-//! claim recovery actions.
+//! hand: the dashboard's read-only claim console and its governed owner
+//! handoff and claim recovery actions.
 //!
 //! Independent review policy composed over the existing PR pipeline
 //! [ORB-11333].
@@ -72,11 +70,8 @@ mod switches;
 
 mod task_port;
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
-use orbit_types::tool::ApplicationConsent;
 use orbit_types::workflow::handoff::LandingAttemptState;
 use serde_json::Value;
 
@@ -182,30 +177,6 @@ pub(crate) const MAX_RESUME_CHAIN: usize = 64;
 
 /// What the review app can be asked to do.
 pub enum Command {
-    /// Approve a consent request file and provision a new private credential
-    /// file, as `orbit application consent` does.
-    ConsentApplication {
-        /// JSON consent request path.
-        input_file: PathBuf,
-        /// New owner-only path receiving the credential once.
-        credential_file: PathBuf,
-    },
-    /// Revoke an existing consent and provision a replacement credential, as
-    /// `orbit application rotate` does.
-    RotateApplication {
-        /// Existing consent id to revoke.
-        consent_id: String,
-        /// JSON consent request path.
-        input_file: PathBuf,
-        /// New owner-only path receiving the credential once.
-        credential_file: PathBuf,
-    },
-    /// Revoke an application consent and all callbacks minted from it, as
-    /// `orbit application revoke` does.
-    RevokeApplication {
-        /// Consent id to revoke.
-        consent_id: String,
-    },
     /// Read-only owner claim provenance console for the dashboard.
     ClaimConsole {
         /// Optional task id filter.
@@ -303,13 +274,6 @@ pub enum DashboardWritten {
 
 /// What a review command produced.
 pub enum Outcome {
-    /// Application consent issued or rotated.
-    ApplicationConsented(Box<ApplicationConsent>),
-    /// Application consent revoked.
-    ApplicationRevoked {
-        /// The revoked consent id.
-        consent_id: String,
-    },
     /// Read-only owner claim console payload.
     ClaimConsole(Value),
     /// One dashboard owner action: what it did, or why the session was refused.
@@ -324,22 +288,7 @@ impl App for ReviewApp {
     type Error = crate::Error;
 
     fn operation(command: &Command) -> Operation {
-        // Consent verbs are audited under the admin role the command line
-        // declares, not the runtime actor the app guard would otherwise record.
         match command {
-            Command::ConsentApplication { .. } => Operation::command("application", "consent")
-                .target(Some("application_consent"), None)
-                .audit_role("admin"),
-            Command::RotateApplication { consent_id, .. } => {
-                Operation::command("application", "rotate")
-                    .target(Some("application_consent"), Some(consent_id.clone()))
-                    .audit_role("admin")
-            }
-            Command::RevokeApplication { consent_id } => {
-                Operation::command("application", "revoke")
-                    .target(Some("application_consent"), Some(consent_id.clone()))
-                    .audit_role("admin")
-            }
             Command::ClaimConsole { .. } => Operation::dashboard_read("review", "claim-console"),
             Command::Dashboard(origin, action) => dashboard::operation(origin, &action.write),
         }
@@ -348,27 +297,6 @@ impl App for ReviewApp {
     fn run(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
         let runtime = core.runtime();
         Ok(match command {
-            Command::ConsentApplication {
-                input_file,
-                credential_file,
-            } => Outcome::ApplicationConsented(Box::new(runtime.provision_application_from_file(
-                &input_file,
-                &credential_file,
-                None,
-            )?)),
-            Command::RotateApplication {
-                consent_id,
-                input_file,
-                credential_file,
-            } => Outcome::ApplicationConsented(Box::new(runtime.provision_application_from_file(
-                &input_file,
-                &credential_file,
-                Some(&consent_id),
-            )?)),
-            Command::RevokeApplication { consent_id } => {
-                runtime.revoke_application(&consent_id, &Default::default())?;
-                Outcome::ApplicationRevoked { consent_id }
-            }
             Command::ClaimConsole {
                 task_id,
                 state,

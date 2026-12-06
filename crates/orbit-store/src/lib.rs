@@ -187,7 +187,6 @@ pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
 pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};
 pub use repository::admission_load::AdmissionLoadRepository;
-pub use repository::application_consent::ApplicationConsentRepository;
 pub use repository::audit::{AuditEventRepository, V2AuditRepository};
 pub use repository::auto_task::AutoTaskWriteRepository;
 pub use repository::automation::AutomationRepository;

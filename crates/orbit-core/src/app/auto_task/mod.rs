@@ -113,9 +113,6 @@ use std::borrow::Cow;
 
 pub(crate) use crate::app::plugin::DEFAULT_AUTO_TASK_FILES;
 pub(crate) use automation_port::AutomationPort;
-#[cfg(feature = "test-support")]
-pub(crate) use completion::test_support as completion_test_support;
-pub(crate) use crud::record_write_actor;
 pub(crate) use demoted::release_demoted_auto_tasks;
 pub(crate) use distributed_port::DistributedPort;
 pub(crate) use job_port::JobPort;
@@ -128,6 +125,9 @@ pub(crate) use setting::{
     AUTO_TASK_ASSET_KIND, bundled_run_failure_definition, classify_bundled_file,
     migrate_settings_only_forks,
 };
+
+#[cfg(feature = "test-support")]
+pub(crate) use completion::test_support as completion_test_support;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crud::{

@@ -15,8 +15,8 @@ pub(super) use entry::{
     force_update_task_with_identity_and_note_applied, update_task_with_identity_and_note_applied,
 };
 pub(crate) use entry::{
-    update_task, update_task_as_application, update_task_as_decision_automation,
-    update_task_as_precedent, update_task_as_system, update_task_with_owner,
+    update_task, update_task_as_decision_automation, update_task_as_precedent,
+    update_task_as_system, update_task_with_owner,
 };
 pub(crate) use field::validate_and_normalize_task_field_edits;
 pub(crate) use locked::{ensure_seat_admitted, may_publish_live_mandate};

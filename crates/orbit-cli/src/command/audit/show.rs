@@ -1,20 +1,10 @@
 use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::audit::{Command, Outcome, exec};
-use orbit_types::telemetry::AuditEvent;
-use orbit_types::tool::{
-    ApplicationAdmissionMatch, ApplicationArtifactEvidence, ApplicationAuditRefusal,
-    ApplicationInvocation, ApplicationPredicateEvidence, ApplicationTextDigest,
-};
-use serde_json::Value;
-use std::collections::BTreeMap;
 
 use super::support::audit_event_to_json;
 use crate::command::{CommandOut, ExecuteCore, Payload};
 use crate::output::common::timestamp::short_utc;
-
-/// Most callback rows `audit show` lists for one entry.
-const CALLBACK_DISPLAY_LIMIT: usize = 100;
 
 #[derive(Args)]
 pub struct AuditShowArgs {
@@ -24,17 +14,10 @@ pub struct AuditShowArgs {
 
 impl ExecuteCore for AuditShowArgs {
     fn execute(self, core: &Core) -> CommandOut {
-        let Outcome::Shown(detail) = exec(
-            core,
-            Command::Show {
-                id: self.id,
-                callback_limit: CALLBACK_DISPLAY_LIMIT,
-            },
-        )?
-        else {
+        let Outcome::Shown(event) = exec(core, Command::Show { id: self.id })? else {
             unreachable!("audit show returned an unrelated outcome");
         };
-        let event = &detail.event;
+        let event = &*event;
         let doc = audit_event_to_json(event);
 
         use std::fmt::Write as _;
@@ -149,138 +132,6 @@ impl ExecuteCore for AuditShowArgs {
         if let Some(ref err) = event.error_message {
             let _ = writeln!(out, "Error:             {err}");
         }
-        if let Some(application) = &event.application {
-            write_application_audit(&mut out, application);
-            if !application.callback {
-                write_application_callbacks(
-                    &mut out,
-                    &detail.callbacks,
-                    detail.callbacks_incomplete,
-                );
-            }
-        }
         Ok(Payload::detail(doc, out).into())
-    }
-}
-
-fn write_field(out: &mut String, label: &str, value: impl std::fmt::Display) {
-    use std::fmt::Write as _;
-    let _ = writeln!(out, "{label:<19}{value}");
-}
-
-fn write_application_audit(out: &mut String, application: &ApplicationInvocation) {
-    write_field(out, "Application:", &application.consent.application_id);
-    write_field(out, "Consent:", &application.consent.consent_id);
-    write_field(out, "Scope:", scope_label(application));
-    write_field(out, "Match:", match_label(application.admission_match));
-    write_field(
-        out,
-        "Callback:",
-        if application.callback { "yes" } else { "no" },
-    );
-    if let Some(entry) = &application.entry_execution_id {
-        write_field(out, "Entry execution:", entry);
-    }
-    if let Some(predicate) = &application.predicate {
-        write_field(out, "Predicate:", predicate_text(predicate));
-    }
-    if !application.bindings.is_empty() {
-        write_field(out, "Bindings:", bindings_text(&application.bindings));
-    }
-    if !application.text_digests.is_empty() {
-        write_field(
-            out,
-            "Text digests:",
-            text_digests_text(&application.text_digests),
-        );
-    }
-    if let Some(refused) = &application.refused {
-        write_field(out, "Refused:", refused_text(refused));
-    }
-}
-
-/// Callback rows of this entry, oldest first. An empty page is omitted. The
-/// newest `CALLBACK_DISPLAY_LIMIT` rows are listed; when there are more, the
-/// heading says the list is incomplete.
-fn write_application_callbacks(out: &mut String, callbacks: &[AuditEvent], incomplete: bool) {
-    use std::fmt::Write as _;
-    if callbacks.is_empty() {
-        return;
-    }
-    if incomplete {
-        let _ = writeln!(
-            out,
-            "Callbacks (incomplete: showing the newest {CALLBACK_DISPLAY_LIMIT}; older callbacks are not listed):"
-        );
-    } else {
-        let _ = writeln!(out, "Callbacks:");
-    }
-    for callback in callbacks {
-        let tool = callback.tool_name.as_deref().unwrap_or("-");
-        let _ = writeln!(out, "  {} {tool} {}", callback.id, callback.status);
-    }
-}
-
-fn scope_label(application: &ApplicationInvocation) -> String {
-    match &application.scope_name {
-        Some(name) => format!("{name} ({})", application.scope_index),
-        None => application.scope_index.to_string(),
-    }
-}
-
-fn match_label(admission: ApplicationAdmissionMatch) -> &'static str {
-    match admission {
-        ApplicationAdmissionMatch::Exact => "exact",
-        ApplicationAdmissionMatch::Constrained => "constrained",
-    }
-}
-
-fn predicate_text(evidence: &ApplicationPredicateEvidence) -> String {
-    let mut text = format!("task {} status {}", evidence.task, evidence.status_seen);
-    if !evidence.tags_matched.is_empty() {
-        text.push_str(" tags ");
-        text.push_str(&evidence.tags_matched.join(", "));
-    }
-    if let Some(artifact) = &evidence.artifact {
-        text.push_str(&artifact_text(artifact));
-    }
-    text
-}
-
-fn artifact_text(artifact: &ApplicationArtifactEvidence) -> String {
-    format!(" artifact {} sha256 {}", artifact.path, artifact.sha256)
-}
-
-fn bindings_text(bindings: &BTreeMap<String, Value>) -> String {
-    bindings
-        .iter()
-        .map(|(key, value)| format!("{key}={}", binding_value(value)))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn binding_value(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
-fn text_digests_text(digests: &BTreeMap<String, ApplicationTextDigest>) -> String {
-    digests
-        .iter()
-        .map(|(field, digest)| format!("{field} sha256 {} chars {}", digest.sha256, digest.chars))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn refused_text(refusal: &ApplicationAuditRefusal) -> String {
-    let scope = refusal.scope_name.as_deref().unwrap_or("-");
-    match &refusal.field {
-        Some(field) => format!(
-            "scope {scope} field {field} constraint {}",
-            refusal.constraint
-        ),
-        None => format!("scope {scope} constraint {}", refusal.constraint),
     }
 }

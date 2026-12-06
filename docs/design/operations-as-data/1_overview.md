@@ -138,7 +138,7 @@ and again in the tool handler.
 | Task CLI surface tables (request shaping, renderers) | [crates/orbit-cli/src/command/task/operation.rs](../../../crates/orbit-cli/src/command/task/operation.rs) | [ORB-15937] |
 | CLI audit metadata and runtime need (`registry_operation`; `task_operation` adds task-owner binding and `lint`'s read-only runtime) | [crates/orbit-cli/src/command/operation/spec.rs](../../../crates/orbit-cli/src/command/operation/spec.rs) | [ORB-15932], [ORB-15937] |
 | Generic tool and MCP dispatch through Core and app entry points | [crates/orbit-core/src/adapter/tool_host/dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs) | [ORB-28406] |
-| Application consent and claim handoff commands through `app::review` | [crates/orbit-core/src/app/review/mod.rs](../../../crates/orbit-core/src/app/review/mod.rs) | [ORB-28616] |
+| Claim handoff commands through `app::review` | [crates/orbit-core/src/app/review/mod.rs](../../../crates/orbit-core/src/app/review/mod.rs) | [ORB-28616] |
 | Web handlers over registry field names | [crates/orbit-web/src/api/frictions.rs](../../../crates/orbit-web/src/api/frictions.rs) | [ORB-10358] |
 | Handler table, keyed on `FrictionVerb` (the friction app; its tool entry is the `Friction` arm of [dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs)) | [crates/orbit-core/src/app/friction/mod.rs](../../../crates/orbit-core/src/app/friction/mod.rs) | [ORB-10358], [ORB-28396] |
 | Handler table, keyed on `AutoTaskVerb` | [crates/orbit-core/src/adapter/tool_host/dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs) | [ORB-15935] |
@@ -189,7 +189,7 @@ and again in the tool handler.
   point.
 - [ORB-28397] — routed task commands through the shared task app entry point.
 - [ORB-28406] — routed generic tool and MCP dispatch through Core and each noun's app entry point.
-- [ORB-28616] — routed application consent and owner claim handoff commands through `app::review`.
+- [ORB-28616] — routed owner claim handoff commands (and, until its removal, application consent) through `app::review`.
 - [ORB-29169] — made unknown-field refusals list declared fields when no close match exists.
 - [ORB-23582] — removed the orchestrator aliases and the orchestrators role.
 - [ORB-21243] — added the governed resident checkpoint write through the

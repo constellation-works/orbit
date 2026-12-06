@@ -618,3 +618,7 @@ v102 friction_applicability
 v103 consensus_lease
 + ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        )"]
 
+v104 remove_application_consent
+- ["index","sqlite_autoindex_application_consents_1","application_consents",null]
+- ["table","application_consents","application_consents","CREATE TABLE application_consents (\n            consent_id TEXT PRIMARY KEY,\n            workspace_id TEXT NOT NULL,\n            consent_json TEXT NOT NULL,\n            fingerprint TEXT NOT NULL,\n            revoked INTEGER NOT NULL DEFAULT 0\n        )"]
+

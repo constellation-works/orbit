@@ -14,8 +14,6 @@ struct RejectionRecord {
     model: Option<String>,
     allow_blocked: bool,
     append_history: Vec<TaskHistoryEntry>,
-    /// The triage decision was answered through an application consent.
-    application_consent: bool,
 }
 
 pub fn reject_task(
@@ -45,7 +43,6 @@ pub(crate) fn reject_blocked_task_for_triage_decision(
     note: String,
     comment: Option<String>,
     answered: Vec<TaskHistoryEntry>,
-    application_consent: bool,
 ) -> Result<DeferredApprovalEffects, OrbitError> {
     let (task, previous_status, reason) = reject_task_recording(
         rt,
@@ -57,7 +54,6 @@ pub(crate) fn reject_blocked_task_for_triage_decision(
             model: None,
             allow_blocked: true,
             append_history: answered,
-            application_consent,
         },
     )?;
     Ok(DeferredApprovalEffects::after_rejection(
@@ -97,7 +93,6 @@ fn reject_task_in_status(
             model,
             allow_blocked,
             append_history: Vec::new(),
-            application_consent: false,
         },
     )?;
     crate::app::port::TaskNotice(rt)
@@ -122,7 +117,6 @@ fn reject_task_recording(
         model,
         allow_blocked,
         append_history,
-        application_consent,
     } = record;
     rt.ensure_coordination_task_write_permitted()?;
     let (canonical_agent, canonical_model) =
@@ -163,7 +157,6 @@ fn reject_task_recording(
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
                 effective_label.as_str(),
-                application_consent,
             );
             ensure_status_change_not_run_owned(rt, id, recovery)?;
         }
@@ -230,13 +223,8 @@ pub fn archive_task_as_operator(
         )
         .map(|_| ());
     }
-    let recovery = run_ownership_recovery_for_identity(
-        rt.actor().kind,
-        None,
-        None,
-        rt.actor().label.as_str(),
-        false,
-    );
+    let recovery =
+        run_ownership_recovery_for_identity(rt.actor().kind, None, None, rt.actor().label.as_str());
     ensure_status_change_not_run_owned(rt, id, recovery)?;
     // The preflight can go stale while a local run starts owning the
     // task. Re-read ownership under the task write lock and hold it

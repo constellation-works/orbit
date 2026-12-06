@@ -95,18 +95,6 @@ impl Drop for DispatchAuditFrame {
     }
 }
 
-/// The application rate-limit window one audited dispatch charges within.
-/// Dropping it ends the window on every exit from the dispatch, including an
-/// unwind, so a panicking call cannot leave this thread's calls charged for
-/// the next dispatch.
-struct ApplicationDispatchWindow;
-
-impl Drop for ApplicationDispatchWindow {
-    fn drop(&mut self) {
-        crate::runtime::host::application_consent::finish_application_dispatch();
-    }
-}
-
 /// The tool call an audited dispatch runs: its name and input, how the
 /// registry classifies it, and the plugin behind it, if any.
 pub(super) struct AuditedToolCall<'a> {
@@ -203,7 +191,6 @@ where
     // backend did with `secret_updates`: names and applied/refused only.
     let _ = take_delivered_plugin_secret_names();
     let _ = take_plugin_secret_updates();
-    let _ = crate::runtime::host::application_consent::take_application_audit();
     // Minted before the tool runs so a callback it binds can record this
     // row's id as `entry_execution_id`. The frame pops when this dispatch
     // ends, including when the tool fails.
@@ -213,12 +200,8 @@ where
     let refused_input = input.clone();
     // A stamp from a panicked earlier call must not land on this row.
     clear_registered_tool_denial_liveness();
-    let result = {
-        let _application_window = ApplicationDispatchWindow;
-        dispatch(input)
-    };
+    let result = dispatch(input);
     let resident_cycle_liveness = take_registered_tool_denial_liveness();
-    let application = crate::runtime::host::application_consent::take_application_audit();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
     let callback = take_callback_plugin_provenance();
@@ -276,9 +259,7 @@ where
         tool_name: Some(name.to_string()),
         target_type: Some("tool".to_string()),
         target_id: Some(name.to_string()),
-        role: application.as_ref().map_or(role_label, |invocation| {
-            format!("application:{}", invocation.consent.application_id)
-        }),
+        role: role_label,
         status,
         exit_code,
         duration_ms,
@@ -346,7 +327,6 @@ where
     // Rebuilt for the lock retry. The fields only borrow this call's
     // session, so a second insert does not observe a different invocation.
     let invocation = || AuditInvocationFields {
-        application: application.as_ref(),
         trace_id: session_context
             .as_ref()
             .and_then(|context| context.trace_id.as_deref()),

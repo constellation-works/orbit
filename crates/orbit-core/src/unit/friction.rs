@@ -209,10 +209,7 @@ pub(crate) fn tool_hub_granted(runtime: &RuntimeKernel, session: &ToolSessionCon
             .effective_capabilities
             .contains(&McpCapability::Operator),
     };
-    operator
-        && session.worker_invocation.is_none()
-        && session.application.is_none()
-        && can_widen(runtime)
+    operator && session.worker_invocation.is_none() && can_widen(runtime)
 }
 
 pub(crate) fn can_widen(runtime: &RuntimeKernel) -> bool {

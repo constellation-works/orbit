@@ -567,10 +567,6 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit-setup/evals/evals.json"),
     ),
     (
-        "orbit-setup/references/applications.md",
-        include_str!("../../../assets/skills/orbit-setup/references/applications.md"),
-    ),
-    (
         "orbit-setup/references/auto-tasks-adopting.md",
         include_str!("../../../assets/skills/orbit-setup/references/auto-tasks-adopting.md"),
     ),
