@@ -2583,6 +2583,25 @@ class RelativeImportTests(unittest.TestCase):
             ("claim/probe.rs", "use crate::task::Probe;\n"),
         ], rejected=True, base=store)
 
+    def test_store_facade_cannot_import_claim_rules_or_root_exports(self):
+        # The Store facade is below claim: claim snapshots call Store::read, so
+        # imports in the reverse direction would close an internal dependency
+        # cycle. Its direct paths and crate-root re-exports must both be rejected.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rejected_exact_rows(store, [
+            ("store.rs", "use crate::claim::TaskCoordination;\n", 1),
+            ("store.rs", "fn check(_: &crate::TaskCoordination) {}\n", 1),
+            ("store.rs", "use crate::{AdmissionCall, TaskCoordination};\n", 1),
+            ("store.rs", "fn check() { crate::admission_refusal(); }\n", 1),
+        ])
+        self.check_files({
+            "store.rs": (
+                "use crate::contract::AuditEventInsertParams;\n"
+                "use crate::repository::audit::AuditEventRepository;\n"
+                "// crate::claim and TaskCoordination are not facade dependencies.\n"
+            ),
+        }, rejected=False, base=store)
+
     def test_lower_store_layers_cannot_import_claim_root_exports(self):
         # [ORB-33166] The claim unit's crate-root re-exports (`TaskCoordination`,
         # `AdmissionCall`, `admission_refusal`) are the same edge as `crate::claim`
