@@ -2042,10 +2042,16 @@ class RelativeImportTests(unittest.TestCase):
             ("contract/probe.rs", "use crate::{Other, repository::Probe};\n"),
             ("driver/file/probe.rs", "use crate::{Other, driver::sqlite::Probe};\n"),
             ("driver/sqlite/probe.rs", "use crate::{Other, migrate::{Probe}};\n"),
-            ("fs/probe.rs", "use crate::{Other, driver::{file::Probe}};\n"),
         ):
             with self.subTest(relative=relative):
                 self.check_rows([(relative, source)], rejected=True, base=store)
+
+    def test_retired_orbit_store_fs_path_is_rejected(self):
+        retired = self.root / "crates/orbit-store/src/fs"
+        retired.mkdir()
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"retired orbit-store ownership path still exists: {retired}", result.stdout)
 
     def test_super_relative_crate_paths_rejected(self):
         # `crate::adapter`, `crate::driver…`, `crate::repository` and
@@ -2070,7 +2076,6 @@ class RelativeImportTests(unittest.TestCase):
             ("driver/file/tx.rs", "use super::super::super::StoreTx;\n"),
             ("driver/sqlite/probe.rs", "use super::super::super::repository::Probe;\n"),
             ("driver/sqlite/file.rs", "use super::super::super::driver::file::Probe;\n"),
-            ("fs/probe.rs", "use super::super::migrate::Probe;\n"),
         ], rejected=True, base=store)
         self.check_rows([
             ("driver/file/probe.rs", "use super::super::super::contract::Probe;\n"),
@@ -2139,7 +2144,6 @@ class RelativeImportTests(unittest.TestCase):
         ("contract/probe.rs", 2, "repository"),
         ("driver/file/probe.rs", 3, "driver::sqlite"),
         ("driver/sqlite/probe.rs", 3, "repository"),
-        ("fs/probe.rs", 2, "migrate"),
     )
 
     @staticmethod

@@ -147,7 +147,7 @@ pub(super) fn open_bundle_file_no_follow(
     options: &mut OpenOptions,
 ) -> io::Result<File> {
     let canonical_path = validated_bundle_file_path(path)?;
-    crate::fs::apply_no_follow_flags(options);
+    crate::driver::file::apply_no_follow_flags(options);
     let file = options.open(&canonical_path)?;
     let metadata = file.metadata()?;
     check_bundle_regular_file(&canonical_path, &metadata)?;

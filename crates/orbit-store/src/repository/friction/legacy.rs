@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use crate::contract::StoredFrictionRecord;
 use crate::driver::file::friction_store::{LegacyFrictionDir, friction_record_paths};
-use crate::fs::yaml::parse_yaml_with;
+use crate::driver::file::yaml::parse_yaml_with;
 
 /// Read the legacy records through the one-shot import's file snapshot.
 pub(crate) struct LegacyFrictionRepository<'a> {

@@ -30,6 +30,7 @@ use crate::app::automation::SourceCache;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
+use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// What one sweep pass reads, and the clock and host probe it judges due work
 /// against. Production builds it with [`SweepContext::production`]; a test
@@ -138,7 +139,7 @@ pub fn run_sweep_pass(
     // recorded itself as the holder is in flight — not merely that the OS
     // refused the lock, which a descriptor inherited by a child this process
     // forked can also do [ORB-12532].
-    let lock = orbit_store::try_acquire_routine_sweep_lock(&global_root.join("state"))?;
+    let lock = try_acquire_routine_sweep_lock(&global_root.join("state"))?;
     let Some(_lock) = lock else {
         return Ok(SweepOutcome {
             machine_name: local_machine.machine_name,

@@ -40,7 +40,7 @@ use super::publication::{
     assert_envelope_parent_lineage, assert_publication_pairing,
     assert_registered_workspace_pairing, build_publication_snapshot_from_task_workspace,
 };
-use crate::fs::yaml::write_yaml_durable_with;
+use crate::driver::file::yaml::write_yaml_durable_with;
 use crate::repository::task_index::TaskRegistryStore;
 
 /// Error prefix and command label for every transport failure.
@@ -295,7 +295,8 @@ impl<'a> PublicationCache<'a> {
         previous_publication: Option<String>,
         policy: &AttachmentPolicy,
     ) -> Result<StagedSnapshot, OrbitError> {
-        let temp = crate::fs::create_private_tempdir_in(&self.root, ".orbit-publish-")?;
+        let temp =
+            super::private_tempdir::create_private_tempdir_in(&self.root, ".orbit-publish-")?;
         let tree = temp.path().join("tree");
         let outcome = build_publication_snapshot_from_task_workspace(
             registry,

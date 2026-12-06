@@ -16,6 +16,8 @@ pub(crate) mod managed_asset;
 
 pub(crate) mod pull_drain;
 
+pub(crate) mod routine_sweep_lock;
+
 pub(crate) mod sweep_filing;
 
 pub mod workspace_auto;

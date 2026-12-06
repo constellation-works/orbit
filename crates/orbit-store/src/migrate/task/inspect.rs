@@ -9,6 +9,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
+use orbit_common::fs::io::{FileLockOptions, acquire_exclusive_file_lock};
 use orbit_common::fs::io::{PrivateFilePathRefusal, private_file_path_refusal};
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_types::identity::{validate_machine_id, validate_registry_identifier};
@@ -30,7 +31,6 @@ use super::publication::{
     assert_publication_pairing, validate_jsonl_files,
 };
 use crate::driver::file::task_bundle::{TaskBundleV2, read_bundle_at};
-use crate::fs::lock::{LockOptions, acquire_exclusive_with};
 
 /// Error prefix and command label for every consumer-side failure.
 const INSPECT_LABEL: &str = "publication inspect";
@@ -291,21 +291,22 @@ fn fetch_publication(
     let trees_dir = cache.join(SNAPSHOT_TREES_DIR_NAME);
     create_private_dir_all(&trees_dir)
         .map_err(|error| OrbitError::from_write_io(&trees_dir, error))?;
-    let tree = crate::fs::create_private_tempdir_in(&trees_dir, "snapshot-")?;
+    let tree = super::private_tempdir::create_private_tempdir_in(&trees_dir, "snapshot-")?;
     let git_dir_s = path_str(&git_dir)?;
     let tree_dir_s = path_str(tree.path())?;
     // The bare repository, its HEAD and index, and the attributes file the
     // runner rewrites are shared by every request for this publication. Hold
     // the lock until the checkout is done; afterwards the request reads only
     // its own tree, so another request's fetch cannot reach those bytes.
-    let _cache_lock = acquire_exclusive_with(
+    let _cache_lock = acquire_exclusive_file_lock(
         &cache.join(CACHE_LOCK_FILE_NAME),
         INSPECT_LABEL,
-        LockOptions {
+        FileLockOptions {
             timeout: CACHE_LOCK_TIMEOUT,
-            ..LockOptions::default()
+            ..FileLockOptions::default()
         },
-    )?;
+    )
+    .map_err(OrbitError::from)?;
     if git_dir.join("HEAD").is_file() {
         GitRunner::new(env, INSPECT_LABEL).assert_cache_origin(
             &git_dir,

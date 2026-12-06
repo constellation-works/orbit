@@ -20,6 +20,7 @@
 use super::consumer_states;
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
+use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 use orbit_automation::{
     AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
 };
@@ -400,9 +401,7 @@ pub fn pin_attempt_source(
 pub fn release_unreferenced_attempt_pins(
     runtime: &OrbitRuntime,
 ) -> Result<AttemptPinCleanup, OrbitError> {
-    let Some(_lock) =
-        orbit_store::try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))?
-    else {
+    let Some(_lock) = try_acquire_routine_sweep_lock(&runtime.global_root().join("state"))? else {
         return Err(OrbitError::InvalidInput(
             "a routine sweep is evaluating consumers; retry --fix-automation-pins after it \
              finishes"

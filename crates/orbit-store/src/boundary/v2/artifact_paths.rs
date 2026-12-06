@@ -8,7 +8,7 @@ pub(crate) fn resolve_v2_artifact_file_path(
     bundle_dir: &Path,
     blob: &str,
 ) -> Result<Option<PathBuf>, OrbitError> {
-    crate::fs::path_safety::resolve_contained_artifact_blob(
+    crate::driver::file::task_bundle::artifact_blob::resolve_contained_artifact_blob(
         &bundle_dir.join(TASK_ARTIFACTS_DIR_NAME),
         blob,
     )
