@@ -448,6 +448,16 @@ class RelativeImportTests(unittest.TestCase):
                 self.check_runtime_macro_scope(
                     prelude + forwarder + "#[cfg(any())]\n" + stringifier + call
                     + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="cfg-disabled macro_use module keeps forwarder", delimiter=opening):
+                inner = stringifier.replace("macro_rules!", "#[cfg(all())]\n    macro_rules!")
+                for gate in ("#[cfg(any())]\n#[macro_use]", "#[macro_use]\n#[cfg(any())]"):
+                    self.check_runtime_macro_scope(
+                        prelude + forwarder + f"{gate}\nmod nested {{\n    {inner}}}\n" + call
+                        + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="active macro_use module stringifier shadows forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"#[macro_use]\nmod nested {{\n    {stringifier}}}\n" + alias + call
+                    + "pub mod stored;\n", rejected=False)
 
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
