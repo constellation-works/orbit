@@ -252,6 +252,129 @@ fn readiness_distinguishes_unknown_and_stopped_launchers() {
     }
 }
 
+/// Pins the drain job's `max_active_runs`, the ceiling worker admission reads.
+fn write_drain_job(fixture: &Fixture, max_active_runs: u32) {
+    fixture.write_job(
+        "workspace_auto_pipeline.yaml",
+        &format!(
+            concat!(
+                "schemaVersion: 2\nkind: Job\nmetadata:\n  name: workspace_auto_pipeline\n",
+                "spec:\n  state: enabled\n  kind: workflow\n  max_active_runs: {}\n  steps:\n",
+                "    - id: nap\n      default_input:\n        seconds: 0\n      spec:\n",
+                "        type: deterministic\n        action: sleep\n        config: {{}}\n",
+            ),
+            max_active_runs
+        ),
+    );
+}
+
+#[test]
+fn readiness_reports_a_free_job_slot_and_a_pending_queue_blocker() {
+    if !isolated_run_observation(
+        "run_observation::queued_drains::readiness_reports_a_free_job_slot_and_a_pending_queue_blocker",
+    ) {
+        return;
+    }
+    let fixture = Fixture::terminal();
+    let runtime =
+        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
+            .unwrap();
+    let now = chrono::Utc::now();
+    let claim = |run_id: &str| {
+        fixture
+            .db()
+            .execute(
+                "UPDATE job_runs SET pid = ?1 WHERE run_id = ?2",
+                params![std::process::id(), run_id],
+            )
+            .unwrap();
+    };
+    let queued = |snapshot: &Value, id: &str| {
+        snapshot["capacity"]["queued_drains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|drain| drain["run_id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} missing: {snapshot:#}"))
+    };
+
+    // A running drain and a ceiling of two: the pending successor has a free
+    // slot and its live launcher starts it, so nothing blocks it.
+    write_drain_job(&fixture, 2);
+    insert_drain(
+        &fixture,
+        &runtime,
+        LIVE,
+        "running",
+        &json!({}),
+        now - chrono::Duration::minutes(5),
+        |_| {},
+    );
+    insert_drain(
+        &fixture,
+        &runtime,
+        QUEUED_CODEX,
+        "pending",
+        &json!({}),
+        now - chrono::Duration::minutes(1),
+        |_| {},
+    );
+    claim(QUEUED_CODEX);
+    let snapshot = fixture.json(&["run", "readiness", "--json"]);
+    let free = queued(&snapshot, QUEUED_CODEX);
+    assert_eq!(free["wait_reason"], "slot_free", "{free}");
+    assert!(free["blocking_run_id"].is_null(), "{free}");
+    let text = fixture.orbit().args(["run", "readiness"]).output().unwrap();
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(
+        text.contains("job slot free; its launcher is starting it"),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("waiting behind {LIVE}")),
+        "a free slot is not a wait: {text}"
+    );
+
+    // A ceiling of one with both launchers alive and both runs pending: the
+    // scheduler queues the later one behind the earlier one.
+    fixture
+        .db()
+        .execute(
+            "DELETE FROM job_runs WHERE run_id IN (?1, ?2)",
+            params![LIVE, QUEUED_CODEX],
+        )
+        .unwrap();
+    write_drain_job(&fixture, 1);
+    insert_drain(
+        &fixture,
+        &runtime,
+        QUEUED_CLAUDE,
+        "pending",
+        &json!({}),
+        now - chrono::Duration::minutes(3),
+        |_| {},
+    );
+    insert_drain(
+        &fixture,
+        &runtime,
+        QUEUED_CODEX,
+        "pending",
+        &json!({}),
+        now - chrono::Duration::minutes(2),
+        |_| {},
+    );
+    claim(QUEUED_CLAUDE);
+    claim(QUEUED_CODEX);
+    let snapshot = fixture.json(&["run", "readiness", "--json"]);
+    let head = queued(&snapshot, QUEUED_CLAUDE);
+    assert_eq!(head["wait_reason"], "slot_free", "{head}");
+    assert!(head["blocking_run_id"].is_null(), "{head}");
+    let behind = queued(&snapshot, QUEUED_CODEX);
+    assert_eq!(behind["wait_reason"], "live_predecessor", "{behind}");
+    assert_eq!(behind["blocking_run_id"], QUEUED_CLAUDE, "{behind}");
+}
+
 #[test]
 fn queued_worker_starts_after_predecessor_exits() {
     if !isolated_run_observation(

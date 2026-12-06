@@ -708,7 +708,31 @@ pub(crate) fn pipeline_run_queue_position(
     if max_active_runs == 0 {
         return None;
     }
-    let mut ordered = runs.to_vec();
+    queue_order(runs)
+        .iter()
+        .position(|run| run.run_id == run_id)
+        .and_then(|index| (index + 1).checked_sub(max_active_runs as usize))
+        .filter(|position| *position > 0)
+}
+
+/// An earlier run the scheduler holds `run_id` behind: the head of the
+/// queue, or `None` when the run may execute now. Every run ahead of a
+/// waiting run counts against the ceiling, so the head is one of them.
+pub(crate) fn pipeline_run_blocker<'a>(
+    runs: &'a [JobRun],
+    run_id: &str,
+    max_active_runs: u32,
+) -> Option<&'a JobRun> {
+    pipeline_run_queue_position(runs, run_id, max_active_runs)?;
+    queue_order(runs)
+        .into_iter()
+        .next()
+        .filter(|head| head.run_id != run_id)
+}
+
+/// The order the job's queue starts runs in.
+fn queue_order(runs: &[JobRun]) -> Vec<&JobRun> {
+    let mut ordered: Vec<&JobRun> = runs.iter().collect();
     ordered.sort_by(|left, right| {
         left.scheduled_at
             .cmp(&right.scheduled_at)
@@ -716,10 +740,6 @@ pub(crate) fn pipeline_run_queue_position(
             .then_with(|| left.run_id.cmp(&right.run_id))
     });
     ordered
-        .iter()
-        .position(|run| run.run_id == run_id)
-        .and_then(|index| (index + 1).checked_sub(max_active_runs as usize))
-        .filter(|position| *position > 0)
 }
 
 fn input_hash(input: &Value) -> String {

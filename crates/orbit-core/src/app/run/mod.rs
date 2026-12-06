@@ -207,7 +207,7 @@ pub(crate) use pipeline::{
     ScriptScopeLauncher, SubmittedDefinition, USER_BUS_LOCATOR_ENV_VARS, WorkerLaunchError,
     canonical_allowed_crews, claude_crews_without_recorded_credential, configured_crew_env_sources,
     drain_crews_runnable_here, finalize_pipeline_worker_startup_failure,
-    in_flight_ship_run_for_tasks, reserved_reconciliation_key_error,
+    in_flight_ship_run_for_tasks, pipeline_run_blocker, reserved_reconciliation_key_error,
     reserved_trusted_host_key_error, script_containment_is_strict, script_scope_launcher,
     spawn_claimed_leaf_worker, submit_automation_pipeline_run, submit_catalog_job_run,
     submit_child_pipeline_run, submit_keyed_pipeline_run, submit_no_input_catalog_job_run,
