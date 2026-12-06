@@ -1,5 +1,8 @@
 //! Resumed auto-fix authority through the public job and PR boundaries.
 
+#[path = "publication_lease.rs"]
+mod publication_lease;
+
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{
     CI_CHECK_RERUN_EVENT, DeliveryRefusal, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
