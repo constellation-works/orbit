@@ -1153,6 +1153,10 @@ fn named_guard_failure_requires_matching_complete_diagnostics() {
         ("check-a.sh", "", "0.111", false),
         (index, INDEX_DIAGNOSTIC, "1.234", true),
     ]);
+    let incomplete_guard_failure = format!(
+        "{GUIDE_DIAGNOSTIC}\nci-guardrails: FAILED {guide} (exit 1)\n\
+         ci-guardrails-phase: guard-pool wall_seconds=12 exit=1\n"
+    );
     for (case, base_stderr, candidate_stderr, candidate_stdout, reproduced) in [
         (
             "same guard and diagnostic, other successful guards",
@@ -1223,12 +1227,9 @@ fn named_guard_failure_requires_matching_complete_diagnostics() {
         ),
         (
             "failure line without its guard's timing",
-            base_guide.clone(),
-            format!(
-                "{GUIDE_DIAGNOSTIC}\nci-guardrails: FAILED {guide} (exit 1)\n\
-                 ci-guardrails-phase: guard-pool wall_seconds=12 exit=1\n"
-            ),
-            "",
+            incomplete_guard_failure.clone(),
+            incomplete_guard_failure,
+            "checked 3 changed files",
             false,
         ),
     ] {
@@ -1278,6 +1279,10 @@ exit 1
                 ReplayBudget::new(COMPARISON_WINDOW),
             )
             .unwrap();
+            if case == "failure line without its guard's timing" {
+                assert!(check.candidate_log["diagnostic_fingerprint"].is_null());
+                assert!(check.base_log["diagnostic_fingerprint"].is_null());
+            }
             assert_eq!(
                 matches!(check.verdict, BaseFailureVerdict::Reproduced { .. }),
                 reproduced,
