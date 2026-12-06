@@ -2856,7 +2856,8 @@ def use_tree(index, prefix=()):
     relative = path
     while relative[:1] in (("crate",), ("self",)) and len(relative) > 1:
         relative = relative[1:]
-    bindings.append((relative, bound))
+    qualified = path[:1] in (("crate",), ("self",)) and len(path) > 1
+    bindings.append((relative, bound, qualified))
     return index
 
 
@@ -3254,8 +3255,9 @@ while True:
             if cfg_removes_item(index):
                 del bindings[first_binding:]
             else:
-                for relative, bound in bindings[first_binding:]:
-                    if len(relative) == 1 and relative[0] in item_macros and bound != "_":
+                for relative, bound, qualified in bindings[first_binding:]:
+                    macro_namespace = exported_macros if qualified else item_macros
+                    if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue
@@ -3282,7 +3284,7 @@ while True:
 names = {"builder"}
 while True:
     previous = len(names)
-    for relative, bound in bindings:
+    for relative, bound, _qualified in bindings:
         if (relative and relative[0] in names
                 and (relative[0] == "builder" or relative[0] not in root_modules)):
             if relative[-1] == "*":
