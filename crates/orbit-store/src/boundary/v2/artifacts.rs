@@ -300,29 +300,11 @@ impl TaskV2Store {
     }
 }
 
-/// The report history to write beside a before-PR review report this update
-/// replaces [ORB-14192]: the held history with the new revision appended.
+/// Builds the durable blob path from an artifact path and its content digest.
 ///
-/// Both artifact writers call it — an ordinary update and a claimed worker's
-/// evidence committed on the owner. It runs under the task lock and lands in
-/// the same manifest rewrite as the report, so no accepted revision can be replaced before it is retained —
-/// whether or not settlement ran in between — and a crash leaves either both
-/// or neither. A report that does not parse carries no obligations and adds
-/// no revision; settlement refuses it on its own. A held history this build
-/// cannot read refuses the update rather than being overwritten.
-///
-/// With `reviewer_can_correct`, the report must also meet the record-id
-/// contract [ORB-14370]: every required record carries a distinct stable id,
-/// and no earlier revision's required record id of its attempt is dropped.
-/// The reviewer's own put sets it — an ordinary update, or a claimed
-/// reviewer's live update reaching the owner — because the refusal returns
-/// to a reviewer that can still correct and resubmit the report. A claimed
-/// worker's evidence or failure settlement runs after the reviewer stopped,
-/// so it retains the revision and leaves any gap to settlement rather than
-/// discarding the rest of the evidence.
+/// Hashing both values keeps identical contents at different artifact paths
+/// in separate blobs.
 fn immutable_artifact_blob(path: &str, sha256: &str) -> String {
-    // Keep new blobs in the already-durable files directory. The path digest
-    // distinguishes equal contents at different logical artifact paths.
     format!(
         "{TASK_ARTIFACT_FILES_DIR_NAME}/.blob-{}-{sha256}",
         sha256_hex(path.as_bytes())
