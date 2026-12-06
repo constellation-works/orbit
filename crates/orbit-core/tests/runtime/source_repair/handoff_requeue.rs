@@ -24,8 +24,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::failed_publication::{
-    configure_before_pr_review, escalated_handoff_fixture, escalated_handoff_fixture_with,
-    failed_sync_handoff_fixture,
+    advanced_base_handoff_fixture, configure_before_pr_review, escalated_handoff_fixture,
+    escalated_handoff_fixture_with, failed_sync_handoff_fixture,
 };
 use super::published_owner::{checkpoint, next, save_run};
 use super::*;
@@ -1487,3 +1487,51 @@ crate::scenario_table!(
     a_repeated_operator_requeue_keeps_one_preservation_record,
     a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit
 );
+
+#[test]
+fn advanced_sync_base_failure_handoff_requeues_exact_candidate() {
+    let (f, synchronized_head) = advanced_base_handoff_fixture();
+    let prepared = &f.state.pipeline["prepare_branch"];
+    let sync = &f.state.pipeline["sync_base"];
+    let receipt = &f.state.failure_activity_checkpoint.as_ref().unwrap().output;
+    assert_ne!(prepared["base_sha"], sync["base_sha"]);
+    assert_eq!(receipt["target_base_sha"], sync["base_sha"]);
+    assert_eq!(receipt["prepared_base_sha"], prepared["base_sha"]);
+    assert_eq!(receipt["synchronized_base_sha"], sync["base_sha"]);
+    assert_eq!(sync["head_sha"], synchronized_head);
+    let binding = f.inspect();
+    assert_eq!(binding["head_sha"], f.head);
+    assert_eq!(binding["pull_request"], "17");
+    assert_eq!(binding["base_sha"], sync["base_sha"]);
+
+    for (field, value) in [
+        ("target_base_sha", prepared["base_sha"].clone()),
+        ("synchronized_base_sha", prepared["base_sha"].clone()),
+        ("head_sha", json!(synchronized_head)),
+        ("branch", json!("other-branch")),
+        ("pr_number", json!("18")),
+    ] {
+        tamper_receipt(&f, field, value);
+        refused(&f, false, field);
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+    }
+    let mut historical = f.state.clone();
+    let receipt = historical
+        .failure_activity_checkpoint
+        .as_mut()
+        .unwrap()
+        .output
+        .as_object_mut()
+        .unwrap();
+    receipt.remove("prepared_base_sha");
+    receipt.remove("synchronized_base_sha");
+    receipt.insert("target_base_sha".into(), prepared["base_sha"].clone());
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &historical).unwrap();
+    assert_eq!(f.inspect()["base_sha"], sync["base_sha"]);
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
+    let runs = task_run_count(&f);
+    let answer = requeue(&f, false).unwrap();
+    assert_eq!(answer["resumes"]["head_sha"], f.head);
+    assert_eq!(answer["resumes"]["pull_request"], "17");
+    assert_eq!(task_run_count(&f), runs);
+}

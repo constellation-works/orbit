@@ -253,11 +253,15 @@ pub(super) fn escalated_handoff_fixture_with(
     infra: Option<orbit_types::workflow::TransientInfrastructure>,
     mid_handoff: &dyn Fn(&Fixture),
 ) -> (Fixture, String) {
-    escalated_handoff(reviewer, infra, mid_handoff, false)
+    escalated_handoff(reviewer, infra, mid_handoff, false, false)
 }
 
 pub(super) fn failed_sync_handoff_fixture() -> (Fixture, String) {
-    escalated_handoff(None, None, &|_| {}, true)
+    escalated_handoff(None, None, &|_| {}, true, false)
+}
+
+pub(super) fn advanced_base_handoff_fixture() -> (Fixture, String) {
+    escalated_handoff(None, None, &|_| {}, false, true)
 }
 
 fn escalated_handoff(
@@ -265,6 +269,7 @@ fn escalated_handoff(
     infra: Option<orbit_types::workflow::TransientInfrastructure>,
     mid_handoff: &dyn Fn(&Fixture),
     fail_sync: bool,
+    advance_base: bool,
 ) -> (Fixture, String) {
     let mut f = if reviewer.is_some() || fail_sync {
         Fixture::with_policy("before-pr")
@@ -441,6 +446,34 @@ fn escalated_handoff(
         std::fs::write(&gh, healthy).unwrap();
         (7, "pr_open", "pr_open", error, parent)
     } else {
+        let mut validation = validation.clone();
+        let parent = if advance_base {
+            let prepared = f.action(
+                "pr_prepare",
+                json!({"job_run_id":run.run_id,
+                "completed_task_ids":[f.task],"workspace_path":checkout,"base":"main",
+                "base_sync":"remote","authenticate_preparation":true}),
+            );
+            published_owner::checkpoint(&f, &run.run_id, 2, "prepare_branch", prepared.clone());
+            advance_origin_main(&f, "advanced-base.txt");
+            git(&checkout, &["fetch", "-q", "origin", "main"]);
+            let mut input = prepared.clone();
+            input["preparation"] = prepared.clone();
+            input["step_id"] = json!("sync_base");
+            input["job_run_id"] = json!(run.run_id);
+            input["completed_task_ids"] = json!([f.task]);
+            input["workspace_path"] = json!(checkout);
+            let sync = f.action("git_rebase", input);
+            assert_ne!(prepared["base_sha"], sync["base_sha"]);
+            assert_eq!(sync["rewritten"], true);
+            validation["base_sha"] = sync["base_sha"].clone();
+            validation["base_ref"] = sync["base_ref"].clone();
+            let parent = sync["head_sha"].as_str().unwrap().to_string();
+            published_owner::checkpoint(&f, &run.run_id, 3, "sync_base", sync);
+            parent
+        } else {
+            old_head.clone()
+        };
         let error = execute_deterministic_action(
             &orbit_core::test_support::EngineHost::new(&f.runtime),
             "candidate_validate",
@@ -452,7 +485,7 @@ fn escalated_handoff(
         )
         .unwrap_err();
         assert!(error.to_string().contains("required validation"), "{error}");
-        (8, "validate", "candidate_validate", error, old_head.clone())
+        (8, "validate", "candidate_validate", error, parent)
     };
     let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
         .unwrap()

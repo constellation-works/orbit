@@ -17,7 +17,7 @@ use super::super::interrupted_review::review_in_flight;
 use super::super::pr::{close_earlier_task_pull_requests, open_or_reuse_unchecked};
 use super::super::push::push_batch_changes_inner;
 use super::conflict::{
-    blocked_pr_body, conflicts_from_error, pipeline_step, prepared_base_sha, unmerged_paths,
+    blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step, unmerged_paths,
 };
 use super::ownership::{
     ensure_failure_handoff_ownership, prepared_attempt_owns_rebase, preserve_completion_failure,
@@ -433,7 +433,16 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     }
 
     let base = input_string_field(job_input, "base_branch").unwrap_or_else(|| "main".to_string());
-    let target_base_sha = match prepared_base_sha(input) {
+    let prepared_base_sha = checkpoint_base_sha(input, "prepare_branch");
+    // A failed sync can leave diagnostic output, which is not a successful
+    // synchronization checkpoint and must never select the publication base.
+    let synchronized_base_sha = (failed_step_id != "sync_base")
+        .then(|| checkpoint_base_sha(input, "sync_base"))
+        .flatten();
+    let target_base_sha = match synchronized_base_sha
+        .clone()
+        .or_else(|| prepared_base_sha.clone())
+    {
         Some(base_sha) => base_sha,
         None => {
             let sync_mode = base_sync_mode_from_input(job_input)?;
@@ -560,6 +569,8 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         // a recovered rebase moved the candidate's merge base forward.
         "original_base_sha": input_string_field(worktree, "base_sha").unwrap_or(original_base_sha),
         "target_base_sha": target_base_sha,
+        "prepared_base_sha": prepared_base_sha,
+        "synchronized_base_sha": synchronized_base_sha,
         "conflicting_paths": conflicting_paths,
         "committed_files": committed_files,
         "push": pushed,
