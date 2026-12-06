@@ -2,7 +2,7 @@
   "mcpServers": {
     "orbit": {
       "command": "npx",
-      "args": ["-y", "@orbit-tools/cli@0.57.0", "mcp", "serve"]
+      "args": ["-y", "@orbit-tools/cli@0.58.0", "mcp", "serve"]
     }
   }
 }
