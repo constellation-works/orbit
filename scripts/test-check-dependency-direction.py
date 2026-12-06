@@ -38,8 +38,9 @@ GUARD_RUNS_LOCK = threading.Lock()
 # of lists, and `test_deferred_batches_report_as_expected` runs the batches the
 # other cases handed over in few guard runs (see dependency_guard_batches.py).
 DEFERRED = None
-# Bounded wait for the macro-scope fixture compiler (STD-03 §R17, §R22): a
-# stalled rustc must not block the guard assertions or fixture cleanup.
+# Bounded wait for the runtime fixture compilers, macro-scope and always-active
+# alike (STD-03 §R17, §R22): a stalled rustc must not block the guard assertions
+# or fixture cleanup.
 RUSTC_COMPILE_TIMEOUT_SECONDS = 60
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
@@ -527,11 +528,13 @@ class RelativeImportTests(unittest.TestCase):
             self.assertIn("stored/mod.rs:1:pub use crate::assembly::build;", result.stdout)
             self.assertIn("orbit-runtime stored must not name builder", result.stdout)
 
-    def assert_runtime_compiles(self, files):
+    def assert_runtime_compiles(self, files, run=subprocess.run):
         """Check a runtime fixture compiles in production and test configurations.
 
         The sources go to a scratch directory outside the guard's tree, so the
-        check costs no guard run.
+        check costs no guard run. Each compile has the fixture deadline. `run`
+        is injectable so a test can script a stalled compiler: the cases share a
+        thread pool, so patching subprocess.run globally would reach them too.
         """
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -540,12 +543,21 @@ class RelativeImportTests(unittest.TestCase):
             for relative, source in files.items():
                 (crate / relative).parent.mkdir(parents=True, exist_ok=True)
                 (crate / relative).write_text(source)
-            for flags in ((), ("--test",)):
-                compiled = subprocess.run(
-                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                     *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
-                    capture_output=True, text=True,
-                )
+            for mode, flags in (("production", ()), ("test", ("--test",))):
+                try:
+                    compiled = run(
+                        ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                         *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
+                        capture_output=True, text=True, timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
+                    )
+                except subprocess.TimeoutExpired as error:
+                    # subprocess.run kills and reaps the child before raising, so
+                    # the scratch directory cleanup still runs.
+                    self.fail(
+                        f"runtime fixture compile ({mode}) timed out after "
+                        f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
+                        f"stdout={error.stdout!r} stderr={error.stderr!r}"
+                    )
                 self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     def test_runtime_always_active_module_keeps_base_path_beside_builder_alias(self):
@@ -628,6 +640,32 @@ class RelativeImportTests(unittest.TestCase):
             "stored/mod.rs": "pub use crate::foundation::Value;\n",
         })
         self.check_runtime_macro_scope(source, rejected=True)
+
+    def test_runtime_always_active_fixture_compile_is_bounded(self):
+        # Both fixture compiles carry the deadline, and a stalled compiler fails
+        # with a diagnostic once its scratch directory is removed [ORB-33041].
+        source = {"lib.rs": "pub mod stored;\n"}
+        deadlines = []
+
+        def succeed(argv, **kwargs):
+            deadlines.append(kwargs.get("timeout"))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        self.assert_runtime_compiles(source, run=succeed)
+        self.assertEqual(deadlines, [RUSTC_COMPILE_TIMEOUT_SECONDS] * 2)
+
+        compile_dirs = []
+
+        def stall(argv, **kwargs):
+            compile_dirs.append(Path(argv[-1]).parent)
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        with self.assertRaisesRegex(
+                self.failureException,
+                rf"runtime fixture compile \(production\) timed out after {RUSTC_COMPILE_TIMEOUT_SECONDS}s"):
+            self.assert_runtime_compiles(source, run=stall)
+        self.assertEqual(len(compile_dirs), 1)
+        self.assertFalse(compile_dirs[0].exists())
 
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
