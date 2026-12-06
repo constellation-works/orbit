@@ -2,8 +2,8 @@
 title: "Remote Access — Design"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-05
-last_validated: 2026-12-05
+updated_date: 2026-12-06
+last_validated: 2026-12-06
 status: Accepted
 feature: remote-access
 doc_role: design
@@ -22,6 +22,7 @@ related_artifacts: []
 | Concern | Owner |
 |---|---|
 | HTTP listener, UI, API, workspace selection, Web runtime cache | orbit-web |
+| Trusted Tailscale Serve Host and login check (`machine.web.trusted_hosts`, `trusted_logins`) | orbit-web api/origin, state/trusted_hosts |
 | Workspace and checkout registry state | orbit-registry |
 | Registered checkout resolution and runtime construction | orbit-cmd RegisteredRuntimeFactory |
 | Domain runtime and stores | orbit-core |
@@ -43,6 +44,7 @@ Startup:
 2. Local workspace checkouts become dashboard entries. Invalid paths remain visible as inactive entries and are not opened.
 3. With --workspace, the workspace it names becomes the registry default hint once the selector resolves: an active registered name or ws_* ID first, else a checkout path when the value is path-shaped, matched by longest lexical prefix over eligible roots. An unmatched value sets no hint and does not fall back to cwd. Without --workspace, the eligible workspace whose repo root or path override contains cwd becomes the hint when one matches. `Invalid` checkouts are never eligible, and the hint is dropped when its workspace's runtime binding fails at load. The hint is only a preference; the browser's choice is described below.
 4. Orbit Web accepts only `127.0.0.1` and `::1` binds before opening the listener, matching the IP addresses approved by the request Host gate. Other addresses in `127.0.0.0/8` are refused so the announced dashboard URL can pass that gate.
+5. The trusted-host keys `machine.web.trusted_hosts` and `machine.web.trusted_logins` are read on their own, global only. Hosts without logins refuse startup. Neither key changes the bind: a trusted name is admitted by the Host gate, never by a non-loopback listener ([§4 Security](#4-security)).
 
 ### Browser selection
 
@@ -124,11 +126,17 @@ A failure on the private path is reported and never retried over TCP, so a healt
 
 ## 4. Security
 
-The dashboard is an unauthenticated read/write HTTP application. check_bindable_host permits only `127.0.0.1` and `::1`. The request Host gate permits those IPs and `localhost`. The Origin middleware reduces browser cross-site request risk but is forgeable by non-browser clients and is not authentication.
+The dashboard is an unauthenticated read/write HTTP application on its loopback listener. `check_bindable_host` permits only `127.0.0.1` and `::1`, so only local processes and Tailscale Serve reach it. Every API request passes the request gate, which mitigates browser CSRF and DNS rebinding and is not authentication:
 
-Remote confidentiality, server identity, and user authentication are delegated to SSH.
-The local forward is explicitly loopback-bound, but access to that port still
-carries the remote dashboard's existing API authority.
+- **Host.** A loopback authority (`127.0.0.1`, `::1` or `localhost`) is admitted on its own. A name in `machine.web.trusted_hosts`, with no port or port 443, is admitted only when the request carries exactly one `Tailscale-User-Login` and that login is listed in `machine.web.trusted_logins`. Anything else is refused.
+- **Origin.** When Origin is present or the method is unsafe, it must match the admitted Host: a loopback `http` origin for a loopback Host, or exactly `https://<name>` for a trusted one. `Sec-Fetch-Site`, when a browser sends it, must be `same-origin` or `none`.
+
+The shell and assets take the Host check and any supplied Origin, and trusted hosts also enforce Fetch Metadata there. The Origin check is forgeable by non-browser clients and is not authentication.
+
+The two remote paths authenticate differently:
+
+- **SSH local forward.** Remote confidentiality, server identity, and user authentication are delegated to SSH. The local forward is explicitly loopback-bound, but access to that port still carries the remote dashboard's existing API authority.
+- **Trusted Tailscale Serve host.** Serve terminates HTTPS for the tailnet name and forwards to the loopback listener. It strips any client-supplied `Tailscale-User-Login`, sets one only for tailnet users, and sets none for Funnel or tagged-device requests, which the Host gate refuses. The listed-login check is the authentication for this path, and it holds because the bind keeps other network clients out. A local process can forge the header, the same trust the loopback path already extends. A listed login gets whatever the served dashboard grants, including the host forward and operator capability when the dashboard runs with `--operator`. The decision is recorded in [4_decisions.md](./4_decisions.md#admit-trusted-tailscale-serve-hosts).
 
 The host forward extends the serving dashboard's reach to every registered host its SSH identity can reach. An operator session there can act as operator on each of them; without it, only reads are forwarded. Each remote dashboard still applies its own gates.
 
@@ -148,5 +156,6 @@ Operational limitations:
 - [ORB-18488] — added optional browser-session tickets while preserving existing API authority.
 - [ORB-22808] — removed browser sessions and `orbit web open`.
 - [ORB-25377] — extended the proven bind-collision reallocation to the spawn child that reuses the attach port.
+- [ORB-28627] — admitted configured trusted Tailscale Serve hosts with a listed login, behind the Host and Origin gate.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
