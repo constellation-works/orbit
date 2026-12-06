@@ -944,15 +944,14 @@ fn status_is_stable_around_local_midnight() {
 }
 
 fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
+    shift_tick_at(runtime, Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap())
+}
+
+fn shift_tick_at(runtime: &OrbitRuntime, at: DateTime<Utc>) -> ResidentShiftKeeperDecision {
     let core = orbit_core::composition::core_for_command(runtime.clone());
-    let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
-    run_resident_shift_keeper_tick_in_tz_for_test(
-        &core,
-        at_start,
-        &FixedOffset::east_opt(0).unwrap(),
-    )
-    .unwrap()
-    .expect("keeper decision")
+    run_resident_shift_keeper_tick_in_tz_for_test(&core, at, &FixedOffset::east_opt(0).unwrap())
+        .unwrap()
+        .expect("keeper decision")
 }
 
 fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
@@ -2024,7 +2023,12 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
 
     let (_temp, runtime) = keeper_shift_fixture();
-    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+    // The cycle calls below read the real clock, so the shift opens at the real
+    // instant: a 00:00 UTC start makes its deadline tomorrow's start, not a
+    // pinned date that the clock can pass.
+    let now = Utc::now();
+    set_shift_start(&runtime, "00:00");
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick_at(&runtime, now) else {
         panic!("expected an opened shift");
     };
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
