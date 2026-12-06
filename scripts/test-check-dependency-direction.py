@@ -618,6 +618,38 @@ class RelativeImportTests(unittest.TestCase):
         self.check_rows([("stored/mod.rs", "pub use crate::assembly::build;\n")],
                         rejected=True, shared={"lib.rs": gated}, base=runtime)
 
+    def test_runtime_inert_cfg_attr_module_keeps_base_path_and_builder_value(self):
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg_attr(any(), cfg(any()))]\npub mod assembly { pub use crate::base::Binding; }\n"
+            "pub use crate::builder::build as assembly;\npub mod stored;\n"
+        )
+        row = "pub use crate::assembly::Binding;\n"
+        self.assert_runtime_compiles({"lib.rs": source, "stored/mod.rs": row})
+        self.check_rows([("stored/mod.rs", row)], rejected=False, shared={"lib.rs": source}, base=runtime)
+        value = "pub fn call() { crate::assembly(); }\n"
+        self.assert_runtime_compiles({"lib.rs": source, "stored/mod.rs": value})
+        self.check_rows([("stored/mod.rs", value)], rejected=True, shared={"lib.rs": source}, base=runtime)
+
+    def test_runtime_inert_cfg_attr_stringifier_shadows_forwarder(self):
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        call = "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for definition in (
+            "#[cfg_attr(any(), cfg(any()))]\n" + stringifier,
+            "#[cfg_attr(any(), cfg(any()))]\n#[macro_use]\nmod nested {\n" + stringifier + "}\n",
+        ):
+            with self.subTest(definition=definition):
+                source = prelude + forwarder + definition + alias + call
+                self.assert_runtime_compiles({
+                    "lib.rs": source, "stored/mod.rs": "pub use crate::foundation::Value;\n",
+                })
+                self.check_runtime_macro_scope(source, rejected=False)
+
     def test_runtime_cfg_attr_disabled_module_keeps_builder_alias(self):
         # `cfg(all())` beside `cfg_attr(not(test), cfg(any()))` leaves the module
         # absent in production, so the `cfg(not(test))` builder alias stands in
