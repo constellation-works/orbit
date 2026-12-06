@@ -336,17 +336,17 @@ public, a repository maintainer may manually dispatch the
 
 The workflow's only credential is the repository Actions secret
 `MCP_REGISTRY_PAT_TOKEN`. Keep it dedicated to this purpose: it is used only
-for the GitHub membership preflight and the official `mcp-publisher login
-github` exchange. Do not substitute a personal `gh` credential or the
-Homebrew TAP token, and never paste the PAT into workflow inputs or logs.
+for the GitHub membership preflight and the Registry GitHub token exchange.
+Do not substitute a personal `gh` credential or the Homebrew TAP token, and
+never paste the PAT into workflow inputs or logs.
 
 Only those two steps receive the PAT, as a step environment variable. Each
-script unexports it so no child inherits it, then hands it over privately: curl
-reads the Authorization header from stdin, and `mcp-publisher` reads it from
-`MCP_GITHUB_TOKEN`, set for that one `login github` command. The PAT is never a
-process argument. The login exchanges it for a short-lived registry token that
-the publisher stores in its own token file. The publish step runs with no PAT in
-its environment, uses that registry token, and deletes the file afterwards.
+script unexports it so no child inherits it. Curl reads the membership
+Authorization header and the Registry exchange JSON body from stdin; the PAT
+never appears in a child environment or process argument. The exchange returns
+a short-lived Registry token, which the workflow saves in the pinned
+publisher's private token-file format. The publish step runs with no PAT in its
+environment, uses that token, and deletes the file afterwards.
 `scripts/test-mcp-registry-publish-workflow.sh` checks this handoff offline with
 synthetic credentials; run it after any edit to the workflow.
 
