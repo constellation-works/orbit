@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 last_validated: 2026-11-16
 status: Draft
 feature: distributed-drain
@@ -68,9 +68,10 @@ serialization boundary. Pre-checking outside the transaction is insufficient.
 **Substrate (live, [ORB-12528]).** `orbit-store`'s task/reservation commit boundary publishes a
 task transition, its history, a reservation and dependent coordination rows as one durable
 decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Every runtime
-constructor uses `compose::workspace_coordinated_backends`. The internal owner admission API builds
-immutable receipts and claim lock surfaces on that journal and shares its ordering with readiness
-reporting; a host admission lock serializes cross-workspace dependency checks.
+constructor uses `CoordinatedWorkspaceBackends::workspace_coordinated_backends`. The internal owner
+admission API builds immutable receipts and claim lock surfaces on that journal and shares
+its ordering with readiness reporting; a host admission lock serializes cross-workspace
+dependency checks.
 
 **Request identity.** A caller durably allocates a `request_id` before each pull, scoped to the
 owner workspace and runtime execution-machine namespace. A retry with the same input returns the
