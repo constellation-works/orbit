@@ -16,27 +16,15 @@ pub(super) fn duration_from_minutes(minutes: u64, field: &str) -> Result<Duratio
 
 pub(super) fn skipped(routine: &LoadedRoutine, reason: &str) -> RoutineSweepReport {
     RoutineSweepReport {
-        routine: routine.definition.name.clone(),
-        source: routine.source_workspace.clone(),
-        origin: routine.origin.as_str(),
-        action: "skipped",
         reason: Some(reason.to_string()),
-        slot: None,
-        run_id: None,
-        batch: Vec::new(),
+        ..action(routine, "skipped")
     }
 }
 
 pub(super) fn failure_report(routine: &LoadedRoutine, reason: String) -> RoutineSweepReport {
     RoutineSweepReport {
-        routine: routine.definition.name.clone(),
-        source: routine.source_workspace.clone(),
-        origin: routine.origin.as_str(),
-        action: "error",
         reason: Some(reason),
-        slot: None,
-        run_id: None,
-        batch: Vec::new(),
+        ..action(routine, "error")
     }
 }
 
