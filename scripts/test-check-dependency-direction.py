@@ -459,6 +459,18 @@ class RelativeImportTests(unittest.TestCase):
                 self.check_runtime_macro_scope(
                     prelude + forwarder + f"#[macro_use]\nmod nested {{\n    {stringifier}}}\n" + alias + call
                     + "pub mod stored;\n", rejected=False)
+            with self.subTest(case="inner cfg-disabled macro_use module keeps forwarder", delimiter=opening):
+                # The disabling attribute sits inside the body, after the brace,
+                # so the outer `#[macro_use]` declaration is unconditional [ORB-33056].
+                inner = stringifier.replace("macro_rules!", "#[cfg(all())]\n    macro_rules!")
+                for gate in ("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]"):
+                    self.check_runtime_macro_scope(
+                        prelude + forwarder + f"#[macro_use]\nmod nested {{\n    {gate}\n    {inner}}}\n" + call
+                        + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="inner cfg-enabled macro_use module shadows forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"#[macro_use]\nmod nested {{\n    #![cfg(all())]\n    {stringifier}}}\n"
+                    + alias + call + "pub mod stored;\n", rejected=False)
 
     def test_runtime_item_macro_composed_cfg_module_shadowing(self):
         prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"

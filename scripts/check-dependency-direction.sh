@@ -2837,6 +2837,26 @@ bindings = []
 root_modules = set()
 
 
+def cfg_attribute_gates(attribute):
+    # `attribute` holds the tokens between `[` and `]`. Returns True when the
+    # attribute can make its item absent from some configuration.
+    always_present = (
+        ["cfg", "(", "all", "(", ")", ")"],
+        ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
+    )
+    if attribute[:2] == ["cfg", "("]:
+        return attribute not in always_present
+    # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the predicate
+    # holds, so an item with any non-trivial inner cfg is absent from some
+    # configuration, even beside a literal always-present cfg.
+    return attribute[:2] == ["cfg_attr", "("] and any(
+        attribute[at:at + 2] == ["cfg", "("]
+        and not any(
+            attribute[at:at + len(gate)] == gate for gate in always_present
+        )
+        for at in range(2, len(attribute)))
+
+
 def cfg_gates_module(index):
     # A cfg attribute makes the declaration conditional: it is absent from at
     # least one configuration, such as `cfg(any())` everywhere or `cfg(test)`
@@ -2846,10 +2866,6 @@ def cfg_gates_module(index):
     # and `cfg(not(any()))` hold in every configuration, so the module is always
     # declared and keeps
     # the type namespace of a same-named value alias [ORB-33008].
-    always_present = (
-        ["cfg", "(", "all", "(", ")", ")"],
-        ["cfg", "(", "not", "(", "any", "(", ")", ")", ")"],
-    )
     item_start = index
     if item_start and tokens[item_start - 1] == ")":
         depth = 0
@@ -2879,18 +2895,33 @@ def cfg_gates_module(index):
                     break
         if opening is None or opening == 0 or tokens[opening - 1] != "#":
             break
-        attribute = tokens[opening + 1:end]
-        if attribute[:2] == ["cfg", "("] and attribute not in always_present:
-            return True
-        # `cfg_attr(<predicate>, cfg(<inner>))` adds a cfg whenever the
-        # predicate holds, so an item with any non-trivial inner cfg is absent
-        # from some configuration, even beside a literal `cfg(all())`.
-        if attribute[:2] == ["cfg_attr", "("] and any(
-                attribute[at:at + 2] == ["cfg", "("]
-                and not any(attribute[at:at + len(gate)] == gate for gate in always_present)
-                for at in range(2, len(attribute))):
+        if cfg_attribute_gates(tokens[opening + 1:end]):
             return True
         item_start = opening - 1
+    return False
+
+
+def inner_cfg_gates_body(opening):
+    # Inner attributes at the start of a module body configure the module
+    # itself, so `mod name { #![cfg(any())] ... }` is absent from some
+    # configuration just as an outer cfg on the declaration would be.
+    cursor = opening + 1
+    while tokens[cursor:cursor + 3] == ["#", "!", "["]:
+        depth = 0
+        end = None
+        for position in range(cursor + 2, len(tokens)):
+            if tokens[position] == "[":
+                depth += 1
+            elif tokens[position] == "]":
+                depth -= 1
+                if depth == 0:
+                    end = position
+                    break
+        if end is None:
+            return False
+        if cfg_attribute_gates(tokens[cursor + 3:end]):
+            return True
+        cursor = end + 1
     return False
 
 
@@ -2992,8 +3023,9 @@ for position, value in enumerate(tokens):
 # A `#[cfg(...)]` definition may be absent from some configuration, such as
 # `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
 # non-forwarder definition does not shadow it. The same holds for a definition
-# inside a cfg-gated `#[macro_use]` module: the whole module may be absent, so
-# its non-forwarder macros never shadow, however they are gated themselves.
+# inside a `#[macro_use]` module whose declaration or body is gated, by an outer
+# attribute or a leading inner `#![cfg]`: the whole module may be absent, so its
+# non-forwarder macros never shadow, however they are gated themselves.
 item_macros = set()
 visible_scopes = []
 gated_scopes = []
@@ -3042,7 +3074,8 @@ while index < len(tokens):
     if value in ("{", "(", "["):
         depth += 1
         visible_scopes.append(value == "{" and is_macro_use_module(index))
-        gated_scopes.append(visible_scopes[-1] and cfg_gates_module(index - 2))
+        gated_scopes.append(visible_scopes[-1] and (
+            cfg_gates_module(index - 2) or inner_cfg_gates_body(index)))
     elif value in ("}", ")", "]"):
         depth = max(0, depth - 1)
         if visible_scopes:
