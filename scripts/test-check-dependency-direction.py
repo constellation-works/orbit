@@ -277,15 +277,15 @@ class RelativeImportTests(unittest.TestCase):
         runtime = self.root / "crates/orbit-runtime/src"
         source = (
             "pub mod base { pub struct Binding; }\n"
-            "pub mod builder { pub fn build() {} }\n"
-            "pub mod assembly { pub use crate::base::Binding; }\n"
+            "pub mod builder { pub fn build<T>() {} }\n"
+            "pub mod assembly { pub use crate::base::Binding; pub fn owned<T>() {} }\n"
             "pub use crate::builder::build as assembly;\n"
             "pub use crate::assembly::Binding as OwnedBinding;\n"
-            '#[path = "stored/probe.rs"]\npub mod stored;\n'
+            "pub mod stored;\n"
         )
         with self.fixture_files(runtime, {
             "lib.rs": source,
-            "stored/probe.rs": "pub use crate::assembly::Binding;\n",
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
         }):
             compiled = subprocess.run(
                 ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
@@ -301,6 +301,37 @@ class RelativeImportTests(unittest.TestCase):
             "stored/relative.rs": "use super::super::assembly::Binding;\n",
             "host/chained.rs": "use crate::OwnedBinding;\n",
         }, rejected=False, base=runtime)
+
+        # These calls compile with the value alias and module sharing a name.
+        # The public guard must flag only calls to the alias: a path continuing
+        # through the same-named module, including a glob, remains allowed.
+        turbofish = (
+            "pub fn generic_paths() {\n"
+            "    crate::assembly::<u8>();\n"
+            "    super::assembly::<u8>();\n"
+            "    crate::assembly::owned::<u8>();\n"
+            "    super::assembly::owned::<u8>();\n"
+            "}\n"
+            "use crate::assembly::*;\n"
+        )
+        with self.fixture_files(runtime, {"lib.rs": source, "stored/mod.rs": turbofish}):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            expected = {
+                f"{runtime / 'stored/mod.rs'}:2:    crate::assembly::<u8>();",
+                f"{runtime / 'stored/mod.rs'}:3:    super::assembly::<u8>();",
+            }
+            self.assertCountEqual(result.stdout.splitlines(), expected | {
+                "orbit-runtime stored must not name builder or its crate-root re-exports",
+            }, result.stdout)
+
         self.check_rejected_exact_rows(runtime, [
             (f"{layer}/value_{index}.rs", path, 1)
             for index, (layer, path) in enumerate((
