@@ -2,9 +2,10 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::pr_auto_fix_pushes;
 use serde_json::Value;
 
-use super::{admission, ledger};
+use super::admission;
 use crate::context::RunLifecycle;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::retry_lineage::repair_ledger_runs;
 
 /// Nested `failed_step_input` field the conflict-recovery provider compares
 /// to `git rev-parse ORIG_HEAD`.
@@ -45,7 +46,7 @@ pub(crate) fn recovery_published_head(
     pr_number: &str,
     published_head: &str,
 ) -> Result<String, OrbitError> {
-    let ledger_runs = ledger::repair_ledger_runs(host, run_id)?;
+    let ledger_runs = repair_ledger_runs(host, run_id)?;
     let history = host.get_task_history(task_id)?;
     let mut head = published_head.to_string();
     for push in pr_auto_fix_pushes(&history, pr_number) {

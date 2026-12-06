@@ -107,10 +107,12 @@ impl AttentionFilter {
             candidate_read,
         })
     }
+
     /// Whether `kind`'s source is read.
     pub fn selected(&self, kind: AttentionKind) -> bool {
         self.kinds.contains(&kind)
     }
+
     /// Whether a derived item passes every item filter (AND across, OR within).
     pub fn matches(&self, item: &AttentionItem) -> bool {
         if !self.selected(item.kind)

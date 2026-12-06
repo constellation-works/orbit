@@ -1,7 +1,7 @@
 //! The config app: `orbit config` CLI commands and the dashboard's Config tab
 //! reads and writes.
 //!
-//! Tier: composing. Names: task, review, auto_task.
+//! Tier: composing. Names: task, review, auto_task, resident.
 
 mod dashboard;
 
@@ -12,6 +12,8 @@ mod provenance;
 mod purpose;
 
 mod read;
+
+mod resident;
 
 mod row;
 
@@ -38,7 +40,8 @@ pub use write::{ConfigUnsetRefusal, ConfigWriteInit, ConfigWriteOutcome, Guarded
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use write::{
-    delete_crew, set_crew, set_key, set_key_literal, unset_key, unset_key_preserving_effective,
+    delete_crew, set_crew, set_key, set_key_for_caller, set_key_literal,
+    set_key_literal_for_caller, unset_key, unset_key_for_caller, unset_key_preserving_effective,
 };
 
 /// One configuration command, shared by the CLI and dashboard surfaces.
@@ -84,6 +87,9 @@ pub enum Command {
     },
     /// Apply one authorized, audited dashboard configuration write.
     DashboardWrite(DashboardConfigWrite),
+    /// Set one key for a resident holding the `config` right, as
+    /// `orbit.config.set` input.
+    ResidentSet(Value),
 }
 
 /// What a configuration command produced, before the caller renders it.
@@ -108,6 +114,8 @@ pub enum Outcome {
     View(Value),
     /// Applied or refused dashboard configuration write.
     DashboardWritten(DashboardConfigWriteResult),
+    /// A resident's applied write.
+    ResidentSet(Value),
 }
 
 struct ConfigApp;
@@ -127,6 +135,7 @@ impl App for ConfigApp {
             Command::EffectiveView => "effective-view",
             Command::FileView { .. } => "file-view",
             Command::DashboardWrite(write) => return write.operation(),
+            Command::ResidentSet(_) => "resident-set",
         };
         Operation::command("config", subcommand).target(Some("config"), None)
     }
@@ -142,7 +151,9 @@ impl App for ConfigApp {
                 scope,
                 init,
             } => {
-                let outcome = write::set_key_literal(runtime, &key, &value, scope, init)?;
+                let caller = caller_for_core(core);
+                let outcome =
+                    write::set_key_literal_for_caller(core, &caller, &key, &value, scope, init)?;
                 Outcome::SetLiteral {
                     outcome,
                     global_root: runtime.global_root(),
@@ -155,6 +166,7 @@ impl App for ConfigApp {
             Command::DashboardWrite(write) => {
                 Outcome::DashboardWritten(dashboard::write(core, write)?)
             }
+            Command::ResidentSet(input) => Outcome::ResidentSet(resident::set(core, &input)?),
         })
     }
 
@@ -170,4 +182,18 @@ impl App for ConfigApp {
 /// Authorize, audit and run one configuration command.
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<ConfigApp>(core, command)
+}
+
+fn caller_for_core(core: &Core) -> super::resident::ResidentGrantCaller {
+    let mut caller = super::resident::ResidentGrantCaller::default();
+    match core.caller() {
+        super::exec::Caller::CommandLine => {}
+        super::exec::Caller::Session(_) => {
+            caller.session.origin_session_id = Some("dashboard".to_string());
+        }
+        super::exec::Caller::Tool => {
+            caller.session.origin_session_id = Some("tool".to_string());
+        }
+    }
+    caller
 }

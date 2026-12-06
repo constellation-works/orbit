@@ -73,7 +73,7 @@ pub struct WitnessedProgramGrant {
     pub plugin: String,
     /// Declared program name → the canonical path recorded at consent, or why
     /// the host could not verify the grant for this call.
-    pub programs: Result<std::collections::BTreeMap<String, PathBuf>, String>,
+    pub programs: Result<crate::plugin::PluginProgramGrants, String>,
 }
 
 /// The wall-clock budget a managed activity grants `proc.spawn`.

@@ -38,7 +38,6 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         | "orbit.friction.show"
         | "orbit.friction.stats"
         | "orbit.friction.tags"
-        | "orbit.memory.show"
         | "orbit.notice.list"
         | "orbit.notice.show"
         | "orbit.evolution.list"
@@ -62,7 +61,6 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         | "orbit.decision.raise"
         | "orbit.friction.add"
         | "orbit.evolution.add"
-        | "orbit.memory.propose"
         | "orbit.task.add" => A::additive(false),
 
         // Edits that set the fields given and touch nothing else.
@@ -89,10 +87,11 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         // Pause, stop and takeover stop a resident firing; each call writes
         // another history entry.
         "orbit.resident.control" => A::destructive(false),
+        // Overwrites the key; repeating the call finds the old value changed.
+        "orbit.config.set" => A::destructive(false),
         "orbit.task.artifact.put" => A::destructive(true),
         // Replaces a memory space's files with a new revision; each call
         // appends another revision.
-        "orbit.memory.write" => A::destructive(false),
         "orbit.task.review_reset" => A::destructive(false),
         // Supersedes a recorded escalation; with `discard_candidate` it also
         // closes the published pull request.
@@ -109,6 +108,7 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         | "orbit.task.reconcile_review"
         | "orbit.task.resume_delivery"
         | "orbit.pipeline.invoke"
+        | "orbit.pipeline.cancel"
         | "orbit.workflow.auto"
         | "orbit.routine.control"
         | "orbit.command.exec"

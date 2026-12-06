@@ -488,6 +488,13 @@ impl_test_host! {
 
 impl_test_host! {
     impl ReviewGate for DeliveryHost {
+        fn owner_publication_binding(
+            &self,
+            _run_id: &str,
+        ) -> Res<Option<orbit_types::workflow::SourceRepairBinding>> {
+            Ok(locked(&self.publication_binding).clone())
+        }
+
         fn admit_pr_auto_fix(&self, request: &PrAutoFixRequest) -> Res<PrAutoFixAdmission> {
             let history = self.history(TASK_ID);
             let attempts = pr_auto_fix_attempts(&history, &request.pr_number);

@@ -361,6 +361,19 @@ pub enum RegisteredTaskResolution {
 /// log is corrupt or unreadable.
 pub type TaskHistoryReadOutcome = Result<Option<Vec<TaskHistoryEntry>>, orbit_common::OrbitError>;
 
+/// Result of observing settled task histories without entering the commit
+/// boundary or recovering an interrupted commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ObservedTaskHistories {
+    /// The partition and every requested bundle were settled; each slot
+    /// corresponds by position to the requested task IDs (`Some` when the
+    /// task exists, `None` if it was deleted before its log was read).
+    Settled(Vec<Option<Vec<TaskHistoryEntry>>>),
+    /// A commit or incomplete bundle write is pending recovery, so settled
+    /// history coverage is incomplete and was left untouched.
+    Pending,
+}
+
 /// Shared canonical ordering for snapshot selection and generated-index reads.
 pub(crate) fn sort_task_created_desc_id_asc<T>(
     items: &mut [T],

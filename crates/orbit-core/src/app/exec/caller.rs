@@ -55,6 +55,11 @@ pub(crate) enum Caller {
 }
 
 impl Caller {
+    /// The dashboard's startup grant, without consulting process authority.
+    pub(crate) fn is_dashboard_operator(self) -> bool {
+        matches!(self, Self::Session(Session { operator: true }))
+    }
+
     /// The capabilities a governed requirement is decided against: the
     /// session's own for a session, the process environment's otherwise.
     pub(super) fn capabilities(self, core: &Core) -> CallerCapabilities {

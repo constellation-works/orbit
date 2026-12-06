@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-policy: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-29
+last_validated: 2026-12-05
 tags: [architecture, orbit-policy]
 ---
 
@@ -9,7 +9,7 @@ tags: [architecture, orbit-policy]
 
 ## What it owns
 
-Filesystem-profile policy: resolves `FsProfile` and evaluates deny-read/deny-modify rules.
+Filesystem-profile policy: evaluates deny-read/deny-modify rules for a profile and path. Profile resolution is part of `PolicyDef` in `orbit-types`.
 
 ## Main modules and types
 

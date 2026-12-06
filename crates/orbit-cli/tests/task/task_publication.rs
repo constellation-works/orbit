@@ -12,10 +12,15 @@ use std::path::Path;
 use tempfile::tempdir;
 
 const SOURCE_REMOTE: &str = "ssh://source.test/orbit.git";
+
 const PUBLICATION_REMOTE: &str = "ssh://publication.test/orbit-tasks.git";
+
 const PUBLICATION_ID: &str = "pub_network_free_e2e";
+
 const LOGICAL_WORKSPACE_ID: &str = "ws_orbit";
+
 const RUNTIME_WORKSPACE_ID: &str = "ws_orbit-5c61b3";
+
 const RECOVERY_RUNTIME_WORKSPACE_ID: &str = "ws_orbit-recovery";
 
 #[derive(Debug, PartialEq, Eq)]

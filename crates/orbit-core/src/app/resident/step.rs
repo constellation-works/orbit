@@ -33,6 +33,15 @@ use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 /// How long a cycle's lease lasts: the agent step's budget plus margin.
 pub const RESIDENT_CYCLE_LEASE_MINUTES: i64 = 40;
 
+/// The resident history event a cycle records for its run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResidentCycleEvent {
+    /// A provider was launched for the run's live cycle.
+    ModelLaunched,
+    /// The run's continuity was rebuilt for its cycle.
+    ContinuityRebuilt,
+}
+
 /// The cycle agent runs the mandate's crew, an explicit activity crew, while
 /// the run was admitted with the assignment task's own `crew` field. Record
 /// the crew that runs, so the run's Resolved Run Crew and recorded model
@@ -57,10 +66,19 @@ pub fn begin_resident_cycle(
 ) -> Result<Value, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let task_id = resident_cycle_mandate_of_run(rt, run_id)?;
+    // Finish a committed seat resume or pause before the mandate history is
+    // read. When the seat publication still cannot land, this returns the
+    // error and no cycle starts. A seat that remains paused does not admit
+    // a cycle even if an earlier resume already marked the mandate active.
+    let seats = super::seat::ResidentSeats(rt);
+    seats.recover_seat_control_for_task(&task_id)?;
     let task = task::get_task(rt, &task_id)?;
     let history = task::get_task_history(rt, &task_id)?;
     let view = super::read::resident_view(rt, task.clone(), &history)?;
     let state = view.state().0;
+    if state == ResidentMandateState::Active && seats.task_seat_is_paused(&task_id)? {
+        return Ok(skipped(&task_id, "seat_paused"));
+    }
     if state != ResidentMandateState::Active {
         return skip_inactive_resident_mandate(rt, &task_id, state, &history, now);
     }
@@ -79,7 +97,7 @@ pub fn begin_resident_cycle(
     }
     let due = super::due::resident_due(rt, &task, mandate.clone(), &history, now)?;
     if let Some(skip) =
-        try_skip_resident_cycle_before_start(rt, &task_id, run_id, live.as_ref(), &due)?
+        try_skip_resident_cycle_before_start(rt, &task_id, run_id, live.as_ref(), &due, now)?
     {
         return Ok(skip);
     }
@@ -87,6 +105,10 @@ pub fn begin_resident_cycle(
     record_resident_cycle_run_crew(rt, run_id, &mandate)?;
     let worktree_removal_error =
         recover_dead_resident_cycle(rt, &task_id, run_id, due.dead_cycle.as_ref())?;
+    seats.recover_seat_control_for_task(&task_id)?;
+    if seats.task_seat_is_paused(&task_id)? {
+        return Ok(skipped(&task_id, "seat_paused"));
+    }
     let grant = publish_and_grant_resident_cycle(
         rt,
         &task_id,
@@ -96,6 +118,7 @@ pub fn begin_resident_cycle(
         live.as_ref(),
         now,
     )?;
+    super::ConsensusLeader(rt).cycle_started(&task_id, &mandate, now)?;
     if may_skip && grant.reasons == ["heartbeat"] {
         return record_unchanged_heartbeat_skip(rt, &task_id, run_id, &mandate, &grant, now);
     }
@@ -163,12 +186,13 @@ fn try_skip_resident_cycle_before_start(
     run_id: &str,
     live: Option<&ResidentLiveCycle>,
     due: &ResidentDue,
+    now: DateTime<Utc>,
 ) -> Result<Option<Value>, OrbitError> {
     // A `handoff` checkpoint whose finalize never ran (the agent step
     // failed after writing it) or whose move was refused: it ends the
     // cycles, so settle it instead of starting another one.
     if (live.is_none() || due.dead_cycle.is_some())
-        && let Some(handoff) = super::assignment::settle_resident_handoff(rt, task_id)?
+        && let Some(handoff) = super::assignment::settle_resident_handoff(rt, task_id, now)?
     {
         let mut worktree_removal_error = None;
         if let Some(dead) = &due.dead_cycle {
@@ -436,29 +460,41 @@ pub(crate) fn crew_supports_continuity(rt: &OrbitRuntime, crew_name: &str) -> bo
         })
 }
 
-/// Record that `run_id`'s resident cycle fell back from an expired or
-/// unresumable conversation reference to `continuity: rebuilt`.
-pub fn record_resident_continuity_rebuilt_for_run(
+/// Record either a provider launch or a continuity rebuild for a resident run.
+pub fn record_resident_cycle_event_for_run(
     rt: &OrbitRuntime,
     run_id: &str,
+    event: ResidentCycleEvent,
 ) -> Result<(), OrbitError> {
-    let Ok(task_id) = resident_cycle_mandate_of_run(rt, run_id) else {
-        return Ok(());
+    let task_id = match resident_cycle_mandate_of_run(rt, run_id) {
+        Ok(task_id) => task_id,
+        Err(error) if event == ResidentCycleEvent::ModelLaunched => return Err(error),
+        Err(_) => return Ok(()),
     };
     let history = task::get_task_history(rt, &task_id)?;
-    let cycle = live_cycle_from_history(&history)?
-        .filter(|live| live.run_id == run_id)
-        .map(|live| live.cycle)
-        .unwrap_or_else(|| resident_cycle_id(run_id));
-    if !super::due::continuity_rebuilt(&history, &cycle) {
-        append_resident_history(
-            rt,
-            &task_id,
-            orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT,
-            cycle,
-        )?;
+    let live = live_cycle_from_history(&history)?.filter(|live| live.run_id == run_id);
+    match event {
+        ResidentCycleEvent::ModelLaunched => {
+            let live = live.ok_or_else(|| {
+                OrbitError::Execution("resident cycle no longer holds its lease".into())
+            })?;
+            append_resident_history(rt, &task_id, "resident_model_launched", live.cycle)
+        }
+        ResidentCycleEvent::ContinuityRebuilt => {
+            let cycle = live
+                .map(|live| live.cycle)
+                .unwrap_or_else(|| resident_cycle_id(run_id));
+            if !super::due::continuity_rebuilt(&history, &cycle) {
+                append_resident_history(
+                    rt,
+                    &task_id,
+                    orbit_types::workflow::RESIDENT_CONTINUITY_REBUILT_EVENT,
+                    cycle,
+                )?;
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 /// The brief a cycle's agent reads, in the checkpoint contract's order.
@@ -542,8 +578,52 @@ fn resident_brief(
         .as_deref()
         .map(|dead| action_rows(history, dead))
         .unwrap_or_default();
-    let open_requests =
+    let mut open_requests =
         resident_open_requests(rt, task_id, mandate, real.last().copied(), &comments)?;
+    if let Some(seat) = &mandate.seat {
+        super::ConsensusReader(rt).add_to_brief(seat, &mut open_requests)?;
+    }
+    let mut shift_handoff = None;
+    if mandate.seat.is_some() {
+        let assignment = task::get_task(rt, task_id)?;
+        if let Some(previous) = super::shift_handoff::ShiftHandoffs(rt)
+            .previous_shift(&assignment, mandate.seat.as_deref())?
+        {
+            if since.is_none() {
+                let inherited = previous.acted_on();
+                let watched_tasks: Vec<_> =
+                    super::due::resident_wake_tasks(rt, mandate, None, None, &inherited)?
+                        .into_iter()
+                        .map(|(task, _)| task.id)
+                        .filter(|id| inherited.contains(&id.as_str()))
+                        .collect();
+                let checkpoint = previous.checkpoint();
+                let requests: Vec<_> = previous
+                    .requests
+                    .iter()
+                    .map(|request| &request.brief)
+                    .collect();
+                shift_handoff = Some(json!({
+                    "mandate": previous.assignment.id,
+                    "at": previous.at,
+                    "notes": checkpoint.map(|checkpoint| &checkpoint.notes),
+                    "execution_summary": previous.assignment.execution_summary,
+                    "next_wake": checkpoint.map(|checkpoint| &checkpoint.next_wake),
+                    "watched_tasks": watched_tasks,
+                    "requests": requests,
+                }));
+            } else {
+                for request in previous.requests {
+                    if !open_requests
+                        .iter()
+                        .any(|entry| entry["id"] == request.brief["id"])
+                    {
+                        open_requests.push(request.brief);
+                    }
+                }
+            }
+        }
+    }
     let resolved_notices;
     let in_scope_notices = match notices {
         Some(notices) => notices,
@@ -565,7 +645,7 @@ fn resident_brief(
             })
         })
         .collect();
-    Ok(json!({
+    let mut brief = json!({
         "task_id": task_id,
         "cycle_count": 1,
         // The managed worktree the cycle's agent launches in. Null when
@@ -575,6 +655,8 @@ fn resident_brief(
         // or the directory is not one this run can prove it created.
         "workspace_path": worktree.map(|path| path.display().to_string()),
         "cycle": grant.cycle,
+        "seat": mandate.seat,
+        "seats": rt.current_resident_seats().seats.into_keys().collect::<Vec<_>>(),
         "crew": mandate.crew,
         "continuity": continuity,
         "conversation_ref": conversation_ref,
@@ -595,7 +677,12 @@ fn resident_brief(
         "notices": notice_entries,
         "recovery_of": grant.recovery_of,
         "recovered_actions": recovered,
-    }))
+    });
+    if let Some(shift_handoff) = shift_handoff {
+        brief["shift_handoff"] = shift_handoff;
+    }
+    super::BlindSeats(rt).project_consensus(&mut brief);
+    Ok(brief)
 }
 
 pub(super) fn resident_open_requests(
@@ -743,6 +830,7 @@ pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, O
         "unknown: the cycle ended without a valid checkpoint",
         None,
     )?;
+    super::ConsensusLeader(rt).cycle_finished(&task_id, &live.cycle)?;
     super::cycle::clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
     // Best-effort: without it the next due check compares against what
     // observe saw, so the cycle's own actions may wake it once more.
@@ -755,7 +843,7 @@ pub fn finish_resident_cycle(rt: &OrbitRuntime, run_id: &str) -> Result<Value, O
         );
     }
     // The agent handed off, or the mandate was stopped while this cycle ran.
-    let handoff = match super::assignment::settle_resident_handoff(rt, &task_id)? {
+    let handoff = match super::assignment::settle_resident_handoff(rt, &task_id, Utc::now())? {
         Some(handoff) => handoff,
         None => super::control::hand_off_stopped_resident(rt, &task_id)?,
     };

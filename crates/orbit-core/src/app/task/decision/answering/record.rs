@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
+use super::fresh::{admit_derived_answer, evaluate_derived_answer};
 use super::resident::resident_triage_refusal;
 use super::{
     CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, PluginApplyCall, decision_comment,
@@ -27,6 +28,8 @@ use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::handoff_landing::admit_handoff_landing;
+use crate::app::task::decision::listing::find_decision_request;
+use crate::app::task::decision::query::local_task_decision_requests;
 use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::PilotAdmissionHold;
 use crate::app::task::{
@@ -200,17 +203,40 @@ pub(super) fn answer_decision_request_admitted(
             format!("no decision request `{request_id}` in this workspace"),
         )
     };
-    // The workspace scan only locates the request's task. Its state,
+    // The local lookup only locates the request's task. Its state,
     // binding, expiry and allowed answers are judged again below on a
     // fresh read under that task's write lock, which the gate's effect
     // and the `decision_answered` record share: a task edit that lands
     // after this lookup supersedes the request before anything applies.
-    // A landing answer is judged under that lock but merges with it
-    // released: it is judged again under the lock just before the merge,
-    // and its completion write takes the lock again.
-    let task_id = get_decision_request(rt, request_id)?
-        .ok_or_else(not_found)?
-        .task_id;
+    // A landing answer merges with the lock released: its refreshed-head
+    // review, which may fetch, is judged before the admission lock and again
+    // before the pre-merge fence. Each lock only re-checks local inputs, and
+    // the completion write takes the lock again after the merge.
+    let (task_id, _) = find_decision_request(rt, request_id, None, false)?.ok_or_else(not_found)?;
+    // An answer derived from candidate, review or forge evidence is judged
+    // eligible from fresh evidence now, with no lock held, whatever the
+    // caller last saw; the lock below admits it only on unchanged inputs.
+    let derived = evaluate_derived_answer(rt, &task_id, request_id, answer_id)?;
+    // The landing review, including any refreshed-head fetch, is captured
+    // before the lock. The checkpoint below can still change local records;
+    // the lock re-checks them and does not fetch.
+    let landing_review = match derived.as_ref() {
+        Some(derived)
+            if derived
+                .answer
+                .option
+                .as_ref()
+                .is_some_and(|option| option.action == Some(DecisionAction::Land)) =>
+        {
+            Some({
+                let task = task::get_task(rt, &task_id)?;
+                let head = task::handoff_receipt(rt, &task)?.map(|receipt| receipt.head_sha);
+                crate::app::port::TaskReview(rt)
+                    .prepare_handoff_landing_review(&task, head.as_deref())?
+            })
+        }
+        _ => None,
+    };
     #[cfg(feature = "test-support")]
     answer_checkpoint::notify();
     let note = note
@@ -244,10 +270,13 @@ pub(super) fn answer_decision_request_admitted(
     rt.stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
-            let request = get_task_decision_requests(rt, &task_id)?
-                .into_iter()
-                .find(|candidate| candidate.id == request_id)
-                .ok_or_else(not_found)?;
+            // Local records only. A landing review's fetch already ran; this
+            // lock re-checks the receipt head, certificate identity and digest.
+            let local = local_task_decision_requests(rt, &task_id)?;
+            let inputs = local.inputs.clone();
+            let request =
+                admit_derived_answer(local, &task_id, request_id, answer_id, derived.as_ref())?
+                    .ok_or_else(not_found)?;
             ensure_request_answerable(&request, answer_id)?;
             admit(&request)?;
             let chosen_option = request
@@ -257,8 +286,16 @@ pub(super) fn answer_decision_request_admitted(
                 .and_then(|answer| answer.option.as_ref());
             if chosen_option.is_some_and(|option| option.action == Some(DecisionAction::Land)) {
                 // Judge every local refusal now; the forge calls and the
-                // merge run once this lock is released.
-                landing = Some(admit_handoff_landing(rt, &request, answer_id)?);
+                // merge run once this lock is released. The refreshed-head
+                // fetch already ran; `review` is that judgement.
+                let Some(review) = landing_review.as_ref() else {
+                    return Err(crate::app::task::decision::handoff_landing::handoff_answer_refused(
+                        "required pre-landing review has not settled for this candidate; requeue it",
+                    ));
+                };
+                landing = Some(admit_handoff_landing(
+                    rt, &request, answer_id, inputs, review,
+                )?);
                 return Ok(());
             }
             // A blocked task's reject option commits its status and this
@@ -300,7 +337,8 @@ pub(super) fn answer_decision_request_admitted(
             if effects.requirements_rewritten {
                 super::option::request_pilot_after_decision_rewrite(rt, &task_id, &actor_label);
             }
-            answered = get_task_decision_requests(rt, &task_id)?
+            answered = local_task_decision_requests(rt, &task_id)?
+                .requests
                 .into_iter()
                 .find(|candidate| candidate.id == request.id);
             Ok(())
@@ -609,6 +647,14 @@ fn apply_decision_answer(
                 answer_id,
                 actor_label,
                 via,
+            )?;
+            Ok(DecisionAnswerEffects::default())
+        }
+        DecisionGate::ConsensusCall => {
+            crate::app::port::TaskResident(rt).apply_consensus_call_decision_answer(
+                request,
+                answer_id,
+                actor_label,
             )?;
             Ok(DecisionAnswerEffects::default())
         }

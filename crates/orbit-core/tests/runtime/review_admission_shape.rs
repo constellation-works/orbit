@@ -328,10 +328,12 @@ crate::scenario_table!(
     admitted_output_keeps_its_recorded_shape_and_an_older_one_settles,
     admitted_output_keeps_its_recorded_shape_and_an_older_one_settles_scenario
 );
+
 crate::scenario_table!(
     not_applicable_and_preflight_outputs_keep_their_recorded_shape,
     not_applicable_and_preflight_outputs_keep_their_recorded_shape_scenario
 );
+
 crate::scenario_table!(
     a_run_captured_under_the_deprecated_switches_gates_as_it_captured,
     a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario

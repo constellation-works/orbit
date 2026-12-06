@@ -6,12 +6,12 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (13)
+### Building (16)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Application Approvals](./application-approvals/1_overview.md) | Orbit slices 1-5 shipped; office profile remains ORB-20363, compatibility retirement ORB-21043 | claude |
-| [Architecture Restructure](./architecture-restructure/1_overview.md) | Finish routing surface commands through exec: ORB-28400, then ORB-28401 to ORB-28407 | claude |
+| [Architecture Restructure](./architecture-restructure/1_overview.md) | Finish pass B narrowing: ORB-28450 to ORB-28454 (backlog) | claude |
 | [Backlog Forecast](./backlog-forecast/1_overview.md) | Residual rules (review phases, shadow resource-fit, follower capacity, richer calibration) are not filed | claude |
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
@@ -20,11 +20,14 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
+| [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
+| [Resident Consensus](./resident-consensus/1_overview.md) | Build the quorum panel and decision tags (ORB-32079). | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
+| [Standing Residents](./standing-residents/1_overview.md) | Measure would-wake data, set cadence, then build condition wakes (ORB-32066) | claude |
 
-### Designing (12)
+### Designing (10)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -34,9 +37,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
 | [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
-| [Resident Consensus](./resident-consensus/1_overview.md) | Build the first slice, classify and log (ORB-32072); the leader slices wait for seats (ORB-32069) | claude |
 | [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
-| [Standing Residents](./standing-residents/1_overview.md) | Build the would-wake log, the first slice (ORB-32065) | claude |
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | Operator promotes ORB-28173 to implementation; its scope is accepted in ORB-31621. | codex |
@@ -66,7 +67,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |
-| [Operator Attention](./operator-attention/1_overview.md) | Show a hold on the dashboard and ask for it in the tag control [ORB-29658] | claude |
+| [Operator Attention](./operator-attention/1_overview.md) | — | claude |
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
 | [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |
@@ -86,12 +87,11 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
 | [User Interface](./user-interface/1_overview.md) | Build compact viewports phase 1, the small shell [ORB-29233] | gemini |
 
-### Parked (4)
+### Parked (3)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Conflict Budget](./conflict-budget/1_overview.md) | Parked for free time (Daniel, 2026-11-02); on pickup settle open questions, file phase 1 | claude |
-| [Crew Memory](./crew-memory/1_overview.md) | Parked after exp-5342a4d6's no-difference readout (2026-11-21); on pickup, run a variant experiment on the dormant machinery, such as the consolidation redesign in specs/consolidation.md | claude |
 | [Path Leases](./path-leases/1_overview.md) | Restore the config keys, CLI and MCP tools withdrawn in ORB-22808 before any host enables leases | claude |
 | [Performance admission](./performance-admission/1_overview.md) | Not pursued 2026-12-05. STD-15 governs; each repository sets its own budget. | codex |
 
@@ -101,6 +101,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | --- |
 | [Corpus Issue Recency](./_archived/corpus-issue-recency/1_overview.md) |
 | [Crew Ladder](./_archived/crew-ladder/1_scope.md) |
+| [Crew Memory](./_archived/crew-memory/1_overview.md) |
 | [Crew Performance](./_archived/crew-performance/1_scope.md) |
 | [Decision Assistance](./_archived/decision-assistance/1_scope.md) |
 | [Explore Brief](./_archived/explore-brief/1_scope.md) |

@@ -1198,7 +1198,7 @@ fn instruction_snapshot_survives_a_tree_listing_over_the_source_output_cap() {
 /// `orbit doctor --fix-automation-pins` reclaims leaked owned pins past the
 /// size one namespace listing could read, and keeps every pin a consumer or
 /// live run names, every legacy and delivery batch pin, and every ref it
-/// cannot prove is an attempt pin. It refuses while a sweep holds the lock.
+/// cannot prove is an attempt pin. It refuses while the shared lock is held.
 fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
@@ -1270,11 +1270,19 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let before = workspace.pins();
     assert_eq!(before.len(), leaked.len() + 7);
 
-    let lock =
-        orbit_store::try_acquire_routine_sweep_lock(&workspace.runtime.global_root().join("state"))
-            .unwrap()
-            .unwrap();
-    assert!(release_unreferenced_attempt_pins(&workspace.runtime).is_err());
+    let lock = orbit_common::fs::io::try_acquire_exclusive_file_lock(
+        &workspace
+            .runtime
+            .global_root()
+            .join("state/routine-sweep.lock"),
+        "routine sweep",
+    )
+    .unwrap()
+    .unwrap();
+    let error = release_unreferenced_attempt_pins(&workspace.runtime).unwrap_err();
+    assert!(error.to_string().contains("routine sweep lock is busy"));
+    assert!(error.to_string().contains("retry --fix-automation-pins"));
+    assert!(!error.to_string().contains("evaluating consumers"));
     assert_eq!(workspace.pins(), before, "a refused repair deletes nothing");
     drop(lock);
 

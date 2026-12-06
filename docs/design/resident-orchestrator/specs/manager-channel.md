@@ -85,9 +85,12 @@ the operator moves the assignment). An open assignment, including `proposed`, is
 
 Each action appends a `resident_control` history entry whose note is
 `{action, state, reason, by, status_request?, by_session?}`; the last entry's `state` is the
-control state. A mandate's reported state is `paused` or `taken_over` from it, and `ended` after
-`stop`. `resume`, `wake` and `release` written after the last cycle start add the wake reason
-`wake` (and `status_request`) to the due check, consumed by the next cycle; the cadence floor
+control state. A seat's `pause` or `resume` records `by_session` the same way: on the live
+mandate's entry while a mandate is live, otherwise on the seat record (`paused_by_session` or
+`resumed_by_session` in `resident-seats.json`). A mandate's reported state is `paused` or
+`taken_over` from it, and `ended` after `stop`. `resume`, `wake` and `release` written after
+the last cycle start add the wake reason `wake` (and `status_request`) to the due check, consumed
+by the next cycle; the cadence floor
 still applies. The brief carries `status_request: true` for such a cycle, and finalize
 synthesizes an `incomplete` checkpoint if the agent wrote none, so a status request always
 leaves a checkpoint. An unreadable control entry makes the mandate `invalid`, never active.
@@ -115,9 +118,14 @@ Each action is a history entry with the caller and reason.
 
 `show {task_id}` reports the mandate artifact (or why it is missing or invalid), effective authority
 and its grant/narrowing history, control and state, open grant requests, live cycle, latest parsed
-checkpoint and stalled status. `list {include_ended?}` returns `{count, mandates}` with each valid mandate's
-task, title, status, state and reason, goal/deadline, effective rights/workspaces, authority revision,
-open request count and stalled flag (`resident`-tagged tasks without a valid `resident/mandate.json` artifact are omitted [ORB-27745]). Both are read-only and scoped to the bound workspace.
+checkpoint and stalled status. `list {include_ended?}` returns `{count, mandates, seats}` with each
+valid mandate's task, title, status, state and reason, goal/deadline, effective rights/workspaces,
+authority revision, open request count and stalled flag (`resident`-tagged tasks without a valid
+`resident/mandate.json` artifact are omitted [ORB-27745]). `seats` has zero or one row for the
+selected workspace's configured standing seat, including when it has no live mandate.
+`include_ended` filters mandate rows only: assignments that are done, archived, or rejected are
+omitted unless it is set; a stopped mandate whose assignment moved to `review` remains listed
+without it. Both are read-only and scoped to the bound workspace.
 
 [ORB-21245] adds `control` (state and last action), the `paused` and `taken_over` mandate states,
 and `stalled` with `stalled_reason` to `show`; it adds `stalled` to each `list` row. Slice 1

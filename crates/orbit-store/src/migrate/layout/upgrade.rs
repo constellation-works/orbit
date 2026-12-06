@@ -121,8 +121,12 @@ pub(crate) fn upgrade_with(
 
     // Slow path: serialize concurrent upgraders, then re-check the marker —
     // another process may have finished the upgrade while we waited.
-    let _guard =
-        crate::fs::lock::acquire_exclusive(&upgrade_lock_path(orbit_dir), "layout upgrade")?;
+    let _guard = orbit_common::fs::io::acquire_exclusive_file_lock(
+        &upgrade_lock_path(orbit_dir),
+        "layout upgrade",
+        orbit_common::fs::io::FileLockOptions::default(),
+    )
+    .map_err(OrbitError::from)?;
     let from_version = read_marker(orbit_dir)?;
     if let Some(report) = forward_compatible_report(orbit_dir, from_version, supported)? {
         return Ok(report);

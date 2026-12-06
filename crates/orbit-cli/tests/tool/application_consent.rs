@@ -1,5 +1,6 @@
 //! Consent schema v2 at the `orbit application consent` boundary: version
 //! selection by content, consent-time refusals and the host expiry cap.
+
 use chrono::{Duration, SecondsFormat, Utc};
 use rusqlite::Connection;
 use serde_json::{Value, json};

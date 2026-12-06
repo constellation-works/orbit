@@ -102,7 +102,7 @@ pub fn normalize_self_reported_actor(raw: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase();
-    // `split_whitespace` on a non-empty, non-control string always yields at
+    // `split_whitespace` on the trimmed, non-empty claim always yields at
     // least one token, but re-checking keeps the postcondition local: this
     // function never returns `Some("")`.
     (!normalized.is_empty()).then_some(normalized)

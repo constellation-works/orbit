@@ -14,10 +14,8 @@ use super::crew::{
     reject_human_crew_name_collisions,
 };
 use super::execution_env::{CodexExecutionPolicy, ExecutionEnvPolicy};
-use crate::ConfigRoots;
 use crate::config_document;
 use crate::crew_defaults::builtin_default_crews;
-use crate::layering::load_layered_resolved;
 use crate::operation::{OperationLayer, OperationLayerSource, OperationPolicy};
 use crate::persistence::PersistenceConfig;
 use crate::raw::RawRuntimeConfig;
@@ -30,6 +28,7 @@ struct DocumentAdmissionOptions {
     scoped: bool,
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
+    consensus: Option<crate::ConsensusSettings>,
 }
 
 /// PR rendering and lifecycle settings owned by configuration.
@@ -117,6 +116,9 @@ pub struct ResolvedConfig {
     /// `[workflow.review_skip_tags.<tag>]`: path allow-list and optional
     /// guard under which a candidate carrying `<tag>` skips agent review.
     pub review_skip_tags: crate::ReviewSkipSettings,
+    /// `[consensus]`: the operator's overrides of the resident consensus
+    /// lists, with the load warnings for floor calls listed weaker.
+    pub consensus: crate::ConsensusSettings,
 }
 
 /// The settings both constructors take from one admitted [`ConfigSnapshot`].
@@ -208,21 +210,8 @@ impl ResolvedConfig {
             legacy_pilot_corpus_mapping: BTreeMap::new(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
+            consensus: crate::ConsensusSettings::default(),
         }
-    }
-
-    /// Load config with per-key workspace-over-global layering.
-    ///
-    /// Persistence paths are always derived from the two roots (not configurable).
-    /// Config leaves must be regular files, never symlinks; missing files or
-    /// parent directories contribute no layer. Symlinked parents are supported.
-    ///
-    /// Ordinary keys inherit from global when absent from the workspace file.
-    /// Sandbox mode, approval policy, and the environment allowlist are the
-    /// exception: whenever a distinct workspace file exists, omissions for
-    /// those keys resolve to built-in defaults rather than global values.
-    pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
-        load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
     }
 
     /// Parse and validate a raw `config.toml` document string into a fully
@@ -260,6 +249,7 @@ impl ResolvedConfig {
                 } else {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
+                consensus: None,
             },
         )?;
         // A merged layered document is checked once its layers resolve, with
@@ -281,6 +271,7 @@ impl ResolvedConfig {
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
         global_memory_high_percent: u8,
+        consensus: crate::ConsensusSettings,
     ) -> Result<Self, OrbitError> {
         Self::from_document_with_warnings(
             env,
@@ -295,6 +286,7 @@ impl ResolvedConfig {
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Global(
                     global_memory_high_percent,
                 ),
+                consensus: Some(consensus),
             },
         )
     }
@@ -319,6 +311,7 @@ impl ResolvedConfig {
                 scoped: true,
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
+                consensus: None,
             },
         )
     }
@@ -395,6 +388,19 @@ impl ResolvedConfig {
         let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
+        let consensus = match options.consensus {
+            Some(consensus) => consensus,
+            None => {
+                let consensus =
+                    crate::consensus_policy::consensus_from_document(&document, config_path)?;
+                if options.emit_compatibility_warnings {
+                    for warning in consensus.warnings() {
+                        tracing::warn!(path = %config_path.display(), "{warning}");
+                    }
+                }
+                consensus
+            }
+        };
 
         let SnapshotProjection {
             pr,
@@ -430,6 +436,7 @@ impl ResolvedConfig {
             legacy_pilot_corpus_mapping: legacy_pilot_corpus_mapping(&document).unwrap_or_default(),
             pilot_notes,
             review_skip_tags,
+            consensus,
         })
     }
 }

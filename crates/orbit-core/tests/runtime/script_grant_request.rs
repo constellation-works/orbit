@@ -20,10 +20,15 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 const SCRIPT: &str = "sweep_report";
+
 const HUMAN: &str = "human:operator";
+
 const CHANNEL: &str = "email";
+
 const PLUGIN: &str = "decision-mail";
+
 const SENDER: &str = "operator@example.com";
+
 const AUTH_PASS: &str = "mx.example.com; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=example.com; dmarc=pass";
 
 struct Fixture {

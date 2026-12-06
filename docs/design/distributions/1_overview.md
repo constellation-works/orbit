@@ -3,7 +3,7 @@ title: Distributions — Overview
 owner: claude
 created_date: 2026-10-27
 updated_date: 2026-11-28
-last_validated: 2026-11-24
+last_validated: 2026-12-05
 status: Accepted
 stage: shipped
 next: "—"

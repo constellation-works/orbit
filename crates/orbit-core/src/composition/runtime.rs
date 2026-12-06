@@ -7,8 +7,7 @@ use orbit_common::fs::generation::{
 };
 use orbit_common::{Env, OrbitError};
 use orbit_config::{ConfigRoots, ResolvedConfig};
-use orbit_store::compose::compiled_compatibility;
-use orbit_store::compose::global_policy_def_store;
+use orbit_store::migrate::compiled_compatibility;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -448,7 +447,9 @@ fn prepare_resolved_config(
     // lets bootstrap skip reconciliation settles this seed too — a root already
     // reconciled by this binary carries the policy.
     if !global_defaults_are_current(global_root) {
-        let global_policy_store = global_policy_def_store(resolved.persistence.policy_dir.clone());
+        let global_policy_store = orbit_store::FileStore::global_policy_def_store(
+            resolved.persistence.policy_dir.clone(),
+        );
         if let Err(error) = seed_default_policies(&global_policy_store, false) {
             if error.is_readonly_or_access_failure() {
                 tracing::warn!(

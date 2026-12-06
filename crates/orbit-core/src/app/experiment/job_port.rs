@@ -29,19 +29,6 @@ impl CrewPoolExperimentPort for JobPort<'_> {
     fn install_job_experiment_capture(&self, input: &mut Value) -> Result<(), OrbitError> {
         super::capture::install_experiment_capture(self.0, input)
     }
-
-    fn install_job_experiment_memory(&self, input: &mut Value) -> Result<(), OrbitError> {
-        let model = input
-            .get("crew")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|crew| !crew.is_empty())
-            .and_then(|crew| {
-                orbit_types::identity::resolve_crew(crew, self.0.settings().crews()).ok()
-            })
-            .map(|crew| crew.assignment.model);
-        super::capture::install_experiment_memory_capture(self.0, input, model.as_deref())
-    }
 }
 
 impl JobExperimentPort for JobPort<'_> {
@@ -54,6 +41,6 @@ impl JobExperimentPort for JobPort<'_> {
         capture: Option<&CapturedExperiments>,
         task_id: &str,
     ) -> Result<(), OrbitError> {
-        super::validate_claimed_experiment_capture(capture, task_id)
+        super::validate_experiment_capture(capture, task_id)
     }
 }

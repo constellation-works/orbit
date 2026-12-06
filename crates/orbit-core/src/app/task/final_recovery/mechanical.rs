@@ -40,6 +40,7 @@ use crate::app::task::TaskDispatchPort;
 use crate::app::task::blocked_recovery::{
     BLOCKED_TASK_TRIAGE_RESUMED_EVENT, BlockSource, blocking_run_of,
 };
+use crate::runtime::stored::friction::FrictionReach;
 
 /// Events that may own an inherited failure within the current block episode.
 const BASE_RED_EVENTS: [&str; 2] = [PR_AUTO_FIX_BASE_RED_EVENT, CI_BASE_SUSPECT_EVENT];
@@ -318,14 +319,23 @@ pub(super) fn plan_friction_reported(
         let store = crate::runtime::stored::friction::store_for(rt)
             .map_err(|error| format!("{STEP} refused: {error}"))?;
         let (record, filed) = match friction {
-            FrictionRef::Existing(id) => (
-                store
-                    .show(id)
-                    .map_err(|error| format!("{STEP} refused: {error}"))?
-                    .ok_or_else(|| format!("{STEP} refused: no friction record {id} exists"))?
-                    .record,
-                false,
-            ),
+            FrictionRef::Existing(reference) => {
+                // The task's own workspace only: a report elsewhere answers
+                // like a missing one, so a canonical ID reveals nothing.
+                let resolved = rt
+                    .resolve_friction_reference(reference, FrictionReach::Workspace)
+                    .map_err(|error| format!("{STEP} refused: {error}"))?;
+                (
+                    store
+                        .show(&resolved.friction_id)
+                        .map_err(|error| format!("{STEP} refused: {error}"))?
+                        .ok_or_else(|| {
+                            format!("{STEP} refused: no friction record {reference} exists")
+                        })?
+                        .record,
+                    false,
+                )
+            }
             FrictionRef::File { title, body } => (
                 store
                     .add(FrictionAddParams {
@@ -338,6 +348,7 @@ pub(super) fn plan_friction_reported(
                         tags: Vec::new(),
                         status: FrictionStatus::Open,
                         during_task: Some(task.id.clone()),
+                        applicable_workspace_ids: Vec::new(),
                         created_at: Utc::now(),
                     })
                     .map_err(|error| format!("{STEP} refused: {error}"))?

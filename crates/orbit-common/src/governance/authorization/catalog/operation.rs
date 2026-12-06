@@ -1,4 +1,5 @@
 use orbit_types::tool::McpCapability;
+use orbit_types::workflow::ConsensusList;
 
 use super::entry::{
     DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED, DASHBOARD_AUTO_DRAIN_AUTO_FIX,
@@ -52,24 +53,28 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.attention",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "attention reads task-level operator waits",
     },
     GovernedOperation {
         id: "application consent",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::OperatorOnly,
         allowed: &[McpCapability::Operator],
         rationale: "issuing application credentials requires explicit operator consent",
     },
     GovernedOperation {
         id: "application rotate",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::OperatorOnly,
         allowed: &[McpCapability::Operator],
         rationale: "rotating application authority requires the operator",
     },
     GovernedOperation {
         id: "application revoke",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::OperatorOnly,
         allowed: &[McpCapability::Operator],
         rationale: "revoking application authority requires the operator",
     },
@@ -78,6 +83,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.notice.post",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[
             McpCapability::Agent,
             McpCapability::Operator,
@@ -88,6 +94,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.notice.close",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[
             McpCapability::Agent,
             McpCapability::Operator,
@@ -98,6 +105,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.resident.checkpoint",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[
             McpCapability::Agent,
             McpCapability::Operator,
@@ -108,6 +116,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.evolution.decline",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "suppressing evolution proposals is an operator decision",
     },
@@ -117,6 +126,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: RESIDENT_GRANT_OPERATION_ID,
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::OperatorOnly,
         allowed: &[
             McpCapability::Agent,
             McpCapability::Operator,
@@ -127,6 +137,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.resident.relay",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[
             McpCapability::Agent,
             McpCapability::Operator,
@@ -137,6 +148,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.resident.control",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[
             McpCapability::Agent,
             McpCapability::Operator,
@@ -147,42 +159,49 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.task.retry_handoff",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "retrying an authorized stopped landing is a deliberate owner operator decision",
     },
     GovernedOperation {
         id: "orbit.task.recover_claim",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "recovery fences a live attempt on another host and moves its task; there is no heartbeat, so only an operator decides the attempt is over",
     },
     GovernedOperation {
         id: "orbit.task.revoke_handoff",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "revocation cancels a pending landing request for work already handed off; only an operator decides that",
     },
     GovernedOperation {
         id: "orbit.task.reconcile_review",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "reconciliation produces the owner-held review and validation evidence that lets a changed merged head complete",
     },
     GovernedOperation {
         id: "orbit.task.repilot",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "only an explicit operator request may repeat a task pilot assessment",
     },
     GovernedOperation {
         id: "orbit.task.requeue",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "requeuing a blocked task overrides a recorded escalation and preserves its published candidate",
     },
     GovernedOperation {
         id: "orbit.task.resume_delivery",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "a source-repair leaf needs the operator override or a resident recover grant",
     },
@@ -192,84 +211,115 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: TASK_GRANT_TOOLS_OPERATION_ID,
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "granting a task tools its implementing activity denies widens what that agent may do, so only an operator may set or change `granted_tools`, on a task or on the auto-task definition that mints it",
     },
     GovernedOperation {
         id: "orbit.task.review_reset",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "resetting a review budget overrides a recorded admission refusal",
     },
     GovernedOperation {
         id: "orbit.pipeline.invoke",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
-        rationale: "public pipeline submission requires an operator; sanctioned runners retain only their host-authorized child admission path",
+        rationale: "pipeline submission requires an operator, a host-authorized child admission, \
+                    or a resident jobs grant through the cycle broker",
+    },
+    GovernedOperation {
+        id: "orbit.pipeline.cancel",
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "pipeline cancellation requires an operator or a resident jobs grant \
+                    through the cycle broker",
+    },
+    GovernedOperation {
+        id: "orbit.config.set",
+        surface: OperationSurface::Tool,
+        consensus: ConsensusList::LeaderApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "config.toml governs sandboxing, crews, and unattended delivery; a resident \
+                    reaches one key only through the cycle broker under a config grant",
     },
     GovernedOperation {
         id: "orbit.workflow.auto",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "auto-drain controls require an operator session; observation also requires one outside a live resident cycle",
     },
     GovernedOperation {
         id: "orbit.routine.control",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "routine observation and controls require an operator session",
     },
     GovernedOperation {
         id: "orbit.workflow.land",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "landing merges a delivery pull request and completes its task",
     },
     GovernedOperation {
         id: "orbit.workflow.refresh",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "refreshing merges the base branch into a delivery pull request head and starts its required checks",
     },
     GovernedOperation {
         id: "orbit.workflow.ship",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "dispatching a ship workflow creates managed runs and worktrees",
     },
     GovernedOperation {
         id: "orbit.workflow.run.observe",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "workflow run observation is an operator surface",
     },
     GovernedOperation {
         id: "orbit.workflow.run.show",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "workflow run observation is an operator surface",
     },
     GovernedOperation {
         id: "orbit.workflow.run.list",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "workflow run observation is an operator surface",
     },
     GovernedOperation {
         id: "orbit.workflow.run.resume",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "resuming a workflow creates another managed run",
     },
     GovernedOperation {
         id: "orbit.command.exec",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "command execution reaches the machine's shell surface through an explicit argv, not a filtered allowlist",
     },
     GovernedOperation {
         id: "orbit.drain.claims",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "execution-claim inspection is the operator's recovery surface: it names every \
                     in-flight attempt, the machine running it, and its landing state",
@@ -281,6 +331,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.drain.probe",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "the owner's admission preflight answers for this workspace — its identity, \
                     binary, ship contract, and review policy — so the caller has to be someone \
@@ -293,6 +344,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.task.pull",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "pull admission claims a backlog task for the calling machine, so the caller \
                     has to be someone this process can name; the claim itself grants only that \
@@ -301,6 +353,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.drain.claim.bind",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "binding a leaf run starts an admitted attempt; the claim journal refuses any \
                     machine but the one the claim was admitted to",
@@ -308,6 +361,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.drain.claim.settle",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "settlement records an attempt's handoff or failure; the claim journal fences \
                     it to the admitted machine and bound run, and a handoff still needs owner \
@@ -316,6 +370,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.drain.claim.effort",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "a late effort report attributes a settled attempt; the claim journal accepts \
                     it only from the machine the claim ran on, for its bound run, and never \
@@ -324,6 +379,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.drain.receipt.lookup",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "receipt reconciliation reads a caller's own admission history on the owner, \
                     so the caller has to be someone this process can name",
@@ -331,6 +387,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.auto_task.delete",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "deleting an auto-task discards its scheduler cursor and delivery consumer \
                     state, and a deleted shipped default stays out of later reseeds",
@@ -338,6 +395,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.automation.clear_stall",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "clearing a condition stall lets a storm, loop or oscillation fire again; \
                     only an operator may decide it was looked at",
@@ -345,6 +403,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.auto_task.reset",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "resetting a delivery consumer forgets its coverage debt and can abandon an \
                     executing action",
@@ -352,24 +411,28 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.task.delete",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "deleting a task destroys its history and artifacts",
     },
     GovernedOperation {
         id: "orbit.task.reject",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "rejecting a task is a human disposition, not an agent one",
     },
     GovernedOperation {
         id: "orbit.task.locks.release",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
         rationale: "releasing another run's reservation can let two runs edit the same files",
     },
     GovernedOperation {
         id: "orbit.task.locks.reserve",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
         rationale: "a reservation blocks every other caller from its surface until it expires or \
                     is released, so creating one requires the same authority as removing one — \
@@ -379,6 +442,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.workspace.claim.release",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "force-releasing a workspace claim displaces the operator currently driving dispatch",
     },
@@ -395,6 +459,7 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.decision.submit",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "submitting a decision applies a human's answer to held work, so only the operator testing a channel — or the registered channel's own plugin callback, which the handler binds to the registration — may call it; an agent session never answers for a human",
     },
@@ -405,12 +470,14 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.decision.digest",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "the decision digest raises approval requests for a human to answer, so only the operator — or the registered channel's own plugin callback, which the handler binds to the registration — may call it; an agent session never raises requests for a human",
     },
     GovernedOperation {
         id: crate::governance::decision::PLUGIN_RAISE_TOOL,
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: concat!(
             "only an authenticated plugin callback can raise or withdraw a decision ",
@@ -421,84 +488,79 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.experiment.create",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "defining an experiment decides which treatments tasks may be randomized into, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.update",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "editing an experiment's definition changes the treatments tasks may be randomized into, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.clone",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "cloning an experiment defines a new set of treatments tasks may be randomized into, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.start",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "starting an experiment begins randomizing tasks into its treatments, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.pause",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "pausing an experiment stops it enrolling tasks, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.resume",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "resuming an experiment restarts randomizing tasks into its treatments, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.assign",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "forcing an experiment arm chooses a task's treatment by hand, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.reweight",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "reweighting an experiment changes how tasks are randomized and opens a new segment, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.conclude",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "concluding an experiment records the operator's decision on its treatments, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.abandon",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "abandoning an experiment ends it without a decision, so only an operator may do it",
     },
     GovernedOperation {
         id: "orbit.experiment.delete",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "deleting an experiment removes its record and event log for good, so only an operator may do it",
-    },
-    // Crew memory (dormant): only its run-bound write and propose are
-    // governed, and only for the agent capability. Core then admits an
-    // agent's call only from a dreaming task's run, with the key fixed to
-    // that task's key; show stays an ungoverned read core scopes the same way.
-    GovernedOperation {
-        id: "orbit.memory.write",
-        surface: OperationSurface::Tool,
-        allowed: &[McpCapability::Agent],
-        rationale: "writing a crew memory space changes what a model will be told about its own past work, so only that model's own dreaming run may do it",
-    },
-    GovernedOperation {
-        id: "orbit.memory.propose",
-        surface: OperationSurface::Tool,
-        allowed: &[McpCapability::Agent],
-        rationale: "a global-memory proposal comes from a dreaming run's evidence; core refuses every other caller",
     },
     // Script grants (script steps phase 1): the operator's host-local
     // consent to run one workspace script at one content digest. No Agent
@@ -510,78 +572,92 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "orbit.script.grant",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "granting a script authorizes running its exact bytes unattended on this host, so only an operator may grant one; an agent session never grants the code it can edit",
     },
     GovernedOperation {
         id: "orbit.script.revoke",
         surface: OperationSurface::Tool,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "revoking a script grant withdraws an operator's consent to run it, so only an operator may revoke one",
     },
     GovernedOperation {
         id: "script grant",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "granting a script authorizes running its exact bytes unattended on this host, so only an operator may grant one; an agent session never grants the code it can edit",
     },
     GovernedOperation {
         id: "script revoke",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "revoking a script grant withdraws an operator's consent to run it, so only an operator may revoke one",
     },
     GovernedOperation {
         id: "decision answer",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "answering a decision request applies the operator's choice to held work as a human write, so an agent session never answers for a human",
     },
     GovernedOperation {
         id: "decision reverse",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
-        rationale: "reversing a precedent answer re-opens the request and restores the task status, so only the operator may undo an answer a rule applied",
+        rationale: "reversing an automation answer re-opens the request, so only the operator \
+            may undo a settlement recorded by a rule, model or peer",
     },
     GovernedOperation {
         id: "decision rule-auto",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "marking a corpus rule auto lets that rule answer a matching request, so only the operator may set it",
     },
     GovernedOperation {
         id: "workspace teardown",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "teardown deletes the workspace data root",
     },
     GovernedOperation {
         id: "workspace remove",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "removing a workspace deregisters it for every other surface",
     },
     GovernedOperation {
         id: "audit prune",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "pruning permanently deletes audit history",
     },
     GovernedOperation {
         id: "gc worktrees",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
         rationale: "collection force-removes worktrees and deletes their branches",
     },
     GovernedOperation {
         id: "gc tmp",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
         rationale: "collection permanently deletes workspace scratch contents",
     },
     GovernedOperation {
         id: "gc deployments",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "collection permanently deletes deployment directories and executable and \
                     store backups from the Orbit home",
@@ -589,30 +665,35 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
     GovernedOperation {
         id: "gc audit",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "applying audit retention permanently deletes audit history and blobs",
     },
     GovernedOperation {
         id: "gc runs",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator, McpCapability::Runner],
         rationale: "applying run retention permanently drops old runs' pipeline state",
     },
     GovernedOperation {
         id: "gc journal",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "applying journal retention permanently deletes applied task commit decisions",
     },
     GovernedOperation {
         id: "routine enable",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "enabling a versioned routine definition starts unattended execution",
     },
     GovernedOperation {
         id: "routine disable",
         surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "disabling a versioned routine definition changes unattended execution",
     },

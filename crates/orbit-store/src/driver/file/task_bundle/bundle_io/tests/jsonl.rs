@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-use crate::boundary::tests::test_support::bundle_store;
+use super::test_support::bundle_store;
 
 fn listing(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fs::read_dir(dir)

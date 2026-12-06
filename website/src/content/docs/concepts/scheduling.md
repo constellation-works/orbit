@@ -137,7 +137,9 @@ bypass dependencies. Dispatchers enforce the hold themselves, so it works
 without the scheduler clock.
 
 To start a held task early, ship it explicitly: `orbit run ship <id>` or the
-dashboard's Ship. The override is recorded in the task's history. See the
+dashboard's Ship. The override applies to that scheduled time only. Moving
+`not_before` to a new time holds the task again, while moving it back to the
+overridden time keeps the override without another ship. See the
 [CLI reference](/reference/cli/#scheduled-tasks) for the schedule filters.
 
 ## Which to use

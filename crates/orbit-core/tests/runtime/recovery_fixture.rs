@@ -235,6 +235,7 @@ impl TaskPrForge for RerunForge {
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(vec![self.blockers.lock().unwrap().pull.clone()])
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -257,6 +258,7 @@ impl TaskPrForge for RerunForge {
         let blockers = self.blockers.lock().unwrap().clone();
         Ok((blockers.pull.number == number).then_some(blockers))
     }
+
     fn rerun_failed_checks(
         &self,
         _: &Path,
@@ -272,9 +274,11 @@ impl TaskPrForge for RerunForge {
             uncertain: None,
         })
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }

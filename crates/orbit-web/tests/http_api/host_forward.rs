@@ -107,8 +107,8 @@ impl Drop for StubSsh {
 
 /// Whether the process logged in `call` is still that process, including as
 /// a zombie. The pid and the kernel start key must both match: a pid alone
-/// can be reaped and reused. A call without a start key (no `/proc`) never
-/// matches, so teardown signals nothing and the stub's own watchdog ends it.
+/// can be reaped and reused. A call without a usable start key never matches,
+/// so teardown signals nothing and the stub's own watchdog ends it.
 fn alive(call: &Value) -> bool {
     let (Some(pid), Some(starttime)) = (call["pid"].as_u64(), call["starttime"].as_u64()) else {
         return false;
@@ -2403,7 +2403,7 @@ fn install_many_style_page(fixture: &Fixture, namespace: &str) {
         namespace,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
-            force: false,
+            ..Default::default()
         },
     )
     .unwrap();

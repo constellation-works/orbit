@@ -334,11 +334,30 @@ public, a repository maintainer may manually dispatch the
 3. Review the public readback step. It verifies the registry name, version,
    npm package, and fixed `mcp serve` package arguments after publishing.
 
-The workflow's only credential is the repository Actions secret
-`MCP_REGISTRY_PAT_TOKEN`. Keep it dedicated to this purpose: it is used only
-for the GitHub membership preflight and the official `mcp-publisher login
-github --token` exchange. Do not substitute a personal `gh` credential or the
-Homebrew TAP token, and never paste the PAT into workflow inputs or logs.
+The workflow uses four credential instances across three kinds:
+
+- `MCP_REGISTRY_PAT_TOKEN` is the manually provisioned repository Actions
+  secret. Keep it dedicated to this purpose: it is used only for the GitHub
+  membership preflight and the Registry GitHub token exchange. Do not
+  substitute a personal `gh` credential or the Homebrew TAP token, and never
+  paste the PAT into workflow inputs or logs.
+- `GITHUB_TOKEN` is the read-only token GitHub Actions issues separately to
+  each job. The `verify-release` job uses its token for the GitHub Release and
+  tag lookups. The `publish` job uses its own token when the pinned
+  `actions/checkout` action checks out the verified commit; its `token` input
+  defaults to `github.token`.
+- The short-lived Registry token, issued by the exchange, is the publish
+  credential. The publish step uses it and nothing else.
+
+Only those two steps receive the PAT, as a step environment variable. Each
+script unexports it so no child inherits it. Curl reads the membership
+Authorization header and the Registry exchange JSON body from stdin; the PAT
+never appears in a child environment or process argument. The exchange returns
+a short-lived Registry token, which the workflow saves in the pinned
+publisher's private token-file format. The publish step runs with no PAT in its
+environment, uses that token, and deletes the file afterwards.
+`scripts/test-mcp-registry-publish-workflow.sh` checks this handoff offline with
+synthetic credentials; run it after any edit to the workflow.
 
 The preflight calls GitHub's active organization-memberships endpoint and
 requires the selected `constellation-works` membership to be `active` with
@@ -355,9 +374,13 @@ selected membership state and role, never tokens, authorization headers, raw
 JWTs, or raw authentication responses.
 
 The workflow downloads `mcp-publisher` v1.8.1 for Linux amd64 and verifies its
-SHA-256 before validating metadata, authenticating, and publishing. It is safe
-to rerun only after resolving a failed preflight or public-readback error; npm
-versions and release tags are immutable.
+SHA-256 before validating metadata, authenticating, and publishing. An HTTP
+lookup failure, invalid membership JSON, or selected membership missing its
+state or role prints the fixed `GitHub membership lookup failed` diagnostic;
+parser output and the response body are not logged. Login and publish failures
+also print fixed messages instead of the tool's output. It is safe to rerun only
+after resolving a failed preflight or public-readback error; npm versions and
+release tags are immutable.
 
 ## Continuous npm-install verification
 

@@ -29,8 +29,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const STUB_PREFIX: &str = "test_stub_";
+
 const RUN_ID: &str = "review-fixes-run";
+
 const WORKSPACE: &str = "/worktrees/review-fixes-run";
+
 const REVIEW_FIXES: &str = "## Review fixes\n\n- `F1` [high] Missing guard — added the guard";
 
 /// Every activity the shipped PR pipeline dispatches, as scripted stand-ins.

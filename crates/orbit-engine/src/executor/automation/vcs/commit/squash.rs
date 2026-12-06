@@ -12,6 +12,7 @@ use crate::context::{HostEnvironment, PrConfig, RuntimeHostProcessEnvironment};
 
 /// Record and field separators in the inner-commit log.
 const FIELD: char = '\u{1f}';
+
 const RECORD: char = '\u{1e}';
 
 /// The squash message of pull request `pr_number` delivering `tasks`, whose

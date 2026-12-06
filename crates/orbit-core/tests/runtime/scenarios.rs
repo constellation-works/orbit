@@ -5,6 +5,7 @@
 use std::process::Command;
 
 type Scenario<T> = (&'static str, fn() -> T);
+
 const ROW: &str = "ORBIT_RUNTIME_SCENARIO_ROW";
 
 /// Markers a re-executed child already carries. `dispatch_admission::isolated`

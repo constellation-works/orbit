@@ -15,6 +15,7 @@ use orbit_types::workflow::{ExecutorDef, ExecutorSandboxKind, ExecutorType};
 use std::path::Path;
 
 const TEST: &str = "muse_state_grant::only_the_muse_lane_may_write_muse_state_roots";
+
 const CHILD: &str = "ORBIT_MUSE_STATE_GRANT_FIXTURE";
 
 #[test]

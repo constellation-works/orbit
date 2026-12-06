@@ -46,7 +46,9 @@ Workflows are told apart by the provider's workflow id, so two workflow files th
 
 A workflow whose runs on the current head are all still pending is decided by its newest completed run on the base branch visible in the 100-run branch listing, whatever head it ran on, so a base that keeps landing while red stays red behind its pending newest head, and a newer green completion clears it; `detail.reported_head_sha` names the run's head and `detail.base_head_sha` the current head.
 
-If the listing is full and has no usable completion for a current-head pending workflow, Orbit reports a workflow-specific degraded entry with code `source_unavailable` because relevant history may extend beyond the listing.
+When the 100-run branch listing is full and a workflow pending on the current head has no completed result in that listing, Orbit issues one filtered follow-up per such workflow — its newest completed runs on the base branch by numeric workflow id — within the same 10-second source deadline, then re-decides candidates over the combined runs. A usable recovered completion clears the degradation: a newer green completion clears the item and a `failure`/`timed_out` reports the recovered run. Recovered runs join the cached 60-second listing, so a cached read reuses them without a provider call.
+
+If no usable completion is recovered, the workflow gets a workflow-specific degraded entry with code `source_unavailable`. Its `subject` uses the same key as workflow grouping: `id:<workflow_id>` for any supplied workflow ID, numeric or nonnumeric; `name:<workflow>` when the ID is absent but the workflow name is present; or `run:<run_id>` when neither is present. A filtered lookup is attempted only when the workflow ID is numeric. The degraded entry remains when no numeric ID is available, the deadline expires first, or the filtered read fails or returns no qualifying completed run (matching ID and branch, with conclusion, run ID and timestamp).
 
 A workflow with no run on the current head is not decided: an older head's result alone is not current, and pending or unknown observations are never green. The deciding run of a workflow that failed or timed out is high severity and critical after both age thresholds. Its `since` is that run's `updated_at`, or its `created_at` when the provider supplies no usable update time. `detail.since_source` names the field used (`updated_at` or `created_at`), and `detail.since_is_proxy: true` labels it an onset-time proxy, not an exact completion timestamp.
 
@@ -135,6 +137,8 @@ A resident's status line is never an item. Severity starts from the notice kind 
 Severity starts at medium and follows the age-bump ladder; `detail` carries `stall` and `last_checkpoint_at`, and `since` is the last checkpoint (or the first of the three incomplete ones). `next` suggests `orbit.resident.control` `wake` with `status_request` (needs `reason`), with `orbit.resident.show` as the follow-up.
 
 When the workspace's resident cycle routine is disabled, the stall reason names that routine as the cause, `detail` carries `cycle_routine_disabled` and `cycle_routine_name`, and `next` instead suggests `orbit.routine.control` toggling that routine to enabled (no `reason` needed), since a `wake` cannot fire a cycle while the routine is off.
+
+`resident_stalled` also covers a configured standing seat that the shift keeper could not fill (`detail.kind: "seat_unfilled"`, `refs.seat`, `detail.stall`, `detail.crew`, `detail.last_attempt_at`), suggesting `orbit.resident.show` on the seat and `orbit.resident.control` `pause` as the follow-up.
 
 ## Tripped routines
 

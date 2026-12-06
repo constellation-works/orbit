@@ -27,13 +27,30 @@ pub(crate) fn resident_cycle_granted_tools(
     }
     super::guard::live_cycle_home_grant_local(rt, run_id)
         .filter(|(_, grant)| !grant.observe_only)
-        .map_or_else(Vec::new, |(_, grant)| tools_of_rights(&grant.rights))
+        .map_or_else(Vec::new, |(_, grant)| {
+            let mut tools = tools_of_rights(&grant.rights);
+            let seated = crate::app::notice::resident_cycle_mandate_of_run(rt, run_id)
+                .ok()
+                .and_then(|id| {
+                    super::resident_mandate_from_artifact(rt, &id)
+                        .ok()?
+                        .ok()?
+                        .seat
+                })
+                .is_some();
+            if seated && !tools.iter().any(|tool| tool == ANSWER_TOOL) {
+                tools.push(ANSWER_TOOL.to_string());
+                tools.sort();
+            }
+            tools
+        })
 }
 
 /// The tool families a right reaches: `dispatch` ships, re-pilots and requeues,
 /// `merge` lands, `refresh` refreshes, `recover` resumes a delivery or
 /// recovers an abandoned claim, and `answer_triage` answers a qualifying
-/// final-recovery triage request.
+/// final-recovery triage request. `jobs` invokes and cancels pipeline runs.
+/// `config` sets one configuration key.
 /// Promotion uses tools every cycle already has; `plugin_upgrade` reaches no
 /// tool, so no cycle installs or upgrades a workspace plugin.
 fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
@@ -42,6 +59,9 @@ fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
         ResidentRight::Merge | ResidentRight::Refresh => &[WORKFLOW_TOOL],
         ResidentRight::Recover => &[RECOVER_TOOL],
         ResidentRight::AnswerTriage => &[ANSWER_TOOL],
+        ResidentRight::Jobs => &["orbit.pipeline.invoke", "orbit.pipeline.cancel"],
+        ResidentRight::AutoTask => &["orbit.auto_task.add", "orbit.auto_task.update"],
+        ResidentRight::Config => &["orbit.config.set"],
         ResidentRight::Promote | ResidentRight::PromoteHeld | ResidentRight::PluginUpgrade => &[],
     }
 }

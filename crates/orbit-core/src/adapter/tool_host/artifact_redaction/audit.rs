@@ -133,15 +133,16 @@ pub(super) fn classify_action(action: OrbitBuiltinAction) -> Option<AuditTarget>
         | OrbitBuiltinAction::DesktopTaskWrite
         | OrbitBuiltinAction::Drain(_)
         | OrbitBuiltinAction::Experiment(_)
+        | OrbitBuiltinAction::ConfigSet
         | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::Search(_)
         | OrbitBuiltinAction::Workflow(_)
         | OrbitBuiltinAction::WorkspaceClaim(_)
         | OrbitBuiltinAction::Notice(_)
         | OrbitBuiltinAction::Resident(_)
-        | OrbitBuiltinAction::Evolution(_)
-        | OrbitBuiltinAction::Memory(_) => None,
+        | OrbitBuiltinAction::Evolution(_) => None,
     }
 }
 

@@ -51,15 +51,21 @@ use crate::executor::automation::vcs::pr_answers::answers::{
 use crate::executor::automation::vcs::pr_answers::{PrMergeState, classify_pr_state};
 
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
+
 const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
+
 const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
+
 const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
+
 const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// Who the history entry names.
 const WATCH_ACTOR: &str = "owner-landing";
+
 const TRANSIENT_OUTAGE_HOLD: &str =
     "the provider kept failing transiently, so the checks were not observed";
+
 const DEADLINE_EXPIRED_HOLD: &str =
     "the watch's deadline expired before the pull request's status was observed";
 

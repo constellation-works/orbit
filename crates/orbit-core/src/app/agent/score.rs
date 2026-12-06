@@ -90,13 +90,6 @@ impl<'a> Tally<'a> {
             .map(|(unit, count)| (unit.as_str(), *count))
     }
 
-    /// Each task behind the count with its count and the records behind it.
-    pub(super) fn task_records(&self) -> impl Iterator<Item = (&TaskFacts, f64, &[Occurrence])> {
-        self.tasks
-            .values()
-            .map(|tally| (tally.task, tally.count, tally.occurrences.as_slice()))
-    }
-
     pub(super) fn add(
         &mut self,
         task: &'a TaskFacts,

@@ -9,8 +9,11 @@ use super::super::base::claim::normalize_output;
 /// Source bytes per command, shared by stdout and stderr. Ordinary head/tail
 /// notices sit outside the count; causal-region notices fit within it.
 const MAX_CAPTURED_OUTPUT_BYTES: usize = 256 * 1024;
+
 const MAX_FAILURE_BLOCKS: usize = 128;
+
 const MAX_FAILURE_BLOCK_BYTES: usize = 16 * 1024;
+
 const MAX_FAILURE_BYTES: usize = 64 * 1024;
 
 /// Join what the command wrote, bounded per stream.

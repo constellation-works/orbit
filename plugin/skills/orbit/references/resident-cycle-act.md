@@ -13,7 +13,11 @@ A resident owns coordination for one mandate: an `[orchestration]` assignment
 task tagged `resident`, with a `resident/mandate.json` artifact and an
 authority record. It holds no process, worktree or state between cycles. Core
 owns the assignment's status: `in-progress` while the mandate is active, then
-`review` on a `handoff` checkpoint or a stop.
+`review` on a `handoff` checkpoint or a stop. One exception: a routine shift of
+a standing seat that reaches its deadline is archived, not moved to review. Its
+notes, open requests and planned wake carry into the next shift, which the
+keeper opens once the archive settles. A blocking request still open, an
+`incomplete` last checkpoint or an operator stop still moves it to review.
 
 The clock fires one bounded cycle when the mandate is due; each cycle reads its
 brief from Orbit, does one unit of coordination, and writes exactly one accepted
@@ -102,7 +106,7 @@ Any friction update carrying `rehome_to` (or `move`) is
 refused as `resident_tool_refused` regardless of granted rights: moving a
 friction between workspaces stays with the operator and the curation pass.
 
-| Right | What it permits in the mandate's own workspace |
+| Right | What it permits in the mandate's own workspace unless specified |
 |---|---|
 | `dispatch` | Start a leaf run with `orbit.workflow` action `ship`; move work to `in-progress` |
 | `promote` | Move an ordinary proposal to `backlog` or file a task directly in `backlog` |
@@ -111,6 +115,11 @@ friction between workspaces stays with the operator and the curation pass.
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
+
+A brief entry addressed to your seat with a `term` is a leader request. Open the relevant records and call `orbit.decision.answer` with its `id`, `answer` (`approve` or `decline`), `term`, and `checked` as an array of `{id, confirmed}` records. In shadow the verdict leaves settlement to the operator. A requester can send a peer decline to the operator with `answer: "appeal"`.
+
+| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel` (`run_id` and `confirm: true`). Resident cycle and drain jobs are reserved. The shipped policy holds `store_gc_pipeline` for approval. |
+| `config` | In a covered workspace on this host, set one configuration key in that workspace's `config.toml` with `orbit.config.set` (`key` as a plain dotted string; `value` and `old_value` each as JSON text; `old_value` is `null` when the key is unset). `old_value` is a binding: a call whose key changed is refused as `consensus_lapsed`, and a held approval lapses the same way. Keys under `consensus`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`. The shipped policy holds every call for leader approval. |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
 Held promotion requires a bug, refactor or chore with a current task-pilot
@@ -168,8 +177,8 @@ an action the dead cycle already completed, it returns
 `resident_action: "already_done"` with the original key in `key`, plus `ref`
 and `subject`, and does not return `resident_action_key`.
 
-Recovery actions outside these granted rights, `orbit.workflow` action `auto` drain controls (`start`, `stop`, `resize`), `orbit.run` action
-`resume` and `orbit.pipeline.invoke` stay operator-only and answer
+Recovery actions outside these granted rights, `orbit.workflow` action `auto` drain controls (`start`, `stop`, `resize`), and `orbit.run` action
+`resume` stay operator-only and answer
 `capability_denied` even with the right: record that as a cost and leave them
 to the operator or the scheduler.
 

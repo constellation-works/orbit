@@ -107,9 +107,11 @@ impl Subcommand for TaskInvocation {
             )
         })
     }
+
     fn augment_subcommands_for_update(cmd: Command) -> Command {
         Self::augment_subcommands(cmd)
     }
+
     fn has_subcommand(name: &str) -> bool {
         Invocation::<TaskVerb>::has_subcommand(name)
     }
@@ -124,6 +126,7 @@ impl FromArgMatches for TaskInvocation {
         }
         Invocation::from_arg_matches(matches).map(Self::Registry)
     }
+
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())

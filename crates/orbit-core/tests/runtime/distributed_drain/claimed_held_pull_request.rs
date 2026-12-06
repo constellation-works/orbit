@@ -28,6 +28,7 @@ use super::*;
 const LEAF_PR: &str = "41";
 
 const SWIFT_CODEQL: &str = "scripts/codeql-swift-local.sh";
+
 const SWIFT_ARTIFACT: &str = "evidence/codeql-swift-macos.json";
 
 /// The owner's rule: any change owes a macOS CodeQL run, which a Linux

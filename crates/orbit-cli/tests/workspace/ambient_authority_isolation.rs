@@ -13,6 +13,11 @@
 //! that sentinel explicitly on the child command, so even the deliberately
 //! unisolated case cannot reach production authority no matter what the
 //! ambient environment holds.
+//!
+//! ORB-32228 applies the same rule to a built `orbit` run on scratch data under
+//! a managed worker: scratch `HOME` alone leaves the inherited registry in
+//! charge, while an explicit scratch root with the authority variables unset
+//! initializes on its own and leaves that registry untouched.
 
 #![allow(missing_docs)]
 // Tests use unwrap/expect to keep fixture setup readable.
@@ -20,6 +25,7 @@
 
 use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::test_env;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -27,6 +33,11 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::Arc;
 use tempfile::{TempDir, tempdir};
+
+/// Digest no executable in this build carries. A pin under it is a live foreign
+/// generation: any writing admission against that root is refused while it holds.
+const FOREIGN_GENERATION_DIGEST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// A disposable registry plus one registered workspace, standing in for the
 /// live managed authority a leaking fixture would otherwise reach.
@@ -212,6 +223,59 @@ impl Fixture {
                 .as_str()
                 .expect("fixture workspace id"),
         )
+    }
+}
+
+/// The registry a managed child inherits, held by a foreign generation so any
+/// writing admission against it is refused. It stands in for the live registry.
+struct HeldRegistry {
+    _pin: GenerationGuard,
+    _temp: TempDir,
+    root: PathBuf,
+}
+
+impl HeldRegistry {
+    fn new() -> Self {
+        let temp = tempdir().expect("held registry tempdir");
+        let root = temp.path().join("live-registry");
+        std::fs::create_dir_all(&root).expect("create live registry");
+        let pin = GenerationGuard::acquire(
+            &orbit_common::Env::capture(),
+            &root,
+            FOREIGN_GENERATION_DIGEST,
+        )
+        .expect("hold the live registry under a foreign generation");
+        Self {
+            _pin: pin,
+            _temp: temp,
+            root,
+        }
+    }
+}
+
+/// A sweep agent's scratch checkout, with its own `HOME` and data root.
+struct ScratchRun {
+    _temp: TempDir,
+    home: PathBuf,
+    work: PathBuf,
+    root: PathBuf,
+}
+
+impl ScratchRun {
+    fn new() -> Self {
+        let temp = tempdir().expect("scratch run tempdir");
+        let scratch = temp.path().join("scratch");
+        let home = scratch.join("home");
+        let work = scratch.join("work");
+        std::fs::create_dir_all(&home).expect("create scratch home");
+        crate::git_repo::init(&work);
+        let root = scratch.join(".orbit");
+        Self {
+            _temp: temp,
+            home,
+            work,
+            root,
+        }
     }
 }
 
@@ -580,4 +644,118 @@ fn collect_files(label: &Path, root: &Path, dir: &Path, files: &mut BTreeMap<Pat
             files.insert(relative, std::fs::read(&path).expect("read sentinel file"));
         }
     }
+}
+
+/// A managed worker's child: the ambient environment is scrubbed, then the
+/// managed-run markers and the inherited registry are re-established, with
+/// `HOME` moved to scratch.
+fn managed_child(run: &ScratchRun, registry: &HeldRegistry) -> Command {
+    let mut command = cargo_bin_cmd!("orbit");
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .current_dir(&run.work)
+        .env("HOME", &run.home)
+        .env("USERPROFILE", &run.home)
+        .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
+        .env("ORBIT_RUN_ID", "jrun-orb-32228-scratch")
+        .env("ORBIT_REGISTRY_ROOT", &registry.root);
+    command
+}
+
+/// The documented scratch isolation on that same envelope: an explicit scratch
+/// data root, with the registry and managed-run authority variables unset.
+fn isolated_child(run: &ScratchRun, registry: &HeldRegistry) -> Command {
+    let mut command = managed_child(run, registry);
+    for name in [
+        "ORBIT_REGISTRY_ROOT",
+        "ORBIT_MANAGED_RUN_CONTEXT",
+        "ORBIT_WORKSPACE",
+        "ORBIT_RUN_ID",
+        "ORBIT_TASK_ID",
+        "ORBIT_ACTIVE_TASK_ID",
+        "ORBIT_SESSION_ID",
+    ] {
+        command.env_remove(name);
+    }
+    command.env("ORBIT_ROOT", &run.root);
+    command
+}
+
+fn entry_names(dir: &Path) -> Vec<String> {
+    let mut names = std::fs::read_dir(dir)
+        .expect("read registry directory")
+        .map(|entry| {
+            entry
+                .expect("registry entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+/// ORB-32228: `HOME` alone does not isolate a built `orbit` run from the
+/// inherited managed registry. The scratch `workspace init` resolves to that
+/// registry, which a foreign generation holds, so it is refused before it
+/// writes anywhere under scratch `HOME`.
+#[test]
+fn scratch_home_alone_resolves_a_managed_child_to_the_inherited_registry() {
+    let registry = HeldRegistry::new();
+    let run = ScratchRun::new();
+
+    let output = managed_child(&run, &registry)
+        .args(["workspace", "init", "--name", "orb-32228-home-only"])
+        .output()
+        .expect("run orbit with scratch HOME alone");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "scratch HOME alone must not initialize under the inherited registry:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("another executable generation is still running"),
+        "the refusal must come from the inherited registry's generation:\n{stderr}"
+    );
+    assert!(
+        !run.home.join(".orbit").exists(),
+        "the refused write must not land under scratch HOME"
+    );
+}
+
+/// ORB-32228: the documented isolation (an explicit scratch root with the
+/// registry and managed-run authority variables unset) initializes cleanly
+/// under the same held registry, writes only to the scratch root, and leaves
+/// the registry's entries unchanged.
+#[test]
+fn explicit_scratch_root_with_authority_unset_initializes_under_the_held_registry() {
+    let registry = HeldRegistry::new();
+    let run = ScratchRun::new();
+    let before = entry_names(&registry.root);
+
+    let output = isolated_child(&run, &registry)
+        .args(["workspace", "init", "--name", "orb-32228-scratch"])
+        .output()
+        .expect("run orbit with the documented scratch isolation");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "the documented isolation must initialize cleanly:\n{stderr}"
+    );
+    assert!(
+        run.root.join("workspaces.json").is_file(),
+        "the scratch registry must be written under the explicit scratch root"
+    );
+    assert_eq!(
+        entry_names(&registry.root),
+        before,
+        "the inherited registry must not change"
+    );
+    assert!(
+        !run.home.join(".orbit").exists(),
+        "the scratch HOME must not receive state under the explicit root"
+    );
 }

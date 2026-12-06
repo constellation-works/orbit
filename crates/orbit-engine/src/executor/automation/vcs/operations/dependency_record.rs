@@ -1,4 +1,5 @@
 //! Bounded dependency-only evidence from a trusted source checkout.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CiDependencyEvidenceField, CiDependencyEvidenceRecord};
 use serde_json::{Value, json};

@@ -18,6 +18,7 @@ use std::process::Output;
 use tempfile::tempdir;
 
 const WORKSPACE: &str = "rebind-observe";
+
 const RECOVERY: &str = "interrupted checkout rebind needs recovery";
 
 #[test]

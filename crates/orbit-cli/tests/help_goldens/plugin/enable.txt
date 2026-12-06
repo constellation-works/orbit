@@ -1,0 +1,42 @@
+Put an installed plugin's tools on the tool surface
+
+Usage: orbit plugin enable [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          Plugin namespace
+
+Options:
+      --grant <GRANTS>
+          Permission grants to record, or `none`, `all` or `requested`
+          
+          Complete permission grant set to record (repeatable, comma-separated): fs, network, env_pass, orbit_tools, unsandboxed, agent_tools — or one of the reserved words `none` (revoke every grant), `all` (every grant) or `requested` (exactly what the manifest asks for). Replaces the recorded set when present; omitting --grant preserves it. A tool whose plugin requests a grant it has not been given registers inactive. Scope fs to particular roots with `fs=<root>[,<root>]`, in the manifest's template language ({{workspace}}, {{plugin_state}}, absolute, or relative to the plugin root); the sandbox then opens only where those roots and the manifest's request overlap. Write a bare relative root after the first as `./<root>`, so it is not read as a mistyped grant name. Plain fs grants every root the manifest requests.
+
+      --follow <PROGRAM>
+          Follow a declared program's PATH symlink when its target changes (repeatable, host scope)
+
+      --force
+          Overwrite a seeded routine or auto-task edited after Orbit wrote it
+          
+          Without this, a customised file is preserved with a warning.
+
+      --scope <SCOPE>
+          Enable state to write: `host` (default) or `workspace`
+          
+          `host` (the default) enables the plugin on this machine for every workspace. `workspace` only turns a host-enabled plugin back on in the selected workspace (`--workspace` or the current directory) and seeds its routines and auto-tasks there; it is refused while the host has the plugin disabled, and never records grants.
+
+          Possible values:
+          - host:      The host row every workspace on this machine inherits
+          - workspace: Only the selected workspace's toggle; the host row is untouched
+          
+          [default: host]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

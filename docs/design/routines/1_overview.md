@@ -146,7 +146,7 @@ fragmentation this feature exists to end.
 | Registry-neutral loading, due computation and sweep kernel; Core assembly and status | `crates/orbit-automation/src/routines/`, `crates/orbit-core/src/app/routine/` | Done — [ORB-10021], [ORB-12236] |
 | Local identity/catalog composition, workspace discovery, and runtime construction | `crates/orbit-cmd/src/registry/routines.rs`, `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-registry/src/machine_identity.rs`, `crates/orbit-registry/src/workspace_registry/` | Done — [ORB-12236], [ORB-12725] |
 | Host-local scheduler state (fires, pauses) | `crates/orbit-store/src/repository/routine.rs` | Done — [ORB-10021] |
-| Sweep advisory lock (flock, host-global) | `crates/orbit-store/src/fs/routine_sweep_lock.rs` | Done — [ORB-10021] |
+| Sweep advisory lock (flock, host-global) | `crates/orbit-core/src/unit/routine_sweep_lock.rs` | Done — [ORB-10021] |
 | `orbit clock tick` and compatibility `orbit sweep` CLI entrypoints | `crates/orbit-cli/src/command/clock/tick.rs`, `crates/orbit-cli/src/command/sweep.rs` | Done — [ORB-12237] |
 | `orbit routine` CLI (`list/show/pause/resume/init`) | `crates/orbit-cli/src/command/routine/` | Done — [ORB-10021] |
 | `orbit clock` CLI (`status/pause/enable/repair/set/tick`) | `crates/orbit-cli/src/command/clock/` | Done — [ORB-10720], [ORB-12237] |
@@ -185,6 +185,6 @@ fragmentation this feature exists to end.
 - [ORB-22844] retired the `finding_verification`, `pilot_warning_triage`, `evolution_pass` and `ux-rules` routines.
 - [ORB-22688] split the clock into its own `orbit-clock` crate to cut serial `orbit-core` compile work.
 - [ORB-23115] added the seeded `crew_memory_dream` routine, which mints nothing unless a memory experiment runs.
-- [ORB-27813] retired `crew_memory_dream` as a shipped default; its job and activity still ship.
+- [ORB-27813] retired `crew_memory_dream` as a shipped default. Its job and activity were subsequently retired.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

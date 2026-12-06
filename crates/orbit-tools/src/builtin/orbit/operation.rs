@@ -97,8 +97,6 @@ impl GuardedModes for orbit_common::governance::evolution::EvolutionVerb {}
 
 impl GuardedModes for orbit_common::governance::experiment::ExperimentVerb {}
 
-impl GuardedModes for orbit_common::governance::memory::MemoryVerb {}
-
 impl GuardedModes for orbit_common::governance::workspace_claim::WorkspaceClaimVerb {}
 
 /// One registry operation, exposed as a tool.

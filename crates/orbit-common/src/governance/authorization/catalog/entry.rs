@@ -1,4 +1,5 @@
 use orbit_types::tool::McpCapability;
+use orbit_types::workflow::ConsensusList;
 use std::collections::BTreeSet;
 
 /// The governed operation an `orbit.task.add` or `orbit.task.update` whose
@@ -14,6 +15,7 @@ pub const RESIDENT_GRANT_OPERATION_ID: &str = "orbit.resident.grant";
 pub const DASHBOARD_ROUTINE_TOGGLE: GovernedOperation = GovernedOperation {
     id: "routine.toggle",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "changing a versioned routine definition changes unattended execution",
 };
@@ -22,6 +24,7 @@ pub const DASHBOARD_ROUTINE_TOGGLE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_ROUTINE_TRIGGER: GovernedOperation = GovernedOperation {
     id: "routine.set_trigger",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "changing a versioned routine trigger changes when unattended execution runs",
 };
@@ -30,6 +33,7 @@ pub const DASHBOARD_ROUTINE_TRIGGER: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_ROUTINE_BREAKER: GovernedOperation = GovernedOperation {
     id: "routine.breaker",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "resetting or bypassing a tripped routine resumes unattended execution",
 };
@@ -38,6 +42,7 @@ pub const DASHBOARD_ROUTINE_BREAKER: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_JOB_RUN: GovernedOperation = GovernedOperation {
     id: "job.run",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "starting a job manually can execute workspace work outside its schedule",
 };
@@ -46,6 +51,7 @@ pub const DASHBOARD_JOB_RUN: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_LEASE_WRITE: GovernedOperation = GovernedOperation {
     id: "lease.write",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "changing path leases changes which workspace paths other callers may hold",
 };
@@ -54,6 +60,7 @@ pub const DASHBOARD_LEASE_WRITE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_CLOCK_SERVICE: GovernedOperation = GovernedOperation {
     id: "clock.service",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "starting or stopping the host sweep clock changes unattended execution",
 };
@@ -62,6 +69,7 @@ pub const DASHBOARD_CLOCK_SERVICE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_CLOCK_CADENCE: GovernedOperation = GovernedOperation {
     id: "clock.cadence",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "changing the host sweep cadence reloads the native clock service",
 };
@@ -70,6 +78,7 @@ pub const DASHBOARD_CLOCK_CADENCE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_TASK_TOGGLE: GovernedOperation = GovernedOperation {
     id: "auto_task.toggle",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "changing a versioned auto-task definition changes unattended task minting",
 };
@@ -78,6 +87,7 @@ pub const DASHBOARD_AUTO_TASK_TOGGLE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_TASK_CREATE: GovernedOperation = GovernedOperation {
     id: "auto_task.create",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "creating a recurring definition configures unattended task minting and may grant tools",
 };
@@ -86,6 +96,7 @@ pub const DASHBOARD_AUTO_TASK_CREATE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_TASK_SCHEDULE: GovernedOperation = GovernedOperation {
     id: "auto_task.set_schedule",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "changing a versioned auto-task schedule changes when unattended tasks are minted",
 };
@@ -94,6 +105,7 @@ pub const DASHBOARD_AUTO_TASK_SCHEDULE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_TASK_MINT: GovernedOperation = GovernedOperation {
     id: "auto_task.mint",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "manual mint ignores schedule, enabled state, and scheduler dedupe",
 };
@@ -102,6 +114,7 @@ pub const DASHBOARD_AUTO_TASK_MINT: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_TASK_DELETE: GovernedOperation = GovernedOperation {
     id: "auto_task.delete",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "deleting an auto-task discards its scheduler cursor and delivery consumer \
                 state, and a deleted shipped default stays out of later reseeds",
@@ -112,6 +125,7 @@ pub const DASHBOARD_AUTO_TASK_DELETE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_DRAIN_COMPLETE: GovernedOperation = GovernedOperation {
     id: "auto_drain.complete",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "opting into automatic completion authorizes review -> done for every task the drain window ships, not only the ones visible at submission",
 };
@@ -121,6 +135,7 @@ pub const DASHBOARD_AUTO_DRAIN_COMPLETE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED: GovernedOperation = GovernedOperation {
     id: "auto_drain.approve_proposed",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "opting in lets every pass of the window approve qualifying proposed tasks into the backlog, including ones filed after submission",
 };
@@ -129,6 +144,7 @@ pub const DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED: GovernedOperation = GovernedOpe
 pub const DASHBOARD_AUTO_DRAIN_AUTO_FIX: GovernedOperation = GovernedOperation {
     id: "auto_drain.auto_fix",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "repair authority lets the window run agents to fix failed required checks and merge conflicts on its PRs; completion authority remains separate",
 };
@@ -137,6 +153,7 @@ pub const DASHBOARD_AUTO_DRAIN_AUTO_FIX: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_DRAIN_MODE: GovernedOperation = GovernedOperation {
     id: "auto_drain.auto_concurrency",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "choosing a per-drain forecast policy changes unattended admission decisions",
 };
@@ -146,6 +163,7 @@ pub const DASHBOARD_AUTO_DRAIN_MODE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_AUTO_DRAIN_STOP: GovernedOperation = GovernedOperation {
     id: "auto_drain.stop",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "stopping admissions ends the workspace's unattended delivery window early; only an operator decides that",
 };
@@ -155,6 +173,7 @@ pub const DASHBOARD_AUTO_DRAIN_STOP: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_HANDOFF_APPROVE: GovernedOperation = GovernedOperation {
     id: "handoff.approve",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "approving a handoff authorizes the owner to merge that exact candidate; a follower's agent access never decides that",
 };
@@ -163,6 +182,7 @@ pub const DASHBOARD_HANDOFF_APPROVE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_HANDOFF_RETRY: GovernedOperation = GovernedOperation {
     id: "handoff.retry",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "retrying a stopped authorized handoff is a deliberate owner operator decision",
 };
@@ -172,6 +192,7 @@ pub const DASHBOARD_HANDOFF_RETRY: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_HANDOFF_REVOKE: GovernedOperation = GovernedOperation {
     id: "handoff.revoke",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "revocation cancels a pending landing request for work already handed off; only an operator decides that",
 };
@@ -180,6 +201,7 @@ pub const DASHBOARD_HANDOFF_REVOKE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_TASK_REQUEUE: GovernedOperation = GovernedOperation {
     id: "task.requeue",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "requeuing a blocked task overrides a recorded escalation and preserves or discards its published candidate",
 };
@@ -188,6 +210,7 @@ pub const DASHBOARD_TASK_REQUEUE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_TASK_SETTLE_MERGED: GovernedOperation = GovernedOperation {
     id: "task.settle_merged",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "settling a task from a merged pull request completes it without a run; only an operator decides that",
 };
@@ -196,6 +219,7 @@ pub const DASHBOARD_TASK_SETTLE_MERGED: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_TASK_PILOT_ADMISSION: GovernedOperation = GovernedOperation {
     id: "task.pilot_admission",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "clearing or overriding a task-pilot admission hold releases held work on an operator's evidenced decision; only an operator decides that",
 };
@@ -204,6 +228,7 @@ pub const DASHBOARD_TASK_PILOT_ADMISSION: GovernedOperation = GovernedOperation 
 pub const DASHBOARD_TASK_POST_DEPLOY: GovernedOperation = GovernedOperation {
     id: "task.post_deploy",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "recording a deployed-build measurement settles an owed acceptance criterion; only an operator decides that",
 };
@@ -212,6 +237,7 @@ pub const DASHBOARD_TASK_POST_DEPLOY: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_CONFIG_SET: GovernedOperation = GovernedOperation {
     id: "config.set",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "config.toml governs sandboxing, crews, and unattended delivery for every surface on this machine",
 };
@@ -220,6 +246,7 @@ pub const DASHBOARD_CONFIG_SET: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_EXPERIMENT_CREATE: GovernedOperation = GovernedOperation {
     id: "experiment.create",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "defining an experiment decides which treatments tasks may be randomized into, so only an operator may do it",
 };
@@ -228,6 +255,7 @@ pub const DASHBOARD_EXPERIMENT_CREATE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_EXPERIMENT_UPDATE: GovernedOperation = GovernedOperation {
     id: "experiment.update",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "editing an experiment's definition changes the treatments tasks may be randomized into, so only an operator may do it",
 };
@@ -236,6 +264,7 @@ pub const DASHBOARD_EXPERIMENT_UPDATE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_EXPERIMENT_START: GovernedOperation = GovernedOperation {
     id: "experiment.start",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "starting an experiment begins randomizing tasks into its treatments, and a live one changes how their runs dispatch, so only an operator may do it",
 };
@@ -244,6 +273,7 @@ pub const DASHBOARD_EXPERIMENT_START: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_EXPERIMENT_PAUSE: GovernedOperation = GovernedOperation {
     id: "experiment.pause",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "pausing an experiment stops it enrolling tasks, so only an operator may do it",
 };
@@ -252,6 +282,7 @@ pub const DASHBOARD_EXPERIMENT_PAUSE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_EXPERIMENT_RESUME: GovernedOperation = GovernedOperation {
     id: "experiment.resume",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "resuming an experiment restarts randomizing tasks into its treatments, so only an operator may do it",
 };
@@ -261,6 +292,7 @@ pub const DASHBOARD_EXPERIMENT_RESUME: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_EXPERIMENT_CONCLUDE: GovernedOperation = GovernedOperation {
     id: "experiment.conclude",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "concluding an experiment records the operator's decision, stops assignment and may file a promotion task, so only an operator may do it",
 };
@@ -270,6 +302,7 @@ pub const DASHBOARD_EXPERIMENT_CONCLUDE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_HOST_EDIT: GovernedOperation = GovernedOperation {
     id: "host.edit",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "the host file decides where federated MCP, pull drains and routed task calls go for every surface on this machine",
 };
@@ -279,6 +312,7 @@ pub const DASHBOARD_HOST_EDIT: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_HOST_FORWARD: GovernedOperation = GovernedOperation {
     id: "host.forward",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "a forwarded write changes another registered host's state through this host's SSH identity",
 };
@@ -289,6 +323,7 @@ pub const DASHBOARD_HOST_FORWARD: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_WORKSPACE_REGISTER: GovernedOperation = GovernedOperation {
     id: "workspace.register",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "registering a replica writes this host's workspace registry and checkout, and \
                 may add a host entry for the owner",
@@ -298,6 +333,7 @@ pub const DASHBOARD_WORKSPACE_REGISTER: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_PLUGIN_ENABLE: GovernedOperation = GovernedOperation {
     id: "plugin.enable",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "enabling a plugin exposes its tools and scheduled contributions",
 };
@@ -306,6 +342,7 @@ pub const DASHBOARD_PLUGIN_ENABLE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_PLUGIN_DISABLE: GovernedOperation = GovernedOperation {
     id: "plugin.disable",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "disabling a plugin removes its tools and scheduled contributions",
 };
@@ -316,6 +353,7 @@ pub const DASHBOARD_PLUGIN_DISABLE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_PLUGIN_PAGE_ACTION: GovernedOperation = GovernedOperation {
     id: "plugin.page_action",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "a page action runs a plugin's mutating tool with the operator's authority",
 };
@@ -325,6 +363,7 @@ pub const DASHBOARD_PLUGIN_PAGE_ACTION: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_SCRIPT_GRANT: GovernedOperation = GovernedOperation {
     id: "script.grant",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "a script grant lets unattended job steps run those exact bytes on this host",
 };
@@ -337,6 +376,7 @@ pub const DASHBOARD_SCRIPT_GRANT: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_RESIDENT_WRITE: GovernedOperation = GovernedOperation {
     id: "resident.write",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::OperatorOnly,
     allowed: &[McpCapability::Operator],
     rationale: "resident mandates decide what runs unattended and with which rights, so only an operator dashboard session may set them up, widen them or steer them",
 };
@@ -345,6 +385,7 @@ pub const DASHBOARD_RESIDENT_WRITE: GovernedOperation = GovernedOperation {
 pub const DASHBOARD_CLAIM_RECOVER: GovernedOperation = GovernedOperation {
     id: "claim.recover",
     surface: OperationSurface::Dashboard,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "recovery fences a live attempt on another host and moves its task; there is no heartbeat, so a human decides the attempt is over",
 };
@@ -363,6 +404,7 @@ pub const DASHBOARD_CLAIM_RECOVER: GovernedOperation = GovernedOperation {
 pub const PLUGIN_TOOL_READ_ONLY: GovernedOperation = GovernedOperation {
     id: "plugin.tool.read_only",
     surface: OperationSurface::Tool,
+    consensus: ConsensusList::NoApproval,
     allowed: &[
         McpCapability::Agent,
         McpCapability::Operator,
@@ -378,6 +420,7 @@ pub const PLUGIN_TOOL_READ_ONLY: GovernedOperation = GovernedOperation {
 pub const PLUGIN_TOOL_MUTATING: GovernedOperation = GovernedOperation {
     id: "plugin.tool.mutating",
     surface: OperationSurface::Tool,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator, McpCapability::Runner],
     rationale: "a mutating plugin tool requires operator or runner capability unless its agent_callable declaration has operator consent; an activity allowlist alone confers no capability",
 };
@@ -387,6 +430,7 @@ pub const PLUGIN_TOOL_MUTATING: GovernedOperation = GovernedOperation {
 pub const PLUGIN_TOOL_AGENT_CALLABLE: GovernedOperation = GovernedOperation {
     id: "plugin.tool.agent_callable",
     surface: OperationSurface::Tool,
+    consensus: ConsensusList::NoApproval,
     allowed: &[
         McpCapability::Agent,
         McpCapability::Operator,
@@ -400,6 +444,7 @@ pub const PLUGIN_TOOL_AGENT_CALLABLE: GovernedOperation = GovernedOperation {
 pub const DESKTOP_TASK_EDIT: GovernedOperation = GovernedOperation {
     id: "orbit.desktop.task.edit",
     surface: OperationSurface::Tool,
+    consensus: ConsensusList::NoApproval,
     allowed: &[
         McpCapability::Agent,
         McpCapability::Operator,
@@ -413,6 +458,7 @@ pub const DESKTOP_TASK_EDIT: GovernedOperation = GovernedOperation {
 pub const DESKTOP_TASK_COMPLETE: GovernedOperation = GovernedOperation {
     id: "orbit.desktop.task.complete",
     surface: OperationSurface::Tool,
+    consensus: ConsensusList::NoApproval,
     allowed: &[McpCapability::Operator],
     rationale: "desktop acceptance may complete reviewed work only through an existing operator-authorized session; opening the UI grants no authority",
 };
@@ -447,6 +493,11 @@ pub struct GovernedOperation {
     pub id: &'static str,
     /// Which chokepoint enforces this operation.
     pub surface: OperationSurface,
+    /// The consensus list a resident's call to this operation lands in when
+    /// `[consensus]` lists no selector for it. Every operation a resident
+    /// mandate can perform today ships `no_approval`; the floor's operations
+    /// ship `operator_only`.
+    pub consensus: ConsensusList,
     /// Capabilities that may perform it. A caller holding **any** of these is
     /// authorized.
     pub allowed: &'static [McpCapability],

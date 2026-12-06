@@ -7,15 +7,15 @@ status: Accepted
 feature: resident-consensus
 doc_role: design
 type: design
-summary: "Consensus lists over Orbit operations and decision tags, held calls as decision requests, the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
+summary: "Consensus lists (slice 1, built), held calls to the operator (slice 2, built), the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
-related_artifacts: [ORB-32037]
+related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
 ---
 
 # Resident Consensus — Design
 
-This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Nothing here is built. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. The `auto_task` right covers definition add/update calls, subject to the cycle activity's tool policy; a right alone does not make a denied tool callable. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
 
 ## 1. Three layers
 
@@ -55,9 +55,9 @@ shadow = true                    # rollout: peers record a verdict, the operator
 
 [consensus.tools]
 no_approval     = []
-leader_approval = ["orbit.pipeline.invoke job=store_gc_pipeline", "orbit.config.set"]
+leader_approval = ["orbit.pipeline.invoke job_name=store_gc_pipeline", "config.set key=workflow.base_branch"]
 quorum_approval = []
-operator_only   = ["orbit.workflow.auto mode=start"]
+operator_only   = ["orbit.workflow.auto action=start"]
 
 [consensus.decisions]
 no_approval     = ["routine"]
@@ -66,9 +66,9 @@ quorum_approval = ["breaking", "irreversible", "spend"]
 operator_only   = ["authority", "security", "release"]
 ```
 
-- **An entry under `tools` is a selector:** an operation id from the governed-operations catalogue (`GOVERNED_OPERATIONS`, `crates/orbit-common/src/governance/authorization/catalog/operation.rs`), then optional `name=value` pairs matched against the call's named input. `*` matches any value. The entries above are illustrative: `orbit.config.set` would be new, and the input names of each operation were not read for this design.
+- **An entry under `tools` is a selector:** an operation id, then optional `name=value` pairs matched against the call's named input. `*` matches any value the call sets; a call that does not set the input does not match it. As built, the operations are the governed-operations catalogue (`GOVERNED_OPERATIONS`, `crates/orbit-common/src/governance/authorization/catalog/operation.rs`) plus every builtin tool the operation registry declares, so the writes a resident makes today (`orbit.task.update`, `orbit.friction.add` and the rest), which the governed catalogue does not hold, can be listed too (`crates/orbit-common/src/governance/consensus_policy/catalog.rs`). An input name is one of the tool's declared parameters or aliases. A dashboard setting change is `config.set key=<key>`. A resident's is `orbit.config.set key=<key>`, the tool the `config` right reaches (§12). A selector naming an unknown operation, a read, or an input the operation does not take fails load with the entry, and so does a selector or tag listed twice.
 - **An entry under `decisions` is a tag.** The values are the operator's. Orbit's five risk tiers are included, so a request raised today routes without retagging.
-- **Orbit ships a default list for each of its own operations.** The configuration holds only the operator's differences. A new operation arrives with its label, so a release does not flood the leader. `orbit consensus show` prints the effective table and marks each line as a default or an override.
+- **Orbit ships a default list for each of its own operations.** A governed operation carries it as its `consensus` field. A registry tool outside that catalogue ships `no_approval`, except `orbit.auto_task.add` and `orbit.auto_task.update`, which ship `leader_approval`. The shipped `store_gc_pipeline` invocation selector is more specific than the `orbit.pipeline.invoke` default and uses `leader_approval`. The floor's whole operations ship `operator_only`. The configuration holds the operator's overrides. `orbit consensus show` prints the effective table and marks each line as a default or an override.
 - **Timings are constants, not keys.** Starting values, none measured: a leader request goes to the operator after 1 hour, a quorum request after 2, and an approval is usable for 6 hours or until the requester's shift ends, whichever is first.
 - **Only the operator edits `[consensus]`.** A change is on the floor (§11).
 
@@ -76,12 +76,14 @@ operator_only   = ["authority", "security", "release"]
 
 1. **Reads pass.** Only writes are classified, as in the resident guard today.
 2. **Rights first.** A call the mandate's rights do not cover is refused exactly as now, and is never held.
-3. **The most specific selector wins.** A selector with more `name=value` pairs beats one with fewer, and an exact value beats `*`. Order in the file does not matter.
-4. **A tie goes to the stricter list.**
+3. **The most specific selector wins.** A selector with more `name=value` pairs beats one with fewer, and at the same count more exact values beat more `*`. Order in the file does not matter. An override with the same selector as a shipped default replaces the default.
+4. **A tie goes to the stricter list.** Selectors tie when they have as many pairs and as many exact values.
 5. **No match needs leader approval.** With shipped defaults this happens only for an operation a plugin adds.
 6. **The floor cannot be configured** (§11).
 
-`orbit consensus explain <operation> [name=value…]` prints the list a call lands in and the selector that decided it, so a rule can be checked before a resident meets it.
+`orbit consensus explain <operation> [name=value…]` prints the list a call lands in and the selector that decided it, so a rule can be checked before a resident meets it. A read is not classified, as rule 1 says: `explain` reports it with `decided_by` `read` and no list (`list` is `null` in JSON).
+
+**As built (slice 1).** The resident guard classifies each write after its rights check and records the list and the deciding rule on the call's action row (`consensus` in the `resident_action` history entry) and in the log. The checkpoint is classified and logged but writes no action row, as before. A decision answer is classified with its request's `gate`, which core reads from the request, so `orbit.decision.answer gate=…` is a valid selector. Nothing is held: the list changes no outcome.
 
 Selectors name operations and inputs, not command lines, for two reasons. A resident issues no command line: it calls tools with structured input. And one act has many spellings as a command, so a pattern that gates one spelling misses the others.
 
@@ -107,13 +109,15 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 | `declined` | The reader said no, with a reason | `to_operator`, if the requester appeals |
 | `to_operator` | In the operator's queue with every verdict so far | The operator answers |
 | `executed` | The call ran once under the approval | End |
-| `lapsed` | Not used in 6 hours, the requester's shift ended, or a binding changed | The seat asks again |
+| `lapsed` | Not used in 6 hours, the requester's shift ended, a binding changed, or a binding's bound workspace can no longer be resolved or read | The seat asks again |
 | `in_doubt` | The call started and did not report | The requester reads the state and reports. No retry without a new request |
 
 - **Bound to the exact call.** The guard matches the repeated call's operation and input digest against one approved, unused request from the same mandate. Anything else is a new request.
 - **Once.** The run is keyed on the action ledger, which already answers a retried, completed action with its recorded result.
 - **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement.
 - **Appeal goes up, never sideways.** A declined request may go to the operator. It cannot be reopened for a different reader.
+
+**Hold mechanics (slice 2).** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. A hold opens a `DecisionGate::ConsensusCall` request on the requesting mandate with `approve` and `decline` answers. It returns `consensus_held` with the request id. Quorum, operator-only and unseated calls stay in the operator queue for this slice. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
 
 ## 5. The reader
 
@@ -126,7 +130,9 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 
 **What a reader must record.** An answer carries `checked`: the record ids it opened and what it confirmed. An answer without it is refused. Orbit cannot prove the reader read anything. The field makes a rubber stamp visible in the log.
 
-**A request is an addressed wake.** A request waiting on a seat is a wake item for that seat ([standing-residents/2_design.md §6](../standing-residents/2_design.md#6-condition-wakes)), so its reader starts within the cadence floor.
+**As built (slices 5 and 6).** A leader reader calls `orbit.decision.answer` through its active cycle, passing the `term` from the brief and `checked` as a list of `{id, confirmed}` records. A seated requester appeals a live peer decline with `answer = "appeal"`. An appeal or an operator reversal opens the operator route and retains the verdict. The shadow setting is captured on raise. In shadow, an operator can answer immediately. The reader can record one verdict before operator settlement or the one-hour deadline.
+
+**A request is an addressed wake.** A request waiting on a seat is a wake item for that seat ([standing-residents/2_design.md §6](../standing-residents/2_design.md#6-condition-wakes)), so its reader becomes due at the first due check after the cadence floor. The digest uses the addressed seat as its key, independently of the request list.
 
 ## 6. Quorum
 
@@ -155,7 +161,7 @@ One row in the owner host's store: the holding seat, a term number and an expiry
 |---|---|
 | No holder, or the lease expired | The next seat to start a cycle takes it by compare-and-set, and the term goes up by one. Of two that try at once, one wins |
 | A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it. With no `leader` key nobody is preferred |
-| The leader's cycle starts | It renews the lease to its next planned wake plus a grace period |
+| The leader's cycle starts | It renews the lease to its next planned wake plus a five-minute grace period, capped at the shift deadline. Cycle start uses the heartbeat until a checkpoint supplies an earlier wake |
 | The leader's shift ends | Finalize releases the lease. It does not pass to the next shift in the same seat |
 | A leader comes back after losing the lease | Its write carries the old term and is refused. The request stays open for the new leader |
 | An approval recorded before a handover | Stands. The term is checked when the approval is written, not when it is used |
@@ -192,6 +198,10 @@ Internal research on how orchestrating agents choose crews found that a model's 
 | Another seat's mandate assignment, checkpoints and runs | The crew, model and provider fields read as `hidden` when the caller is a resident cycle |
 | Text a seat writes into a request, an answer or a ballot | Refused with `seat_identity_in_text` when it contains a configured crew name, a model id or a provider name as a whole word. The writer rewords |
 
+**As built (slice 4).** The run binding selects the resident view, including on reads from a cycle whose lease has ended. Held requests show the requesting mandate's seat in the filer field when it has a seat. A human settlement names the operator. Peer verdicts name their answering seat. Sealed ballots follow in the quorum slice. The brief lists configured seat names and retains the cycle's own crew for its checkpoint. Resident reads of cycle results through `orbit.pipeline.wait` mask the other mandate's identity fields. Operator reads use the original records.
+
+The write check matches names case-insensitively in a held call's reason and undo text and in a resident decision answer's note and checked records. Letters, digits and underscores adjoining a name make it part of a larger word. Provider names include accepted aliases.
+
 - **The operator sees everything.** The operator's views show each reader's model family beside the requester's and mark an approval `same_family` when they match. That mark is how independence is measured (§15), and it is never shown to a seat.
 - **The provider is hidden too.** In the research a provider label alone carried a shared belief about which crews should get hard work. Showing the provider and hiding the model would keep that.
 - **The text check is a leak check, not a filter of meaning.** It catches a name. It cannot catch a description.
@@ -201,13 +211,15 @@ This is not a secrecy boundary. §16 lists how a seat can still learn or guess a
 
 ## 11. The floor and the operator's view
 
-**The floor is code.** Three things are `operator_only` whatever the lists say:
+**The floor is code** (`crates/orbit-common/src/governance/consensus_policy/floor.rs`). Three things are `operator_only` whatever the lists say:
 
 - granting or widening rights, default rights included;
-- any change under `consensus.*`, to seats, or to credentials;
+- any configuration change under `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*`, or credential keys;
 - answering a `resident_authority` request.
 
 Without the floor, two residents could approve each other into anything. A configuration that lists a floor operation under a weaker list loads with a warning, and the floor still applies.
+
+As built, the floor includes `orbit.resident.grant` and the dashboard's `resident.write` (rights, default rights included); dashboard `config.set` for `consensus.*`; resident `orbit.config.set` for `consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*` and credential-like keys, including `execution.env.login_auth`; `application consent`, `rotate` and `revoke`; and `orbit.decision.answer` or `decision answer` on a `resident_authority` request.
 
 | Kept by | What |
 |---|---|
@@ -222,7 +234,7 @@ Without the floor, two residents could approve each other into anything. A confi
 | To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
 | Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
 
-**Shadow.** With `shadow = true`, every held request still goes to the operator, and the reader's or the panel's verdict is recorded beside it. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
+**Shadow.** With `shadow = true`, every held request still goes to the operator, and an available reader verdict is recorded beside it. A request with no recorded family appears in its own agreement bucket. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
 
 ## 12. Reach: four new rights
 
@@ -230,12 +242,14 @@ Consensus adds holds. These rights add reach, and are separate slices that amend
 
 | Right | Operations | Starting list |
 |---|---|---|
-| `jobs` | Invoke a catalog job; cancel a run | No approval, except `store_gc_pipeline`: leader |
-| `auto_task` | Mint or update an auto-task | Leader |
+| `jobs` | Invoke a directly runnable catalog job with `orbit.pipeline.invoke` or cancel a run with `orbit.pipeline.cancel` in a covered workspace on the owner host | No approval, except `store_gc_pipeline` invocation needs leader approval |
+| `auto_task` | Create or update an auto-task definition with `orbit.auto_task.add` or `orbit.auto_task.update` in a covered workspace; these calls do not mint a task | `leader_approval` |
 | `config` | Set one key, with the old value as its binding | Leader. Keys on the floor: never |
 | `drain` | Start, stop or resize a drain | `operator_only`. With the standing-drain keeper on, a resident has no need to start one |
 
-- **Each is refused to a resident today.** `orbit.pipeline.invoke` and drain control are operator-only even with rights, the auto-task tools are on the cycle activity's disallow list, and configuration edits are not grantable in v1.
+- **As built for `jobs`.** The authenticated resident broker verifies the grant and routes both operations to the covered workspace. A resident cannot invoke or cancel a resident cycle or drain job. Drain controls stay with the operator. Auto-task definition writes are governed separately by the `auto_task` right below.
+- **As built for `auto_task`.** The resident broker checks the grant and covered workspace for `orbit.auto_task.add` and `orbit.auto_task.update`; both ship on `leader_approval`. A live cycle holding the right lifts exactly the `orbit.auto_task:add` and `orbit.auto_task:update` entries from the shipped activity's disallow list, so its broker policy admits them and the cycle's tool list names them. `granted_tools` and `expected_enabled` stay operator-only on this route too. Other auto-task writes remain refused.
+- **As built for `config`.** `orbit.config.set` takes `key` as a plain dotted string and `value` and `old_value` each as JSON text, and writes the key into the covered workspace's own `config.toml`. The cycle guard refuses a key on the floor (`consensus.*`, `resident.seats`, `resident.default_rights`, `resident.keeper.*` and credentials) as `resident_config_floor` before any list is read, so it is never held. It then refuses a call whose `old_value` is not the key's effective value as `consensus_lapsed`. The governed operation ships `leader_approval`, and an approved request lapses when the key changes, as for the dashboard's `config.set`. The broker routes the call as it routes `jobs`.
 - **Rescue and hand repair are unchanged.** The `recover` and `refresh` rights start a recovery leaf. A resident does not edit files.
 - **Deploys are out of scope.** A resident cannot reach a host, and no Orbit operation updates a binary. Until a deploy job exists, a deploy is a decision request to the operator.
 
@@ -270,20 +284,20 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 
 | # | Slice | Shows |
 |---|---|---|
-| 1 | **Classify and log.** Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
-| 2 | **Hold, to the operator.** Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
-| 3 | **Rights.** `jobs`, `auto_task`, `config`, one slice each | Residents reach the delegated acts |
-| 4 | **Blind seats.** Seat names on consensus surfaces, redaction by caller, the text check | No model name in anything a reader sees |
-| 5 | **Leader, in shadow.** The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
-| 6 | **Live.** `shadow = false` for the leader list | Requests that no longer reach the operator |
-| 7 | **Quorum,** shadow then live. The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
-| 8 | **Dispute and election** | Whether either is ever used |
+| 1 | **Classify and log** ([ORB-32072], built). Default labels in the catalogue, `[consensus]`, `orbit consensus show` and `explain`. Every resident write is logged with its list. Nothing is held | How many calls a day each list would hold |
+| 2 | **Hold, to the operator** ([ORB-32073], built). Held calls become requests in the operator's queue. The record, bindings, run-once, `in_doubt` | The lifecycle, with the reader the operator trusts |
+| 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075], built), `config` ([ORB-32076], built) | Residents reach the delegated acts |
+| 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer crew, model or provider identity appears in a resident's consensus view |
+| 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
+| 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |
+| 7 | **Quorum,** shadow then live ([ORB-32079]). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
+| 8 | **Dispute and election** ([ORB-32080]) | Whether either is ever used |
 
 | Result | Check |
 |---|---|
-| A rule lands where intended | `orbit consensus explain orbit.pipeline.invoke job=store_gc_pipeline` names the leader list and the selector; with `job=worktree_gc_pipeline` it names no approval |
+| A rule lands where intended | `orbit consensus explain orbit.pipeline.invoke job_name=store_gc_pipeline` names the leader list and the selector; with `job_name=worktree_gc_pipeline` it names no approval |
 | Rights still bound everything | A mandate without `jobs` is refused a job in the no-approval list with the rights refusal, not a hold |
-| The floor holds | A `[consensus]` that lists `orbit.resident.grant` under no approval loads with a warning, and the call is still `operator_only` |
+| The floor holds | A `[consensus]` that lists `orbit.resident.grant` under no approval loads with a warning and keeps the call `operator_only`; `orbit.config.set` refuses a floor key before any list is read |
 | An approval is for one call | After approval, the same operation with a different input is held again |
 | An approval runs once | A second identical call returns the recorded result and runs nothing |
 | An approval lapses | After a setting changes under an approved request, or the requester's shift ends, the call is refused as lapsed |
@@ -314,5 +328,14 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 ## Task References
 
 - [ORB-32037] — wrote this design
+- [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
+- [ORB-32073] — built slice 2: holds listed resident calls as `consensus_call` decision requests to the operator
+- [ORB-32074] — builds the jobs right
+- [ORB-32075] — builds the auto-task right
+- [ORB-32076] — built the config right
+- [ORB-32077] — built blind seats
+- [ORB-32078] — builds the leader and reader
+- [ORB-32079] — builds quorum and decision tags
+- [ORB-32080] — builds dispute and election
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

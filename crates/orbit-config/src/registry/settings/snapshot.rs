@@ -75,6 +75,27 @@ pub struct ExperimentSettings {
     pub config_keys: Vec<String>,
 }
 
+/// Admitted `resident.seats`, `resident.shift_start`, and `resident.keeper.enabled`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidentSeatSettings {
+    /// `resident.seats` (default empty): owned workspace names mapped to crew references.
+    pub seats: BTreeMap<String, String>,
+    /// `resident.shift_start` (default `"07:00"`): local 24-hour time `HH:MM`.
+    pub shift_start: String,
+    /// `resident.keeper.enabled` (default `false`).
+    pub keeper_enabled: bool,
+}
+
+impl Default for ResidentSeatSettings {
+    fn default() -> Self {
+        Self {
+            seats: BTreeMap::new(),
+            shift_start: super::resolve::DEFAULT_RESIDENT_SHIFT_START.to_string(),
+            keeper_enabled: false,
+        }
+    }
+}
+
 /// Which document an admission sees: a layered load (both files merged, or
 /// one effective layer), or one file read alone, whose cross-layer
 /// references the layered load checks instead.
@@ -198,6 +219,13 @@ impl ConfigSnapshot {
             env_default,
             require_default_crew,
         )?;
+        for (seat, crew_ref) in &mut self.resident_seats {
+            let resolved =
+                orbit_types::identity::resolve_crew(crew_ref, crews).map_err(|error| {
+                    OrbitError::InvalidInput(format!("resident.seats.{seat}: {error}"))
+                })?;
+            *crew_ref = resolved.name;
+        }
         crate::provider_limit::validate_budget_crews(&self.workflow_provider_limit_budgets, crews)?;
         crate::provider_limit::validate_override_crews(
             &self.workflow_provider_limit_overrides,
@@ -407,6 +435,16 @@ impl ConfigSnapshot {
         ExperimentSettings {
             enabled: self.experiments_enabled,
             config_keys: self.experiments_config_keys.clone(),
+        }
+    }
+
+    /// The admitted `resident.seats`, `resident.shift_start`, and
+    /// `resident.keeper.enabled` settings.
+    pub fn resident_seats(&self) -> ResidentSeatSettings {
+        ResidentSeatSettings {
+            seats: self.resident_seats.clone(),
+            shift_start: self.resident_shift_start.clone(),
+            keeper_enabled: self.resident_keeper_enabled,
         }
     }
 

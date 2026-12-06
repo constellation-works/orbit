@@ -5,15 +5,16 @@
 //! spec: `dispatch` starts or requeues runs and drains, `promote` moves a
 //! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
 //! delivery or recovers an expired claim with no live run, `answer_triage`
-//! answers a qualifying final-recovery triage request. Filing a `proposed` task,
+//! answers a qualifying final-recovery triage request, and `jobs` invokes
+//! catalog jobs or cancels runs, and `config` sets one configuration key. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
+use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::evolution::EvolutionVerb;
 use orbit_common::governance::friction::FrictionVerb;
-use orbit_common::governance::memory::MemoryVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::operation::{Effect, OperationVerb};
 use orbit_common::governance::resident::ResidentVerb;
@@ -65,9 +66,10 @@ fn task_update_class(input: &Value) -> ResidentCallClass {
 /// What a resident cycle's grant must hold for this call.
 pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) -> ResidentCallClass {
     use ResidentCallClass::{Gated, Open, Read, Refused};
-    use ResidentRight::{AnswerTriage, Dispatch, Merge, Promote, Recover, Refresh};
+    use ResidentRight::{AnswerTriage, Dispatch, Jobs, Merge, Promote, Recover, Refresh};
     match action {
-        OrbitBuiltinAction::PipelineInvoke => Gated(Dispatch),
+        OrbitBuiltinAction::PipelineInvoke | OrbitBuiltinAction::PipelineCancel => Gated(Jobs),
+        OrbitBuiltinAction::ConfigSet => Gated(ResidentRight::Config),
         OrbitBuiltinAction::PipelineWait
         | OrbitBuiltinAction::DesktopRead
         | OrbitBuiltinAction::DesktopTaskSnapshot => Read,
@@ -149,12 +151,6 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             | DecisionVerb::ApplyToolRevoke
             | DecisionVerb::ApplyToolList => Refused,
         },
-        OrbitBuiltinAction::Memory(verb) => match verb {
-            MemoryVerb::Show => Read,
-            // Every crew memory write is a dreaming run's, never a resident
-            // cycle's.
-            MemoryVerb::Write | MemoryVerb::Propose => Refused,
-        },
         OrbitBuiltinAction::Notice(verb) => match verb {
             NoticeVerb::List | NoticeVerb::Show => Read,
             // A cycle closes the warn it raised once its blocker clears. The
@@ -195,7 +191,10 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             EvolutionVerb::Add => Open,
             EvolutionVerb::Decline => Refused,
         },
-        OrbitBuiltinAction::AutoTask(verb) => read_only(verb),
+        OrbitBuiltinAction::AutoTask(verb) => match verb {
+            AutoTaskVerb::Add | AutoTaskVerb::Update => Gated(ResidentRight::AutoTask),
+            _ => read_only(verb),
+        },
         OrbitBuiltinAction::Agents(verb) => read_only(verb),
         OrbitBuiltinAction::Automation(verb) => read_only(verb),
         OrbitBuiltinAction::Attention(verb) => read_only(verb),

@@ -1,0 +1,53 @@
+//! Executor census: the rows recording which machines can run admitted work.
+
+use orbit_common::OrbitError;
+use std::collections::BTreeSet;
+
+use crate::claim::TaskCoordination;
+use crate::contract::*;
+
+impl TaskCoordination {
+    /// Upsert `entry` as its machine's census row [ORB-17304].
+    pub fn record_executor_census(&self, entry: &ExecutorCensusEntry) -> Result<(), OrbitError> {
+        self.boundary.upsert_executor_census(entry)
+    }
+
+    /// Every census row of this workspace, however old.
+    pub fn recorded_executor_census(&self) -> Result<Vec<ExecutorCensusEntry>, OrbitError> {
+        self.boundary.executor_census_rows()
+    }
+
+    /// The census rows live at `now`: each seen within
+    /// [`EXECUTOR_CENSUS_LIVENESS_SECONDS`], or of a machine still holding a
+    /// claimed or running claim. Claims are read only when a row has gone
+    /// stale.
+    pub fn live_executor_census(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Vec<ExecutorCensusEntry>, OrbitError> {
+        let (mut live, stale): (Vec<_>, Vec<_>) = self
+            .boundary
+            .executor_census_rows()?
+            .into_iter()
+            .partition(|entry| entry.fresh(now));
+        if !stale.is_empty() {
+            let claiming = self
+                .footprint_protecting_claims()?
+                .into_iter()
+                .filter(|claim| {
+                    matches!(
+                        claim.phase,
+                        ExecutionClaimPhase::Claimed | ExecutionClaimPhase::Running
+                    )
+                })
+                .map(|claim| claim.executed_on.machine_id)
+                .collect::<BTreeSet<_>>();
+            live.extend(
+                stale
+                    .into_iter()
+                    .filter(|entry| claiming.contains(&entry.machine_id)),
+            );
+        }
+        Ok(live)
+    }
+}

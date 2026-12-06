@@ -200,7 +200,7 @@ fn install_with_files(
         namespace,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
-            force: false,
+            ..Default::default()
         },
     )
     .unwrap();

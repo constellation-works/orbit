@@ -10,6 +10,7 @@ use orbit_types::workflow::OwedCriterion;
 use super::*;
 
 const HOST: &str = "hm_owner";
+
 const COMMAND: &str = "orbit-latency --samples 20 /api/workflows/auto/readiness";
 
 fn owed() -> OwedCriterion {

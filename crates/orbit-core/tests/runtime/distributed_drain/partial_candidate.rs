@@ -10,6 +10,7 @@ use super::candidate_carry::{
 use super::*;
 
 const BRANCH: &str = "orbit/partial-implementation";
+
 const CONTENT: &str = "fn work() { unfinished(); }\n";
 
 /// Fail the implementer after it has written files, run the terminal failure

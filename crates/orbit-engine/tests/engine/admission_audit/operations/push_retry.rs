@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::test_support::{read_count, with_stub_path, write_executable};
 
 const PUSH_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
 const PUSH_PREVIOUS_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// The stderr GitHub returned for every push from about 16:52Z on

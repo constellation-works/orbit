@@ -25,6 +25,7 @@ use crate::executor::automation::github_host::AuthStatus;
 /// GitHub rate-limited the sweep's reads; the snapshot carries `rate_limit`
 /// with the time the sweep may read again.
 pub(super) const OUTCOME_RATE_LIMITED: &str = "rate_limited";
+
 const MAX_REASON_CHARS: usize = 1_000;
 
 /// The sweep's queries, stopped at the first rate-limited GitHub read.
@@ -72,27 +73,35 @@ impl<Q: CiQueries + ?Sized> CiQueries for ThrottleWatch<'_, Q> {
     fn auth_status(&self) -> AuthStatus {
         self.inner.auth_status()
     }
+
     fn repo_view(&self) -> Result<Value, OrbitError> {
         self.read(|| self.inner.repo_view())
     }
+
     fn open_pull_requests(&self, limit: u64) -> Result<Vec<Value>, OrbitError> {
         self.read(|| self.inner.open_pull_requests(limit))
     }
+
     fn closed_pull_requests(&self, limit: u64) -> Result<Vec<Value>, OrbitError> {
         self.read(|| self.inner.closed_pull_requests(limit))
     }
+
     fn closed_pull_requests_for_branch(&self, branch: &str) -> Result<Vec<Value>, OrbitError> {
         self.read(|| self.inner.closed_pull_requests_for_branch(branch))
     }
+
     fn open_pull_requests_for_branch(&self, branch: &str) -> Result<Vec<Value>, OrbitError> {
         self.read(|| self.inner.open_pull_requests_for_branch(branch))
     }
+
     fn repository_runs(&self, limit: u64) -> Result<Vec<Value>, OrbitError> {
         self.read(|| self.inner.repository_runs(limit))
     }
+
     fn run_view(&self, run_id: &str) -> Result<Value, OrbitError> {
         self.read(|| self.inner.run_view(run_id))
     }
+
     fn run_logs(
         &self,
         run_id: &str,
@@ -110,13 +119,16 @@ impl<Q: CiQueries + ?Sized> CiQueries for ThrottleWatch<'_, Q> {
         }
         Ok(log)
     }
+
     fn job_concurrency_cancellation(&self, job_id: u64) -> Result<Option<String>, OrbitError> {
         self.read(|| self.inner.job_concurrency_cancellation(job_id))
     }
+
     // Git reads of origin spend no GitHub API quota.
     fn remote_branch_heads(&self) -> Result<RemoteBranchHeads, OrbitError> {
         self.inner.remote_branch_heads()
     }
+
     fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool, OrbitError> {
         self.inner.is_ancestor(ancestor, descendant)
     }

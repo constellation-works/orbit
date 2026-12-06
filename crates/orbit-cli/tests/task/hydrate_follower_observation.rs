@@ -20,7 +20,9 @@ use std::time::Duration;
 use super::isolated_test;
 
 const LEAF_RUN: &str = "jrun-hydrate-orphan";
+
 const DRAIN_RUN: &str = "follower-drain";
+
 const REQUEST_ID: &str = "hydrate-observation";
 
 struct ObservingSsh {

@@ -7,8 +7,11 @@
 use super::*;
 
 const LIVE: &str = "jrun-queued-live";
+
 const QUEUED_CLAUDE: &str = "jrun-queued-claude";
+
 const QUEUED_CODEX: &str = "jrun-queued-codex";
+
 const CREDENTIALS: [&str; 2] = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"];
 
 /// Lists both Claude credentials in `execution.env.pass` and adds a Claude

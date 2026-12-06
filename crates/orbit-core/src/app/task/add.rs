@@ -205,11 +205,7 @@ pub fn add_task_with_options(
         params.required_tools = required_tools;
     }
     let required_tool_warnings = validate_required_tools(rt, &params.required_tools)?;
-    // Only a task Orbit mints itself (crew memory's dreaming task) may be
-    // granted a run-bound tool.
-    if !params.system_created {
-        task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &params.granted_tools)?;
-    }
+    task::refuse_run_bound_tool_names(rt, GRANTED_TOOLS_FIELD, &params.granted_tools)?;
     task::validate_granted_tools(rt, &params.granted_tools)?;
 
     // [ORB-00417] Redact secrets at the single task-creation choke point

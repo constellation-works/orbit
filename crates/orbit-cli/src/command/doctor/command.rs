@@ -82,8 +82,9 @@ pub struct DoctorRepairFlags {
     ///
     /// Deletes this Orbit root and workspace's own pins that no consumer or
     /// live run still names. Legacy shared pins, other roots' and workspaces'
-    /// pins, in-use pins and unrecognized refs are kept and reported. Refuses
-    /// while a routine sweep runs.
+    /// pins, in-use pins and unrecognized refs are kept and reported. Refuses,
+    /// deleting nothing, while the lock it shares with sweeps and other
+    /// cleanups is busy.
     #[arg(long)]
     pub fix_automation_pins: bool,
 

@@ -6,7 +6,6 @@ use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_core::app::workspace::workspace_live_run_ids;
 use orbit_registry::workspace_registry;
 use orbit_runtime::JobRuns;
-use orbit_store::compose::workspace_observational_backends;
 use orbit_store::contract::{AuditEventInsertParams, BindWorkspaceParams};
 use orbit_store::maintenance::task_registry::{
     TaskRegistryStore, read_workspace_config, task_registry_path,
@@ -396,8 +395,11 @@ fn reject_checkout_activity(
             "workspace has an unsettled pulled claim; settle it before rebinding",
         ));
     }
-    let backends =
-        workspace_observational_backends(registry, decision.partition_id.clone(), store)?;
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+        registry,
+        decision.partition_id.clone(),
+        store,
+    )?;
     for root in [&decision.old.orbit_dir, &decision.new.orbit_dir] {
         let root = root.to_string_lossy();
         let reservations = &backends.reservation;

@@ -202,7 +202,7 @@ status() {
         unreported_null) rollup_json=null ;;
         malformed_rollup) rollup_json='{"unexpected":true}' ;;
     esac
-    printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":%s,"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":null,"url":"%s"}\n' \
+    printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":%s,"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","autoMergeRequest":null,"mergeCommit":null,"url":"%s"}\n' \
         "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$rollup_json" "$pr_head" "$reported_head" "$pr_base" "$url"
 }
 create() {

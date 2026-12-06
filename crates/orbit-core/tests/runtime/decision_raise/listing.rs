@@ -13,7 +13,9 @@ use tracing_subscriber::{Layer, Registry};
 use super::{Fixture, raise_input};
 
 const ROOT: &str = "ORBIT_DECISION_LISTING_ROOT";
+
 const PHASE: &str = "ORBIT_DECISION_LISTING_PHASE";
+
 const ROW: &str = "fresh_processes_reuse_decision_proofs";
 
 #[derive(Clone, Default)]
@@ -101,7 +103,7 @@ fn seed_pilot_receipt(fx: &Fixture, task: &str) {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::{TaskArtifact, TaskComment};
     let registry = TaskRegistryStore::open(&task_registry_path(&fx.global)).unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         fx.runtime.workspace_id().unwrap(),
         fx.runtime.sqlite_store().unwrap(),

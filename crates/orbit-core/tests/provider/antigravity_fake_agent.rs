@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used)]
+
 // [ORB-11299] Deterministic end-to-end coverage for the Antigravity executor.
 // The fake binary exercises Orbit's real runtime, runner, envelope adapter,
 // and shipped executor asset without network access or credentials.
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const PROMPT_SECRET: &str = "agy-tenant-42-authorization-bearer-zzz";
+
 const SUCCESS_ENVELOPE: &str =
     r#"{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"edited\":true},\"error\":null}"#;
 

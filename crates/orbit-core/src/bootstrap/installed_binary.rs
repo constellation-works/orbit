@@ -15,7 +15,7 @@ use orbit_common::fs::generation::{
     CompatibilityIdentity, LedgerCompatibility, authority_root,
     installed_executable_other_than_this_process, reported_compatibility,
 };
-use orbit_store::compose::compiled_compatibility;
+use orbit_store::migrate::compiled_compatibility;
 use orbit_store::migrate::layout::current_layout_version;
 use std::path::Path;
 

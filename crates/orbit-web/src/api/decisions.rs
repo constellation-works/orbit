@@ -146,17 +146,44 @@ pub(super) async fn list_decisions(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> 
 }
 
 /// `GET /api/decisions/{id}` — one request as `orbit.decision` action `show`
-/// serves it: the record, its effective state and its resolution. Read-only;
-/// an unknown id is a 404.
-pub(super) async fn show_decision(Ws(runtime): Ws, Path(id): Path<String>) -> Response {
+/// serves it: the record, its effective state and its resolution, with the
+/// answers currently eligible. Read-only; an unknown id is a 404. An
+/// optional `task_id` names the task the caller's row showed it on; the
+/// owner verifies it and otherwise finds the request itself. This is the
+/// dashboard's explicit decision read: board rows carry only summaries.
+pub(super) async fn show_decision(
+    Ws(runtime): Ws,
+    Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let task_hint = match decision_task_hint(raw.as_deref()) {
+        Ok(hint) => hint,
+        Err(message) => return bad_request(message),
+    };
     match blocking("decision show", move || {
-        run_read(&runtime, RunCommand::decision_request_shown(&id))
+        run_read(
+            &runtime,
+            RunCommand::decision_request_shown(&id, task_hint.as_deref()),
+        )
     })
     .await
     {
         Ok(value) => Json(value).into_response(),
         Err(response) => *response,
     }
+}
+
+/// The optional `task_id` of `GET /api/decisions/{id}`: once, not blank.
+/// Other keys, such as `workspace`, are ignored.
+fn decision_task_hint(raw: Option<&str>) -> Result<Option<String>, String> {
+    let mut seen = false;
+    let mut hint = None;
+    for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
+        if key == "task_id" {
+            hint = Some(scalar_text(&mut seen, "task_id", &value)?);
+        }
+    }
+    Ok(hint)
 }
 
 /// `POST /api/decisions/:id/answer` — apply one allowed answer as the
@@ -195,7 +222,9 @@ pub(super) async fn answer_decision(
     // authority, like a plugin page action.
     let governed = match gate {
         Some(DecisionGate::ScriptGrant) => Some(&DASHBOARD_SCRIPT_GRANT),
-        Some(DecisionGate::ResidentAuthority) => Some(&DASHBOARD_RESIDENT_WRITE),
+        Some(DecisionGate::ResidentAuthority | DecisionGate::ConsensusCall) => {
+            Some(&DASHBOARD_RESIDENT_WRITE)
+        }
         Some(DecisionGate::PluginRequest) => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
         _ => None,
     };

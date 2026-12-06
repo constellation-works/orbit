@@ -31,11 +31,17 @@ pub enum ResidentRight {
     /// Answer a final-recovery block-triage request with its recommended
     /// answer, when every answer is low risk and reversible.
     AnswerTriage,
+    /// Invoke a catalog job or cancel a run in a covered workspace.
+    Jobs,
+    /// Create or update an auto-task in a covered workspace.
+    AutoTask,
+    /// Set one configuration key in a covered workspace, never a key on the floor.
+    Config,
 }
 
 impl ResidentRight {
     /// Every right, in contract order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Dispatch,
         Self::Promote,
         Self::Merge,
@@ -44,10 +50,27 @@ impl ResidentRight {
         Self::Recover,
         Self::PromoteHeld,
         Self::AnswerTriage,
+        Self::Jobs,
+        Self::Config,
+        Self::AutoTask,
+    ];
+    /// Every right name, in contract order.
+    pub const ALL_NAMES: [&'static str; 11] = [
+        "dispatch",
+        "promote",
+        "merge",
+        "plugin_upgrade",
+        "refresh",
+        "recover",
+        "promote_held",
+        "answer_triage",
+        "jobs",
+        "config",
+        "auto_task",
     ];
     /// The right names, for refusal messages.
-    pub const NAMES: &'static str =
-        "dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held or answer_triage";
+    pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh, recover, \
+                                     promote_held, answer_triage, jobs, config or auto_task";
 
     /// Stable right name.
     pub fn as_str(self) -> &'static str {
@@ -60,6 +83,9 @@ impl ResidentRight {
             Self::Recover => "recover",
             Self::PromoteHeld => "promote_held",
             Self::AnswerTriage => "answer_triage",
+            Self::Jobs => "jobs",
+            Self::Config => "config",
+            Self::AutoTask => "auto_task",
         }
     }
 
@@ -137,6 +163,9 @@ pub enum ResidentContinuity {
 pub struct ResidentMandate {
     /// Always [`RESIDENT_MANDATE_SCHEMA`].
     pub schema: String,
+    /// Standing seat (workspace name) this shift fills, when opened for a seat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<String>,
     /// One line; the task description keeps the narrative.
     pub goal: String,
     /// One to eight lines.
@@ -171,10 +200,20 @@ impl ResidentMandate {
     }
 
     /// Check every field rule the type alone can judge. Crew registration
-    /// and the host's clock cadence are judged by core.
+    /// is judged by core. The host's clock cadence is not validated: it
+    /// only decides at which tick a floor is observed.
     pub fn validate(&self) -> Result<(), ResidentMandateError> {
         if self.schema != RESIDENT_MANDATE_SCHEMA {
             return Err(ResidentMandateError::Schema(self.schema.clone()));
+        }
+        if let Some(seat) = &self.seat {
+            one_line(seat, "seat")?;
+            if self.workspaces.len() != 1 || self.workspaces[0].trim() != seat.trim() {
+                return Err(ResidentMandateError::InvalidSeat(format!(
+                    "mandate `seat` `{}` must cover only that workspace",
+                    seat.trim()
+                )));
+            }
         }
         one_line(&self.goal, "goal")?;
         if !(1..=RESIDENT_MAX_EXIT_CRITERIA).contains(&self.exit_criteria.len()) {

@@ -9,9 +9,11 @@ use super::{DispatchError, WorktreeBoundaryGuard};
 
 /// Attempt payloads kept per run; the oldest are pruned past this.
 const MAX_ATTEMPTS_PER_RUN: usize = 4;
+
 /// Runs whose recovery payloads are kept; the least recently written run
 /// directories are pruned past this.
 const MAX_RETAINED_RUNS: usize = 16;
+
 const ATTEMPT_PREFIX: &str = "attempt-";
 
 /// Durable, content-bearing evidence written before a dirty integrity failure

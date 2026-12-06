@@ -9,7 +9,7 @@ Contents:
   - [Distributed drain tools](#distributed-drain-tools)
   - [Experiment tools](#experiment-tools)
   - [Artifact and recovery tools](#artifact-and-recovery-tools)
-  - [Workflow and crew memory tools](#workflow-and-crew-memory-tools)
+  - [Workflow tools](#workflow-tools)
 - [Model provenance](#model-provenance)
   - [Historical agent invocations](#historical-agent-invocations)
 - [Missing operations](#missing-operations)
@@ -262,13 +262,9 @@ require operator capability; agent sessions are refused. `show`, `list` and
   gets no overlay from the concluded experiment, but another running live
   experiment whose population the task matches can still apply its overlay to
   that admission. Already-admitted runs and claims keep their captured
-  treatment, including on resume. Crew memory is the exception: a captured block
-  from a live memory arm is sent only when the dispatch role and model match and
-  any running shadow or live experiment in the workspace has a memory arm; that
-  gate may come from a different experiment. Owner dispatch checks the workspace
-  gate, while a claim sends captured bytes only after the owner confirms it is
-  on. An off or unavailable owner observation suppresses delivery without
-  changing the capture. Concluding changes no configuration or repository file.
+  treatment for supported surfaces (instructions, skills, tools, crew,
+  allowlisted config), including on resume. Historical crew-memory captures
+  remain stored but are no longer delivered. Concluding changes no configuration or repository file.
 - `orbit.experiment.delete` (operator CLI only) deletes a draft, concluded or
   abandoned experiment with its arms, events and assignments. It is refused for
   running or paused experiments, any that ran live and assigned tasks to arms
@@ -376,7 +372,7 @@ require operator capability; agent sessions are refused. `show`, `list` and
   `reconcile_review`, `review_reset`, `requeue`, `recover_claim` and
   `revoke_handoff`.
 
-### Workflow and crew memory tools
+### Workflow tools
 
 - `orbit.run` action `show` (`orbit.workflow.run.show`) fetches one durable
   workflow run by ID (operator only). The full response puts agent invocation
@@ -384,17 +380,6 @@ require operator capability; agent sessions are refused. `show`, `list` and
   extra result fields; stdout blob references retain full provider output) under
   top-level `agent_invocation`, or at `run.agent_invocation` with
   `view: bounded`.
-- `orbit.memory.show`, `orbit.memory.write` and `orbit.memory.propose` are
-  dormant, run-bound crew-memory operations (never listed by `orbit tool list`
-  and refused for operators and ordinary sessions). `show` reads a space's
-  newest or chosen `revision` (digest, size, cited evidence, writer and reason;
-  empty when uninitialized) from a crew-memory dreaming run or a memory
-  experiment arm, limited to its own model space or `global`. `write` replaces a
-  dreaming task's own model space whole (at most 8 files and 6 KiB total, file
-  names `[a-z0-9-]{1,40}.md`, at least one evidence task ID from the run's
-  evidence pack, score-blind and not-instructions lints; `global` and other
-  models' keys are refused). `propose` proposes a global-memory note (at most 2
-  proposals per dreaming run, 3 KiB cap, same provenance and lints).
 
 ## Model provenance
 

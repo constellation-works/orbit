@@ -32,7 +32,9 @@ use super::execute::{BrokeredAudit, ToolEntryPoint};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
 use crate::app::resident;
-use crate::runtime::authorization::is_resident_drain_observation_call;
+use crate::runtime::authorization::{
+    is_resident_drain_observation_call, resident_workspace_write_right,
+};
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_ANSWER_TOOL, BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL,
     BROKERED_RESIDENT_RECOVER_CLAIM_TOOL, BROKERED_RESIDENT_REFRESH_TOOL,
@@ -241,10 +243,14 @@ impl BrokerDispatch for RunDispatch {
             entry_point,
             dry_run,
         } = request;
-        let recovery = tool == BROKERED_RESIDENT_RESUME_DELIVERY_TOOL;
+        let workspace_right = resident_workspace_write_right(&tool);
         let checked = self.checked_cwd(
             &cwd,
-            if recovery { None } else { workspace.as_deref() },
+            if workspace_right.is_some() {
+                None
+            } else {
+                workspace.as_deref()
+            },
             dry_run,
         );
         let cwd = checked.as_ref().map_or(cwd, Clone::clone);
@@ -331,9 +337,21 @@ impl BrokerDispatch for RunDispatch {
                         {
                             return Err(OrbitError::PolicyDenied(policy.denial_message(&tool)));
                         }
+                        // The tool host runs the action directly, past the
+                        // registry's admission, so its operator-only input
+                        // fields are authorized here: a right never carries
+                        // them.
+                        self.runtime.authorize_input_floors(
+                            &tool,
+                            &input,
+                            &session_context,
+                            CapabilityEnforcement::McpSessionOnly,
+                        )?;
                         let run_id = self.resident_run_id(&tool)?;
-                        let target = if recovery {
-                            resident::resident_recovery_workspace(&self.runtime, run_id, &input)?
+                        let target = if let Some(right) = workspace_right {
+                            resident::resident_write_workspace(
+                                &self.runtime, run_id, &tool, right, &input,
+                            )?
                         } else {
                             self.runtime.clone()
                         };
@@ -430,6 +448,15 @@ fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAct
         BROKERED_RESIDENT_SHIP_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Ship)),
         BROKERED_RESIDENT_RAISE_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Raise)),
         BROKERED_RESIDENT_ANSWER_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Answer)),
+        "orbit.pipeline.invoke" => Some(OrbitBuiltinAction::PipelineInvoke),
+        "orbit.pipeline.cancel" => Some(OrbitBuiltinAction::PipelineCancel),
+        "orbit.config.set" => Some(OrbitBuiltinAction::ConfigSet),
+        "orbit.auto_task.add" => Some(OrbitBuiltinAction::AutoTask(
+            orbit_common::governance::auto_task::AutoTaskVerb::Add,
+        )),
+        "orbit.auto_task.update" => Some(OrbitBuiltinAction::AutoTask(
+            orbit_common::governance::auto_task::AutoTaskVerb::Update,
+        )),
         BROKERED_RESIDENT_LAND_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Land)),
         BROKERED_RESIDENT_REFRESH_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Refresh)),
         BROKERED_RESIDENT_REPILOT_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Repilot)),

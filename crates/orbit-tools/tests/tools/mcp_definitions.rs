@@ -128,6 +128,7 @@ fn canonical_builtin_definitions_preserve_the_exact_workspace_surface() {
             "orbit.automation.explain",
             "orbit.codebase",
             "orbit.command.exec",
+            "orbit.config.set",
             "orbit.decision",
             "orbit.decision.digest",
             "orbit.decision.submit",
@@ -148,13 +149,11 @@ fn canonical_builtin_definitions_preserve_the_exact_workspace_surface() {
             "orbit.experiment.start",
             "orbit.experiment.update",
             "orbit.friction",
-            "orbit.memory.propose",
-            "orbit.memory.show",
-            "orbit.memory.write",
             "orbit.notice.close",
             "orbit.notice.list",
             "orbit.notice.post",
             "orbit.notice.show",
+            "orbit.pipeline.cancel",
             "orbit.pipeline.invoke",
             "orbit.resident.checkpoint",
             "orbit.resident.control",
@@ -404,11 +403,6 @@ fn every_declared_registry_enum_parameter_is_advertised_in_mcp_schema() {
     );
     total_checked += check_operations(
         orbit_common::governance::friction::FRICTION_OPERATIONS,
-        &definitions,
-        &registry,
-    );
-    total_checked += check_operations(
-        orbit_common::governance::memory::MEMORY_OPERATIONS,
         &definitions,
         &registry,
     );

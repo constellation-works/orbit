@@ -250,6 +250,13 @@ pub trait TaskPrForge: Send + Sync {
         Ok(None)
     }
 
+    /// The last cached review-delivery observation for pull request `number`,
+    /// including one older than a live read's freshness window. Never calls
+    /// the forge. `None` when this forge has no observation cached.
+    fn cached_review_delivery(&self, _repo_root: &Path, _number: u64) -> Option<ReviewDelivery> {
+        None
+    }
+
     /// Re-request the checks that failed on exactly commit `head_sha` of pull
     /// request `number`, returning acknowledged requests and any uncertain
     /// request. Errors must occur before a request is attempted; once one is
@@ -365,7 +372,7 @@ impl GhTaskPrForge {
     pub fn new(env: &orbit_common::Env) -> Self {
         Self {
             env: env.clone(),
-            review_deliveries: Default::default(),
+            review_deliveries: review_delivery::ReviewDeliveryCache::shared(),
         }
     }
 }
@@ -379,6 +386,10 @@ impl TaskPrForge for GhTaskPrForge {
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
         self.review_deliveries
             .read(&self.env, repo_root, number, deadline)
+    }
+
+    fn cached_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
+        self.review_deliveries.cached(repo_root, number)
     }
 
     fn lease_pull_request(

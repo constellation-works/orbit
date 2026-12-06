@@ -1,4 +1,5 @@
 //! An unchanged published candidate continues its native completion prefix.
+
 #[path = "completion/mutation.rs"]
 pub(super) mod mutation;
 #[path = "completion/policy.rs"]

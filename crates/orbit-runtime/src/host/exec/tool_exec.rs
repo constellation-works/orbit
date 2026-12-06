@@ -5,6 +5,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
 use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
 use orbit_tools::ToolContext;
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -113,8 +114,25 @@ impl RuntimeKernel {
                 capability_enforcement,
             )?;
         }
-        // Input-dependent floors, refused (never stripped) for a caller
-        // without the operation.
+        self.authorize_input_floors(
+            name,
+            input,
+            &tool_context.session_context,
+            capability_enforcement,
+        )
+    }
+
+    /// Input-dependent floors, refused (never stripped) for a caller without
+    /// the operation. A route that runs a tool without the registry's
+    /// admission, such as a resident cycle's brokered host-side action, still
+    /// applies them.
+    pub fn authorize_input_floors(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError> {
         for floor in INPUT_DEPENDENT_OPERATION_FLOORS
             .iter()
             .filter(|floor| floor.applies(name, input))
@@ -127,7 +145,7 @@ impl RuntimeKernel {
             authorize(
                 self,
                 floor.operation,
-                &tool_context.session_context,
+                session_context,
                 capability_enforcement,
             )
             .map_err(|error| match (error, floor.remedy) {
@@ -476,7 +494,8 @@ fn has_git_entry(path: &Path) -> bool {
 /// [`crate::base::path::paths::resolve_main_repo_from_worktree_gitfile`]) proves the
 /// ancestor is an owned linked worktree. When no ancestor holds a `.git` entry
 /// at all (and no git location override is set), the directory is outside any
-/// Git repository. Every other shape — a `.git` directory, a submodule gitfile,
+/// Git repository. The walk stops below a `GIT_CEILING_DIRECTORIES` entry, as
+/// Git's discovery does. Every other shape — a `.git` directory, a submodule gitfile,
 /// a worktree of another repository, or a registered checkout that is itself
 /// linked (whose main root differs from `canonical_repo_root`) — falls back to
 /// the git probes and stays identical to them.
@@ -488,7 +507,17 @@ fn linked_worktree_root_from_gitfile(
     if crate::base::path::paths::git_location_override_set(env) {
         return GitfileResolution::NeedsGitProbe;
     }
+    let ceilings = git_ceiling_directories(env);
     for ancestor in canonical_cwd.ancestors() {
+        // Like Git, never examine a ceiling directory or anything above it.
+        // The starting directory is always examined.
+        if ancestor != canonical_cwd
+            && ceilings
+                .iter()
+                .any(|ceiling| ceiling_names(ceiling, ancestor))
+        {
+            break;
+        }
         let git_path = ancestor.join(".git");
         match git_path.symlink_metadata() {
             Ok(meta) => {
@@ -521,6 +550,46 @@ fn linked_worktree_root_from_gitfile(
         }
     }
     GitfileResolution::NoGitAncestor
+}
+
+/// Whether `ceiling` names `ancestor` the way Git matches it: as native path
+/// bytes, so a verbatim entry holding a `.`, `..` or doubled-separator
+/// component never matches, while trailing separators are ignored. Lossy text
+/// would treat a non-UTF-8 path and a distinct replacement-character spelling
+/// as the same directory. `Path` equality would fold the verbatim spellings.
+fn ceiling_names(ceiling: &Path, ancestor: &Path) -> bool {
+    fn trimmed(path: &Path) -> &[u8] {
+        let mut bytes = path.as_os_str().as_encoded_bytes();
+        while let Some(stripped) = bytes.strip_suffix(b"/") {
+            bytes = stripped;
+        }
+        if bytes.is_empty() { b"/" } else { bytes }
+    }
+    trimmed(ceiling) == trimmed(ancestor)
+}
+
+/// The absolute entries of `GIT_CEILING_DIRECTORIES`, resolved as Git does:
+/// relative entries are ignored, and entries before the first empty entry are
+/// symlink-resolved (an unresolvable one is dropped) while later ones are
+/// taken as written.
+fn git_ceiling_directories(env: &orbit_common::Env) -> Vec<PathBuf> {
+    let Some(raw) = env.var("GIT_CEILING_DIRECTORIES") else {
+        return Vec::new();
+    };
+    let mut seen_empty = false;
+    let mut ceilings = Vec::new();
+    for entry in std::env::split_paths(raw) {
+        if entry.as_os_str().is_empty() {
+            seen_empty = true;
+        } else if entry.is_absolute() {
+            if seen_empty {
+                ceilings.push(entry);
+            } else if let Ok(resolved) = entry.canonicalize() {
+                ceilings.push(resolved);
+            }
+        }
+    }
+    ceilings
 }
 
 /// The checkout `path` sits in; a git failure, timeout (logged) or malformed

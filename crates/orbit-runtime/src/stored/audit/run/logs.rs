@@ -15,8 +15,10 @@ use super::trail::RunCliInvocationRecord;
 
 /// Bytes of each stream the HTTP preview reads and keeps.
 pub const HTTP_PREVIEW_MAX_BYTES: usize = 8192;
+
 /// Lines of each stream the HTTP preview keeps.
 const HTTP_PREVIEW_MAX_LINES: usize = 120;
+
 /// Bytes of each stream the bounded excerpt reads and keeps.
 pub const BOUNDED_EXCERPT_MAX_BYTES: usize = 4096;
 

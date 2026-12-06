@@ -19,6 +19,7 @@ use super::{
 
 /// Coverage of a task indexed from its [`Task`] fields alone.
 const FIELDS_VERSION_TASK_ONLY: i64 = 1;
+
 /// Coverage of a task also indexed with its comment bodies and artifact
 /// paths: every field the bundle matcher reads is in `chunks`. Version 2
 /// chunks joined words with single spaces and answered short needles with
@@ -64,6 +65,7 @@ impl LexicalStore {
             read_only,
         })
     }
+
     pub fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(err)?;
@@ -73,6 +75,7 @@ impl LexicalStore {
             read_only: true,
         })
     }
+
     /// Whether this connection can never write: it was opened read-only, or
     /// its storage refused writes at open (a read-only mount or sandbox).
     /// Callers that index best-effort on every task write check this instead
@@ -80,20 +83,24 @@ impl LexicalStore {
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
+
     pub(super) fn connection(&self) -> Arc<Mutex<Connection>> {
         Arc::clone(&self.conn)
     }
+
     /// Count one BM25 page query and emit it on `orbit.search.fts`, the event
     /// composed-runtime tests observe to prove a full page runs one query.
     pub(super) fn record_fts_query(&self) {
         let fts_queries = self.fts_queries.fetch_add(1, Ordering::Relaxed) + 1;
         tracing::debug!(target: "orbit.search.fts", fts_queries, "BM25 page query");
     }
+
     fn lock(&self) -> Result<MutexGuard<'_, Connection>, OrbitError> {
         self.conn
             .lock()
             .map_err(|error| OrbitError::Store(format!("mutex poisoned: {error}")))
     }
+
     pub fn has_source_kind(&self, kind: &str) -> Result<bool, OrbitError> {
         self.lock()?
             .query_row(
@@ -103,9 +110,11 @@ impl LexicalStore {
             )
             .map_err(err)
     }
+
     pub fn index_task(&self, task: &Task) -> Result<usize, OrbitError> {
         self.index_task_with_sidecars(task, &TaskSidecarSearchText::default(), false)
     }
+
     /// [`Self::index_task`] also indexing the task's comment bodies and
     /// artifact paths, and recording that coverage: search may then answer
     /// this task's substring supplement from the index alone instead of
@@ -117,6 +126,7 @@ impl LexicalStore {
     ) -> Result<usize, OrbitError> {
         self.index_task_with_sidecars(task, sidecars, true)
     }
+
     fn index_task_with_sidecars(
         &self,
         task: &Task,
@@ -176,6 +186,7 @@ impl LexicalStore {
         tx.commit().map_err(err)?;
         Ok(count)
     }
+
     /// Replace the entire task corpus atomically, including stale sources.
     /// Each task's sidecar text is read where the caller could read it:
     /// `Some` records sidecar coverage for that task, `None` rebuilds it from
@@ -197,6 +208,7 @@ impl LexicalStore {
             .collect::<Vec<_>>();
         self.reindex_task_records(&records)
     }
+
     fn reindex_task_records(
         &self,
         records: &[(&Task, TaskSidecarSearchText, bool)],
@@ -226,6 +238,7 @@ impl LexicalStore {
             tasks: records.len(),
         })
     }
+
     /// The task ids whose chunks carry sidecar coverage (comment bodies
     /// and artifact paths): the tasks a substring search may answer from
     /// this index without reading bundle documents. Coverage also claims
@@ -256,6 +269,7 @@ impl LexicalStore {
         }
         Ok(ids)
     }
+
     /// The task ids with a chunk containing `query` as a substring, with the
     /// bundle matcher's case-insensitive, diacritics-intact semantics.
     /// ASCII queries of three or more characters go through the trigram
@@ -310,6 +324,7 @@ impl LexicalStore {
         }
         Ok(ids)
     }
+
     pub fn delete_source(&self, kind: &str, id: &str) -> Result<(), OrbitError> {
         let conn = self.lock()?;
         conn.execute(
@@ -326,6 +341,7 @@ impl LexicalStore {
         }
         Ok(())
     }
+
     pub fn stats(&self) -> Result<SearchIndexStats, OrbitError> {
         self.lock()?
             .query_row(

@@ -579,7 +579,7 @@ fn enable_for_sync(
         name,
         &PluginEnableOptions {
             grants: plugin_grants,
-            force: false,
+            ..Default::default()
         },
     )
     .map(Box::new)

@@ -1,4 +1,5 @@
 //! Search query arguments derive from the operation spec; reindex remains local maintenance.
+
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::OrbitError;
 use orbit_common::governance::{operation::OperationVerb, search::SearchVerb};
@@ -39,6 +40,7 @@ impl Args for SearchCommand {
             .mut_arg("query", |arg| arg.value_name("query"));
         SearchSubcommand::augment_subcommands(cmd)
     }
+
     fn augment_args_for_update(cmd: Command) -> Command {
         Self::augment_args(cmd)
     }
@@ -48,11 +50,24 @@ impl FromArgMatches for SearchCommand {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         let spec = SearchVerb::Query.spec();
         let command = if matches.subcommand().is_some() {
-            for name in ["kind", "limit", "tag", "all", "status"] {
+            for name in [
+                "kind",
+                "limit",
+                "tag",
+                "all",
+                "status",
+                "scope",
+                "origin",
+                "applies_to",
+                "offset",
+            ] {
                 if matches.value_source(name) == Some(clap::parser::ValueSource::CommandLine) {
                     return Err(clap::Error::raw(
                         clap::error::ErrorKind::ArgumentConflict,
-                        format!("--{name} cannot be used with search reindex"),
+                        format!(
+                            "--{} cannot be used with search reindex",
+                            name.replace('_', "-")
+                        ),
                     ));
                 }
             }
@@ -68,6 +83,7 @@ impl FromArgMatches for SearchCommand {
             command,
         })
     }
+
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())
@@ -165,7 +181,8 @@ fn search_table(results: &[Value]) -> crate::output::common::table::Table {
             );
         }
         row.extend([
-            hit.get("id")
+            hit.get("canonical_id")
+                .or_else(|| hit.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),

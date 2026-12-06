@@ -69,7 +69,7 @@ fn tool_run_input_misses_return_actionable_suggestions() {
         serde_json::from_slice(&listed.get_output().stdout).expect("tool list JSON");
     for (tool, field, input) in [
         ("orbit.task.list", "all", json!({"all": true})),
-        ("orbit.search", "scope", json!({"scope": "all"})),
+        ("orbit.search", "verbose", json!({"verbose": true})),
         (
             "github.run.logs",
             "failed_only",
@@ -146,7 +146,7 @@ fn artifact_list_and_read_actions_recommend_task_show() {
 }
 
 /// Refused friction reads (`show`, `list`, `comment`) keep the family action
-/// list at `add, update` and name the `orbit.search` read route. Agents retried
+/// list at `add, stats, update` and name the `orbit.search` read route. Agents retried
 /// these actions when the refusal named no read route (ORB-25849).
 #[test]
 fn friction_read_actions_recommend_orbit_search() {
@@ -182,9 +182,9 @@ fn friction_read_actions_recommend_orbit_search() {
         let message = error["error"].as_str().expect("error string");
         assert!(
             message.contains(&format!(
-                "unknown `orbit.friction` action `{action}`; expected one of add, update;"
+                "unknown `orbit.friction` action `{action}`; expected one of add, stats, update;"
             )),
-            "the refused friction action must stay refused with only add and update listed: {message}"
+            "the refusal must list the supported friction actions: {message}"
         );
         assert!(
             message.contains("`orbit.search` with kind `friction`"),

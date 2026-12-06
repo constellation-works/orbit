@@ -30,6 +30,7 @@ const MIN_EXPLANATION_WIDTH: usize = 24;
 
 /// Spaces before a grouped row.
 const GROUP_INDENT: usize = 2;
+
 /// Minimum spaces between the longest name and its description.
 const GROUP_GAP: usize = 2;
 
@@ -216,6 +217,7 @@ const ROOT_OBSERVE: &[GroupedRow] = &[
         "doctor",
         "Diagnose workspace health, provider CLIs, and filesystem access",
     ),
+    ("ps", "List the live Orbit processes"),
 ];
 
 const ROOT_ANALYTICS: &[GroupedRow] = &[
@@ -255,6 +257,7 @@ const ROOT_ADVANCED: &[GroupedRow] = &[
         "application",
         "Consent to scoped application calls and manage credentials",
     ),
+    ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
         "List, show and answer human decision requests on held work",

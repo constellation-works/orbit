@@ -70,6 +70,7 @@ fn friction() -> ClaimMutation {
         tags: Vec::new(),
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     })
 }
@@ -85,7 +86,7 @@ fn a_recorded_guarded_mutation_replays_before_its_guard() {
     let owner = Coordinated::open(root.path());
     owner.create_task_in("guarded", &["src/a.rs"]);
     let attempt = owner.bound_attempt("guarded");
-    let boundary = &owner.backends.commit_boundary;
+    let boundary = &owner.backends.task.coordination;
     let mutation = friction();
     let refuse = || {
         Err(orbit_common::OrbitError::InvalidInput(
@@ -148,6 +149,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         tags: vec!["other".into()],
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     };
     let mutation = ClaimMutation::Friction(params.clone());
@@ -184,7 +186,8 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
 
     let store = Store::open(&root.path().join("state.sqlite")).unwrap();
     let files_root = root.path().join("frictions");
-    compose::prepare_workspace_frictions(&store, PARTITION_ID, &files_root).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, PARTITION_ID, &files_root)
+        .unwrap();
     assert_eq!(
         store
             .read()
@@ -251,6 +254,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tags: vec!["other".into()],
             status: Default::default(),
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )
@@ -277,6 +281,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             tags: vec!["other".into()],
             status: Default::default(),
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         },
     )
@@ -298,6 +303,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         tags: vec!["other".into()],
         status: Default::default(),
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc::now(),
     };
     assert!(
@@ -387,10 +393,11 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
     }
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
+        crate::support::rewind_friction_applicability(&conn).unwrap();
         conn.execute_batch(
             "DROP INDEX idx_friction_records_automatic_dedupe_key;
              ALTER TABLE friction_records DROP COLUMN automatic_dedupe_key;
-             DELETE FROM schema_meta WHERE key IN ('migration.v0100', 'migration.v0101');",
+             DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= 'migration.v0100';",
         )
         .unwrap();
         let insert_legacy = |ws: &str, id: &str, seq: i64, at: &str, body: &str| {
@@ -444,9 +451,9 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         store.schema_version().unwrap(),
         orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION
     );
-    compose::prepare_workspace_frictions(&store, "ws_a", &files_a).unwrap();
-    compose::prepare_workspace_frictions(&store, "ws_b", &files_b).unwrap();
-    compose::prepare_workspace_frictions(&store, "ws_c", &files_c).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_a", &files_a).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_b", &files_b).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_c", &files_c).unwrap();
 
     // All pre-migration rows remain readable with NULL automatic_dedupe_key.
     let ws_a_rows = store
@@ -505,6 +512,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         tags: vec!["other".into()],
         status: FrictionStatus::Open,
         during_task: None,
+        applicable_workspace_ids: Vec::new(),
         created_at: Utc.with_ymd_and_hms(2026, 9, 10, 0, 0, 0).unwrap(),
     };
     assert_eq!(

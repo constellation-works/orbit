@@ -853,7 +853,8 @@ scripts/cross-revision-check.sh \
 | Guarantee | False result it prevents |
 | --- | --- |
 | A scratch extract and a private `CARGO_TARGET_DIR` per arm | An arm reusing the sibling revision's build output or embedded fixture paths |
-| Reused `--workdir` arm trees and targets are reset at the start of each invocation | Files or build artifacts from an earlier revision surviving into a rerun |
+| With a reused `--workdir`, each arm's extract and target directories are cleared immediately before that arm runs, after preflight | Files or build artifacts from an earlier revision surviving into that arm's rebuild |
+| A non-directory at any of `baseline`, `baseline-target`, `candidate`, or `candidate-target` is preserved; the helper names the path and exits before either arm starts | Caller data being silently deleted or an occupied slot being mistaken for an arm result |
 | Every extracted mtime reset to now | A build skipped because archive timestamps predate an existing target dir |
 | `ORBIT_COMPILER_CACHE=0`, empty `RUSTC_WRAPPER` / `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0` | A baseline compiled through the host cache picking up the other tree's artifacts |
 | Producer status captured from a redirect, then `--tail` reads the log file | A filter's success replacing the build's failure |
@@ -863,6 +864,10 @@ scripts/cross-revision-check.sh \
 | Git location, index and object overrides scrubbed on helper Git calls and arm commands | Inherited Git authority redirecting `--repo`, scratch-checkout validation or a producer's Git discovery to another repository |
 | Explicit and automatic workdirs refused inside the source checkout or Orbit state; only descendants of the declared `ORBIT_SCRATCH_DIR` are allowed beneath `.orbit/` | Scratch trees landing in the state being validated |
 | Each arm's log is a regular file the run creates; a symlink, a file with another hard link or any other entry at `<workdir>/<arm>.log` is refused before either arm runs | A reused `--workdir` redirecting an arm's output over a file outside scratch |
+
+If a non-directory occupies one of those four arm slots, move it elsewhere or
+choose a fresh `--workdir` before rerunning. The helper leaves the entry in
+place, and because it checks the slots during preflight, neither revision runs.
 
 In managed executors, use the injected `ORBIT_SCRATCH_DIR` and set `TMPDIR` to
 an existing run directory beneath it. The scratch root must resolve to an
@@ -916,6 +921,9 @@ make cross-revision-check-test
 
 Same toolchain, unchanged `HEAD`, private target directories, equivalent
 command (`cargo check -p orbit-types --offline --locked` by default):
+The isolated arms and their Cargo configuration and wrapper come from the
+recorded Git revision; a missing archive fails the run. The optional real-mount
+arm runs only when the tracked checkout matches that revision.
 
 ```bash
 # Isolated bench (downloads pinned sccache into the bench workdir if needed;

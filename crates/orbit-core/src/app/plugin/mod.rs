@@ -372,6 +372,11 @@ impl<'a> App for PluginApp<'a> {
                                 .into(),
                         ));
                 }
+                if !options.follow.is_empty() {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "--follow requires host scope. Use `orbit plugin enable {name} --follow <program>`."
+                    )));
+                }
                 enable_plugin_in_workspace(runtime, &name, options.force)?
             } else {
                 enable_plugin(runtime, &name, &options)?

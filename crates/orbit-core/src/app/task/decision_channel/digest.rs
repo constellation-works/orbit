@@ -87,7 +87,9 @@ pub fn decision_digest(
         }
     }
     let horizon = chrono::Utc::now() + chrono::Duration::hours(DECISION_DIGEST_EXPIRY_WINDOW_HOURS);
-    let listing = crate::app::task::list_decision_requests_with_warnings(rt, None, None, false)?;
+    let mut listing =
+        crate::app::task::list_decision_requests_with_warnings(rt, None, None, false)?;
+    listing.requests.retain(DecisionRequest::awaits_operator);
     for warning in listing.warnings {
         if !warnings.contains(&warning) {
             warnings.push(warning);
@@ -179,7 +181,8 @@ fn raise_approval_decision_request(
             | DecisionGate::ModelAnswerReview
             | DecisionGate::ResidentAuthority
             | DecisionGate::ScriptGrant
-            | DecisionGate::PluginRequest => {
+            | DecisionGate::PluginRequest
+            | DecisionGate::ConsensusCall => {
                 return Ok(());
             }
         };

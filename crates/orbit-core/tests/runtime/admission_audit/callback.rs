@@ -341,6 +341,7 @@ fn env_guard() -> orbit_common::test_env::ScopedEnv {
         "ORBIT_ALLOWED_TOOLS",
     ])
 }
+
 fn fresh_runtime() -> OrbitRuntime {
     let _ = orbit_core::adapter::command::take_tool_audit_recorded();
     OrbitRuntime::in_memory().expect("build in-memory runtime")

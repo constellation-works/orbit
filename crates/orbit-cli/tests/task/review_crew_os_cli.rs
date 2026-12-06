@@ -21,6 +21,7 @@ use crate::review_after_landing_cli::{
 };
 
 const CONSUMER: &str = "delivery-code-review";
+
 const POOL_KEY: &str = "workflow.purpose_crews.review";
 
 /// A second crew on the `muse` executor beside the seeded `muse-wonder`; the

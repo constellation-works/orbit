@@ -292,6 +292,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                 tags: vec![],
                 status: FrictionStatus::Open,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: at + chrono::Duration::minutes(2),
             },
         )
@@ -309,8 +310,12 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
 
     // 2. Equal keys in a different workspace remain isolated.
     let other_files_root = root.path().join("other-ws").join("frictions");
-    orbit_store::compose::prepare_workspace_frictions(&store, "ws_other", &other_files_root)
-        .expect("prepare ws_other");
+    orbit_store::migrate::friction::prepare_workspace_frictions(
+        &store,
+        "ws_other",
+        &other_files_root,
+    )
+    .expect("prepare ws_other");
     let other_frictions =
         FrictionStore::open(store.clone(), "ws_other", &other_files_root).expect("open other");
     let other_created = other_frictions
@@ -323,6 +328,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                 tags: vec![],
                 status: FrictionStatus::Open,
                 during_task: None,
+                applicable_workspace_ids: Vec::new(),
                 created_at: at + chrono::Duration::minutes(3),
             },
         )
@@ -343,8 +349,12 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
 
     // 3. Re-home preserves typed key metadata on both the source and copied target.
     let target_files_root = root.path().join("target-ws").join("frictions");
-    orbit_store::compose::prepare_workspace_frictions(&store, "ws_target", &target_files_root)
-        .expect("prepare ws_target");
+    orbit_store::migrate::friction::prepare_workspace_frictions(
+        &store,
+        "ws_target",
+        &target_files_root,
+    )
+    .expect("prepare ws_target");
     let rehomed = frictions
         .rehome(
             &first,
@@ -412,6 +422,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                     tags: vec![],
                     status: FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: at + chrono::Duration::minutes(6),
                 },
             )
@@ -437,6 +448,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
                     tags: vec![],
                     status: FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: at,
                 },
             )

@@ -376,7 +376,9 @@ scenario_test!(
 
 fn run_lists_body(fixture: &Fixture) {
     let other = add_workspace(fixture, "ws_http_runs_other", "other");
-    let created = Utc::now() - chrono::Duration::seconds(1);
+    // Backdated well past the startup grace, as a slow runner would be. The
+    // Running rows survive reconciliation only through their verified owner.
+    let created = Utc::now() - chrono::Duration::seconds(30);
     let seed = |id: &str, job: &str, state: JobRunState, offset_ms: i64| {
         let mut run = fixture.seed_run(id, job, state);
         run.created_at = created + chrono::Duration::milliseconds(offset_ms);
@@ -384,6 +386,12 @@ fn run_lists_body(fixture: &Fixture) {
         run.started_at = Some(run.created_at);
         run.finished_at = state.is_terminal().then_some(run.created_at);
         run.input = Some(json!({"task_id": "ORB-1"}));
+        if state == JobRunState::Running {
+            // This test process is the owner: its pid and start-identity token.
+            run.pid = Some(std::process::id());
+            run.pid_start_time =
+                orbit_common::process::identity::process_start_identity_token(std::process::id());
+        }
         fixture.save_run(&run);
         run
     };

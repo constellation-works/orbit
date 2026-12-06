@@ -3,6 +3,7 @@
 use super::*;
 
 const PUBLICATION_REMOTE: &str = "git@github.com:example/task-publication.git";
+
 const TRANSFERRED_REMOTE: &str = "https://github.com/new-owner/orbit.git";
 
 #[test]

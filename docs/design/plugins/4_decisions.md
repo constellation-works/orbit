@@ -8,11 +8,11 @@ status: Draft
 feature: plugins
 doc_role: decisions
 type: design
-summary: "Plugins — Decisions: why an exact-file write grant may follow a final symlink inside the worktree, a deliberate departure from STD-05 §R7, and why plugin and skill schemas without a known $schema stay Draft 7"
+summary: "Plugins — Decisions: why an exact-file write grant may follow a final symlink inside the worktree, a deliberate departure from STD-05 §R7, why plugin and skill schemas without a known $schema stay Draft 7, and why program symlinks require explicit consent to follow"
 tags: [plugins]
 paths: ["crates/orbit-tools/**"]
 related_features: [plugins]
-related_artifacts: [ORB-25145, ORB-31382]
+related_artifacts: [ORB-25145, ORB-31382, ORB-32088]
 ---
 
 # Plugins — Decisions
@@ -63,8 +63,37 @@ Each compile site detects the draft itself and passes it explicitly: no `$schema
 - Alternative refused: taking the crate's 2020-12 default would remove the helper but would change what unversioned schemas accept without an error (a `prefixItems` tuple, for one) and would fail to load any that use array-form `items`.
 - Cost: three crates each carry the same few lines of draft selection, and a schema author must write a versioned `$schema` to opt into a newer draft. The crate maps the versionless URI to its moving default (2020-12 today), which would change what a pre-upgrade document accepts, so the sites resolve it to Draft 7 themselves.
 
+## Follow a program symlink with explicit consent
+
+**Recorded:** 2026-12 · [ORB-32088]
+**Code anchors:** `crates/orbit-tools/src/plugin/backend/followed_program.rs::resolve_checked_path`, `crates/orbit-runtime/src/host/plugin/grants.rs::HostProgramGrants`
+
+### Context
+
+[Plugin sandboxing §4.3](2_design.md#43-sandboxing) pins programs to a canonical file and
+requires re-consent for a changed resolution. An updater can retarget a CLI symlink and
+remove the old executable between runs, leaving unattended jobs unable to use their grant.
+
+### Decision
+
+Amend §4.3 so the operator can name a declared bare program at enable time with
+`--follow <program>`. The grant authorizes the original PATH symlink and its validated
+targets. Each call checks that the plugin cannot write the link, any resolution hop or
+the resulting executable and that the link stays outside the unreadable trees. The
+target must meet the existing recorded-path checks. Orbit records target changes in the
+grant witness and audit log. The caller's PATH never participates in refresh.
+
+### Consequences
+
+An operator can keep a grant usable across updater-driven changes to a trusted link.
+Program grants without follow consent remain pinned.
+
+Cost: Followed calls resolve the recorded link and take the namespace lock to publish
+the current grant and host link. An MCP session needs a new sandbox when the target changes.
+
 ## Task References
 
+- [ORB-32088] — added per-program consent to follow a PATH symlink.
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
 - [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.
 - [ORB-31776] — kept Draft 7 for the versionless `json-schema.org/schema` URI the crate maps to its moving default.

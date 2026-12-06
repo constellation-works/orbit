@@ -1,0 +1,231 @@
+//! The owner-host lease and its shift fence.
+
+use chrono::{DateTime, Duration, Utc};
+use orbit_common::OrbitError;
+use orbit_common::fs::io::with_exclusive_file_lock;
+use orbit_store::ConsensusLease;
+use orbit_types::workflow::ResidentMandate;
+
+use super::{ResidentMandateState, ResidentSeats};
+use crate::OrbitRuntime;
+
+const LEASE_GRACE_MINUTES: i64 = 5;
+
+pub(crate) struct ConsensusLeader<'a>(pub(crate) &'a OrbitRuntime);
+
+impl ConsensusLeader<'_> {
+    /// Serialize term changes with verdict commits, which update a different
+    /// store. Callers lock a task before this lock, never in the other order.
+    pub(super) fn with_term<T>(
+        &self,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        with_exclusive_file_lock(
+            &self.0.global_root().join("consensus-leader"),
+            "consensus leader",
+            op,
+        )
+    }
+
+    pub(super) fn live(&self, now: DateTime<Utc>) -> Result<Option<ConsensusLease>, OrbitError> {
+        Ok(self
+            .0
+            .sqlite_store()?
+            .consensus_lease()?
+            .filter(|lease| lease.expires_at_ms > now.timestamp_millis()))
+    }
+
+    pub(super) fn cycle_started(
+        &self,
+        task_id: &str,
+        mandate: &ResidentMandate,
+        now: DateTime<Utc>,
+    ) -> Result<(), OrbitError> {
+        let Some(seat) = mandate.seat.as_deref() else {
+            return Ok(());
+        };
+        let rt = self.0;
+        crate::app::task::with_task_write_locked(rt, task_id, || {
+            let task = crate::app::task::get_task(rt, task_id)?;
+            let history = crate::app::task::get_task_history(rt, task_id)?;
+            let view = super::read::resident_view(rt, task, &history)?;
+            if view.state().0 != ResidentMandateState::Active {
+                return Ok(());
+            }
+            self.acquire(seat, task_id, mandate, now, false)?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn name(
+        &self,
+        seat: &str,
+        now: DateTime<Utc>,
+    ) -> Result<ConsensusLease, OrbitError> {
+        self.0.ensure_coordination_task_write_permitted()?;
+        let (rt, seat, _) = ResidentSeats(self.0)
+            .resolve_seat_target(seat)?
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!("unknown local resident seat `{seat}`"))
+            })?;
+        rt.ensure_coordination_task_write_permitted()?;
+        let live = ResidentSeats(&rt)
+            .scan_seat_mandates(&seat.seat, None)?
+            .live
+            .filter(|shift| shift.state == ResidentMandateState::Active)
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!("seat `{}` has no active shift", seat.seat))
+            })?;
+        crate::app::task::with_task_write_locked(&rt, &live.task_id, || {
+            let task = crate::app::task::get_task(&rt, &live.task_id)?;
+            let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
+            if super::read::resident_view(&rt, task, &history)?.state().0
+                != ResidentMandateState::Active
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "seat `{}` has no active shift",
+                    seat.seat
+                )));
+            }
+            ConsensusLeader(&rt)
+                .acquire(&seat.seat, &live.task_id, &live.mandate, now, true)?
+                .ok_or_else(|| {
+                    OrbitError::InvalidInput(format!("seat `{}` has no active shift", seat.seat))
+                })
+        })
+    }
+
+    /// Adjust the holder's provisional heartbeat-based expiry when its
+    /// checkpoint records an earlier wake. A stale finalizer cannot change
+    /// the current cycle's lease.
+    pub(super) fn cycle_finished(&self, task_id: &str, cycle: &str) -> Result<(), OrbitError> {
+        let rt = self.0;
+        if !self
+            .live(Utc::now())?
+            .is_some_and(|lease| lease.mandate == task_id)
+        {
+            return Ok(());
+        }
+        crate::app::task::with_task_write_locked(rt, task_id, || {
+            let history = crate::app::task::get_task_history(rt, task_id)?;
+            if !super::cycle::live_cycle_from_history(&history)?
+                .is_some_and(|live| live.cycle == cycle)
+            {
+                return Ok(());
+            }
+            let Ok(mandate) = super::resident_mandate_from_artifact(rt, task_id)? else {
+                return Ok(());
+            };
+            let comments = crate::app::task::get_task_comments(rt, task_id)?;
+            let checkpoints = super::due::checkpoints(task_id, &comments);
+            let cycles = super::due::started_cycles(&history);
+            let Some(started) = cycles.last().filter(|started| started.live.cycle == cycle) else {
+                return Ok(());
+            };
+            let expiry = super::due::planned_wake_at(&mandate, started, checkpoints.last())
+                + Duration::minutes(LEASE_GRACE_MINUTES);
+            let expiry = mandate
+                .deadline
+                .map_or(expiry, |deadline| deadline.min(expiry));
+            self.with_term(|| {
+                let store = rt.sqlite_store()?;
+                if let Some(before) = store.consensus_lease()?.filter(|lease| {
+                    lease.mandate == task_id && lease.expires_at_ms > expiry.timestamp_millis()
+                }) {
+                    let after = ConsensusLease {
+                        expires_at_ms: expiry.timestamp_millis(),
+                        ..before.clone()
+                    };
+                    commit_lease(&store, Some(&before), &after)?;
+                }
+                Ok(())
+            })
+        })
+    }
+
+    pub(super) fn release(&self, task_id: &str) -> Result<(), OrbitError> {
+        self.with_term(|| {
+            let store = self.0.sqlite_store()?;
+            if let Some(before) = store
+                .consensus_lease()?
+                .filter(|lease| lease.mandate == task_id && lease.expires_at_ms != 0)
+            {
+                let after = ConsensusLease {
+                    expires_at_ms: 0,
+                    ..before.clone()
+                };
+                commit_lease(&store, Some(&before), &after)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn acquire(
+        &self,
+        seat: &str,
+        task_id: &str,
+        mandate: &ResidentMandate,
+        now: DateTime<Utc>,
+        operator: bool,
+    ) -> Result<Option<ConsensusLease>, OrbitError> {
+        // At cycle entry, the next scheduled wake is its heartbeat. The
+        // checkpoint may bring that wake forward during the cycle.
+        let expiry = now
+            + Duration::minutes(i64::from(mandate.cadence.heartbeat_minutes) + LEASE_GRACE_MINUTES);
+        let expiry = mandate
+            .deadline
+            .map_or(expiry, |deadline| deadline.min(expiry));
+        if expiry <= now {
+            return Ok(None);
+        }
+        self.with_term(|| {
+            let store = self.0.sqlite_store()?;
+            let before = store.consensus_lease()?;
+            let active = before
+                .as_ref()
+                .filter(|lease| lease.expires_at_ms > now.timestamp_millis());
+            let renew = active.is_some_and(|lease| lease.mandate == task_id && lease.seat == seat);
+            let preferences = self.0.consensus_settings().leader();
+            let rank = |seat: &str| {
+                preferences
+                    .iter()
+                    .position(|name| name == seat)
+                    .unwrap_or(usize::MAX)
+            };
+            if active.is_some_and(|lease| {
+                !renew && !operator && (lease.seat == seat || rank(seat) >= rank(&lease.seat))
+            }) {
+                return Ok(None);
+            }
+            let term = before.as_ref().map_or(0, |lease| lease.term);
+            let term = if renew {
+                term
+            } else {
+                term.checked_add(1)
+                    .ok_or_else(|| OrbitError::Execution("consensus term exhausted".into()))?
+            };
+            let after = ConsensusLease {
+                seat: seat.to_string(),
+                mandate: task_id.to_string(),
+                term,
+                expires_at_ms: expiry.timestamp_millis(),
+            };
+            commit_lease(&store, before.as_ref(), &after)?;
+            Ok(Some(after))
+        })
+    }
+}
+
+fn commit_lease(
+    store: &orbit_store::Store,
+    before: Option<&ConsensusLease>,
+    after: &ConsensusLease,
+) -> Result<(), OrbitError> {
+    if store.compare_and_set_consensus_lease(before, after)? {
+        Ok(())
+    } else {
+        Err(OrbitError::Execution(
+            "consensus lease changed during update".into(),
+        ))
+    }
+}

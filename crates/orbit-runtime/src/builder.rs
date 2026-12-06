@@ -5,13 +5,9 @@ use orbit_config::ResolvedConfig;
 use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;
 use orbit_search::LexicalIndex;
+use orbit_store::CoordinatedWorkspaceBackends;
 use orbit_store::FileStore;
 use orbit_store::Store;
-use orbit_store::compose::{
-    CoordinatedWorkspaceBackends, global_executor_def_store, global_policy_def_store,
-    layered_policy_def_store, workspace_coordinated_backends, workspace_observational_backends,
-    workspace_policy_def_store,
-};
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, RegisterWorkspaceParams, TaskRegistryStore, WorkspaceConfig,
     read_workspace_config_optional, task_registry_path, write_workspace_config,
@@ -25,7 +21,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::base::actor::ActorIdentity;
-use crate::base::binding::{is_explicit_data_dir, selected_explicit_root_workspace_id};
+use crate::base::binding::{
+    UNBOUND_DATA_DIR_PARTITION_ID, is_explicit_data_dir, selected_explicit_root_workspace_id,
+};
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -35,20 +33,6 @@ use crate::host::OrbitExecutionAssets;
 use crate::host::context::OrbitContext;
 use crate::stored::stores::OrbitStores;
 use crate::{OrbitRuntimeRoots, WorkspaceRuntimeBinding};
-
-/// Job-run partition used when an explicit `--root` data directory is opened
-/// without a selected checkout. Never written to `config.yaml` and never
-/// inserted as a `workspace_checkout_bindings` row.
-///
-/// Public because it is the one partition id no registry ever claims: host
-/// maintenance that decides whether a task-store partition is orphaned must
-/// recognize it rather than delete the tasks every `--root` write lands in
-/// [ORB-12119].
-///
-/// A write-free read from an unregistered checkout has no partition and is
-/// refused: it must not observe this shared id, which an unrelated explicit
-/// `--root` data directory writes to [ORB-19676].
-pub const UNBOUND_DATA_DIR_PARTITION_ID: &str = "ws_unbound-data-dir";
 
 /// How much state a runtime may write while it is being composed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,10 +133,16 @@ pub(crate) fn build_context_from_roots(
 
     // Executors and policies are global-only. Jobs always persist run state
     // under the workspace state directory.
-    let executor_def_store = global_executor_def_store(persistence.executor_dir.clone());
-    let global_policy_store = global_policy_def_store(persistence.policy_dir.clone());
-    let workspace_policy_store = workspace_policy_def_store(paths.policies_dir.clone());
-    let policy_def_store = layered_policy_def_store(workspace_policy_store, global_policy_store);
+    let executor_def_store =
+        orbit_store::FileStore::global_executor_def_store(persistence.executor_dir.clone());
+    let global_policy_store =
+        orbit_store::FileStore::global_policy_def_store(persistence.policy_dir.clone());
+    let workspace_policy_store =
+        orbit_store::FileStore::workspace_policy_def_store(paths.policies_dir.clone());
+    let policy_def_store = orbit_store::FileStore::layered_policy_def_store(
+        workspace_policy_store,
+        global_policy_store,
+    );
     let active_policy = policy_def_store
         .read()
         .policy_def()
@@ -334,6 +324,7 @@ pub(crate) fn build_context_from_roots(
                 legacy_pilot_corpus_mapping: runtime_config.legacy_pilot_corpus_mapping.clone(),
                 pilot_notes: runtime_config.pilot_notes.clone(),
                 review_skip_tags: runtime_config.review_skip_tags.clone(),
+                consensus: runtime_config.consensus.clone(),
                 tag_label_requirements: runtime_config
                     .snapshot
                     .workflow_tag_requires_labels
@@ -542,7 +533,11 @@ fn compose_task_backends(
     access: StateAccess,
 ) -> Result<CoordinatedWorkspaceBackends, OrbitError> {
     if access == StateAccess::WriteFree {
-        return workspace_observational_backends(registry, workspace_id, store);
+        return orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+            registry,
+            workspace_id,
+            store,
+        );
     }
     // Opening the commit boundary initializes the partition: its directory,
     // lock file and journal marker. A read must not mint a partition, and an
@@ -551,9 +546,17 @@ fn compose_task_backends(
     let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
     let partition_exists = partition_dir.try_exists()?;
     if access == StateAccess::ReadOnly && !partition_exists {
-        return workspace_observational_backends(registry, workspace_id, store);
+        return orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+            registry,
+            workspace_id,
+            store,
+        );
     }
-    match workspace_coordinated_backends(registry.clone(), workspace_id.clone(), store.clone()) {
+    match orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry.clone(),
+        workspace_id.clone(),
+        store.clone(),
+    ) {
         Ok(backends) => Ok(backends),
         // A partition on storage this process cannot write: the
         // setup writes are incidental, and the storage itself refuses any
@@ -568,7 +571,11 @@ fn compose_task_backends(
                 error = %error,
                 "skipped incidental task-partition coordination setup; opening it observationally"
             );
-            workspace_observational_backends(registry, workspace_id, store)
+            orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+                registry,
+                workspace_id,
+                store,
+            )
         }
         Err(error) => Err(error),
     }

@@ -86,6 +86,7 @@ pub struct RunAuditStep {
     /// Structured detail recorded independently of the readable error.
     pub error_diagnostic: Option<Value>,
 }
+
 impl RunAuditStep {
     /// Display state derived from [`Self::outcome`].
     ///
@@ -297,6 +298,7 @@ impl RunStoppedDescendant {
         })
     }
 }
+
 impl RunProviderProcess {
     /// The stopped descendant an open, live child is blocked on: one the
     /// supervisor found stopped past its threshold that is still stopped now.
@@ -348,6 +350,7 @@ impl RunProviderProcess {
         })
     }
 }
+
 /// [ORB-11752] What a run is doing *right now*: the activity step that is open
 /// and the provider children it spawned, each with a liveness verdict.
 ///

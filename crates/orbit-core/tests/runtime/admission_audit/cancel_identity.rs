@@ -15,6 +15,7 @@ use super::run_support::{insert_pending_run, test_runtime};
 use crate::scenarios::Outcome;
 
 const PROBE_CONTROL: &str = "ORBIT_TEST_CANCEL_IDENTITY_PROBE";
+
 const PROVIDER_ROW: &str = "cancel_job_run_leaves_a_process_that_only_reuses_the_provider_pid";
 
 /// Observe the actual libtest command, including the table child's forwarding,

@@ -4,27 +4,36 @@ use chrono::{DateTime, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::friction::FRICTION_LIST_RESPONSE_MODE_WITH_NOTES;
 use orbit_common::governance::operation::OperationInput;
-use orbit_store::contract::FrictionListFilter;
+use orbit_store::contract::{FrictionListFilter, FrictionReadFilter};
 use orbit_types::record::FrictionStatus;
 use serde_json::{Value, json};
 
-use super::record::{parse_status, record_to_json};
-use super::reference::identify;
+use super::record::parse_status;
 use crate::OrbitRuntime;
 use crate::app::search::whitespace_query_note;
+use crate::unit::friction::identify;
+use crate::unit::friction::record_to_json;
 
-pub(super) fn list(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
-    list_in(
-        &crate::runtime::stored::friction::store_for(runtime)?,
-        input,
-    )
+type DateBounds = (Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+pub(super) fn list(
+    runtime: &OrbitRuntime,
+    store: &crate::runtime::stored::friction::WorkspaceFrictions,
+    input: &OperationInput,
+    hub_granted: bool,
+) -> Result<Value, OrbitError> {
+    let options = crate::unit::friction::ReadOptions::parse(input)?;
+    list_in(runtime, store, input, &options, hub_granted)
 }
 
 /// Translate the wire filter into the store filter, including the page, so
 /// SQLite decides which rows exist before any body is decoded.
-pub(super) fn list_in(
+fn list_in(
+    runtime: &crate::runtime::RuntimeKernel,
     store: &crate::runtime::stored::friction::WorkspaceFrictions,
     input: &OperationInput,
+    options: &crate::unit::friction::ReadOptions,
+    hub_granted: bool,
 ) -> Result<Value, OrbitError> {
     let response_mode = input.optional_string("response_mode")?;
     let with_notes = match response_mode.as_deref() {
@@ -36,13 +45,7 @@ pub(super) fn list_in(
             )));
         }
     };
-    let month_bounds = input
-        .optional_string("month")?
-        .map(|raw| parse_month_bounds(&raw))
-        .transpose()?;
-    let (month_from, month_to) = month_bounds
-        .map(|(from, to)| (Some(from), Some(to)))
-        .unwrap_or((None, None));
+    let (from, to) = date_bounds(input)?;
     let newest_first = match input.optional_string("order")?.as_deref() {
         None | Some("oldest") => false,
         Some("newest") => true,
@@ -61,35 +64,70 @@ pub(super) fn list_in(
             .unwrap_or_default(),
         tag: input.optional_string("tag")?,
         q: input.optional_string("q")?,
-        from: input
-            .optional_string("from")?
-            .map(|raw| parse_timestamp("from", &raw))
-            .transpose()?
-            .or(month_from),
-        to: input
-            .optional_string("to")?
-            .map(|raw| parse_timestamp("to", &raw))
-            .transpose()?
-            .or(month_to),
+        from,
+        to,
         limit: input.optional_count("limit")?,
         offset: input.optional_count("offset")?.unwrap_or(0),
         newest_first,
     };
+    if options.uses_hub_query() {
+        let scope = options.resolve(runtime, hub_granted)?;
+        let query = filter.q.clone();
+        let read = FrictionReadFilter {
+            page: filter,
+            applicable_workspace_id: scope.applies_to.clone(),
+            ..Default::default()
+        };
+        let records = runtime
+            .sqlite_store()?
+            .read()?
+            .friction()
+            .list_visible(&scope.origins.keys().cloned().collect::<Vec<_>>(), &read)?;
+        let names = crate::unit::friction::workspace_names(runtime);
+        let records = records
+            .into_iter()
+            .map(|row| crate::unit::friction::shared_record_json(row, &scope.origins, &names))
+            .collect::<Result<Vec<_>, OrbitError>>()?;
+        // The bare array has no place to say a partition is missing, so it
+        // refuses rather than pass a partial page off as the whole one.
+        let coverage = scope.coverage_note();
+        if let Some(note) = coverage.as_ref().filter(|_| !with_notes) {
+            return Err(OrbitError::Migration(format!(
+                "{note}; request `response_mode` `{FRICTION_LIST_RESPONSE_MODE_WITH_NOTES}` to read the partial list"
+            )));
+        }
+        let mut payload = list_payload(records, query.as_deref(), with_notes);
+        if let (Some(note), Some(notes)) = (coverage, payload["notes"].as_array_mut()) {
+            notes.push(json!(note));
+        }
+        return Ok(payload);
+    }
     let stored = store.list(&filter)?;
     let ids = stored
         .iter()
         .map(|stored| stored.record.id.as_str())
         .collect::<Vec<_>>();
     let mut canonical = store.canonical_ids(&ids)?;
+    let names = if stored
+        .iter()
+        .any(|row| !row.applicable_workspace_ids.is_empty())
+    {
+        crate::unit::friction::workspace_names(runtime)
+    } else {
+        Default::default()
+    };
     let records = stored
         .into_iter()
         .map(|stored| {
             let canonical_id = canonical.remove(&stored.record.id);
-            Ok(identify(
+            let targets = stored.applicable_workspace_ids.clone();
+            let mut value = identify(
                 record_to_json(stored)?,
                 store.workspace_id(),
                 canonical_id.as_deref(),
-            ))
+            );
+            crate::unit::friction::render_applicability(&mut value, &targets, &names);
+            Ok(value)
         })
         .collect::<Result<Vec<_>, OrbitError>>()?;
     Ok(list_payload(records, filter.q.as_deref(), with_notes))
@@ -110,6 +148,24 @@ fn list_payload(records: Vec<Value>, query: Option<&str>, with_notes: bool) -> V
         return json!({ "records": records, "notes": notes });
     }
     Value::Array(records)
+}
+
+pub(super) fn date_bounds(input: &OperationInput) -> Result<DateBounds, OrbitError> {
+    let month = input
+        .optional_string("month")?
+        .map(|month| parse_month_bounds(&month))
+        .transpose()?;
+    let from = input
+        .optional_string("from")?
+        .map(|raw| parse_timestamp("from", &raw))
+        .transpose()?
+        .or(month.map(|(date, _)| date));
+    let to = input
+        .optional_string("to")?
+        .map(|raw| parse_timestamp("to", &raw))
+        .transpose()?
+        .or(month.map(|(_, date)| date));
+    Ok((from, to))
 }
 
 fn parse_timestamp(field: &str, raw: &str) -> Result<DateTime<Utc>, OrbitError> {

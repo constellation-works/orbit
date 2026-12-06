@@ -4,9 +4,9 @@ use orbit_agent::{AgentRequest, apply_antigravity_print_timeout};
 use orbit_common::env_vars;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
 use orbit_tools::plugin::BrokeredCaller;
+use orbit_types::workflow::ActivityToolDenyPolicy;
 use orbit_types::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
-use orbit_types::workflow::{ActivityToolDenyPolicy, tool_allowed};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +28,7 @@ use crate::activity_job::cli_runner::argv::{
 };
 use crate::activity_job::cli_runner::image_input::StagedImages;
 use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::cli_runner::orchestrator::policy::advertise_resident_tools;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
 use crate::context::PluginBrokerRun;
@@ -139,6 +140,7 @@ fn stage_provider_argv(
         stdin_blob_ref,
     })
 }
+
 pub(in super::super) fn dispatch_prepared_provider(
     process_env: &orbit_common::Env,
     context: CliDispatchContext<'_>,
@@ -200,12 +202,6 @@ pub(in super::super) fn dispatch_prepared_provider(
         subprocess_cwd,
         subprocess_cwd_string,
     } = source_checkout;
-    // At most one live arm delivers memory: the memory surface is one
-    // experiment's per task (`surface_conflict`).
-    let crew_memory = experiment_overlays
-        .iter()
-        .find_map(|overlay| overlay.memory.as_ref())
-        .map(|delivery| &delivery.block);
     let envelope_input = pinned_recovery_input
         .as_ref()
         .or(inspection_input.as_ref())
@@ -257,11 +253,7 @@ pub(in super::super) fn dispatch_prepared_provider(
     if inspection.is_some() {
         activity_tools.resident_tools.clear();
     }
-    if let Some(disallow_list) = &tool_disallow_list {
-        activity_tools
-            .resident_tools
-            .retain(|tool| !tool_allowed(tool, disallow_list));
-    }
+    advertise_resident_tools(&mut activity_tools, tool_disallow_list.as_deref());
     let mut visible_tools = agent_visible_tools(&activity_tools.effective_tools);
     visible_tools.extend(activity_tools.resident_tools.iter().map(String::as_str));
     let envelope_json = cli_agent_envelope_json(
@@ -271,7 +263,6 @@ pub(in super::super) fn dispatch_prepared_provider(
         inspection_task_ctx.as_ref().or(task_ctx.as_ref()),
         &activity_tools.requested_tools,
         &visible_tools,
-        crew_memory,
     )?;
 
     let agent_req = AgentRequest {
@@ -577,7 +568,6 @@ pub(in super::super) fn dispatch_prepared_provider(
             inspection_task_ctx.as_ref().or(task_ctx.as_ref()),
             &activity_tools.requested_tools,
             &visible_tools,
-            crew_memory,
         )?;
         let fallback_invocation = agent
             .invoke(AgentRequest {

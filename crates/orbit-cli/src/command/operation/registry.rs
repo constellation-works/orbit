@@ -33,6 +33,28 @@ impl Commands {
                     core_dispatch!(Application),
                 )
             }
+            Commands::Consensus(command) => {
+                use crate::command::consensus_policy::ConsensusSubcommand;
+                let (runtime_need, target_type, target) = match &command.command {
+                    ConsensusSubcommand::Lead { seat } => {
+                        (RuntimeNeed::Required, "resident_seat", Some(seat.as_str()))
+                    }
+                    ConsensusSubcommand::Show
+                    | ConsensusSubcommand::Explain(_)
+                    | ConsensusSubcommand::Stats => (RuntimeNeed::ReadOnly, "config", None),
+                };
+                CommandOperation::new(
+                    runtime_need,
+                    Some(admin_meta(
+                        "consensus",
+                        Some(command.command.name()),
+                        Some(target_type),
+                        target,
+                    )),
+                    None,
+                    core_dispatch!(Consensus),
+                )
+            }
             Commands::Init(_) => CommandOperation::new(
                 RuntimeNeed::Forbidden,
                 Some(admin_meta("init", None, Some("config"), None)),
@@ -176,6 +198,18 @@ impl Commands {
                     None,
                     dispatch_update,
                 );
+                operation.skip_generation_pin = true;
+                operation
+            }
+            Commands::Ps(_) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta("ps", None, Some("process"), None)),
+                    None,
+                    dispatch_ps,
+                );
+                // Joining an authority could be refused while an update is
+                // pending, which is when the list is wanted.
                 operation.skip_generation_pin = true;
                 operation
             }

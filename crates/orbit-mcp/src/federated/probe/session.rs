@@ -55,6 +55,7 @@ const STDERR_TAIL_BYTES: usize = 4096;
 
 /// Lines of that tail a failure message quotes, and their total length.
 const STDERR_TAIL_LINES: usize = 3;
+
 const STDERR_TAIL_CHARS: usize = 400;
 
 /// How long a session whose output ended waits for its stderr to close too.

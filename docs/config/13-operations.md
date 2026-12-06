@@ -21,6 +21,10 @@ The remaining keys, grouped as `orbit config show` groups them.
 | `seeding.auto_tasks` | `all` | Which shipped default auto-tasks this workspace seeds: `"all"`, `"none"` or a list of names. See [below](14-extensions.md#seeding--which-shipped-defaults-a-workspace-carries). |
 | `decision_channel.enabled` | `false` | Raise decision requests for work held on a human decision. |
 | `decision_channel.notice_after` | `60m` | How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it. A duration such as `60m`, or `off` to observe none. |
+| `resident.default_rights` | `[]` | Rights from `ResidentRight` (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) a keeper-opened resident shift starts with. `auto_task` authorizes definition add/update calls (not an immediate task mint) in covered workspaces when the cycle activity's tool policy admits them; both default to leader approval. Empty leaves shifts observe-only. Adding a right, or writing one into a config file that does not hold it yet (even when the global file already supplies it), applies at once only from a native human terminal (`ORBIT_OPERATOR=1`, outside agent context); any other caller raises a `resident_authority` decision request and leaves config unchanged until the human answers. Narrowing applies immediately for any caller that may write config. |
+| `resident.seats` | `{}` | Standing resident seats: a table mapping owned workspace names to accepted crew references (including effort suffixes such as `sol@high`). Refuses workspaces this host does not own and crew references Orbit does not accept. |
+| `resident.shift_start` | `"07:00"` | Local 24-hour time of day (`HH:MM`) the first seat in workspace-name order starts its shift. Each following seat starts one hour later. |
+| `resident.keeper.enabled` | `false` | Whether the owner clock opens standing resident shifts for configured seats. Off by default; reads and writes nothing until enabled. |
 
 Store retention selects resource-history candidates once on a read connection,
 including the deliveries kept for each profile key and crew model. It deletes
@@ -94,3 +98,39 @@ A Code scanning repair is confirmed with the repository's local CodeQL procedure
 Code scanning repair briefs ask the executor to attach one `code-scanning-dispositions.json` task artifact with the `orbit.task.artifact:put` action before handoff. The report has `schema_version: 1` and a `dispositions` array with one entry per alert owned by the task. Each entry has a positive, unique `alert_number`, a `disposition` of `fixed`, `already-covered`, or `not-reproducible-in-source`, and an `evidence` string citing what the executor verified in source. An `already-covered` entry also names the full covering commit in `covering_revision`. A `fixed` entry may include that field if the covering commit is already known.
 
 The sweep defers an uncovered alert in `awaiting_post_fix_scan` when its exact repository, ref, and alert number match a `fixed` or `already-covered` entry on a completed (`done`) repair, and authoritative delivery evidence proves that the fix landed on the same branch after the alert's analyzed commit. A reported covering revision must be the landed commit or its ancestor. The sweep records the alert, analyzed SHA, covering task, and landed SHA. New alerts, alerts from a scan containing the fix, and missing or contradictory evidence remain eligible. The sweep reads the legacy execution summary only when the artifact is absent. An unreadable or invalid report supplies no deferral evidence. If the task store rejects the entire bundle as corrupt, the sweep reports a retryable lookup error. Hosted rescans still determine whether the hosted alerts close.
+
+### `[consensus]` — resident consensus lists
+
+Orbit checks the mandate's rights before classifying a resident write as `no_approval`, `leader_approval`, `quorum_approval` or `operator_only`. The cycle's action row (`consensus`) and the log record the classification. A write classified as `leader_approval`, `quorum_approval` or `operator_only` returns `consensus_held` and opens a `consensus_call` request. A seated `leader_approval` request waits for a peer verdict. Quorum, operator-only and unseated requests go to the operator. `no_approval` calls and `orbit.resident.checkpoint` proceed without a consensus hold.
+
+`orbit consensus show` prints the table in effect and marks each line `default` or `override`. `orbit consensus explain <operation> [name=value...]` prints the list for a call and the selector that decided it. Use `orbit consensus lead <seat>` from the operator terminal to name a leader for an active shift. `orbit consensus stats` reports shadow agreement by model family. Reads do not have a list. For a read, the text output says `only reads, never classified`, and JSON has `"list": null` and `"decided_by": "read"`. See [resident consensus](../design/resident-consensus/2_design.md).
+
+```toml
+[consensus]
+quorum = "majority"   # or "all"
+leader = []           # seats preferred as leader, in order
+shadow = true
+
+[consensus.tools]
+quorum_approval = ["orbit.task.update status=done"]
+
+[consensus.decisions]
+quorum_approval = ["irreversible", "spend"]
+operator_only = ["authority"]
+```
+
+| Key | Default | What it does |
+|---|---|---|
+| `consensus.quorum` | `"majority"` | How many of a quorum panel's seats must agree: `"majority"` or `"all"`. Recorded only until quorum requests are built. |
+| `consensus.leader` | `[]` | Seats preferred as leader, in order. A preferred seat can take the lease from a lower-ranked holder at cycle start. |
+| `consensus.shadow` | `true` | In shadow mode, the reader records a verdict and the operator decides. With shadow off, a peer verdict settles a leader request. Unanswered requests go to the operator after one hour. The mode is recorded when the request opens. |
+| `consensus.tools.<list>` | `[]` | Selectors whose calls land in `<list>`. A selector is an operation id, then optional `name=value` pairs matched against the call's named input; `*` matches any value the call sets. The operation must be a write in the catalogue `orbit consensus show` prints, and each name one of its inputs; anything else fails load naming the entry. A selector sits in one list. |
+| `consensus.decisions.<list>` | `[]` | Decision tags whose requests need `<list>`. A tag sits in one list. Recorded only until decision requests are routed. |
+
+Across the global and workspace files, these lists layer by entry rather than replacing whole arrays. Duplicate selectors or decision tags within either file are refused. When the same selector or tag appears in both files, the later workspace layer's list assignment wins. All other entries from both files remain in their assigned lists.
+
+Every operation ships a default list. Catalog job invocation and run cancellation default to `no_approval`. The shipped selector `orbit.pipeline.invoke job_name=store_gc_pipeline` uses `leader_approval`. A call takes the most specific selector that matches it: more pairs beat fewer, an exact value beats `*`, a tie goes to the stricter list, and order in the file does not matter. An operation outside the catalogue, such as a plugin tool, needs leader approval. Reads are never classified.
+
+**The floor** is `operator_only` whatever the lists say: granting or widening resident rights, a configuration write to a `consensus` key, changing application credentials, and answering a `resident_authority` decision request. A selector that lists one of these under a weaker list loads with a warning, and `orbit consensus show` repeats it.
+
+Only the operator edits `[consensus]`, by editing `config.toml`: `orbit config set` does not write these keys.

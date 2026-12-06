@@ -65,9 +65,12 @@ impl Coordinated {
         let registry = registry_at(root);
         let binding = bind_workspace(&registry, root, partition_id, fingerprint);
         let store = Store::open(&root.join("state.sqlite")).unwrap();
-        let backends =
-            workspace_coordinated_backends(registry.clone(), binding.partition_id, store)
-                .expect("compose");
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+            registry.clone(),
+            binding.partition_id,
+            store,
+        )
+        .expect("compose");
         Self {
             registry,
             backends,
@@ -100,7 +103,7 @@ impl Coordinated {
         self.artifact_store().get_task_artifact(id, path).unwrap()
     }
     fn mutate(&self, auth: &ClaimInvocation, id: &str, mutation: &ClaimMutation) -> ClaimResult {
-        let boundary = &self.backends.commit_boundary;
+        let boundary = &self.backends.task.coordination;
         boundary.mutate_execution_claim(Some(auth), id, mutation)
     }
     fn put_evidence(
@@ -154,7 +157,7 @@ impl Coordinated {
             .unwrap()
     }
     fn claims(&self) -> Vec<ExecutionClaim> {
-        self.backends.commit_boundary.execution_claims().unwrap()
+        self.backends.task.coordination.execution_claims().unwrap()
     }
     fn try_pull(&self, request: &AdmissionRequest) -> Result<AdmissionLookup, OrbitError> {
         self.try_pull_with_ordering(request, &AdmissionOrdering::default())
@@ -176,19 +179,22 @@ impl Coordinated {
             machine_id: machine_id.into(),
             machine_name: Some("display".into()),
         };
-        self.backends.commit_boundary.admit_task(orbit_store::AdmissionCall {
-            identity: &AdmissionIdentity::trusted_remote(location),
-            request,
-            ordering,
-            owner_version: "test",
-            repo_root: self.orbit_dir.parent().unwrap(),
-            orbit_dir: &self.orbit_dir,
-            admission_holds: &BTreeMap::new(),
-            held: &BTreeMap::new(),
-            validation_hold: &|_, _, _| Ok(None),
-            effective_task: None,
-            guidance_capture: None,
-        })
+        self.backends
+            .task
+            .coordination
+            .admit_task(orbit_store::AdmissionCall {
+                identity: &AdmissionIdentity::trusted_remote(location),
+                request,
+                ordering,
+                owner_version: "test",
+                repo_root: self.orbit_dir.parent().unwrap(),
+                orbit_dir: &self.orbit_dir,
+                admission_holds: &BTreeMap::new(),
+                held: &BTreeMap::new(),
+                validation_hold: &|_, _, _| Ok(None),
+                effective_task: None,
+                guidance_capture: None,
+            })
     }
     fn pull(&self, request: &AdmissionRequest) -> AdmissionReceipt {
         match self.try_pull(request).expect("pull") {
@@ -367,7 +373,7 @@ impl Delivery {
         }
     }
     fn approve(&self) -> ClaimResult {
-        let boundary = &self.owner.backends.commit_boundary;
+        let boundary = &self.owner.backends.task.coordination;
         let accepted = boundary.accepted_handoff(&self.claim.claim_id)?;
         let operator = self
             .operator()
@@ -448,9 +454,13 @@ fn allocation_admission_isolated(test: &str) -> bool {
 fn reservation_repository(root: &Path, store: Store) -> orbit_store::TaskReservationRepository {
     let registry = registry_at(root);
     let binding = bind(&registry, root, PARTITION_ID);
-    workspace_coordinated_backends(registry, binding.partition_id, store)
-        .expect("compose")
-        .reservation
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry,
+        binding.partition_id,
+        store,
+    )
+    .expect("compose")
+    .reservation
 }
 fn registry_at(root: &Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(root)).unwrap()
@@ -625,106 +635,107 @@ allocation_test!(
 
 // Import rebuilds the complete projection and preserves it when a registered bundle fails
 // validation.
-allocation_test!(import_rebuild_projects_all_bundles_and_rolls_back_corruption, {
-    let source_root = TempDir::new().unwrap();
-    let source = Coordinated::open(source_root.path());
-    source.registry.set_task_prefix("DANI").unwrap();
-    let incoming = source.create_task("incoming task");
-    let archive = source.root().join("incoming.tar.zst");
-    export_all(&source.registry, PARTITION_ID, &archive).expect("export incoming");
+allocation_test!(
+    import_rebuild_projects_all_bundles_and_rolls_back_corruption,
+    {
+        let source_root = TempDir::new().unwrap();
+        let source = Coordinated::open(source_root.path());
+        source.registry.set_task_prefix("DANI").unwrap();
+        let incoming = source.create_task("incoming task");
+        let archive = source.root().join("incoming.tar.zst");
+        export_all(&source.registry, PARTITION_ID, &archive).expect("export incoming");
 
-    let target_root = TempDir::new().unwrap();
-    let target = Coordinated::open(target_root.path());
-    let existing = target.create_task("pre-existing task");
-    target
-        .upsert_artifacts(
-            &existing.id,
-            vec![json_artifact("proof.json".into(), br#"{"ok":true}"#.to_vec())],
-        )
-        .expect("add pre-existing artifact");
-    let imported = import_tasks(
-        &target.registry,
-        &archive,
-        None,
-        ImportConflictPolicy::Fail,
-    )
-    .expect("import into workspace with existing task");
-    assert_eq!(imported.tasks[0].final_id, incoming.id);
-
-    let mut indexed_ids = target
-        .registry
-        .indexed_task_versions_for_workspace(PARTITION_ID)
-        .unwrap()
-        .into_keys()
-        .collect::<Vec<_>>();
-    indexed_ids.sort();
-    let mut expected_ids = vec![existing.id.clone(), incoming.id.clone()];
-    expected_ids.sort();
-    assert_eq!(indexed_ids, expected_ids, "both bundle sets are indexed");
-
-    let next_source_root = TempDir::new().unwrap();
-    let next_source = Coordinated::open(next_source_root.path());
-    next_source.registry.set_task_prefix("DANI").unwrap();
-    next_source.registry.seed_allocator_start(2).unwrap();
-    let next_incoming = next_source.create_task("next incoming task");
-    let next_archive = next_source.root().join("next-incoming.tar.zst");
-    export_all(&next_source.registry, PARTITION_ID, &next_archive).expect("export next task");
-
-    let before_failed_import = target
-        .registry
-        .indexed_task_versions_for_workspace(PARTITION_ID)
-        .unwrap();
-    let existing_binding = target
-        .registry
-        .find_task_binding(&existing.id)
-        .unwrap()
-        .expect("pre-existing binding");
-    let artifact_files = existing_binding
-        .canonical_path
-        .join("artifacts")
-        .join("files");
-    let artifact_blob = std::fs::read_dir(&artifact_files)
-        .unwrap()
-        .next()
-        .expect("artifact blob")
-        .unwrap()
-        .path();
-    orbit_common::fs::io::atomic_write_bytes(&artifact_blob, b"corrupted payload").unwrap();
-
-    let error = import_tasks(
-        &target.registry,
-        &next_archive,
-        None,
-        ImportConflictPolicy::Fail,
-    )
-    .expect_err("corrupt registered payload must refuse index rebuild");
-    assert!(
-        matches!(&error, OrbitError::TaskBundleCorrupt { .. }),
-        "unexpected error: {error}"
-    );
-    let message = error.to_string();
-    assert!(
-        message.contains("artifact manifest")
-            && (message.contains("size mismatch") || message.contains("sha256 mismatch")),
-        "full bundle validation reports the corrupt payload: {message}"
-    );
-    assert_eq!(
+        let target_root = TempDir::new().unwrap();
+        let target = Coordinated::open(target_root.path());
+        let existing = target.create_task("pre-existing task");
         target
+            .upsert_artifacts(
+                &existing.id,
+                vec![json_artifact(
+                    "proof.json".into(),
+                    br#"{"ok":true}"#.to_vec(),
+                )],
+            )
+            .expect("add pre-existing artifact");
+        let imported = import_tasks(&target.registry, &archive, None, ImportConflictPolicy::Fail)
+            .expect("import into workspace with existing task");
+        assert_eq!(imported.tasks[0].final_id, incoming.id);
+
+        let mut indexed_ids = target
             .registry
             .indexed_task_versions_for_workspace(PARTITION_ID)
-            .unwrap(),
-        before_failed_import,
-        "failed rebuild must not replace any index rows"
-    );
-    assert!(
-        target
-            .registry
-            .find_task_binding(&next_incoming.id)
             .unwrap()
-            .is_none(),
-        "import rollback removes the newly registered bundle"
-    );
-});
+            .into_keys()
+            .collect::<Vec<_>>();
+        indexed_ids.sort();
+        let mut expected_ids = vec![existing.id.clone(), incoming.id.clone()];
+        expected_ids.sort();
+        assert_eq!(indexed_ids, expected_ids, "both bundle sets are indexed");
+
+        let next_source_root = TempDir::new().unwrap();
+        let next_source = Coordinated::open(next_source_root.path());
+        next_source.registry.set_task_prefix("DANI").unwrap();
+        next_source.registry.seed_allocator_start(2).unwrap();
+        let next_incoming = next_source.create_task("next incoming task");
+        let next_archive = next_source.root().join("next-incoming.tar.zst");
+        export_all(&next_source.registry, PARTITION_ID, &next_archive).expect("export next task");
+
+        let before_failed_import = target
+            .registry
+            .indexed_task_versions_for_workspace(PARTITION_ID)
+            .unwrap();
+        let existing_binding = target
+            .registry
+            .find_task_binding(&existing.id)
+            .unwrap()
+            .expect("pre-existing binding");
+        let artifact_files = existing_binding
+            .canonical_path
+            .join("artifacts")
+            .join("files");
+        let artifact_blob = std::fs::read_dir(&artifact_files)
+            .unwrap()
+            .next()
+            .expect("artifact blob")
+            .unwrap()
+            .path();
+        orbit_common::fs::io::atomic_write_bytes(&artifact_blob, b"corrupted payload").unwrap();
+
+        let error = import_tasks(
+            &target.registry,
+            &next_archive,
+            None,
+            ImportConflictPolicy::Fail,
+        )
+        .expect_err("corrupt registered payload must refuse index rebuild");
+        assert!(
+            matches!(&error, OrbitError::TaskBundleCorrupt { .. }),
+            "unexpected error: {error}"
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("artifact manifest")
+                && (message.contains("size mismatch") || message.contains("sha256 mismatch")),
+            "full bundle validation reports the corrupt payload: {message}"
+        );
+        assert_eq!(
+            target
+                .registry
+                .indexed_task_versions_for_workspace(PARTITION_ID)
+                .unwrap(),
+            before_failed_import,
+            "failed rebuild must not replace any index rows"
+        );
+        assert!(
+            target
+                .registry
+                .find_task_binding(&next_incoming.id)
+                .unwrap()
+                .is_none(),
+            "import rollback removes the newly registered bundle"
+        );
+    }
+);
 
 // Publication restore advances the allocator only past local ids (`max(previous, max_local + 1)`); foreign-only preserves it.
 allocation_test!(
@@ -1552,7 +1563,7 @@ allocation_test!(
         let (delivery, issued) = reviewed(ReviewVerdict::AcceptWithFixes);
         delivery.accept(None).expect("passing evidence is accepted");
         delivery.assert_status(TaskStatus::Review);
-        let boundary = &delivery.owner.backends.commit_boundary;
+        let boundary = &delivery.owner.backends.task.coordination;
         assert_eq!(
             boundary
                 .accepted_review_certificate(&delivery.claim.claim_id)

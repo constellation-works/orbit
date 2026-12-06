@@ -95,7 +95,7 @@ Edge rules the guard enforces beyond the table:
 Inside `orbit-store`, `crates/orbit-store/src/driver/file` and `crates/orbit-store/src/driver/sqlite` are private, implement one technology
 each and never import each other; SQLite writer connections stay private to their driver. Record shapes live in `contract` and concrete records live in `repository`. Only `boundary`
 sequences writes across the canonical task files, the registry index and host reservations.
-The `migrate` layer runs import, export, repair and layout upgrades, and `compose` builds the stores. The same
+The `migrate` layer runs import, export, repair and layout upgrades, and each store type provides its constructors. The same
 guard enforces these arrows; see [orbit-store](docs/architecture/orbit-store.md).
 
 ## Stability tiers

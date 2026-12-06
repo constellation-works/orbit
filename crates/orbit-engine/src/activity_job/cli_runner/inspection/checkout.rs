@@ -31,7 +31,9 @@ use std::time::Duration;
 use super::super::super::dispatcher::DispatchError;
 
 const SLOT_COUNT: usize = 16;
+
 const POOL_DIR: &str = "source-inspections-v1";
+
 const OWNER: &str = "orbit-source-inspection-v1\n";
 
 pub(in crate::activity_job::cli_runner) struct SourceInspection {

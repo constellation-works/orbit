@@ -22,7 +22,7 @@ use crate::driver::file::task_bundle::bundle_io::jsonl::write_jsonl_file;
 use crate::driver::file::task_bundle::bundle_io::read::read_bundle_for_id;
 use crate::driver::file::task_bundle::bundle_io::read::validate_bundle;
 use crate::driver::file::task_bundle::bundle_io::read::validate_bundle_dir_matches_task_id;
-use crate::fs::yaml::write_yaml_durable_with;
+use crate::driver::file::yaml::write_yaml_durable_with;
 
 static STAGING_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 

@@ -119,6 +119,7 @@ pub(in super::super) fn workflow(
     }
     Ok((path, blob, source))
 }
+
 /// Presence, including unsuccessful evidence, prevents absent-workflow diagnosis.
 pub(in super::super) fn gate_present(
     gate: &RequiredGate,

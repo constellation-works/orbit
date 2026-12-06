@@ -374,6 +374,7 @@ impl RuntimeKernel {
         Ok((hold, failure))
     }
 }
+
 /// How long a hold's first exclusion lasts, by class. Each consecutive hold
 /// within `BACKOFF_MEMORY` doubles it, up to `max_backoff`. A refusal is
 /// not transient: another provider may take the task at once, and the

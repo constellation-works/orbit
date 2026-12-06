@@ -96,7 +96,8 @@ fn unscoped_task_commits_follow_every_protecting_claim_phase() {
     let accepted = repair
         .owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .accepted_handoff(&repair.claim.claim_id)
         .expect("accepted handoff");
     let operator = repair.operator();
@@ -188,7 +189,8 @@ fn settled_claim_phases_keep_unscoped_task_commits() {
     let accepted = landed
         .owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .accepted_handoff(&landed.claim.claim_id)
         .expect("accepted handoff");
     let operator = landed
@@ -334,7 +336,8 @@ fn unscoped_task_update_names_phase_recovery() {
     let accepted = repair
         .owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .accepted_handoff(&repair.claim.claim_id)
         .expect("accepted handoff");
     let operator = repair.operator();
@@ -395,7 +398,8 @@ fn landing_completion_hold_is_claim_scoped_while_handed_off() {
     let accepted = delivery
         .owner
         .backends
-        .commit_boundary
+        .task
+        .coordination
         .accepted_handoff(&delivery.claim.claim_id)
         .expect("accepted handoff");
     let operator = delivery.operator();

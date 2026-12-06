@@ -584,6 +584,12 @@
         "required": false
       },
       {
+        "name": "workspace",
+        "description": "Workspace selector from orbit_workspace_list.",
+        "param_type": "string",
+        "required": false
+      },
+      {
         "name": "name",
         "description": "add: Unique name ([a-z0-9][a-z0-9_-]*); update, mint: Definition name.",
         "param_type": "string",
@@ -639,12 +645,6 @@
         "name": "expected_enabled",
         "description": "update: CAS expected `enabled` state (operator + `workspace`; no other edits).",
         "param_type": "boolean",
-        "required": false
-      },
-      {
-        "name": "workspace",
-        "description": "Workspace selector from orbit_workspace_list.",
-        "param_type": "string",
         "required": false
       },
       {
@@ -837,6 +837,41 @@
     "mcp_toolset": "exec"
   },
   {
+    "name": "orbit.config.set",
+    "description": "Set one configuration key in a workspace's config file. Needs an operator or a resident with the config right. `old_value` binds the call: it is refused as lapsed when the key changed. Residents never set consensus, seat, default-right, keeper or credential keys.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "key",
+        "description": "Dotted configuration key.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "value",
+        "description": "The new value as JSON text, such as `\"main\"`, `true` or `[\"a\"]`.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "old_value",
+        "description": "The key's current effective value as JSON text, or `null` when unset. The call is refused as lapsed when the key has changed.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "workspace",
+        "description": "Workspace selector from orbit_workspace_list.",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "pipelines"
+  },
+  {
     "name": "orbit.decision",
     "description": "List, show or raise human decision requests.",
     "enabled": true,
@@ -875,6 +910,7 @@
         "enum": [
           "agent_request",
           "block_triage",
+          "consensus_call",
           "model_answer_review",
           "pilot_admission",
           "plugin_request",
@@ -1354,7 +1390,7 @@
   },
   {
     "name": "orbit.experiment.abandon",
-    "description": "Abandon a draft, running or paused experiment. Stops enrollment. Fresh admissions get no overlay from it; other running experiments keep theirs. Admitted runs and claims keep captured treatment, except crew memory stops when no running experiment has any memory arm. Operators only; agents refused.",
+    "description": "Abandon a draft, running or paused experiment. Enrollment ends. Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. Runs and claims keep treatment where supported; historical crew-memory captures stay stored, not delivered. Operators only.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1484,7 +1520,7 @@
       },
       {
         "name": "arms",
-        "description": "The arms as a JSON array, each {\"name\", \"control\", \"weight\", \"overlay\"}. Exactly one arm is the control; weights are positive integers (default 1). An overlay is an object with any of: instructions (role implement, review or recovery to a repository file path, or false to suppress the shipped default), skills ({\"replace\": {skill name: bundle directory}, \"roles\"}), tools ({\"add\", \"remove\", \"roles\"}), crew ({\"pool\": [{\"crew\", \"weight\"}]}), config ({\"values\": {key: value}, \"roles\"}) and memory ({\"roles\", \"global\"}: deliver the drawn crew's model memory, and the global memory when global is true, as data; experimental). Roles default to implement. Unknown fields are refused.",
+        "description": "The arms as a JSON array, each {\"name\", \"control\", \"weight\", \"overlay\"}. Exactly one arm is the control; weights are positive integers (default 1). An overlay is an object with any of: instructions (role implement, review or recovery to a repository file path, or false to suppress the shipped default), skills ({\"replace\": {skill name: bundle directory}, \"roles\"}), tools ({\"add\", \"remove\", \"roles\"}), crew ({\"pool\": [{\"crew\", \"weight\"}]}) and config ({\"values\": {key: value}, \"roles\"}). Roles default to implement. Unknown fields are refused.",
         "param_type": "object_array",
         "required": false
       },
@@ -1733,7 +1769,7 @@
       },
       {
         "name": "arms",
-        "description": "The arms as a JSON array, each {\"name\", \"control\", \"weight\", \"overlay\"}. Exactly one arm is the control; weights are positive integers (default 1). An overlay is an object with any of: instructions (role implement, review or recovery to a repository file path, or false to suppress the shipped default), skills ({\"replace\": {skill name: bundle directory}, \"roles\"}), tools ({\"add\", \"remove\", \"roles\"}), crew ({\"pool\": [{\"crew\", \"weight\"}]}), config ({\"values\": {key: value}, \"roles\"}) and memory ({\"roles\", \"global\"}: deliver the drawn crew's model memory, and the global memory when global is true, as data; experimental). Roles default to implement. Unknown fields are refused.",
+        "description": "The arms as a JSON array, each {\"name\", \"control\", \"weight\", \"overlay\"}. Exactly one arm is the control; weights are positive integers (default 1). An overlay is an object with any of: instructions (role implement, review or recovery to a repository file path, or false to suppress the shipped default), skills ({\"replace\": {skill name: bundle directory}, \"roles\"}), tools ({\"add\", \"remove\", \"roles\"}), crew ({\"pool\": [{\"crew\", \"weight\"}]}) and config ({\"values\": {key: value}, \"roles\"}). Roles default to implement. Unknown fields are refused.",
         "param_type": "object_array",
         "required": false
       },
@@ -1796,11 +1832,12 @@
     "parameters": [
       {
         "name": "action",
-        "description": "Action (required fields): add (body); update (id).",
+        "description": "Action (required fields): add (body); stats; update (id).",
         "param_type": "string",
         "required": true,
         "enum": [
           "add",
+          "stats",
           "update"
         ]
       },
@@ -1825,6 +1862,42 @@
       {
         "name": "during_task",
         "description": "add: Task ID being worked on (unknown ID refused).",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "scope",
+        "description": "stats: Read the current workspace or shared authorized workspaces.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "origin",
+        "description": "stats: Filter by the workspace where the report was filed.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "applies_to",
+        "description": "stats: Filter by workspace applicability.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "month",
+        "description": "stats: Optional YYYY-MM reporting and completion period.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "from",
+        "description": "stats: Optional RFC3339 lower bound for the reporting and completion period.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "to",
+        "description": "stats: Optional RFC3339 upper bound for the reporting and completion period.",
         "param_type": "string",
         "required": false
       },
@@ -2099,8 +2172,37 @@
     "mcp_toolset": "notice"
   },
   {
+    "name": "orbit.pipeline.cancel",
+    "description": "Cancel a pipeline run. Requires an operator or a resident with the jobs right in the run's workspace. Residents cannot cancel drain or resident cycle runs.",
+    "enabled": true,
+    "active": true,
+    "status": "active",
+    "builtin": true,
+    "parameters": [
+      {
+        "name": "run_id",
+        "description": "Pipeline run ID.",
+        "param_type": "string",
+        "required": true
+      },
+      {
+        "name": "confirm",
+        "description": "Set to true to cancel the run.",
+        "param_type": "boolean",
+        "required": true
+      },
+      {
+        "name": "workspace",
+        "description": "Workspace selector from orbit_workspace_list.",
+        "param_type": "string",
+        "required": false
+      }
+    ],
+    "mcp_toolset": "pipelines"
+  },
+  {
     "name": "orbit.pipeline.invoke",
-    "description": "Submit a durable pipeline run and return immediately with its run ID. Public submissions require an operator; managed runs may invoke only a host-authorized child pipeline admission.",
+    "description": "Submit a catalog pipeline job and return its run ID. Requires an operator, a host-authorized child admission, or a resident with the jobs right in the target workspace. Residents cannot invoke drain or resident cycle jobs.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2138,7 +2240,7 @@
       },
       {
         "name": "default_input",
-        "description": "Run no-input catalog job (operator; no input).",
+        "description": "Run a catalog job with its default input.",
         "param_type": "boolean",
         "required": false
       }
@@ -2205,7 +2307,7 @@
   },
   {
     "name": "orbit.resident.control",
-    "description": "Control a resident mandate's firing: pause, resume, stop, wake, takeover or release. Rules, states and output: the orbit skill's manager-oversight.md reference, section `Control a resident, and take one over`.",
+    "description": "Control a mandate: pause, resume, stop, wake, takeover or release. Pause and resume also accept configured seat names. Empty-seat pause or resume saves its reason on the seat and returns seat with task_id null.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2213,13 +2315,13 @@
     "parameters": [
       {
         "name": "task_id",
-        "description": "The mandate's assignment task: a task tagged `resident` carrying a resident/mandate.json artifact.",
+        "description": "A mandate assignment task. Pause and resume also accept a configured standing seat name; stop, wake, takeover and release need the mandate task.",
         "param_type": "string",
         "required": true
       },
       {
         "name": "action",
-        "description": "pause (active to paused: no new cycle), resume (paused to active), stop (ends the mandate: no new cycle, then the assignment moves to review), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active).",
+        "description": "pause (active mandate to paused, or pause a configured seat so no next shift opens), resume (paused mandate to active, or resume a paused or stopped seat), stop (ends the mandate: no new cycle, then the assignment moves to review; that seat stays empty until resume names the seat), wake (active: due on the next tick despite the heartbeat, never the cadence floor), takeover (active or paused to taken_over: no cycle fires) or release (taken_over to active). Stop, wake, takeover and release take a mandate task, not a seat name.",
         "param_type": "string",
         "required": true,
         "enum": [
@@ -2233,7 +2335,7 @@
       },
       {
         "name": "reason",
-        "description": "Why, recorded in the assignment's history with the caller.",
+        "description": "Why. On a mandate, recorded in the assignment's history with the caller. When pause or resume names a seat and moves no live mandate, stored on the seat with the caller; the reply includes seat and the live task_id, or null when the seat is empty.",
         "param_type": "string",
         "required": true
       },
@@ -2314,7 +2416,10 @@
           "refresh",
           "recover",
           "promote_held",
-          "answer_triage"
+          "answer_triage",
+          "jobs",
+          "config",
+          "auto_task"
         ]
       },
       {
@@ -2336,7 +2441,10 @@
           "refresh",
           "recover",
           "promote_held",
-          "answer_triage"
+          "answer_triage",
+          "jobs",
+          "config",
+          "auto_task"
         ]
       },
       {
@@ -2368,7 +2476,7 @@
   },
   {
     "name": "orbit.resident.list",
-    "description": "List the workspace's resident mandates (tasks tagged resident): each with its state, goal, deadline, effective rights and workspaces, authority revision and open grant request count. Ended mandates only with include_ended. Read-only.",
+    "description": "List resident mandate tasks and configured standing seats. Rows include state, seat, goal, deadline, effective rights, workspaces, authority revision and open grant count. Empty seats report between_shifts, paused, stopped or fill_failed. Pass include_ended for ended mandates. Read-only.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2473,7 +2581,7 @@
   },
   {
     "name": "orbit.resident.show",
-    "description": "Show one resident mandate, its effective authority, latest checkpoint, live cycle and state. Read-only. Returned fields: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
+    "description": "Show one mandate task or configured seat with authority, checkpoint and state. An empty seat reports between_shifts, paused, stopped or fill_failed with task_id null. A live mandate is returned with its task_id and seat_status, which may be fill_failed while its opening is unfinished. Read-only.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2481,7 +2589,7 @@
     "parameters": [
       {
         "name": "task_id",
-        "description": "The mandate's assignment task: a task tagged `resident` carrying a resident/mandate.json artifact.",
+        "description": "A mandate assignment task, or a configured standing seat name. A seat with no live mandate returns that empty-seat state (between_shifts, paused, stopped or fill_failed) and a null task_id.",
         "param_type": "string",
         "required": true
       },
@@ -2726,6 +2834,30 @@
         "name": "all_workspaces",
         "description": "Search all workspaces; refused in managed runs.",
         "param_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "scope",
+        "description": "Friction scope: workspace or shared.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "origin",
+        "description": "Friction origin workspace.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "applies_to",
+        "description": "Friction applicability workspace.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "offset",
+        "description": "Skip this many friction matches.",
+        "param_type": "integer",
         "required": false
       }
     ],

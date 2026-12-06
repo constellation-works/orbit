@@ -14,6 +14,7 @@ use std::path::Path;
 
 /// Separates a pool entry's crew name from its relative draw weight.
 pub(crate) const WEIGHT_SEPARATOR: char = ':';
+
 /// Every member of a bare pool carries one ticket, so the draw is uniform.
 const BARE_WEIGHT: u32 = 1;
 

@@ -20,6 +20,7 @@ use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 /// The record never exceeds this many bytes; a longer reason is cut short.
 const CLOCK_HOLD_MAX_BYTES: u64 = 1024;
+
 const REFUSAL_MAX_BYTES: usize = 640;
 
 /// Consecutive clock ticks refused by upgrade admission.

@@ -21,7 +21,10 @@ use tempfile::TempDir;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::TaskAddParams;
-use crate::app::task::pilot::source::{fetch_origin_branch, install_fetch_deadline_override};
+use crate::app::task::pilot::source::{
+    fetch_origin_branch, install_fetch_deadline_override,
+    install_fetch_deadline_override_with_retry,
+};
 use crate::application::contracts::EngineHostPort;
 use crate::application::test_support::runtime_with_workspace_config;
 use crate::git_test_support::run as run_git;
@@ -29,6 +32,12 @@ use crate::git_test_support::run as run_git;
 const FETCH_COUNT_FILE: &str = "fetch.count";
 
 const TEST_FETCH_DEADLINE: Duration = Duration::from_millis(300);
+
+// The retry runs a real `git fetch` of a local bare repo, so it gets a
+// generous deadline a loaded CI runner still meets (F2026-12-068): the first
+// attempt's stub hangs until killed, which always trips the short deadline,
+// while the retry must not race host speed.
+const TEST_FETCH_RETRY_DEADLINE: Duration = Duration::from_secs(30);
 
 struct PreparedOriginFixture {
     _root: TempDir,
@@ -115,6 +124,20 @@ impl PreparedOriginFixture {
 
     fn prepare(&self, base_branch: &str) -> Result<Value, DispatchError> {
         let _deadline = install_fetch_deadline_override(TEST_FETCH_DEADLINE);
+        self.prepare_inner(base_branch)
+    }
+
+    fn prepare_with_retry(
+        &self,
+        base_branch: &str,
+        first: Duration,
+        retry: Duration,
+    ) -> Result<Value, DispatchError> {
+        let _deadline = install_fetch_deadline_override_with_retry(first, retry);
+        self.prepare_inner(base_branch)
+    }
+
+    fn prepare_inner(&self, base_branch: &str) -> Result<Value, DispatchError> {
         let path = self.repo.canonicalize().expect("canonicalize repo");
         self.runtime.engine_host().run_deterministic(
             "prepare_task_pilot",
@@ -195,7 +218,7 @@ fn timed_out_origin_fetch_retries_once_and_pins_snapshot() {
         |stub_dir| {
             let fixture = PreparedOriginFixture::new();
             let prepared = fixture
-                .prepare("main")
+                .prepare_with_retry("main", TEST_FETCH_DEADLINE, TEST_FETCH_RETRY_DEADLINE)
                 .expect("second fetch attempt succeeds after one timeout");
             assert_eq!(
                 prepared["source"]["source_revision"], fixture.origin_commit,
@@ -310,7 +333,13 @@ fn hung_fetch_child(stub_dir: &Path) {
 
     let deadline = Duration::from_millis(500);
     let started = Instant::now();
-    let fetched = fetch_origin_branch("task_pilot.prepare", repo.path(), "main", deadline);
+    let fetched = fetch_origin_branch(
+        "task_pilot.prepare",
+        repo.path(),
+        "main",
+        deadline,
+        deadline,
+    );
     let elapsed = started.elapsed();
     assert!(
         elapsed < deadline + Duration::from_secs(5),

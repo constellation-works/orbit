@@ -22,7 +22,9 @@ use super::*;
 use crate::git_fixture;
 
 const DENIED_CHECK: &str = r#"{"schemaVersion":1,"status":"failed","result":{"summary":"Reviewed the PR; repaired one doc line."},"error":{"code":"review_incomplete_denied_check","message":"Required website inline-code layout check was denied on this host; verdict is incomplete and an authorized validator must run it before acceptance."}}"#;
+
 const RUN: &str = "denied-check-run";
+
 const WEBSITE_CHECK: &str = "make website-inline-code-check";
 
 /// What the host finds in the failed reviewer's report.

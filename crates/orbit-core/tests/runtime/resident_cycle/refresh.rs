@@ -34,7 +34,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use super::*;
 
 const BOT: &str = "orbit-bot";
+
 const PR: u64 = 412;
+
 const MERGE_COMMIT: &str = "9876543210abcdef9876543210abcdef98765432";
 
 #[derive(Default)]

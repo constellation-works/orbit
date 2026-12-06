@@ -1,4 +1,5 @@
 //! The root attention CLI derives its inputs from the shared tool operation.
+
 use clap::{Arg, ArgMatches, Args, Command, FromArgMatches};
 use orbit_common::governance::{attention::AttentionVerb, operation::OperationVerb};
 use orbit_core::Core;
@@ -20,6 +21,7 @@ pub struct AttentionCommand {
     /// Set for `orbit attention wait`, whose filters are in `query.input`.
     pub wait: Option<AttentionWait>,
 }
+
 impl Args for AttentionCommand {
     fn augment_args(cmd: Command) -> Command {
         // The wait takes the read's own filters and cursor, then adds its timing.
@@ -54,10 +56,12 @@ impl Args for AttentionCommand {
             );
         augment_operation_args(cmd, AttentionVerb::Query.spec()).subcommand(wait)
     }
+
     fn augment_args_for_update(cmd: Command) -> Command {
         Self::augment_args(cmd)
     }
 }
+
 impl FromArgMatches for AttentionCommand {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         let spec = AttentionVerb::Query.spec();
@@ -76,6 +80,7 @@ impl FromArgMatches for AttentionCommand {
             }),
         })
     }
+
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())

@@ -1533,6 +1533,7 @@ fn unknown_mergeability_on_the_newest_pull_request_does_not_defer_older_repairs(
 }
 
 struct EnvelopeSelections(Arc<AtomicUsize>);
+
 impl<S: tracing::Subscriber> Layer<S> for EnvelopeSelections {
     fn on_new_span(
         &self,

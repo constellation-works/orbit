@@ -90,6 +90,9 @@ pub(super) const NOTICE_AFTER_MIN_SECONDS: u64 = 60;
 /// Longest admitted `notice_after` wait: 30 days.
 pub(super) const NOTICE_AFTER_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
 
+/// Default `resident.shift_start`: 07:00 local time.
+pub(super) const DEFAULT_RESIDENT_SHIFT_START: &str = "07:00";
+
 /// Add the physical layer to value-admission errors while preserving other
 /// error kinds for callers that distinguish I/O and store failures.
 pub(super) fn resolve_at<T>(
@@ -911,4 +914,93 @@ pub(super) fn resolve_standing_drain_concurrency(
         resolve_bounded_range(Some(value), value, "workflow.standing_drain.concurrency")
     })
     .transpose()
+}
+
+/// `resident.default_rights`: canonicalized rights from [`ResidentRight`],
+/// refusing any unknown entry. Empty when unset.
+pub(super) fn resolve_resident_default_rights(
+    raw: Option<Vec<String>>,
+) -> Result<Vec<orbit_types::workflow::ResidentRight>, OrbitError> {
+    let Some(entries) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut rights = Vec::new();
+    for entry in entries {
+        let right = orbit_types::workflow::ResidentRight::parse(&entry).ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "resident.default_rights has invalid entry '{}'; expected one of: {}",
+                entry.trim(),
+                orbit_types::workflow::ResidentRight::NAMES
+            ))
+        })?;
+        rights.push(right);
+    }
+    Ok(orbit_types::workflow::canonical_rights(&rights))
+}
+
+/// `resident.seats`: trimmed workspace-to-crew entries; empty keys or values
+/// are refused. Crew resolution runs in [`ConfigSnapshot::finish_admission`].
+pub(super) fn resolve_resident_seats(
+    raw: Option<BTreeMap<String, String>>,
+) -> Result<BTreeMap<String, String>, OrbitError> {
+    let mut seats = BTreeMap::new();
+    for (workspace, crew) in raw.unwrap_or_default() {
+        let seat = workspace.trim();
+        if seat.is_empty() {
+            return Err(OrbitError::InvalidInput(
+                "resident.seats must not contain an empty workspace name".into(),
+            ));
+        }
+        let crew_ref = crew.trim();
+        if crew_ref.is_empty() {
+            return Err(OrbitError::InvalidInput(format!(
+                "resident.seats: workspace '{seat}' names an empty crew reference"
+            )));
+        }
+        if seats
+            .insert(seat.to_string(), crew_ref.to_string())
+            .is_some()
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "resident.seats contains duplicate workspace '{seat}'"
+            )));
+        }
+    }
+    Ok(seats)
+}
+
+/// Parse a 24-hour local time of day (`HH:MM`) into `(hour, minute)`.
+pub fn parse_resident_shift_start(raw: &str) -> Result<(u8, u8), OrbitError> {
+    let trimmed = raw.trim();
+    let invalid = || {
+        OrbitError::InvalidInput(format!(
+            "resident.shift_start has invalid value '{trimmed}'; expected a 24-hour local time of day as HH:MM, such as 07:00"
+        ))
+    };
+    let Some((hour_str, minute_str)) = trimmed.split_once(':') else {
+        return Err(invalid());
+    };
+    if hour_str.len() != 2
+        || minute_str.len() != 2
+        || !hour_str.bytes().all(|b| b.is_ascii_digit())
+        || !minute_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(invalid());
+    }
+    let hour: u8 = hour_str.parse().map_err(|_| invalid())?;
+    let minute: u8 = minute_str.parse().map_err(|_| invalid())?;
+    if hour > 23 || minute > 59 {
+        return Err(invalid());
+    }
+    Ok((hour, minute))
+}
+
+/// `resident.shift_start`: 24-hour local time of day (`HH:MM`), defaulting to
+/// [`DEFAULT_RESIDENT_SHIFT_START`].
+pub(super) fn resolve_resident_shift_start(raw: Option<String>) -> Result<String, OrbitError> {
+    let Some(raw) = raw else {
+        return Ok(DEFAULT_RESIDENT_SHIFT_START.to_string());
+    };
+    let (hour, minute) = parse_resident_shift_start(&raw)?;
+    Ok(format!("{hour:02}:{minute:02}"))
 }

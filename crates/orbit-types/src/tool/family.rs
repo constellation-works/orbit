@@ -86,6 +86,7 @@ pub const TOOL_FAMILIES: &[ToolFamily] = &[
         name: "orbit.friction",
         actions: &[
             action("add", "orbit.friction.add"),
+            action("stats", "orbit.friction.stats"),
             action("update", "orbit.friction.update"),
         ],
     },

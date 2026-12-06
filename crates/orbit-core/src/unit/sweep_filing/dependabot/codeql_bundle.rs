@@ -354,6 +354,7 @@ pub(super) fn report_bundle_drift(
             tags,
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: chrono::Utc::now(),
         },
     )?;

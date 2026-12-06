@@ -22,7 +22,9 @@ use super::*;
 
 /// The candidate branch and head the claimed leaves below commit.
 const BRANCH: &str = "orbit/claimed-candidate";
+
 const HEAD: &str = "c0ffee0000000000000000000000000000000001";
+
 /// The error a `claude` leaf fails with when its provider refuses the login.
 const UNAUTHORIZED: &str =
     "[provider_unavailable] claude provider authentication failure (HTTP 401)";

@@ -214,146 +214,6 @@ fn per_protocol_table_is_not_introduced_as_intention_to_treat() {
     );
 }
 
-#[test]
-fn shadow_memory_readout_labels_captures_not_delivered() {
-    if crate::isolated_test::run_in_child(
-        "experiment_readout::shadow_memory_readout_labels_captures_not_delivered",
-    ) {
-        return;
-    }
-    let fixture = Fixture::workspace();
-    let config = fixture.work.join(".orbit/config.toml");
-    let mut existing = std::fs::read_to_string(&config).unwrap_or_default();
-    existing.push_str("[crew_memory]\nenabled = true\n");
-    std::fs::write(&config, existing).expect("enable crew memory");
-
-    let (task_id, digest) = {
-        let runtime =
-            OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
-                .expect("fixture runtime");
-        let actor = ExperimentActor {
-            actor: "readout-caption".into(),
-            reason: None,
-        };
-        let created = experiment::create_experiment(&runtime,
-                "shadow-capture",
-                ExperimentDefinitionInput {
-                    mode: Some("shadow".into()),
-                    arms: Some(json!([
-                        {"name": "control", "control": true, "weight": 1},
-                        {"name": "memory", "weight": 1, "overlay": {"memory": {"roles": ["implement"], "global": true}}}
-                    ])),
-                    primary_metric: Some("delivery_done_rate".into()),
-                    ..ExperimentDefinitionInput::default()
-                },
-                actor.clone(),
-            )
-            .expect("create shadow experiment");
-        let started = experiment::change_experiment(
-            &runtime,
-            "shadow-capture",
-            ExperimentChange::Start,
-            actor,
-        )
-        .expect("start shadow experiment");
-        let task = task::add_task(
-            &runtime,
-            TaskAddParams {
-                title: "Shadow memory sample".into(),
-                complexity: TaskComplexity::Low,
-                status: Some(TaskStatus::Backlog),
-                ..TaskAddParams::default()
-            },
-        )
-        .expect("add task");
-        let arm = started
-            .arms
-            .iter()
-            .find(|arm| arm.name == "memory")
-            .expect("memory arm");
-        let workspace_id = runtime.workspace_id().expect("workspace id");
-        let db = rusqlite::Connection::open(fixture.home.join(".orbit/orbit.db"))
-            .expect("open fixture store");
-        db.execute(
-            "INSERT INTO experiment_assignments (
-                workspace_id, experiment_id, task_id, arm, segment, overlay_digest,
-                assigned_at, forced, exclusion_reason
-             ) VALUES (?1, ?2, ?3, 'memory', ?4, ?5, ?6, 0, NULL)",
-            rusqlite::params![
-                workspace_id,
-                created.id,
-                task.id,
-                started.segment,
-                arm.overlay_digest,
-                chrono::Utc::now().to_rfc3339(),
-            ],
-        )
-        .expect("record memory assignment");
-        drop(db);
-        let delivery = orbit_types::workflow::CrewMemoryDelivery::render(
-            orbit_types::workflow::TagInstructionRole::Implement,
-            "model-null-rev",
-            true,
-            Some("2026-11-02T02:00:00Z".into()),
-            orbit_types::workflow::CrewMemoryBlock {
-                revision: orbit_types::workflow::CrewMemoryRevisions {
-                    model: None,
-                    global: None,
-                },
-                ..Default::default()
-            },
-        );
-        let digest = delivery.digest.clone();
-        let capture = json!({
-            "task_id": task.id,
-            "assignments": [{
-                "experiment": created.id,
-                "arm": "memory",
-                "segment": started.segment,
-                "forced": false,
-                "digest": arm.overlay_digest,
-                "overlay_json": "{\"memory\":{\"global\":true,\"roles\":[\"implement\"]}}",
-                "live": false,
-                "memory": { "enabled": true, "deliveries": [delivery] }
-            }]
-        });
-        orbit_core::test_support::fixture_engine::RunLifecycle::insert_job_run(
-            &orbit_core::test_support::EngineHost::new(&runtime),
-            "task_local_pipeline",
-            1,
-            chrono::Utc::now(),
-            Some(
-                json!({ "task_id": task.id, "task_ids": [task.id], "experiment_capture": capture }),
-            ),
-            None,
-        )
-        .expect("record capture run");
-        (task.id.to_string(), digest)
-    };
-
-    let output = fixture.run(&[
-        "experiment",
-        "readout",
-        "shadow-capture",
-        "--format",
-        "plain",
-        "--header",
-    ]);
-    assert!(
-        output.status.success(),
-        "shadow readout failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let text = String::from_utf8(output.stdout).expect("readout is utf-8");
-    assert!(
-        text.contains("captured, not delivered"),
-        "human readout must label shadow captures as captured, not delivered:\n{text}"
-    );
-    assert!(text.contains(&digest), "captured digest missing:\n{text}");
-    assert!(text.contains(&task_id), "captured task missing:\n{text}");
-}
-
 fn line_containing(text: &str, needle: &str) -> String {
     text.lines()
         .find(|line| line.contains(needle))
@@ -442,4 +302,95 @@ fn step_local_primary_is_refused_and_legacy_readout_is_exploratory() {
             .plain_readout()
             .contains("implement_duration (exploratory)")
     );
+}
+
+/// Both concluded experiments used the same canonical overlay and digest.
+#[test]
+fn concluded_memory_arms_and_receipts_remain_readable() {
+    if crate::isolated_test::run_in_child(
+        "experiment_readout::concluded_memory_arms_and_receipts_remain_readable",
+    ) {
+        return;
+    }
+    let fixture = Fixture::workspace();
+    let db = rusqlite::Connection::open(fixture.home.join(".orbit/orbit.db")).unwrap();
+    let overlay = r#"{"memory":{"roles":["implement"],"global":true}}"#;
+    let arms = json!([
+        {"name": "control", "control": true},
+        {"name": "memory", "overlay": serde_json::from_str::<serde_json::Value>(overlay).unwrap()}
+    ]);
+    let rejected = fixture.run(&[
+        "experiment",
+        "create",
+        "new-memory",
+        "--arms",
+        &arms.to_string(),
+    ]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("retired memory overlay"));
+
+    let digest = "sha256:ce7298196ee37afa937e29e7e5c8f6deba45b6c04eae5a08606cc17401fca0f3";
+    db.execute(
+        "UPDATE experiment_arms SET name = 'memory', overlay_json = ?1, overlay_digest = ?2
+         WHERE name = 'treatment'",
+        [overlay, digest],
+    )
+    .unwrap();
+
+    for (name, mode) in [("exp-57f1ef67", "shadow"), ("exp-5342a4d6", "live")] {
+        db.execute(
+            "UPDATE experiments SET status = 'concluded', name = ?1, mode = ?2",
+            [name, mode],
+        )
+        .unwrap();
+        let output = fixture.run(&["experiment", "readout", name, "--format", "json"]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let readout: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(readout["experiment"]["mode"], mode);
+        let arm = readout["arms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|arm| arm["name"] == "memory")
+            .unwrap();
+        assert!(arm.get("memory_strata").is_none());
+        assert!(arm.get("dreaming_overhead").is_none());
+
+        let delivery_digest =
+            "sha256:8787c8a24005458035b81d1d58c76e68817ed4e2b4f98f40ed0633028d92b27c";
+        let mut receipt = json!({
+            "task_id": "historical-task", "assignments": [{
+                "experiment": name, "arm": "memory", "segment": 1, "forced": false,
+                "overlay_json": overlay, "digest": digest, "live": mode == "live",
+                "memory": {"enabled": true, "deliveries": [{
+                    "role": "implement", "model": "fixture-model", "global": true,
+                    "renderer_version": 1,
+                    "block": {
+                        "model": [], "global": "",
+                        "revision": {"model": null, "global": null}
+                    },
+                    "digest": delivery_digest
+                }]}
+            }]
+        });
+        let capture: orbit_types::workflow::CapturedExperiments =
+            serde_json::from_value(receipt.clone()).unwrap();
+        assert_eq!(serde_json::to_value(capture).unwrap(), receipt);
+        receipt["assignments"][0]["unexpected"] = json!(true);
+        assert!(
+            serde_json::from_value::<orbit_types::workflow::CapturedExperiments>(receipt).is_err()
+        );
+    }
+    db.execute(
+        "UPDATE experiment_arms SET overlay_json = ?1 WHERE name = 'memory'",
+        [r#"{"memory":{"roles":["implement"],"global":true},"unexpected":true}"#],
+    )
+    .unwrap();
+    let output = fixture.run(&["experiment", "readout", "exp-5342a4d6", "--format", "json"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unexpected"));
 }

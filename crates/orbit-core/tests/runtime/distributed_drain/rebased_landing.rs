@@ -14,7 +14,7 @@ use orbit_store::contract::{
     AdmissionReviewContract, AdmissionRunContext, AdmissionShipContract, ExecutionLocation,
 };
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_store::{AdmissionCall, TaskCommitBoundary};
+use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::{
     LightDeliveryDecision, LightDeliveryJudgement, SKIP_REVIEW_TAG, SKIP_VALIDATION_TAG,
     TaskEnvelopeV2,
@@ -944,10 +944,12 @@ crate::scenario_table!(
     public_retry_reconciles_an_already_merged_native_handoff_without_merging_again,
     handoff_ci_history_uses_the_claim_scoped_mutation
 );
+
 crate::scenario_table!(
     public_retry_provider_update_already_merged,
     public_retry_adopts_an_already_merged_clean_provider_base_update
 );
+
 crate::scenario_table!(
     public_retry_provider_update_lands,
     public_retry_adopts_a_clean_provider_base_update_and_lands_normally
@@ -1339,7 +1341,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
         }),
         ..admission_ship_contract()
     };
-    let boundary = TaskCommitBoundary::new(
+    let boundary = TaskCoordination::open(
         owner.sqlite_store().unwrap(),
         TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
         owner.workspace_id().unwrap(),
@@ -1605,6 +1607,7 @@ crate::scenario_table!(
 fn public_retry_refreshes_absent_contexts_under_the_accepted_native_authority() {
     retry_native_handoff(false, false, true);
 }
+
 crate::scenario_table!(
     public_retry_automatic_base_refresh,
     public_retry_refreshes_absent_contexts_under_the_accepted_native_authority

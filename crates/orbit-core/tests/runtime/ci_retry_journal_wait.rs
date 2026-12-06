@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::review_gate_audit::Fixture;
 
 const JOURNAL: &str = "ci-rerun/jrun-fixture/diagnostics.json";
+
 const JOURNAL_CONTENT: &str = r#"{"schema_version":1,"execution":"jrun-fixture"}"#;
 
 /// The lock target of the fixture's one task partition.

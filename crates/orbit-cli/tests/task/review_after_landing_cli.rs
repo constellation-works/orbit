@@ -17,6 +17,7 @@ use crate::auto_task_lifecycle_cli::{git, operator_json};
 use crate::isolated_cli_fixture::Fixture;
 
 const CONSUMER: &str = "delivery-code-review";
+
 const REVIEW_CREW: &str = "sonnet";
 
 struct DoctorOutput {

@@ -22,7 +22,7 @@ The conflict budget lets an operator set how much expected conflict-repair work 
 
 Bearing: admission holds a context lock for every declared `context_files` selector and defers a
 candidate on any overlap with a held claim, reservation or wave member
-(`footprints_block`, defined in [`lock_mode.rs`](../../../crates/orbit-common/src/fs/lock_mode.rs), is consulted by [`coordination/admission/footprint.rs`](../../../crates/orbit-store/src/boundary/coordination/admission/footprint.rs),
+(`footprints_block`, defined in [`lock_mode.rs`](../../../crates/orbit-common/src/fs/lock_mode.rs), is consulted by [`claim/admission/footprint.rs`](../../../crates/orbit-store/src/claim/admission/footprint.rs),
 via the `overlaps` closure in `selection.rs`, and by `owner_wave.rs` and the runtime lock index;
 a footprint-less editing task was treated as a whole-tree lock in multi-slot drains by [ORB-15191]). Three settings already
 relax that per path: [`workflow.unlocked_context_paths`](../../config/03-workflow.md#unlocked-context-paths)

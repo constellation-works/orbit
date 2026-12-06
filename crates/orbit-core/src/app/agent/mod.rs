@@ -33,8 +33,6 @@ mod fact;
 
 mod hand;
 
-mod memory_evidence;
-
 mod operation;
 
 mod query;
@@ -77,8 +75,6 @@ pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
 // Crate-internal re-exports for sibling apps, units and adapters.
-#[cfg(not(feature = "test-support"))]
-pub(crate) use api::agent_scan;
 pub(crate) use effort::leaf_reported_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use effort_backfill::backfill_claimed_leaf_effort;
@@ -86,9 +82,6 @@ pub(crate) use effort_backfill::backfill_dispatch_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fact::ExecutionMode;
 pub(crate) use fact::{review_gate_verdicts, task_execution_modes};
-pub(crate) use memory_evidence::{
-    EvidenceSection, ModelEvidence, implementer_units_by_model, model_evidence,
-};
 pub(crate) use task_port::TaskPort;
 
 // Integration-fixture re-exports behind the dev-only `test-support` feature.
@@ -146,19 +139,29 @@ const WINDOWS: &[(&str, &str, i64)] = &[
 /// An agent role, each with its own scorecard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AgentRole {
+    /// The implementation runs that did a task's work, credited to their
+    /// crew and model.
     Implementers,
+    /// The review gate attempts and the review jobs that file findings,
+    /// credited to their crew and model.
     Reviewers,
+    /// The task-pilot run behind each task's newest assessment, credited to
+    /// its crew and model.
     Pilots,
 }
 
 impl AgentRole {
+    /// Every role, in the fixed role order: implementers, reviewers, then
+    /// pilots. The derived `Ord` follows declaration order, which matches
+    /// this order, so keep the two in step when a role is added.
     pub const ALL: [AgentRole; 3] = [
         AgentRole::Implementers,
         AgentRole::Reviewers,
         AgentRole::Pilots,
     ];
 
-    /// A role by its wire name.
+    /// Parses a canonical wire name, ignoring surrounding whitespace. Any
+    /// other input, including another case, is an `InvalidInput` error.
     pub fn parse(name: &str) -> Result<Self, OrbitError> {
         Self::ALL
             .into_iter()
@@ -170,6 +173,8 @@ impl AgentRole {
             })
     }
 
+    /// The canonical wire name: the lowercase plural that responses report
+    /// for the role and that `parse` accepts. Each role has exactly one name.
     pub fn as_str(self) -> &'static str {
         match self {
             AgentRole::Implementers => "implementers",
@@ -378,17 +383,6 @@ impl App for AgentApp {
 /// Run one agent command: authorize it, audit it and return its outcome.
 pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
     exec::run::<AgentApp>(core, command)
-}
-
-/// Every role scorecard's term keys and labels, in role order. The crew
-/// memory score-blind lint refuses a note that quotes them, so a model's
-/// memory describes its work rather than how the work is measured.
-pub(crate) fn scorecard_term_vocabulary() -> Vec<&'static str> {
-    AgentRole::ALL
-        .into_iter()
-        .flat_map(|role| role::spec(role).terms.iter())
-        .flat_map(|term| [term.key, term.label])
-        .collect()
 }
 
 #[cfg(test)]

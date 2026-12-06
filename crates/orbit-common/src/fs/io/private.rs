@@ -286,6 +286,7 @@ pub fn create_dir_symlink(src: &Path, dst: &Path) -> io::Result<()> {
 pub fn create_dir_symlink(src: &Path, dst: &Path) -> io::Result<()> {
     std::os::windows::fs::symlink_dir(src, dst)
 }
+
 pub(crate) fn open_private_file(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     let path = validated_private_file_path(path)?;
     apply_private_file_mode(options);
@@ -654,6 +655,7 @@ pub(crate) fn write_access_error_message(path: &Path, err: &io::Error) -> Option
         )
     })
 }
+
 /// True when `error` is a read-only filesystem or access denial.
 ///
 /// Matches both [`io::ErrorKind`] and the raw Unix errno so callers do not

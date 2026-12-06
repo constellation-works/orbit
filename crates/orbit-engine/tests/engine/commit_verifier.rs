@@ -6,7 +6,10 @@
 #[path = "../support/commit_evidence.rs"]
 mod evidence_fixture;
 
+mod absorbed_scope;
 mod already_landed;
+/// The acceptance filter is the substring `commit::already`.
+mod commit;
 mod finding_invalid;
 
 use chrono::Utc;
@@ -40,6 +43,7 @@ macro_rules! commit_contracts {
 }
 
 const TASK_ID: &str = "T1";
+
 const RUN_ID: &str = "jrun-verifier-test";
 
 /// The command F2026-11-309 captured under a diagnostic label.

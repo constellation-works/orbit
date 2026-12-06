@@ -30,6 +30,7 @@ use crate::app::automation::SourceCache;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
+use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// What one sweep pass reads, and the clock and host probe it judges due work
 /// against. Production builds it with [`SweepContext::production`]; a test
@@ -134,11 +135,10 @@ pub fn run_sweep_pass(
     };
     // One pass per host at a time: overlapping invocations from a slow prior
     // pass must not double-fire. flock releases on process death, so a
-    // crashed sweep never wedges the next one. `lock_busy` means a pass that
-    // recorded itself as the holder is in flight — not merely that the OS
-    // refused the lock, which a descriptor inherited by a child this process
-    // forked can also do [ORB-12532].
-    let lock = orbit_store::try_acquire_routine_sweep_lock(&global_root.join("state"))?;
+    // crashed sweep never wedges the next one. `lock_busy` reports a recorded
+    // holder or a refusal that persisted past the unclaimed-lock grace period;
+    // pin cleanup also uses this lock, and a refusal need not identify a holder.
+    let lock = try_acquire_routine_sweep_lock(&global_root.join("state"))?;
     let Some(_lock) = lock else {
         return Ok(SweepOutcome {
             machine_name: local_machine.machine_name,
@@ -659,6 +659,45 @@ fn run_post_scheduling_maintenance(
                         run_id = %run_id,
                         "sweep.standing_drain_keeper_submitted"
                     );
+                }
+                Ok(())
+            },
+        );
+
+        // Standing resident shift keeper: modelled on the standing-drain
+        // keeper. Off until `resident.keeper.enabled` is set; opens a seat's
+        // next shift on the owner at or after its staggered local start time.
+        workspaces::each_workspace_in_tick(
+            discovered.entries.iter(),
+            deadline,
+            skipped,
+            Some("sweep.resident_shift_keeper_failed"),
+            |workspace, runtime| {
+                match resident::ResidentSeats(runtime).run_keeper_tick(now_utc)? {
+                    Some(resident::ResidentKeeperDecision::Opened {
+                        seat,
+                        task_id,
+                        rights,
+                    }) => {
+                        tracing::info!(
+                            target: "orbit.core.sweep",
+                            workspace = %workspace.name,
+                            seat = %seat,
+                            task_id = %task_id,
+                            rights = rights.len(),
+                            "sweep.resident_shift_keeper_opened"
+                        );
+                    }
+                    Some(resident::ResidentKeeperDecision::Failed { seat, error }) => {
+                        tracing::warn!(
+                            target: "orbit.core.sweep",
+                            workspace = %workspace.name,
+                            seat = %seat,
+                            error = %error,
+                            "sweep.resident_shift_keeper_fill_failed"
+                        );
+                    }
+                    Some(resident::ResidentKeeperDecision::Skipped { .. }) | None => {}
                 }
                 Ok(())
             },

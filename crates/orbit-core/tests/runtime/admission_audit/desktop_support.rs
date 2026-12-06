@@ -4,6 +4,7 @@ use orbit_types::{
     desktop::*,
     tool::{McpCapability, ToolSessionContext},
 };
+
 pub(crate) fn session(operator: bool) -> ToolSessionContext {
     let mut session = ToolSessionContext::default();
     session.effective_capabilities.insert(if operator {
@@ -13,6 +14,7 @@ pub(crate) fn session(operator: bool) -> ToolSessionContext {
     });
     session
 }
+
 pub(crate) fn create(request_id: &str) -> DesktopTaskRequest {
     DesktopTaskRequest {
         request_id: request_id.into(),

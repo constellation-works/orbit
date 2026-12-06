@@ -17,6 +17,7 @@ use super::wrapper::{
 /// Namespace setup and `--help` answer in milliseconds; a probe still running
 /// after this is a wedged wrapper, which is not usable either.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// A probe reads a help page at most; its stderr names a failed mount.
 const PROBE_OUTPUT_LIMIT: usize = 256 * 1024;
 

@@ -2,6 +2,8 @@
 
 Version history of [STD-01](STD-01.md). Adopting repos pin the `version:` in its frontmatter as `STD-01@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-05, version unchanged):** exemplar pointers corrected to current Orbit source: the repeatable `--tag` line, the closed-stdin remedy, the remote MCP root refusal, the retired-field hint in `OperationSpec::parse_input_fields`, the global `--format` list (now with `plain`), the output table and sink paths under `output/common/`, and mode-aware usage errors. No rule changed (ORB-33004).
+- **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure. No rule changed (ORB-29404).
 - **v6 (2026-11-29):** R37: optional columns drop in the order the command declares for them, the rightmost first among columns with the same order, instead of always from the right, matching the shared cw-cli kit (scribe standard-36).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
 - **v5 (2026-11-29):** Add R37: a human table fits the terminal width with fixed and flexible columns, optional columns dropped from the right and named on stderr, and no cut of a fixed cell (scribe standard-33).

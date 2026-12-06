@@ -11,6 +11,7 @@ use std::path::Path;
 /// `host/` spelling through the ORB-12725 rename: it is a wire value other
 /// implementations match on, not Orbit's own vocabulary.
 const LOCAL_MACHINE_FALLBACK: &str = "host/local";
+
 const LOCAL_MACHINE_NAME_FALLBACK: &str = "local";
 
 /// The authority an MCP server process serves its sessions with.

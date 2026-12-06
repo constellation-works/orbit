@@ -22,6 +22,7 @@ use super::*;
 
 const OWNER_GATES: &str = "[workflow]\nrequired_validation_commands = [\"make owner-check\"]\n\
                            [review]\nbaseline_commands = [\"make owner-affected\"]\n";
+
 const REPLICA_GATES: &str = "[workflow]\nrequired_validation_commands = [\"make replica-check\"]\n";
 
 fn owner_gates() -> ValidationGates {

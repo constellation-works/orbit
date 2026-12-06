@@ -74,6 +74,30 @@ pub(crate) trait TaskResidentPort {
         actor_label: &str,
     ) -> Result<(), OrbitError>;
 
+    /// Validate and apply an allowed answer to a `consensus_call` decision
+    /// `request` as the human `actor_label`. The caller holds the task's
+    /// write lock and has refused stale and disallowed answers.
+    fn apply_consensus_call_decision_answer(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+        actor_label: &str,
+    ) -> Result<(), OrbitError>;
+
+    /// Handle a peer answer or appeal through a live resident ledger ticket.
+    fn answer_consensus_as_resident(
+        &self,
+        action_key: &str,
+        input: &Value,
+    ) -> Result<Option<Value>, OrbitError>;
+
+    /// Re-check any live configuration setting bindings on `consensus_call`
+    /// requests after folding task history.
+    fn refresh_consensus_call_states(
+        &self,
+        requests: &mut [DecisionRequest],
+    ) -> Result<(), OrbitError>;
+
     /// Admit `message`, when it is a resident record, as a comment on
     /// `task`; `human_writer` is the trusted human-writer calculation. Called
     /// under the task lock, before any part of the update writes.
@@ -94,6 +118,25 @@ pub(crate) trait TaskResidentPort {
 
     /// The crew of a valid supplied mandate, if the contents pass resident validation.
     fn resident_crew_from_mandate(&self, content: &[u8]) -> Option<String>;
+
+    /// Run `op` under the seat admission boundary every live-mandate
+    /// publication takes before any task lock, so the seat check made under
+    /// the task lock cannot wait on another writer's task lock.
+    fn with_seat_admission(
+        &self,
+        op: &mut dyn FnMut() -> Result<(), OrbitError>,
+    ) -> Result<(), OrbitError>;
+
+    /// Refuse attaching mandate artifact bytes whose `seat` already has another live mandate.
+    fn ensure_seat_mandate_bytes_allowed(
+        &self,
+        task_id: &str,
+        content: &[u8],
+    ) -> Result<(), OrbitError>;
+
+    /// Refuse tagging a task `resident` when its stored mandate's `seat`
+    /// already has another live mandate.
+    fn ensure_stored_seat_mandate_allowed(&self, task_id: &str) -> Result<(), OrbitError>;
 
     /// Activate an eligible assignment after storage and report the cycle-routine status.
     fn apply_task_mandate_attachment(

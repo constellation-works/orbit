@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use super::*;
 
 pub(super) const PILOT_JOB: &str = "task_pilot_pipeline";
+
 pub(super) const LEAF_JOB: &str = "task_auto_pipeline";
 
 impl Workspace {

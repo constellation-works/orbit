@@ -329,5 +329,76 @@ pub(super) fn resident_stalled_items(
         );
         items.push(finalize_attention_item(item, detail, None, &subject, false));
     }
+    if let Some(unfilled) = resident::ResidentSeats(runtime).unfilled_seat_stall(now)? {
+        let ws = workspace.id.replace('\'', "'\\''");
+        let seat_escaped = unfilled.seat.replace('\'', "'\\''");
+        let age = (now - unfilled.since).num_seconds().max(0) as u64;
+        let bumps = super::ATTENTION_AGE_BUMP_HOURS
+            .iter()
+            .filter(|hours| age >= u64::from(**hours) * 3600)
+            .count();
+        let severity = if bumps >= 1 {
+            AttentionSeverity::High
+        } else {
+            AttentionSeverity::Medium
+        };
+        let next = AttentionNext {
+            summary: "Inspect the unfilled resident seat".into(),
+            tool: Some("orbit.resident.show".into()),
+            input: Some(json!({"task_id": unfilled.seat, "workspace": workspace.id})),
+            command: format!("orbit --workspace '{ws}' resident show '{seat_escaped}'"),
+            needs: Vec::new(),
+            also: vec![AttentionNext {
+                summary: "Pause the seat until its configuration is fixed".into(),
+                tool: Some("orbit.resident.control".into()),
+                input: Some(json!({
+                    "task_id": unfilled.seat,
+                    "workspace": workspace.id,
+                    "action": "pause",
+                })),
+                command: format!(
+                    "orbit --workspace '{ws}' resident control '{seat_escaped}' pause --reason '<reason>'"
+                ),
+                needs: vec!["reason".into()],
+                also: Vec::new(),
+            }],
+        };
+        let detail = json!({
+            "kind": "seat_unfilled",
+            "seat": unfilled.seat,
+            "crew": unfilled.crew,
+            "stall": unfilled.reason,
+            "last_attempt_at": unfilled.last_attempt_at,
+        });
+        let mut item = AttentionItem {
+            id: cursor::attention_item_id(
+                AttentionKind::ResidentStalled,
+                &host.machine_id,
+                &workspace.id,
+                &json!({"seat": unfilled.seat}),
+            ),
+            kind: AttentionKind::ResidentStalled,
+            severity,
+            workspace: workspace.clone(),
+            host: host.clone(),
+            refs: json!({"seat": unfilled.seat}),
+            task: None,
+            since: Some(unfilled.since),
+            age_seconds: Some(age),
+            expires_at: None,
+            reason: attention_reason(&format!(
+                "Resident seat `{}` could not be filled: {}",
+                unfilled.seat, unfilled.reason
+            )),
+            detail,
+            next,
+            fingerprint: String::new(),
+        };
+        item.fingerprint = cursor::attention_fingerprint(
+            &item,
+            json!({"seat": unfilled.seat, "stall": unfilled.reason}),
+        );
+        items.push(item);
+    }
     Ok(items)
 }

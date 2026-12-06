@@ -4,9 +4,9 @@
 From the delivery diff against the guardrails base (the merge-base of HEAD and
 `CI_TEST_BASE`, so a base that moved on after the branch point adds nothing to
 the diff, with the agent-main merge-base fallback `scripts/ci-guardrails.sh`
-uses), take quoted multi-word
-labels on lines removed from `crates/orbit-web/assets/dashboard/**`, drop any
-label the same diff re-adds or the dashboard still renders elsewhere, and
+uses), compare quoted multi-word labels in changed files under
+`crates/orbit-web/assets/dashboard/**`, drop any label the changed files or
+the dashboard still render, and
 fail when the label is still present in current-state docs, the website or
 shipped skills. Removed, added and remaining labels are read by one rule
 (`labels_in`), so a label that survives only in a comment, a class list or a
@@ -144,44 +144,256 @@ def labels_in(line, path=""):
 
 
 def removed_and_added_labels(base):
-    result = git("diff", "--no-renames", "--unified=0", base, "--", DASHBOARD)
+    result = git("diff", "--no-renames", "--name-only", "-z", base, "--", DASHBOARD)
     if result.returncode != 0:
         raise ValueError(f"git diff against {base} failed: {result.stderr.strip()}")
     removed = {}
     added = set()
-    current_file = ""
-    for line in result.stdout.splitlines():
-        if line.startswith("--- a/"):
-            current_file = line[6:]
-        elif line.startswith("+++ b/"):
-            current_file = line[6:]
-        elif line.startswith("-") and not line.startswith("---"):
-            for label in labels_in(line[1:], current_file):
+    for current_file in filter(None, result.stdout.split("\0")):
+        entry = git("ls-tree", "--name-only", "-z", base, "--", current_file)
+        if entry.returncode:
+            raise ValueError(f"failed to inspect base path {current_file}: {entry.stderr.strip()}")
+        if current_file in entry.stdout.split("\0"):
+            old = git("show", f"{base}:{current_file}")
+            if old.returncode:
+                raise ValueError(f"failed to read base path {current_file}: {old.stderr.strip()}")
+            for label in file_labels(old.stdout, current_file):
                 removed.setdefault(label, set()).add(current_file)
-        elif line.startswith("+") and not line.startswith("+++"):
-            added.update(labels_in(line[1:], current_file))
+        try:
+            current = (ROOT / current_file).read_text(errors="replace")
+        except FileNotFoundError:
+            continue
+        added.update(file_labels(current, current_file))
     return {label: files for label, files in removed.items() if label not in added}
 
 
+# A `)` that closes the parenthesized header of a control statement is
+# followed by a statement, so a slash there opens a regex literal. A `)` that
+# closes any other parenthesized expression is a value, so a slash there
+# divides.
+CONTROL_PAREN_KEYWORDS = frozenset({"if", "for", "while", "with", "switch", "catch"})
+# Keywords after which a slash opens a regex literal.
+REGEX_KEYWORDS = frozenset({
+    "return", "throw", "case", "yield", "await", "typeof", "void", "delete",
+    "instanceof", "in", "of", "else", "do",
+})
+# Identifier code points outside the Unicode ID_Continue tables: `$` and the
+# zero-width joiners.
+IDENTIFIER_JOINERS = frozenset("$\u200c\u200d")
+# ID_Continue code points excluded by Python's XID_Continue-based test.
+IDENTIFIER_ID_CONTINUE_ONLY = frozenset(
+    "\u037a"
+    "\u309b\u309c"
+    "\ufc5e\ufc5f\ufc60\ufc61\ufc62\ufc63"
+    "\ufdfa\ufdfb"
+    "\ufe70\ufe72\ufe74\ufe76\ufe78\ufe7a\ufe7c\ufe7e"
+)
+# A `\u{...}` escape in source spells one identifier code point, so a keyword
+# right after it is the tail of that identifier.
+BRACED_ESCAPE_END = re.compile(r"\\u\{[0-9A-Fa-f]+\}$")
+
+
+def continues_identifier(char):
+    """Whether one code point can continue an ECMAScript identifier.
+
+    Accept Python's XID_Continue code points, the ID_Continue-only code points
+    U+037A, U+309B, U+309C, U+FC5E–U+FC63, U+FDFA, U+FDFB, U+FE70, U+FE72,
+    U+FE74, U+FE76, U+FE78, U+FE7A, U+FE7C and U+FE7E, plus `$`, U+200C
+    and U+200D.
+    """
+    return (len(char) == 1 and (char in IDENTIFIER_JOINERS
+                                or char in IDENTIFIER_ID_CONTINUE_ONLY
+                                or ("x" + char).isidentifier()))
+
+
+def trailing_keyword(text, keywords):
+    """The word in `keywords` that ends `text`, or None.
+
+    A word after `.` or `?.` is a property name (`controls.do`), and a word
+    inside a longer identifier (`$do`, `\u2118in`, `\\u{03b1}in`) is an identifier;
+    neither is a keyword.
+    """
+    match = re.search(r"([A-Za-z_$][\w$]*)\s*$", text)
+    if match is None or match.group(1) not in keywords:
+        return None
+    before = text[:match.start()]
+    # The identifier before the keyword may end in any identifier code point,
+    # or in a braced escape that spells one (`\u{03b1}`).
+    if before and (continues_identifier(before[-1]) or BRACED_ESCAPE_END.search(before)):
+        return None
+    if re.search(r"\.\s*$", before):
+        return None
+    return match.group(1)
+
+
+def _closes_control_header(before, initial_quote=None, initial_escape=False):
+    """Whether `before` (rstripped) ends with a control-header `)`."""
+    if not before.endswith(")"):
+        return False
+    stack = []
+    quote = initial_quote
+    escaped = initial_escape
+    match_open = None
+    cursor = 0
+    while cursor < len(before):
+        char = before[cursor]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "\"'`":
+            quote = char
+        elif char == "(":
+            stack.append(cursor)
+        elif char == ")":
+            # The bounded buffer can start inside an earlier expression, so a
+            # `)` with no opener is a truncated leftover, not a verdict.
+            opened = stack.pop() if stack else None
+            if cursor == len(before) - 1:
+                match_open = opened
+        cursor += 1
+    if match_open is None:
+        return False
+    return trailing_keyword(before[:match_open], CONTROL_PAREN_KEYWORDS) is not None
+
+
+def _quote_state_after(text, quote=None, escaped=False):
+    """Return the string state after scanning `text` from the given state."""
+    for char in text:
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "\"'`":
+            quote = char
+    return quote, escaped
+
+
+def javascript_regex_end(line, index, prefix, initial_quote=None, initial_escape=False):
+    """Find a regex literal in an expression-start position, if complete."""
+    before = prefix.rstrip()
+    if before.endswith("++") or before.endswith("--"):
+        # Postfix increment/decrement binds tighter than division: the slash
+        # that follows divides, it never opens a regex literal.
+        return None
+    # A `break` or `continue` (with an optional label) ends its statement
+    # when a line break follows it, so a slash opening the next line starts
+    # a new statement and opens a regex literal. The clause check keeps a
+    # member value such as `obj.break` dividing.
+    clause = top_level_clause(before)
+    is_asi_break = re.fullmatch(
+        r"\s*(?:break|continue)(?:\s+[A-Za-z_$][\w$]*)?\s*", clause) is not None
+    if (not is_asi_break and before and before[-1] not in "=(:,[!&|?{};+-*%^~<>"
+            and trailing_keyword(before, REGEX_KEYWORDS) is None
+            and not _closes_control_header(before, initial_quote, initial_escape)):
+        return None
+    in_class = False
+    cursor = index + 1
+    while cursor < len(line):
+        char = line[cursor]
+        if char == "\\":
+            cursor += 2
+            continue
+        if char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        elif char == "/" and not in_class:
+            return cursor + 1
+        cursor += 1
+    return None
+
+
 def file_labels(text, path):
-    """Labels a whole dashboard file renders: `labels_in` on each line outside
-    the interior of a block comment that opens its line."""
+    """Read labels with comment state across the entire source file."""
     comment = COMMENT_ONLY_BLOCKS.get(os.path.splitext(path)[1])
     labels = set()
     inside = False
+    previous_code = ""
+    previous_code_quote = None
+    previous_code_escape = False
+    continued_quote = None
     for line in text.splitlines():
-        if inside:
-            closing = line.find(comment[1])
-            if closing < 0:
-                continue
-            inside = False
-            line = line[closing + len(comment[1]):]
-        elif comment is not None:
-            stripped = line.lstrip()
-            if stripped.startswith(comment[0]) and comment[1] not in stripped[len(comment[0]):]:
+        clean = []
+        index = 0
+        # A single- or double-quoted JavaScript string continues onto the next
+        # line when its last character is an escaping backslash, so the next
+        # line starts inside that string and a leading `//` is string content.
+        quote = continued_quote
+        continued_quote = None
+        # The tail of a continued string has no opening delimiter on this
+        # line, so a fresh quote scan would pair quotes nested inside it.
+        # Blank it out of the label text, but keep it in the code state above.
+        in_tail = quote is not None
+        tail_end = 0
+        while index < len(line):
+            if inside:
+                closing = line.find(comment[1], index)
+                if closing < 0:
+                    break
+                inside = False
+                index = closing + len(comment[1])
+            elif quote:
+                char = line[index]
+                clean.append(char)
+                index += 1
+                if char == "\\" and index < len(line):
+                    clean.append(line[index])
+                    index += 1
+                elif char == "\\":
+                    if path.endswith(".js") and quote in "\"'":
+                        continued_quote = quote
+                elif char == quote:
+                    quote = None
+                if in_tail:
+                    tail_end = len(clean)
+                    in_tail = quote is not None
+            elif comment and line.startswith(comment[0], index):
                 inside = True
-                continue
-        labels.update(labels_in(line, path))
+                index += len(comment[0])
+                clean.append(" ")
+            elif path.endswith('.js') and line.startswith('//', index):
+                break
+            elif path.endswith('.js') and line[index] == '/':
+                # The expression before this slash may start on an earlier line:
+                # a control header's `)` can close here while its `(` opened on a
+                # previous one. A slash opening the line continues the previous
+                # line's expression: without a terminator it divides and never
+                # opens a regex (e.g. `count` newline `/ 2;`). Only a file-leading
+                # slash starts an expression.
+                effective = previous_code + "\n" + ''.join(clean)
+                end = javascript_regex_end(
+                    line, index, effective, previous_code_quote, previous_code_escape)
+                if end is not None:
+                    # Regex content is neither a comment nor a visible label.
+                    clean.append(' ')
+                    index = end
+                else:
+                    clean.append('/')
+                    index += 1
+            else:
+                char = line[index]
+                clean.append(char)
+                index += 1
+                if char in "\"'`":
+                    quote = char
+        line_code = ''.join(clean)
+        if line_code.strip():
+            combined = previous_code + "\n" + line_code
+            overflow = max(0, len(combined) - 2000)
+            if overflow:
+                previous_code_quote, previous_code_escape = _quote_state_after(
+                    combined[:overflow], previous_code_quote, previous_code_escape)
+                previous_code = combined[overflow:]
+            else:
+                previous_code = combined
+        labels.update(labels_in(" " * tail_end + line_code[tail_end:], path))
     return labels
 
 
@@ -198,10 +410,7 @@ def filter_still_present(removed):
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
-        try:
-            text = path.read_text(errors="replace")
-        except OSError:
-            continue
+        text = path.read_text(errors="replace")
         remaining |= file_labels(text, path.relative_to(ROOT).as_posix())
     return {label: files for label, files in removed.items() if label not in remaining}
 
@@ -223,10 +432,7 @@ def doc_hits(labels):
     hits = {label: [] for label in labels}
     for path in doc_paths():
         relative = path.relative_to(ROOT).as_posix()
-        try:
-            lines = path.read_text(errors="replace").splitlines()
-        except OSError:
-            continue
+        lines = path.read_text(errors="replace").splitlines()
         fence = None
         for number, line in enumerate(lines, 1):
             closing = MARKDOWN_FENCE_CLOSE.match(line)

@@ -11,8 +11,10 @@ use orbit_types::task::{
 use std::fs::{self};
 use std::path::Path;
 
-use crate::fs::path_safety::{BlobReadError, read_contained_artifact_blob};
-use crate::fs::yaml::parse_yaml_with;
+use crate::driver::file::task_bundle::artifact_blob::{
+    BlobReadError, read_contained_artifact_blob,
+};
+use crate::driver::file::yaml::parse_yaml_with;
 
 /// Whether a bundle read must hash every `artifacts/files/**` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -194,6 +194,9 @@ pub(crate) fn clone_experiment(
             ..arm.clone()
         })
         .collect::<Vec<_>>();
+    for arm in &arms {
+        active_arm_overlay(arm)?;
+    }
     let detail = json!({
         "cloned_from": source.experiment.id,
         "arms": arms.iter().map(|arm| arm.name.clone()).collect::<Vec<_>>(),
@@ -244,6 +247,13 @@ pub fn change_experiment(
         }
         ExperimentChange::Resume => {
             require_status(current, &[PAUSED], "resume")?;
+            for arm in record
+                .arms
+                .iter()
+                .filter(|arm| arm.retired_segment.is_none())
+            {
+                active_arm_overlay(arm)?;
+            }
             running_limit = Some(super::EXPERIMENTS_MAX_RUNNING);
             experiment.status = RUNNING.into();
             ("resumed", json!({}))
@@ -697,14 +707,7 @@ fn validate_startable(
     let mut overlays = Vec::with_capacity(record.arms.len());
     for arm in &record.arms {
         validate_handle("arm name", &arm.name).map_err(|error| refuse(error.to_string()))?;
-        let value = serde_json::from_str(&arm.overlay_json).map_err(|error| {
-            refuse(format!(
-                "arm `{}` has an unreadable overlay: {error}",
-                arm.name
-            ))
-        })?;
-        let overlay = ExperimentOverlay::parse(&arm.name, value)
-            .map_err(|error| refuse(error.to_string()))?;
+        let overlay = active_arm_overlay(arm).map_err(|error| refuse(error.to_string()))?;
         if let Some(config) = &overlay.config {
             for (key, value) in &config.values {
                 orbit_config::ExperimentConfigKey::from_config_key(key)
@@ -724,6 +727,16 @@ fn validate_startable(
         overlays.push((arm.name.clone(), overlay));
     }
     Ok(overlays)
+}
+
+fn active_arm_overlay(arm: &ExperimentArmRow) -> Result<ExperimentOverlay, OrbitError> {
+    let value = serde_json::from_str(&arm.overlay_json).map_err(|error| {
+        OrbitError::Store(format!(
+            "arm `{}` has an unreadable overlay: {error}",
+            arm.name
+        ))
+    })?;
+    ExperimentOverlay::parse_active(&arm.name, value)
 }
 
 fn reweight_arms(

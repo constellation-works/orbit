@@ -19,7 +19,7 @@ unit coverage, path existence, first-line `//!` doc comments, and one destinatio
 1. **Task filed.** A task (`Task` in `crates/orbit-types/src/task/model/task.rs`)
    is created through `orbit.task.add` (MCP, `crates/orbit-mcp/src/lib.rs`) or
    the CLI (`crates/orbit-cli/src/main.rs`). It is persisted by `orbit-store`
-   (`TaskV2Store` in `crates/orbit-store/src/boundary/v2/mod.rs`)
+   (`TaskV2Store` in `crates/orbit-store/src/task/mod.rs`)
    as a canonical bundle plus registry rows; task and reservation changes
    commit through one boundary (see `docs/design-patterns/task_commit_boundary.md`).
 2. **Pilot.** `orbit-core`'s `crates/orbit-core/src/app/task/pilot/` prepares and applies the
@@ -58,7 +58,7 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
 - **Store.** `orbit-store` is the persistence crate: record shapes and query parameters in
   `crates/orbit-store/src/contract/`, private SQLite/file drivers in
   `crates/orbit-store/src/driver/`, concrete repositories in `repository`, explicit
-  import/export/repair/upgrade in `migrate`, construction in `compose`. Two roots:
+  import/export/repair/upgrade in `migrate`, construction on store types. Two roots:
   global `~/.orbit/` and workspace `.orbit/` (see Scoping rules in
   `ARCHITECTURE.md`). `orbit-search` maintains its own SQLite FTS5 index
   (`LexicalIndex`); `orbit-registry` persists machine identity and the

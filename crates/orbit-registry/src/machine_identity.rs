@@ -26,6 +26,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The global `config.toml` this machine's `[machine]` table lives in.
 pub const CONFIG_TOML_FILE: &str = "config.toml";
+
 /// Pre-ORB-12725 identity file, kept only to name it in the refusal when it
 /// is the sole identity source.
 const LEGACY_HOST_TOML_FILE: &str = "host.toml";

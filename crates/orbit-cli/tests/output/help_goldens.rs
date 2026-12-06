@@ -1238,7 +1238,7 @@ fn public_commands_appear_in_grouped_help() {
     for flag in ["-h", "--help"] {
         for (args, group, names) in [
             (&[][..], "Advanced", &["application"][..]),
-            (&[][..], "Observe", &["attention"][..]),
+            (&[][..], "Observe", &["attention", "ps"][..]),
             (&["run"][..], "Audits", &["settlements-hydrate"][..]),
         ] {
             let mut command = cargo_bin_cmd!("orbit");

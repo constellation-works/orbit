@@ -12,9 +12,13 @@ use super::review_before_landing::published;
 use super::review_gate_audit::Fixture;
 
 const COMMAND: &str = "cargo test -p orbit-exec --test probe confined::probe";
+
 const BROAD: &str = "cargo test -p orbit-exec --test probe confined";
+
 const ARTIFACT: &str = "evidence/owner-host.json";
+
 const LOG: &str = "evidence/owner-host.log.json";
+
 const PASS: &str = "echo \"OWNER_HOST_RAN $(git rev-parse HEAD)\"\n\
     echo 'test confined::probe ... ok'\n\
     echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n";

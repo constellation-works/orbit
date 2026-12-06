@@ -42,11 +42,16 @@ mod package_wide;
 mod stale_findings;
 
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 const EVIDENCE: &str = "evidence/codeql-rust-linux.json";
+
 const EVIDENCE_LOG: &str = "evidence/codeql-rust-linux.log.json";
+
 const SHIPPED_JOB: &str =
     include_str!("../../assets/jobs/review_evidence_fulfilment_pipeline.yaml");
+
 const SHIPPED_ACTIVITY: &str = include_str!("../../assets/activities/fulfil_review_evidence.yaml");
+
 /// Far more free space than any test host has.
 const UNREACHABLE_MIB: u64 = 1 << 40;
 
@@ -801,9 +806,11 @@ pub(super) const HOST_TEST: &str = "cargo test -p orbit-exec --test probe -- pro
 pub(super) const HOST_EVIDENCE: &str = "evidence/host-sandbox-probe.json";
 
 pub(super) const HOST_EVIDENCE_LOG: &str = "evidence/host-sandbox-probe.log.json";
+
 /// What a sandbox-gated test prints inside an agent lane.
 pub(super) const LANE_DEFERRAL: &str =
     "DEFERRED: bubblewrap unavailable: probe: bwrap: No permissions to create new namespace";
+
 /// A probe that executes and reports libtest's summary, naming its `HEAD`.
 pub(super) const PASSING_PROBE: &str = "set -e\n\
     echo \"ORBIT_HOST_PROBE_RAN $(git rev-parse HEAD)\"\n\

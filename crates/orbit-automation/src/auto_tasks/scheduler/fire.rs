@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
-use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
+use orbit_store::cursor_state_path;
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, InactivePluginWarning};
 use std::path::Path;
 
@@ -135,7 +135,7 @@ fn fire_definition(
             fire_delivery(host, definition, false, now)
         });
     }
-    cursor_store(state_path).write(|tx| {
+    orbit_store::AutoTaskStore::cursor_store(state_path).write(|tx| {
         let mut session = tx.auto_task()?;
         if let Some(report) = admission_skip(definition, definition_path)? {
             return Ok(report);
@@ -153,7 +153,7 @@ fn first_inactive_plugin_warning(
     warning: InactivePluginWarning,
     dry_run: bool,
 ) -> bool {
-    let recorded = cursor_store(state_path)
+    let recorded = orbit_store::AutoTaskStore::cursor_store(state_path)
         .read()
         .auto_task()
         .get()
@@ -165,7 +165,7 @@ fn first_inactive_plugin_warning(
         return true;
     }
     // Recheck under the lock so overlapping ticks warn once between them.
-    cursor_store(state_path)
+    orbit_store::AutoTaskStore::cursor_store(state_path)
         .write(|tx| {
             let mut session = tx.auto_task()?;
             if !session.state.inactive_plugin_warnings.insert(warning) {
@@ -261,7 +261,10 @@ fn dry_run_definition(
     state_path: &Path,
     now: DateTime<Utc>,
 ) -> Result<AutoTaskFireReport, OrbitError> {
-    let state = cursor_store(state_path).read().auto_task().get()?;
+    let state = orbit_store::AutoTaskStore::cursor_store(state_path)
+        .read()
+        .auto_task()
+        .get()?;
     if let Some(pending) = state
         .definitions
         .get(&definition.name)

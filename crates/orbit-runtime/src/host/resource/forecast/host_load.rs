@@ -36,11 +36,14 @@ const SUSTAINED_CPU_WINDOW: TimeDelta = TimeDelta::seconds(60);
 
 /// Longest interval the sustained CPU reading covers.
 const MAX_SUSTAINED_CPU_WINDOW: TimeDelta = TimeDelta::seconds(120);
+
 /// Readings closer together than this are not all kept for the sustained
 /// window, which bounds how many are.
 const SUSTAINED_READING_SPACING: TimeDelta = TimeDelta::seconds(5);
+
 #[cfg(feature = "test-support")]
 type HostLoadSamplingWait = fn(Duration);
+
 /// Reads the host's load. Utilization needs two tick readings, so the probe
 /// keeps the previous one, and the readings of the last two minutes for the
 /// sustained window; the load itself is computed fresh on every call.
@@ -50,6 +53,7 @@ pub(crate) struct HostLoadProbe {
     /// Readings `measure` took, oldest first, stamped with its `now`.
     kept: Mutex<VecDeque<(DateTime<Utc>, HostUsageReading)>>,
 }
+
 impl Default for HostLoadProbe {
     fn default() -> Self {
         Self::new(PathBuf::from("/proc"))

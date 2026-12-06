@@ -7,6 +7,7 @@
 //! reusing neither the discarded head nor its PR. Every link of that chain is
 //! proven from host checkpoints; anything else keeps the legacy-publication
 //! refusal.
+
 use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
@@ -20,6 +21,7 @@ use super::*;
 
 /// The fixture job's `resume_candidate` step.
 const ADOPTION_STEP: u32 = 6;
+
 const LEGACY_REFUSAL: &str = "a published candidate predates the current binding";
 
 /// The publisher's failure handoff kept its candidate, as in the incident:

@@ -95,6 +95,7 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.auto_task.reset", Placement::Unadvertised),
     ("orbit.automation.clear_stall", Placement::Unadvertised),
     ("orbit.command.exec", Placement::Advertised),
+    ("orbit.config.set", Placement::Advertised),
     ("orbit.decision.digest", Placement::Advertised),
     ("orbit.decision.plugin_raise", Placement::Unadvertised),
     ("orbit.decision.submit", Placement::Advertised),
@@ -116,13 +117,10 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.experiment.reweight", Placement::Advertised),
     ("orbit.experiment.start", Placement::Advertised),
     ("orbit.experiment.update", Placement::Advertised),
-    // Crew memory write and propose are run-bound: listed only by a server
-    // whose dispatch stamp names them, which only a dreaming run's has.
-    ("orbit.memory.propose", Placement::Advertised),
-    ("orbit.memory.write", Placement::Advertised),
     // Listed only by a server that enables the opt-in `notice` toolset.
     ("orbit.notice.close", Placement::Advertised),
     ("orbit.notice.post", Placement::Advertised),
+    ("orbit.pipeline.cancel", Placement::Advertised),
     ("orbit.pipeline.invoke", Placement::Advertised),
     // Listed only by a server that enables the opt-in `resident` toolset.
     ("orbit.resident.checkpoint", Placement::Advertised),
@@ -764,18 +762,13 @@ fn authorization_matrix_matches_live_registry() {
         if operation.id.starts_with("orbit.notice.")
             || operation.id.starts_with("orbit.resident.")
             || operation.id == "orbit.attention"
-            || operation.id == "orbit.memory.write"
-            || operation.id == "orbit.memory.propose"
         {
             // Interactive agents post their own notices and relay or narrow
             // a resident's authority. That governance is an identity floor,
             // while owner placement, the poster class and the operator-only
             // widening rule core derives constrain their requests. Attention similarly uses
             // Agent/Operator as an identity floor; its bound-session scope and
-            // source rights constrain the read. Crew memory write and propose
-            // are likewise a floor: core admits an agent only from a
-            // dreaming task's run, for that task's key (operations-as-data
-            // decisions).
+            // source rights constrain the read.
             let unidentified = CallerCapabilities::resolve(&CallerEnvelope::default());
             assert!(
                 authorize(operation, &unidentified).is_err(),
@@ -1230,6 +1223,30 @@ fn config_reference_lists_every_registry_key() {
         "reference/config.md `Settable keys` table diverges from `orbit config keys`: \
          keys missing from the page {missing:?}; page rows with no registry key {stale:?}"
     );
+}
+
+#[test]
+fn config_reference_documents_default_rights_pin_authority_gate() {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../website/src/content/docs/reference/config.md");
+    let page = std::fs::read_to_string(&page)
+        .unwrap_or_else(|error| panic!("read {}: {error}", page.display()));
+    let row = page
+        .lines()
+        .find(|line| line.starts_with("| `resident.default_rights` |"))
+        .expect("config reference has a `resident.default_rights` row");
+
+    for required_text in [
+        "writing one into a config file that does not already hold it",
+        "even when the global file already supplies it",
+        "applies immediately only when written by a human at a terminal",
+        "any other caller raises a `resident_authority` decision request and leaves the key unchanged until the human answers",
+    ] {
+        assert!(
+            row.contains(required_text),
+            "resident.default_rights row is missing {required_text:?}: {row}"
+        );
+    }
 }
 
 /// Inventory of record-output conversions in this change, and the remaining

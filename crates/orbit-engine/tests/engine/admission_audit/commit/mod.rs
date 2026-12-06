@@ -20,6 +20,7 @@ fn git_output(repo: &Path, args: &[&str]) -> Result<String, OrbitError> {
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
+
 fn git_success(repo: &Path, args: &[&str]) -> Result<(), OrbitError> {
     git_output(repo, args).map(|_| ())
 }

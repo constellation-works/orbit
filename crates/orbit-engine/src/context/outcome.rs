@@ -7,6 +7,7 @@ use orbit_types::workflow::{BASELINE_RED_HOLD_EVENT, BaselineRedHold};
 use super::hosts::TaskAutomationUpdate;
 
 pub const WORKFLOW_RUN_FAILED_EVENT: &str = "workflow_run_failed";
+
 /// Status event for a task blocked because its run was reconciled
 /// `interrupted` (the worker died under it). Distinct from
 /// [`WORKFLOW_RUN_FAILED_EVENT`] so an operator can tell "resume it" apart

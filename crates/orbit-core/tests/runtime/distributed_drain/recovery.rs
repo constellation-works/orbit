@@ -2,8 +2,19 @@
 
 use orbit_core::app::task;
 use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
+use orbit_store::contract::ClaimFinalRecovery;
+use orbit_types::workflow::ShipMode;
 
 use super::*;
+
+const DELIVERY_BASE: &str = "agent-main";
+
+#[derive(Debug)]
+struct Checkout {
+    branch: String,
+    head: String,
+    clean: String,
+}
 
 /// [ORB-13964, ORB-14635] The owner recovers the settled follower failure,
 /// even when an unrelated local run has the same machine-local ID. Explicit
@@ -1384,4 +1395,654 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
             );
         }
     }
+}
+
+/// [ORB-32197] A claimed `complete_no_diff` is judged against the owner's
+/// configured delivery base. PR delivery uses the remote-tracking ref, so
+/// evidence that has landed on the bare origin is accepted while the
+/// same-named local branch stays stale and is not moved. Local delivery
+/// keeps that local branch and does not fetch. A commit the remote does not
+/// have, a missing ref or remote, and a failure revision the operator has
+/// moved all stay refused, and a second settlement writes nothing more.
+#[test]
+fn claimed_complete_no_diff_uses_the_configured_delivery_base() {
+    if !isolated(
+        module_path!(),
+        "claimed_complete_no_diff_uses_the_configured_delivery_base",
+    ) {
+        return;
+    }
+    pr_evidence_on_the_remote_reaches_review_without_moving_the_local_branch();
+    pr_evidence_absent_from_the_remote_is_refused_after_one_refresh();
+    pr_missing_ref_or_remote_is_refused_without_a_fetch();
+    local_delivery_uses_the_local_branch_and_does_not_fetch();
+    a_moved_failure_revision_is_refused_without_a_fetch();
+    an_absorbed_sync_base_failure_completes_to_review_through_settlement();
+    a_sync_base_conflict_without_a_no_diff_decision_still_releases();
+}
+
+fn pr_evidence_on_the_remote_reaches_review_without_moving_the_local_branch() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+    let before = checkout_of(&repo);
+    assert_eq!(tracking_tip(&repo), stale, "tracking starts stale");
+
+    let settled = settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    assert!(
+        !launch_refused(&settled),
+        "a failed leaf is settled, not relaunched: {settled}"
+    );
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains("outcome=completed status=review"),
+        "{comments}"
+    );
+    assert!(
+        comments.contains(&format!("base_ref: refs/remotes/origin/{DELIVERY_BASE}")),
+        "the owner must name its remote-tracking base, not the follower's or the local branch: {comments}"
+    );
+    assert!(
+        !comments.contains("status=done"),
+        "claimed recovery stays at review: {comments}"
+    );
+    assert_eq!(
+        tracking_tip(&repo),
+        evidence,
+        "one refresh fetched the remote"
+    );
+    assert_checkout_unchanged(&repo, &before);
+
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let replay = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", settles[0].clone())
+        .expect("replayed settlement");
+    assert_eq!(replay["phase"], "failed", "{replay}");
+    let after = pair.owner_task(&task);
+    for field in ["status", "comments", "history"] {
+        assert_eq!(after[field], applied[field], "{field} changed on replay");
+    }
+    assert_eq!(tracking_tip(&repo), evidence, "replay must not fetch again");
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn pr_evidence_absent_from_the_remote_is_refused_after_one_refresh() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let remote_tip = publish_then_rewind(&repo, &stale);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-q", "-m", "never pushed"],
+    );
+    let absent = git_line(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["reset", "--hard", "--quiet", &stale]);
+    let before = checkout_of(&repo);
+    assert_ne!(absent, remote_tip);
+    assert_eq!(tracking_tip(&repo), stale);
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &absent);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(comments.contains("complete_no_diff refused"), "{comments}");
+    assert!(
+        comments.contains("was refreshed by one fetch"),
+        "the bounded refresh must run and still refuse: {comments}"
+    );
+    assert_eq!(
+        tracking_tip(&repo),
+        remote_tip,
+        "the one fetch updates the tracking ref to the remote and no further"
+    );
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn pr_missing_ref_or_remote_is_refused_without_a_fetch() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let tip = seed_local_base(&repo);
+    let before = checkout_of(&repo);
+    assert!(!ref_exists(&repo, &tracking_ref()));
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &tip);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(comments.contains("does not resolve"), "{comments}");
+    assert!(
+        comments.contains("no refresh fetch was performed"),
+        "{comments}"
+    );
+    assert!(
+        !ref_exists(&repo, &tracking_ref()),
+        "a missing ref is not created"
+    );
+    assert_checkout_unchanged(&repo, &before);
+
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-q", "-m", "only local"],
+    );
+    let evidence = git_line(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["update-ref", &tracking_ref(), &stale]);
+    git(&repo, &["reset", "--hard", "--quiet", &stale]);
+    let before = checkout_of(&repo);
+    assert_eq!(tracking_tip(&repo), stale);
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains("not a remote-tracking ref"),
+        "a ref with no configured remote is not fetched: {comments}"
+    );
+    assert!(
+        comments.contains("no refresh fetch was performed"),
+        "{comments}"
+    );
+    assert_eq!(
+        tracking_tip(&repo),
+        stale,
+        "no fetch moved the tracking ref"
+    );
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn local_delivery_uses_the_local_branch_and_does_not_fetch() {
+    let pair = bound_owner(ShipMode::Local);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-q", "-m", "on the local branch"],
+    );
+    let evidence = git_line(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["update-ref", &tracking_ref(), &stale]);
+    git(
+        &repo,
+        &["remote", "set-url", "origin", "/this/origin/does/not/exist"],
+    );
+    let before = checkout_of(&repo);
+    assert_eq!(before.branch, evidence, "evidence is the local branch tip");
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains(&format!("base_ref: {DELIVERY_BASE}")),
+        "{comments}"
+    );
+    assert!(
+        !comments.contains("refs/remotes/"),
+        "local delivery must not name a remote-tracking ref: {comments}"
+    );
+    assert_eq!(tracking_tip(&repo), stale, "local delivery does not fetch");
+    assert_checkout_unchanged(&repo, &before);
+
+    let pair = bound_owner(ShipMode::Local);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+    let before = checkout_of(&repo);
+    assert_eq!(tracking_tip(&repo), stale);
+
+    settle_through_drain(&pair, &drain, &leaf, &task, &evidence);
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "blocked", "{applied:#}");
+    let comments = comment_text(&applied);
+    assert!(
+        comments.contains("not a remote-tracking ref"),
+        "evidence that exists only on the remote is not fetched for local delivery: {comments}"
+    );
+    assert_eq!(tracking_tip(&repo), stale, "local refusal does not fetch");
+    assert_checkout_unchanged(&repo, &before);
+}
+
+fn a_moved_failure_revision_is_refused_without_a_fetch() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let record = pair.admission(&leaf);
+    let claim = record.receipt.as_ref().unwrap().claim.as_ref().unwrap();
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence_commit = publish_then_rewind(&repo, &stale);
+    let before = checkout_of(&repo);
+    let owner = &pair.wire.owner;
+    let evidence = ClaimEvidence {
+        summary: Some("implementation failed".into()),
+        final_recovery: Some(ClaimFinalRecovery {
+            fault: Default::default(),
+            run_id: leaf.clone(),
+            decision: FinalRecoveryDecision::CompleteNoDiff {
+                evidence_commit,
+                rationale: "landed on the remote base".into(),
+            },
+        }),
+        ..Default::default()
+    };
+    let context = ClaimInvocation::trusted_worker(
+        claim.task_id.clone(),
+        claim.claim_id.clone(),
+        FOLLOWER.into(),
+        Some(ClaimRun {
+            machine_id: FOLLOWER.into(),
+            run_id: leaf.clone(),
+        }),
+    );
+    task::mutate_execution_claim(
+        owner,
+        Some(&context),
+        &format!("pull-fail:{}", claim.claim_id),
+        &ClaimMutation::Fail(evidence.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task(owner, &claim.task_id).unwrap().status,
+        orbit_types::task::TaskStatus::Blocked
+    );
+    task::update_task_as_human(
+        owner,
+        &claim.task_id,
+        task::TaskUpdateParams {
+            description: Some("operator revised request".into()),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    let input = json!({
+        "claim_id": claim.claim_id,
+        "run_id": leaf,
+        "settlement": {"Fail": evidence}
+    });
+    let settled = pair
+        .wire
+        .call("", "orbit.drain.claim.settle", input.clone())
+        .unwrap();
+    assert_eq!(settled["phase"], "failed", "{settled}");
+    let applied = task::get_task(owner, &claim.task_id).unwrap();
+    assert_eq!(applied.status, orbit_types::task::TaskStatus::Blocked);
+    assert_eq!(applied.description, "operator revised request");
+    let comments = task::get_task_comments(owner, &claim.task_id).unwrap();
+    let text = comments
+        .iter()
+        .map(|comment| comment.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("changed after the failure"),
+        "a moved failure revision stays fail-closed: {text}"
+    );
+    assert_eq!(tracking_tip(&repo), stale, "the refusal does not fetch");
+    assert_checkout_unchanged(&repo, &before);
+
+    let history = task::get_task_history(owner, &claim.task_id).unwrap();
+    let comments = task::get_task_comments(owner, &claim.task_id).unwrap();
+    pair.wire
+        .call("", "orbit.drain.claim.settle", input)
+        .unwrap();
+    assert_eq!(
+        task::get_task_history(owner, &claim.task_id).unwrap(),
+        history
+    );
+    assert_eq!(
+        task::get_task_comments(owner, &claim.task_id).unwrap(),
+        comments
+    );
+    assert_checkout_unchanged(&repo, &before);
+}
+
+/// [ORB-32229] A leaf that stopped at `sync_base` because its candidate was
+/// absorbed by the base, with a verified `complete_no_diff` decision, fails its
+/// claim carrying the decision instead of releasing as a `base_conflict`, and
+/// the owner applies it to `review`.
+fn an_absorbed_sync_base_failure_completes_to_review_through_settlement() {
+    let pair = bound_owner(ShipMode::Pr);
+    let repo = pair.owner_repo.clone();
+    let (drain, leaf, task) = admitted(&pair);
+    let stale = seed_local_base(&repo);
+    attach_origin(&repo);
+    let evidence = publish_then_rewind(&repo, &stale);
+
+    let settled = settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &leaf,
+        &task,
+        Some(&evidence),
+        "[candidate_absorbed] git_rebase: conflict recovery left 'orbit/claimed-candidate' on \
+         base 'main' with no candidate commit",
+    );
+    assert!(!launch_refused(&settled), "{settled}");
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let fail = &settles[0]["settlement"]["Fail"];
+    assert!(
+        settles[0]["settlement"].get("Release").is_none(),
+        "an absorbed candidate is not released: {settles:?}"
+    );
+    assert_eq!(fail["final_recovery"]["run_id"], leaf.as_str(), "{fail}");
+    assert_eq!(
+        fail["final_recovery"]["decision"]["decision"], "complete_no_diff",
+        "{fail}"
+    );
+    assert_eq!(fail["failure"]["class"], "candidate", "{fail}");
+    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
+    let applied = pair.owner_task(&task);
+    assert_eq!(applied["status"], "review", "{applied:#}");
+    assert!(
+        comment_text(&applied).contains("outcome=completed status=review"),
+        "{applied:#}"
+    );
+}
+
+/// [ORB-32229] A genuine `sync_base` conflict, with no no-diff decision, keeps
+/// releasing as a `base_conflict` back to the backlog.
+fn a_sync_base_conflict_without_a_no_diff_decision_still_releases() {
+    let pair = bound_owner(ShipMode::Pr);
+    let (drain, leaf, task) = admitted(&pair);
+
+    settle_sync_base_through_drain(
+        &pair,
+        &drain,
+        &leaf,
+        &task,
+        None,
+        "sync_base: rebase onto origin/main conflicted in src/f0.rs; conflict recovery could \
+         not resolve it",
+    );
+    // The released task is pulled again, so pick this leaf's settlement.
+    let settles = pair.wire.calls("orbit.drain.claim.settle");
+    let settlement = &settles
+        .iter()
+        .find(|settle| settle["run_id"] == leaf.as_str())
+        .expect("the leaf's settlement")["settlement"];
+    assert_eq!(
+        settlement["Release"]["failure"]["class"], "base_conflict",
+        "{settlement}"
+    );
+    assert!(settlement.get("Fail").is_none(), "{settlement}");
+    assert_eq!(
+        pair.owner_claim_for_leaf(&leaf)["claim"]["phase"],
+        "revoked"
+    );
+}
+
+fn bound_owner(mode: ShipMode) -> Pair {
+    let pair = Pair::with_owner_host("", "", &[None], |owner| {
+        let repo = owner.paths().repo_root.clone();
+        calm_host(
+            OrbitRuntime::from_roots_with_binding(
+                &owner.global_root(),
+                &repo.join(".orbit"),
+                orbit_core::runtime::WorkspaceRuntimeBinding {
+                    logical_workspace_id: owner.workspace_id().unwrap(),
+                    task_partition_id: owner.workspace_id().unwrap(),
+                    owner_machine_id: Some(OWNER.into()),
+                    checkout_role: None,
+                    repo_root: repo,
+                    ship_mode: mode,
+                    base_branch: Some(DELIVERY_BASE.into()),
+                },
+            )
+            .unwrap()
+            .with_automation_machine_identity(Some(OWNER.into())),
+        )
+    });
+    if mode == ShipMode::Local {
+        let local = Pair::follower_of(
+            pair._root.clone(),
+            pair.wire.owner.clone(),
+            pair.owner_repo.clone(),
+            pair.tasks.clone(),
+            OWNER,
+        );
+        *local.wire.local.lock().unwrap() = true;
+        local
+    } else {
+        pair
+    }
+}
+
+fn admitted(pair: &Pair) -> (String, String, String) {
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let task = pair.claimed_task(&leaf);
+    (drain, leaf, task)
+}
+
+fn settle_through_drain(pair: &Pair, drain: &str, leaf: &str, task: &str, evidence: &str) -> Value {
+    settle_decision_through_drain(pair, drain, leaf, task, Some(evidence), "implement failed")
+}
+
+/// [`settle_through_drain`] for a leaf whose committed candidate stopped at
+/// `sync_base`, failing with `error`; `evidence` is the covering commit of a
+/// `complete_no_diff` decision, or no decision at all.
+fn settle_sync_base_through_drain(
+    pair: &Pair,
+    drain: &str,
+    leaf: &str,
+    task: &str,
+    evidence: Option<&str>,
+    error: &str,
+) -> Value {
+    let mut state = pair
+        .follower_jobs
+        .read_run_state(leaf)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let run = pair
+                .follower_jobs
+                .get_job_run(leaf)
+                .unwrap()
+                .expect("leaf run");
+            PipelineState::new(leaf.to_string(), run.job_id, json!({}))
+        });
+    state.pipeline["commit"] = json!({"commit_sha": "c0ffee0000000000000000000000000000000001"});
+    state.pipeline["prepare_branch"] = json!({
+        "head": "orbit/claimed-candidate",
+        "head_sha": "c0ffee0000000000000000000000000000000001",
+        "base": DELIVERY_BASE,
+        "base_sha": "b0",
+    });
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    settle_decision_through_drain(pair, drain, leaf, task, evidence, error)
+}
+
+fn settle_decision_through_drain(
+    pair: &Pair,
+    drain: &str,
+    leaf: &str,
+    task: &str,
+    evidence: Option<&str>,
+    error: &str,
+) -> Value {
+    let mut state = pair
+        .follower_jobs
+        .read_run_state(leaf)
+        .unwrap()
+        .unwrap_or_else(|| {
+            let run = pair
+                .follower_jobs
+                .get_job_run(leaf)
+                .unwrap()
+                .expect("leaf run");
+            PipelineState::new(leaf.to_string(), run.job_id, json!({}))
+        });
+    state.final_recovery = Some(FinalRecoveryCheckpoint {
+        fault: Default::default(),
+        key: FinalRecoveryKey {
+            run_id: leaf.to_string(),
+            attempt: 1,
+        },
+        failed_step_id: "implement".into(),
+        task_id: task.to_string(),
+        observed: None,
+        repair_commit: None,
+        resume_context: None,
+        base_ref: Some("main".into()),
+        admitted_at: Utc::now(),
+        decision: evidence.map(|evidence| FinalRecoveryDecision::CompleteNoDiff {
+            evidence_commit: evidence.to_string(),
+            rationale: "the covering commit is already on the delivery base".into(),
+        }),
+        outcome: Some(FinalRecoveryCheckpointOutcome::Settled {
+            detail: "recorded for the claim settlement".into(),
+        }),
+    });
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
+    pair.leaf_fails_with(leaf, error);
+    pair.pass(drain)
+}
+
+fn checkout_of(repo: &Path) -> Checkout {
+    Checkout {
+        branch: git_line(repo, &["rev-parse", &format!("refs/heads/{DELIVERY_BASE}")]),
+        head: git_line(repo, &["symbolic-ref", "HEAD"]),
+        clean: git(repo, &["status", "--porcelain"]).trim().to_string(),
+    }
+}
+
+fn assert_checkout_unchanged(repo: &Path, before: &Checkout) {
+    let after = checkout_of(repo);
+    assert_eq!(after.branch, before.branch, "the owner branch moved");
+    assert_eq!(after.head, before.head, "the owner HEAD moved");
+    assert_eq!(after.clean, before.clean, "the owner worktree changed");
+    assert_eq!(
+        before.clean, "",
+        "the fixture checkout was not clean: {before:?}"
+    );
+}
+
+fn comment_text(task: &Value) -> String {
+    task["comments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|comment| comment["message"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tracking_ref() -> String {
+    format!("refs/remotes/origin/{DELIVERY_BASE}")
+}
+
+fn tracking_tip(repo: &Path) -> String {
+    git_line(repo, &["rev-parse", &tracking_ref()])
+}
+
+fn ref_exists(repo: &Path, spec: &str) -> bool {
+    crate::git_test_support::command()
+        .arg("-C")
+        .arg(repo)
+        .args(["show-ref", "--verify", "--quiet", spec])
+        .status()
+        .expect("git show-ref")
+        .success()
+}
+
+fn git_line(repo: &Path, args: &[&str]) -> String {
+    git(repo, args).trim().to_string()
+}
+
+fn seed_local_base(repo: &Path) -> String {
+    std::fs::write(repo.join(".gitignore"), "/.orbit/\n").unwrap();
+    git(repo, &["init", "-q", "-b", DELIVERY_BASE]);
+    git(repo, &["config", "core.bare", "false"]);
+    git(repo, &["config", "protocol.file.allow", "always"]);
+    git(
+        repo,
+        &[
+            "symbolic-ref",
+            "HEAD",
+            &format!("refs/heads/{DELIVERY_BASE}"),
+        ],
+    );
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "stale local base"]);
+    git_line(repo, &["rev-parse", "HEAD"])
+}
+
+fn attach_origin(repo: &Path) {
+    let bare = repo.parent().unwrap().join("origin.git");
+    git(
+        repo.parent().unwrap(),
+        &[
+            "init",
+            "--bare",
+            "-q",
+            "-b",
+            DELIVERY_BASE,
+            bare.to_str().unwrap(),
+        ],
+    );
+    git(repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(
+        repo,
+        &[
+            "push",
+            "--quiet",
+            "origin",
+            &format!("HEAD:refs/heads/{DELIVERY_BASE}"),
+        ],
+    );
+    git(
+        repo,
+        &[
+            "fetch",
+            "--quiet",
+            "origin",
+            &format!("+refs/heads/{DELIVERY_BASE}:refs/remotes/origin/{DELIVERY_BASE}"),
+        ],
+    );
+}
+
+fn publish_then_rewind(repo: &Path, stale: &str) -> String {
+    git(
+        repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-q",
+            "-m",
+            "landed on the remote",
+        ],
+    );
+    let evidence = git_line(repo, &["rev-parse", "HEAD"]);
+    git(
+        repo,
+        &[
+            "push",
+            "--quiet",
+            "origin",
+            &format!("HEAD:refs/heads/{DELIVERY_BASE}"),
+        ],
+    );
+    git(repo, &["update-ref", &tracking_ref(), stale]);
+    git(repo, &["reset", "--hard", "--quiet", stale]);
+    evidence
 }

@@ -10,12 +10,12 @@ type: design
 summary: "Seats, the shift keeper, default rights, the handoff between shifts, condition wakes read from attention items, the hold, the heartbeat and sweep split, and the would-wake log"
 tags: [standing-residents, resident-orchestrator, standing-drain, operator-attention, routines]
 related_features: [resident-orchestrator, standing-drain, operator-attention, resident-consensus, routines]
-related_artifacts: [ORB-32037]
+related_artifacts: [ORB-32037, ORB-32065, ORB-32067, ORB-32068, ORB-32069]
 ---
 
 # Standing Residents — Design
 
-This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). Nothing here is built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
+This doc proposes how a workspace keeps a resident at all times and how that resident is woken. It changes nothing about what a resident is: a `resident_cycle_pipeline` run on the owner host, guarded by its mandate's rights ([resident-orchestrator/2_design.md](../resident-orchestrator/2_design.md)). The would-wake log (§8), sweep cadence (§7), default rights (§4), seats and the shift keeper (§1, §2, §10), shift handoff (§3), and the seats dashboard (§10) are built. Condition wakes and the hold remain to be built. Who may approve a resident's acts is a separate feature, [resident consensus](../resident-consensus/1_overview.md), which builds on the seat defined here.
 
 ## 1. Seats
 
@@ -31,13 +31,13 @@ default_rights = ["dispatch", "promote", "merge", "refresh", "recover", "promote
 | Key | Rule |
 |---|---|
 | `seats` | One entry per seat: the workspace, then the crew for that workspace's shifts. The workspace must be owned by this host. The crew is any crew reference Orbit accepts, an effort included (`sol@high`) |
-| `shift_start` | Local time of day the first seat's shift starts. Each following seat, in workspace-name order, starts one hour later, so the group loses at most one seat at a time |
+| `shift_start` | Local time of day (`HH:MM`, default `"07:00"`) the first seat's shift starts. Each following seat, in workspace-name order, starts one hour later, so the group loses at most one seat at a time |
 | `default_rights` | §4 |
 
 - **The seat's name is its workspace.** It is the seat's identity in every record.
 - **Why a table and not `crew@workspace` strings.** `@` already joins a crew to its effort in every crew reference (`opus@high`), so `opus@orbit` would read as an effort. Keying by workspace also makes two seats on one workspace impossible to write.
 - **One workspace per seat.** A mandate can cover several workspaces, and a seat does not. Nothing in the plan needs it, and a hand-opened mandate still can.
-- **One live mandate per seat.** A second is refused.
+- **One live mandate per seat.** A second is refused. A seated mandate opens only in its seat's workspace; anywhere else it is refused, and reads report it invalid.
 - **A seat is not a mandate.** Rights, the action ledger, checkpoints and the wake baseline stay on the mandate, as today. The seat adds one field to the mandate artifact, `seat`, and a keeper-opened mandate carries it. Its goal is fixed: keep the workspace delivering, and hand off what is open.
 - **A hand-opened mandate is unchanged.** A mandate with no `seat` behaves exactly as it does now, and may run beside the seats.
 - **Cadence is not per seat.** Every seat takes the defaults of §7. A seat that needs its own is a reason to add a longer form later, not now.
@@ -49,10 +49,12 @@ The keeper is modelled on the [standing-drain](../standing-drain/1_overview.md) 
 On each tick, for each seat, it opens a shift when all of these hold:
 
 - `resident.keeper.enabled` is set, and the seat is not paused;
-- the seat has no live mandate;
+- the seat has no live mandate, or its live mandate is a keeper opening whose grant or opening audit has not finished;
 - the seat's last mandate did not end by a human stop. A stopped seat stays empty until the operator resumes it.
 
 Opening a shift is the three writes of today's dashboard start flow ([resident-orchestrator/2_design.md §4.1](../resident-orchestrator/2_design.md#41-creation)): the tagged assignment, `resident/mandate.json` built from the seat, and the grant. Each opening is recorded as `resident.keeper.open` with the seat, the mandate and the rights applied.
+
+A tick can attach the mandate and then fail or stop before the grant or opening audit. The next tick finishes that same opening: it applies the current authorized rights if needed, records `resident.keeper.open`, and does not publish another mandate. Rights are granted only when the current authorization witness is valid; a grant that already landed is not written again. When the grant or audit cannot be written, the seat stays incomplete and `resident_stalled` names the failure until a later tick finishes the opening or the operator pauses the seat.
 
 **The keeper grants nothing of its own.** The rights come from `resident.default_rights` (§4). When that key is empty the shift opens observe-only, which Orbit already allows.
 
@@ -62,13 +64,13 @@ Opening a shift is the three writes of today's dashboard start flow ([resident-o
 |---|---|
 | The deadline passes | Orbit's existing rule: the owner sweep stops the mandate. A live cycle may checkpoint and finalize, and cannot exercise delivery rights after the deadline |
 | The handoff | The final checkpoint and execution summary, as today |
-| Where the handoff goes | To the next shift's first brief, and to one line of `orbit resident digest`. The assignment closes without waiting for the operator |
+| Where the handoff goes | To the next shift's first brief, and to one line of `orbit resident digest`. A routine deadline handoff archives the assignment with its execution summary |
 | When it does wait | The handoff carries an open blocking request, the shift ended `incomplete`, or the operator stopped it. Then it moves to `review`, as today |
 | The next shift's first brief | The usual brief rebuilt from Orbit state, plus the last shift's handoff notes, its open decision requests and its planned wakes |
-| Open decision requests | They stay on the old assignment, which stays readable. The new shift's wake digest includes their answers, keyed by seat |
+| Open decision requests | Their references stay on the old assignment. The decisions stay answerable on the tasks that hold them. The new shift's wake digest includes their answers, keyed by seat |
 | Tasks the old shift acted on | Carried into the new shift's watched set, up to the existing cap of 200 |
 
-The change to [resident-orchestrator/2_design.md §4.5](../resident-orchestrator/2_design.md#45-handoff-to-the-human) is the third row: a seat's routine handoff does not become a `review_waiting` item. Five seats would otherwise raise five a day.
+A seat's routine deadline handoff raises no `review_waiting` item. The keeper waits for the outgoing assignment to settle before opening its successor. The first brief includes `shift_handoff` with the execution summary and latest recorded notes and planned wake. Later briefs include inherited decision answers with the usual requests. The new shift schedules its own wakes.
 
 ## 4. Default rights
 
@@ -82,12 +84,12 @@ This keeps the recorded decision "Narrowing is free, widening needs the human" (
 
 ## 5. What wakes a resident today
 
-A mandate is due when its wake digest changed, its planned `next_wake` came, the heartbeat elapsed or a control action asked, always subject to the cadence floor ([resident-orchestrator/2_design.md §4.2 and §4.3](../resident-orchestrator/2_design.md#42-fires)).
+A mandate is due when its wake digest changed, its planned `next_wake` came, the heartbeat elapsed, its sweep elapsed or a control action asked, always subject to the cadence floor ([resident-orchestrator/2_design.md §4.2 and §4.3](../resident-orchestrator/2_design.md#42-fires)).
 
 | In the digest | Not in the digest |
 |---|---|
 | The mandate and its authority | A task the drain dispatched that is now blocked |
-| Answers to its own decision requests | A failed or stuck run it did not start |
+| Answers to its own decision requests and the preceding shift's open requests | A failed or stuck run it did not start |
 | Tasks it dispatched, filed or was told to watch | Red CI on the base branch |
 | Notices in its workspaces | A pull request waiting to land |
 | New comments on its assignment | A new proposed task |
@@ -104,17 +106,19 @@ Three reasons start a cycle. A wake the resident plans itself (`next_wake`) is u
 | Condition | An attention item in a covered workspace, of a kind one of its rights can act on, appears or changes | The hold, then the floor |
 | Sweep | Nothing. A full look on a long period | The period |
 
-**Rights choose the kinds.** A resident is woken only for what it could act on, so there is no list to maintain.
+**Rights choose the kinds.** A resident is woken only for what it could act on, so there is no list to maintain. Confirmed against each right's tools in `resident_guard` ([mandate-and-authority](../resident-orchestrator/specs/mandate-and-authority.md#rights--tools)):
 
-| Right | Attention kinds that wake |
-|---|---|
-| `recover` | `blocked`, `run_failed`, `run_stuck`, `claim_stale` |
-| `refresh` | `delivery_stale_base`, `review_delivery_stalled`, `ci_red` |
-| `merge` | `review_waiting` |
-| `promote`, `promote_held` | `pilot_warning`, `pilot_hold`, and a new `proposed` task, which is not an attention kind today |
-| `answer_triage` | `decision_open` on a triage gate |
+| Right | Tools it grants | Attention kinds that wake |
+|---|---|---|
+| `dispatch` | `orbit.workflow` `ship`, `orbit.task.recover` `repilot` / `requeue`, `orbit.task.update` to `in-progress` | `blocked`, `pilot_warning`, `pilot_hold` (`pilot_assessment_stale` only) |
+| `recover` | `orbit.task.recover` `resume_delivery` / `recover_claim`, `orbit.drain.claims` (read) | `blocked`, `claim_stale`, `review_delivery_stalled` (`conflict` only), `review_waiting` (quota-held `delivery_hold` only) |
+| `refresh` | `orbit.workflow` `refresh` | `review_delivery_stalled` (`failed_checks` or `landing_stopped`) |
+| `merge` | `orbit.workflow` `land`, `orbit.task.update` to `done` (no open PR) | `review_waiting` (`approval` only), `review_delivery_stalled` (`landing_stopped` with `base_green: true`) |
+| `answer_triage` | `orbit.decision.answer` (final-recovery `block_triage`, low-risk, recommended) | `blocked` with folded `block_triage` (`refs.decision_id`, no `detail.plugin`), or unfolded `decision_open` (`gate: block_triage`) |
+| `promote`, `promote_held` | `orbit.task.update` to `backlog`, `orbit.task.add` in `backlog` | none today (`proposed` tasks are not an attention kind; `promote_held` refuses holds and warnings) |
+| `plugin_upgrade` | none | none |
 
-This mapping is read from the names of the kinds and the rights table. Each line must be checked against what the right's tools can do before it is built. Kinds that wait on the human (`decision_open` on other gates, `host_unhealthy`, `drain_paused`) wake nobody.
+Every line was checked against the right's tools ([ORB-32065]), correcting the initial name-based draft: `run_failed` and `run_stuck` stay out because `orbit.run.resume` is operator-only and `recover_claim` refuses live runs; `delivery_stale_base` and `ci_red` stay out of `refresh` because `orbit.workflow` `refresh` merges the base branch into a task's PR head and cannot reconcile the owner checkout or fix red base CI; and `pilot_warning` plus stale `pilot_hold` move from `promote`/`promote_held` to `dispatch` (`repilot`). Kinds that wait on the human (`decision_open` on other gates, `host_unhealthy`, `drain_paused`, `drain_breaker_open`, `routine_tripped`, `held_ready`, `provider_limit_wait`, `review_waiting` on `review_budget` or `completion_hold`, non-stale `pilot_hold`) wake nobody.
 
 **The items.** Each qualifying attention item becomes a wake item `attention:<kind>:<subject>` whose value is the item's fingerprint ([attention-item](../operator-attention/specs/attention-item.md)). They join the wake digest beside the items it has.
 
@@ -126,7 +130,7 @@ This mapping is read from the names of the kinds and the rights table. Each line
 
 **Size** (STD-08 R1). About 60 bytes per condition item in the grant and the settled entry. Capped at 50 items per mandate, about 3 KB. Above the cap the brief carries the 50 most severe and a count of the rest.
 
-**`ci_red` is a provider read**, unlike the other kinds, which are store reads. The due check must not make a network call on every tick. It reads the result the attention projection last cached, and the refresh rate of that cache is the wake latency for red CI. The rate is not sized here.
+**`ci_red` and `review_delivery_stalled` are forge reads.** Every other attention kind in the table is a store read. The due check must not make a network call on every tick: its attention read takes both from cache only, with no `gh` call and no provider quota. `ci_red` is also left unselected when no right in the table maps to it. Whenever `ci_red` is read through that path, it reads only the result the attention projection last cached, and the refresh rate of that cache is the wake latency for red CI. The rate is not sized here. Whenever `review_delivery_stalled` is read through that path, it reads only the forge's last cached review-delivery observation for that pull request, including one older than the freshness window a live read uses. The cache is shared by runtimes in one process and holds at most 1,024 observations, evicting the oldest observation when a new entry needs space. Reads of one pull request that finish out of order keep the observation whose provider read began last: an earlier read neither replaces it nor renews its freshness. A cache miss emits no item and no provider call. A live attention read still refreshes that observation, and that refresh rate is the wake latency for a stalled review delivery.
 
 ## 7. Floor, heartbeat and sweep
 
@@ -146,7 +150,7 @@ Today one number, the heartbeat, is both the liveness check and the poll, and th
 
 ## 8. Measure first: the would-wake log
 
-The first slice wakes nobody. At each tick the due check computes the condition items for every active mandate and records, as `resident.wake.would`, each moment the rule would have made the mandate due, with the items.
+The first slice ([ORB-32065]) wakes nobody. At each live due check of an active mandate, Orbit computes the qualifying attention items for its covered workspaces from the verified right-to-kind mapping (§6) and records a `resident.wake.would` audit event carrying the items (capped at 50) whenever the set of item fingerprints differs from the last recorded one. Recording the event starts no cycle, changes no due decision and adds no wake item to any brief. `orbit resident show <mandate> --json` reports the total count and the 10 most recent would-wake events with their items under `would_wake`.
 
 A few days of that record beside the hourly cycles answer three questions before the rule is switched on:
 
@@ -175,11 +179,11 @@ B keeps one advantage: a probe can read anything a shell can, so a signal Orbit 
 | Surface | Change |
 |---|---|
 | Configuration | `resident.seats`, `resident.shift_start`, `resident.default_rights`, `resident.keeper.enabled` |
-| `orbit resident list` and `show` | The seat, and for a seat with no live mandate, why (between shifts, paused, stopped) |
+| `orbit resident list` and `show` | The seat, and for a seat with no live mandate, why (between shifts, including a wait for the outgoing shift's handoff, paused, stopped) |
 | `orbit resident control pause` and `resume` | Accept a seat as well as a mandate. Pausing a seat stops the keeper opening its next shift |
 | `orbit resident digest` | One line per shift handoff |
-| Dashboard Residents view | Seats as the top level, with the live shift under each |
-| `orbit attention` | `resident_stalled` also covers a seat the keeper could not fill |
+| Dashboard Residents view | Seats as the top level. Each row names the workspace and shows the live shift's status and next wake, or why the seat is empty. Opening a seat shows that shift's existing controls and recent handoff checkpoints. A mandate with no seat stays in the list as before ([ORB-32071], built) |
+| `orbit attention` | `resident_stalled` also covers a seat the keeper could not fill, including an opening awaiting its grant or audit |
 
 ## 11. The drain side
 
@@ -189,11 +193,11 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 
 | # | Slice | Shows |
 |---|---|---|
-| 1 | The would-wake log | Wakes a day the rule would give, beside the hourly cycles |
-| 2 | Condition items, the hold, the sweep field | Reaction time, and model minutes per seat per day |
-| 3 | `resident.default_rights` | A mandate opened with rights and no per-mandate decision |
-| 4 | Seats and the keeper | Days with no mandate opened by hand |
-| 5 | The handoff to the next shift | Days with no handoff reviewed by hand |
+| 1 | The would-wake log ([ORB-32065], built) | Wakes a day the rule would give, beside the hourly cycles |
+| 2 | Condition items and the hold ([ORB-32066]); sweep ([ORB-32067], built) | Reaction time, and model minutes per seat per day |
+| 3 | `resident.default_rights` ([ORB-32068], key & authority grant built; keeper shift opening is Slice 4) | A mandate opened with rights and no per-mandate decision |
+| 4 | Seats and the keeper ([ORB-32069], built); dashboard seats view ([ORB-32071], built) | Days with no mandate opened by hand |
+| 5 | The handoff to the next shift ([ORB-32070], built) | Days with no handoff reviewed by hand |
 
 | Result | Check |
 |---|---|
@@ -203,15 +207,16 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 | Rights choose the kinds | A mandate without `merge` is not woken by `review_waiting` |
 | The sweep runs | With nothing changed for the sweep period, a model cycle starts. Between sweeps an unchanged heartbeat starts none |
 | The keeper grants only the key | With `resident.default_rights` empty, a keeper-opened shift is observe-only |
-| Only the human widens the key | A change to `resident.default_rights` from an MCP session raises a `resident_authority` request and changes nothing |
+| Only the human widens the key | Adding a right to `resident.default_rights` from any caller other than the human at a terminal raises a `resident_authority` request and changes nothing (Orbit has no `orbit.config.set` MCP tool) |
 | One mandate per seat | Opening a second mandate on a filled seat is refused |
+| An interrupted opening is finished or reported | A tick that attaches the mandate and fails before the grant or audit does not publish a second mandate. A later tick finishes the same opening without repeating a landed grant, or `resident_stalled` names the incomplete shift. The keeper records the opening in its own `resident/keeper-opening.json` row, so a deadline narrowing that rewrites the mandate leaves it recognisable as that opening; a hand-opened mandate never carries the row |
 | A stopped seat stays stopped | After `orbit resident control stop`, the keeper opens no shift until the seat is resumed |
 | A routine handoff does not wait | A shift that ends at its deadline with no blocking request closes, and its notes are in the next shift's brief |
 
 ## 13. Concerns & Honest Limitations
 
 - **A wake is only as good as attention.** A condition Orbit does not compute as an attention item wakes nobody until the sweep.
-- **The right-to-kind mapping is unverified.** It is read from names. A kind mapped to a right whose tools cannot act on it wakes a resident for nothing.
+- **The right-to-kind mapping is limited to attention kinds.** It was verified against each right's tools in [ORB-32065], so no right wakes on an item its tools cannot act on, though conditions with no attention kind today (such as a new ordinary `proposed` task for `promote`) stay invisible until the sweep or a signal covers them.
 - **Why each past model cycle started was not read.** The cycle counts in the overview come from the run store. The wake reasons on each checkpoint were not read, so this design cannot say how many past cycles the new rule would have started sooner, later or not at all. Slice 1 exists to answer that.
 - **Every cadence value is a guess** until slice 1 has data.
 - **Attention read at every tick has a cost** that is not sized. The projection is built for the dashboard, not for a per-tick read per mandate.
@@ -223,5 +228,12 @@ The standing-drain keeper is built and off by default, and enabling it is the op
 ## Task References
 
 - [ORB-32037] — wrote this design
+- [ORB-32065] — built the would-wake log (`resident.wake.would`), `orbit resident show` reporting, cache-only `ci_red` due reads, and verified the §6 right-to-kind table against each right's tools
+- [ORB-32067] — built `cadence.sweep_minutes`
+- [ORB-32066] — builds condition wakes and the hold
+- [ORB-32068] — built `resident.default_rights` (`Vec<ResidentRight>`), caller-gated config widening via `resident_authority` on a `someday` holder task tagged `resident-default-rights`, revisioned witness state, and `grant_resident_authority_from_default_rights` (`via: default_rights` with `config_revision` and human author)
+- [ORB-32069] — built `resident.seats`, `resident.shift_start` (default `"07:00"`), `resident.keeper.enabled`, `ResidentMandate.seat` with one-live-mandate-per-seat enforcement, the owner-clock shift keeper recording `resident.keeper.open`, seat `pause`/`resume` and human-stop persistence, `orbit resident list`/`show` seat reporting (including empty-seat reasons), and `resident_stalled` attention for unfilled seats
+- [ORB-32070] — built shift handoff
+- [ORB-32071] — built the Residents view with seats as the top level: workspace, live shift status and next wake or the empty-seat reason, the current shift's existing controls, recent handoff checkpoints, and unseated mandates listed as before
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

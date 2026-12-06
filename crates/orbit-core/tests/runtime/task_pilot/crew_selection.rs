@@ -317,7 +317,7 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
             ),
         )
         .unwrap();
-        let backends = orbit_store::compose::workspace_coordinated_backends(
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
             workspace.runtime.workspace_id().unwrap(),
             workspace.runtime.sqlite_store().unwrap(),

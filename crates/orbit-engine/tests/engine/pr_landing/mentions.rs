@@ -1,16 +1,24 @@
 //! Bare task/prose mentions must never notify unrelated forge accounts.
+
 use super::*;
 
 const TITLE: &str = "opus@auto @auto @orbit-tools/cli dev+orbit@example.com `@kept`";
+
 const SAFE_TITLE: &str =
     "opus@\u{200d}auto @\u{200d}auto @\u{200d}orbit-tools/cli dev+orbit@example.com `@kept`";
+
 const PROSE: &str = "@auto @astrojs/core dev+orbit@example.com\n\n`@literal` and ``a ` @literal``\n\n`multiline\n@literal`\n\n````md\n@fenced\n```\n@fenced\n````\n\n~~~text\n@tilde\n~~~\n\nCo-authored-by: @author <author@example.com>\n\nAfter @auto";
+
 const SAFE_PROSE: &str = "@\u{200d}auto @\u{200d}astrojs/core dev+orbit@example.com\n\n`@literal` and ``a ` @literal``\n\n`multiline\n@literal`\n\n````md\n@fenced\n```\n@fenced\n````\n\n~~~text\n@tilde\n~~~\n\nCo-authored-by: @author <author@example.com>\n\nAfter @\u{200d}auto";
+
 // A bare URL and a Markdown link destination keep their `@` path segments and
 // query values byte-for-byte; the visible `@auto` still receives the joiner.
 const URL_TITLE: &str = "Link https://medium.com/@someone/post for @auto";
+
 const SAFE_URL_TITLE: &str = "Link https://medium.com/@someone/post for @\u{200d}auto";
+
 const URL_PROSE: &str = "[pkg](https://www.npmjs.com/package/@orbit-tools/cli) and https://medium.com/@someone/post and https://x.io/a?b=c@d, then @auto";
+
 const SAFE_URL_PROSE: &str = "[pkg](https://www.npmjs.com/package/@orbit-tools/cli) and https://medium.com/@someone/post and https://x.io/a?b=c@d, then @\u{200d}auto";
 
 #[test]

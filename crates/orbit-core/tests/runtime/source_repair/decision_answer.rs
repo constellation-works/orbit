@@ -3,6 +3,7 @@
 //! candidate with the answer instead of being refused (observed on ORB-22287),
 //! an answer that leaves the specification alone keeps the candidate, and
 //! the refusal that remains names a route the answering surfaces carry.
+
 use orbit_core::app::task;
 use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
@@ -555,7 +556,7 @@ fn a_conflicting_held_pull_request_is_repaired_through_source_repair() {
     );
 }
 
-fn plant_open_low_finding(f: &Fixture) {
+pub(super) fn plant_open_low_finding(f: &Fixture) {
     let settlement = RecordedReviewSettlement {
         gate: ReviewSettlementGate::BeforeLanding,
         attempt_id: "attempt-open-low".into(),

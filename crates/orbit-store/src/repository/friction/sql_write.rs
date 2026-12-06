@@ -106,3 +106,22 @@ pub(super) fn next_month_seq(
         )
         .map_err(sqlite_store_error)
 }
+
+/// Replace applicability independently of the taxonomy and origin.
+pub(super) fn set_applicability(
+    tx: &Tx<'_>,
+    workspace_id: &str,
+    id: &str,
+    targets: &[String],
+) -> Result<(), OrbitError> {
+    let targets = serde_json::to_string(targets)
+        .map_err(|error| OrbitError::Store(format!("serialize friction applicability: {error}")))?;
+    tx.connection()
+        .execute(
+            "UPDATE friction_records SET applicable_workspace_ids = ?3
+             WHERE workspace_id = ?1 AND friction_id = ?2",
+            rusqlite::params![workspace_id, id, targets],
+        )
+        .map_err(sqlite_store_error)?;
+    Ok(())
+}

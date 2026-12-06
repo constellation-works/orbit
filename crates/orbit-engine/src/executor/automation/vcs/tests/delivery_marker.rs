@@ -1,20 +1,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 use crate::executor::automation::vcs::delivery_marker::{commits_matching_ids, delivery_markers};
-
-struct GitCommandCount(Arc<AtomicUsize>);
-
-impl<S: tracing::Subscriber> Layer<S> for GitCommandCount {
-    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
-        if event.metadata().target() == "orbit.engine.git" {
-            self.0.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-}
+use crate::executor::automation::vcs::git::git_run_count;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -93,51 +81,51 @@ fn bounded_delivery_scan_skips_quoted_fixes_without_falling_back_and_preserves_s
     let head = git(repo, &["rev-parse", "HEAD"]);
     let env = orbit_common::Env::capture();
 
-    let calls = Arc::new(AtomicUsize::new(0));
-    let subscriber = tracing_subscriber::registry().with(GitCommandCount(Arc::clone(&calls)));
-    tracing::subscriber::with_default(subscriber, || {
-        let matched = commits_matching_ids(
-            &env,
-            repo,
-            &BTreeSet::from(["ORB-100".to_string()]),
-            &[head.as_str()],
-            1,
-        )
-        .expect("scan ORB-100");
-        assert_eq!(matched.get("ORB-100"), Some(&vec![owned_sha.clone()]));
-        assert_eq!(
-            calls.swap(0, Ordering::Relaxed),
-            1,
-            "owned delivery behind quoted Fixes trailers must resolve in one bounded git log"
-        );
+    // Count the Git children this thread starts, not tracing events. A tracing
+    // count depends on process-global callsite interest, which another thread
+    // can cache as never-interested before this test runs.
+    let runs_before = git_run_count();
+    let matched = commits_matching_ids(
+        &env,
+        repo,
+        &BTreeSet::from(["ORB-100".to_string()]),
+        &[head.as_str()],
+        1,
+    )
+    .expect("scan ORB-100");
+    assert_eq!(matched.get("ORB-100"), Some(&vec![owned_sha.clone()]));
+    assert_eq!(
+        git_run_count() - runs_before,
+        1,
+        "owned delivery behind quoted Fixes trailers must resolve in one bounded git log"
+    );
 
-        let subject_matched = commits_matching_ids(
-            &env,
-            repo,
-            &BTreeSet::from(["ORB-200".to_string()]),
-            &[head.as_str()],
-            1,
-        )
-        .expect("scan ORB-200");
-        assert_eq!(
-            subject_matched.get("ORB-200"),
-            Some(&vec![subject_fixes_sha.clone()]),
-            "fallback must preserve a commit whose subject itself starts with Fixes:"
-        );
+    let subject_matched = commits_matching_ids(
+        &env,
+        repo,
+        &BTreeSet::from(["ORB-200".to_string()]),
+        &[head.as_str()],
+        1,
+    )
+    .expect("scan ORB-200");
+    assert_eq!(
+        subject_matched.get("ORB-200"),
+        Some(&vec![subject_fixes_sha.clone()]),
+        "fallback must preserve a commit whose subject itself starts with Fixes:"
+    );
 
-        let quoted_only = commits_matching_ids(
-            &env,
-            repo,
-            &BTreeSet::from(["ORB-300".to_string()]),
-            &[head.as_str()],
-            1,
-        )
-        .expect("scan ORB-300");
-        assert!(
-            !quoted_only.contains_key("ORB-300"),
-            "Fixes: trailer quote alone must never count as an owned delivery"
-        );
-    });
+    let quoted_only = commits_matching_ids(
+        &env,
+        repo,
+        &BTreeSet::from(["ORB-300".to_string()]),
+        &[head.as_str()],
+        1,
+    )
+    .expect("scan ORB-300");
+    assert!(
+        !quoted_only.contains_key("ORB-300"),
+        "Fixes: trailer quote alone must never count as an owned delivery"
+    );
 }
 
 // Parser edge cases meet the combinatorial pure-logic unit-test criterion.

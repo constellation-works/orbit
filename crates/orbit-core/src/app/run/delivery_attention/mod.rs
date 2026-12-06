@@ -8,7 +8,7 @@ mod stalled_review;
 
 mod value;
 
-pub(crate) use query::stalled_review_deliveries;
+pub(crate) use query::{ReviewDeliverySource, stalled_review_deliveries};
 pub use query::{delivery_attention, delivery_attention_map, newest_single_task_delivery_run};
 pub use review_gate::LANDING_REVIEW_SETTLE_STEP;
 pub use review_gate::landing_review_gate_facts;

@@ -21,6 +21,7 @@ use super::program::{
 
 /// How long to wait for `<program> --version` before treating it as unrunnable.
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Bytes of each `--version` stream kept; the rest is read and discarded.
 const VERSION_OUTPUT_LIMIT: usize = 16 * 1024;
 

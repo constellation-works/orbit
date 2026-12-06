@@ -95,6 +95,7 @@
 
 mod alias;
 mod completion_hold;
+mod consensus_policy;
 mod crew;
 mod crew_defaults;
 mod document;
@@ -130,6 +131,7 @@ use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as cr
 use document::{io as config_io, parse as config_toml, paths as config_document};
 
 pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
+pub use consensus_policy::{CONSENSUS_KEY, ConsensusQuorum, ConsensusSettings};
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,
@@ -174,9 +176,10 @@ pub use registry::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
     ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
     ExperimentSettings, MachineSettings, MachineWebSettings, MidRunSteeringSettings,
-    ResourceThrottleSettings, StandingDrainSettings, WorkerContainmentSettings, admit_config_key,
-    admit_settable_config_key, config_key_options, describe as describe_config_key,
-    immutable_key_note, is_global_only_key,
+    ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
+    WorkerContainmentSettings, admit_config_key, admit_settable_config_key, config_key_options,
+    describe as describe_config_key, immutable_key_note, is_global_only_key,
+    parse_resident_shift_start,
 };
 pub use regression_layers::RegressionLayerDefinition;
 pub use resolved::{

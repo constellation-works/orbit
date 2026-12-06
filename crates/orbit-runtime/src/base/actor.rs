@@ -4,7 +4,9 @@ use orbit_types::identity::require_canonical_agent_family;
 /// Actor label recorded when [`OPERATOR_OVERRIDE_ENV`](orbit_common::governance::authorization::OPERATOR_OVERRIDE_ENV)
 /// is the only signal identifying the caller.
 const OPERATOR_ACTOR_LABEL: &str = "operator";
+
 const UNKNOWN_ACTOR_LABEL: &str = "unknown";
+
 const HUMAN_AUDIT_ROLE: &str = "human";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

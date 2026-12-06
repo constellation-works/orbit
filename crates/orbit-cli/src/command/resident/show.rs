@@ -38,6 +38,9 @@ fn entry_line(entry: &Value) -> String {
 }
 
 fn show_text(value: &Value) -> String {
+    if value["task_id"].is_null() && value["seat"].is_string() {
+        return show_empty_seat_text(value);
+    }
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -46,6 +49,18 @@ fn show_text(value: &Value) -> String {
         text(&value["title"]),
         text(&value["state"]),
     );
+    if let Some(seat) = value["seat"].as_str() {
+        let _ = writeln!(out, "Seat: {seat}");
+        if let Some(status) = value["seat_status"]["status"].as_str()
+            && status != "filled"
+        {
+            if let Some(reason) = value["seat_status"]["reason"].as_str() {
+                let _ = writeln!(out, "Seat status: {status} ({reason})");
+            } else {
+                let _ = writeln!(out, "Seat status: {status}");
+            }
+        }
+    }
     if let Some(reason) = value["state_reason"].as_str() {
         let _ = writeln!(out, "Not due: {reason}");
     }
@@ -133,6 +148,50 @@ fn show_text(value: &Value) -> String {
             text(&request["id"]),
             text(&request["summary"]),
         );
+    }
+    if let Some(count) = value["would_wake"]["count"].as_u64()
+        && count > 0
+    {
+        let _ = writeln!(out, "Would wake: {count} event(s)");
+    }
+    out.trim_end().to_string()
+}
+
+fn show_empty_seat_text(value: &Value) -> String {
+    let mut out = String::new();
+    let state = match value["state"].as_str() {
+        Some("between_shifts") => "between shifts",
+        Some("fill_failed") => "fill failed",
+        Some(other) => other,
+        None => "-",
+    };
+    let _ = writeln!(
+        out,
+        "Seat {} (crew {}) [{state}]",
+        text(&value["seat"]),
+        text(&value["crew"]),
+    );
+    if let Some(reason) = value["state_reason"].as_str() {
+        let _ = writeln!(out, "No live mandate: {reason}");
+    }
+    if let Some(reason) = value["stalled_reason"].as_str() {
+        let _ = writeln!(out, "Stalled: {reason}");
+    }
+    let keeper = if value["keeper_enabled"] == true {
+        "keeper enabled"
+    } else {
+        "keeper disabled"
+    };
+    let _ = writeln!(
+        out,
+        "Shift start: {} ({keeper})",
+        text(&value["shift_start"])
+    );
+    if let Some(next_start) = value["next_start"].as_str() {
+        let _ = writeln!(out, "Next start: {next_start}");
+    }
+    if let Some(last) = value["last_mandate_id"].as_str() {
+        let _ = writeln!(out, "Last mandate: {last}");
     }
     out.trim_end().to_string()
 }

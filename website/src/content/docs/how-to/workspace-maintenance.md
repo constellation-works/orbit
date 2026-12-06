@@ -358,7 +358,11 @@ orbit workspace remove my-project
 
 Use `remove` to unregister a checkout and keep its task history and
 settings. If task bundles remain, the command prints the path of the
-task-store partition it left and retains its checkout binding as evidence.
+task-store partition it kept, and its task IDs stay taken. It also retains the
+checkout binding as evidence. To delete that data, run `teardown` before
+`remove`. After `remove`, teardown refuses the name, ID and path until
+`orbit workspace init --name <name>` registers the checkout again under its
+original workspace name, which `remove` prints.
 If the checkout is absent beneath a populated, readable immediate parent with
 no checkout entry, `orbit doctor --fix-orphan-task-stores --confirm` can reclaim
 the partition and delete its task bundles. Restore any offline volume first.
@@ -381,5 +385,61 @@ Teardown refuses when your current directory belongs to a different
 registered checkout. It also refuses the global `~/.orbit/` directory. If it
 is interrupted, run the same command again.
 
+If `remove` already deregistered the workspace, teardown refuses its name, ID
+or checkout path. When a task partition is still kept, the refusal names the
+checkout and the route back: run `orbit workspace init --name <name>` in that
+checkout, with the original workspace name the refusal prints, then run
+teardown again. Pass `--name` even when it matches the checkout directory. Nothing is deleted by the refusal.
+
 To keep the tasks, [export them](/how-to/state-and-backup/#export-tasks-to-an-archive)
 before you tear down.
+
+## Rename a workspace
+
+Orbit has no rename command. Move the tasks to a workspace registered under
+the new name, then retire the old one. Keep this order: `remove` before
+`teardown` leaves the old task data behind, and teardown then refuses the old
+name. Use two distinct checkouts: Orbit cannot register the replacement name
+in the old checkout while the old workspace is still registered.
+
+Choose a persistent archive path outside both checkouts that remains available
+until the import succeeds. The commands below use
+`$HOME/old-name-tasks.tar.zst`; use the same path in both checkouts.
+
+1. Export the tasks while the old workspace is still registered. Run this in
+   the old checkout:
+
+   ```bash
+   orbit task export --output "$HOME/old-name-tasks.tar.zst"
+   ```
+
+2. Register the distinct checkout under the new name, in the checkout the new
+   name should use:
+
+   ```bash
+   orbit workspace init --name new-name
+   ```
+
+3. Tear down the old workspace while it is still registered. Run it from a
+   directory outside any registered checkout, such as your home directory:
+
+   ```bash
+   orbit workspace teardown old-name --confirm
+   ```
+
+   Teardown deletes the old checkout's `.orbit/` directory and its task data.
+   Keep the archive from step 1 until the import in step 4 succeeds.
+
+4. Import the archive into the new workspace. Run this in the new checkout and
+   pass the new workspace's `workspace_id` from `.orbit/config.yaml`. Without
+   `--task-workspace`, the tasks would go to the removed workspace:
+
+   ```bash
+   orbit task import "$HOME/old-name-tasks.tar.zst" --task-workspace <ws-id> --on-conflict fail
+   ```
+
+   `fail` aborts the whole import at the first ID collision instead of
+   renumbering tasks.
+
+5. Restart each drain and watch that ran against the old workspace, so it uses
+   the new registration.

@@ -97,6 +97,7 @@ impl TaskPrForge for Forge {
             .map(|p| p.blockers.pull.clone())
             .collect())
     }
+
     fn handoff_landing_pull_request(
         &self,
         _: &Path,
@@ -104,9 +105,11 @@ impl TaskPrForge for Forge {
     ) -> Result<Option<HandoffLandingPullRequest>, OrbitError> {
         Ok(self.0.lock().unwrap().pull.clone())
     }
+
     fn merged_pull_requests(&self, _: &Path) -> Result<Vec<MergedPullRequest>, OrbitError> {
         Ok(self.0.lock().unwrap().merged.iter().cloned().collect())
     }
+
     fn lease_pull_request(
         &self,
         _: &Path,
@@ -124,6 +127,7 @@ impl TaskPrForge for Forge {
                 merged: false,
             }))
     }
+
     fn pull_request_blockers(
         &self,
         _: &Path,
@@ -137,6 +141,7 @@ impl TaskPrForge for Forge {
             .as_ref()
             .map(|pull| pull.blockers.clone()))
     }
+
     fn merge_pull_request(
         &self,
         _: &Path,
@@ -166,9 +171,11 @@ impl TaskPrForge for Forge {
             merge_commit: MERGE.into(),
         })
     }
+
     fn authenticated_login(&self, _: &Path) -> Result<String, OrbitError> {
         Ok("orbit-bot".into())
     }
+
     fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), OrbitError> {
         Ok(())
     }
@@ -1187,6 +1194,237 @@ fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
     }
 }
 
+/// A green handoff whose receipt head is a clean merge of an advanced base,
+/// the case that used to fetch while the task write lock was held.
+fn refreshed_green_landing() -> (Fixture, Forge, DecisionRequest) {
+    let (mut f, _) = escalated_handoff_fixture(Some(false), None);
+    let checkout = f._root.path().join("refresh-checkout");
+    git(
+        &f.repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            checkout.to_str().unwrap(),
+            &f.head,
+        ],
+    );
+    let reviewed = f.head.clone();
+    let refreshed = refresh_from_advanced_base(&f, &checkout);
+    assert_ne!(
+        refreshed, reviewed,
+        "the receipt head must differ from the reviewed commit"
+    );
+    git(
+        &checkout,
+        &["push", "-q", "origin", &format!("HEAD:{}", f.branch)],
+    );
+    git(
+        &f.repo,
+        &["worktree", "remove", "--force", checkout.to_str().unwrap()],
+    );
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    // The handoff proof publishes the refreshed commit. The review certificate
+    // stays on the reviewed commit, so landing takes the refreshed-head check.
+    // Step output and the pipeline entry must stay the same record.
+    rewrite_checkpoint(&mut state, "review_gate_settle", |output| {
+        output["reviewed_head_sha"] = json!(&refreshed);
+    });
+    rewrite_checkpoint(&mut state, "review_validate", |output| {
+        output["tested_head"] = json!(&refreshed);
+    });
+    let output = &mut state.failure_activity_checkpoint.as_mut().unwrap().output;
+    output["head_sha"] = json!(&refreshed);
+    output["push"]["local_sha"] = json!(&refreshed);
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    f.state = state;
+    f.head = refreshed;
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefOid"] = json!(&f.head);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+    let forge = Forge::for_fixture(&f);
+    f.runtime = f
+        .runtime
+        .clone()
+        .with_task_pr_forge(Arc::new(forge.clone()))
+        .with_actor(ActorIdentity::human("human:owner"));
+    let request = raise_block_triage(&f);
+    (f, forge, request)
+}
+
+/// Keep a checkpoint's step output and pipeline entry the same record.
+fn rewrite_checkpoint(
+    state: &mut orbit_types::workflow::PipelineState,
+    step_id: &str,
+    edit: impl FnOnce(&mut Value),
+) {
+    let index = state
+        .step_outputs
+        .iter()
+        .find(|(_, output)| state.pipeline.get(step_id) == Some(*output))
+        .map(|(index, _)| *index);
+    edit(
+        state
+            .pipeline
+            .get_mut(step_id)
+            .unwrap_or_else(|| panic!("{step_id} missing")),
+    );
+    if let Some(index) = index {
+        state
+            .step_outputs
+            .insert(index, state.pipeline[step_id].clone());
+    }
+}
+
+/// Log remote git verbs, and whether the landing-admission lock probe's
+/// marker file existed when the verb ran.
+fn install_fetch_log(f: &Fixture, marker: &Path, log: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = f._root.path().join("bin");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| *dir != bin)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on PATH");
+    let script = format!(
+        "#!/bin/sh\nlocked=unlocked\n[ -f '{marker}' ] && locked=locked\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    --get-url) break ;;\n    ls-remote|fetch|push|pull|clone)\n      printf '%s %s\\n' \"$locked\" \"$*\" >> '{log}'\n      break ;;\n  esac\ndone\nexec '{git}' \"$@\"\n",
+        marker = marker.display(),
+        log = log.display(),
+        git = real_git.display(),
+    );
+    let path = bin.join("git");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(log, "").unwrap();
+}
+
+fn fetch_lines(log: &Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+fn refreshed_handoff_head_lands_once_and_a_changed_head_is_refused() {
+    // Each fixture holds the process environment, so the cases cannot overlap.
+    {
+        let (f, forge, request) = refreshed_green_landing();
+        let offered = task::get_decision_request(&f.runtime, &request.id)
+            .unwrap()
+            .expect("the block-triage request");
+        assert!(
+            offered.answers.iter().any(|answer| answer.id == "land"),
+            "the existing review check accepts this refreshed head"
+        );
+        let marker = f._root.path().join("landing-lock");
+        let log = f._root.path().join("fetch-log");
+        install_fetch_log(&f, &marker, &log);
+        let answered = orbit_core::test_support::with_handoff_landing_lock_probe(marker, || {
+            land(&f, &request)
+        })
+        .expect("an accepted refreshed head lands");
+        assert_eq!(answered.state, DecisionRequestState::Answered);
+        assert_eq!(
+            answered.resolution.as_ref().map(|resolution| {
+                (
+                    resolution.answer_id.as_str(),
+                    resolution.answered_by.as_str(),
+                )
+            }),
+            Some(("land", "human:owner"))
+        );
+        assert_eq!(forge.0.lock().unwrap().merges, 1, "the handoff lands once");
+        assert_eq!(
+            task::get_task(&f.runtime, &f.task).unwrap().status,
+            TaskStatus::Done
+        );
+        let history = task::get_task_history(&f.runtime, &f.task).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.event == "external_merge_settled")
+                .count(),
+            1
+        );
+        let calls = fetch_lines(&log);
+        assert!(
+            calls
+                .iter()
+                .any(|line| line.starts_with("unlocked ") && line.contains("fetch")),
+            "the refreshed-head check still fetches outside the lock: {calls:?}"
+        );
+        assert!(
+            calls.iter().all(|line| !line.starts_with("locked ")),
+            "no remote git while the task write lock is held: {calls:?}"
+        );
+    }
+
+    let (f, forge, request) = refreshed_green_landing();
+    let offered = task::get_decision_request(&f.runtime, &request.id)
+        .unwrap()
+        .expect("the block-triage request");
+    assert!(offered.answers.iter().any(|answer| answer.id == "land"));
+    let task_before = serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap();
+    let history_before = task::get_task_history(&f.runtime, &f.task).unwrap();
+    let comments_before = task::get_task_comments(&f.runtime, &f.task).unwrap();
+    let marker = f._root.path().join("landing-lock");
+    let log = f._root.path().join("fetch-log");
+    install_fetch_log(&f, &marker, &log);
+    let runtime = f.runtime.clone();
+    let run_id = f.source.run_id.clone();
+    let error = orbit_core::test_support::with_handoff_landing_lock_probe(marker, || {
+        orbit_core::test_support::with_decision_answer_checkpoint(
+            move || {
+                let mut state = orbit_core::app::run::read_run_state(&runtime, &run_id)
+                    .unwrap()
+                    .unwrap();
+                state.failure_activity_checkpoint.as_mut().unwrap().output["head_sha"] =
+                    json!("f".repeat(40));
+                orbit_core::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
+            },
+            || land(&f, &request),
+        )
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("pre-landing review") && error.contains("nothing was applied"),
+        "{error}"
+    );
+    assert_eq!(forge.0.lock().unwrap().merges, 0);
+    assert_eq!(
+        serde_json::to_value(task::get_task(&f.runtime, &f.task).unwrap()).unwrap(),
+        task_before
+    );
+    assert_eq!(
+        task::get_task_history(&f.runtime, &f.task).unwrap(),
+        history_before
+    );
+    assert_eq!(
+        task::get_task_comments(&f.runtime, &f.task).unwrap(),
+        comments_before
+    );
+    let stored = task::get_decision_request(&f.runtime, &request.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.state, DecisionRequestState::Open);
+    assert!(stored.resolution.is_none());
+    let calls = fetch_lines(&log);
+    assert!(
+        calls
+            .iter()
+            .any(|line| line.starts_with("unlocked ") && line.contains("fetch")),
+        "the refusal is the review check, which fetched before the lock: {calls:?}"
+    );
+    assert!(
+        calls.iter().all(|line| !line.starts_with("locked ")),
+        "a rejected refreshed head does not fetch under the lock: {calls:?}"
+    );
+}
+
 fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
     let (mut f, checkout, _) = escalated_completion_fixture();
     std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
@@ -1223,4 +1461,5 @@ crate::scenario_table!(
     a_stopped_publication_merged_with_a_commit_beyond_its_base_does_not_settle,
     hand_resolved_local_merge_has_an_explicit_operator_close,
     a_merged_delivery_whose_landing_push_was_when_skipped_settles,
+    refreshed_handoff_head_lands_once_and_a_changed_head_is_refused,
 );

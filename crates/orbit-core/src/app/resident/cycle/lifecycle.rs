@@ -84,14 +84,21 @@ impl ResidentCycleMutation<'_> {
             let note = change
                 .to_note()
                 .map_err(|error| OrbitError::Execution(format!("serialize live cycle: {error}")))?;
+            let mut entries = vec![
+                TaskHistoryEntry::new(Utc::now(), "system", RESIDENT_CYCLE_CHANGED_EVENT)
+                    .with_note(Some(note)),
+            ];
+            if let ResidentCycleChange::Started(next) = &change {
+                entries.push(
+                    TaskHistoryEntry::new(Utc::now(), "system", "resident_model_launch_tracked")
+                        .with_note(Some(next.cycle.clone())),
+                );
+            }
             rt.stores().task_records().update(
                 task_id,
                 TaskRecordUpdateParams {
                     actor: "system".into(),
-                    append_history: vec![
-                        TaskHistoryEntry::new(Utc::now(), "system", RESIDENT_CYCLE_CHANGED_EVENT)
-                            .with_note(Some(note)),
-                    ],
+                    append_history: entries,
                     ..Default::default()
                 },
             )?;

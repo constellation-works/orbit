@@ -8,7 +8,9 @@ use orbit_types::task::TaskStatus;
 use super::*;
 
 const CRITERION: &str = "Scan the authoritative workspace tool audit strictly after the completed predecessor's cursor; preserve that cursor if its evidence cannot be read.";
+
 const CURSOR_PATH: &str = "tool-failure-cursor.json";
+
 const CURSOR: &[u8] = br#"{"schema_version":1,"cursor":"2026-10-20T07:40:00Z","events_scanned":7}"#;
 
 fn finding() -> Value {

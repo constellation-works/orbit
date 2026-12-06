@@ -5,7 +5,6 @@ use orbit_common::governance::codebase::CodebaseVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::experiment::ExperimentVerb;
-use orbit_common::governance::memory::MemoryVerb;
 use orbit_common::governance::operation::{OperationVerb, ParamSpec};
 use orbit_common::governance::search::SearchVerb;
 use orbit_common::governance::task::{TASK_CLI_OPTIONS_PARAM, TaskVerb};
@@ -18,12 +17,6 @@ const NO_REDACTION: ActionPolicy = ActionPolicy {
     nested_arrays: &[],
     nested_objects: &[],
 };
-
-/// A memory write's file text is free prose that persists in the audit row.
-const MEMORY_WRITE_FILES: &[NestedArrayPolicy] = &[NestedArrayPolicy {
-    array_key: "files",
-    field_key: "text",
-}];
 
 /// Free text in the choices of an agent or plugin decision request.
 const DECISION_REQUEST_CHOICES: &[NestedArrayPolicy] = &[
@@ -248,22 +241,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
                 ..NO_REDACTION
             },
         },
-        // Crew memory: a write's file text redacts as free text, as does a
-        // proposal's declared free-text note; show carries only a key and a
-        // revision.
-        OrbitBuiltinAction::Memory(verb) => match verb {
-            MemoryVerb::Write => ActionPolicy {
-                declared: verb.spec().params,
-                nested_arrays: MEMORY_WRITE_FILES,
-                ..NO_REDACTION
-            },
-            MemoryVerb::Show | MemoryVerb::Propose => ActionPolicy {
-                declared: verb.spec().params,
-                ..NO_REDACTION
-            },
-        },
-        // List and show persist nothing; the answer verb never reaches
-        // dispatch as a tool, and its note redacts per its declared class.
+        // The brokered reader stores checked summaries with its verdict.
         OrbitBuiltinAction::Decision(verb) => match verb {
             // A raised option's label and consequence persist in task history,
             // so they redact beside the declared question.
@@ -272,9 +250,16 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
                 nested_arrays: DECISION_REQUEST_CHOICES,
                 ..NO_REDACTION
             },
+            DecisionVerb::Answer => ActionPolicy {
+                declared: verb.spec().params,
+                nested_arrays: &[NestedArrayPolicy {
+                    array_key: "checked",
+                    field_key: "confirmed",
+                }],
+                ..NO_REDACTION
+            },
             DecisionVerb::List
             | DecisionVerb::Show
-            | DecisionVerb::Answer
             | DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Submit
@@ -321,7 +306,9 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
         // Desktop writes redact at their transactional persistence boundary.
         | OrbitBuiltinAction::DesktopTaskWrite
         | OrbitBuiltinAction::CommandExec
+        | OrbitBuiltinAction::ConfigSet
         | OrbitBuiltinAction::PipelineInvoke
+        | OrbitBuiltinAction::PipelineCancel
         | OrbitBuiltinAction::PipelineWait
         // [ORB-11354] The invocation prompt is free text and *is* persisted on
         // the run record, but redacting it would change the instruction the

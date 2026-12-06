@@ -5,6 +5,7 @@
 //! afresh. A moved remote or local head, a receipt that does not attest the
 //! push, a changed specification or a live owner stays refused with nothing
 //! written, and a repeated requeue starts nothing new.
+
 use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use std::path::Path;
@@ -18,7 +19,9 @@ use super::published_owner::save_run;
 use super::*;
 
 const SETTLE: &str = "landing_review_gate_settle";
+
 const VALIDATE: &str = "landing_review_validate";
+
 const LANDING_PUSH: &str = "landing_push";
 
 /// A receipt case: its name and how it rewrites the handoff receipt.

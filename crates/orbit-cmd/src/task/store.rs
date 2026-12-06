@@ -38,6 +38,9 @@ use std::path::{Path, PathBuf};
 
 pub use orbit_store::maintenance::task_registry::task_workspaces_dir;
 
+/// Dot-prefixed, so partition scans treat it as infrastructure, not a bundle.
+const RETAINED_NAME_FILE: &str = ".workspace-name";
+
 /// One partition directory that no registry claims, with the amount of task
 /// data it still holds.
 #[derive(Debug, Clone)]
@@ -114,6 +117,18 @@ impl RemovedTaskStores {
             .map(|partition| partition.task_bundles)
             .sum()
     }
+}
+
+/// A task partition kept by `workspace remove`: the checkout it was bound to
+/// and the workspace name it was registered under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedCheckout {
+    /// Checkout root the partition was bound to.
+    pub repo_root: PathBuf,
+    /// Workspace name the removed registration carried. `workspace init --name`
+    /// must pass it to restore the same workspace when the checkout directory
+    /// is named differently.
+    pub workspace_name: String,
 }
 
 /// Who claims each partition on this host, and why the rest do not.
@@ -333,6 +348,50 @@ pub fn partition_is_bound(global_root: &Path, partition_id: &str) -> Result<bool
         .contains(partition_id))
 }
 
+/// The retained partition that `selector` names: its partition id, its
+/// workspace name, or the absolute path of its bound checkout. `workspace
+/// remove` keeps that binding and the partition directory, so a teardown
+/// refused for the removed selector can name the re-register route. `None`
+/// when nothing retained matches, or the task registry does not exist yet.
+pub fn retained_checkout_for_selector(
+    global_root: &Path,
+    selector: &str,
+) -> Result<Option<RetainedCheckout>, OrbitError> {
+    if !task_registry_path(global_root).exists() {
+        return Ok(None);
+    }
+    let tasks = open_task_registry(global_root)?;
+    let selector_path = Path::new(selector);
+    for partition_id in tasks.partition_ids()? {
+        let Some(binding) = tasks.find_workspace_checkout(&partition_id)? else {
+            continue;
+        };
+        let partition = task_store_partition_path(global_root, &partition_id);
+        if !partition.is_dir() {
+            continue;
+        }
+        // The registry keeps only the sanitized slug; the display name the
+        // removed registration carried is in the partition's sidecar.
+        let slug = tasks
+            .find_workspace_binding(&partition_id)?
+            .map(|workspace| workspace.slug);
+        let kept_name = std::fs::read_to_string(partition.join(RETAINED_NAME_FILE))
+            .ok()
+            .filter(|name| !name.is_empty());
+        let named = partition_id == selector
+            || kept_name.as_deref() == Some(selector)
+            || slug.as_deref() == Some(selector)
+            || (selector_path.is_absolute() && binding.repo_root == selector_path);
+        if named {
+            return Ok(Some(RetainedCheckout {
+                repo_root: binding.repo_root,
+                workspace_name: kept_name.or(slug).unwrap_or(partition_id),
+            }));
+        }
+    }
+    Ok(None)
+}
+
 /// Copy a catalog checkout into the task registry before `workspace remove`
 /// drops the catalog rows, and describe any leftover partition directory.
 ///
@@ -359,10 +418,15 @@ pub fn retain_task_store_on_catalog_remove(
     catalog_checkout: Option<&WorkspaceCheckout>,
 ) -> Result<Option<UnclaimedPartition>, OrbitError> {
     let leftover = leftover_task_partition(global_root, catalog_workspace_id);
-    if leftover.is_some()
-        && let Some(checkout) = catalog_checkout
-    {
-        ensure_checkout_evidence(global_root, catalog_workspace_id, slug, checkout)?;
+    if let Some(partition) = &leftover {
+        // The registry sanitizes the slug, so keep the display name beside the
+        // bundles for the teardown recovery route to restore.
+        let name_path = partition.path.join(RETAINED_NAME_FILE);
+        orbit_common::fs::io::atomic_write_text(&name_path, slug)
+            .map_err(|error| OrbitError::from_write_io(&name_path, error))?;
+        if let Some(checkout) = catalog_checkout {
+            ensure_checkout_evidence(global_root, catalog_workspace_id, slug, checkout)?;
+        }
     }
     Ok(leftover)
 }

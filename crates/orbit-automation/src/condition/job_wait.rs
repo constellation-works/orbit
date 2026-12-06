@@ -16,15 +16,19 @@ use super::schema::{Environment, WaitClause, WaitScope};
 
 /// Most `auto-task:` steps one job may declare.
 pub const MAX_AUTO_TASK_STEPS: usize = 32;
+
 /// Longest outer bound `spec.expire_when` may set, in hours after admission.
 pub const MAX_JOB_EXPIRY_HOURS: i64 = 7 * 24;
+
 /// The typed result contract a release-readiness step requires. A job with a
 /// step requiring it pins its source revision at admission.
 pub const READINESS_RESULT_CONTRACT: &str = "release-readiness/v1";
+
 /// Result contracts `require_result` may name.
 pub const RESULT_CONTRACTS: &[&str] = &[READINESS_RESULT_CONTRACT];
 
 const JOB_EXPIRY_CLAUSE: &str = "spec.expire_when";
+
 const JOB_EXPIRY_SHAPES: &str = "`now >= job.started_at + duration('<duration>')` or \
      `now >= timestamp('<RFC3339>')`, at most 168h after admission";
 

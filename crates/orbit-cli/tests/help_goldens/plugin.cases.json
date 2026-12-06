@@ -1,5 +1,6 @@
 [
   {"argv": ["plugin"], "golden": "plugin/root.txt"},
+  {"argv": ["plugin", "enable"], "golden": "plugin/enable.txt"},
   {"argv": ["plugin", "upgrade"], "golden": "plugin/upgrade.txt"},
   {"argv": ["plugin", "remove"], "golden": "plugin/remove.txt"},
   {"argv": ["plugin", "validate"], "golden": "plugin/validate.txt"},

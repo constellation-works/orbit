@@ -1072,6 +1072,70 @@ fn friction_tool_input_is_checked_against_the_spec() {
     }
 }
 
+#[cfg(unix)]
+fn friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let month = fixture.root.join("frictions").join("2026-09");
+    std::fs::create_dir_all(&month).unwrap();
+    std::fs::write(
+        month.join("F001.md"),
+        "---\nid: F2026-09-001\ntitle: Legacy report\nmodel: codex\n\
+         created_at: 2026-09-01T00:00:00Z\nstatus: open\ntags: []\n---\n\nLegacy body\n",
+    )
+    .unwrap();
+    let db = fixture.root.join("orbit.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("DELETE FROM friction_import_state", [])
+        .unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT COUNT(*) FROM friction_records", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows, 0, "the legacy report must not be imported yet");
+    drop(conn);
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o444)).unwrap();
+    if std::fs::OpenOptions::new().write(true).open(&db).is_ok() {
+        // Permissions are not enforced here (for example, as root).
+        return;
+    }
+
+    for format in ["--json", "--format=ndjson"] {
+        let output = fixture
+            .command(&["friction", "list", "--scope", "shared", format])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("incomplete friction coverage"),
+            "{format}: the partial read must say so outside stdout: \
+             stdout={} stderr={stderr}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains("incomplete friction coverage"),
+            "{format}: the notice must not corrupt machine output"
+        );
+    }
+
+    // A writable read imports the corpus, so the bare array stays compatible.
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let listed = fixture.json(&["friction", "list", "--json"]);
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    let output = fixture
+        .command(&["friction", "list", "--scope", "shared", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("incomplete friction coverage"),
+        "an imported corpus is complete"
+    );
+}
+
 #[test]
 fn friction_clear_semantics_and_replica_admission() {
     for (name, check) in [
@@ -1090,6 +1154,11 @@ fn friction_clear_semantics_and_replica_admission() {
         (
             "replica_closes_legacy_local_frictions_with_audit_without_owner_mutations",
             replica_closes_legacy_local_frictions_with_audit_without_owner_mutations as fn(),
+        ),
+        #[cfg(unix)]
+        (
+            "friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr",
+            friction_list_machine_output_surfaces_incomplete_legacy_coverage_on_stderr as fn(),
         ),
         (
             "friction_list_defaults_to_unresolved_newest_first_and_labels_plain_columns_on_request",

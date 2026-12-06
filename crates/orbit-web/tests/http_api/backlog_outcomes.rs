@@ -1189,7 +1189,7 @@ fn append_terminal_comment(fixture: &Fixture, id: &str) {
         ),
     )
     .unwrap();
-    fixture_store::compose::workspace_coordinated_backends(
+    fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         fixture.runtime.workspace_id().unwrap(),
         fixture.runtime.sqlite_store().unwrap(),

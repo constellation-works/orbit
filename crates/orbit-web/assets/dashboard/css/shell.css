@@ -965,8 +965,8 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     grid-template-areas: "top" "main" "bottom";
   }
   .shell > .rail { display: none; }
-  /* Header controls draw 34px inside a 44px touch target (STD-07 R6, R40):
-     the band is the transparent overhang above and below the drawn frame. */
+  /* Header actions and theme controls draw 34px inside a 44px touch target
+     (STD-07 R6, R40); the scope selects keep their compact 30px frame. */
   .topbar {
     --phone-control: 34px;
     --phone-band: calc((44px - var(--phone-control)) / 2);
@@ -982,34 +982,18 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-scope :is(.rail-host, .rail-workspace) { flex: 0 1 auto; min-width: 0; margin: 0; }
   .phone-scope .rail-workspace.single-workspace { display: flex; }
   .phone-scope .rail-scope-label, .phone-scope .host-picker-control > .badge { display: none; }
-  /* A select cannot take a pseudo-element, so its 44px box is the touch target
-     and its top and bottom band is transparent; the frame is an inset shadow
-     on the 34px inner edge. The text is the scale's 16px (--text-lg): Chrome
-     draws the option list at the select's size, and iOS Safari zooms a focused
-     field below 16px (STD-07 R8). */
+  /* Keep both scope selects at the compact 30px topbar size on phones. This
+     brings back iOS Safari's focus zoom below 16px; the operator chose the
+     consistent compact sizing. */
   .phone-scope .workspace-select,
   .phone-scope .host-picker-control .host-select {
-    box-sizing: border-box;
     width: auto;
     max-width: 100%;
-    height: 44px;
-    font-size: var(--text-lg);
-    border-width: var(--phone-band) 0;
-    border-color: transparent;
-    border-radius: var(--radius-2xs) / calc(var(--radius-2xs) + var(--phone-band));
-    background-clip: padding-box;
-    box-shadow: inset 0 0 0 1px var(--border);
+    height: 30px;
+    padding: 0 var(--space-8);
     text-overflow: ellipsis;
   }
   .phone-scope .host-picker-control .host-select { flex: 0 1 auto; }
-  .phone-scope .workspace-select:hover,
-  .phone-scope .workspace-select:focus { border-color: transparent; box-shadow: inset 0 0 0 1px var(--accent); }
-  .phone-scope .workspace-select:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
-  .phone-scope .workspace-select.scope-ignored:not(:focus-visible) {
-    box-shadow: none;
-    outline: 1px dashed var(--border);
-    outline-offset: calc(-1 * var(--phone-band));
-  }
   .phone-scope .workspace-scope-note.is-inactive { display: none; }
   .phone-scope .workspace-scope-note:not(.is-inactive) {
     position: absolute;
@@ -1055,6 +1039,13 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
     content: "";
     position: absolute;
     inset: calc(-1 * var(--phone-band)) -3px;
+  }
+  /* Search open/close keep their 1px frame, so their padding box is 2px
+     shorter than the 34px frame; one extra bleed pixel per side restores the
+     same 44px hitbox the borderless controls get from the band alone. The
+     :is() keeps the IDs so this outranks the shared rule above. */
+  .topbar :is(#phone-search-open, #phone-search-close)::before {
+    inset: calc(-1 * var(--phone-band) - 1px) -3px;
   }
   .topbar #task-create-open > span { display: none; }
   .topbar :is(button, a):focus-visible { outline-offset: -2px; }

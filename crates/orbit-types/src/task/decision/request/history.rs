@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::binding::{self, DecisionBinding};
-use super::gates::DecisionGate;
+use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate};
 use super::model::{
     DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
     DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
@@ -13,7 +13,11 @@ use super::model::{
     PRECEDENT_ACTOR,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
-use crate::workflow::resident_authority_revision;
+use crate::workflow::{
+    CONSENSUS_CALL_APPROVAL_TTL_HOURS, CONSENSUS_PEER_ACTOR, CONSENSUS_READER_TIMEOUT_HOURS,
+    CONSENSUS_VERDICT_EVENT, ConsensusCallState, ConsensusVerdict, RESIDENT_ACTION_EVENT,
+    ResidentActionPhase, ResidentActionRow, resident_authority_revision, resident_control_ended,
+};
 
 /// Note body of a [`DECISION_REOPENED_EVENT`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,13 +58,35 @@ pub fn decision_requests_from_history(
     // answer. Anything else leaves the latest of the two in place.
     let mut folded: std::collections::BTreeMap<String, (DecisionResolution, bool)> =
         std::collections::BTreeMap::new();
+    let mut verdicts: BTreeMap<String, Vec<ConsensusVerdict>> = BTreeMap::new();
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
     let mut last_close = None;
+    let mut actions_by_key: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
     for entry in history {
+        if entry.event == CONSENSUS_VERDICT_EVENT
+            && entry.by == CONSENSUS_PEER_ACTOR
+            && let Some(verdict) = entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<ConsensusVerdict>(note).ok())
+        {
+            verdicts
+                .entry(verdict.request_id.clone())
+                .or_default()
+                .push(verdict);
+        }
         if entry.to_status.is_some_and(TaskStatus::is_terminal) {
             last_close = Some(entry.at);
+        }
+        if entry.event == RESIDENT_ACTION_EVENT
+            && let Some(row) = entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<ResidentActionRow>(note).ok())
+        {
+            actions_by_key.insert(row.key.clone(), row);
         }
         if entry.event == DECISION_WITHDRAWN_EVENT
             && let Some(id) = entry.note.as_deref()
@@ -152,6 +178,20 @@ pub fn decision_requests_from_history(
         .map(|entry| entry.at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
     let current_candidate = binding::current_candidate_identity(history);
     let authority_revision = resident_authority_revision(history);
+    let mandate_ended = matches!(
+        task.status,
+        TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
+    ) || resident_control_ended(history);
+    let mut consensus_actions: BTreeMap<String, ResidentActionRow> = BTreeMap::new();
+    for row in actions_by_key.into_values() {
+        if let Some(request_id) = row
+            .consensus
+            .as_ref()
+            .and_then(|consensus| consensus.request_id.as_deref())
+        {
+            consensus_actions.insert(request_id.to_string(), row);
+        }
+    }
     let binding_current = |request: &DecisionRequest| {
         request.task_id == task.id
             && match &request.binding {
@@ -198,6 +238,12 @@ pub fn decision_requests_from_history(
                     task.status,
                     TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
                 ),
+                // A held resident call stays open while its mandate is active
+                // and its authority revision still matches.
+                DecisionBinding::ConsensusCall {
+                    authority_revision: bound_revision,
+                    ..
+                } => *bound_revision == authority_revision && !mandate_ended,
             }
     };
     let mut requests: Vec<DecisionRequest> = history
@@ -215,6 +261,7 @@ pub fn decision_requests_from_history(
                 | DecisionGate::ResidentAuthority
                 | DecisionGate::ScriptGrant
                 | DecisionGate::PluginRequest
+                | DecisionGate::ConsensusCall
         )
     };
     // A script grant request is superseded by any later script grant request
@@ -249,9 +296,23 @@ pub fn decision_requests_from_history(
         }
     }
     for (index, request) in requests.iter_mut().enumerate() {
+        if let Some(call) = request.consensus_call.as_deref_mut() {
+            call.verdicts = verdicts.remove(&request.id).unwrap_or_default();
+            if call.route.reader.is_some()
+                && now - request.raised_at
+                    >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
+            {
+                call.route.to_operator = true;
+            }
+        }
         if let Some((resolution, reopened)) = folded.get(&request.id) {
             if *reopened {
                 request.resolution = None;
+                if resolution.answered_by == CONSENSUS_PEER_ACTOR
+                    && let Some(call) = request.consensus_call.as_deref_mut()
+                {
+                    call.route.to_operator = true;
+                }
             } else {
                 request.state = DecisionRequestState::Answered;
                 let mut resolution = resolution.clone();
@@ -264,10 +325,24 @@ pub fn decision_requests_from_history(
                     );
                 }
                 request.resolution = Some(resolution);
+                derive_consensus_call_state(
+                    request,
+                    consensus_actions.get(&request.id),
+                    authority_revision,
+                    mandate_ended,
+                    now,
+                );
                 continue;
             }
         } else if request.resolution.is_some() || request.state == DecisionRequestState::Answered {
             request.state = DecisionRequestState::Answered;
+            derive_consensus_call_state(
+                request,
+                consensus_actions.get(&request.id),
+                authority_revision,
+                mandate_ended,
+                now,
+            );
             continue;
         }
         if withdrawn.contains(request.id.as_str())
@@ -294,8 +369,107 @@ pub fn decision_requests_from_history(
         } else {
             request.state = DecisionRequestState::Open;
         }
+        derive_consensus_call_state(
+            request,
+            consensus_actions.get(&request.id),
+            authority_revision,
+            mandate_ended,
+            now,
+        );
     }
     requests
+}
+
+/// Derive the consensus-call lifecycle state (`open`, `to_operator`,
+/// `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from the folded
+/// decision request, its linked action-ledger row, the mandate's current
+/// authority revision and liveness, and `now`.
+fn derive_consensus_call_state(
+    request: &mut DecisionRequest,
+    action: Option<&ResidentActionRow>,
+    authority_revision: u64,
+    mandate_ended: bool,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    if request.gate != DecisionGate::ConsensusCall {
+        return;
+    }
+    let Some(call) = request.consensus_call.as_deref_mut() else {
+        return;
+    };
+    call.approval_expires_at = None;
+    call.action_key = action.map(|row| row.key.clone());
+    call.lapse_reason = None;
+    match request.state {
+        DecisionRequestState::Open => {
+            call.state = if call.route.to_operator {
+                ConsensusCallState::ToOperator
+            } else {
+                ConsensusCallState::Open
+            };
+        }
+        DecisionRequestState::Expired => {
+            call.state = ConsensusCallState::Lapsed;
+            call.lapse_reason = Some("request expired before settlement".to_string());
+        }
+        DecisionRequestState::Superseded => {
+            call.state = ConsensusCallState::Lapsed;
+            call.lapse_reason = Some(if mandate_ended {
+                "requesting mandate ended".to_string()
+            } else if call.bindings.authority_revision != authority_revision {
+                "authority revision changed".to_string()
+            } else {
+                "request binding no longer holds".to_string()
+            });
+        }
+        DecisionRequestState::Answered => {
+            let Some(resolution) = request.resolution.as_ref() else {
+                call.state = ConsensusCallState::Lapsed;
+                call.lapse_reason = Some("missing resolution".to_string());
+                return;
+            };
+            if resolution.answer_id == CONSENSUS_CALL_DECLINE {
+                call.state = ConsensusCallState::Declined;
+                return;
+            }
+            if resolution.answer_id != CONSENSUS_CALL_APPROVE {
+                call.state = ConsensusCallState::Lapsed;
+                call.lapse_reason = Some("unknown consensus answer".to_string());
+                return;
+            }
+            let expires_at =
+                resolution.answered_at + chrono::Duration::hours(CONSENSUS_CALL_APPROVAL_TTL_HOURS);
+            call.approval_expires_at = Some(expires_at);
+            if let Some(row) = action {
+                match row.phase {
+                    ResidentActionPhase::Ok | ResidentActionPhase::AlreadyDone => {
+                        call.state = ConsensusCallState::Executed;
+                    }
+                    ResidentActionPhase::Started => {
+                        call.state = ConsensusCallState::InDoubt;
+                    }
+                    ResidentActionPhase::Failed | ResidentActionPhase::Refused => {
+                        call.state = ConsensusCallState::Lapsed;
+                        call.lapse_reason =
+                            Some("the approved call failed or was refused when it ran".to_string());
+                    }
+                }
+                return;
+            }
+            if mandate_ended {
+                call.state = ConsensusCallState::Lapsed;
+                call.lapse_reason = Some("requesting mandate ended".to_string());
+            } else if call.bindings.authority_revision != authority_revision {
+                call.state = ConsensusCallState::Lapsed;
+                call.lapse_reason = Some("authority revision changed".to_string());
+            } else if now >= expires_at {
+                call.state = ConsensusCallState::Lapsed;
+                call.lapse_reason = Some("approval unused for 6 hours".to_string());
+            } else {
+                call.state = ConsensusCallState::Approved;
+            }
+        }
+    }
 }
 
 /// Fold a plugin request's apply outcome into its `apply` block: the first

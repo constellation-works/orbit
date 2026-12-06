@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "Task/Reservation Commit Boundary"
-last_validated: 2026-11-01
+last_validated: 2026-12-05
 ---
 # Task/Reservation Commit Boundary
 
@@ -14,8 +14,15 @@ its reservation in the host store database. Anything that must publish all of th
 independently committed writes, and cannot roll an already-published `task.yaml` back. The
 boundary makes the decision in one place and replays everything else from it.
 
-Implementation: `crates/orbit-store/src/boundary/coordination/` (protocol, serialization,
-recovery) over `crates/orbit-store/src/boundary/journal/` (the SQL).
+Implementation: `crates/orbit-store/src/boundary/` (protocol, serialization, recovery), with
+the execution-claim rules in `crates/orbit-store/src/claim/`, over `crates/orbit-store/src/repository/task_commit_journal.rs`, `task_coordination.rs` and `executor_census.rs` (the SQL). Bundle storage, registry bindings and index selection live in
+`crates/orbit-store/src/repository/task_bundle/`. The bundle file format lives in
+`crates/orbit-store/src/driver/file/task_bundle/`. Claimed and ordinary artifact writes share the
+evidence helpers in `crates/orbit-store/src/claim/lifecycle/evidence.rs`. Bulk task import, restore and
+reindex live in `crates/orbit-store/src/migrate/task/`. The task record as a caller holds it,
+`TaskV2Store` with its document, history, artifact and reservation repositories, lives in
+`crates/orbit-store/src/task/` above the boundary; the reservation SQL stays in
+`crates/orbit-store/src/repository/task_reservation/`.
 
 ## The two mechanisms
 
@@ -60,12 +67,31 @@ timeout. A changed journal is still written through ordinary sections.
 
 Display reads take no section at all. The dashboard board and task detail, readiness (and the
 fleet drains rows built from it), Jobs title labels and resource profiles' `no-diff-expected`
-lookup read through the `TaskV2Store::observe_*` methods (`boundary/v2/observation.rs`). Those
+lookup read through the `TaskV2Store::observe_*` methods (`task/observation.rs`). Those
 answer from the settled snapshot: the generated index validated without persisting proofs, settled
-envelopes and bundles, and registry projections. They never settle a pending commit or repair the
-index, so a held writer cannot stall them. A bundle a writer holds in flight reads as absent,
-and a stale index row is read from its envelope. A task detail or board page that the snapshot
-cannot serve, such as a bundle whose interrupted commit awaits replay, falls back to the
+envelopes and bundles, and registry projections. They never settle a pending commit, repair the
+index or enter the commit boundary, so no partition section can stall them. A read they make can
+still wait on the lock of the task's own bundle, and the two kinds of read differ in whether they
+take it:
+
+- **Metadata-only observation** selects candidates from index rows and envelopes. An envelope read
+  holds no bundle lock: a bundle whose envelope a live writer is rewriting reads as absent, and a
+  coordinated commit's decided envelope can supply a row while its apply still runs, so the listed
+  status can already be the decided one. A stale index row is the exception. It is read from its
+  settled bundle under that bundle's shared lock, so it waits as full hydration does. An
+  `EnvelopeOnly` page is built from the envelope alone, with no comments, history, artifacts or
+  body documents.
+- **Full bundle hydration** (a full row or task detail) reads the whole bundle under its shared
+  per-bundle lock, unless a freshness stamp serves a remembered row. A writer holding that
+  bundle's lock delays the read, including the whole apply of a commit that selection chose by
+  its decided envelope. An apply does not hold the partition boundary, so that wait is confined to
+  reads of that one task's bundle: other tasks' reads, and partition sections that do not read it,
+  proceed.
+
+Three mechanisms stay distinct. The per-bundle read lock is taken by full reads, by stale-row
+reads and by writers on that bundle. The partition boundary is never entered by observation. The
+coordinated fallback settles what the snapshot cannot serve: a bundle whose interrupted commit
+awaits replay is refused by observation, and a task detail or board page then takes the
 coordinated read, which settles it. Admission and task mutation keep their coordinated reads.
 Nothing observed may feed a decision that admits or writes.
 
@@ -152,7 +178,7 @@ dead lease guards.
 Compose the participants together so every instance shares the same locks and decision journal:
 
 ```rust
-let backends = orbit_store::compose::workspace_coordinated_backends(registry, partition_id, store)?;
+let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(registry, partition_id, store)?;
 let boundary = backends.commit_boundary.clone(); // task + reservation backends share it
 ```
 
@@ -188,6 +214,20 @@ a commit under an identity that already exists is refused by the database rather
 duplicated, and `TaskCommitBoundary::coordination_rows` reads them back after recovery settles.
 The boundary stores `payload_json` without interpreting it: receipt schema, claim phases,
 replay semantics, and retention belong to the caller, not here.
+
+Call execution-claim rules through `backends.task.coordination`. This
+`TaskCoordination` holds the partition's `Arc<TaskCommitBoundary>` and uses
+its sections, record operations and commit. Ordinary task and reservation
+writers consult the same rules inside their existing sections.
+
+Opening a boundary installs `CommitChecks` from the claim unit before any
+journal recovery. The commit calls the unscoped-write guard inside admission.
+It prepares evidence under the bundle lock, asks for the overlap notice that
+goes into the deciding SQLite transaction, and stamps failure receipts inside
+that transaction. Deferred apply and crash replay record lease overlaps and
+apply the evidence from the persisted intent. The checks borrow the boundary
+running the operation, so opening a partition can replay before returning its
+first shared handle.
 
 Internal claim lifecycle uses the same boundary. `ClaimInvocation` is supplied by trusted
 runtime code, never deserialized from tool input. Current claim, machine, immutable bound run,

@@ -102,7 +102,7 @@ fn enable(fixture: &Fixture) {
         NS,
         &PluginEnableOptions {
             grants: vec!["unsandboxed".into()],
-            force: false,
+            ..Default::default()
         },
     )
     .unwrap();

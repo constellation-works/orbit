@@ -14,22 +14,36 @@ use super::probe::RulesetScope;
 use crate::runner::ExecRequest;
 
 const ACCESS_FS_EXECUTE: u64 = 1 << 0;
+
 const ACCESS_FS_WRITE_FILE: u64 = 1 << 1;
+
 const ACCESS_FS_READ_FILE: u64 = 1 << 2;
+
 const ACCESS_FS_READ_DIR: u64 = 1 << 3;
+
 const ACCESS_FS_REMOVE_DIR: u64 = 1 << 4;
+
 const ACCESS_FS_REMOVE_FILE: u64 = 1 << 5;
+
 const ACCESS_FS_MAKE_CHAR: u64 = 1 << 6;
+
 const ACCESS_FS_MAKE_DIR: u64 = 1 << 7;
+
 const ACCESS_FS_MAKE_REG: u64 = 1 << 8;
+
 const ACCESS_FS_MAKE_SOCK: u64 = 1 << 9;
+
 const ACCESS_FS_MAKE_FIFO: u64 = 1 << 10;
+
 const ACCESS_FS_MAKE_BLOCK: u64 = 1 << 11;
+
 const ACCESS_FS_MAKE_SYM: u64 = 1 << 12;
+
 /// Moving or linking a file into a different directory. Landlock refuses a
 /// reparent that would give the file more access at its destination, which is
 /// what keeps a denied file from being relocated into a readable directory.
 const ACCESS_FS_REFER: u64 = 1 << 13;
+
 /// ABI 3: `truncate(2)` and `O_TRUNC` on an already-granted file.
 const ACCESS_FS_TRUNCATE: u64 = 1 << 14;
 
@@ -54,10 +68,13 @@ const HANDLED_FS_WRITE_ACCESS: u64 = ACCESS_FS_WRITE_FILE
 /// ABI 4: TCP bind and connect. Handling both with no port rule refuses every
 /// TCP endpoint, which is how `network: none` is held at the kernel.
 const ACCESS_NET_BIND_TCP: u64 = 1 << 0;
+
 const ACCESS_NET_CONNECT_TCP: u64 = 1 << 1;
 
 const LANDLOCK_CREATE_RULESET_VERSION: u32 = 1 << 0;
+
 const LANDLOCK_RULE_PATH_BENEATH: u32 = 1;
+
 const LANDLOCK_RULE_NET_PORT: u32 = 2;
 
 /// `struct landlock_ruleset_attr` as of ABI 4. A kernel that predates the

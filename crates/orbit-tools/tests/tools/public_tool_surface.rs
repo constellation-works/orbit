@@ -39,7 +39,6 @@ const INACTIVE_TOOL_NAMES: &[&str] = &[
     "orbit.workspace.claim.acquire",
     "orbit.workspace.claim.release",
     "orbit.workspace.claim.show",
-    "orbit.friction.stats",
     // Admin/destructive ops — CLI path retains them, agent MCP surface does
     // not expose them.
     "orbit.task.delete",
@@ -451,7 +450,7 @@ fn friction_surface_supports_artifact_triage() {
     }
 
     // Listing (agents use `orbit.search` with `kind: friction`), single-record
-    // reads, the tag taxonomy, destructive resolution, aggregate stats, and the
+    // reads, the tag taxonomy, destructive resolution, and the
     // CLI spelling of a move remain CLI / dashboard only [ORB-10798].
     for cli_only in [
         "orbit.friction.list",
@@ -459,7 +458,6 @@ fn friction_surface_supports_artifact_triage() {
         "orbit.friction.show",
         "orbit.friction.tags",
         "orbit.friction.resolve",
-        "orbit.friction.stats",
     ] {
         assert!(
             !active.contains(cli_only),
@@ -470,6 +468,16 @@ fn friction_surface_supports_artifact_triage() {
             "{cli_only} must remain reachable via `runtime.run_tool`"
         );
     }
+
+    let friction = tool_family("orbit.friction").expect("friction tool family");
+    assert!(
+        friction
+            .actions
+            .iter()
+            .any(|action| action.operation == "orbit.friction.stats")
+    );
+    assert!(registry.is_active("orbit.friction.stats"));
+    assert!(!all.contains("orbit.friction.stats"));
 }
 
 #[test]

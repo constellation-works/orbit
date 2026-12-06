@@ -19,7 +19,7 @@ use orbit_core::app::workspace::{
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::with_auto_task_manifest_read_hook;
-use orbit_store::compose::auto_task::cursor_state_path;
+use orbit_store::cursor_state_path;
 use orbit_types::workflow::AutoTaskSchedule;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -800,9 +800,9 @@ fn blocked_task_triage_is_not_seeded_and_an_unedited_earlier_copy_is_retired_by_
     assert!(!catalog.join("blocked_task_triage.yaml").exists());
 }
 
-/// A retired shipped cron routine can target a job that still ships.
+/// Sync retires the old default while preserving operator-authored schedules.
 #[test]
-fn unmanifested_crew_memory_dream_retires_without_retiring_its_job() {
+fn unmanifested_crew_memory_dream_retires_with_its_job() {
     use orbit_engine::activity_job::V2JobCatalog;
 
     let dir = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
@@ -866,8 +866,8 @@ fn unmanifested_crew_memory_dream_retires_without_retiring_its_job() {
     jobs.load_dir_prefer_existing_best_effort(&global.join("resources/jobs"))
         .expect("load shipped jobs");
     assert!(
-        jobs.get("crew_memory_dream_pipeline").is_some(),
-        "job resolves"
+        jobs.get("crew_memory_dream_pipeline").is_none(),
+        "retired job still registered"
     );
 }
 

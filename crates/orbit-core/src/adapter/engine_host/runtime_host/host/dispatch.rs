@@ -134,9 +134,8 @@ impl Dispatch for EngineHost<'_> {
         run_id: &str,
         activity_name: &str,
         input: &Value,
-        model: Option<&str>,
     ) -> Result<Vec<ExperimentActivityOverlay>, DispatchError> {
-        agent::experiment_overlays_for_activity(self.runtime, run_id, activity_name, input, model)
+        agent::experiment_overlays_for_activity(self.runtime, run_id, activity_name, input)
     }
 
     fn acquire_deferred_footprint(
@@ -152,7 +151,11 @@ impl Dispatch for EngineHost<'_> {
     }
 
     fn record_resident_continuity_rebuilt(&self, run_id: &str) -> Result<(), OrbitError> {
-        resident::record_resident_continuity_rebuilt_for_run(self.runtime, run_id)
+        resident::record_resident_cycle_event_for_run(
+            self.runtime,
+            run_id,
+            resident::ResidentCycleEvent::ContinuityRebuilt,
+        )
     }
 
     fn steering_gate(

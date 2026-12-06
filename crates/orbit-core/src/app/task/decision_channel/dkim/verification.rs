@@ -1,6 +1,6 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
@@ -131,7 +131,7 @@ fn verify_one(
 fn public_key_from_records(
     records: &[String],
     lookup_name: &str,
-) -> Result<RsaPublicKey, DkimVerifyError> {
+) -> Result<PublicKey, DkimVerifyError> {
     for record in records {
         let tags = message::parse_tags(record);
         let Some(key_data) = tags.get("p") else {
@@ -153,8 +153,8 @@ fn public_key_from_records(
         if der.is_empty() {
             return Err(failed("the DKIM key at the selector is revoked (empty p=)"));
         }
-        return RsaPublicKey::from_public_key_der(&der)
-            .or_else(|_| RsaPublicKey::from_pkcs1_der(&der))
+        return PublicKey::from_public_key_der(&der)
+            .or_else(|_| PublicKey::from_pkcs1_der(&der))
             .map_err(|error| failed(format!("the DKIM public key is unreadable: {error}")));
     }
     Err(failed(format!(

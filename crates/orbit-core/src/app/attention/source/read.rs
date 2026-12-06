@@ -16,7 +16,7 @@ use super::held_ready::{DependencyReadiness, held_ready_item};
 use super::provider_limit_wait::read_provider_limit_waits;
 use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
-use super::{AttentionCandidates, AttentionSourceContext, SharedOpenTasks, item};
+use super::{AttentionCandidates, AttentionSourceContext, ProviderRead, SharedOpenTasks, item};
 use crate::OrbitRuntime;
 use crate::app::attention::ATTENTION_SOURCE_TIMEOUT_SECONDS;
 use crate::app::attention::notice_source::{
@@ -71,6 +71,7 @@ pub(in super::super) fn read_attention_sources(
     filter: &AttentionFilter,
     now: DateTime<Utc>,
     open_tasks: &SharedOpenTasks,
+    provider_read: ProviderRead,
 ) -> Result<AttentionCandidates, OrbitError> {
     let mut result = AttentionCandidates {
         items: vec![],
@@ -87,7 +88,9 @@ pub(in super::super) fn read_attention_sources(
     if read_non_task_and_guard_sources(&context, open_tasks, &mut result).is_break() {
         return Ok(result);
     }
-    let Some(candidates) = prepare_task_candidates(&context, open_tasks, &mut result)? else {
+    let Some(candidates) =
+        prepare_task_candidates(&context, open_tasks, provider_read, &mut result)?
+    else {
         return Ok(result);
     };
     derive_task_attention_items(
@@ -302,6 +305,7 @@ fn read_friction_untriaged(context: &AttentionSourceContext<'_>, result: &mut At
 fn prepare_task_candidates<'a>(
     context: &AttentionSourceContext<'_>,
     open_tasks: &'a SharedOpenTasks,
+    provider_read: ProviderRead,
     result: &mut AttentionCandidates,
 ) -> Result<Option<PreparedTaskCandidates<'a>>, OrbitError> {
     use AttentionKind as K;
@@ -342,7 +346,7 @@ fn prepare_task_candidates<'a>(
         .timings
         .insert("task_index".into(), started.elapsed().as_micros());
     if filter.selected(K::ReviewDeliveryStalled) {
-        read_stalled_reviews(context, tasks, result);
+        read_stalled_reviews(context, tasks, provider_read, result);
     }
     if filter.selected(K::ProviderLimitWait) {
         read_provider_limit_waits(context, tasks, result);
@@ -516,7 +520,7 @@ fn derive_task_attention_items(
             let started = Instant::now();
             for request in requests
                 .iter()
-                .filter(|request| !folded.contains(&request.id))
+                .filter(|request| request.awaits_operator() && !folded.contains(&request.id))
             {
                 let item = subject.item_for(
                     K::DecisionOpen,

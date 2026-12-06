@@ -1,6 +1,7 @@
 //! [ORB-24075] A final-recovery requeue applies the source identity the next
 //! run's candidate resume applies, so it never admits a successor that fails
 //! there, and every identity refusal names its predicate.
+
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
 

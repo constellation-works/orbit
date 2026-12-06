@@ -29,6 +29,7 @@ use super::*;
 
 /// A crew every runtime's default registry resolves.
 pub(super) const REVIEW_CREW: &str = "sol";
+
 const REPOSITORY: &str = "owner/repository";
 
 pub(super) fn before_pr_owner(crew: &str) -> String {

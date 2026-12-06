@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::isolated_cli_fixture::Fixture;
 
 const SETTINGS_FILE: &str = ".orbit-auto-task-settings.json";
+
 const MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
 const RUN_FAILURE: &str = "run-failure-patterns";

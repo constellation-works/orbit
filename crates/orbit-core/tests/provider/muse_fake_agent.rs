@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used)]
+
 // [ORB-16577] Deterministic end-to-end coverage for the Muse Code executor.
 // The fake `muse` binary exercises Orbit's real runtime, runner, prompt-file
 // transport, JSONL adapter, and shipped executor asset without network access
@@ -27,10 +28,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const PROMPT_SECRET: &str = "muse-tenant-42-authorization-bearer-zzz";
+
 /// The Orbit envelope as it appears inside a JSON string value.
 const SUCCESS_ENVELOPE: &str =
     r#"{\"schemaVersion\":1,\"status\":\"success\",\"result\":{\"edited\":true},\"error\":null}"#;
+
 const MODEL: &str = "muse-spark-1.3";
+
 const FAKE_API_KEY: &str = "fixture-meta-api-key";
 
 /// The static headless argv the shipped asset must render, in order.

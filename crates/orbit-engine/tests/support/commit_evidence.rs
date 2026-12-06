@@ -1,8 +1,12 @@
 //! Shared in-memory host and report fixtures for commit-verifier scenarios.
 
+use chrono::Utc;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::test_support::impl_test_host;
-use orbit_types::task::{Task, TaskArtifact, TaskComment, TaskPriority, TaskStatus};
+use orbit_types::task::{
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task, TaskArtifact,
+    TaskComment, TaskDecision, TaskHistoryEntry, TaskPriority, TaskStatus,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,6 +21,7 @@ pub(super) struct VerifierHost {
     pub(super) artifacts: Mutex<BTreeMap<String, Vec<TaskArtifact>>>,
     pub(super) worker: Option<orbit_types::tool::WorkerInvocation>,
     pub(super) state: Mutex<Option<orbit_types::workflow::PipelineState>>,
+    pub(super) history: Mutex<Vec<(String, TaskHistoryEntry)>>,
     pub(super) unknown_artifact_read: Mutex<Option<(String, usize)>>,
     pub(super) bulk_reads: Mutex<usize>,
     pr_config: Mutex<orbit_engine::PrConfig>,
@@ -34,6 +39,7 @@ impl VerifierHost {
             artifacts: Mutex::default(),
             worker: None,
             state: Mutex::default(),
+            history: Mutex::default(),
             unknown_artifact_read: Mutex::default(),
             bulk_reads: Mutex::default(),
             pr_config: Mutex::default(),
@@ -103,6 +109,71 @@ impl_test_host! {
                 .get(task_id)
                 .cloned()
                 .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))
+        }
+
+        fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+            Ok(self
+                .history
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(id, _)| id == task_id)
+                .map(|(_, entry)| entry.clone())
+                .collect())
+        }
+
+        /// Mirrors the owner host: exact `file:` selectors for uncovered paths
+        /// plus one provenance entry. A claimed leaf widens nothing.
+        fn widen_task_context_files(
+            &self,
+            task_id: &str,
+            run_id: &str,
+            step: ContextWideningStep,
+            activity: &str,
+            paths: &[String],
+        ) -> Result<Vec<String>, OrbitError> {
+            if self.worker.is_some() {
+                return Ok(Vec::new());
+            }
+            let mut tasks = self.tasks.lock().unwrap();
+            let task = tasks
+                .get_mut(task_id)
+                .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))?;
+            let mut added = Vec::new();
+            for path in paths {
+                let relative = path.strip_prefix("./").unwrap_or(path.as_str());
+                if relative.is_empty() {
+                    continue;
+                }
+                let selector = format!("file:{relative}");
+                if added.contains(&selector)
+                    || task
+                        .context_files
+                        .iter()
+                        .any(|existing| orbit_common::fs::selector::overlaps(existing, &selector))
+                {
+                    continue;
+                }
+                added.push(selector);
+            }
+            if added.is_empty() {
+                return Ok(added);
+            }
+            task.context_files.extend(added.iter().cloned());
+            let widening = ContextFilesWidening {
+                run_id: run_id.to_string(),
+                step,
+                activity: activity.to_string(),
+                selectors: added.clone(),
+            };
+            let note = serde_json::to_string(&widening).expect("widening note is JSON");
+            self.history.lock().unwrap().push((
+                task_id.to_string(),
+                TaskHistoryEntry::new(Utc::now(), "system", CONTEXT_FILES_WIDENED_EVENT)
+                    .with_note(Some(note))
+                    .with_decision(Some(TaskDecision::ContextFilesWidened(widening))),
+            ));
+            Ok(added)
         }
 
         fn get_task_comments(&self, task_id: &str) -> Result<Vec<TaskComment>, OrbitError> {

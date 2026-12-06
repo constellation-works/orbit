@@ -2,8 +2,8 @@
 title: Scheduled Tasks — Overview
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
-last_validated: 2026-11-14
+updated_date: 2026-12-06
+last_validated: 2026-12-05
 status: Draft
 stage: shipped
 next: "Consumer calendar and Schedule picker in orbit-office"
@@ -78,8 +78,10 @@ edited and approved as usual, and it is visible and listable by its date.
   a pull drain or the tool surface's ship. The first two report it as waiting
   `scheduled`. The tool surface's ship refuses with `task_scheduled`; an
   operator's CLI or dashboard ship overrides the hold.
-- After `not_before` passes, the next admission pass starts it with no
-  operator action.
+- With no operator action, the next admission pass after `not_before` passes
+  releases the schedule hold. If a host was offline, its first admission pass
+  after returning observes the elapsed time. Dispatch can start the task only
+  when its other admission and readiness requirements pass.
 - `orbit.task.list` with a `not_before` range returns exactly the tasks in
   that range, with the field on every row.
 - Records without the field read and write unchanged.

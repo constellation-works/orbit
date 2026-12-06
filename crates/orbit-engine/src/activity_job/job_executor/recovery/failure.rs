@@ -1,4 +1,5 @@
 //! Terminal failure hook dispatch, preserving the original step error.
+
 use super::*;
 
 /// Invoke the job's terminal failure hook once, preserving the original step

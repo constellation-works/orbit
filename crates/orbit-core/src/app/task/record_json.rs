@@ -66,15 +66,22 @@ fn with_task_show_extras_with_pilot(
         .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
     {
         let open = if observational {
-            task::observe_open_decisions_json_in(
+            task::open_decision_summaries_json(&task::observe_local_task_decision_requests_in(
                 rt,
                 &row.task,
                 &row.history,
                 &row.comments,
                 &row.artifacts,
-            )?
+                chrono::Utc::now(),
+            )?)
         } else {
-            task::open_decisions_json_in(rt, &row.task, &row.history, &row.comments)?
+            task::open_decisions_compact_json(&task::task_decision_requests_in(
+                rt,
+                &row.task,
+                &row.history,
+                &row.comments,
+                chrono::Utc::now(),
+            )?)
         };
         if open.as_array().is_some_and(|items| !items.is_empty()) {
             object.insert("open_decisions".to_string(), open);

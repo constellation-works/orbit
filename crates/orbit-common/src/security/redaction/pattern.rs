@@ -10,7 +10,9 @@ use super::env::redact_sensitive_env_text;
 pub(super) const LITERAL_MARKER: &str = "[REDACTED]";
 
 static DEFAULT_PATTERN_REDACTOR: OnceLock<PatternRedactor> = OnceLock::new();
+
 static ARGV_PATTERN_REDACTOR: OnceLock<PatternRedactor> = OnceLock::new();
+
 static HIGH_CONFIDENCE_SINGLE_TOKEN_PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
 
 // ---------------------------------------------------------------------------

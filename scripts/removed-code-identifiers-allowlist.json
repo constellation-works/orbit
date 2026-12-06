@@ -61,17 +61,17 @@
   },
   {
     "identifier": "crew_memory_events",
-    "doc": "docs/design/crew-memory/2_design.md",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
     "reason": "Names the `crew_memory_events` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
   },
   {
     "identifier": "crew_memory_revisions",
-    "doc": "docs/design/crew-memory/1_overview.md",
+    "doc": "docs/design/_archived/crew-memory/1_overview.md",
     "reason": "Names the `crew_memory_revisions` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
   },
   {
     "identifier": "crew_memory_revisions",
-    "doc": "docs/design/crew-memory/2_design.md",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
     "reason": "Names the `crew_memory_revisions` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
   },
   {
@@ -273,5 +273,155 @@
     "identifier": ".complexity",
     "doc": "docs/design/user-interface/2_design.md",
     "reason": "Names the experiment population complexity data field, not the removed dashboard CSS class."
+  },
+  {
+    "identifier": "observe_open_decisions_json_in",
+    "doc": "docs/design/human-decision-channel/specs/board-decision-eligibility.md",
+    "reason": "Records the board row renderer at the spec's pinned source baseline, before board reads stopped deriving answer eligibility."
+  },
+  {
+    "identifier": "MAX",
+    "doc": "docs/design/owner-failover/2_design.md",
+    "reason": "Rust's u32::MAX is the task ID allocation ceiling, unrelated to the removed memory validator."
+  },
+  {
+    "identifier": "MAX",
+    "doc": "docs/design/task-artifacts/2_design.md",
+    "reason": "Rust's u32::MAX is the task ID allocation ceiling, unrelated to the removed memory validator."
+  },
+  {
+    "identifier": "MAX",
+    "doc": "docs/design/task-artifacts/3_vision.md",
+    "reason": "Rust's u32::MAX is the task ID allocation ceiling, unrelated to the removed memory validator."
+  },
+  {
+    "identifier": "MAX",
+    "doc": "docs/design/task-artifacts/specs/task-bundle-v2.md",
+    "reason": "Rust's u32::MAX is the task ID allocation ceiling, unrelated to the removed memory validator."
+  },
+  {
+    "identifier": "MAX",
+    "doc": "docs/design/task-migration/1_overview.md",
+    "reason": "Rust's u32::MAX is the task ID allocation ceiling, unrelated to the removed memory validator."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "The archived crew-memory design documents the former crew_memory contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "docs/design/_archived/crew-memory/4_decisions.md",
+    "reason": "The archived crew-memory design documents the former crew_memory contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "docs/design/_archived/crew-memory/specs/consolidation.md",
+    "reason": "The archived crew-memory design documents the former crew_memory contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The dependency count describes a named historical source revision."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "docs/runbooks/RB-20-upgrades.md",
+    "reason": "The v87 migration name is retained for upgrade and restore."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
+  },
+  {
+    "identifier": "crew_memory",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "The deprecated crew_memory.enabled key remains recognized during its compatibility window."
+  },
+  {
+    "identifier": "crew_memory_dream",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "The upgrade instructions identify the retired routine by its old name."
+  },
+  {
+    "identifier": "crew_memory_dream",
+    "doc": "docs/design/_archived/crew-memory/1_overview.md",
+    "reason": "The archived crew-memory design documents the former crew_memory_dream contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory_dream",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "The archived crew-memory design documents the former crew_memory_dream contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory_dream",
+    "doc": "docs/design/routines/1_overview.md",
+    "reason": "The upgrade instructions identify the retired routine by its old name."
+  },
+  {
+    "identifier": "crew_memory_dream",
+    "doc": "docs/design/routines/2_design.md",
+    "reason": "The upgrade instructions identify the retired routine by its old name."
+  },
+  {
+    "identifier": "crew_memory_dream",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "The upgrade instructions identify the retired routine by its old name."
+  },
+  {
+    "identifier": "crew_memory_experiment_running",
+    "doc": "docs/design/_archived/crew-memory/4_decisions.md",
+    "reason": "The archived crew-memory design documents the former crew_memory_experiment_running contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory_proposal_board",
+    "doc": "docs/design/_archived/crew-memory/4_decisions.md",
+    "reason": "The archived crew-memory design documents the former crew_memory_proposal_board contract and the decision to retire it."
+  },
+  {
+    "identifier": "crew_memory_space_rows",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "The archived crew-memory design documents the former crew_memory_space_rows contract and the decision to retire it."
+  },
+  {
+    "identifier": "evidence_ids",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "The archived crew-memory design documents the former evidence_ids contract and the decision to retire it."
+  },
+  {
+    "identifier": "evidence_ids",
+    "doc": "docs/design/resident-consensus/2_design.md",
+    "reason": "The resident consensus evidence field is independent of the retired memory evidence pack."
+  },
+  {
+    "identifier": "latest_at",
+    "doc": "docs/design/backlog-forecast/2_design.md",
+    "reason": "The backlog forecast timestamp belongs to its stored report."
+  },
+  {
+    "identifier": "memory_key",
+    "doc": "docs/design/_archived/crew-memory/4_decisions.md",
+    "reason": "The archived crew-memory design documents the former memory_key contract and the decision to retire it."
+  },
+  {
+    "identifier": "memory_strata",
+    "doc": "docs/design/_archived/crew-memory/2_design.md",
+    "reason": "The archived crew-memory design documents the former memory_strata contract and the decision to retire it."
+  },
+  {
+    "identifier": "open_proposals",
+    "doc": "docs/design/resident-orchestrator/specs/evolution-ledger.md",
+    "reason": "The evolution ledger has its own open_proposals field."
+  },
+  {
+    "identifier": "revisions",
+    "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
+    "reason": "The performance protocol records the two benchmark revisions in its evidence."
   }
 ]

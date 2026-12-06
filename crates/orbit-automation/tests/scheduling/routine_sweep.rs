@@ -100,12 +100,15 @@ impl RoutineDispatch for FlakyDispatch {
         }
         self.delegate.submit(dir, job, actor, slot)
     }
+
     fn run_state(&self, dir: &Path, run_id: &str) -> Option<JobRunState> {
         self.delegate.run_state(dir, run_id)
     }
+
     fn run_owner_liveness(&self, dir: &Path, run_id: &str) -> RunOwnerLiveness {
         self.delegate.run_owner_liveness(dir, run_id)
     }
+
     fn host_orbit_build(&self) -> Option<String> {
         Some(self.build.borrow().clone())
     }
@@ -132,12 +135,15 @@ impl RoutineDispatch for InterleavingDispatch {
     fn submit(&self, dir: &Path, job: &str, actor: &str, slot: &str) -> Result<String, OrbitError> {
         self.delegate.submit(dir, job, actor, slot)
     }
+
     fn run_state(&self, dir: &Path, run_id: &str) -> Option<JobRunState> {
         self.delegate.run_state(dir, run_id)
     }
+
     fn run_owner_liveness(&self, dir: &Path, run_id: &str) -> RunOwnerLiveness {
         self.delegate.run_owner_liveness(dir, run_id)
     }
+
     fn host_orbit_build(&self) -> Option<String> {
         if !self.done.get() {
             self.done.set(true);

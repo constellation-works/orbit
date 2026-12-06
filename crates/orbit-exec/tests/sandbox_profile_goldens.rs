@@ -58,11 +58,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_SANDBOX_GOLDENS";
+
 /// Set on the child only: where it writes the rendered cases.
 const OUTPUT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_OUTPUT";
+
 /// Set on the child only: the fixture root, which is also its `HOME` parent.
 const ROOT_ENV: &str = "ORBIT_TEST_SANDBOX_GOLDEN_ROOT";
+
 const CHILD_TEST: &str = "render_compiled_profiles_in_a_pinned_environment";
+
 const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
 
 /// The macOS script profile (`docs/design/script-steps/2_design.md` §3), for a

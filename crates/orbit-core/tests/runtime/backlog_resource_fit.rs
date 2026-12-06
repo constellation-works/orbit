@@ -17,6 +17,7 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 
 const GIB: u64 = 1024 * 1024 * 1024;
+
 /// The fixture host's cores; `admit_cpu_percent` defaults to 90% of them.
 const CPUS: u32 = 4;
 

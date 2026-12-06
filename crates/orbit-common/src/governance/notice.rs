@@ -31,18 +31,21 @@ pub const NOTICE: NounSpec<NoticeVerb> = NounSpec {
 };
 
 const SCOPES: &[EnumValue] = &[EnumValue::plain("workspace"), EnumValue::plain("global")];
+
 const KINDS: &[EnumValue] = &[
     EnumValue::plain("warn"),
     EnumValue::plain("incident"),
     EnumValue::plain("maintenance"),
     EnumValue::plain("info"),
 ];
+
 const STATUSES: &[EnumValue] = &[
     EnumValue::plain("open"),
     EnumValue::plain("closed"),
     EnumValue::plain("expired"),
     EnumValue::plain("all"),
 ];
+
 const AUTHOR_CLASSES: &[EnumValue] = &[
     EnumValue::plain("operator"),
     EnumValue::plain("orchestrator"),
@@ -291,6 +294,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
 
 /// The `limit` a notice list read applies when the call gives none.
 pub const NOTICE_LIST_DEFAULT_LIMIT: usize = 50;
+
 /// The largest `limit` a notice list call accepts; the smallest is 1.
 pub const NOTICE_LIST_MAX_LIMIT: usize = 200;
 

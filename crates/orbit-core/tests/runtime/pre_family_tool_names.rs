@@ -33,7 +33,9 @@ const PLUGIN_V2_MIGRATION_MARKER: &str = "plugin-tool-family-names-v2.migrated";
 const PLUGIN_V3_MIGRATION_MARKER: &str = "plugin-tool-family-names-v3.migrated";
 
 const AUTO_TASK_MIGRATION_MARKER: &str = "auto-task-tool-family-names-v2.migrated";
+
 const MIGRATION_LEDGER: &str = "tool-name-migrations.jsonl";
+
 const MANAGED_MANIFEST: &str = ".orbit-managed-assets.json";
 
 const BOUNDARY_DEFINITION: &str = "\

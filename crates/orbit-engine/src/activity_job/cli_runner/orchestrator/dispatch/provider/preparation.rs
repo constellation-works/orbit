@@ -4,9 +4,7 @@ use orbit_agent::{Agent, AgentConfig};
 use orbit_types::workflow::ExecutorSandboxKind;
 use orbit_types::workflow::activity_job::AgentLoopSpec;
 use orbit_types::workflow::{AGENT_IMPLEMENT_ACTIVITY, PR_CONFLICT_RECOVERY_ACTIVITY};
-use orbit_types::workflow::{
-    CREW_MEMORY_PRECEDENCE_SENTENCE, V2AuditEventKind, render_pilot_notes, render_tag_instructions,
-};
+use orbit_types::workflow::{V2AuditEventKind, render_pilot_notes, render_tag_instructions};
 use serde_json::Value;
 
 use super::super::super::super::argv::{
@@ -54,7 +52,6 @@ pub(super) fn prepare_provider_envelope<'a>(
         notice_instruction,
         notice_posting_instruction,
         source_checkout,
-        experiment_overlays,
         ..
     } = prepared;
     let crate::activity_job::cli_runner::orchestrator::prepare::SourceCheckout {
@@ -175,17 +172,6 @@ pub(super) fn prepare_provider_envelope<'a>(
             activity_name: activity_name.to_string(),
             notes: pilot_notes.records,
         });
-    }
-    // A memory arm's `crew_memory` field is data; this fixed sentence, after
-    // the tag and experiment instructions, says what it is and what wins.
-    if experiment_overlays
-        .iter()
-        .any(|overlay| overlay.memory.is_some())
-    {
-        envelope_spec.instruction.push_str("\n\n");
-        envelope_spec
-            .instruction
-            .push_str(CREW_MEMORY_PRECEDENCE_SENTENCE);
     }
     // Direct dispatches build the recovery input themselves and never pass
     // through bind_recovery_context. Stamp the same host pin onto the

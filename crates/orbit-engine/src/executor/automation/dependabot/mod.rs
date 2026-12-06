@@ -14,6 +14,7 @@ use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
 use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 const OUTCOME_NO_OPEN_ALERTS: &str = "no_open_alerts";
+
 const OUTCOME_OPEN_ALERTS: &str = "open_alerts";
 
 /// Collect the repository and its open Dependabot alerts for a sweep.

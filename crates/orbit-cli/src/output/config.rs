@@ -316,6 +316,33 @@ pub(crate) fn set_payload(key: &str, scope: &str, path: &Path, warnings: &[Strin
     )
 }
 
+pub(crate) fn set_requested_payload(
+    key: &str,
+    scope: &str,
+    path: &Path,
+    request: &orbit_types::task::DecisionRequest,
+    deduplicated: bool,
+) -> Payload {
+    let path = path.to_string_lossy().into_owned();
+    let document = json!({
+        "key": key,
+        "scope": scope,
+        "path": path,
+        "outcome": "requested",
+        "request_id": request.id,
+        "task_id": request.task_id,
+        "deduplicated": deduplicated,
+    });
+    Payload::detail(
+        document,
+        format!(
+            "requested human authorization for {key} ({scope} config: {path}, unchanged)\n\
+             Decision request: {} (task {}) — answer with `orbit decision answer {} grant` or `reject`",
+            request.id, request.task_id, request.id
+        ),
+    )
+}
+
 /// Build the payload for `orbit config keys`.
 pub(crate) fn keys_payload() -> Payload {
     let keys: Vec<_> = CONFIG_KEY_REGISTRY

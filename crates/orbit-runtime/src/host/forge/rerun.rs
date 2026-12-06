@@ -20,6 +20,7 @@ use crate::host::forge as gh;
 // A failed job can be visible before its workflow finishes. Allow the other
 // jobs to settle, but do not hold synchronous recovery indefinitely.
 const WORKFLOW_WAIT_LIMIT: Duration = Duration::from_secs(120);
+
 const WORKFLOW_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[cfg(not(test))]

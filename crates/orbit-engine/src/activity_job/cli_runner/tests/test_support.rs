@@ -61,6 +61,7 @@ pub(in crate::activity_job::cli_runner) struct TestHost {
     /// The first this many refreshes fail; `None` fails every refresh.
     refresh_failing_calls: Option<u32>,
     refresh_calls: AtomicU32,
+    resident_launches: AtomicU32,
 }
 
 impl TestHost {
@@ -78,6 +79,10 @@ impl TestHost {
     ) -> Self {
         self.sandbox = Some(sandbox);
         self
+    }
+
+    pub(in crate::activity_job::cli_runner) fn resident_launches(&self) -> u32 {
+        self.resident_launches.load(Ordering::SeqCst)
     }
 
     pub(in crate::activity_job::cli_runner) fn fail_persistence_refresh(
@@ -146,7 +151,12 @@ impl_test_host! {
 
 impl_test_host! { impl RuntimeHostRunSettings for TestHost {} }
 
-impl_test_host! { impl RunLifecycle for TestHost {} }
+impl_test_host! { impl RunLifecycle for TestHost {
+    fn record_resident_model_launch(&self, _run_id: &str) -> Result<(), OrbitError> {
+        self.resident_launches.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+} }
 
 impl_test_host! {
     impl Recovery for TestHost {

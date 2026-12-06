@@ -12,9 +12,10 @@ use crate::app::automation::{
     AutomationAutoTaskPort, AutomationBoardPort, AutomationNoticePort, AutomationResidentPort,
     AutomationReviewPort,
 };
-use crate::app::crew_memory::CrewMemoryExperimentPort;
 use crate::app::notice::NoticeResidentPort;
-use crate::app::resident::{ResidentActionTicket, ResidentRoutineStatusPort};
+use crate::app::resident::{
+    ResidentActionTicket, ResidentAttentionPort, ResidentRoutineStatusPort,
+};
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
 };
@@ -187,6 +188,19 @@ const _: fn(&codebase::TaskRiskinessModel) -> &dyn TaskRiskinessEstimator = |mod
 /// [`TaskResidentTicket`].
 const _: fn(&ResidentActionTicket) -> &dyn TaskResidentTicket = |ticket| ticket;
 
+/// Binds `resident`'s read-only due-check attention query to `app::attention`.
+pub(crate) struct ResidentAttention<'a>(pub(crate) &'a OrbitRuntime);
+
+impl ResidentAttentionPort for ResidentAttention<'_> {
+    fn resident_due_attention(
+        &self,
+        input: Value,
+        covered_workspaces: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<orbit_types::tool::AttentionItem>, OrbitError> {
+        super::attention::query::ResidentDueAttention(self.0).query(input, covered_workspaces)
+    }
+}
+
 impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
     fn disabled_resident_cycle_routine_name(&self) -> Option<String> {
         self.disabled_cycle_routine_name()
@@ -239,20 +253,3 @@ pub(crate) type TaskCodebase<'a> = codebase::TaskPort<'a>;
 /// Binds `review`'s [`ReviewCandidateSizePort`] to `app::codebase`'s
 /// implementation.
 pub(crate) type ReviewCandidateSize<'a> = codebase::ReviewPort<'a>;
-
-/// Binds crew memory's experiment queries to the experiment app.
-pub(crate) struct CrewMemoryExperiment<'a>(pub(crate) &'a crate::OrbitRuntime);
-
-impl CrewMemoryExperimentPort for CrewMemoryExperiment<'_> {
-    fn running_memory_experiments(&self) -> Result<Vec<String>, orbit_common::OrbitError> {
-        super::experiment::running_memory_experiments(self.0)
-    }
-
-    fn crew_memory_experiment_running(&self) -> bool {
-        super::experiment::crew_memory_experiment_running(self.0)
-    }
-
-    fn task_in_memory_arm(&self, task_id: &str) -> Result<bool, orbit_common::OrbitError> {
-        super::experiment::task_in_memory_arm(self.0, task_id)
-    }
-}

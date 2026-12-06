@@ -14,6 +14,7 @@ use orbit_types::workflow::automation::{DirectLandingRequest, UNATTRIBUTED_NO_LA
 use super::*;
 
 const REPOSITORY: &str = "owner/repository";
+
 const CONSUMER: &str = "landed-review";
 
 fn frictions(owner: &OrbitRuntime) -> FrictionStore {
@@ -106,6 +107,7 @@ fn landing_resolves_named_frictions_and_preserves_prior_resolutions() {
                     tags: vec!["tooling".into()],
                     status,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: Utc::now(),
                 })
                 .unwrap()
@@ -193,6 +195,7 @@ fn landing_retries_failed_prose_targets_with_the_original_delivery_evidence() {
             tags: vec!["tooling".into()],
             status: FrictionStatus::Open,
             during_task: None,
+            applicable_workspace_ids: Vec::new(),
             created_at: Utc::now(),
         })
         .unwrap()

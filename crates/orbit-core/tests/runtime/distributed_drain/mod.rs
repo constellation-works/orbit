@@ -126,8 +126,11 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 const OWNER: &str = "hm_owner";
+
 const FOLLOWER: &str = "hm_follower";
+
 const LEAF_JOB: &str = "task_claimed_pr_pipeline";
+
 const LOCAL_LEAF_JOB: &str = "task_claimed_local_pipeline";
 
 /// These fixtures exercise landing evidence, not elapsed subprocess budgets.

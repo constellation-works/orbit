@@ -487,6 +487,23 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         self.assertIn("Bump: minor → 0.36.0", text)
         self.assertIn("ORB-19214 [detected, untagged]", text)
 
+    def test_same_named_types_in_distinct_files_keep_their_fields_separate(self):
+        first = "crates/orbit-types/src/task/first.rs"
+        second = "crates/orbit-types/src/task/second.rs"
+        source = "#[serde(deny_unknown_fields)]\npub struct Entry {\n    pub id: String,\n%s}\n"
+        self.repo.write(first, source % "")
+        self.repo.write(second, source % "    pub extra: String,\n")
+        self.repo.commit("fixture: two module-local records")
+        self.repo.write(first, source % "    pub extra: String,\n")
+        self.repo.write(second, source % "    pub extra: String,\n    #[serde(skip)]\n    pub local: String,\n")
+        self.repo.commit("feat: add persisted field [ORB-2]")
+        report = self.report()
+        signals = [row for row in report["signals"] if row["signal"] == "persisted-field"]
+        self.assertEqual(len(signals), 1, signals)
+        self.assertEqual(signals[0]["file"], first)
+        self.assertEqual(signals[0]["detail"], "field `extra` added to deny_unknown_fields type `Entry`")
+        self.assertEqual(report["bump"], "minor")
+
     def test_unconditionally_skipped_fields_do_not_decide_minor(self):
         self.repo.replace(TYPES, "    pub tags: Vec<String>,\n",
                           "    pub tags: Vec<String>,\n"

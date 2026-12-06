@@ -1,5 +1,4 @@
 use orbit_store::Store;
-use orbit_store::compose::workspace_coordinated_backends;
 use orbit_store::contract::TaskArtifactUpdateParams;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
@@ -30,9 +29,13 @@ fn import_refuses_an_archive_entry_that_is_a_symlink() {
     let registry = open_registry(src.path());
     let binding = bind(&registry, src.path(), ws);
     let store = Store::open(&src.path().join("orbit.db")).unwrap();
-    let backends = workspace_coordinated_backends(registry.clone(), binding.partition_id, store)
-        .unwrap()
-        .task;
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry.clone(),
+        binding.partition_id,
+        store,
+    )
+    .unwrap()
+    .task;
     let id = backends
         .task
         .create_task(support::create_params("artifact task", TaskStatus::Backlog))

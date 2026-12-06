@@ -6,7 +6,7 @@
 //! `scripts/check-installer-pubkey.sh` fails CI when they drift. Rotation
 //! edits both, as `docs/runbooks/RB-15-release.md` describes.
 
-use rsa::RsaPublicKey;
+use rsa::PublicKey;
 use rsa::pkcs1v15::{Signature, VerifyingKey};
 use rsa::pkcs8::DecodePublicKey;
 use rsa::signature::Verifier;
@@ -88,7 +88,7 @@ pub(crate) fn verify_manifest(
     let signature = Signature::try_from(signature)
         .map_err(|error| format!("the checksum signature is malformed: {error}"))?;
     for key in keys {
-        let Ok(public_key) = RsaPublicKey::from_public_key_pem(key.public_key_pem) else {
+        let Ok(public_key) = PublicKey::from_public_key_pem(key.public_key_pem) else {
             continue;
         };
         if VerifyingKey::<Sha256>::new(public_key)

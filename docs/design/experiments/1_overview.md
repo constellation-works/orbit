@@ -10,7 +10,7 @@ next: "The horizon decision-channel step remains unfiled"
 feature: experiments
 doc_role: overview
 type: design
-summary: "Operator-defined experiments whose arms overlay instructions, skills, tools, crews, allowlisted config or crew memory on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
+summary: "Operator-defined experiments whose arms overlay instructions, skills, tools, crews or allowlisted config on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
 tags: [experiments, admission, tag-instructions, crew-pools, analytics, decisions]
 ---
 

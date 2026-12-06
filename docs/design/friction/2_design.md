@@ -53,9 +53,9 @@ Reports with the same monthly ID in different workspaces get distinct canonical 
 
 Resolution checks the caller's authorized reach before returning a report. A managed run or claimed worker has access only to its own partition; a host-local caller with hub authorization can reach every partition in the hub store. A reference selects a report within that reach but does not grant access by itself. CLI, MCP and dashboard views default to the current workspace, while canonical or qualified references address an authorized report directly. Outside the caller's reach, a report is reported as missing, the same as an unknown ID. A write to the caller's own partition keeps its existing checks, including the replica exception for closing local legacy records. A write to another partition requires that workspace to be registered here and to accept coordination writes. A retired workspace's records stay readable but cannot be changed. Rehome, including `update` with a moving `rehome_to`, applies only to the caller's own partition.
 
-Every record a friction verb returns adds `canonical_id` and its partition's `workspace_id`; `id` keeps the monthly ID scoped clients use. A rehome response identifies both ends. Friction search hits carry `canonical_id`. A dashboard write drops every workspace's memoized rates, since a canonical address can change a report another workspace counts.
+Every record a friction verb returns adds `canonical_id` and its partition's `workspace_id`; `id` keeps the monthly ID scoped clients use. A rehome response identifies both ends. Friction search hits carry `canonical_id`. The dashboard's workspace-only rates memo includes the hub ledger revision. Shared aggregates are read directly for the request's authorized origin set.
 
-The [shared reporting spec](./specs/shared-reporting.md) defines the proposed shared listing, counts and cutover requirements.
+The [shared reporting spec](./specs/shared-reporting.md) defines the shared listing and count contract, grant sources and cutover requirements. Applicability is stored as logical registry IDs independently of origin and taxonomy. A tag edit leaves the origin partition, permanent aliases and access rights intact.
 
 ## 5. Concerns & Honest Limitations
 

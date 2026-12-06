@@ -3,6 +3,24 @@ Compute friction rates
 Usage: orbit friction stats [OPTIONS]
 
 Options:
+      --scope <SCOPE>
+          Read the current workspace or shared authorized workspaces
+
+      --origin <ORIGIN>
+          Filter by the workspace where the report was filed
+
+      --applies-to <APPLIES_TO>
+          Filter by workspace applicability
+
+      --month <MONTH>
+          Optional YYYY-MM reporting and completion period
+
+      --from <FROM>
+          Optional RFC3339 lower bound for the reporting and completion period
+
+      --to <TO>
+          Optional RFC3339 upper bound for the reporting and completion period
+
   -h, --help
           Print help (see a summary with '-h')
 

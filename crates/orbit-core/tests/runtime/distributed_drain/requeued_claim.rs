@@ -23,11 +23,15 @@ use super::*;
 /// The owner's required check, which passes only on a checkout carrying the
 /// kept candidate. Its output names the line, so the log shows it ran there.
 const KEPT_CHECK: &str = "grep -n kept src/f0.rs";
+
 const KEPT: &str = "fn work() {\n    kept();\n}\n";
+
 const REQUEUE_REASON: &str = "requeue after the claimed leaf exhausted its review budget";
+
 /// The crew the scripted implementer answers for.
 const IMPLEMENTER_CREW: &str = "default_crew = \"implementer\"\n\n\
                                 [crews.implementer]\nprovider = \"codex\"\nmodel = \"fixture\"\n";
+
 const SUMMARY: &str = "Outcome: success\nContinued the candidate the failed claim kept.";
 
 fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_worker() {

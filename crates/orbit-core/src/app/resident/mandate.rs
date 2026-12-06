@@ -32,6 +32,13 @@ pub(crate) enum ResidentMandateState {
     Invalid,
 }
 
+impl ResidentMandateState {
+    /// Whether the mandate still occupies a seat (not handed off, ended or invalid).
+    pub(crate) fn is_live(self) -> bool {
+        matches!(self, Self::Active | Self::Paused | Self::TakenOver)
+    }
+}
+
 /// The rights and workspaces a cycle could act on now: the authority's
 /// rights, scoped to workspaces both the authority and the mandate cover.
 /// Empty (observe-only) when either record is unavailable.

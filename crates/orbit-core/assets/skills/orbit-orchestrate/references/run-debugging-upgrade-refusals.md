@@ -59,26 +59,52 @@ What happens to the step and the task:
   release. A claimed PR leaf that published its head reuses it (unchanged, it needs
   no extra ref); a tip past it, or an unpublished tip, is first pushed to a durable
   ref. An ordinary `upgrade_pending` refusal carries neither `provider_limit` nor
-  `owner_busy`, so it counts against the task's **2-in-24h release budget**:
-  - Within budget (fewer than 2 prior budgeted releases in 24h): the claim ends in
-    phase `revoked` (`last_event` `claim_released`), the task returns to the owner's
-    `backlog`, and its next claim resumes the kept candidate under the
-    [placement rule](#placement). The leaf's crew sits out the rest of the drain's
-    window.
-  - Budget exhausted (3rd+ budgeted release within 24h): the owner fails the claim
-    and moves the task to `blocked`, still keeping any committed candidate in
-    `claim_candidate_kept`.
+  `owner_busy`, so it counts against two separate limits:
+  - **Upgrade readmission episode:** owner runs and claimed leaves share one
+    per-task episode across hosts, keyed once by run or claim. The first two
+    qualifying refusals return the task to `backlog` under history event
+    `upgrade_pending_requeued`; for a claim, the settlement has phase `revoked`
+    and `last_event` `upgrade_pending_requeued`. The third qualifying refusal
+    blocks the task with its candidate kept under `upgrade_readmission_exhausted`;
+    a claimed settlement has phase `failed` and that same `last_event`. The
+    `orbit task show <task-id>` history note starts `upgrade readmission
+    exhausted:` and names the attempt IDs, candidate, blocker, last progress and
+    next action. Check it with `orbit run settlements --json` for a claimed leaf.
+    This limit is three outcomes per episode, with no time window; alternating
+    refusal kinds, hosts or builds still count.
+  - **Claim-release budget:** this separate per-task budget counts qualifying
+    claimed releases only, not owner runs. An ordinary upgrade refusal counts
+    toward its limit of two releases in 24 hours. If this budget alone is
+    exhausted, the owner blocks the task under `claim_release_budget_exhausted`.
+    Check `orbit task show <task-id>` and `orbit run settlements --json`: task
+    status is `blocked`; history has that event with a note starting
+    `release budget exhausted (2 in 24h):`; the system comment starting
+    `Blocked: follower drains released this claim` lists the counted timestamps,
+    failure classes and reasons; the settlement has phase `failed` and
+    `last_event` `claim_release_budget_exhausted` (`release.budget_exhausted:
+    true` on the stored claim).
+  - A claimed refusal can exhaust both on the same release. The readmission
+    breaker owns the task history event (`upgrade_readmission_exhausted`); the
+    settlement records `release.budget_exhausted: true` as the claim-budget
+    cutoff. It does not add a second `claim_release_budget_exhausted` event.
 
-    | Owner evidence |
-    |---|
-    | Check `orbit task show <task-id>` (`orbit.task.show`) and `orbit run settlements --json`: `status` is `blocked`; history has a `claim_release_budget_exhausted` event whose `note` starts `release budget exhausted (2 in 24h): …`; a system comment starting `Blocked: follower drains released this claim … times within 24h for failures that were not the candidate's, and it failed again.` lists each counted release's timestamp, failure class and reason; the settlement/claim has `phase` `failed` and `last_event` `claim_release_budget_exhausted` (`release.budget_exhausted: true` on the stored claim). |
+- An owner `task_pr_pipeline` run spends no claim-release budget. Its first two
+  qualifying refusals return the task to `backlog` under `upgrade_pending_requeued`;
+  the third blocks it under `upgrade_readmission_exhausted` and keeps the candidate.
 
-    No claim can start until an operator returns the task to `backlog`.
-- An owner `task_pr_pipeline` run spends no release budget and never sets
-  `blocked`: it commits what the agent left, pushes it to the durable ref
-  `refs/orbit/candidates/<task-id>/<run-id>` on `origin`, and opens no pull
-  request. Finalization returns the task to the backlog with history event
-  `upgrade_pending_requeued`.
+An episode ends only when the task moves to `review` or `done`, or an operator
+records `upgrade_readmission_reset`. Requeues, probes, waiting and time do not
+end it. To reset an exhausted episode, first confirm `orbit doctor` reports the
+upgrade settled, then an operator runs
+`orbit task requeue <task-id> --reason '<why>'`. Requeue rechecks that the
+installed binary is compatible with live Orbit processes and that no upgrade is
+waiting to switch the store generation. If the upgrade is pending, processes
+still refuse the binary, or compatibility cannot be observed, it refuses without
+writing. A successful requeue records the operator, reason and previous attempts
+in `upgrade_readmission_reset`. A resident cannot perform this reset. For a
+claim-release-budget-only block, an operator requeues the task after its cutoff;
+that does not write `upgrade_readmission_reset`.
+
 - A refused push still holds, leaving the candidate on the holding host. Evidence:
   - Owner run: the task's `candidate_held` entry. Host-local means no `durable_ref`
     in its `decision`, the push diagnostic in `carry_failure`, and a note reading
@@ -141,15 +167,6 @@ What happens to the step and the task:
     commit. A claim elsewhere gets no candidate (`not_durable`) and starts afresh.
     Pushing the commit to `origin` by hand changes nothing: placement reads the
     durable ref in the history entry.
-- Owner requeues (`upgrade_pending_requeued`) and in-budget claimed releases
-  (`claim_released`) never set `blocked`, so unlike a `task_blocked_by_agent` stop
-  no operator move is needed: confirm the upgrade settled and the next run or claim
-  picks up the candidate.
-
-  - Only budget exhaustion sets `blocked` (`claim_release_budget_exhausted`, claim
-    `phase: failed`); once the upgrade settles, an operator moves it back to
-    `backlog` before a next claim can start. A host-local candidate resumes only
-    on the holding host.
 
 Three look-alike outcomes, told apart by state and code:
 
@@ -158,10 +175,13 @@ Three look-alike outcomes, told apart by state and code:
 - `upgrade_quiesce` ([Check Parent And Child Runs](run-debugging-history.md#check-parent-and-child-runs)):
   a worker yields at a step boundary, keeps its checkpoint, and the run is
   `interrupted`; the clock resumes it once the generation settles.
-- `upgrade_pending` (this section): the step stops mid-run, the run is `failed`;
-  the task returns to the backlog with no operator action for owner runs
-  (`upgrade_pending_requeued`) and in-budget claimed releases (`claim_released`),
-  or goes `blocked` (`claim_release_budget_exhausted`) past the 2-in-24h budget.
+- `upgrade_pending` (this section): the step stops mid-run and the run is
+  `failed`. The first two qualifying outcomes in the shared readmission episode
+  requeue the task (`upgrade_pending_requeued`); the third blocks it
+  (`upgrade_readmission_exhausted`). Separately, a claimed release can exhaust
+  its 2-in-24h claim-release budget (`claim_release_budget_exhausted`). Check the
+  event and note on the task and, for a claim, `last_event` on its settlement to
+  identify which hold applies.
 
 To avoid this, let long agent steps finish before replacing the installed `orbit`,
 or install with no drain live: a running step survives the swap, but its `orbit`

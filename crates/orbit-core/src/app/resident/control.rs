@@ -113,6 +113,10 @@ pub(crate) struct ResidentControlEntry {
     pub(crate) status_request: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) by_session: Option<String>,
+    /// Seat-control decision that wrote this entry. A replay of that decision
+    /// appends nothing when the id is already in history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decision_id: Option<String>,
 }
 
 /// The folded control record.
@@ -192,6 +196,130 @@ pub struct ResidentRelayParams {
     pub reverses: Option<String>,
 }
 
+/// A seat-control decision's mandate write, replayed with the writer and
+/// time recorded when the decision was committed.
+pub(crate) struct RecordedMandateControl {
+    pub(crate) task_id: String,
+    pub(crate) action: ResidentControlAction,
+    pub(crate) reason: String,
+    pub(crate) writer: String,
+    pub(crate) human_actor: bool,
+    pub(crate) by_session: Option<String>,
+    pub(crate) decision_id: String,
+    pub(crate) at: DateTime<Utc>,
+}
+
+impl super::seat::ResidentSeats<'_> {
+    /// Append the mandate history for `recorded` when that decision id is not
+    /// already present. A second call updates nothing except the status line,
+    /// which is replaced with the same control either way.
+    ///
+    /// Returns the mandate state the history already holds when a direct
+    /// control written after the decision overtook it, so the caller settles
+    /// the seat to that state; `None` when the decision's own entry stands.
+    pub(super) fn replay_recorded_mandate(
+        &self,
+        recorded: &RecordedMandateControl,
+    ) -> Result<Option<ResidentControlState>, OrbitError> {
+        let rt = self.0;
+        let mut entry_for_line = None;
+        let mut overtaken = None;
+        rt.stores()
+            .tasks()
+            .with_task_write_lock(&recorded.task_id, &mut || {
+                let history = task::get_task_history(rt, &recorded.task_id)?;
+                if let Some(existing) = control_entry_for_decision(&history, &recorded.decision_id)?
+                {
+                    entry_for_line = Some(existing);
+                    return Ok(());
+                }
+                let task = task::get_task(rt, &recorded.task_id)?;
+                let control =
+                    resident_control_from_history(&history).map_err(OrbitError::Execution)?;
+                let from = if resident_mandate_ended(task.status) {
+                    ResidentControlState::Ended
+                } else {
+                    control.state
+                };
+                // A direct control written after the decision committed is
+                // newer, whatever state it left: appending the older entry
+                // would fold over it, even when the states happen to allow it
+                // (a direct resume then pause leaves the mandate paused again).
+                if newer_state_control_after(&history, recorded.at)? {
+                    overtaken = Some(from);
+                    return Ok(());
+                }
+                // A direct mandate control or task completion can overtake a
+                // committed seat decision before its history is appended. The
+                // seat effect still belongs to the decision, but replay must
+                // not undo or duplicate the newer mandate state.
+                if matches!(
+                    (recorded.action, from),
+                    (
+                        ResidentControlAction::Pause,
+                        ResidentControlState::Paused
+                            | ResidentControlState::Ended
+                            | ResidentControlState::TakenOver
+                    ) | (
+                        ResidentControlAction::Resume,
+                        ResidentControlState::Active
+                            | ResidentControlState::Ended
+                            | ResidentControlState::TakenOver
+                    )
+                ) {
+                    return Ok(());
+                }
+                let to = transition(recorded.action, from).map_err(|reason| {
+                    OrbitError::Execution(format!(
+                        "resident seat control {} cannot replay: {reason}",
+                        recorded.decision_id
+                    ))
+                })?;
+                let entry = ResidentControlEntry {
+                    action: recorded.action,
+                    state: to,
+                    reason: recorded.reason.clone(),
+                    by: recorded.writer.clone(),
+                    human_actor: recorded.human_actor,
+                    status_request: false,
+                    by_session: recorded.by_session.clone(),
+                    decision_id: Some(recorded.decision_id.clone()),
+                };
+                let note = serde_json::to_string(&entry).map_err(|error| {
+                    OrbitError::Execution(format!("serialize control: {error}"))
+                })?;
+                rt.stores().task_records().update(
+                    &recorded.task_id,
+                    TaskRecordUpdateParams {
+                        actor: recorded.writer.clone(),
+                        append_history: vec![
+                            TaskHistoryEntry::new(
+                                recorded.at,
+                                recorded.writer.clone(),
+                                RESIDENT_CONTROL_EVENT,
+                            )
+                            .with_note(Some(note)),
+                        ],
+                        ..Default::default()
+                    },
+                )?;
+                entry_for_line = Some(entry);
+                Ok(())
+            })?;
+        if let Some(entry) = entry_for_line {
+            leave_resident_control_line(rt, &recorded.task_id, &entry);
+        }
+        Ok(overtaken)
+    }
+}
+
+/// The session a control records: the id trimmed, or none when blank.
+fn recorded_session(by_session: Option<&str>) -> Option<&str> {
+    by_session
+        .map(str::trim)
+        .filter(|session| !session.is_empty())
+}
+
 /// Read current manager control, rather than the admitted cycle's
 /// frozen grant. Callers coupling this to a write hold the task lock.
 pub(crate) fn resident_control_state(
@@ -220,6 +348,27 @@ pub fn control_resident(
         return Err(invalid("`status_request` applies only to `wake`"));
     }
     let task_id = params.task_id.trim().to_string();
+    if matches!(
+        task::get_task(rt, &task_id),
+        Err(OrbitError::NotFound { .. } | OrbitError::InvalidInput(_))
+    ) && let Some((seat_rt, seat, _settings)) =
+        super::seat::ResidentSeats(rt).resolve_seat_target(&task_id)?
+    {
+        let by_session = recorded_session(params.by_session.as_deref());
+        return match params.action {
+            ResidentControlAction::Pause => {
+                super::seat::ResidentSeats(&seat_rt).pause_seat(caller, &seat, &reason, by_session)
+            }
+            ResidentControlAction::Resume => {
+                super::seat::ResidentSeats(&seat_rt).resume_seat(caller, &seat, &reason, by_session)
+            }
+            other => Err(invalid(format!(
+                "only `pause` and `resume` accept a seat (`{}`); pass a mandate task id for `{}`",
+                seat.seat,
+                other.as_str()
+            ))),
+        };
+    }
     let writer = rt
         .actor()
         .resolve_write_label(caller.agent.as_deref(), caller.model.as_deref())?;
@@ -263,12 +412,9 @@ pub fn control_resident(
                     human_actor: rt.actor().kind == crate::runtime::context::ActorKind::Human
                         && !orbit_types::identity::is_automation_actor(&writer),
                     status_request: params.status_request,
-                    by_session: params
-                        .by_session
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(|session| !session.is_empty())
+                    by_session: recorded_session(params.by_session.as_deref())
                         .map(str::to_string),
+                    decision_id: None,
                 };
                 let note = serde_json::to_string(&entry).map_err(|error| {
                     OrbitError::Execution(format!("serialize control: {error}"))
@@ -285,6 +431,9 @@ pub fn control_resident(
                         ..Default::default()
                     },
                 )?;
+                if entry.action == ResidentControlAction::Stop {
+                    super::ConsensusLeader(rt).release(&task_id)?;
+                }
                 written = Some((entry, at));
                 Ok(())
             })?;
@@ -300,6 +449,11 @@ pub fn control_resident(
     });
     leave_resident_control_line(rt, &task_id, &entry);
     if entry.action == ResidentControlAction::Stop {
+        if let Ok(Ok(mandate)) = resident_mandate_from_artifact(rt, &task_id)
+            && let Some(seat) = mandate.seat.as_deref()
+        {
+            super::seat::ResidentSeats(rt).clear_fill_error(seat);
+        }
         value["handoff"] = json!(hand_off_stopped_resident(rt, &task_id)?);
     }
     Ok(value)
@@ -307,13 +461,13 @@ pub fn control_resident(
 
 /// End every mandate in this workspace whose deadline has passed, with
 /// reason `deadline` recorded as a `resident_control` stop in its
-/// history, and hand its assignment off to review. This is the
+/// history, and settle its assignment's handoff. This is the
 /// owner-side enforcement the sweep clock runs every tick, so a
 /// deadline ends a mandate even when its cycle routine is disabled and
 /// no cycle ever evaluates it. Idempotent: an ended, handed-off or
 /// invalid mandate, and one whose deadline is still ahead, is left
 /// alone. Returns the task ids this call expired. A mandate with a
-/// live cycle is still ended here; its assignment reaches review when
+/// live cycle is still ended here; its assignment settles when
 /// that cycle finalizes (or is found dead), through the same handoff a
 /// manager's stop uses.
 pub fn expire_resident_mandates_past_deadline(
@@ -355,7 +509,8 @@ pub fn expire_resident_mandates_past_deadline(
         if mandate.deadline.is_none_or(|deadline| deadline > now) {
             continue;
         }
-        if expire_resident_mandate_at_deadline(rt, &task_id, now)? {
+        if record_resident_deadline_stop(rt, &task_id, now)? {
+            hand_off_stopped_resident_at(rt, &task_id, now)?;
             expired.push(task_id);
         }
     }
@@ -364,9 +519,8 @@ pub fn expire_resident_mandates_past_deadline(
 
 /// Write the deadline stop for one mandate under its write lock,
 /// re-checking inside the lock that it is still live and past its
-/// deadline, then hand the assignment off. Returns whether this call
-/// wrote the stop.
-fn expire_resident_mandate_at_deadline(
+/// deadline. Returns whether this call wrote the stop.
+pub(super) fn record_resident_deadline_stop(
     rt: &OrbitRuntime,
     task_id: &str,
     now: DateTime<Utc>,
@@ -404,6 +558,7 @@ fn expire_resident_mandate_at_deadline(
             human_actor: false,
             status_request: false,
             by_session: None,
+            decision_id: None,
         };
         let note = serde_json::to_string(&entry)
             .map_err(|error| OrbitError::Execution(format!("serialize control: {error}")))?;
@@ -418,6 +573,7 @@ fn expire_resident_mandate_at_deadline(
                 ..Default::default()
             },
         )?;
+        super::ConsensusLeader(rt).release(task_id)?;
         wrote = true;
         Ok(())
     })?;
@@ -433,9 +589,9 @@ fn expire_resident_mandate_at_deadline(
                 human_actor: false,
                 status_request: false,
                 by_session: None,
+                decision_id: None,
             },
         );
-        hand_off_stopped_resident_at(rt, task_id, now)?;
     }
     Ok(wrote)
 }
@@ -474,12 +630,12 @@ fn leave_resident_control_line(rt: &OrbitRuntime, task_id: &str, entry: &Residen
     }
 }
 
-/// Move a stopped mandate's assignment to review with a synthesized
+/// Settle a stopped mandate's assignment with a synthesized
 /// handoff, unless a cycle is still live (its finalize does it then).
 /// A live cycle that has died is closed here instead: its synthesized
 /// `incomplete` checkpoint is written and its live entry cleared, so
 /// retrying this handoff recovers a stop whose cycle never finalized.
-/// Returns what happened: `review`, `cycle_live`, `already`,
+/// Returns what happened: `archived`, `review`, `cycle_live`, `already`,
 /// `not_stopped` or `refused: <why>` when the lifecycle does not allow
 /// the move. An assignment still `proposed` is walked through
 /// `in-progress`, so a stop always settles it.
@@ -497,6 +653,7 @@ pub(crate) fn hand_off_stopped_resident_at(
 ) -> Result<String, OrbitError> {
     let task = task::get_task(rt, task_id)?;
     if task.status == TaskStatus::Review || resident_mandate_ended(task.status) {
+        super::ConsensusLeader(rt).release(task_id)?;
         return Ok("already".into());
     }
     let history = task::get_task_history(rt, task_id)?;
@@ -526,6 +683,15 @@ pub(crate) fn hand_off_stopped_resident_at(
     }
     let comments = task::get_task_comments(rt, task_id)?;
     let recorded = checkpoints(task_id, &comments);
+    let routine_shift_end = super::seat::is_deadline_stop(&entry)
+        && recorded
+            .last()
+            .is_none_or(|checkpoint| checkpoint.outcome != "incomplete")
+        && resident_mandate_from_artifact(rt, task_id)?.is_ok_and(|mandate| mandate.seat.is_some())
+        && !super::shift_handoff::ShiftHandoffs(rt)
+            .requests(task_id, &comments)?
+            .iter()
+            .any(super::shift_handoff::ShiftRequest::is_open_blocker);
     // An incomplete synthetic checkpoint carries no observations. Keep the
     // last checkpoint that actually recorded state, if one exists.
     let last = recorded.iter().rev().find(|checkpoint| {
@@ -569,7 +735,12 @@ pub(crate) fn hand_off_stopped_resident_at(
         at.to_rfc3339(),
         entry.reason
     );
-    super::assignment::move_resident_assignment_to_review(rt, task_id, Some(summary))
+    let handoff = if routine_shift_end {
+        super::assignment::AssignmentHandoff::Archive
+    } else {
+        super::assignment::AssignmentHandoff::Review
+    };
+    super::assignment::settle_resident_assignment(rt, task_id, handoff, Some(summary))
 }
 
 /// `orbit.resident.relay`: write one `resident.answer` comment carrying
@@ -659,6 +830,50 @@ pub fn relay_to_resident(
         "comment": comment,
         "answer": record,
     }))
+}
+
+fn control_entry_for_decision(
+    history: &[TaskHistoryEntry],
+    decision_id: &str,
+) -> Result<Option<ResidentControlEntry>, OrbitError> {
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT)
+    {
+        let note: ResidentControlEntry =
+            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "the resident control record is unreadable: {error}"
+                ))
+            })?;
+        if note.decision_id.as_deref() == Some(decision_id) {
+            return Ok(Some(note));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a control that changes mandate state was written after `at`.
+/// A wake only makes an active mandate due, so it never overtakes a decision.
+fn newer_state_control_after(
+    history: &[TaskHistoryEntry],
+    at: DateTime<Utc>,
+) -> Result<bool, OrbitError> {
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == RESIDENT_CONTROL_EVENT && entry.at > at)
+    {
+        let note: ResidentControlEntry =
+            serde_json::from_str(entry.note.as_deref().unwrap_or_default()).map_err(|error| {
+                OrbitError::Execution(format!(
+                    "the resident control record is unreadable: {error}"
+                ))
+            })?;
+        if note.action != ResidentControlAction::Wake {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Fold the control entries in a history. An unreadable entry is an error:

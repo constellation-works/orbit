@@ -16,7 +16,9 @@ use tempfile::tempdir;
 use super::cli_support::{
     TestHost, persisted_blobs, persisted_writer, test_agent_loop_spec_for, write_executable,
 };
+
 const STDOUT_MARKER: &str = "provider-stdout-marker";
+
 const STDERR_MARKER: &str = "provider-stderr-marker";
 
 /// The public CLI dispatch path advertises only tools the managed agent can
@@ -465,7 +467,6 @@ fn experiment_tool_overlay(add: &[&str], remove: &[&str]) -> ExperimentActivityO
         tools_add: add.iter().map(|tool| (*tool).to_string()).collect(),
         tools_remove: remove.iter().map(|tool| (*tool).to_string()).collect(),
         skills: Vec::new(),
-        memory: None,
     }
 }
 
@@ -918,6 +919,7 @@ fn inspection_mutation_still_classifies_primary_checkout_drift() {
         Some(stderr_blob_ref.as_str())
     );
 }
+
 /// Runs a grok provider that records its `ORBIT_ACTIVITY_DEADLINE_UNIX_MS`
 /// value, or `unset` when the variable is absent, and returns that record.
 fn observed_deadline_stamp(timeout: Duration) -> String {
@@ -951,6 +953,7 @@ fn observed_deadline_stamp(timeout: Duration) -> String {
     assert!(outcome.success, "{:?}", outcome.output);
     fs::read_to_string(observed).expect("provider recorded its deadline env")
 }
+
 fn assert_output_survives(
     error: &DispatchError,
     audit: &V2AuditWriter,
@@ -971,6 +974,7 @@ fn assert_output_survives(
     assert!(stderr.contains(STDERR_MARKER), "{stderr}");
     (stdout_blob_ref, stderr_blob_ref)
 }
+
 fn finished_output_refs(audit: &V2AuditWriter) -> (String, String) {
     audit
         .events_snapshot()
@@ -997,6 +1001,7 @@ fn finished_output_refs(audit: &V2AuditWriter) -> (String, String) {
         })
         .expect("CliInvocationFinished")
 }
+
 fn write_provider_script(path: &Path, mutate_cwd: bool, primary_drift: Option<&Path>) {
     let mut body =
         String::from("#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' 'provider-stderr-marker' >&2\n");
@@ -1011,6 +1016,7 @@ fn write_provider_script(path: &Path, mutate_cwd: bool, primary_drift: Option<&P
     );
     write_executable(path, &body);
 }
+
 pub(super) fn init_repo(path: &Path) -> String {
     fs::create_dir_all(path).expect("repo dir");
     git(path, &["init", "-b", "main"]);
@@ -1021,6 +1027,7 @@ pub(super) fn init_repo(path: &Path) -> String {
     git(path, &["commit", "-m", "init"]);
     git(path, &["rev-parse", "HEAD"])
 }
+
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = crate::git_test_support::command()
         .args([

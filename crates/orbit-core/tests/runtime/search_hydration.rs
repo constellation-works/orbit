@@ -19,9 +19,12 @@ use tracing_subscriber::{Layer, layer::Context};
 
 /// Tasks in the workspace; only [`MATCHING`] of them carry the query term.
 const TASKS: usize = 12;
+
 /// More matching tasks than the ten-hit limit, each carrying a corrupt payload.
 const MATCHING: usize = 11;
+
 const ARTIFACT_BYTES: usize = 1_000_000;
+
 const TERM: &str = "quasarbeacon";
 
 #[test]
@@ -59,6 +62,7 @@ fn seed_frictions(runtime: &OrbitRuntime, tags: &[Vec<String>]) -> (FrictionStor
                     tags: tags.clone(),
                     status: orbit_types::record::FrictionStatus::Open,
                     during_task: None,
+                    applicable_workspace_ids: Vec::new(),
                     created_at: chrono::DateTime::from_timestamp(1_800_000_000 + index as i64, 0)
                         .unwrap(),
                 })

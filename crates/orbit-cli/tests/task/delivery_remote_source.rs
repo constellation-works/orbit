@@ -28,9 +28,13 @@ use crate::auto_task_lifecycle_cli::{git, publish_origin_if_configured};
 use crate::isolated_cli_fixture::Fixture;
 
 const BRANCH: &str = "fixture-delivery";
+
 const REPOSITORY: &str = "owner/repository";
+
 const CONSUMER: &str = "remote-deliveries";
+
 const REVIEW_CONSUMER: &str = "delivery-code-review";
+
 const REVIEW_CREW: &str = "sonnet";
 
 fn in_isolated_child(test: &str) -> bool {

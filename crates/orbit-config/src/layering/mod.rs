@@ -26,7 +26,11 @@
 //!   replace-only keys.
 //!
 //! The review keys are resolved per layer by [`crate::operation`] rather than
-//! from the merged document, so their provenance is exact. Each document's
+//! from the merged document, so their provenance is exact. `[consensus]` is
+//! likewise resolved per layer by [`crate::consensus_policy`], validating
+//! duplicates within each file independently and letting a workspace selector
+//! or decision-tag assignment override the global list for that entry without
+//! wiping unrelated entries. Each document's
 //! deprecated spellings are translated to their replacement keys before the
 //! merge ([`crate::alias`]), the workspace file against the global file
 //! beneath it, so the merge, the snapshot and `orbit config get` all see the
@@ -42,9 +46,9 @@ mod types;
 
 pub use load::load_effective_config;
 pub(crate) use load::{
-    LoadedResolvedConfig, load_layered_resolved, reject_workspace_crew_env,
-    reject_workspace_machine_table, resolve_workspace_file_document, strip_workspace_refused_keys,
-    validate_staged_global_document, validate_staged_workspace_document,
+    reject_workspace_crew_env, reject_workspace_machine_table, resolve_workspace_file_document,
+    strip_workspace_refused_keys, validate_staged_global_document,
+    validate_staged_workspace_document,
 };
 pub use types::{
     ConfigFallback, ConfigValueSource, ConfigValueSourceKind, ConfigValueState, EffectiveConfig,

@@ -12,9 +12,13 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const CHILD: &str = "ORBIT_OVERSIZED_LINE_FIXTURE";
+
 const CAP: u64 = 1024;
+
 const PAYLOAD_SECRET: &str = "PAYLOAD_SECRET_MUST_NOT_ESCAPE";
+
 const ARGUMENT_SECRET: &str = "ARGUMENT_SECRET_MUST_NOT_ESCAPE";
+
 const STDERR_SECRET: &str = "STDERR_SECRET_MUST_NOT_ESCAPE";
 
 const PEER: &str = r#"#!/usr/bin/env python3

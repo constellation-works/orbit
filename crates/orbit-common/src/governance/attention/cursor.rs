@@ -1,5 +1,6 @@
 //! Stateless atc1 cursor and canonical material fingerprints, shared by the
 //! local derivation and the federated aggregator so one cursor spans hosts.
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbit_types::identity::sha256_hex;
 use orbit_types::tool::{AttentionCursorStatus, AttentionItem, AttentionKind};
@@ -21,6 +22,7 @@ pub fn attention_digest(bytes: &[u8]) -> String {
     digest.truncate(16);
     digest
 }
+
 /// Item id `att_<kind>_<digest>`: the digest covers `[kind, machine_id, workspace_id, subject]`,
 /// so every source and the federated aggregator derive the same id for the same item.
 pub fn attention_item_id(
@@ -36,6 +38,7 @@ pub fn attention_item_id(
         attention_digest(identity.to_string().as_bytes())
     )
 }
+
 /// `fp_` digest over the item's identity, severity and canonical material state.
 pub fn attention_fingerprint(item: &AttentionItem, state: Value) -> String {
     format!(
@@ -49,6 +52,7 @@ pub fn attention_fingerprint(item: &AttentionItem, state: Value) -> String {
         )
     )
 }
+
 /// Cursor entry for one item: changes when its fingerprint changes.
 pub fn attention_seen_hash(item: &AttentionItem) -> [u8; 8] {
     let mut hash = Sha256::new();
@@ -60,6 +64,7 @@ pub fn attention_seen_hash(item: &AttentionItem) -> [u8; 8] {
     entry.copy_from_slice(&digest[..8]);
     entry
 }
+
 /// Decode a caller's token; every unusable token restarts the full list.
 pub fn decode_attention_cursor(token: Option<&str>, now: u64) -> (AttentionCursorStatus, Seen) {
     use AttentionCursorStatus as S;
@@ -99,6 +104,7 @@ pub fn decode_attention_cursor(token: Option<&str>, now: u64) -> (AttentionCurso
     let seen = bytes[11..].as_chunks::<8>().0.iter().copied().collect();
     (S::Accepted, seen)
 }
+
 /// Mint an `atc1` token for `hashes`, issued at `now` (Unix seconds).
 pub fn encode_attention_cursor(now: u64, hashes: &[[u8; 8]]) -> String {
     let mut bytes = vec![1];

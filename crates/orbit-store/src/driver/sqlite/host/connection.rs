@@ -11,8 +11,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use super::ledger as schema;
 use super::read_pool::{ReadGuard, ReadPool};
-use super::schema;
 use crate::contract::ForwardCompatibleOpen;
 
 /// SQL name of [`unicode_lower`]. The bundled SQLite `lower()` folds ASCII
@@ -48,6 +48,38 @@ pub struct Store {
     /// has already been verified complete on this store handle. Shared across
     /// clones so repeated reads skip the `friction_import_state` check.
     prepared_frictions: Arc<Mutex<HashSet<(String, PathBuf)>>>,
+}
+
+impl Store {
+    /// Prove the store database is open-able *and writable by this binary*.
+    ///
+    /// Callers use this before work that must write (the pipeline worker's
+    /// pre-claim pre-flight). A database newer than this binary opens read-only
+    /// under the forward-compatibility contract (ORB-12434), which is not
+    /// readiness for those callers — fail here rather than mid-run.
+    /// Supported schemas must also pass a write-lock probe with rollback, so
+    /// observational read-only opens cannot pass readiness.
+    // A readiness probe opens its own handle; it hands none out.
+    #[allow(clippy::disallowed_methods)]
+    pub fn ensure_sqlite_store_ready(
+        database: &std::path::Path,
+    ) -> Result<(), orbit_common::OrbitError> {
+        let store = Store::open(database)?;
+        if let Some(forward) = store
+            .forward_compatible_open()
+            .filter(|forward| !forward.writable)
+        {
+            return Err(orbit_common::OrbitError::Migration(format!(
+                "store database '{}' records {} version {} and this orbit binary supports {}, \
+             so it opened read-only; work that writes needs a newer orbit",
+                database.display(),
+                forward.component,
+                forward.state_version,
+                forward.supported_version
+            )));
+        }
+        store.check_writable()
+    }
 }
 
 pub struct StoreTx<'a> {
@@ -144,27 +176,29 @@ impl Store {
         self.forward_compatible.as_deref()
     }
 
-    /// Whether `(workspace_id, files_root)` already completed its one-time
-    /// legacy friction import check on this store handle.
-    pub(crate) fn is_friction_workspace_prepared(
+    /// Run the one-time friction import for `(workspace_id, files_root)` once
+    /// across this handle and its clones. `prepare` returns `true` when the
+    /// import check completed and can be memoized, or `false` when it should
+    /// be retried on a later open. Returns whether the check has completed.
+    pub(crate) fn prepare_friction_workspace_once(
         &self,
         workspace_id: &str,
         files_root: &Path,
-    ) -> bool {
-        self.prepared_frictions
+        prepare: impl FnOnce() -> Result<bool, OrbitError>,
+    ) -> Result<bool, OrbitError> {
+        let mut prepared = self
+            .prepared_frictions
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|(ws, root)| ws == workspace_id && root == files_root)
-    }
-
-    /// Record that `(workspace_id, files_root)` completed its one-time legacy
-    /// friction import check on this store handle.
-    pub(crate) fn mark_friction_workspace_prepared(&self, workspace_id: &str, files_root: &Path) {
-        self.prepared_frictions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((workspace_id.to_string(), files_root.to_path_buf()));
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = (workspace_id.to_string(), files_root.to_path_buf());
+        if prepared.contains(&key) {
+            return Ok(true);
+        }
+        let complete = prepare()?;
+        if complete {
+            prepared.insert(key);
+        }
+        Ok(complete)
     }
 
     /// The scoped refusal for a write attempted against a forward-compatible

@@ -12,6 +12,7 @@ use std::time::Instant;
 use super::identity::{KernelLiveness, probe_process_group_liveness};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+
 #[cfg(unix)]
 const GROUP_DRAIN_BUDGET: Duration = Duration::from_secs(1);
 

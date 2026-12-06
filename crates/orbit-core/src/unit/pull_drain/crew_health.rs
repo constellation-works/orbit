@@ -159,7 +159,8 @@ pub(crate) fn record_pool_crew_health(
                 model: "system".into(),
                 title: Some(format!("Pool crew `{crew}` excluded on every admission pass")),
                 body: format!("{}\nInspect `orbit run show {run_id}` and the managed launcher's environment; after repairing an env source, restart the service and start a new drain.\ndedupe-key: {key}\n", streak.describe(&crew)),
-                tags, status: FrictionStatus::Open, during_task: None, created_at: now,
+                tags, status: FrictionStatus::Open, during_task: None,
+                applicable_workspace_ids: Vec::new(), created_at: now,
                 },
             )?;
         }

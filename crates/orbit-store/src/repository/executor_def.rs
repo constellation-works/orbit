@@ -21,8 +21,8 @@ use std::marker::PhantomData;
 use std::time::SystemTime;
 
 use crate::driver::file::executor_def_store::ExecutorDefDir;
+use crate::driver::file::yaml::{parse_yaml_with, write_yaml_atomic_with};
 use crate::file_store::{FileSnapshot, FileTx};
-use crate::fs::yaml::{parse_yaml_with, write_yaml_atomic_with};
 
 /// Freshness stamp for the executor definition directory (`*.yaml` metadata).
 #[derive(Clone, Debug, PartialEq, Eq)]

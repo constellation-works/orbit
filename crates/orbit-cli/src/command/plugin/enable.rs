@@ -27,6 +27,9 @@ pub struct PluginEnableArgs {
     /// mistyped grant name. Plain fs grants every root the manifest requests.
     #[arg(long = "grant", value_delimiter = ',')]
     pub grants: Vec<String>,
+    /// Follow a declared program's PATH symlink when its target changes (repeatable, host scope)
+    #[arg(long, value_name = "PROGRAM")]
+    pub follow: Vec<String>,
     /// Overwrite a seeded routine or auto-task edited after Orbit wrote it
     ///
     /// Without this, a customised file is preserved with a warning.
@@ -52,6 +55,7 @@ impl ExecuteCore for PluginEnableArgs {
                 name: self.name,
                 options: PluginEnableOptions {
                     grants: self.grants,
+                    follow: self.follow,
                     force: self.force,
                 },
                 workspace: self.scope == PluginScope::Workspace,

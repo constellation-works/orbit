@@ -1,4 +1,5 @@
 //! One owner-reserved base update for proven absent workflow emission.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use orbit_types::workflow::{
@@ -255,6 +256,7 @@ pub(in crate::executor::automation::vcs) fn recover<
         }
     }
 }
+
 fn refused(reason: &str) -> OrbitError {
     OrbitError::Execution(format!(
         "absent required-context recovery refused: {reason}"

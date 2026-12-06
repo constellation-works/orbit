@@ -2,6 +2,8 @@
 
 #[cfg(unix)]
 mod checkout_root {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
@@ -139,6 +141,137 @@ mod checkout_root {
             Some(managed.canonicalize().expect("canonical managed worktree"))
         );
         assert_eq!(spawn_count(&count), 0, "linked worktree must not spawn git");
+
+        // A verbatim entry (after the first empty one) is matched as a string
+        // like Git does: a `.` component keeps it from naming the ceiling
+        // directory, so discovery still reaches the linked worktree, while a
+        // matching entry (trailing separator or not) stops it. Each case has
+        // its own cwd because resolved roots are cached per cwd.
+        let worktree = worktree.canonicalize().expect("canonical worktree");
+        let ceiling = worktree.join("ceiling");
+        let with_ceiling = |cwd: &Path, entry: &str| ToolContext {
+            env: orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
+            cwd: Some(cwd.to_string_lossy().into_owned()),
+            ..ToolContext::default()
+        };
+        let cases = [
+            (
+                "dotted",
+                format!(":{}/.", ceiling.display()),
+                Some(&worktree),
+            ),
+            ("exact", format!(":{}", ceiling.display()), None),
+            ("slash", format!(":{}/", ceiling.display()), None),
+        ];
+        for (name, entry, expected) in cases {
+            let cwd = ceiling.join(name);
+            std::fs::create_dir_all(&cwd).expect("ceiling case dir");
+            let git_top = Command::new("git")
+                .args(["rev-parse", "--show-toplevel"])
+                .current_dir(&cwd)
+                .env("GIT_CEILING_DIRECTORIES", &entry)
+                .output()
+                .expect("probe git discovery");
+            assert_eq!(
+                git_top
+                    .status
+                    .success()
+                    .then(|| { PathBuf::from(String::from_utf8_lossy(&git_top.stdout).trim()) }),
+                expected.cloned(),
+                "git discovery with ceiling {entry:?}"
+            );
+            std::fs::write(&count, "").expect("reset count");
+            assert_eq!(
+                active_git_checkout_root(&main, &with_ceiling(&cwd, &entry)),
+                expected.cloned(),
+                "checkout root with ceiling {entry:?}"
+            );
+            assert_eq!(
+                spawn_count(&count),
+                0,
+                "ceiling {entry:?} must not spawn git"
+            );
+        }
+    }
+
+    /// UTF-8 cwd symlink into `bad-<0xff>`. A ceiling spelled with U+FFFD is a
+    /// different path, so discovery still reaches the linked worktree. The
+    /// ancestor's own bytes still name that directory.
+    #[test]
+    fn non_utf8_ancestor_does_not_match_replacement_character_ceiling() {
+        if crate::tests::lib::run_isolated_test(std::any::type_name_of_val(
+            &non_utf8_ancestor_does_not_match_replacement_character_ceiling,
+        )) {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let main = init_main_repo(temp.path());
+        let worktree = temp.path().join("linked");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                &worktree.to_string_lossy(),
+            ],
+        );
+        let worktree = worktree.canonicalize().expect("canonical worktree");
+        let mut bad_name = b"bad-".to_vec();
+        bad_name.push(0xff);
+        let bad = worktree.join(OsString::from_vec(bad_name));
+        let open = bad.join("open");
+        let closed = bad.join("closed");
+        std::fs::create_dir_all(&open).expect("open cwd target");
+        std::fs::create_dir_all(&closed).expect("closed cwd target");
+        let links = temp.path().join("links");
+        std::fs::create_dir(&links).expect("utf8 link dir");
+        let cwd_open = links.join("utf8-open");
+        let cwd_closed = links.join("utf8-closed");
+        std::os::unix::fs::symlink(&open, &cwd_open).expect("open symlink");
+        std::os::unix::fs::symlink(&closed, &cwd_closed).expect("closed symlink");
+        let count = install_counting_git(temp.path());
+
+        let mut native_ceiling = OsString::from(":");
+        native_ceiling.push(&bad);
+        let mut replacement_ceiling = OsString::from(":");
+        replacement_ceiling.push(worktree.join("bad-\u{FFFD}"));
+        let assert_discovery = |cwd: &Path, entry: &OsStr, expected: Option<&Path>| {
+            let git_top = Command::new("git")
+                .args(["rev-parse", "--show-toplevel"])
+                .current_dir(cwd)
+                .env("GIT_CEILING_DIRECTORIES", entry)
+                .output()
+                .expect("probe git discovery");
+            let git_root = git_top
+                .status
+                .success()
+                .then(|| PathBuf::from(String::from_utf8_lossy(&git_top.stdout).trim()));
+            assert_eq!(
+                git_root.as_deref(),
+                expected,
+                "git discovery with ceiling {entry:?}"
+            );
+            std::fs::write(&count, "").expect("reset count");
+            let context = ToolContext {
+                env: orbit_common::Env::from_vars([("GIT_CEILING_DIRECTORIES", entry)]),
+                cwd: Some(cwd.to_str().expect("utf-8 symlink cwd").to_string()),
+                ..ToolContext::default()
+            };
+            assert_eq!(
+                active_git_checkout_root(&main, &context).as_deref(),
+                expected,
+                "checkout root with ceiling {entry:?}"
+            );
+            assert_eq!(
+                spawn_count(&count),
+                0,
+                "ceiling {entry:?} must not spawn git"
+            );
+        };
+        assert_discovery(&cwd_open, &replacement_ceiling, Some(&worktree));
+        assert_discovery(&cwd_closed, &native_ceiling, None);
     }
 
     #[test]

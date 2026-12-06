@@ -8,7 +8,7 @@ status: Draft
 feature: experiments
 doc_role: design
 type: design
-summary: "Design: operator-defined experiments whose arms overlay instructions, skills, tools, crews, allowlisted config or crew memory on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
+summary: "Design: operator-defined experiments whose arms overlay instructions, skills, tools, crews or allowlisted config on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
 tags: [experiments, admission, tag-instructions, crew-pools, analytics, decisions]
 ---
 
@@ -69,9 +69,8 @@ activities themselves.
 |---|---|---|---|
 | Instructions | A repository file per role (`implement`, `review`, `recovery`), or `false` to suppress a shipped default | The tag-instruction slot; an experiment's text follows tag-instruction text | File exists at the current base |
 | Skills | Replace a named skill with a bundle directory in the repository | Invocation-local Claude skill root on Unix; control keeps global links, other providers refuse | Bundle exists and parses at the base; provider supports isolated replacement |
-| Tools | Add tools to, or remove optional tools from, the activity baseline | Adding reuses `admit_required_tools`; removal applies a per-run denial after `resolve_activity_tool_grant` | Tools exist and are agent-facing; a run-bound tool (`orbit.memory.*`) cannot be added ([ORB-26553]); a tool the activity contract requires cannot be removed |
+| Tools | Add tools to, or remove optional tools from, the activity baseline | Adding reuses `admit_required_tools`; removal applies a per-run denial after `resolve_activity_tool_grant` | Tools exist and are agent-facing; a tool the activity contract requires cannot be removed |
 | Crew | A crew pool (members and weights) for the arm | The admission crew draw, as the run-level `<complexity>_complexity_crews` override does today; the arm's pool skips performance weighting | Crews exist and may run the task's complexity |
-| Memory | `roles` and `global`: deliver the drawn crew's model memory space (and the reviewed global memory) as data ([crew memory §5](../crew-memory/2_design.md#5-delivery-the-memory-overlay-surface)) | Resolved after the crew draw into the admission capture; a `crew_memory` envelope field plus one fixed precedence sentence | A running memory arm switches the retained machinery on; [ORB-26501] retired its external surfaces ([crew memory §1](../crew-memory/2_design.md#1-experimental-gate)) |
 | Config | Values for allowlisted keys only | `orbit_config::ExperimentConfigKey` admits `workflow.explore.max_calls_per_run` (integer 1–100) and `visual_review.reviewer` (boolean); both are inert and kept so historical experiments still validate | Key is on both the code list and the workspace allowlist |
 
 Each overlay entry names the roles it applies to; the default is `implement` only. Review and
@@ -102,13 +101,9 @@ historical explorer uptake fields remain readable for concluded experiments.
    Concluded and abandoned experiments apply no overlay to a fresh delivery and enroll no
    new tasks. Paused experiments and retired arms retain their existing-assignment behavior.
    Already admitted owner runs, same-task children and owner-issued follower receipts retain
-   their captured treatment on resume, even after conclusion. Crew memory is gated separately:
-   a captured block from a live memory arm is delivered only when the dispatch role and model
-   match and any running shadow or live experiment in the workspace has a memory arm. This
-   workspace gate may be kept open by a different experiment. A claimed dispatch sends its
-   captured block only after the owner confirms the gate is on; an off or unavailable
-   observation suppresses delivery without changing the receipt. This replaces the earlier rule
-   that kept terminal experiment treatment active until the task itself became terminal;
+   their captured treatment for supported surfaces (instructions, skills, tools, crew,
+   allowlisted config) on resume, even after conclusion. Historical crew-memory captures
+   remain stored but are no longer delivered.
    [ORB-21202] implemented this admission-authority change.
 4. **One experiment per surface per task.** A task can be in several experiments only when
    their overlays touch disjoint surfaces. A later experiment that conflicts records the task
@@ -160,7 +155,7 @@ case-insensitively as the full name or as the tail after the last `__`, so
 an MCP tool such as `mcp__orbit__orbit_agent_invoke` counts. A task counts
 once. The readout reads those stored tool-call records and does not make a
 delegation call. `orbit experiment readout` JSON and `orbit.experiment.readout`
-both serialize the field; the schema version stays 1. An invocation whose
+both serialize the field; the original readout used schema version 1. An invocation whose
 provider output outgrew the bounded capture records only the suffix of its tool
 calls and persists `tool_calls_incomplete` ([ORB-20572]). A task whose first
 implement invocation is incomplete has no first-edit score, and a task with no
@@ -232,7 +227,7 @@ segment:
   treatment reached it, so a treatment whose overlaid step fails on every run would be judged
   on control's work ([ORB-20597]: every explorer call in exp-2b6d910d's treatment arm failed,
   yet its primary interval excluded zero). Each treatment arm's overlay names its dispatch
-  roles: the roles of its instructions, skills, tools and memory. Crew and config surfaces act at
+  roles: the roles of its instructions, skills and tools. Crew and config surfaces act at
   admission or through settings. A crew overlay additionally requires positive evidence from
   the latest delivery's frozen admission selection: the experiment source and overlay digest,
   with no crew deviation or suppression. Choosing the same crew explicitly is not treatment.

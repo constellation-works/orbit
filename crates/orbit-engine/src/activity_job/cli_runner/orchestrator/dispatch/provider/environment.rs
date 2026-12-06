@@ -219,16 +219,12 @@ pub(super) fn prepare_provider_environment<
     );
     // An allowlist activity explicitly grants its baseline tools. Deny-mode
     // activities instead have a broad effective set, so retain only their
-    // explicit lifts and the notice/memory tools admitted by the host.
+    // explicit lifts and the notice tools admitted by the host.
     stamped_tools.extend(
         activity_tools
             .effective_tools
             .iter()
-            .filter(|tool| {
-                tool_disallow_list.is_none()
-                    || tool.starts_with("orbit.notice.")
-                    || tool.starts_with("orbit.memory.")
-            })
+            .filter(|tool| tool_disallow_list.is_none() || tool.starts_with("orbit.notice."))
             .map(|tool| format!("tool:{tool}")),
     );
     dispatch_env.push((

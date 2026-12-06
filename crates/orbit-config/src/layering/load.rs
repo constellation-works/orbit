@@ -11,6 +11,7 @@ use super::{EffectiveConfig, WORKSPACE_REPLACE_ONLY_KEYS};
 use crate::ConfigRoots;
 use crate::alias::translate_deprecated_keys;
 use crate::config_document;
+use crate::consensus_policy::{ConsensusLayer, ConsensusSettings};
 use crate::crew_pools::{TYPE_COMPLEXITY_CREWS_KEY, reject_unpoolable_crew_names_in_document};
 use crate::operation::{OperationLayer, OperationLayerSource, OperationPolicy};
 use crate::persistence::PersistenceConfig;
@@ -31,6 +32,24 @@ pub(crate) struct LoadedResolvedConfig {
     workspace: Option<ConfigDocument>,
 }
 
+impl ResolvedConfig {
+    /// Load config with per-key workspace-over-global layering.
+    ///
+    /// Persistence paths are always derived from the two roots (not configurable).
+    /// Config leaves must be regular files, never symlinks; missing files or
+    /// parent directories contribute no layer. Symlinked parents are supported.
+    ///
+    /// Ordinary keys inherit from global when absent from the workspace file.
+    /// The replace-only keys `execution.codex.sandbox`,
+    /// `execution.codex.approval_policy`, and `execution.env.pass` resolve
+    /// omissions to built-in defaults when a workspace policy layer exists.
+    /// A workspace file counts as a policy layer unless its only setting is
+    /// `[plugin_enablement]`. Empty and comment-only files also count.
+    pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
+        load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
+    }
+}
+
 /// Load the layered config and attribute every value to the layer it came from.
 pub fn load_effective_config(
     env: &orbit_common::Env,
@@ -49,10 +68,10 @@ pub fn load_effective_config(
     })
 }
 
-pub(crate) fn load_layered_resolved(
+fn load_layered_resolved(
     env: &orbit_common::Env,
     roots: &ConfigRoots,
-) -> Result<super::LoadedResolvedConfig, OrbitError> {
+) -> Result<LoadedResolvedConfig, OrbitError> {
     load_layered_resolved_with_staged(env, roots, None, None)
 }
 
@@ -249,6 +268,7 @@ fn load_layered_resolved_with_staged(
             .path
             .unwrap_or_else(|| config_path.to_path_buf())
     };
+    let consensus = resolve_consensus_layers(global.as_ref(), workspace.as_ref())?;
     let mut resolved = ResolvedConfig::from_layered_value(
         env,
         merged,
@@ -256,6 +276,7 @@ fn load_layered_resolved_with_staged(
         &crew_field_path,
         persistence,
         global_memory_high_percent,
+        consensus,
     )?;
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
         warn_compatibility_keys(&document.value, &document.path);
@@ -296,6 +317,27 @@ fn translate_layers(
         translate_deprecated_keys(&mut global.value, None, &global.path)?;
     }
     Ok(())
+}
+
+/// Resolve `[consensus]` per layer so each file validates duplicates
+/// independently and a workspace selector or decision-tag assignment overrides
+/// the global list for that entry without wiping unrelated entries.
+fn resolve_consensus_layers(
+    global: Option<&ConfigDocument>,
+    workspace: Option<&ConfigDocument>,
+) -> Result<ConsensusSettings, OrbitError> {
+    let global_layer = global
+        .map(|document| ConsensusLayer::from_document(&document.value, &document.path))
+        .transpose()?
+        .unwrap_or_default();
+    let workspace_layer = workspace
+        .map(|document| ConsensusLayer::from_document(&document.value, &document.path))
+        .transpose()?
+        .unwrap_or_default();
+    Ok(ConsensusSettings::from_layers([
+        global_layer,
+        workspace_layer,
+    ]))
 }
 
 /// Resolve the review preferences from the exact layers rather than the

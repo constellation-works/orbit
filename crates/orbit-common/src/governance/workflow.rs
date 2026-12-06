@@ -293,7 +293,11 @@ const RUN_SHOW: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::RunShow,
     cli_path: &[],
     tool_name: "orbit.workflow.run.show",
-    tool_description: "Fetch one durable workflow run by ID (operator only). Full vs bounded layout: the orbit skill's tool-surface-registry.md reference, section `Workflow and crew memory tools`.",
+    tool_description: concat!(
+        "Fetch one durable workflow run by ID (operator only). Full vs bounded layout: ",
+        "the orbit skill's tool-surface-registry.md reference, section `Workflow ",
+        "tools`.",
+    ),
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,

@@ -9,7 +9,7 @@ feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, human-decision-channel, distributed-drain]
 related_artifacts: [ORB-21164, ORB-29657]
-last_updated: 2026-11-29
+last_updated: 2026-12-05
 ---
 
 # Spec: Attention item
@@ -50,7 +50,7 @@ owner's records. "Runtime" kinds report run, claim, provider or host state.
 | `friction_untriaged` | record | the friction store, filtered to status `open` (`orbit friction list --status open`) | the record's status is still `open` | `created_at` |
 | `host_unhealthy` | runtime | `orbit host list` live probe (reachability, version, pull protocol), the default `orbit doctor` workspace check, and `orbit.drain.probe` refusals on a follower | a registered host does not answer or reports a skewed binary or protocol, or a default doctor check fails or warns | the check's recorded onset when the source has one, else `null` |
 | `notice_open` | record | the notice store's effective-open read (`list_notices` with status open), derived only on the home owner | an effective-open fleet notice is homed in the workspace; expired or closed notices are not items | `opened_at` |
-| `resident_stalled` | task | the resident mandate view and its checkpoint comments (`app/resident/due.rs`, `resident_stall`), derived only on the home owner | an `active` resident mandate (not paused, taken over, handed off or ended) wrote no checkpoint for twice its heartbeat, or its last three checkpoints are all `incomplete`, or its workspace's cycle routine is disabled — no cycle can fire at all then, however recently it checkpointed ([manager-channel](../../resident-orchestrator/specs/manager-channel.md#what-residents-report-through)) | the last checkpoint (task creation when it never checkpointed), or the first of the three incomplete ones |
+| `resident_stalled` | task | the resident mandate view and its checkpoint comments (`app/resident/due.rs`, `resident_stall`), plus an unfilled configured seat (`app/resident/seat`, `unfilled_seat_stall`); both derived only on the home owner | an `active` resident mandate (not paused, taken over, handed off or ended) wrote no checkpoint for twice its heartbeat, or its last three checkpoints are all `incomplete`, or its workspace's cycle routine is disabled — no cycle can fire at all then, however recently it checkpointed ([manager-channel](../../resident-orchestrator/specs/manager-channel.md#what-residents-report-through)). Separately, a configured standing seat the keeper could not fill (`detail.kind` `seat_unfilled`): a recorded fill failure, or a shift attached but not finished opening. A paused seat or a seat held by a human stop is not this item | for a mandate, the last checkpoint (task creation when it never checkpointed), or the first of the three incomplete ones; for an unfilled seat, the fill failure's start, or the unfinished opening's creation |
 | `routine_tripped` | runtime | the host's routine circuit breakers (`routine_breakers` in `~/.orbit/orbit.db`, written by the routine sweep), reported by each checkout for the routines its workspace defines | the routine's breaker is open: its last three fires failed with the same error class, and the sweep stops firing it until a trial fire succeeds or an operator resets it ([routines design](../../routines/2_design.md#41-circuit-breaker)) | `tripped_at` |
 | `drain_paused` | runtime | the workspace's drain intent (`drain_intents`) and its `backlog`/`proposed` tasks, derived only on the owner and only while `workflow.standing_drain.enabled` is set ([standing-drain](../../standing-drain/2_design.md)) | the intent has been `paused` by hand for over 12 hours while work waits | the pause's `updated_at` |
 | `drain_breaker_open` | runtime | the standing-drain keeper's drains (`workspace_auto_pipeline` runs whose trigger routine is `standing-drain-keeper`), derived only on the owner and only while the keeper is enabled | `max_failed_resubmits` keeper drains ended `failed` or `interrupted` (upgrade interruptions excluded) within one hour of each other since the last hand start; the breaker latches and stays open until a hand start | the newest such failure |
@@ -107,7 +107,21 @@ Notes that bind implementations:
   `source_unavailable`. On the workspace owner, a workspace with no recognisable remote
   contributes no `ci_red` and no degradation. When the 100-run branch listing is full
   and a workflow pending on the current head has no completed result in that listing,
-  the workflow degrades with `source_unavailable`: its history may extend beyond the listing.
+  the source issues one filtered follow-up per such workflow — completed runs for
+  that workflow's numeric provider id on the base branch — within the same 10-second
+  source deadline, then recomputes candidates over the combined runs. A usable
+  recovered completion (matching workflow id and base branch, `completed` with a
+  conclusion, run id and timestamp) clears the per-workflow degradation: a newer
+  green completion clears the item, a `failure` or `timed_out` reports the recovered
+  run. If no usable completion is recovered, the workflow degrades with per-workflow
+  `source_unavailable`. Its `subject` uses the same key as workflow grouping:
+  `id:<workflow_id>` for any supplied workflow ID, numeric or nonnumeric;
+  `name:<workflow>` when the ID is absent but the workflow name is present; or
+  `run:<run_id>` when neither is present. A filtered lookup is attempted only when
+  the workflow ID is numeric. The degraded entry remains when no numeric ID is
+  available, the deadline expires first, or the filtered read fails or returns no
+  qualifying run. Recovered runs join the cached listing, so a cached read reuses
+  them without a provider call.
   A direct read on a replica checkout degrades
   with `source_unavailable` before the remote is checked, so it degrades whether or not the
   checkout has a remote. A candidate read (Orbit's own fan-out) on a replica contributes
@@ -172,7 +186,7 @@ description. `required` fields are always present; others are omitted, not `null
 | `severity` | enum, required | `critical`, `high`, `medium` or `low`; derivation below. |
 | `workspace` | object, required | `{id, name}`; `selector` is added in federated results. Items with no workspace (an unreachable host) use `null` for both and carry `host`. |
 | `host` | object, required | `{machine_id, name}` of the host whose state the item describes. |
-| `refs` | object | Subject ids that apply: `task_id`, `run_id`, `claim_id`, `decision_id`, `friction_id`, `pull_request`, `notice_id`. |
+| `refs` | object | Subject ids that apply: `task_id`, `run_id`, `claim_id`, `decision_id`, `friction_id`, `pull_request`, `notice_id`, `seat`. An unfilled-seat `resident_stalled` item carries `seat` and no `task_id`. |
 | `task` | object | For items with a `task_id`: `{status, tags, crew, orchestrator, title}`. This is what the task filters match against. |
 | `since` | RFC 3339 string or `null`, required | When the condition began. `null` only for `host_unhealthy` checks whose source records no onset; such items skip the age rules and never match `--older-than`. |
 | `age_seconds` | integer | `generated_at - since`; omitted when `since` is `null`. Not part of the fingerprint. |
@@ -216,7 +230,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `friction_untriaged` | `orbit.friction` action `update` with `status: triaged` (the operator edits tags or body first when needed) |
 | `host_unhealthy` | `orbit.drain.probe` or `orbit host show` for diagnosis, plus the failing doctor check's own fix hint when it names one |
 | `notice_open` | `orbit.notice.show`; `also`: `orbit.notice.close` (needs `reason`) |
-| `resident_stalled` | `orbit.resident.control` with `action: wake` and `status_request: true` (needs `reason`) when the resident cycle routine is enabled; `orbit.routine.control` with `action: toggle`, `expected_enabled: false`, `enabled: true` and the observed routine `name` and `target` (no `needs`) when it is disabled — routine enablement requires trusted operator authority and an explicit workspace; `also`: `orbit.resident.show` |
+| `resident_stalled` | for a stalled mandate: `orbit.resident.control` with `action: wake` and `status_request: true` (needs `reason`) when the resident cycle routine is enabled; `orbit.routine.control` with `action: toggle`, `expected_enabled: false`, `enabled: true` and the observed routine `name` and `target` (no `needs`) when it is disabled — routine enablement requires trusted operator authority and an explicit workspace; `also`: `orbit.resident.show`. For an unfilled seat (`detail.kind` `seat_unfilled`): `orbit.resident.show` with `task_id` set to the seat name (no `needs`); `also`: `orbit.resident.control` `action: pause` on that seat (needs `reason`). Wake is not this variant's action, and the seat pause is not the stalled-mandate action |
 | `routine_tripped` | `orbit routine breaker reset <name>` once the cause is fixed; `also`: `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) |
 | `drain_paused` | `orbit run auto --for 24h` (a hand start lifts the pause); `also`: `orbit run readiness` |
 | `drain_breaker_open` | `orbit run auto --for 24h` once the cause is found (a hand start closes the breaker); `also`: `orbit run readiness` |
@@ -230,6 +244,8 @@ run ids; resume uses `orbit job resume`, inspection `orbit run show`, and logs `
 Read-only derivation never invokes resume, cancel or claim recovery, including during validation.
 
 For `resident_stalled`, a disabled resident cycle routine changes `next`: `wake` cannot fire a cycle while the routine is off, so the item instead suggests `orbit.routine.control` toggling the observed routine to enabled, with an empty `needs` list. The stall reason names the disabled routine as the cause, and `detail` carries `cycle_routine_disabled` and `cycle_routine_name` alongside `stall` and `last_checkpoint_at`.
+
+An unfilled seat is the same kind with `detail.kind` `seat_unfilled`. It is not a stalled mandate: the subject is the seat, `refs` is `{seat}`, `task` is omitted, and `detail` carries `seat`, `crew`, `stall` and `last_attempt_at` rather than `last_checkpoint_at` and the routine flags. `next` shows the seat (`orbit resident show <seat>`, `task_id` set to that name). `also` pauses that seat until its configuration is fixed (`orbit resident control <seat> pause`, which needs `reason`). That pause does not replace the mandate wake, and the mandate wake is not offered on this variant.
 
 `run_failed` fingerprints run id and state. `run_stuck` fingerprints run id, cause
 (`dead_owner` or `wall_clock_bound`, with dead owner taking precedence), owner liveness
@@ -268,7 +284,7 @@ and are not waiting on a single task.
 | `ci_red` | high | critical | critical after the age thresholds are both passed |
 | `friction_untriaged` | low | medium | none |
 | `host_unhealthy` | high | critical | critical when the host owns an in-scope workspace and a default `orbit doctor` check on it errors, or when the federated read cannot read it or it is skewed (the owner's unreachable or version-skew item); a doctor result that only warns stays high, whoever owns the workspace, so warnings never outrank work-stopping conditions. Or when its failure is the reason another item is degraded |
-| `resident_stalled` | medium | high | none; fingerprint state is the stall reason, `last_checkpoint_at`, and the routine state (`cycle_routine_disabled`, `cycle_routine_name`) |
+| `resident_stalled` | medium | high | none; a stalled mandate fingerprints the stall reason, `last_checkpoint_at`, and the routine state (`cycle_routine_disabled`, `cycle_routine_name`); an unfilled seat (`detail.kind` `seat_unfilled`) fingerprints the seat and the stall reason, with the same base, ceiling and age ladder |
 | `routine_tripped` | high | high | none; fingerprint state is `tripped_at` and `trips`, so a re-opened breaker after a failed trial is a new episode |
 | `drain_paused` | medium | medium | none; fingerprint state is the pause's `since` |
 | `drain_breaker_open` | high | high | none; fingerprint state is the newest failure's `since` |
@@ -341,8 +357,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   `unreachable_destination`, `tool_not_on_this_host`, `attention_read_refused` (per host, the federated routing
   identities of [attention-federation](./attention-federation.md)). When a source degrades per
   subject rather than for the whole workspace (such as a `ci_red` workflow with missing branch
-  history), `degraded[].subject` carries the stable subject identity (for example `id:<workflow_id>`,
-  `name:<workflow>`, or `run:<run_id>`).
+  history), `degraded[].subject` carries the stable subject identity: `id:<workflow_id>` for any
+  supplied workflow ID, numeric or nonnumeric, otherwise `name:<workflow>` or `run:<run_id>`.
 - **Empty is explicit.** With no items, `message` is `Nothing needs attention` followed by the
   hosts and workspaces actually read (`hosts read: …`, `workspaces read: …`). When neither
   was read it says `no host or workspace was read`. When `degraded` is non-empty the message
@@ -365,5 +381,6 @@ Specified by claude in [ORB-21164].
 
 - [ORB-21164] — specified the attention item contract
 - [ORB-22808] — fixed the attention bounds at their defaults and deprecated the `[attention]` keys
+- [ORB-25254] — let a live resident cycle read the runtime kinds and host health for its covered workspaces
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

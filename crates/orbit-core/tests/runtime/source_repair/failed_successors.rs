@@ -4,6 +4,7 @@
 //! candidate adoption, each settled by final recovery, before an operator
 //! inspects explicit source repair. Every such binding is set aside only
 //! while it provably produced no source; any other newer run still refuses.
+
 use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRun;
@@ -15,6 +16,7 @@ use super::*;
 /// The fixture job's `resume_candidate` (candidate adoption) step and the
 /// step after it.
 const ADOPTION: u32 = 6;
+
 const AFTER_ADOPTION: u32 = 7;
 
 /// Record one step-start audit row for `run`, as the host writes before the

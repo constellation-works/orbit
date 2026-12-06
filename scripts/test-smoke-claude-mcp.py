@@ -19,8 +19,18 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent
 
-FAKE_CLAUDE = r'''import json, os, sqlite3, subprocess, sys, time, threading
+FAKE_CLAUDE = r'''import json, os, re, sqlite3, subprocess, sys, time, threading
 prompt = sys.argv[-1]
+# The fake provider routes the JSON requested by the prompt and refuses an
+# unbound or misrouted call instead of fabricating a successful audit row.
+match = re.search(r'call orbit\.task\.list with input (\{.*?\})\.', prompt)
+try:
+    arguments = json.loads(match.group(1)) if match else {}
+except ValueError:
+    arguments = {}
+if arguments != {"workspace": os.getcwd(), "limit": 3}:
+    print("incorrect task-list routing: " + repr(arguments), file=sys.stderr)
+    raise SystemExit(1)
 mode = os.environ["SMOKE_FIXTURE_MODE"]
 exit_code = int(os.environ.get("SMOKE_FIXTURE_EXIT", "0"))
 transport = "run-mcp" if "do not use mcp tools" not in prompt and "MCP" in prompt else "run"

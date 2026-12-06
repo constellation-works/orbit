@@ -1,4 +1,5 @@
 //! Full human recovery of values truncated by terminal list tables.
+
 use serde_json::Value;
 
 use super::table_rendering::run_cli_on_terminal_at_width;

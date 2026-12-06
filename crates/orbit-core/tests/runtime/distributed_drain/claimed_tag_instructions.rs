@@ -20,6 +20,7 @@ use super::claimed_review::{ReviewedLeaf, revision};
 use super::*;
 
 const OWNER: &str = "[workflow.tag_instructions.no-diff-expected]\nimplement = false\n";
+
 /// A mapping the replica cannot read: consulting it would refuse the task.
 const REPLICA: &str = "[workflow.tag_instructions.no-diff-expected]\nimplement = \"missing.md\"\n";
 

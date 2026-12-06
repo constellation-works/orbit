@@ -172,6 +172,16 @@ fn decision_search_text(request: &DecisionRequest) -> String {
             .as_ref()
             .and_then(|resolution| resolution.note.as_deref()),
     );
+    if let Some(call) = request.consensus_call.as_deref() {
+        parts.push(&call.operation);
+        if !call.reason.is_empty() {
+            parts.push(&call.reason);
+        }
+        parts.push(&call.undo);
+        for item in &call.evidence {
+            parts.push(item);
+        }
+    }
     parts.push(&request.id);
     parts.push(&request.task_id);
     parts.join("\n")

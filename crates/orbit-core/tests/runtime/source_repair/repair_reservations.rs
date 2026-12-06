@@ -1,4 +1,5 @@
 //! Abandoned CI repairs must stop reserving unrelated remediation paths.
+
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use super::*;
 
 struct OpenPublication;
+
 impl TaskPrForge for OpenPublication {
     fn open_pull_requests(
         &self,

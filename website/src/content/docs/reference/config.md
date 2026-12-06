@@ -18,13 +18,18 @@ agents the credentials they need.
 
 Each key resolves on its own: the workspace value wins, then the global value,
 then the built-in default. Tables merge setting by setting; scalars and arrays
-replace the global value whole. Crews merge by name and field, so a workspace
+replace the global value whole, except `[consensus.tools]` and
+`[consensus.decisions]`, whose entries layer by selector or decision tag: a
+workspace assignment replaces that entry's global list while unrelated entries
+from both files remain. Crews merge by name and field, so a workspace
 can override one crew's `model` without restating the crew.
 
-Three security keys never inherit from global once a workspace file exists:
+Three security keys are replace-only when a workspace policy layer exists:
 `execution.codex.sandbox`, `execution.codex.approval_policy` and
-`execution.env.pass`. A workspace file that omits one gets the built-in
-default.
+`execution.env.pass`. An omitted key then resolves to its built-in default.
+A workspace file containing only `[plugin_enablement]` does not count as a
+policy layer, so these keys keep inheriting from global. Every other workspace
+file counts as a policy layer, including empty or comment-only files.
 
 ```bash
 orbit config path              # the config.toml in effect
@@ -246,7 +251,7 @@ Most ignored keys stop being recognised on 2026-12-07 or
 | A boolean `machine.worker_containment` (a deprecated value, not a retired key) | Rewritten in place, and the key stays settable: `true` becomes `warn`, `false` becomes `off`, or `strict` when `worker_containment_strict = true` is also set |
 | `workflow.crew_performance_types` | `workflow.task_types` |
 | `workflow.system_crew`, `crew: system` in a template or job | Ignored. System work routes through the [pools](#system-work). |
-| `crew_memory.enabled` | Ignored. Crew memory runs only while an experiment with a memory arm is running. |
+| `crew_memory.enabled` | Ignored. Remove the deprecated key. |
 | `[visual_review]`, `[ux_rules]`, `[lease]`, `[assistance]`, `[workflow.crew_ladder]`, `[workflow.regression_risk]`, `[workflow.explore_brief]`, `[review.selective_before_landing]`, `[machine.web_terminal]`, `[machine.web_session]`, `workflow.explore.*`, `workflow.crew_performance*`, `review.verify_findings`, `publication.routine_*`, the `explorer` and `visual_review` purpose pools | Ignored. The feature was removed. |
 | `[attention]`, `[notice]`, `[resident.evolution]`, the `[runtime]` log keys, and any other key under `pr`, `commit`, `workflow`, `machine`, `execution`, `experiments`, `retention`, `automation`, `ci_failure`, `jobs`, `security_alert_sweep` or `worktree` that warns as deprecated | Ignored. The value is fixed, and the warning states it. |
 
@@ -645,6 +650,10 @@ and `machine.task_prefix`. `orbit config keys` prints the same list.
 | `tasks.id_start` | integer · **Default:** Unset<br>Floor for this machine's task-ID allocator. Moves only forward, so machines can hold disjoint ID ranges. |
 | `decision_channel.enabled` | bool · **Default:** `false`<br>Raise decision requests for work held on a human decision. |
 | `decision_channel.notice_after` | string · **Default:** `"60m"`<br>How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it. A duration such as `60m`, or `off` to observe none. |
+| `resident.default_rights` | array&lt;string&gt; · **Default:** `[]`<br>Rights from `ResidentRight` (`dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) a keeper-opened resident shift starts with. `auto_task` authorizes definition add/update calls (not an immediate task mint) in covered workspaces when the cycle activity's tool policy admits them; both default to leader approval. Empty leaves shifts observe-only. Adding a right, or writing one into a config file that does not already hold it (even when the global file already supplies it), applies immediately only when written by a human at a terminal; any other caller raises a `resident_authority` decision request and leaves the key unchanged until the human answers. Narrowing applies for any config writer. |
+| `resident.seats` | table&lt;string,string&gt; · **Default:** `{}`<br>Standing resident seats mapping owned workspace names to accepted crew references (including effort suffixes such as `sol@high`). Workspaces this host does not own and unaccepted crew references are refused. |
+| `resident.shift_start` | string · **Default:** `"07:00"`<br>Local 24-hour time of day (`HH:MM`) the first seat in workspace-name order starts its shift. Each following seat starts one hour later. |
+| `resident.keeper.enabled` | bool · **Default:** `false`<br>Whether the owner clock opens standing resident shifts for configured seats. Off by default; opens nothing until enabled. |
 | `experiments.enabled` | bool · **Default:** `false`<br>Allow experiments to start in this workspace. While false, `orbit experiment start` is refused; drafts can still be defined and edited. |
 | `seeding.routines` | string or array&lt;string&gt; · **Default:** `all`<br>Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems, such as `["worktree_gc", "store_gc"]`. Narrowing it retires a left-out default you never edited; an edited copy moves to `.orbit/.retired-managed/`. |
 | `seeding.auto_tasks` | string or array&lt;string&gt; · **Default:** `all`<br>The same policy for shipped default auto-tasks, by name, such as `["doc-duties", "qa-sweep"]`. |

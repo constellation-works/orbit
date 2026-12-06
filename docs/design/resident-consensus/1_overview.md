@@ -4,20 +4,20 @@ owner: claude
 created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
-stage: designing
-next: "Build the first slice, classify and log (ORB-32072); the leader slices wait for seats (ORB-32069)"
+stage: building
+next: "Build the quorum panel and decision tags (ORB-32079)."
 feature: resident-consensus
 doc_role: overview
 type: design
 summary: "Lists that say which resident acts and decisions need a second reader, a leader seat or a quorum of seats that answers the held request, and seats that know each other by seat and never by model"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
-related_artifacts: [ORB-32037]
+related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32074, ORB-32076]
 ---
 
 # Resident Consensus — Overview
 
-Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Nothing in it is built yet. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks.
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. Slice 1 (classify and log, [ORB-32072]) and slice 2 (hold listed calls to the operator as `consensus_call` decision requests, [ORB-32073]) are built.
 
 ## 1. Motivation
 
@@ -32,9 +32,9 @@ Orbit has most of the parts and lacks one.
 | A risk class on each answer | `risk_tier`: `routine`, `reversible`, `irreversible`, `authority`, `spend` |
 | A log of what a resident did | The action ledger and `orbit resident digest` |
 | A resident answering a low-risk question alone | The `answer_triage` right |
-| **A resident answering another resident's request** | Nothing. Only the human answers, and every write a resident's rights allow runs unchecked |
+| **A resident answering another resident's request** | The reader records a verdict on a leader request. In shadow, the operator settles it |
 
-Two limits of today's shape follow from the last row. A right is all or nothing: a resident with `dispatch` may make every call under it, and one without may make none. And a resident cannot reach several acts the operator wants delegated (invoking a job, minting an auto-task, changing a setting), because they are operator-only whatever its rights ([§12 of the design](./2_design.md#12-reach-four-new-rights)).
+A mandate's rights determine the operations it may request through the resident broker; the cycle activity's tool policy must also admit each call. Consensus lists can hold particular calls for approval. The `jobs` right lets a resident invoke catalog jobs and cancel runs in covered workspaces. The `config` right lets a resident set one configuration key under a held request, never a key on the floor. The recognized `auto_task` right covers `orbit.auto_task.add` and `orbit.auto_task.update` in covered workspaces. These operations create or update a definition; the scheduler or the separate `mint` operation creates a task from it. Both definition writes default to leader approval. See [§12 of the design](./2_design.md#12-reach-four-new-rights).
 
 An earlier draft of this idea placed the gate outside Orbit, as a wrapper around the commands a resident runs. That cannot work for a resident. A resident runs no commands: it calls Orbit tools from a read-only sandbox, and core decides each write from the run's own binding. The gate has to be where the decision is made.
 
@@ -57,19 +57,19 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Nothing is implemented. The table maps each concern to where it is designed.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Shadow is on by default.
 
 | Concern | Designed in | Task |
 |---|---|---|
-| The three layers and the configuration | [2_design.md §1 and §2](./2_design.md#1-three-layers) | — |
-| Classifying a call | [2_design.md §3](./2_design.md#3-classifying-a-call) | — |
-| Holds, requests and their lifecycle | [2_design.md §4](./2_design.md#4-holds-and-requests) | — |
-| The reader and the quorum panel | [2_design.md §5 and §6](./2_design.md#5-the-reader) | — |
-| Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | — |
-| The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | — |
-| Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | — |
-| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | — |
-| New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | — |
+| The three layers and the configuration | [2_design.md §1 and §2](./2_design.md#1-three-layers) | [ORB-32072] |
+| Classifying a call | [2_design.md §3](./2_design.md#3-classifying-a-call) | [ORB-32072] |
+| Holds, requests and their lifecycle | [2_design.md §4](./2_design.md#4-holds-and-requests) | [ORB-32073] |
+| The reader and the quorum panel | [2_design.md §5 and §6](./2_design.md#5-the-reader) | [ORB-32078], [ORB-32079] |
+| Decisions and tags | [2_design.md §7](./2_design.md#7-decisions-and-tags) | [ORB-32079] |
+| The leader lease, dispute and election | [2_design.md §8 and §9](./2_design.md#8-the-leader-lease) | [ORB-32078], [ORB-32080] |
+| Blind seats | [2_design.md §10](./2_design.md#10-blind-seats) | [ORB-32077] |
+| The floor, and what the operator reads | [2_design.md §11](./2_design.md#11-the-floor-and-the-operators-view) | [ORB-32072], the floor, leader settlements and shadow agreement |
+| New rights for residents | [2_design.md §12](./2_design.md#12-reach-four-new-rights) | [ORB-32074], [ORB-32075], [ORB-32076] |
 | Recorded decisions this changes | [2_design.md §13](./2_design.md#13-recorded-decisions-this-changes) | — |
 | The evidence for hiding models | [3_vision.md §2](./3_vision.md#2-prior-work) | — |
 
@@ -90,13 +90,13 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 ## Task References
 
 - [ORB-32037] — wrote this design and the standing-residents design, and settled the decisions in §4
-- [ORB-32072] — builds classify and log
-- [ORB-32073] — builds the hold as a decision request
-- [ORB-32074] — builds the `jobs` right
-- [ORB-32075] — builds the `auto_task` right
-- [ORB-32076] — builds the `config` right
-- [ORB-32077] — builds blind seats
-- [ORB-32078] — builds the leader lease and the reader, in shadow
+- [ORB-32072] — built slice 1: the lists, `orbit consensus show` and `explain`, and the logged classification
+- [ORB-32073] — built slice 2: holds listed calls as `consensus_call` decision requests to the operator, with undo, bindings, run-once, lapse and `in_doubt`
+- [ORB-32074] — built the `jobs` right
+- [ORB-32075] — built the `auto_task` right
+- [ORB-32076] — built the `config` right
+- [ORB-32077] — built blind seats for resident cycle reads and consensus text checks
+- [ORB-32078] — built the leader lease and the reader, in shadow
 - [ORB-32079] — builds the quorum panel, sealed ballots and decision tags
 - [ORB-32080] — builds dispute and election
 - [ORB-32069] — builds the seats this feature is keyed by (standing residents)

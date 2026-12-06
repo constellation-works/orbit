@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
-use orbit_types::task::{ArtifactManifestFileV2, Task};
+use orbit_types::task::{ArtifactManifestFileV2, ArtifactWriter, Task};
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::ReviewAdmission;
 use orbit_types::workflow::handoff::{AcceptedHandoff, LandingRetryRequest};
@@ -21,8 +21,10 @@ use super::{
 use crate::OrbitRuntime;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::task;
+use crate::app::task::{
+    HandoffLandingReview, OwnerQuestionEvidence, TaskReviewPort, ToolCall, ToolCaller,
+};
 use crate::app::task::{HandoffPullRequest, parse_task_status};
-use crate::app::task::{OwnerQuestionEvidence, TaskReviewPort, ToolCall, ToolCaller};
 
 /// Review's implementation of the task-owned [`TaskReviewPort`], bound in
 /// `app::port`.
@@ -239,18 +241,64 @@ impl TaskReviewPort for TaskPort<'_> {
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError> {
         super::admission::handoff_landing_review_ready_with(
-            self.0, task, head, manifest, false, false,
+            self.0,
+            task,
+            head,
+            manifest,
+            false,
+            super::admission::HeadRefresh::Remote,
         )
     }
 
-    fn observe_handoff_landing_review_ready(
+    fn prepare_handoff_landing_review(
         &self,
         task: &Task,
         head: Option<&str>,
-        manifest: Option<&[ArtifactManifestFileV2]>,
+    ) -> Result<HandoffLandingReview, OrbitError> {
+        let accepted = self.handoff_landing_review_ready(task, head, None)?;
+        // Local certificate identity and digest. Empty when no system
+        // certificate can be read. This does not fetch.
+        let (certificate_identity, digest) = {
+            let manifest = task::get_task_artifact_manifest(self.0, &task.id)?;
+            let bound = manifest.iter().any(|file| {
+                file.path == REVIEW_GATE_ARTIFACT && file.writer == Some(ArtifactWriter::System)
+            });
+            let artifact = if bound {
+                task::get_task_artifact(self.0, &task.id, REVIEW_GATE_ARTIFACT)?
+            } else {
+                None
+            };
+            match artifact.and_then(|artifact| {
+                serde_json::from_slice::<ReviewCertificate>(&artifact.content).ok()
+            }) {
+                Some(certificate) => (
+                    super::admission::certificate_identity(&certificate),
+                    certificate.task_meaning_digest,
+                ),
+                None => (String::new(), String::new()),
+            }
+        };
+        Ok(HandoffLandingReview {
+            receipt_head: head.unwrap_or("").to_string(),
+            certificate_identity,
+            digest,
+            accepted,
+        })
+    }
+
+    fn confirm_handoff_landing_review(
+        &self,
+        task: &Task,
+        head: Option<&str>,
+        review: &HandoffLandingReview,
     ) -> Result<bool, OrbitError> {
         super::admission::handoff_landing_review_ready_with(
-            self.0, task, head, manifest, true, false,
+            self.0,
+            task,
+            head,
+            None,
+            false,
+            super::admission::HeadRefresh::Bound(review),
         )
     }
 
@@ -269,8 +317,8 @@ impl TaskReviewPort for TaskPort<'_> {
             task,
             Some(&head),
             None,
-            false,
             true,
+            super::admission::HeadRefresh::Remote,
         )?
         .then_some(head))
     }

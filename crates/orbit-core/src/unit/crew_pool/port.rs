@@ -30,11 +30,6 @@ pub(crate) trait CrewPoolExperimentPort {
     /// it on the owner; an explicit run crew disables crew-bearing arms whole.
     /// Implemented by experiment.
     fn install_job_experiment_capture(&self, input: &mut Value) -> Result<(), OrbitError>;
-
-    /// After the crew draw, resolve a memory arm's crew memory into the
-    /// run's capture for the model of the crew `input` now names.
-    /// Implemented by experiment.
-    fn install_job_experiment_memory(&self, input: &mut Value) -> Result<(), OrbitError>;
 }
 
 /// Drain reads used by crew selection and attribution.

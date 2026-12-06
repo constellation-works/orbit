@@ -29,6 +29,7 @@ use crate::context::{
 
 /// Ceiling for one review-skip guard run.
 const GUARD_TIMEOUT_MS: u64 = 5 * 60 * 1000;
+
 /// Name prefix of a guard's candidate checkout under the managed worktree root.
 const GUARD_WORKTREE_DIR: &str = "orbit-review-skip-guard";
 

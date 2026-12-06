@@ -31,15 +31,18 @@ pub use settings::{
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY, ConfigSnapshot,
     ExperimentSettings, MachineSettings, MachineWebSettings, MidRunSteeringSettings,
-    ResourceThrottleSettings, StandingDrainSettings, WorkerContainmentSettings,
+    ResidentSeatSettings, ResourceThrottleSettings, StandingDrainSettings,
+    WorkerContainmentSettings, parse_resident_shift_start,
 };
 pub(crate) use settings::{
     AdmissionOptions, AdmissionScope, AutoConcurrencyMemoryThreshold, resolve_bounded_range,
 };
 
 const DEFAULT_WORKFLOW_BASE_BRANCH: &str = "main";
+
 /// Approval policies `execution.codex.approval_policy` admits.
 const CODEX_APPROVAL_POLICIES: &[&str] = &["untrusted", "on-request", "never"];
+
 const DEFAULT_WORKFLOW_CREW: &str = "opus";
 
 /// Live `[crews.<name>]` fields addressable as `crews.<name>.<field>`.

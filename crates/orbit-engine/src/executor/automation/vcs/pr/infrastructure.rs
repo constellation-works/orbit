@@ -1,4 +1,5 @@
 //! Completion's generic infrastructure recovery; the adapter owns forge evidence.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     DeliveryRefusal, PrInfrastructureAdmission, PrInfrastructureEvidence,
@@ -62,6 +63,7 @@ fn record<H: RunLifecycle + ReviewGate + ?Sized>(
         serde_json::to_vec(&value).map_err(|error| OrbitError::Execution(error.to_string()))?,
     )
 }
+
 fn exact_remote(
     process_env: &orbit_common::Env,
     workspace: &str,

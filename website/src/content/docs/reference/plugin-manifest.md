@@ -83,7 +83,7 @@ first-party source: no other source can claim the `orbit.*` namespace.
 
 | Field under spec | Purpose |
 |---|---|
-| requires | Optional: Orbit version range (`orbit`), host API major (`host_api`), supported `platforms`, host `programs` the backend spawns. |
+| requires | Optional: Orbit version range (`orbit`), host API major (`host_api`), supported `platforms`, host `programs` the backend spawns. Operators can [follow a program’s PATH symlink](/how-to/plugins/#follow-a-cli-through-updates) when enabling the plugin. |
 | backend | Required `type` (`exec` or `mcp`) and `command`, relative to the plugin root; optional `args`, `timeout_ms` (capped at 300000) and `sandbox` (`default` or `none`). |
 | permissions | What the backend requests. See [Permission and callback boundaries](#permission-and-callback-boundaries). |
 | tools | At least one tool. See [Tools](#tools). |

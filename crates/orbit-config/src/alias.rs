@@ -48,18 +48,23 @@ use crate::operation::{
 // compat-until: 2026-11-17 (fe505cbee017, ORB-16775)
 /// The consolidated final-recovery pool.
 pub(crate) const FINAL_RECOVERY_CREWS_KEY: &str = "workflow.purpose_crews.final_recovery";
+
 /// The deprecated spelling of [`FINAL_RECOVERY_CREWS_KEY`].
 pub(crate) const LEGACY_FINAL_RECOVERY_CREWS_KEY: &str = "workflow.final_recovery_crews";
+
 /// The one pool every sweep-filed task draws from.
 pub(crate) const SWEEP_TASKS_CREWS_KEY: &str = "workflow.purpose_crews.sweep_tasks";
+
 /// The per-sweep pools [`SWEEP_TASKS_CREWS_KEY`] replaced.
 pub(crate) const LEGACY_SWEEP_CREWS_KEYS: &[&str] = &[
     "workflow.purpose_crews.ci_failure_sweep",
     "workflow.purpose_crews.dependabot",
     "workflow.purpose_crews.merged_head_repair",
 ];
+
 /// Worker containment mode: `off`, `warn` or `strict`.
 pub(crate) const WORKER_CONTAINMENT_KEY: &str = "machine.worker_containment";
+
 /// The deprecated strict switch, translated to `worker_containment = "strict"`.
 pub(crate) const LEGACY_WORKER_CONTAINMENT_STRICT_KEY: &str = "machine.worker_containment_strict";
 

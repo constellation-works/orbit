@@ -17,13 +17,16 @@ use crate::fixture_crew;
 
 const TEST: &str =
     "plugin_secrets::secret_sinks::seeded_secrets_stay_out_of_persistence_logs_and_children";
+
 const CHILD: &str = "ORBIT_SECRET_SINK_FIXTURE";
+
 const SECRETS: &[(&str, &str)] = &[
     ("E2E_PROVIDER_TOKEN", "sk-orbitSeedProvider0123456789abcdef"),
     ("E2E_SCM_TOKEN", "ghp_0123456789abcdefghijklmnopqrstuvwxyz"),
     ("E2E_CLOUD_SECRET", "AKIA0123456789ABCDEF"),
     ("E2E_DATABASE_PASSWORD", "orbitSeedPassword7f3a9c1e5b"),
 ];
+
 // These have no ambient environment entry, so env-value masking cannot cover
 // a regression in the credential-pattern redactor.
 const PATTERN_SECRETS: &[(&str, &str)] = &[

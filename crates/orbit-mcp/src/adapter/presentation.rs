@@ -15,7 +15,9 @@ use crate::presentation_definition::{
 };
 
 pub(super) const RESOURCE_URI: &str = "ui://orbit/control-center/v1/index.html";
+
 const MIME: &str = "text/html;profile=mcp-app";
+
 pub(super) const TASK_FIELDS: [&str; 6] = [
     "id",
     "title",

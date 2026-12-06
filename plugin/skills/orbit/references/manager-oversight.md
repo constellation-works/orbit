@@ -9,13 +9,18 @@ Contents:
 
 Residents report only through Orbit; there is no inbox to check.
 
-- `orbit.resident.list` — every mandate in the workspace: state, goal,
+- `orbit.resident.list` — every mandate in the workspace: state, seat, goal,
   deadline, effective rights and workspaces, authority revision and open
-  grant request count. Assignments that are done, archived, or rejected are
-  hidden unless `include_ended` is set; a stopped mandate (state `ended`)
-  whose assignment moved to `review` is still listed without it.
-- `orbit.resident.show` with `task_id` — the mandate artifact (or why it is
-  missing or invalid), the effective authority (rights and workspaces both the
+  grant request count, plus a `seats` array with zero or one row for the
+  selected workspace's configured standing seat. The row is included even
+  without a live mandate; its empty state explains why: `between_shifts`,
+  `paused`, `stopped`, or `fill_failed`. `include_ended` filters mandate rows
+  only: assignments that are done, archived, or rejected are hidden unless it
+  is set; a stopped mandate (state `ended`) whose assignment moved to `review`
+  remains listed without it.
+- `orbit.resident.show` with `task_id` (a mandate task id or a configured seat
+  name) — the mandate artifact (or why it is
+  missing or invalid), its `seat` and `seat_status` when present, the effective authority (rights and workspaces both the
   authority and the mandate cover) with its grant and narrowing history, open
   grant requests, the live cycle, the status line (the mandate's one `info`
   notice: title, body, when it was posted and lapses, and stale once lapsed),
@@ -24,13 +29,17 @@ Residents report only through Orbit; there is no inbox to check.
   `handed_off`: the assignment is in `review`; `ended`: the assignment is done,
   archived or rejected, or the mandate was stopped, even while a stopped
   assignment waits in `review`; `invalid`: not tagged `resident`, or the mandate
-  or control record is missing or unreadable), and the latest checkpoint: its
-  outcome, actions, decisions, open requests and costs.
+  or control record is missing or unreadable), the latest checkpoint (its
+  outcome, actions, decisions, open requests and costs), and `would_wake` (the
+  total count and most recent `resident.wake.would` events with their qualifying
+  attention items). For a seat with no live mandate, reports the seat's empty
+  state (`between_shifts`, `paused`, `stopped`, or `fill_failed`) and reason.
   Read-only. This is the status answer; quote the checkpoint, do not
   reconstruct progress from chat.
 - `orbit.resident.digest` — the derived manager view (read-only; defaults to
   `14d` and the top `5` pains): resident state, latest outcome, open requests
-  and stalled flag; open escalations oldest first; reversible decisions in the
+  and stalled flag; `shift_handoffs` with one line per seat handoff in the
+  window; open escalations oldest first; reversible decisions in the
   window still awaiting veto; top recurring evolution pains by minutes plus slot
   minutes with occurrence, cycle and mandate counts; evolution proposals
   awaiting human approval; and resident metrics totals. Surface it at the start
@@ -72,6 +81,11 @@ reversible decisions awaiting veto, top pains, pending proposals, plus
 metrics totals. The metrics report is the evidence behind those totals:
 per-mandate and per-day rates to read before a widening decision.
 
+A seat's routine deadline handoff archives the assignment and carries its
+notes, open requests, planned wake and watched work into the next shift.
+Review is still required for a blocking request, an incomplete ending or an
+operator stop.
+
 Per-mandate-day
 rates divide by each mandate's active days; the per-human-day escalation rate
 divides by the window's calendar days, because one person handles escalations
@@ -82,8 +96,14 @@ read the returned measures.
   three `incomplete` checkpoints in a row, or its workspace's cycle routine
   disabled — no cycle can fire at all then, however recently it
   checkpointed) and a handed-off mandate waiting
-  in `review` (`review_waiting`). Read `degraded` before trusting an empty
-  result; see [Attention](attention-reading.md).
+  in `review` (`review_waiting`). A configured seat the keeper could not fill
+  is the same kind with `detail.kind` `seat_unfilled`: it names the seat, not
+  a task. Show that seat (`orbit resident show <SEAT>`). The other action is
+  to pause the seat (`orbit resident control <SEAT> pause --reason '<REASON>'`)
+  until its configuration is fixed. That pause is not the stalled-mandate
+  wake, and the mandate wake is not offered for an unfilled seat. Read
+  `degraded` before trusting an empty result; see
+  [Attention](attention-reading.md).
 
 If the latest checkpoint is staler than the human wants, ask for a fresh one
 with `orbit.resident.control` action `wake` and `status_request: true`; the
@@ -91,15 +111,32 @@ next cycle then checkpoints even when idle. The cadence floor still applies.
 
 ## Control a resident, and take one over
 
-`orbit.resident.control` takes `task_id`, `action`, a non-empty `reason`
-(recorded as a history entry with the caller), optional `status_request` (only
-with `wake`: makes the cycle checkpoint even when idle) and optional
-`by_session`. Any caller that can write the assignment may call it; every action
-narrows or restores firing under the existing authority and none widens it.
-Output is `{task_id, action, state, effective_at, by}`. `state` is the control
-state the action left (`active`, `paused`, `taken_over` or `ended`), and `by` is
-the caller recorded with the reason. A `stop` also returns `handoff`, which is
-explained below the table.
+`orbit.resident.control` takes `task_id` (a mandate task id, or a configured
+seat name for `pause` and `resume` only), `action`, a non-empty `reason`,
+optional `status_request` (only with `wake`: makes the cycle checkpoint even
+when idle) and optional `by_session`. `stop`, `wake`, `takeover` and `release`
+need the mandate's task id; a seat name is refused for those actions.
+
+Pausing a seat stops the shift keeper opening its next shift and pauses any
+active live mandate on that seat. Stopping that mandate (`stop` on its task
+id) keeps the seat empty until `resume` is called on the seat name. Resume
+after a stop lifts that block so the keeper may open the next shift. Any
+caller that can write the assignment may call control; every action narrows
+or restores firing under the existing authority and none widens it.
+
+On a mandate task id, the reason is a history entry on that assignment, and
+the output is `{task_id, action, state, effective_at, by}`. `state` is the
+control state the action left (`active`, `paused`, `taken_over` or `ended`),
+and `by` is the caller recorded with the reason. A `stop` also returns
+`handoff`, explained below the table.
+
+On a seat name, the output also includes `seat`. When pause or resume moves a
+live mandate, `task_id` is that mandate and the reason is recorded in its
+history as well as on the seat. When no live mandate is moved, the reason is
+stored on the seat, not in a task history. `task_id` identifies a live
+mandate if one exists, and is null when the seat is empty. `state` is
+`paused` after pause and `active` after resume, meaning the seat block is set
+or lifted.
 
 | Action | From | Effect |
 |---|---|---|

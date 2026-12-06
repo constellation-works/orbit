@@ -19,8 +19,11 @@ use std::time::{Duration, Instant};
 use tempfile::{TempDir, tempdir};
 
 const HANG_DEADLINE: Duration = Duration::from_secs(8);
+
 const SUCCESS_DEADLINE: Duration = Duration::from_secs(60);
+
 const CLOSED_STDIN_PROMPT: &str = "stdin closed before an interactive prompt was answered";
+
 const LINE_TOO_LONG_MESSAGE: &str = "stdin interactive prompt answer is too long";
 
 struct IsolatedHome {

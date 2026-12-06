@@ -3,8 +3,8 @@
 
 use orbit_config::{
     AutoConcurrencySettings, AutoEffortPolicy, ComplexityCrewPools, MidRunSteeringSettings,
-    ProviderLimitPolicy, PurposeCrewPools, ResolvedConfig, StandingDrainSettings,
-    TaskTypeDefinition, TypeComplexityCrewPools,
+    ProviderLimitPolicy, PurposeCrewPools, ResidentSeatSettings, ResolvedConfig,
+    StandingDrainSettings, TaskTypeDefinition, TypeComplexityCrewPools,
 };
 use orbit_types::identity::{Crew, HumanCrew};
 use std::collections::BTreeMap;
@@ -39,6 +39,8 @@ pub(crate) struct AdmissionPolicy {
     experiments_enabled: bool,
     /// `workflow.standing_drain.*`.
     standing_drain: StandingDrainSettings,
+    /// `resident.seats`, `resident.shift_start`, `resident.keeper.enabled`.
+    resident_seats: ResidentSeatSettings,
     crew_settings: Arc<AdmissionCrewSettings>,
 }
 
@@ -48,6 +50,7 @@ impl AdmissionPolicy {
         let mid_run_steering = config.snapshot.mid_run_steering();
         let experiments_enabled = config.snapshot.experiments().enabled;
         let standing_drain = config.snapshot.standing_drain();
+        let resident_seats = config.snapshot.resident_seats();
         let auto_effort = config.snapshot.auto_effort();
         let purpose_crews = config.snapshot.purpose_crews();
         let type_complexity_crews = config.snapshot.type_complexity_crews();
@@ -59,6 +62,7 @@ impl AdmissionPolicy {
             mid_run_steering,
             experiments_enabled,
             standing_drain,
+            resident_seats,
             crew_settings: Arc::new(AdmissionCrewSettings {
                 complexity_crews: config.complexity_crews,
                 crews: config.crews,
@@ -80,6 +84,12 @@ pub(crate) struct CachedPolicy {
 }
 
 impl RuntimeKernel {
+    /// `resident.seats`, `resident.shift_start`, and `resident.keeper.enabled`
+    /// from the current config. Off until a config load succeeds.
+    pub fn current_resident_seats(&self) -> ResidentSeatSettings {
+        self.refresh_workflow_policy().resident_seats.clone()
+    }
+
     fn current_admission_policy(&self) -> Arc<AdmissionPolicy> {
         if let Some(policy) = &self.host().admission_policy_snapshot {
             return policy.clone();
@@ -98,6 +108,7 @@ impl RuntimeKernel {
                 // Fail closed: the keeper stays off until a config load says
                 // otherwise.
                 standing_drain: StandingDrainSettings::default(),
+                resident_seats: ResidentSeatSettings::default(),
                 crew_settings: Arc::new(AdmissionCrewSettings {
                     complexity_crews: settings.complexity_crews().clone(),
                     crews: settings.crews().clone(),

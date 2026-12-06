@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use super::write::{
     ConfigUnsetRefusal, ConfigWriteInit, ConfigWriteOutcome, GuardedConfigUnset, delete_crew,
-    set_crew, set_key, unset_key, unset_key_preserving_effective,
+    set_crew, set_key_for_caller, unset_key_for_caller, unset_key_preserving_effective,
 };
 use super::{ConfigScope, Outcome};
 use crate::Core;
@@ -152,7 +152,7 @@ pub enum DashboardConfigWriteResult {
         /// Audit/response target key (e.g. `workflow.base_branch` or `crews.foo`).
         target: String,
         /// Applied write details.
-        outcome: ConfigWriteOutcome,
+        outcome: Box<ConfigWriteOutcome>,
     },
     /// A guarded unset refused because removal would change the effective value.
     Refused(ConfigUnsetRefusal),
@@ -166,6 +166,7 @@ pub(super) fn write(
     let runtime = core.runtime();
     let kind = write.kind;
     let (result_target, _) = kind.audited();
+    let caller = super::caller_for_core(core);
     let result = match kind {
         DashboardConfigWriteKind::SetKey {
             key,
@@ -174,17 +175,19 @@ pub(super) fn write(
             init,
         } => DashboardConfigWriteResult::Applied {
             target: result_target,
-            outcome: set_key(runtime, &key, &value, scope, init)?,
+            outcome: Box::new(set_key_for_caller(
+                core, &caller, &key, &value, scope, init,
+            )?),
         },
         DashboardConfigWriteKind::UnsetKey { key, scope } => DashboardConfigWriteResult::Applied {
             target: result_target,
-            outcome: unset_key(runtime, &key, scope)?,
+            outcome: Box::new(unset_key_for_caller(core, &caller, &key, scope)?),
         },
         DashboardConfigWriteKind::UnsetKeyPreservingEffective { key, scope } => {
-            match unset_key_preserving_effective(runtime, &key, scope)? {
+            match unset_key_preserving_effective(core, &key, scope)? {
                 GuardedConfigUnset::Unset(outcome) => DashboardConfigWriteResult::Applied {
                     target: result_target,
-                    outcome,
+                    outcome: Box::new(outcome),
                 },
                 GuardedConfigUnset::Refused(refusal) => {
                     DashboardConfigWriteResult::Refused(refusal)
@@ -198,12 +201,12 @@ pub(super) fn write(
             init,
         } => DashboardConfigWriteResult::Applied {
             target: result_target,
-            outcome: set_crew(runtime, &name, &fields, scope, init)?,
+            outcome: Box::new(set_crew(runtime, &name, &fields, scope, init)?),
         },
         DashboardConfigWriteKind::DeleteCrew { name, scope } => {
             DashboardConfigWriteResult::Applied {
                 target: result_target,
-                outcome: delete_crew(runtime, &name, scope)?,
+                outcome: Box::new(delete_crew(runtime, &name, scope)?),
             }
         }
     };
@@ -225,6 +228,11 @@ pub(super) fn row(result: &Result<Outcome, OrbitError>, mut arguments: Value) ->
             if let Some(object) = arguments.as_object_mut() {
                 object.insert("old_value".to_string(), outcome.old_value.clone());
                 object.insert("new_value".to_string(), outcome.new_value.clone());
+                if let Some(request) = &outcome.request {
+                    object.insert("outcome".to_string(), json!("requested"));
+                    object.insert("request_id".to_string(), json!(request.id));
+                    object.insert("deduplicated".to_string(), json!(outcome.deduplicated));
+                }
             }
             DashboardRow {
                 failure: None,

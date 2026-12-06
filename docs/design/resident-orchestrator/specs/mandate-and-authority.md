@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: the resident mandate artifact, the operator-only authority record, grant requests through a resident_authority decision, and free narrowing"
-last_validated: 2026-11-29
+last_validated: 2026-12-04
 title: Spec — Mandate and authority
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
 related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
-last_updated: 2026-11-29
+last_updated: 2026-12-04
 ---
 
 # Spec: Mandate and authority
@@ -61,7 +61,7 @@ uses a shortened goal for a blank title. `orbit resident grant` never writes it,
 | `workspaces` | Workspaces the mandate is about; must be a superset of the authority's scope. v1: all owned by the assignment's owner host |
 | `watch` | Tasks and tags whose every change wakes the resident, in addition to the state changes of tasks its cycles acted on ([2_design.md §5.1](../2_design.md#51-slice-3-as-implemented)) |
 | `crew` | A registered crew; any provider |
-| `cadence` | `heartbeat_minutes` ≥ `floor_minutes`; `floor_minutes` ≥ max(5, clock cadence), optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction); `sweep_minutes` optional, ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed (unset: no sweep) |
+| `cadence` | Validated: `heartbeat_minutes` ≥ 5, `floor_minutes` ≥ 5, `heartbeat_minutes` ≥ `floor_minutes`. `floor_minutes` is optional, defaulting to `heartbeat_minutes` (set lower only when the operator asks for faster reaction). The host's clock cadence is not part of validation: the cycle routine's clock checks the floor at each tick, so a floor shorter than the tick interval takes effect at the next tick (a 5-minute floor on a 10-minute clock gives a 10-minute gap). `sweep_minutes` is optional and must be ≥ `floor_minutes`: with no model cycle started for that long the mandate is due with reason `sweep` and a model starts even when nothing changed (unset: no sweep) |
 | `continuity` | `prefer` (resume a provider conversation when the adapter can) or `off` |
 | `probe` | `true` while the mandate is run interactively as a probe |
 
@@ -101,23 +101,27 @@ the history is already the task's append-only audit trail. Folded, it reads:
 ```
 
 Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
-`recover`, `promote_held` and `answer_triage`. Unknown rights are refused.
-Releases, tags, publishing, host changes, config edits and secrets are not rights; they are not
-grantable to a resident in v1.
+`recover`, `promote_held`, `answer_triage`, `jobs`, `config` and `auto_task`. Unknown rights are refused.
+Releases, tags, publishing, host changes and secrets are not rights; they are not grantable to a
+resident in v1. Configuration edits are grantable only as `config`: one key at a time, never a key
+on the floor.
 
 ### Rights → tools
 
-| Right | Tools the cycle may call (writes in the mandate's own workspace) |
+| Right | Tools the cycle may call (writes in the mandate's own workspace unless specified) |
 |---|---|
 | none | read tools, `orbit.attention` runtime reads in covered workspaces [ORB-25254], `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read [ORB-26832]); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace [ORB-26833]); `orbit.evolution.add`; `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
-| `dispatch` | `orbit.pipeline.invoke`, `orbit.run.auto`/`ship`/`resume`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
+| `dispatch` | `orbit.run.ship`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
 | `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
 | `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
 | `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request) |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
-| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The tool stays inactive for every other agent |
+| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The other brokered answer path is for seated peers reading a leader request ([reader design](../../resident-consensus/2_design.md#5-the-reader)) |
 | `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
+| `jobs` | In a covered workspace on the owner host, use `orbit.pipeline.invoke` to submit a directly runnable catalog job, or `orbit.pipeline.cancel` with `run_id` and `confirm: true` to cancel a run. Resident cycle and drain jobs are reserved. The shipped consensus lists hold `store_gc_pipeline` invocations for leader approval and place other job calls in `no_approval`. |
+| `auto_task` | A recognized `auto_task` right authorizes `orbit.auto_task.add` to create an auto-task definition or `orbit.auto_task.update` to edit one in a covered workspace on the owner host. A cycle call reaches the broker only when the activity's tool policy admits it; when admitted, the definition write follows any required approval. Neither operation mints a task. Both default to `leader_approval`. |
+| `config` | In a covered workspace on the owner host, use `orbit.config.set` with `key` as a plain dotted string and `value` and `old_value` each as JSON text (`old_value` is `null` for an unset key) to set one key in that workspace's `config.toml`. `old_value` is a binding: when the key's effective value is no longer it, the call is refused as `consensus_lapsed`, and a held approval lapses the same way. A binding to another workspace also lapses when that workspace can no longer be resolved or read. A key under `consensus`, `resident.seats`, `resident.default_rights` or `resident.keeper`, or a credential key, is refused as `resident_config_floor` whatever the mandate's rights and whatever the consensus lists say. The shipped consensus list is `leader_approval`, so the call is held until a reader approves it. |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -139,10 +143,10 @@ an already admitted cycle; a checkpoint remains available for handoff. `orbit.ta
 right grants context maintenance. This applies to the native `orbit task lint --restore-pruned`
 route too; MCP and `orbit tool run` do not expose lint. Outside a resident cycle, operator
 restoration is unchanged. Other refused writes include `orbit.task.update` with `approve` or `force`, other status
-targets, `orbit.friction` action `update` carrying `rehome_to` or `move` (whatever rights are granted: moving a friction between workspaces stays with the operator and the curation pass), `orbit.resident.grant`, decision answers (except an `answer_triage` answer) and administration,
+targets, `orbit.friction` action `update` carrying `rehome_to` or `move` (whatever rights are granted: moving a friction between workspaces stays with the operator and the curation pass), `orbit.resident.grant`, decision answers other than brokered triage and leader-reader answers and administration,
 `orbit.command.exec`, desktop writes and every write on another noun. Operator-only tools stay
 operator-only, because their capability check runs before the guard, so `orbit.run.auto`/`resume`,
-`orbit.pipeline.invoke`, drain control actions (`orbit.workflow` action `auto` with `mode: "start"`/`"stop"`/`"resize"`) and recovery actions outside the rights described here are refused as `capability_denied`
+drain control actions (`orbit.workflow` action `auto` with `mode: "start"`/`"stop"`/`"resize"`) and recovery actions outside the rights described here are refused as `capability_denied`
 even with the right. One observation half is admitted on its own read path: a live `resident_cycle_pipeline` run may call `orbit.workflow` action `auto` with `mode: "status"` (`orbit.workflow.auto` action `status`) in its covered workspaces, with or without any granted right, returning `controls_authorized: false`. Naming a workspace outside the mandate's authority is refused as `resident_scope_refused`; drain control actions from a cycle and `status` reads from any caller outside a live resident cycle keep the operator requirement (`capability_denied`). See
 [Live resident cycles read drain status without operator capability](../4_decisions.md#live-resident-cycles-read-drain-status-without-operator-capability). Three `dispatch` tools are the exception: `orbit.workflow` action `ship`
 (`orbit.run.ship` in the table), the tool a resident dispatches with, and `orbit.task.recover` actions

@@ -7,6 +7,7 @@ use super::manager::ClockPlatform;
 use super::path::{launchd_plist_path, systemd_service_path};
 
 type ClockUnitProgram = (PathBuf, PathBuf, bool);
+
 type ClockUnitParseError = (PathBuf, String);
 
 pub(super) fn discover_clock_unit_program(

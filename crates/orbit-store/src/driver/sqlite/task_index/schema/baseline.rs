@@ -41,7 +41,9 @@ pub(super) fn apply_registry_baseline(conn: &Connection) -> Result<(), OrbitErro
 
 /// Whether a registry without a ledger is a shape the baseline adopts: any
 /// `user_version` up to 5, or 6 when its shape is the recognized PR1509 v6.
-pub(super) fn is_adoptable(conn: &Connection) -> Result<bool, OrbitError> {
+pub(in crate::driver::sqlite::task_index) fn is_adoptable(
+    conn: &Connection,
+) -> Result<bool, OrbitError> {
     match user_version(conn)? {
         version if version <= PRE_LEDGER_VERSION => Ok(true),
         PRE_LEDGER_V6 => is_known_additive_v6(conn),

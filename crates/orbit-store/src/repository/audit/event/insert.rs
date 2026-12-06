@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
-use crate::driver::sqlite::host::schema::{SUPPORTED_SCHEMA_VERSION, current_schema_version};
+use crate::driver::sqlite::host::ledger::{SUPPORTED_SCHEMA_VERSION, current_schema_version};
 use crate::now_string;
 
 /// Append an audit row at `path` without opening the full store for writes.

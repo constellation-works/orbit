@@ -65,8 +65,7 @@ struct TaskOwner {
 /// governed `status_transitions` without their `required_field`, a
 /// `resolved_crew` read from the crew registry alone, and `job_run_navigable`
 /// from the same local-machine decision as the detail projection.
-/// `GET /api/tasks/:id`
-/// serves the full projection (DANI-10391; see
+/// `GET /api/tasks/:id` serves the full projection (DANI-10391; see
 /// [`TaskListProjection`]).
 ///
 /// **Every predicate is applied before the limit**, so `items` holds the newest
@@ -328,6 +327,8 @@ fn read_task_row(
 /// `workspace_name` and `workspace_root` stamped on, as the aggregate list
 /// rows carry them, so the page scopes follow-up reads and actions to the
 /// owner. An id no active workspace owns is the same 404 as a scoped miss.
+/// `?projection=board` defers open decision options for the dashboard task
+/// pane; omitting the projection keeps the standalone detail.
 pub(in crate::api) async fn get_task(
     State(state): State<DashboardState>,
     ws: Result<Ws, WsRejection>,
@@ -339,6 +340,7 @@ pub(in crate::api) async fn get_task(
         Err(message) => return bad_request(message),
     };
     let include_candidate = has_query_value(query.as_deref(), "detail_candidate", "true");
+    let defer_decision_options = has_query_value(query.as_deref(), "projection", "board");
     if has_query_value(query.as_deref(), "workspace", "all") {
         let lookup_state = state.clone();
         let lookup_id = id.clone();
@@ -357,8 +359,15 @@ pub(in crate::api) async fn get_task(
             ws,
             read,
         } = owner;
-        return task_detail_response(&state, ws, read, Some((id, name, root)), include_candidate)
-            .await;
+        return task_detail_response(
+            &state,
+            ws,
+            read,
+            Some((id, name, root)),
+            include_candidate,
+            defer_decision_options,
+        )
+        .await;
     }
     let ws = match ws {
         Ok(ws) => ws,
@@ -370,7 +379,15 @@ pub(in crate::api) async fn get_task(
         Ok(read) => read,
         Err(response) => return *response,
     };
-    task_detail_response(&state, ws, read, None, include_candidate).await
+    task_detail_response(
+        &state,
+        ws,
+        read,
+        None,
+        include_candidate,
+        defer_decision_options,
+    )
+    .await
 }
 
 fn has_query_value(query: Option<&str>, name: &str, expected: &str) -> bool {
@@ -451,6 +468,7 @@ async fn task_detail_response(
     read: Box<RowRead>,
     stamp: Option<(String, String, String)>,
     include_candidate: bool,
+    defer_decision_options: bool,
 ) -> Response {
     let riskiness = cached_riskiness_model(state, &ws.0).await;
     let session = state.session();
@@ -462,6 +480,7 @@ async fn task_detail_response(
                 read,
                 riskiness,
                 include_candidate,
+                defer_decision_options,
             }),
         )
         .and_then(Outcome::into_answer)?;

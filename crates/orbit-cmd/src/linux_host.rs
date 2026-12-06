@@ -19,8 +19,11 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::{Command, Stdio};
 
 const PROFILE_SOURCE: &str = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict";
+
 const PROFILE_TARGET: &str = "/etc/apparmor.d/bwrap-userns-restrict";
+
 const INSTALL: &str = "/usr/bin/install";
+
 const REMOVE: &str = "/usr/bin/rm";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

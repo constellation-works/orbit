@@ -42,12 +42,13 @@ const OPERATOR_DEFAULT_TOOLS: [&str; 16] = [
     "orbit_workspace_list",
 ];
 
-/// The six rarely used tools that moved to opt-in for the operator role, with
-/// the toolset that enables each.
-const OPERATOR_OPT_IN_TOOLS: [(&str, &str); 6] = [
+/// Tools that require an explicit toolset for the operator role.
+const OPERATOR_OPT_IN_TOOLS: [(&str, &str); 8] = [
     ("orbit_auto_task", "automation"),
     ("orbit_automation_explain", "automation"),
     ("orbit_codebase", "codebase"),
+    ("orbit_config_set", "pipelines"),
+    ("orbit_pipeline_cancel", "pipelines"),
     ("orbit_pipeline_invoke", "pipelines"),
     ("orbit_task_block_triage", "task-triage"),
     ("orbit_ui", "ui"),
@@ -100,8 +101,9 @@ const MANAGER_TOOLS: [&str; 24] = [
     "orbit_workspace_list",
 ];
 
-const RESIDENT_TOOLS: [&str; 29] = [
+const RESIDENT_TOOLS: [&str; 31] = [
     "orbit_attention",
+    "orbit_config_set",
     "orbit_decision",
     "orbit_evolution_add",
     "orbit_evolution_list",
@@ -111,6 +113,7 @@ const RESIDENT_TOOLS: [&str; 29] = [
     "orbit_notice_list",
     "orbit_notice_post",
     "orbit_notice_show",
+    "orbit_pipeline_cancel",
     "orbit_pipeline_invoke",
     "orbit_resident_checkpoint",
     "orbit_resident_control",
@@ -645,18 +648,18 @@ fn non_operator_roles_and_run_bound_surfaces_are_unchanged() {
         );
     }
 
-    // Run-bound tools remain unadvertised even under `--toolset all`.
+    // The retired memory tools remain absent under `--toolset all`.
     let mut all = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
     let listed = all.tools_list();
     let names = tool_names(&listed);
-    for run_bound in [
+    for retired in [
         "orbit_memory_show",
         "orbit_memory_write",
         "orbit_memory_propose",
     ] {
         assert!(
-            !names.contains(&run_bound),
-            "run-bound tool {run_bound} must never appear under --toolset all"
+            !names.contains(&retired),
+            "retired tool {retired} must never appear under --toolset all"
         );
     }
 }

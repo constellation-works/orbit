@@ -30,9 +30,11 @@ use crate::parse::parse_duration_seconds;
 /// Default bucket width. A week matches how the review sweeps are scheduled
 /// and how a human reads backlog movement.
 const DEFAULT_WINDOW: &str = "7d";
+
 /// Default number of buckets. Six weeks is long enough for a trend to separate
 /// itself from one noisy week.
 const DEFAULT_BUCKETS: usize = 6;
+
 /// Upper bound on `--buckets`: a ten-year weekly report, and far below where
 /// the per-bucket scan or the `i32` bucket index could overflow.
 const MAX_BUCKETS: usize = 520;

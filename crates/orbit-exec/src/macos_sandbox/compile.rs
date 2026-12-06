@@ -145,6 +145,45 @@ pub fn compile_macos_scoped_sandbox_profile(
     )
 }
 
+/// Implicit write locations in a Seatbelt profile for a plugin backend.
+pub fn macos_plugin_implicit_write_paths(
+    env: &orbit_common::Env,
+    candidate: &Path,
+    grants_write: bool,
+) -> Vec<PathBuf> {
+    let home = env.home();
+    let mut paths = HOST_SCRATCH_WRITE_ROOTS.map(PathBuf::from).to_vec();
+    paths.push(PathBuf::from("/dev"));
+    if let Some(home_path) = non_empty_env_path(home) {
+        paths.push(home_path.join("Library/Caches"));
+        paths.push(home_path.join(".orbit/state/logs"));
+        if non_empty_env_path(env.claude_config_dir()).is_none()
+            && let Ok(relative) = candidate.strip_prefix(&home_path)
+            && relative.parent() == Some(Path::new(""))
+            && let Some(name) = relative.to_str()
+            && (matches!(name, ".claude.json" | ".claude.json.lock")
+                || name.starts_with(".claude.json.tmp."))
+        {
+            paths.push(candidate.to_path_buf());
+        }
+    }
+    paths.extend(super::provider_dirs::provider_state_dirs(
+        home,
+        env.codex_home(),
+        env.claude_config_dir(),
+        env.grok_home(),
+    ));
+    if grants_write && let Some(cargo_home) = cargo_home_dir(home, env.cargo_home()) {
+        paths.extend(
+            CARGO_WRITABLE_CACHE_SUBDIRS
+                .iter()
+                .chain(CARGO_PACKAGE_CACHE_LOCK_FILES)
+                .map(|name| cargo_home.join(name)),
+        );
+    }
+    paths
+}
+
 fn compile_macos_sandbox_profile_with_env(
     rules: &ResolvedFsProfile,
     provider: &str,

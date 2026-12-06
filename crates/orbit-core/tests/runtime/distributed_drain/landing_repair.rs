@@ -46,10 +46,15 @@ use worker::LandingWorkers;
 
 /// The owner's one required check: no conflict marker may be handed off.
 const CHECK: &str = "! grep -rqs '<<<<<<<' src";
+
 const FILE: &str = "src/f0.rs";
+
 const BASELINE: &str = "fn work() {}\n";
+
 const FIRST: &str = "fn work() {\n    first();\n}\n";
+
 const MOVED: &str = "fn work() {\n    base();\n}\n";
+
 const REPAIRED: &str = "fn work() {\n    base();\n    first();\n}\n";
 
 /// A base that gained a conflicting change stops the first landing. The

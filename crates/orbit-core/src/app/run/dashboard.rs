@@ -153,9 +153,11 @@ dashboard_reads! {
     decision_request(id: &'a str) -> Option<DecisionRequest> = "decision-request",
         |rt| task::get_decision_request(rt, id);
     /// One decision request as `orbit.decision` action `show` serves it,
-    /// refused as not found when no task carries it.
-    decision_request_shown(id: &'a str) -> Value = "decision-request-shown",
-        |rt| task::decision_request_shown(rt, id);
+    /// refused as not found when no task carries it. `task_hint` names the
+    /// task the caller believes owns it; it is verified, never trusted.
+    decision_request_shown(id: &'a str, task_hint: Option<&'a str>) -> Value
+        = "decision-request-shown",
+        |rt| task::decision_request_shown(rt, id, task_hint);
     /// The directory holding the audit trail's blobs.
     audit_blob_root() -> PathBuf = "audit-blob-root",
         |rt| Ok(rt.data_root().join("state").join("audit").join("blobs"));

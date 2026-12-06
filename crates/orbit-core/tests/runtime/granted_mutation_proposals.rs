@@ -20,9 +20,12 @@ use serde_json::{Value, json};
 use super::review_gate_audit::Fixture;
 
 const GRANT: &str = "orbit.auto_task:update";
+
 /// A proposal names the family and its action, as a call would.
 const FAMILY: &str = "orbit.auto_task";
+
 const DEFINITION: &str = "proposal-target";
+
 const PROPOSAL: &str = "mutation-proposals/describe.json";
 
 fn granted_fixture() -> Fixture {
@@ -627,12 +630,14 @@ impl TaskPrForge for MergedForge {
     ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
         Ok(Vec::new())
     }
+
     fn merged_pull_requests(
         &self,
         _repo_root: &std::path::Path,
     ) -> Result<Vec<MergedPullRequest>, orbit_common::OrbitError> {
         Ok(vec![self.merged.clone()])
     }
+
     fn merged_pull_request(
         &self,
         _repo_root: &std::path::Path,
@@ -640,12 +645,14 @@ impl TaskPrForge for MergedForge {
     ) -> Result<Option<MergedPullRequest>, orbit_common::OrbitError> {
         Ok((self.merged.pull.number == number).then(|| self.merged.clone()))
     }
+
     fn authenticated_login(
         &self,
         _repo_root: &std::path::Path,
     ) -> Result<String, orbit_common::OrbitError> {
         Ok("orbit-bot".to_string())
     }
+
     fn close_pull_request(
         &self,
         _repo_root: &std::path::Path,

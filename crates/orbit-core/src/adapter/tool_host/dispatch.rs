@@ -19,8 +19,8 @@ use crate::app::task::{
 use crate::app::task::{TaskResidentTicket, ToolCall, ToolCaller};
 use crate::app::tool_call;
 use crate::app::{
-    agent, attention, auto_task, automation, codebase, crew_memory, drain, evolution, experiment,
-    friction, notice, remote_command, run, search, workspace,
+    agent, attention, auto_task, automation, codebase, drain, evolution, experiment, friction,
+    notice, remote_command, run, search, workspace,
 };
 use crate::runtime::authorization::resolved_caller_capabilities;
 
@@ -188,8 +188,16 @@ pub(super) fn execute(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let runtime = core.runtime();
-    let (input, mut redaction_report) =
+    let (mut input, mut redaction_report) =
         super::artifact_redaction::sanitize_tool_input(action, input)?;
+    let resident_response = super::artifact_redaction::ResidentResponse::for_call(
+        resident::BlindSeats(runtime),
+        task_scope.run_id.as_deref(),
+        brokered_resident,
+        action,
+        &mut input,
+    )?;
+    let consensus_input = resident::take_consensus_input(&mut input);
     let ticket = match resident::admit_resident_cycle_call(
         runtime,
         task_scope.run_id.as_deref(),
@@ -197,6 +205,7 @@ pub(super) fn execute(
         action.tool_name(),
         super::resident_guard::resident_guard_class(action, &input),
         &input,
+        consensus_input.as_ref(),
     )? {
         ResidentCallAdmission::Proceed => None,
         ResidentCallAdmission::Ledgered(ticket) => Some(ticket),
@@ -213,6 +222,9 @@ pub(super) fn execute(
     );
     if let Some(ticket) = ticket {
         resident::close_resident_action(runtime, ticket, &mut result)?;
+    }
+    if let (Some(projection), Ok(response)) = (resident_response, &mut result) {
+        projection.project(action, response)?;
     }
     result
 }
@@ -432,20 +444,33 @@ fn execute_admitted(
         // authorized and audited the call.
         OrbitBuiltinAction::Friction(verb) => friction::exec(
             core,
-            friction::Command::new(verb, friction::Input::from_tool_entry(input, model)),
-        )
-        .map(friction::Outcome::into_value),
-        OrbitBuiltinAction::PipelineInvoke => run::exec(
-            core,
-            run::Command::pipeline_invoke(
-                input,
-                agent,
-                model,
-                reservation_owner,
-                submission_trigger(session_context),
+            friction::Command::new(
+                verb,
+                friction::Input::from_tool_entry(input, model, session_context.clone()),
             ),
         )
-        .map(|outcome| outcome.value),
+        .map(friction::Outcome::into_value),
+        OrbitBuiltinAction::ConfigSet => {
+            match crate::app::config::exec(core, crate::app::config::Command::ResidentSet(input))? {
+                crate::app::config::Outcome::ResidentSet(value) => Ok(value),
+                _ => Err(OrbitError::Execution(
+                    "config set answered with another command's outcome".into(),
+                )),
+            }
+        }
+        OrbitBuiltinAction::PipelineInvoke => {
+            let trigger = submission_trigger(session_context);
+            let command = if resident_action_key.is_some() && input["default_input"] == true {
+                run::Command::resident_catalog_invoke_default(input, agent.or(model), trigger)
+            } else {
+                run::Command::pipeline_invoke(input, agent, model, reservation_owner, trigger)
+            };
+            run::exec(core, command).map(|outcome| outcome.value)
+        }
+        OrbitBuiltinAction::PipelineCancel => {
+            run::exec(core, run::Command::pipeline_cancel(input, agent.or(model)))
+                .map(|outcome| outcome.value)
+        }
         OrbitBuiltinAction::PipelineWait => {
             run::exec(core, run::Command::pipeline_wait(input, agent, model))
                 .map(|outcome| outcome.value)
@@ -457,7 +482,13 @@ fn execute_admitted(
                 core,
                 search::Command::Operation(
                     verb,
-                    search::Input::from_tool_entry(input, tool_call::Caller::default()),
+                    search::Input::from_tool_entry(
+                        input,
+                        tool_call::Caller {
+                            session: session_context.clone(),
+                            ..Default::default()
+                        },
+                    ),
                 ),
             )?
             .into_value()
@@ -576,24 +607,6 @@ fn execute_admitted(
             ),
         )?
         .into_value(),
-        OrbitBuiltinAction::Memory(verb) => crew_memory::exec(
-            core,
-            crew_memory::Command::new(
-                verb,
-                crew_memory::Input::from_tool_entry(
-                    input,
-                    tool_call::Caller {
-                        session: session_context.clone(),
-                        run_id: task_scope.run_id.clone(),
-                        task_id: task_scope.task_id.clone(),
-                        activity: None,
-                        agent: None,
-                        model,
-                    },
-                ),
-            ),
-        )
-        .map(crew_memory::Outcome::into_value),
         OrbitBuiltinAction::Evolution(verb) => evolution::exec(
             core,
             evolution::Command::new(

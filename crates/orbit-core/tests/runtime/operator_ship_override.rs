@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const CONFIG: &str = "[crews.coders]\nmodel = \"code-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"coders\"\n";
+
 const FUTURE: &str = "2099-01-01T09:00:00Z";
+
 const OPERATOR: &str = "operator:fixture";
 
 fn task(

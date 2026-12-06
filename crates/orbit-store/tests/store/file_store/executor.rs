@@ -1,5 +1,4 @@
 use orbit_common::OrbitError;
-use orbit_store::compose::global_executor_def_store;
 use orbit_types::task::HostOs;
 use orbit_types::timestamp::UtcTimestamp;
 use orbit_types::workflow::ExecutorDef;
@@ -37,7 +36,7 @@ fn rejects_traversal_executor_name_without_external_write() {
         return;
     }
     let dir = tempdir().expect("tempdir");
-    let store = global_executor_def_store(dir.path().join("executors"));
+    let store = orbit_store::FileStore::global_executor_def_store(dir.path().join("executors"));
 
     let err = store
         .write(|tx| tx.executor_def().put(&baseline_def("../x")))
@@ -68,7 +67,7 @@ fn rejects_traversal_executor_metadata_name_when_loading() {
         )
         .expect("seed");
 
-    let store = global_executor_def_store(executors_dir);
+    let store = orbit_store::FileStore::global_executor_def_store(executors_dir);
     let err = store
         .read()
         .executor_def()
@@ -87,7 +86,7 @@ fn omitted_host_os_is_not_serialized_and_a_declared_set_round_trips() {
         return;
     }
     let dir = tempdir().expect("tempdir");
-    let store = global_executor_def_store(dir.path().join("executors"));
+    let store = orbit_store::FileStore::global_executor_def_store(dir.path().join("executors"));
     store
         .write(|tx| tx.executor_def().put(&baseline_def("codex")))
         .expect("unrestricted executor");
@@ -144,7 +143,7 @@ fn empty_or_unknown_host_os_is_refused_at_load_and_names_the_asset() {
             ),
         )
         .expect("seed");
-        let error = global_executor_def_store(executors)
+        let error = orbit_store::FileStore::global_executor_def_store(executors)
             .read()
             .executor_def()
             .list()

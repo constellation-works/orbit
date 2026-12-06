@@ -55,7 +55,7 @@ Orbit tell the two apart.
 |---|---|---|
 | `auto_task_scheduler` | Each clock tick evaluates auto-task definitions directly; this routine has no job to fire. | Retires the unchanged seeded copy; the retained template distinguishes it from an operator-authored routine. |
 | `blocked_task_triage` | Replaced the retired `blocked-task-triage` auto-task. Final recovery handles blocked tasks; `escalation_triage_pipeline` remains for pilot-warning triage via the dashboard's Triage action or `orbit run job escalation_triage_pipeline`. | Retires the unchanged seeded routine, separately from the predecessor auto-task; does not enable it. |
-| `crew_memory_dream` | No longer seeded weekly. The `crew_memory_dream_pipeline` job still ships and can run via an optional routine or explicit job run. | Retires the unchanged seeded copy; the retained template distinguishes it from an operator-authored routine. |
+| `crew_memory_dream` | The dreaming job and activity have been retired. | Sync retires the unchanged seeded routine. Retarget or delete custom schedules for this job. |
 | `crew_performance_refresh` | This hourly snapshot routine and crew-performance weighting were removed. Route by task type with `workflow.type_complexity_crews`. | Retires the unchanged seeded copy. |
 | `evolution_pass` | Weekly proposal routine removed; declines use a fixed 14-day cost baseline, suppression defaults to 30 days and can be set per decline. | Retires the unchanged seeded copy. |
 | `finding_verification` | Removed; the task pilot's `finding_invalid` result and an implementer's `finding-invalid.json` still reject an invalid finding. | Retires the unchanged seeded copy. |

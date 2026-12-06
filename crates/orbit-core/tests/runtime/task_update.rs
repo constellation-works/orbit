@@ -1515,6 +1515,7 @@ crate::scenario_table!(
     claim_refused_start_leaves_document_status_history_and_artifacts_unchanged_scenarios,
     claim_refused_start_leaves_document_status_history_and_artifacts_unchanged
 );
+
 crate::scenario_table!(
     activity_updates_refuse_replica_writes_and_preserve_owner_updates_scenarios,
     activity_updates_refuse_replica_writes_and_preserve_owner_updates,
@@ -1529,6 +1530,7 @@ crate::scenario_table!(
     run_owned_status_refusal_adapts_recovery_by_caller_class,
     guarded_lifecycle_update_waits_for_live_writer_and_keeps_missing_not_found
 );
+
 crate::scenario_table!(
     show_and_title_update_bound_bundle_reads_scenarios,
     show_and_title_update_bound_bundle_reads

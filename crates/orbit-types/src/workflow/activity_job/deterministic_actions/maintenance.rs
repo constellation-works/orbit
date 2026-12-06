@@ -8,7 +8,6 @@ macro_rules! maintenance_actions {
         $collect! {
             $state;
             core {
-                CrewMemoryDream = 8 => "crew_memory_dream",
                 StoreGc = 42 => "store_gc",
                 TaskPublication = 43 => "task_publication",
             }

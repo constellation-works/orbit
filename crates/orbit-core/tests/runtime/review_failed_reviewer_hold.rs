@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use super::review_gate_audit::Fixture;
 
 const CODEQL: &str = "scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-suites/rust-security-extended.qls";
+
 const EVIDENCE: &str = "evidence/codeql-rust-linux.json";
+
 const OTHER_REQUIRED: &str = "make other-required-check";
 
 /// A gated fixture whose owner requires `required`, admitted.

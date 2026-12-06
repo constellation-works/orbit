@@ -1044,6 +1044,7 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
         }
     });
 }
+
 /// Host mode edits affect the same pull drain's next pass.
 fn a_live_pull_drain_reloads_host_policy() {
     crate::scenarios::with_immutable_host_load(|| {

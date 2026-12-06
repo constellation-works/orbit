@@ -18,12 +18,16 @@ use crate::fs::generation::{DEFAULT_QUIESCE_TIMEOUT, MAX_QUIESCE_TIMEOUT};
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 pub(super) const QUIESCE_POLL: Duration = Duration::from_millis(200);
+
 const ADMISSION_POLL: Duration = Duration::from_millis(10);
+
 /// How long admission may stay unavailable before a wait asks whether an
 /// upgrade holds it. Ordinary holders release it within milliseconds.
 const UPGRADE_PROBE: Duration = Duration::from_secs(1);
+
 /// How long an [`upgrade_holding`] probe can hold the generation lock.
 pub(in crate::fs::generation) const PROBE_SETTLE: Duration = Duration::from_millis(20);
+
 /// How long an exclusive generation hold must last before a waiting joiner
 /// reads it as an upgrade. A pin, reseed or takeover holds it exclusively
 /// only while it rewrites the record; a process resumed by a handover waits

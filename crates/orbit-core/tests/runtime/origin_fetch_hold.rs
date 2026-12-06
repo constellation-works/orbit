@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use super::dispatch_admission::{PressureProbe, isolated};
 
 const JOB: &str = "origin_fetch_fixture";
+
 const ORIGIN_UNAVAILABLE_CODE: &str = "delivery_origin_unavailable";
 
 #[test]

@@ -23,6 +23,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const CHILD: &str = "ORBIT_GITHUB_BROKER_FIXTURE";
+
 /// A host token the agent's environment must not carry.
 const HOST_TOKEN: &str = "ghp_host_token_never_in_the_sandbox";
 

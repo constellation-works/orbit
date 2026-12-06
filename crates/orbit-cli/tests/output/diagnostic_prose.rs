@@ -1,4 +1,5 @@
 //! Regression for diagnostic prose overflowing a real terminal.
+
 use super::table_rendering::run_cli_on_terminal_at_width;
 use crate::task_workspace::{TaskSeed, TestWorkspace};
 

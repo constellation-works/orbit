@@ -55,6 +55,33 @@ macro_rules! with_housekeeping_keys {
         allowed: format("off, or a duration from 1m to 30d, such as 60m"),
         resolve: resolve_notice_after,
     },
+    resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
+        key: "resident.default_rights", value_type: "array<string>",
+        description: "Rights a keeper-opened resident shift starts with.",
+        section: ConfigSection::Housekeeping, order: 97,
+        allowed: each_of(&orbit_types::workflow::ResidentRight::ALL_NAMES),
+        resolve: resolve::resolve_resident_default_rights,
+    },
+    resident_seats: BTreeMap<String, String> => BTreeMap<String, String> {
+        key: "resident.seats", value_type: "table<string,string>",
+        description: "Standing resident seats: owned workspace names mapped to crew references.",
+        section: ConfigSection::Housekeeping, order: 98,
+        allowed: format("table mapping owned workspace names to accepted crew references"),
+        resolve: resolve::resolve_resident_seats,
+    },
+    resident_shift_start: String => String {
+        key: "resident.shift_start", value_type: "string",
+        description: "Local time of day (HH:MM) the first resident seat's shift starts.",
+        section: ConfigSection::Housekeeping, order: 99,
+        allowed: format("24-hour local time of day as HH:MM, such as 07:00"),
+        resolve: resolve::resolve_resident_shift_start,
+    },
+    resident_keeper_enabled: bool => bool {
+        key: "resident.keeper.enabled", value_type: "bool",
+        description: "Whether the owner clock opens standing resident shifts for configured seats.",
+        section: ConfigSection::Housekeeping, order: 99,
+        resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
+    },
             ]
     experiments_enabled: bool => bool {
         key: "experiments.enabled", value_type: "bool",

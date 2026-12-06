@@ -1,5 +1,6 @@
 mod auto_task;
 pub mod command;
+pub mod config;
 mod decision;
 mod domain_control;
 mod notice;

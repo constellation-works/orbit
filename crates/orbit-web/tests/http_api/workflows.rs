@@ -1072,7 +1072,7 @@ fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
         &fixture_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
     )
     .unwrap();
-    fixture_store::compose::workspace_coordinated_backends(
+    fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),

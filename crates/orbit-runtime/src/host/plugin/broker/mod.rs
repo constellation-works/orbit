@@ -229,7 +229,7 @@ pub fn is_brokered_resident_tool(tool: &str) -> bool {
         || tool == BROKERED_RESIDENT_REFRESH_TOOL
         || tool == BROKERED_RESIDENT_REPILOT_TOOL
         || tool == BROKERED_RESIDENT_REQUEUE_TOOL
-        || tool == BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
+        || crate::base::policy::resident_workspace_write_right(tool).is_some()
         || tool == BROKERED_RESIDENT_RECOVER_CLAIM_TOOL
         || tool == BROKERED_RESIDENT_ANSWER_TOOL
 }

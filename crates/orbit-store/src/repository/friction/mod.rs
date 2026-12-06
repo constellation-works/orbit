@@ -16,7 +16,10 @@ use orbit_types::record::{FrictionDedupeKey, FrictionRecord};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::BTreeMap;
 
-use crate::contract::{FrictionListFilter, FrictionReportedCount, StoredFrictionRecord};
+use crate::contract::{
+    FrictionCounts, FrictionListFilter, FrictionReadFilter, FrictionReportedCount,
+    IdentifiedFriction, StoredFrictionRecord,
+};
 use crate::{Snapshot, Tx};
 
 pub use backfill::backfill_friction_identities;
@@ -88,6 +91,16 @@ impl<'a, 'tx> FrictionRepository<'a, Tx<'tx>> {
         )
     }
 
+    /// Replace the applicability of one report in the same transaction as its edit.
+    pub fn set_applicability(
+        &self,
+        workspace_id: &str,
+        id: &str,
+        targets: &[String],
+    ) -> Result<(), OrbitError> {
+        sql_write::set_applicability(self.access, workspace_id, id, targets)
+    }
+
     /// Next monthly sequence for a friction row, under the writer lock.
     pub fn next_month_seq(&self, workspace_id: &str, month: &str) -> Result<i64, OrbitError> {
         sql_write::next_month_seq(self.access, workspace_id, month)
@@ -102,6 +115,41 @@ impl<Access> FrictionRepository<'_, Access> {
         filter: &FrictionListFilter,
     ) -> Result<Vec<StoredFrictionRecord>, OrbitError> {
         queries::list_records(self.conn, workspace_id, filter)
+    }
+
+    /// Revision changes on any committed report write, regardless of address.
+    pub fn revision(&self) -> Result<i64, OrbitError> {
+        self.conn
+            .query_row("SELECT version FROM friction_revision", [], |row| {
+                row.get(0)
+            })
+            .map_err(sqlite_store_error)
+    }
+
+    /// One ordered page over explicitly authorized origin partitions.
+    pub fn list_visible(
+        &self,
+        workspace_ids: &[String],
+        filter: &FrictionReadFilter,
+    ) -> Result<Vec<IdentifiedFriction>, OrbitError> {
+        queries::list_visible(self.conn, workspace_ids, filter)
+    }
+
+    /// Aggregate reports from the same predicate used by a shared page.
+    pub fn visible_counts(
+        &self,
+        workspace_ids: &[String],
+        filter: &FrictionReadFilter,
+        month_start: DateTime<Utc>,
+        next_month_start: DateTime<Utc>,
+    ) -> Result<FrictionCounts, OrbitError> {
+        stats::visible_counts(
+            self.conn,
+            workspace_ids,
+            filter,
+            month_start,
+            next_month_start,
+        )
     }
 
     /// One friction row by its workspace-local ID.

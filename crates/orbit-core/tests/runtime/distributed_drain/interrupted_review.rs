@@ -22,8 +22,10 @@ use super::claimed_review::ReviewedLeaf;
 use super::*;
 
 const SECOND: &str = "hm_second";
+
 /// The reviewer's edit of the candidate, uncommitted when the leaf stops.
 const REPAIRED: &str = "fn work() {}\n// repaired by the reviewer\n";
+
 /// A file the reviewer added, untracked when the leaf stops.
 const ADDED: &str = "src/f0_test.rs";
 

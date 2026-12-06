@@ -124,13 +124,22 @@ impl App for SearchApp {
                 core,
                 verb,
                 input,
-                |runtime, input, _caller| operation::dispatch(runtime, verb, input),
+                |runtime, input, caller| {
+                    operation::dispatch(
+                        runtime,
+                        verb,
+                        input,
+                        crate::unit::friction::tool_hub_granted(runtime, &caller.session),
+                    )
+                },
             )?),
             Command::Reindex(_) => Outcome::Reindexed(runtime::search_reindex(core.runtime())?),
             Command::DashboardSearch(request) => Outcome::DashboardSearch(search_with_profile(
                 core.runtime(),
                 SearchRequestProfile::Http,
                 request,
+                core.caller().is_dashboard_operator()
+                    && crate::unit::friction::can_widen(core.runtime()),
             )?),
         })
     }

@@ -17,10 +17,13 @@ use tempfile::tempdir;
 use super::cli_support::{TestHost, persisted_writer, write_executable};
 
 const STUB_GIT_DIR_ENV: &str = "ORBIT_TEST_INSPECTION_STUB_GIT_DIR";
+
 const SLOW_COPY_CHILD: &str =
     "admission_audit::inspection::slow_full_ancestry_copy_outlasts_the_local_deadline";
+
 const KILLED_LOOKUP_CHILD: &str =
     "admission_audit::inspection::a_commit_lookup_killed_by_a_signal_stays_retryable";
+
 const KILL_VERIFY_MARKER: &str = "kill-verify";
 
 /// [ORB-14091] A task-pilot dispatch configured to retry still stops after
@@ -245,6 +248,7 @@ fn inspect_at_boundary(
         profile,
     )
 }
+
 fn assert_permanent(result: Result<orbit_engine::DispatchOutcome, DispatchError>, needle: &str) {
     let error = result.expect_err("deterministic inspection failure");
     let DispatchError::CliInvocationPermanent(message) = &error else {
@@ -399,15 +403,18 @@ fn run_child_with_stub_git(test: &str) {
     let output = run_child_test(&mut command, test, output_dir.path());
     assert_child_test_passed(test, output.status, &output.stdout, &output.stderr);
 }
+
 fn set_fetch_delay(stub_dir: &Path, seconds: u64) {
     fs::write(stub_dir.join("fetch-delay"), seconds.to_string()).expect("fetch delay");
 }
+
 fn real_git_path() -> PathBuf {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|dir| dir.join("git"))
         .find(|candidate| candidate.is_file())
         .expect("git on PATH")
 }
+
 fn assert_retryable(result: Result<orbit_engine::DispatchOutcome, DispatchError>, needle: &str) {
     let error = result.expect_err("retryable inspection failure");
     let DispatchError::CliInvocationFailed(message) = &error else {
