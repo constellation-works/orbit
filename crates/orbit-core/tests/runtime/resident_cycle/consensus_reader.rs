@@ -167,7 +167,7 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
         &requester_run,
         &held_call(&watched, "The work is ready."),
     );
-    let raise = |question: &str, tags: &[&str]| {
+    let raise = |fx: &Fixture, question: &str, tags: &[&str]| {
         fx.as_brokered_cycle(&requester, &requester_run, || {
             fx.agent_call(
                 "orbit.decision.raise",
@@ -189,26 +189,39 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
             )
         })
     };
-    let unknown = raise("When should the work start?", &["revieww"]).unwrap_err();
+    let unknown = raise(&fx, "When should the work start?", &["revieww"]).unwrap_err();
     assert!(
         unknown.contains("consensus_tag_unknown") && unknown.contains("review"),
         "{unknown}"
     );
-    let leader = raise("When should the inspection start?", &[]).unwrap();
+    let leader = raise(&fx, "When should the inspection start?", &[]).unwrap();
     assert_eq!(
         leader["consensus_decision"]["route"]["list"],
         "leader_approval"
     );
     let leader_id = leader["id"].as_str().unwrap();
-    let tagged = raise("When should the work start?", &["routine", "review"]).unwrap();
+    let tagged = raise(&fx, "When should the work start?", &["routine", "review"]).unwrap();
     let tagged_id = tagged["id"].as_str().unwrap();
     assert_eq!(
         tagged["consensus_decision"]["route"]["list"],
         "quorum_approval"
     );
-    let immediate = raise("When should notes be filed?", &["routine"]).unwrap();
+    let immediate = raise(&fx, "When should notes be filed?", &["routine"]).unwrap();
     assert_eq!(immediate["state"], "answered");
     let immediate_id = immediate["id"].as_str().unwrap();
+    if group_size == 2 {
+        let long_text = "🧭".repeat(570);
+        for index in 1..=3 {
+            let question = format!("Schedule inspection {index}? {long_text}");
+            assert_eq!(
+                raise(&fx, &question, &["routine"]).unwrap()["state"],
+                "answered"
+            );
+        }
+        let question = format!("Schedule inspection 4? {long_text}");
+        let error = raise(&fx, &question, &["routine"]).unwrap_err();
+        assert!(error.contains("consensus_decision_limit"), "{error}");
+    }
     let checkpoint = fx.write_checkpoint(&brief, &requester_run, json!({"outcome": "idle"}));
     assert_eq!(
         checkpoint["checkpoint"]["consensus_decisions"][0]["id"],
@@ -223,6 +236,9 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
             .any(|entry| entry["decision"] == immediate_id)
     );
     if group_size == 2 {
+        let decisions = &checkpoint["checkpoint"]["consensus_decisions"];
+        assert_eq!(decisions.as_array().unwrap().len(), 4);
+        assert!(serde_json::to_vec(decisions).unwrap().len() <= 8 * 1024);
         assert!(operator_queue_contains(&fx, &held_id));
         assert!(request(&fx.runtime, tagged_id).awaits_operator());
         return;
@@ -314,6 +330,17 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
     });
 
     select_workspace(&mut fx, requester_rt);
+    let retagged = raise(&fx, "When should the inspection start?", &[]).unwrap();
+    assert_eq!(retagged["id"], leader_id);
+    assert_eq!(
+        retagged["consensus_decision"]["route"]["list"],
+        "operator_only"
+    );
+    let error = raise(&fx, "When should the inspection start?", &["review"]).unwrap_err();
+    assert!(
+        error.contains("consensus_decision_already_open") && error.contains(leader_id),
+        "{error}"
+    );
     let result = request(&fx.runtime, &held_id);
     let panel = result
         .consensus_call

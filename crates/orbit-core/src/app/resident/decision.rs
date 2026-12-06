@@ -23,6 +23,8 @@ use crate::app::task::{
 
 const MAX_CHECKPOINT_DECISIONS: usize = 20;
 
+const MAX_CHECKPOINT_DECISION_BYTES: usize = 8 * 1024;
+
 impl ConsensusReader<'_> {
     pub(super) fn raise(
         &self,
@@ -62,36 +64,56 @@ impl ConsensusReader<'_> {
         task::with_task_write_locked(rt, mandate, || {
             let (seat, run_id) = self.live_seat(mandate, cycle)?;
             let existing = task::local_task_decision_requests(rt, mandate)?.requests;
-            if let Some(request) = existing.iter().find(|request| {
-                request.consensus_decision.as_ref().is_some_and(|decision| {
-                    decision.tags == tags
-                        && (request.state == DecisionRequestState::Open
-                            || (list == ConsensusList::NoApproval && decision.cycle == cycle))
-                }) && request.summary.as_deref() == Some(question)
+            let mut matching = existing.iter().filter_map(|request| {
+                let decision = request.consensus_decision.as_ref()?;
+                (request.summary.as_deref() == Some(question)
                     && request.answers == answers
-                    && request.topic == topic
-            }) {
+                    && request.topic == topic)
+                    .then_some((request, decision))
+            });
+            if let Some((request, decision)) = matching
+                .clone()
+                .filter(|(request, _)| request.state == DecisionRequestState::Open)
+                .max_by_key(|(_, decision)| decision.route.list)
+            {
+                if list > decision.route.list || tags.iter().any(|tag| !decision.tags.contains(tag))
+                {
+                    return Err(refused(
+                        "consensus_decision_already_open",
+                        format!(
+                            "decision {} is already open; an addressed reader can add tags",
+                            request.id
+                        ),
+                    ));
+                }
                 return Ok(AgentDecisionRaised {
                     request: request.clone(),
                     deduplicated: true,
                 });
             }
-            if list == ConsensusList::NoApproval {
-                if super::due::checkpoints(mandate, &task::get_task_comments(rt, mandate)?)
+            if list == ConsensusList::NoApproval
+                && let Some((request, _)) = matching.find(|(request, decision)| {
+                    request.state == DecisionRequestState::Answered
+                        && decision.route.list == ConsensusList::NoApproval
+                        && decision.cycle == cycle
+                        && decision.tags.len() == tags.len()
+                        && tags.iter().all(|tag| decision.tags.contains(tag))
+                })
+            {
+                return Ok(AgentDecisionRaised {
+                    request: request.clone(),
+                    deduplicated: true,
+                });
+            }
+            if list == ConsensusList::NoApproval
+                && super::due::checkpoints(mandate, &task::get_task_comments(rt, mandate)?)
                     .iter()
                     .any(|checkpoint| checkpoint.cycle == cycle)
-                {
-                    return Err(refused(
-                        "resident_checkpoint_exists",
-                        "record decisions before writing the cycle checkpoint",
-                    ));
-                }
-                if checkpoint_decisions(&existing, cycle).count() >= MAX_CHECKPOINT_DECISIONS {
-                    return Err(refused(
-                        "consensus_decision_limit",
-                        "the cycle already has 20 no-approval decisions",
-                    ));
-                }
+            {
+                return Err(refused(
+                    "resident_checkpoint_exists",
+                    "record decisions before writing the cycle checkpoint",
+                ));
             }
 
             let now = Utc::now();
@@ -145,6 +167,22 @@ impl ConsensusReader<'_> {
                 );
                 request.state = DecisionRequestState::Answered;
                 request.resolution = Some(resolution);
+                let decisions: Vec<_> = checkpoint_decisions(&existing, cycle)
+                    .chain(checkpoint_decisions(std::slice::from_ref(&request), cycle))
+                    .collect();
+                let encoded = serde_json::to_vec(&decisions).map_err(|error| {
+                    OrbitError::Execution(format!("encode checkpoint decisions: {error}"))
+                })?;
+                if decisions.len() > MAX_CHECKPOINT_DECISIONS
+                    || encoded.len() > MAX_CHECKPOINT_DECISION_BYTES
+                {
+                    return Err(refused(
+                        "consensus_decision_limit",
+                        format!(
+                            "a cycle can record at most {MAX_CHECKPOINT_DECISIONS} no-approval decisions and {MAX_CHECKPOINT_DECISION_BYTES} encoded bytes"
+                        ),
+                    ));
+                }
             }
             rt.stores().task_records().update(
                 mandate,

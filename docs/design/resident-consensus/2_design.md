@@ -137,7 +137,7 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 ## 6. Quorum
 
 - **Ballots.** Each voter picks one option and records `checked`. Ballots are sealed until the request closes: the brief and the read tools show a voter no other ballot.
-- **The panel includes every configured seat in the group except the requesting seat.** Its membership and required count are fixed when it opens. A seat between shifts can vote when its next shift starts.
+- **The panel includes every configured seat in the group except the requesting seat.** Its membership and required count are fixed when it opens. A seat between shifts can vote when its next shift starts. A requesting mandate remains ineligible to answer on either list after a change of seat.
 - **The group needs at least three seats.** With fewer seats the request goes straight to the operator.
 - **Counted against the full panel.** Both thresholds require agreement from more than one voter.
 - **Settles** when an option reaches `quorum`. A split that leaves every option short even if it takes all remaining votes, any differing ballot under `all`, or two hours without a result sends it to the operator with the tally.
@@ -150,11 +150,15 @@ A decision is the same record as a held call, on the gate `consensus_decision`. 
 
 - **The requester tags it.** A tag in no list is refused when the request is raised, with the known tags: a typo should fail, not route. A request with no tag takes leader approval.
 - **The strictest list among its tags applies.**
-- **A reader may add a tag and never remove one.** A decision can move toward the panel or the operator, never away.
+- **A reader may add a tag and never remove one.** A decision can move toward the panel or the operator, never away. The same question, options and topic identify an open decision on the mandate. Repeating it returns the existing request and tags. If the repeat would add tags or require a stricter list, it names the open request for the addressed reader to retag.
 - **No-approval decisions get a reader after the fact.** The recommended option records the requester's choice immediately. Core writes it to the cycle's checkpoint under `consensus_decisions` and shows it under `decisions_awaiting_veto` in the resident digest. The leader reads that list after the fact. Disputes follow in §9.
 - **A decision is enforced only through its act.** Where a decision ends in a call, the list for that operation is the gate. The tag list says who should agree first, and the log shows when an act ran without that agreement.
 
 **As built.** A seated resident calls `orbit.decision.raise` with `gate = "consensus_decision"`, its mandate task ID and optional `tags`. An addressed reader calls `orbit.decision.answer` with `answer = "add_tag"` and `add_tag` set to one configured tag. A leader reader includes the current term. Entering the quorum list starts the two-hour voting window.
+
+**Checkpoint and digest size (STD-08 §R1).** The next cycle reads its predecessor's `consensus_decisions` to recover the recorded choice. Core also reads the rows to build the veto list. The checkpoint array is omitted when empty. Each row stores the decision ID, summary, tags, answer label and risk class. Each cycle admits up to 20 rows and 8 KiB of encoded JSON for this array, within the 64 KiB limit for the full checkpoint. Core checks both limits before persisting another immediate decision.
+
+The leader reads `decisions_awaiting_veto` for decisions that merit a dispute. These rows add `tags`, `answer` and `list` to the existing digest fields. Managers and operators use `consensus_settlements` to audit results and the supporting evidence. Each quorum settlement includes the final tally and all ballots cast, including each voter's checked records and optional note. Both sections cover the requested lookback (14 days by default); `top` limits the pains list. In a 24-cycle shift with one short no-approval decision per cycle, estimate about 300 bytes per checkpoint array and 9 KiB across the digest's 24 veto rows. Three short ballots per settlement (one checked record each, no notes) add about 1 KiB per settlement, or 24 KiB for one settlement per cycle. These are size estimates: veto rows scale with the decisions in the window, and settlement rows scale with panel size and the ballot evidence recorded.
 
 ## 8. The leader lease
 

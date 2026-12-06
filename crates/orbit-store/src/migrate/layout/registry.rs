@@ -113,9 +113,9 @@ pub(crate) const LAYOUT_MIGRATIONS: &[LayoutMigration] = &[
     LayoutMigration {
         version: 10,
         name: "resident-consensus-checkpoints",
-        description: "fence clients that cannot read consensus decisions in resident checkpoints",
-        // Older readers reject checkpoints with consensus_decisions and
-        // cannot interpret tagged decisions or quorum routes in task history.
+        description: "fence readers that skip quorum checkpoints; preserve records unchanged",
+        // Older readers silently skip checkpoints with consensus_decisions
+        // and cannot interpret tagged decisions or quorum routes in history.
         compat: MigrationCompatibility::Breaking,
         apply: apply_baseline_layout,
     },

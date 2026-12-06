@@ -261,7 +261,14 @@ impl ConsensusReader<'_> {
                         "this request has no peer reader",
                     )
                 })?;
+            let is_requester = is_requesting_resident(&request, route, &seat, mandate_id);
             if let Some(tag) = input["add_tag"].as_str() {
+                if is_requester {
+                    return Err(refused(
+                        "consensus_tag_refused",
+                        "the requesting seat or mandate cannot add a reader tag",
+                    ));
+                }
                 self.add_tag(&target, &request, (&seat, mandate_id), tag, input)?;
                 return target.request_for_settlement(&task_id, id);
             }
@@ -291,10 +298,10 @@ impl ConsensusReader<'_> {
                 .with_operation_id(Some(id.to_string()));
                 target.record_reader_history(&task_id, vec![entry])?;
             } else {
-                if route.requester == seat {
+                if is_requester {
                     return Err(refused(
                         "consensus_self_answer",
-                        "the requesting seat cannot answer",
+                        "the requesting seat or mandate cannot answer",
                     ));
                 }
                 let checked = checked(input)?;
@@ -590,6 +597,20 @@ pub(super) fn can_read(
         && (lease.seat == seat || lease.seat == reader.requester)
 }
 
+fn is_requesting_resident(
+    request: &DecisionRequest,
+    reader: &ConsensusReaderRoute,
+    seat: &str,
+    mandate: &str,
+) -> bool {
+    reader.requester == seat
+        || request.task_id == mandate
+        || request
+            .consensus_call
+            .as_ref()
+            .is_some_and(|call| call.mandate_id == mandate)
+}
+
 fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {
     let checks: Vec<ConsensusCheck> =
         serde_json::from_value(input["checked"].clone()).unwrap_or_default();
@@ -691,4 +712,47 @@ fn ballot_history(
         );
     }
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbit_types::task::DecisionBinding;
+
+    #[test]
+    fn requesting_mandate_remains_excluded_independently_of_seat() {
+        let reader = ConsensusReaderRoute {
+            requester: "original-seat".into(),
+            requester_family: None,
+            shadow: false,
+        };
+        for gate in [DecisionGate::ConsensusCall, DecisionGate::ConsensusDecision] {
+            let request = DecisionRequest::new(
+                "requesting-mandate".into(),
+                gate,
+                Vec::new(),
+                DecisionBinding::ResidentAuthority { revision: 1 },
+                gate.as_str().into(),
+                Utc::now(),
+            );
+            assert!(is_requesting_resident(
+                &request,
+                &reader,
+                "other-seat",
+                "requesting-mandate"
+            ));
+            assert!(is_requesting_resident(
+                &request,
+                &reader,
+                "original-seat",
+                "other-mandate"
+            ));
+            assert!(!is_requesting_resident(
+                &request,
+                &reader,
+                "other-seat",
+                "other-mandate"
+            ));
+        }
+    }
 }
