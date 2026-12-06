@@ -2,7 +2,7 @@
 
 Why each rule in [STD-03](STD-03.md) exists, tied to the incident behind it where there was one. Read the entry for a rule when its intent is unclear or before deviating. The rules themselves are in `STD-03.md`; this file explains them and adds none.
 
-This section gives the reasoning and incident for each rule. The two Orbit incident write-ups are `docs/rca/2026-09-06-recursive-test-worker-fork-storm.md` (the **09-06 fork storm**) and `docs/rca/2026-09-23-cross-crate-test-worker-oom.md` (the **09-23 OOM**). The containment procedure is constellation runbook [RB-12](https://github.com/constellation-works/constellation/blob/agent-main/docs/runbooks/RB-12-cpu-fork-storm-containment.md). The 09-06 fork storm is recorded as friction F2026-09-042, and the 09-23 OOM as F2026-09-210.
+This section gives the reasoning and incident for each rule. The two Orbit incident write-ups are `docs/agents/records/rca/2026-09-06-recursive-test-worker-fork-storm.md` (the **09-06 fork storm**) and `docs/agents/records/rca/2026-09-23-cross-crate-test-worker-oom.md` (the **09-23 OOM**). The containment procedure is constellation runbook [RB-12](https://github.com/constellation-works/constellation/blob/agent-main/docs/runbooks/RB-12-cpu-fork-storm-containment.md). The 09-06 fork storm is recorded as friction F2026-09-042, and the 09-23 OOM as F2026-09-210.
 
 The v2 additions come from the review-corpus mining in [tacit-extraction-2026-09-26](../../projects/standards/tacit-extraction-2026-09-26.md) (ORB-13088), and each one cites that candidate's evidence. In evidence, `ORB-nnnnn` ids are ws_orbit tasks, `Fyyyy-mm-nnn` ids are ws_orbit frictions, and `D:<area>:<n>` is line n of `docs/design/<area>/4_decisions.md` in Orbit as of 2026-09-26.
 

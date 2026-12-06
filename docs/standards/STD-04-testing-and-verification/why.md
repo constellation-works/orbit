@@ -107,5 +107,5 @@ R1 already puts regression tests at the production entry point. R23 extends the 
 
 **R25.** The 2026-10-03 review found two hazards in retiring tests:
 - **Sole guards.** Several tests were the only guard of a security or incident invariant. Examples are symlink-escape refusal in destructive cleanup, and redaction across chunk boundaries.
-- **Hidden dependencies.** Some kept tests depend on support code that looks dead: `#[cfg(test)]` seams in production code, and an `#[ignore]`d test that a kept test re-execs as a crashing child (`orbit-store` `fs/lock/tests/file_lock.rs`). Deleting it silently breaks the kept test.
+- **Hidden dependencies.** Some kept tests depend on support code that looks dead: `#[cfg(test)]` seams in production code, and an `#[ignore]`d test that a kept test re-execs as a crashing child (`orbit-common` `fs/io/tests/lock.rs`: `sigkilled_holder_releases_lock` re-execs `crash_holder_child`). Deleting it silently breaks the kept test.
 
