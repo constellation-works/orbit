@@ -54,7 +54,8 @@ gives the orchestrator one place to look.
   `run_failed`, `run_stuck`, `claim_stale`,
   `delivery_stale_base`, `ci_red`,
   `friction_untriaged`, `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-  `drain_breaker_open`, `held_ready`). Each kind has exactly one source of truth that
+  `drain_breaker_open`, `held_ready`,
+  `provider_limit_wait`). Each kind has exactly one source of truth that
   already exists.
 - **Derived view**: the list is rebuilt from the sources on each call. An item exists
   exactly while its source condition holds; resolving the source removes the item.
