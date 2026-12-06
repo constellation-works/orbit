@@ -23,9 +23,10 @@ use crate::contract::*;
 pub(super) use admit::{
     ClaimReceiptRowsInput, admission_placeholder_rows, build_claim_receipt_rows,
 };
+pub(crate) use footprint::active_claim_reason;
 pub(super) use lookup::decode_claim;
 #[cfg(test)]
-pub(super) use lookup::{claim_decodes, reset_claim_decodes};
+pub(crate) use lookup::{claim_decodes, reset_claim_decodes};
 pub use refusal::admission_refusal;
 
 pub(super) const RECEIPT_KIND: &str = "distributed-admission-receipt-v1";
@@ -101,7 +102,8 @@ pub(super) fn digest<T: Serialize>(value: &T) -> Result<String, OrbitError> {
 fn receipt_key(machine: &str, request: &str) -> Result<String, OrbitError> {
     digest(&(machine, request))
 }
-pub(super) fn canonical_footprint(
+
+pub(crate) fn canonical_footprint(
     files: &[String],
     root: &Path,
 ) -> Result<Vec<String>, OrbitError> {

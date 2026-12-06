@@ -3,6 +3,7 @@
 use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 
 use super::*;
+use crate::boundary::coordination::active_claim_reason;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use crate::driver::file::task_bundle::PendingWriteGuard;
 
@@ -245,31 +246,4 @@ fn revision(bundle: &TaskBundleV2) -> Result<String, OrbitError> {
     ))
     .map_err(|e| OrbitError::Store(e.to_string()))?;
     Ok(sha256_hex(&bytes))
-}
-
-/// Why an active claim refuses desktop writes, and the supported way out: a
-/// claim-scoped mutation, never a status change. The task and claiming run are
-/// named so a refusal can be traced without a second lookup.
-pub(crate) fn active_claim_reason(claim: &crate::contract::ExecutionClaim) -> String {
-    let identity = format!(
-        " (task {}, run {})",
-        claim.task_id, claim.run_context.run_id
-    );
-    match claim.phase {
-        crate::contract::ExecutionClaimPhase::HandedOff => format!(
-            "active execution claim requires a claim-scoped mutation{identity}: its handoff \
-             awaits the owner's completion authority; land it through that authority, or revoke \
-             the handoff and recover the claim from the owner's operator console"
-        ),
-        crate::contract::ExecutionClaimPhase::RepairPending => format!(
-            "active execution claim requires a claim-scoped mutation{identity}: its landing \
-             stopped on its base and an automatic repair is pending; let the repair re-hand it \
-             off, or recover the claim from the owner's operator console"
-        ),
-        _ => format!(
-            "active execution claim requires a claim-scoped mutation{identity}: its run is still \
-             executing; wait for it to settle, or recover the claim from the owner's operator \
-             console"
-        ),
-    }
 }

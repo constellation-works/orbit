@@ -26,7 +26,7 @@ Introduce the store API boundary as the first deliverable, backed by the current
 | Interrupted writes, doctor, repair and reindex | Recover by recorded commit outcome. Rebuild derived rows without truncating authoritative streams. Missing logs or a missing registry after cutover must surface as corruption. |
 | Publication capture/restore and archive import | Use an explicit interchange reader/writer. Snapshot capture and validation resolve both streams through the store. |
 
-Some paths in the historical investigation have since moved. The live source includes [file commit recovery](../../../crates/orbit-store/src/driver/file/task_bundle/bundle_io/commit.rs), [claim evidence](../../../crates/orbit-store/src/boundary/coordination/lifecycle/evidence.rs) and the [task boundary](../../../crates/orbit-store/src/boundary/operations.rs). During implementation, check raw-path users and directory-copy callers across the workspace so a helper cannot silently publish an empty history.
+Some paths in the historical investigation have since moved. The live source includes [file commit recovery](../../../crates/orbit-store/src/driver/file/task_bundle/bundle_io/commit.rs), [claim evidence](../../../crates/orbit-store/src/boundary/coordination/lifecycle/evidence.rs) and the [task store](../../../crates/orbit-store/src/task/operations.rs). During implementation, check raw-path users and directory-copy callers across the workspace so a helper cannot silently publish an empty history.
 
 ## 2. Rows, identity and authority
 

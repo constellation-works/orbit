@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use std::sync::Arc;
 
-use crate::boundary::TaskV2Store;
+use super::TaskV2Store;
 use crate::contract::TaskHistoryUpdateParams;
 
 /// History records of a workspace's task store.

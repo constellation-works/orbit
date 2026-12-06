@@ -2244,7 +2244,8 @@ fi
 
 # orbit-store is intentionally one crate, but its internal persistence graph
 # is directional: contract is a leaf; each driver is
-# isolated; task writes across drivers belong to the commit boundary.
+# isolated; task writes across drivers belong to the commit boundary; the task
+# store sits above the boundary and repositories sit below both.
 store_src="$repo_root/crates/orbit-store/src"
 if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
   dependency_matches -n '\brusqlite\b' \
@@ -2263,12 +2264,17 @@ if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::re
   fail=1
 fi
 
-if ! super_chains_into "$store_src" boundary 'crate::migrate' named-path; then
-  echo "orbit-store boundary must not import migrations"
+if ! super_chains_into "$store_src" repository 'crate::boundary|crate::task|crate::migrate' named-path include-tests; then
+  echo "orbit-store repository must not import the task boundary, the task store or migrations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate' crate-root include-tests; then
+if ! super_chains_into "$store_src" boundary 'crate::task|crate::migrate' named-path include-tests; then
+  echo "orbit-store boundary must not import the task store or migrations"
+  fail=1
+fi
+
+if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate' named-path include-tests; then
   echo "orbit-store task bundle repository must not import the task boundary or migrations"
   fail=1
 fi
@@ -2279,6 +2285,8 @@ for retired_path in \
   "$store_src/boundary/import.rs" \
   "$store_src/boundary/restore.rs" \
   "$store_src/boundary/reindex.rs" \
+  "$store_src/boundary/v2" \
+  "$store_src/boundary/operations.rs" \
   "$store_src/backend" \
   "$store_src/contracts" \
   "$store_src/compose" \

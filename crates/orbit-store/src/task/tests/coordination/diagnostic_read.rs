@@ -20,11 +20,11 @@ use std::time::Duration;
 
 use super::claim_section::{Owner, lock_events_observed};
 use super::commit_replay::leases;
-use crate::boundary::coordination::apply::apply_fault::{self, Fault};
-use crate::boundary::coordination::apply::slow_apply;
-use crate::boundary::v2::TaskV2Store;
+use crate::boundary::coordination::apply_fault::{self, Fault};
+use crate::boundary::coordination::slow_apply;
 use crate::contract::*;
 use crate::repository::task_index::{TaskRegistryStore, task_registry_path};
+use crate::task::TaskV2Store;
 
 const PARTITION: &str = "orbit-test-123456";
 

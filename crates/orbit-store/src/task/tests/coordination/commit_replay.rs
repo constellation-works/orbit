@@ -10,8 +10,8 @@ use chrono::{TimeDelta, Utc};
 use orbit_common::fs::io::FileLockOptions;
 use std::time::Duration;
 
-use super::super::apply::apply_fault::{self, Fault};
 use super::claim_section::Owner;
+use crate::boundary::coordination::apply_fault::{self, Fault};
 use crate::contract::{ExecutionClaimPhase, RetentionWorkspaceScope, TaskCommitJournalState};
 use crate::repository::task_bundle::COMMIT_LEASE_DIR;
 

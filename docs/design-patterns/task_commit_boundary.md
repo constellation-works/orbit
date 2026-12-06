@@ -19,7 +19,10 @@ recovery) over `crates/orbit-store/src/repository/task_commit_journal.rs`, `task
 `crates/orbit-store/src/repository/task_bundle/`. The bundle file format lives in
 `crates/orbit-store/src/driver/file/task_bundle/`. Claimed and ordinary artifact writes share the
 evidence helpers in `boundary/coordination/lifecycle/evidence.rs`. Bulk task import, restore and
-reindex live in `crates/orbit-store/src/migrate/task/`.
+reindex live in `crates/orbit-store/src/migrate/task/`. The task record as a caller holds it,
+`TaskV2Store` with its document, history, artifact and reservation repositories, lives in
+`crates/orbit-store/src/task/` above the boundary; the reservation SQL stays in
+`crates/orbit-store/src/repository/task_reservation/`.
 
 ## The two mechanisms
 
@@ -64,7 +67,7 @@ timeout. A changed journal is still written through ordinary sections.
 
 Display reads take no section at all. The dashboard board and task detail, readiness (and the
 fleet drains rows built from it), Jobs title labels and resource profiles' `no-diff-expected`
-lookup read through the `TaskV2Store::observe_*` methods (`boundary/v2/observation.rs`). Those
+lookup read through the `TaskV2Store::observe_*` methods (`task/observation.rs`). Those
 answer from the settled snapshot: the generated index validated without persisting proofs, settled
 envelopes and bundles, and registry projections. They never settle a pending commit or repair the
 index, so a held writer cannot stall them. A bundle a writer holds in flight reads as absent,

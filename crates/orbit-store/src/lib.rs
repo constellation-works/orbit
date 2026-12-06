@@ -20,6 +20,7 @@ pub(crate) mod json_schema;
 pub mod migrate;
 mod repository;
 mod store;
+mod task;
 /// Operator-only SQLite and coordination-registry access. Ordinary consumers
 /// should depend on [`contract`] and obtain implementations from composition.
 pub mod maintenance {
@@ -146,9 +147,7 @@ pub mod test_support {
 
 use chrono::{DateTime, Utc};
 
-pub use boundary::TaskV2Store;
 pub use boundary::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
-pub use boundary::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
 pub use contract::incident::{
     CauseBasis, DOCTOR_FINDINGS_MESSAGE_PREFIX, FailureClass, FailureIncident,
     FailureIncidentQuery, FailureIncidentReport, IncidentCause, IncidentEventRef,
@@ -217,11 +216,12 @@ pub use repository::script_grant::ScriptGrantRepository;
 pub use repository::session_log::SessionLogRepository;
 pub use repository::skill::SkillRepository;
 pub use repository::tool::ToolRepository;
-pub use repository::{
-    TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository,
-    TaskReservationRepository,
-};
 pub use store::{Snapshot, Tx};
+pub use task::TaskV2Store;
+pub use task::{
+    CoordinatedWorkspaceBackends, TaskArtifactRepository, TaskDocumentRepository,
+    TaskHistoryRepository, TaskReservationRepository, WorkspaceTaskBackends,
+};
 
 pub(crate) fn parse_timestamp(raw: &str) -> rusqlite::Result<DateTime<Utc>> {
     let parsed = DateTime::parse_from_rfc3339(raw)
