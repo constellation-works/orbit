@@ -10,7 +10,7 @@ use crate::contract::MigrationCompatibility;
 
 /// Highest workspace-layout version this binary knows how to produce.
 /// Bump together with a new `LAYOUT_MIGRATIONS` entry — never without one.
-pub const SUPPORTED_LAYOUT_VERSION: u32 = 9;
+pub const SUPPORTED_LAYOUT_VERSION: u32 = 10;
 
 /// Stable ordered registry of workspace-layout migrations. Append-only:
 /// never renumber or edit an entry that has shipped. Every breaking
@@ -107,6 +107,15 @@ pub(crate) const LAYOUT_MIGRATIONS: &[LayoutMigration] = &[
         // keeps that null distinct from an executed step's actual output.
         // Older writers drop the marker, and older readers restore the null
         // as an output on resume, changing downstream template behavior.
+        compat: MigrationCompatibility::Breaking,
+        apply: apply_baseline_layout,
+    },
+    LayoutMigration {
+        version: 10,
+        name: "resident-consensus-checkpoints",
+        description: "fence clients that cannot read consensus decisions in resident checkpoints",
+        // Older readers reject checkpoints with consensus_decisions and
+        // cannot interpret tagged decisions or quorum routes in task history.
         compat: MigrationCompatibility::Breaking,
         apply: apply_baseline_layout,
     },

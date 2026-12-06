@@ -110,6 +110,307 @@ fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
 }
 
 #[test]
+fn quorum_counts_the_panel_and_seals_ballots() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_reader::quorum_counts_the_panel_and_seals_ballots",
+    ) {
+        return;
+    }
+    for (quorum, shadow, group_size) in [
+        ("majority", false, 4),
+        ("all", false, 4),
+        ("majority", true, 4),
+        ("majority", false, 2),
+    ] {
+        exercise_quorum(quorum, shadow, group_size);
+    }
+}
+
+fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
+    let mut fx = fixture();
+    let first_seat = fx.runtime.workspace_label();
+    let more_seats = if group_size == 4 {
+        "swing = \"sol\"\nresting = \"sol\"\n"
+    } else {
+        ""
+    };
+    let config = format!(
+        "[consensus]\nshadow = {shadow}\nquorum = {quorum:?}\n[consensus.tools]\nquorum_approval = [\"orbit.task.update\"]\n[consensus.decisions]\nno_approval = [\"routine\"]\nquorum_approval = [\"review\"]\noperator_only = [\"operator\"]\n[resident.seats]\n{first_seat:?} = \"sol\"\nother = \"sol\"\n{more_seats}"
+    );
+    std::fs::write(fx.global.join("config.toml"), config).unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (peers, _root) =
+        super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
+    let requester_rt = peers[0].clone();
+    let swing_rt = peers[1].clone();
+    let first_rt = fx.runtime.clone();
+
+    let (_, first) = seated(&fx, &first_seat, "First voter's work");
+    let started = Utc::now();
+    let initial_run = fx.cycle_run(&first, "quorum-baseline");
+    let initial_brief = fx.begin_cycle(&initial_run, started);
+    let term = first_rt
+        .sqlite_store()
+        .unwrap()
+        .consensus_lease()
+        .unwrap()
+        .unwrap()
+        .term;
+    close_cycle(&fx, &initial_brief, &initial_run);
+
+    select_workspace(&mut fx, requester_rt.clone());
+    let (watched, requester) = seated(&fx, "other", "Requester's work");
+    let requester_run = fx.cycle_run(&requester, "quorum-requester");
+    let brief = fx.begin_cycle(&requester_run, Utc::now());
+    let held_id = held(
+        &fx,
+        &requester_run,
+        &held_call(&watched, "The work is ready."),
+    );
+    let raise = |question: &str, tags: &[&str]| {
+        fx.as_brokered_cycle(&requester, &requester_run, || {
+            fx.agent_call(
+                "orbit.decision.raise",
+                json!({
+                    "task_id": requester,
+                    "gate": "consensus_decision",
+                    "question": question,
+                    "tags": tags,
+                    "options": [
+                        {
+                            "label": "Start now",
+                            "consequence": "Use today's window.",
+                            "recommended": true
+                        },
+                        {"label": "Wait a day", "consequence": "Use tomorrow's window."},
+                        {"label": "Wait a week", "consequence": "Use next week's window."}
+                    ]
+                }),
+            )
+        })
+    };
+    let unknown = raise("When should the work start?", &["revieww"]).unwrap_err();
+    assert!(
+        unknown.contains("consensus_tag_unknown") && unknown.contains("review"),
+        "{unknown}"
+    );
+    let leader = raise("When should the inspection start?", &[]).unwrap();
+    assert_eq!(
+        leader["consensus_decision"]["route"]["list"],
+        "leader_approval"
+    );
+    let leader_id = leader["id"].as_str().unwrap();
+    let tagged = raise("When should the work start?", &["routine", "review"]).unwrap();
+    let tagged_id = tagged["id"].as_str().unwrap();
+    assert_eq!(
+        tagged["consensus_decision"]["route"]["list"],
+        "quorum_approval"
+    );
+    let immediate = raise("When should notes be filed?", &["routine"]).unwrap();
+    assert_eq!(immediate["state"], "answered");
+    let immediate_id = immediate["id"].as_str().unwrap();
+    let checkpoint = fx.write_checkpoint(&brief, &requester_run, json!({"outcome": "idle"}));
+    assert_eq!(
+        checkpoint["checkpoint"]["consensus_decisions"][0]["id"],
+        immediate_id
+    );
+    let digest = fx.operator_call("orbit.resident.digest", json!({}));
+    assert!(
+        digest["decisions_awaiting_veto"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["decision"] == immediate_id)
+    );
+    if group_size == 2 {
+        assert!(operator_queue_contains(&fx, &held_id));
+        assert!(request(&fx.runtime, tagged_id).awaits_operator());
+        return;
+    }
+
+    let ballot = |id: &str, answer: &str| {
+        json!({
+            "id": id,
+            "answer": answer,
+            "checked": [{"id": watched, "confirmed": "The result is recorded."}]
+        })
+    };
+    let self_answer = fx
+        .as_brokered_cycle(&requester, &requester_run, || {
+            fx.agent_call("orbit.decision.answer", ballot(&held_id, "approve"))
+        })
+        .unwrap_err();
+    assert!(
+        self_answer.contains("consensus_self_answer"),
+        "{self_answer}"
+    );
+
+    select_workspace(&mut fx, first_rt.clone());
+    let first_run = fx.cycle_run(&first, "quorum-first");
+    let first_brief = fx.begin_cycle(&first_run, started + Duration::minutes(11));
+    assert!(
+        first_brief["authority"]["wake_items"]
+            .get(format!("addressed_decisions:{first_seat}"))
+            .is_some()
+    );
+    assert!(
+        first_brief["open_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == held_id && entry["addressed_seat"] == first_seat)
+    );
+    fx.as_brokered_cycle(&first, &first_run, || {
+        let retagged = fx
+            .agent_call(
+                "orbit.decision.answer",
+                json!({
+                    "id": leader_id, "answer": "add_tag", "add_tag": "operator", "term": term,
+                }),
+            )
+            .unwrap();
+        assert_eq!(retagged["consensus_decision"]["tags"], json!(["operator"]));
+        assert_eq!(
+            retagged["consensus_decision"]["route"]["list"],
+            "operator_only"
+        );
+
+        let first_reply = fx
+            .agent_call("orbit.decision.answer", ballot(&held_id, "approve"))
+            .unwrap();
+        assert_eq!(first_reply["state"], "open");
+        let panel = &first_reply["consensus_call"]["route"]["panel"];
+        assert_eq!(panel["seats"].as_array().unwrap().len(), 3);
+        assert!(panel.get("ballots").is_none() && panel.get("tally").is_none());
+        let duplicate = fx
+            .agent_call("orbit.decision.answer", ballot(&held_id, "approve"))
+            .unwrap_err();
+        assert!(duplicate.contains("consensus_voter_refused"), "{duplicate}");
+        fx.agent_call("orbit.decision.answer", ballot(tagged_id, "1"))
+            .unwrap();
+    });
+
+    select_workspace(&mut fx, swing_rt);
+    let (_, swing) = seated(&fx, "swing", "Second voter's work");
+    let swing_run = fx.cycle_run(&swing, "quorum-swing");
+    let swing_brief = fx.begin_cycle(&swing_run, Utc::now());
+    let addressed = swing_brief["open_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == held_id)
+        .unwrap();
+    assert_eq!(addressed["addressed_seat"], "swing");
+    assert!(
+        addressed["consensus_call"]["route"]["panel"]
+            .get("ballots")
+            .is_none()
+    );
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&held_id, "approve"))
+            .unwrap();
+        fx.agent_call("orbit.decision.answer", ballot(tagged_id, "2"))
+            .unwrap();
+    });
+
+    select_workspace(&mut fx, requester_rt);
+    let result = request(&fx.runtime, &held_id);
+    let panel = result
+        .consensus_call
+        .as_ref()
+        .unwrap()
+        .route
+        .panel
+        .as_ref()
+        .unwrap();
+    assert_eq!(panel.tally["approve"], 2);
+    assert_eq!(panel.ballots.len(), 2);
+    let settles = quorum == "majority" && !shadow;
+    assert_eq!(result.state == DecisionRequestState::Answered, settles);
+    assert_eq!(
+        request(&fx.runtime, tagged_id).awaits_operator(),
+        shadow || quorum == "all"
+    );
+
+    fx.as_cycle_agent(&requester_run, || {
+        let shown = fx
+            .agent_call("orbit.decision.show", json!({"id": held_id}))
+            .unwrap();
+        let panel = &shown["consensus_call"]["route"]["panel"];
+        assert_eq!(panel.get("ballots").is_some(), settles);
+        assert_eq!(panel.get("tally").is_some(), settles);
+        let history = fx
+            .agent_call(
+                "orbit.task.show",
+                json!({"id": requester, "field":"history"}),
+            )
+            .unwrap();
+        assert!(
+            !history
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["event"] == "consensus_ballot")
+        );
+    });
+
+    select_workspace(&mut fx, peers[2].clone());
+    let (_, resting) = seated(&fx, "resting", "Third voter's work");
+    let resting_run = fx.cycle_run(&resting, "quorum-third");
+    fx.begin_cycle(&resting_run, Utc::now());
+    fx.as_brokered_cycle(&resting, &resting_run, || {
+        if !settles {
+            let third = fx
+                .agent_call("orbit.decision.answer", ballot(&held_id, "approve"))
+                .unwrap();
+            assert_eq!(third["state"] == "answered", !shadow);
+        }
+        if quorum == "majority" {
+            fx.agent_call("orbit.decision.answer", ballot(tagged_id, "3"))
+                .unwrap();
+        }
+    });
+    select_workspace(&mut fx, peers[0].clone());
+    let escalated = request(&fx.runtime, tagged_id);
+    assert!(escalated.awaits_operator());
+    let tally = &escalated
+        .consensus_route()
+        .unwrap()
+        .panel
+        .as_ref()
+        .unwrap()
+        .tally;
+    assert_eq!(tally.len(), if quorum == "majority" { 3 } else { 2 });
+
+    if shadow {
+        record_operator_answer(&fx, &requester, &held_id, "decline");
+        assert_eq!(
+            request(&fx.runtime, &held_id).resolution.unwrap().answer_id,
+            "decline"
+        );
+    }
+    let mut old = serde_json::to_value(request(&fx.runtime, tagged_id)).unwrap();
+    let old_at = Utc::now() - Duration::hours(2) - Duration::seconds(1);
+    old["id"] = json!("dr-quorum-timeout-fixture");
+    old["raised_at"] = json!(old_at);
+    old["consensus_decision"]["route"]["panel"]["opened_at"] = json!(old_at);
+    old["consensus_decision"]["route"]["to_operator"] = json!(false);
+    fx.append_history(&requester, DECISION_REQUESTED_EVENT, old.to_string());
+    let expired_panel = request(&fx.runtime, "dr-quorum-timeout-fixture");
+    assert!(expired_panel.awaits_operator());
+    assert!(
+        expired_panel
+            .consensus_route()
+            .unwrap()
+            .panel
+            .as_ref()
+            .unwrap()
+            .tally
+            .is_empty()
+    );
+}
+
+#[test]
 fn reader_term_and_self_answer_checks_preserve_shadow_and_live_settlement() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::consensus_reader::reader_term_and_self_answer_checks_preserve_shadow_and_live_settlement",

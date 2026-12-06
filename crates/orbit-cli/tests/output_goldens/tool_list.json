@@ -904,13 +904,14 @@
       },
       {
         "name": "gate",
-        "description": "list: Only requests waiting on these gates.",
+        "description": "list: Only requests waiting on these gates; raise: Choose one gate.",
         "param_type": "string_list",
         "required": false,
         "enum": [
           "agent_request",
           "block_triage",
           "consensus_call",
+          "consensus_decision",
           "model_answer_review",
           "pilot_admission",
           "plugin_request",
@@ -922,7 +923,7 @@
       },
       {
         "name": "task_id",
-        "description": "list: Filter by task; raise: Human-crew task ID.",
+        "description": "list: Filter by task; raise: Human-crew task ID, or the calling mandate for a consensus_decision.",
         "param_type": "string",
         "required": false
       },
@@ -970,6 +971,12 @@
         "name": "id",
         "description": "show: Decision request ID.",
         "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "tags",
+        "description": "raise: Configured decision tags for a consensus_decision.",
+        "param_type": "string_list",
         "required": false
       },
       {

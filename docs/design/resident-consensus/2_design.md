@@ -67,7 +67,7 @@ operator_only   = ["authority", "security", "release"]
 ```
 
 - **An entry under `tools` is a selector:** an operation id, then optional `name=value` pairs matched against the call's named input. `*` matches any value the call sets; a call that does not set the input does not match it. As built, the operations are the governed-operations catalogue (`GOVERNED_OPERATIONS`, `crates/orbit-common/src/governance/authorization/catalog/operation.rs`) plus every builtin tool the operation registry declares, so the writes a resident makes today (`orbit.task.update`, `orbit.friction.add` and the rest), which the governed catalogue does not hold, can be listed too (`crates/orbit-common/src/governance/consensus_policy/catalog.rs`). An input name is one of the tool's declared parameters or aliases. A dashboard setting change is `config.set key=<key>`. A resident's is `orbit.config.set key=<key>`, the tool the `config` right reaches (§12). A selector naming an unknown operation, a read, or an input the operation does not take fails load with the entry, and so does a selector or tag listed twice.
-- **An entry under `decisions` is a tag.** The values are the operator's. Orbit's five risk tiers are included, so a request raised today routes without retagging.
+- **An entry under `decisions` is a tag.** The operator defines the tags. The example includes tags for the five risk tiers.
 - **Orbit ships a default list for each of its own operations.** A governed operation carries it as its `consensus` field. A registry tool outside that catalogue ships `no_approval`, except `orbit.auto_task.add` and `orbit.auto_task.update`, which ship `leader_approval`. The shipped `store_gc_pipeline` invocation selector is more specific than the `orbit.pipeline.invoke` default and uses `leader_approval`. The floor's whole operations ship `operator_only`. The configuration holds the operator's overrides. `orbit consensus show` prints the effective table and marks each line as a default or an override.
 - **Timings are constants, not keys.** Starting values, none measured: a leader request goes to the operator after 1 hour, a quorum request after 2, and an approval is usable for 6 hours or until the requester's shift ends, whichever is first.
 - **Only the operator edits `[consensus]`.** A change is on the floor (§11).
@@ -117,7 +117,7 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 - **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement.
 - **Appeal goes up, never sideways.** A declined request may go to the operator. It cannot be reopened for a different reader.
 
-**Hold mechanics (slice 2).** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. A hold opens a `DecisionGate::ConsensusCall` request on the requesting mandate with `approve` and `decline` answers. It returns `consensus_held` with the request id. Quorum, operator-only and unseated calls stay in the operator queue for this slice. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
+**Hold mechanics.** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. A hold opens a `DecisionGate::ConsensusCall` request on the requesting mandate with `approve` and `decline` answers. It returns `consensus_held` with the request id. Operator-only and unseated calls go straight to the operator. Seated calls follow the leader or quorum rules below. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
 
 ## 5. The reader
 
@@ -137,10 +137,11 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 ## 6. Quorum
 
 - **Ballots.** Each voter picks one option and records `checked`. Ballots are sealed until the request closes: the brief and the read tools show a voter no other ballot.
-- **The panel is the group's seats,** whether or not each is live at the moment. A seat between shifts votes when its next shift starts.
-- **A panel needs at least three seats.** Below three, `majority` and `all` are the same thing, so the request goes to the operator.
-- **Counted against the panel,** not against those who answered. One answering voter is never a majority.
-- **Settles** when an option reaches `quorum`. A split, a dissent under `all`, or 2 hours with no result sends it to the operator with the tally.
+- **The panel includes every configured seat in the group except the requesting seat.** Its membership and required count are fixed when it opens. A seat between shifts can vote when its next shift starts.
+- **The group needs at least three seats.** With fewer seats the request goes straight to the operator.
+- **Counted against the full panel.** Both thresholds require agreement from more than one voter.
+- **Settles** when an option reaches `quorum`. A split that leaves every option short even if it takes all remaining votes, any differing ballot under `all`, or two hours without a result sends it to the operator with the tally.
+- **Wakes and shadow.** The addressed-decision wake covers each eligible seat until it votes or the panel stops taking ballots. In shadow the operator can answer from the start. Ballots record each seat's choice until settlement or the two-hour deadline. The operator can see the tally during the request. Resident views expose ballots after settlement.
 - **The leader votes like the others** and has no casting vote.
 
 ## 7. Decisions and tags
@@ -150,8 +151,10 @@ A decision is the same record as a held call, on the gate `consensus_decision`. 
 - **The requester tags it.** A tag in no list is refused when the request is raised, with the known tags: a typo should fail, not route. A request with no tag takes leader approval.
 - **The strictest list among its tags applies.**
 - **A reader may add a tag and never remove one.** A decision can move toward the panel or the operator, never away.
-- **No-approval decisions get a reader after the fact.** They are written to the cycle's checkpoint, which the digest already lists for veto. The leader reads that list each cycle and may dispute an entry (§9).
+- **No-approval decisions get a reader after the fact.** The recommended option records the requester's choice immediately. Core writes it to the cycle's checkpoint under `consensus_decisions` and shows it under `decisions_awaiting_veto` in the resident digest. The leader reads that list after the fact. Disputes follow in §9.
 - **A decision is enforced only through its act.** Where a decision ends in a call, the list for that operation is the gate. The tag list says who should agree first, and the log shows when an act ran without that agreement.
+
+**As built.** A seated resident calls `orbit.decision.raise` with `gate = "consensus_decision"`, its mandate task ID and optional `tags`. An addressed reader calls `orbit.decision.answer` with `answer = "add_tag"` and `add_tag` set to one configured tag. A leader reader includes the current term. Entering the quorum list starts the two-hour voting window.
 
 ## 8. The leader lease
 
@@ -198,7 +201,7 @@ Internal research on how orchestrating agents choose crews found that a model's 
 | Another seat's mandate assignment, checkpoints and runs | The crew, model and provider fields read as `hidden` when the caller is a resident cycle |
 | Text a seat writes into a request, an answer or a ballot | Refused with `seat_identity_in_text` when it contains a configured crew name, a model id or a provider name as a whole word. The writer rewords |
 
-**As built (slice 4).** The run binding selects the resident view, including on reads from a cycle whose lease has ended. Held requests show the requesting mandate's seat in the filer field when it has a seat. A human settlement names the operator. Peer verdicts name their answering seat. Sealed ballots follow in the quorum slice. The brief lists configured seat names and retains the cycle's own crew for its checkpoint. Resident reads of cycle results through `orbit.pipeline.wait` mask the other mandate's identity fields. Operator reads use the original records.
+**As built (slice 4).** The run binding selects the resident view, including on reads from a cycle whose lease has ended. Held requests show the requesting mandate's seat in the filer field when it has a seat. A human settlement names the operator. Peer verdicts name their answering seat. Resident views seal ballots while the request is open. The brief lists configured seat names and retains the cycle's own crew for its checkpoint. Resident reads of cycle results through `orbit.pipeline.wait` mask the other mandate's identity fields. Operator reads use the original records.
 
 The write check matches names case-insensitively in a held call's reason and undo text and in a resident decision answer's note and checked records. Letters, digits and underscores adjoining a name make it part of a larger word. Provider names include accepted aliases.
 
@@ -290,7 +293,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer crew, model or provider identity appears in a resident's consensus view |
 | 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
 | 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |
-| 7 | **Quorum,** shadow then live ([ORB-32079]). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
+| 7 | **Quorum,** shadow then live ([ORB-32079], built). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
 | 8 | **Dispute and election** ([ORB-32080]) | Whether either is ever used |
 
 | Result | Check |
@@ -304,7 +307,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | Nobody approves its own | An answer from the requesting seat is refused, from the next shift in that seat too |
 | A late leader settles nothing | An answer carrying an old term is refused, and the request stays open |
 | A request is read within the floor | A leader-list request starts the leader's cycle within the cadence floor |
-| A panel is never two | A quorum request in a group of two seats goes to the operator |
+| Minimum group size for a panel | A quorum request in a group of two seats goes to the operator |
 | A peer answer is not the human's | A settled request shows the answering seat and the gate, and nothing downstream treats it as an operator resolution |
 | A seat is blind | A resident cycle reading another seat's request, answer, mandate and checkpoint sees no crew, model or provider |
 | A name does not get through | An answer whose text contains a configured crew name is refused with `seat_identity_in_text` |
@@ -335,7 +338,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 - [ORB-32076] — built the config right
 - [ORB-32077] — built blind seats
 - [ORB-32078] — builds the leader and reader
-- [ORB-32079] — builds quorum and decision tags
+- [ORB-32079] — built quorum and decision tags
 - [ORB-32080] — builds dispute and election
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

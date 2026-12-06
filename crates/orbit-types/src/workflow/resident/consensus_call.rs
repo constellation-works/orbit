@@ -8,6 +8,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::ConsensusList;
 use crate::task::{DecisionGate, TaskHistoryEntry};
@@ -15,11 +16,20 @@ use crate::task::{DecisionGate, TaskHistoryEntry};
 /// History event recording a reader verdict, including shadow verdicts.
 pub const CONSENSUS_VERDICT_EVENT: &str = "consensus_reader_verdict";
 
+/// History event recording a sealed panel ballot.
+pub const CONSENSUS_BALLOT_EVENT: &str = "consensus_ballot";
+
+/// History event recording an additive decision tag.
+pub const CONSENSUS_TAG_ADDED_EVENT: &str = "consensus_tag_added";
+
 /// History writer used for peer settlements.
 pub const CONSENSUS_PEER_ACTOR: &str = "resident:consensus";
 
 /// Hours to wait for a leader-list verdict before routing to the operator.
 pub const CONSENSUS_READER_TIMEOUT_HOURS: i64 = 1;
+
+/// Hours to wait for a quorum before routing to the operator.
+const CONSENSUS_QUORUM_TIMEOUT_HOURS: i64 = 2;
 
 /// Approval window for an answered `consensus_call` request, in hours.
 pub const CONSENSUS_CALL_APPROVAL_TTL_HOURS: i64 = 6;
@@ -78,6 +88,81 @@ pub struct ConsensusVerdict {
     pub shadow: bool,
     /// Time the verdict became durable.
     pub at: DateTime<Utc>,
+}
+
+/// One sealed answer from a panel seat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusBallot {
+    pub request_id: String,
+    pub reader: String,
+    pub answer_id: String,
+    pub checked: Vec<ConsensusCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader_family: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub same_family: Option<bool>,
+    pub at: DateTime<Utc>,
+}
+
+/// The electorate and threshold fixed when a request enters the quorum list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusPanel {
+    pub seats: Vec<String>,
+    pub required: usize,
+    pub opened_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ballots: Vec<ConsensusBallot>,
+    #[serde(default)]
+    pub tally: BTreeMap<String, usize>,
+}
+
+impl ConsensusPanel {
+    /// Whether a seat can still cast its one ballot.
+    pub fn can_vote(&self, seat: &str) -> bool {
+        self.seats.iter().any(|voter| voter == seat)
+            && !self.ballots.iter().any(|ballot| ballot.reader == seat)
+    }
+
+    /// Whether even the leading option has too few remaining votes to win.
+    pub fn split(&self) -> bool {
+        let leading = self.tally.values().copied().max().unwrap_or_default();
+        leading + (self.seats.len().saturating_sub(self.ballots.len())) < self.required
+    }
+
+    /// The deadline for voting, including shadow voting.
+    pub fn timed_out(&self, now: DateTime<Utc>) -> bool {
+        now >= self.opened_at + chrono::Duration::hours(CONSENSUS_QUORUM_TIMEOUT_HOURS)
+    }
+
+    /// Include a ballot once and maintain the operator tally.
+    pub fn record(&mut self, ballot: ConsensusBallot) {
+        if self.can_vote(&ballot.reader) {
+            *self.tally.entry(ballot.answer_id.clone()).or_default() += 1;
+            self.ballots.push(ballot);
+        }
+    }
+}
+
+/// Metadata for a resident decision, alongside its ordinary question and options.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusDecision {
+    pub tags: Vec<String>,
+    pub cycle: String,
+    pub route: ConsensusCallRoute,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verdicts: Vec<ConsensusVerdict>,
+}
+
+/// One reader's addition to a decision's tags and any stricter route it requires.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusTagAddition {
+    pub request_id: String,
+    pub tag: String,
+    pub reader: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ConsensusCallRoute>,
 }
 
 /// Lifecycle state of a `consensus_call` decision request, derived on read.
@@ -156,9 +241,12 @@ pub struct ConsensusCallRoute {
     /// Whether this request is routed directly to the operator's queue.
     #[serde(default)]
     pub to_operator: bool,
-    /// Reader assignment for a seated leader-list request.
+    /// Requester and shadow settings for a seated peer request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reader: Option<ConsensusReaderRoute>,
+    /// Fixed panel for a quorum request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<ConsensusPanel>,
 }
 
 /// The held resident call and its derived lifecycle carried on a

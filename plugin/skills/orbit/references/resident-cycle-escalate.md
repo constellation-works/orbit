@@ -34,11 +34,15 @@ the digest lists it for veto. A choice likely wrong, or one whose rework is
 large with no precedent — escalate, and keep working on whatever the question
 does not block. Otherwise decide, record, and leave it awaiting veto.
 
-Security policy, and the disposition of a security finding, stay a human
-answer. The cycle cannot answer a decision, reverse one, or set `auto`.
-Do not reassign a machine-owned repair to a human crew. A raise on that
-repair is refused because the task is not assigned to a human crew, and that
-refusal writes nothing.
+Security policy and the disposition of a security finding stay with the
+operator. For a decision covered by consensus policy, a seated cycle raises
+on its own mandate using `gate: "consensus_decision"` and the configured
+tags. A seated cycle may answer its addressed peer requests. See
+[Resident consensus requests](tool-surface-decisions.md#resident-consensus-requests).
+
+Use a separate human-crew task for an ordinary operator escalation. Leave
+a machine-owned repair on its assigned crew. Raising an ordinary operator
+request on that repair is refused.
 
 A warning posted afterwards, with no returned id, is
 not an open decision: do not store it in `requests[]`, do not cite it as

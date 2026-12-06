@@ -257,7 +257,7 @@ workspace first, then migrate once:
    step 3 would then report nothing pending.
 3. Once every host has a compatible binary, inspect pending changes with
    `orbit migrate` and apply them with `orbit migrate --confirm` if needed. Do
-   not let an older host open a workspace at layout version 9.
+   not let an older host open a workspace with a newer layout version than it supports.
 4. Run `orbit doctor` on each host and `orbit migrate` to confirm the workspace
    opens cleanly with nothing pending. Reconnect clients only after all hosts
    pass.

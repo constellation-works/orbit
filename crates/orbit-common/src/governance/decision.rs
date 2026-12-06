@@ -55,6 +55,7 @@ const GATES: &[EnumValue] = &[
     EnumValue::plain("agent_request"),
     EnumValue::plain("block_triage"),
     EnumValue::plain("consensus_call"),
+    EnumValue::plain("consensus_decision"),
     EnumValue::plain("model_answer_review"),
     EnumValue::plain("pilot_admission"),
     EnumValue::plain("plugin_request"),
@@ -186,10 +187,20 @@ const SHOW: OperationSpec<DecisionVerb> = OperationSpec {
 };
 
 const RAISE_PARAMS: &[ParamSpec] = &[
+    mcp_only(
+        "gate",
+        ParamType::EnumList(GATES),
+        "Choose one gate. Use consensus_decision to raise from a seated resident cycle.",
+    ),
+    mcp_only(
+        "tags",
+        ParamType::StringList,
+        "Configured decision tags for a consensus_decision. An empty list uses leader approval.",
+    ),
     required(both(
         "task_id",
         ParamType::String,
-        "Human-crew task ID.",
+        "Human-crew task ID, or the calling mandate for a consensus_decision.",
         CliArgKind::flag("task"),
         "The human-crew task the decision is for",
     )),
@@ -220,7 +231,10 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Raise,
     cli_path: &["raise"],
     tool_name: "orbit.decision.raise",
-    tool_description: "Raise a multiple-choice request on a human-crew task when an operator decision is needed to proceed. Answering and limits: installed Orbit skill `references/tool-surface-decisions.md#raising-a-decision`.",
+    tool_description: "Raise a multiple-choice request on a human-crew task. \
+        Use gate=consensus_decision \
+        with a seated cycle's own task and optional decision tags. \
+        See the installed Orbit skill for limits.",
     cli_about: "Raise a multiple-choice decision request on a human-crew task",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -243,6 +257,11 @@ const ANSWER_PARAMS: &[ParamSpec] = &[
         ParamType::Array,
         "Records opened by a peer reader as {id, confirmed} objects.",
     ),
+    mcp_only(
+        "add_tag",
+        ParamType::String,
+        "Configured tag to add to a consensus_decision with answer=add_tag. Include term for a leader request.",
+    ),
     required(both(
         "answer",
         ParamType::String,
@@ -264,8 +283,9 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     cli_path: &["answer"],
     tool_name: "orbit.decision.answer",
     tool_description: "Answer an open decision through the operator CLI or an authenticated \
-        resident cycle. A leader reader supplies term and checked. The requester can appeal a peer \
-        decline with answer=appeal. See the installed Orbit skill for decision requests.",
+        resident cycle. A leader reader supplies term and checked. A panel voter supplies checked. \
+        A reader can add a decision tag with answer=add_tag and add_tag. The requester can appeal \
+        a held call's peer decline with answer=appeal. See the installed Orbit skill for decision requests.",
     cli_about: "Answer one open decision request as the operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
