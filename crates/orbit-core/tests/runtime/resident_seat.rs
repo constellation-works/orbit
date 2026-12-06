@@ -2023,13 +2023,14 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     use orbit_store::contract::KeyedJobRunAdmission;
     use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
 
-    // Cycle leases are checked against the real clock, so this scenario opens its
-    // shift at the real time. Midnight is the start, so any tick is at or after
-    // it and the seat deadline (next midnight) stays ahead of the cycle.
+    // Cycle leases are checked against the real clock, so this scenario runs in
+    // real time. The shift starts at the minute `now` falls in, so its seat
+    // deadline is that minute tomorrow, a day out. A fixed instant lapses once
+    // the clock passes it, and a midnight start lapses across UTC midnight.
     let (_temp, runtime) = keeper_shift_fixture();
-    set_shift_start(&runtime, "00:00");
-    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick_at(&runtime, Utc::now())
-    else {
+    let now = Utc::now();
+    set_shift_start(&runtime, &now.format("%H:%M").to_string());
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick_at(&runtime, now) else {
         panic!("expected an opened shift");
     };
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
