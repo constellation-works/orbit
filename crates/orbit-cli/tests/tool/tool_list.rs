@@ -210,6 +210,61 @@ fn tool_list_json_hides_inactive_tools_by_default() {
 }
 
 #[test]
+fn abandon_tool_description_scopes_effect_to_selected_experiment() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&home).expect("create home");
+    git_repo::init(&work);
+
+    let json = orbit_at_home(&work, &home)
+        .args(["tool", "list", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let tools: Vec<Value> = serde_json::from_slice(&json).expect("tool list JSON");
+    let abandon = tools
+        .iter()
+        .find(|tool| tool["name"] == "orbit.experiment.abandon")
+        .expect("abandon tool");
+    let description = abandon["description"]
+        .as_str()
+        .expect("abandon description");
+
+    assert!(
+        description.contains("Fresh admissions get no overlay from this experiment;"),
+        "fresh-admission scope must stay experiment-specific: {description}"
+    );
+    assert!(
+        description.contains("other running experiments can still apply their overlays."),
+        "other running experiments must retain their overlays: {description}"
+    );
+    assert!(
+        description.contains("historical crew-memory captures stay stored, not delivered."),
+        "historical crew-memory behavior must remain clear: {description}"
+    );
+    assert!(
+        description.chars().count() <= 300,
+        "abandon description exceeds the 300-character budget: {description}"
+    );
+
+    let plain = orbit_at_home(&work, &home)
+        .args(["tool", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8_lossy(&plain);
+    assert!(
+        plain.contains(description),
+        "plain and JSON tool lists should expose the same abandon description: {plain}"
+    );
+}
+
+#[test]
 fn retired_docs_tools_are_absent_and_unknown_to_tool_run() {
     let temp = tempdir().expect("tempdir");
     let home = temp.path().join("home");
