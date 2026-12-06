@@ -943,9 +943,8 @@ fn status_is_stable_around_local_midnight() {
     ));
 }
 
-fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
+fn shift_tick_at(runtime: &OrbitRuntime, at_start: DateTime<Utc>) -> ResidentShiftKeeperDecision {
     let core = orbit_core::composition::core_for_command(runtime.clone());
-    let at_start = Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap();
     run_resident_shift_keeper_tick_in_tz_for_test(
         &core,
         at_start,
@@ -953,6 +952,10 @@ fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
     )
     .unwrap()
     .expect("keeper decision")
+}
+
+fn shift_tick(runtime: &OrbitRuntime) -> ResidentShiftKeeperDecision {
+    shift_tick_at(runtime, Utc.with_ymd_and_hms(2026, 12, 5, 7, 5, 0).unwrap())
 }
 
 fn resident_ids(runtime: &OrbitRuntime) -> Vec<String> {
@@ -2024,7 +2027,11 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     use orbit_types::workflow::RESIDENT_CYCLE_GRANTED_EVENT;
 
     let (_temp, runtime) = keeper_shift_fixture();
-    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick(&runtime) else {
+    let start_at = (Utc::now() + Duration::minutes(2)).with_second(0).unwrap();
+    let cycle_at = start_at + Duration::seconds(5);
+    set_shift_start(&runtime, &start_at.format("%H:%M").to_string());
+    let ResidentShiftKeeperDecision::Opened { task_id, .. } = shift_tick_at(&runtime, cycle_at)
+    else {
         panic!("expected an opened shift");
     };
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
@@ -2093,7 +2100,7 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
     else {
         panic!("a fresh cycle run is admitted");
     };
-    let blocked = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap_err();
+    let blocked = resident::begin_resident_cycle(&runtime, &run.run_id, cycle_at).unwrap_err();
     assert!(
         blocked
             .to_string()
@@ -2129,7 +2136,7 @@ fn failed_seat_publication_keeps_seat_and_mandate_together() {
         1
     );
 
-    let started = resident::begin_resident_cycle(&runtime, &run.run_id, Utc::now()).unwrap();
+    let started = resident::begin_resident_cycle(&runtime, &run.run_id, cycle_at).unwrap();
     assert_eq!(started["cycle_count"], 1, "{started}");
     assert_eq!(
         task::get_task_history(&runtime, &task_id)
