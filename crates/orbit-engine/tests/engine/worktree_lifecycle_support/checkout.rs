@@ -94,6 +94,21 @@ pub(super) fn worktree_setup_checks_native_linked_metadata_writes() {
     let original = std::fs::metadata(&git_dir).unwrap().permissions();
     std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
     let denied = std::fs::create_dir(git_dir.join("rebase-merge"));
+    // A process with effective DAC override (root, or CAP_DAC_OVERRIDE) creates
+    // the directory through the read-only mode, so the fault cannot be exercised.
+    if denied.is_ok() {
+        let probe = git_dir.join("rebase-merge");
+        std::fs::remove_dir(&probe).unwrap();
+        std::fs::set_permissions(&git_dir, original).unwrap();
+        #[allow(
+            clippy::print_stderr,
+            reason = "the test gate must see when this host skips the denial case"
+        )]
+        {
+            eprintln!("SKIP: Git metadata denial check requires no DAC override");
+        }
+        return;
+    }
     let result = action(&host, "worktree_setup", &input);
     std::fs::set_permissions(&git_dir, original).unwrap();
     assert_eq!(
