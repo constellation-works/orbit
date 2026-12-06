@@ -129,6 +129,145 @@ fn config_binding_tracks_the_target_workspace() {
 
 #[cfg(unix)]
 #[test]
+fn config_binding_lapses_when_the_target_workspace_is_unregistered() {
+    use orbit_common::OrbitError;
+    use orbit_core::runtime::workspace::catalog::{
+        FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+    };
+    use orbit_types::task::CONSENSUS_CALL_APPROVE;
+    use orbit_types::workflow::ConsensusCallState;
+    use std::sync::Arc;
+
+    /// Resolves no workspace: the bound target was unregistered after its
+    /// request was raised.
+    struct Unregistered;
+
+    impl WorkspaceCatalog for Unregistered {
+        fn resolve_scope(
+            &self,
+            scope: &WorkspaceScope,
+        ) -> Result<Vec<FederatedWorkspaceTarget>, OrbitError> {
+            match scope {
+                WorkspaceScope::Selectors(selectors) => Err(OrbitError::Execution(format!(
+                    "unknown workspace {selectors:?}"
+                ))),
+                _ => Ok(Vec::new()),
+            }
+        }
+
+        fn open(
+            &self,
+            _target: &FederatedWorkspaceTarget,
+        ) -> Result<orbit_runtime::RuntimeKernel, OrbitError> {
+            Err(OrbitError::Execution("no registered workspace".into()))
+        }
+    }
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::config_right::config_binding_lapses_when_the_target_workspace_is_unregistered",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let (other_id, _other, _other_root) = super::friction_update::add_host_workspace(&mut fx);
+    let home_id = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Config subject");
+    let mandate = super::friction_update::multi_workspace_mandate(
+        &fx,
+        &watched,
+        &[&home_id, &other_id],
+        &["config"],
+    );
+    let run = fx.cycle_run(&mandate, "resident-unregistered-config");
+    fx.begin_cycle(&run, Utc::now());
+    let other_call = json!({
+        "key": "workflow.default_crew", "value": "\"new\"", "old_value": "\"sol\"",
+        "workspace": other_id, "model": "codex",
+        "consensus": {"reason": "tune", "undo": "restore"}
+    });
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call("orbit.config.set", other_call.clone())
+            .unwrap_err();
+        assert!(error.contains("consensus_held"), "{error}");
+    });
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let id = listed[0].id.clone();
+    let before = task::get_decision_request(&fx.runtime, &id)
+        .unwrap()
+        .unwrap();
+    assert_ne!(
+        before.consensus_call.as_deref().unwrap().state,
+        ConsensusCallState::Lapsed
+    );
+
+    // The target workspace is unregistered after the request is raised.
+    fx.runtime = fx
+        .runtime
+        .clone()
+        .with_workspace_catalog(Arc::new(Unregistered));
+
+    // The listing lapses the request with a reason instead of failing.
+    let listed =
+        task::list_decision_requests(&fx.runtime, Some(DecisionGate::ConsensusCall), None, true)
+            .unwrap();
+    let call = listed
+        .iter()
+        .find(|request| request.id == id)
+        .and_then(|request| request.consensus_call.as_deref())
+        .unwrap();
+    assert_eq!(call.state, ConsensusCallState::Lapsed);
+    assert_eq!(
+        call.lapse_reason.as_deref(),
+        Some("setting workspace unavailable")
+    );
+
+    // An answer to the lapsed request is a refusal, never an execution error.
+    let error = match task::answer_decision_request_as_human(
+        &fx.runtime,
+        &id,
+        CONSENSUS_CALL_APPROVE,
+        None,
+        "human:daniel".into(),
+        Some("cli".into()),
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a lapsed request takes no answer"),
+    };
+    assert!(
+        matches!(error, OrbitError::DecisionRefused { .. }),
+        "{error}"
+    );
+
+    // A held call on the home workspace is still held, not failed by the
+    // lapsed binding.
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call(
+                "orbit.config.set",
+                json!({
+                    "key": "workflow.default_crew", "value": "\"new\"", "old_value": "\"sol\"",
+                    "workspace": home_id, "model": "codex",
+                    "consensus": {"reason": "tune home", "undo": "restore"}
+                }),
+            )
+            .unwrap_err();
+        assert!(error.contains("consensus_held"), "{error}");
+    });
+
+    // The unregistered target cannot be requested again.
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let error = fx
+            .agent_call("orbit.config.set", other_call.clone())
+            .unwrap_err();
+        assert!(error.contains("resident_scope_refused"), "{error}");
+    });
+}
+
+#[cfg(unix)]
+#[test]
 fn config_set_refuses_floor_keys_and_a_changed_old_value() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::config_right::config_set_refuses_floor_keys_and_a_changed_old_value",
