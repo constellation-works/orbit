@@ -2854,8 +2854,10 @@ def cfg_disables_module(index):
 
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
-# widen the crate-root builder set. Braces inside a collected crate-root `use`
-# tree are skipped with the tree; other braces track module/function depth.
+# widen the crate-root builder set, and neither does a `use` token inside a
+# macro invocation such as `stringify!(pub use crate::builder as Name;)`.
+# Braces inside a collected crate-root `use` tree are skipped with the tree;
+# other braces, parentheses and brackets track nesting depth.
 depth = 0
 index = 0
 while index < len(tokens):
@@ -2867,9 +2869,9 @@ while index < len(tokens):
         end = use_tree(index + 1)
         index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
         continue
-    if value == "{":
+    if value in ("{", "(", "["):
         depth += 1
-    elif value == "}":
+    elif value in ("}", ")", "]"):
         depth = max(0, depth - 1)
     index += 1
 # Resolve all root bindings to a fixed point: a later binding can provide an
