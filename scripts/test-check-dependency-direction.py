@@ -579,7 +579,8 @@ class RelativeImportTests(unittest.TestCase):
             active = export + stringifier + alias
             with self.subTest(case="quoted exported forwarder", delimiter=opening):
                 self.check_runtime_macro_scope(prelude + quoted + active + call, rejected=False)
-            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any())]\npub"):
+            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any())]\npub",
+                         "#[cfg(r#any())]", "#[cfg(r#not(r#all()))]", "#[r#cfg(any())]"):
                 with self.subTest(case="disabled module exported forwarder", gate=gate, delimiter=opening):
                     self.check_runtime_macro_scope(
                         prelude + f"{gate}\nmod dead {{\n    {export}    {forwarder}}}\n" + active + call,
@@ -628,11 +629,13 @@ class RelativeImportTests(unittest.TestCase):
         disabled = "".join(
             f"{outer}mod dead_{number} {body}"
             for number, outer in enumerate(("#[cfg(any(),)]\n", "#[cfg_attr(all(), cfg(any()))]\n",
-                                            "#[cfg(not(all(),))]\n", "#[cfg(all(any(), test))]\n"))
+                                            "#[cfg(not(all(),))]\n", "#[cfg(all(any(), test))]\n",
+                                            "#[cfg(r#any())]\n", "#[r#cfg(any())]\n"))
         ) + "".join(
             f"mod inner_{number} {{\n    {gate}\n    {export}    {forwarder}}}\n"
             for number, gate in enumerate(("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]",
-                                           "#![cfg(any(),)]", "#![cfg(not(all()))]"))
+                                           "#![cfg(any(),)]", "#![cfg(not(all()))]",
+                                           "#![r#cfg(any())]", "#![r#cfg_attr(all(), cfg(any()))]"))
         )
         with self.subTest(case="folded false cfg modules"):
             self.check_runtime_macro_scope(prelude + disabled + active + call, rejected=False)
