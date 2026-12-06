@@ -224,14 +224,15 @@ fn unregistered_teardown_selector(
     global_root: &Path,
     selector: &str,
 ) -> Result<OrbitError, OrbitError> {
-    let Some(repo_root) = task_store::retained_checkout_for_selector(global_root, selector)?
-        .filter(|repo_root| repo_root.is_dir())
+    let Some(retained) = task_store::retained_checkout_for_selector(global_root, selector)?
+        .filter(|retained| retained.repo_root.is_dir())
     else {
         return Ok(unknown_teardown_selector(selector));
     };
     Ok(OrbitError::InvalidInput(format!(
-        "unknown workspace selector '{selector}'; its task partition was kept by `orbit workspace remove`. Re-register the checkout with `orbit workspace init` in '{}', then run `orbit workspace teardown {selector} --confirm`",
-        repo_root.display()
+        "unknown workspace selector '{selector}'; its task partition was kept by `orbit workspace remove`. Re-register the checkout with `orbit workspace init --name {}` in '{}', then run `orbit workspace teardown {selector} --confirm`",
+        retained.workspace_name,
+        retained.repo_root.display()
     )))
 }
 

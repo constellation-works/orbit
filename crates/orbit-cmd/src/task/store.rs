@@ -116,6 +116,18 @@ impl RemovedTaskStores {
     }
 }
 
+/// A task partition kept by `workspace remove`: the checkout it was bound to
+/// and the workspace name it was registered under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetainedCheckout {
+    /// Checkout root the partition was bound to.
+    pub repo_root: PathBuf,
+    /// Workspace name the removed registration carried. `workspace init --name`
+    /// must pass it to restore the same workspace when the checkout directory
+    /// is named differently.
+    pub workspace_name: String,
+}
+
 /// Who claims each partition on this host, and why the rest do not.
 ///
 /// Every set is keyed by *partition id*. A catalog workspace contributes a
@@ -333,16 +345,15 @@ pub fn partition_is_bound(global_root: &Path, partition_id: &str) -> Result<bool
         .contains(partition_id))
 }
 
-/// The checkout root of a retained partition that `selector` names: its
-/// partition id, its workspace name, or the absolute path of its bound
-/// checkout. `workspace remove` keeps that binding and the partition directory,
-/// so a teardown refused for the removed selector can name the re-register
-/// route. `None` when nothing retained matches, or the task registry does not
-/// exist yet.
+/// The retained partition that `selector` names: its partition id, its
+/// workspace name, or the absolute path of its bound checkout. `workspace
+/// remove` keeps that binding and the partition directory, so a teardown
+/// refused for the removed selector can name the re-register route. `None`
+/// when nothing retained matches, or the task registry does not exist yet.
 pub fn retained_checkout_for_selector(
     global_root: &Path,
     selector: &str,
-) -> Result<Option<PathBuf>, OrbitError> {
+) -> Result<Option<RetainedCheckout>, OrbitError> {
     if !task_registry_path(global_root).exists() {
         return Ok(None);
     }
@@ -359,7 +370,10 @@ pub fn retained_checkout_for_selector(
             || name.as_deref() == Some(selector)
             || (selector_path.is_absolute() && binding.repo_root == selector_path);
         if named && task_store_partition_path(global_root, &partition_id).is_dir() {
-            return Ok(Some(binding.repo_root));
+            return Ok(Some(RetainedCheckout {
+                repo_root: binding.repo_root,
+                workspace_name: name.unwrap_or(partition_id),
+            }));
         }
     }
     Ok(None)

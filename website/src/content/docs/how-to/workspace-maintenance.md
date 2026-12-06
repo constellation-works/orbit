@@ -361,7 +361,8 @@ settings. If task bundles remain, the command prints the path of the
 task-store partition it kept, and its task IDs stay taken. It also retains the
 checkout binding as evidence. To delete that data, run `teardown` before
 `remove`. After `remove`, teardown refuses the name, ID and path until
-`orbit workspace init` registers the checkout again.
+`orbit workspace init --name <name>` registers the checkout again under its
+original workspace name, which `remove` prints.
 If the checkout is absent beneath a populated, readable immediate parent with
 no checkout entry, `orbit doctor --fix-orphan-task-stores --confirm` can reclaim
 the partition and delete its task bundles. Restore any offline volume first.
@@ -386,8 +387,9 @@ is interrupted, run the same command again.
 
 If `remove` already deregistered the workspace, teardown refuses its name, ID
 or checkout path. When a task partition is still kept, the refusal names the
-checkout and the route back: run `orbit workspace init` in that checkout, then
-run teardown again. Nothing is deleted by the refusal.
+checkout and the route back: run `orbit workspace init --name <name>` in that
+checkout, with the original workspace name the refusal prints, then run
+teardown again. Pass `--name` even when it matches the checkout directory. Nothing is deleted by the refusal.
 
 To keep the tasks, [export them](/how-to/state-and-backup/#export-tasks-to-an-archive)
 before you tear down.

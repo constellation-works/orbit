@@ -15,8 +15,8 @@ Choose by intent:
   task bundles; the publication Git repository is unchanged. It has no
   `--confirm` or `--dry-run`. Require the user's explicit authorization first.
   To delete that data later, run `teardown` before `remove`: after `remove`,
-  teardown refuses the workspace until `orbit workspace init` registers the
-  checkout again.
+  teardown refuses the workspace until `orbit workspace init --name <name>`
+  registers the checkout again under its original workspace name.
 - **Delete Orbit data:** `orbit workspace teardown <workspace> --confirm`
   deletes the task-store partitions bound to that checkout, Orbit-owned skill
   links under `.agents/skills/` and `.claude/skills/`, and its `.orbit/`
