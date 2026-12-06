@@ -325,6 +325,11 @@ def file_labels(text, path):
         # line starts inside that string and a leading `//` is string content.
         quote = continued_quote
         continued_quote = None
+        # The tail of a continued string has no opening delimiter on this
+        # line, so a fresh quote scan would pair quotes nested inside it.
+        # Blank it out of the label text, but keep it in the code state above.
+        in_tail = quote is not None
+        tail_end = 0
         while index < len(line):
             if inside:
                 closing = line.find(comment[1], index)
@@ -344,6 +349,9 @@ def file_labels(text, path):
                         continued_quote = quote
                 elif char == quote:
                     quote = None
+                if in_tail:
+                    tail_end = len(clean)
+                    in_tail = quote is not None
             elif comment and line.startswith(comment[0], index):
                 inside = True
                 index += len(comment[0])
@@ -383,7 +391,7 @@ def file_labels(text, path):
                 previous_code = combined[overflow:]
             else:
                 previous_code = combined
-        labels.update(labels_in(line_code, path))
+        labels.update(labels_in(" " * tail_end + line_code[tail_end:], path))
     return labels
 
 
