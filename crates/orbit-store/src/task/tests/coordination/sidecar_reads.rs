@@ -12,12 +12,12 @@ use std::io::Write;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use super::super::apply::apply_fault::{self, Fault};
 use super::claim_section::Owner;
 use super::commit_replay::leases;
 use crate::TaskHistoryRepository;
-use crate::boundary::v2::TaskV2Store;
+use crate::boundary::coordination::apply_fault::{self, Fault};
 use crate::driver::file::task_bundle::{PendingWriteGuard, append_jsonl_rows};
+use crate::task::TaskV2Store;
 
 /// History events and comment messages, read through the store's surface.
 fn read(tasks: &Arc<TaskV2Store>, task_id: &str) -> (Vec<String>, Vec<String>) {

@@ -21,18 +21,18 @@ use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
-use super::super::TaskCommitBoundary;
-use super::super::boundary::section_probe::{SECTIONS, SectionCost};
 use crate::Store;
-use crate::boundary::coordination::admission::AdmissionCall;
-use crate::boundary::coordination::apply::{publish_checkpoint, slow_apply};
-use crate::boundary::v2::TaskV2Store;
-use crate::boundary::v2::listing::listing_status_checkpoint;
-use crate::boundary::v2::pending_document_write_checkpoint;
+use crate::boundary::coordination::AdmissionCall;
+use crate::boundary::coordination::TaskCommitBoundary;
+use crate::boundary::coordination::section_probe::{SECTIONS, SectionCost};
+use crate::boundary::coordination::{publish_checkpoint, slow_apply};
 use crate::contract::*;
 use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
 use crate::repository as store_records;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
+use crate::task::TaskV2Store;
+use crate::task::listing::listing_status_checkpoint;
+use crate::task::pending_document_write_checkpoint;
 
 const PARTITION: &str = "orbit-test-123456";
 const MACHINE: &str = "machine-a";
@@ -385,7 +385,7 @@ pub(super) fn lock_events_observed<T>(
             ) && !event
                 .metadata()
                 .target()
-                .starts_with("orbit_store::boundary::v2::listing")
+                .starts_with("orbit_store::task::listing")
             {
                 return;
             }

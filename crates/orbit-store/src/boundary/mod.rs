@@ -3,13 +3,5 @@
 //! Ordinary mutations and bulk maintenance retain their own lock and rollback rules.
 
 pub(crate) mod coordination;
-mod operations;
-pub(crate) mod v2;
-mod workspace;
 
 pub use coordination::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
-pub use v2::TaskV2Store;
-pub use workspace::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
-
-#[cfg(test)]
-pub(crate) mod tests;

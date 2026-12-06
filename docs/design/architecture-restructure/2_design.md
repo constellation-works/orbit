@@ -422,6 +422,7 @@ orbit-store/src/
       task_index/           tasks/index.sqlite: the same shape
     file/                   task bundle layout, locks, atomic writes; returns the handle
   boundary/                 the task commit boundary: the one protocol that writes two stores
+  task/                     the task record as a caller holds it: TaskV2Store and its handles
   migrate/                  import, export, repair, layout upgrade (today's workflow/)
   store.rs                  the facade: read() and write()
 ```
@@ -449,7 +450,7 @@ orbit-store/src/
 - **The other three databases** stay where they are and take the same shape: `semantic.db` in `orbit-search`, `lease-tokens.db` in `orbit-auth`, and `authority.db`, whose SQL moves from `orbit-runtime` into `orbit-store` as a third SQLite driver. The migration ledger moves down to `orbit-common`'s SQLite helpers so `orbit-search` and `orbit-auth` can use it without depending on `orbit-store`. After that there is one migration mechanism, and `rusqlite` is a dependency of `orbit-store`, `orbit-search`, `orbit-auth` and `orbit-common` only: `orbit-core` and `orbit-runtime` drop it, and Cargo enforces that.
 - **Names.** Modules become singular (`contracts/` → `contract/`, `notice_store.rs` → `repository/notice.rs`). Existing tables keep their names (decision 7).
 
-A proposal to split `boundary/` into the commit protocol, the task store, the claim rules and bulk maintenance is in [specs/store-boundary.md](specs/store-boundary.md). It is not approved and nothing in it is built.
+A proposal to split `boundary/` into the commit protocol, the task store, the claim rules and bulk maintenance is in [specs/store-boundary.md](specs/store-boundary.md). Its slice table records which slices are built.
 
 **Status.** Built. `orbit-store` has `contract/`, one repository per record under `repository/`, `driver/sqlite/{host,task_index,authority}/` each with its schema, `boundary/`, `migrate/` and the `Store::read` and `Store::write` facade [ORB-28372] to [ORB-28380], [ORB-28381], [ORB-28384]. The backend traits are deleted and the store is closed [ORB-28386]. One migration ledger serves the SQLite files [ORB-28385], and the store is opened in composition only (Clippy disallows `Store::open` elsewhere). The task commit boundary is one module [ORB-28382] and the ownership of the task-index coordination methods was decided [ORB-28518]. Follow-ups: the writer-lock ratchet was restored after the schema split [ORB-28488], and the routine scheduler's store open goes through composition [ORB-28670]. Not yet true: `orbit-core` and three surface crates still list `rusqlite`, which the end state drops.
 

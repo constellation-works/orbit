@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::contract::{ClaimInspection, TaskCoordinationRow};
 
-pub(in super::super) const CLAIM: &str = "distributed-execution-claim-v1";
+pub(crate) const CLAIM: &str = "distributed-execution-claim-v1";
 pub(in super::super) const STATE: &str = "distributed-claim-lifecycle-v1";
 /// Immutable attribution, separate from the closed settlement vocabulary older
 /// lifecycle readers understand. Published in the handoff's commit transaction.

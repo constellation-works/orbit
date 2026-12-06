@@ -23,14 +23,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-use super::super::TaskCommitBoundary;
-use super::super::boundary::section_probe::{SECTIONS, SectionCost};
-use super::super::selection::after_selection;
 use crate::Store;
-use crate::boundary::coordination::admission::{AdmissionCall, ValidationHold};
-use crate::boundary::v2::TaskV2Store;
+use crate::boundary::coordination::TaskCommitBoundary;
+use crate::boundary::coordination::after_selection;
+use crate::boundary::coordination::section_probe::{SECTIONS, SectionCost};
+use crate::boundary::coordination::{AdmissionCall, ValidationHold};
 use crate::contract::*;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
+use crate::task::TaskV2Store;
 
 const PARTITION: &str = "orbit-test-123456";
 const OTHER_PARTITION: &str = "other-test-654321";
@@ -260,7 +260,7 @@ impl Owner {
     fn wave_candidate(&self, task: &Task) -> OwnerWaveCandidate {
         OwnerWaveCandidate {
             task_id: task.id.clone(),
-            footprint: super::super::admission::canonical_footprint(
+            footprint: crate::boundary::coordination::canonical_footprint(
                 &task.context_files,
                 &self.repo,
             )

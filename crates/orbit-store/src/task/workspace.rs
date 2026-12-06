@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use super::{TaskCommitBoundary, TaskCoordination, TaskV2Store};
-use crate::Store;
-use crate::repository::task_index::TaskRegistryStore;
-use crate::{
+use super::{
     TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository,
-    TaskReservationRepository,
+    TaskReservationRepository, TaskV2Store,
 };
+use crate::Store;
+use crate::boundary::{TaskCommitBoundary, TaskCoordination};
+use crate::repository::task_index::TaskRegistryStore;
 
 pub struct WorkspaceTaskBackends {
     pub task: Arc<TaskV2Store>,

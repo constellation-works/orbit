@@ -59,9 +59,7 @@ impl TaskCommitBoundary {
 
     pub(crate) fn refuse_unscoped_claim_write(&self, task_id: &str) -> Result<(), OrbitError> {
         if let Some(claim) = self.protecting_claim_for_task(task_id)? {
-            return Err(OrbitError::InvalidInput(
-                crate::boundary::v2::desktop::active_claim_reason(&claim),
-            ));
+            return Err(OrbitError::InvalidInput(active_claim_reason(&claim)));
         }
         Ok(())
     }
@@ -89,5 +87,32 @@ impl TaskCommitBoundary {
                     .collect::<Vec<_>>()
             })
             .collect())
+    }
+}
+
+/// Why an active claim refuses desktop writes, and the supported way out: a
+/// claim-scoped mutation, never a status change. The task and claiming run are
+/// named so a refusal can be traced without a second lookup.
+pub(crate) fn active_claim_reason(claim: &crate::contract::ExecutionClaim) -> String {
+    let identity = format!(
+        " (task {}, run {})",
+        claim.task_id, claim.run_context.run_id
+    );
+    match claim.phase {
+        crate::contract::ExecutionClaimPhase::HandedOff => format!(
+            "active execution claim requires a claim-scoped mutation{identity}: its handoff \
+             awaits the owner's completion authority; land it through that authority, or revoke \
+             the handoff and recover the claim from the owner's operator console"
+        ),
+        crate::contract::ExecutionClaimPhase::RepairPending => format!(
+            "active execution claim requires a claim-scoped mutation{identity}: its landing \
+             stopped on its base and an automatic repair is pending; let the repair re-hand it \
+             off, or recover the claim from the owner's operator console"
+        ),
+        _ => format!(
+            "active execution claim requires a claim-scoped mutation{identity}: its run is still \
+             executing; wait for it to settle, or recover the claim from the owner's operator \
+             console"
+        ),
     }
 }

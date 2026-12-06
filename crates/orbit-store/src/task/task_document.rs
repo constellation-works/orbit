@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use std::sync::Arc;
 
-use crate::boundary::TaskV2Store;
+use super::TaskV2Store;
 use crate::contract::TaskDocumentUpdateParams;
 
 /// Document records of a workspace's task store.

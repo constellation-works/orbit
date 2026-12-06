@@ -123,8 +123,21 @@ use crate::repository::task_index::TaskRegistryStore;
 // Shared with sibling modules through `super::`.
 use boundary::{BoundaryDepth, Section};
 
+pub(crate) use admission::active_claim_reason;
 pub use admission::{AdmissionCall, admission_refusal};
+#[cfg(test)]
+pub(crate) use admission::{
+    ValidationHold, canonical_footprint, claim_decodes, reset_claim_decodes,
+};
+#[cfg(test)]
+pub(crate) use apply::{apply_fault, publish_checkpoint, slow_apply};
+#[cfg(test)]
+pub(crate) use boundary::section_probe;
+#[cfg(test)]
+pub(crate) use lifecycle::codec::CLAIM;
 pub(crate) use lifecycle::{coverage_witness, reject_reserved_artifact, review_report_history};
+#[cfg(test)]
+pub(crate) use selection::after_selection;
 
 #[cfg(feature = "test-support")]
 pub(crate) use boundary::task_write_hold_hook;
@@ -169,11 +182,11 @@ struct TaskCommitIntent {
 /// and [`TaskCommitBoundary::commit_task_transition`] for the integration entry
 /// point.
 pub struct TaskCommitBoundary {
-    store: Store,
+    pub(crate) store: Store,
     registry: TaskRegistryStore,
-    bundle_store: TaskBundleStoreV2,
+    pub(crate) bundle_store: TaskBundleStoreV2,
     workspace_id: String,
-    partition_dir: PathBuf,
+    pub(crate) partition_dir: PathBuf,
     /// Deadlines and holder diagnostics for the host and partition locks.
     lock_options: orbit_common::fs::io::FileLockOptions,
 }

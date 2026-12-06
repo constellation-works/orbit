@@ -13,15 +13,21 @@ mod artifacts;
 mod bundle_stamp;
 mod creation_grant;
 mod crud;
-pub(crate) mod desktop;
+mod desktop;
 mod index;
 pub(crate) mod listing;
 mod observation;
+mod operations;
 mod query;
 mod relations;
 mod row_cache;
 mod sidecars;
+mod task_artifact;
+mod task_document;
+mod task_history;
+mod task_reservation;
 mod updates;
+mod workspace;
 
 use chrono::Utc;
 use orbit_common::fs::io::atomic_write_bytes;
@@ -56,8 +62,13 @@ use creation_grant::{append_creation_grant, reject_forged_grant};
 use relations::{relations_from_create_params, replace_relations};
 use row_cache::RowCache;
 
+pub use task_artifact::TaskArtifactRepository;
+pub use task_document::TaskDocumentRepository;
+pub use task_history::TaskHistoryRepository;
+pub use task_reservation::TaskReservationRepository;
 #[cfg(test)]
 pub(crate) use updates::pending_document_write_checkpoint;
+pub use workspace::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
 
 pub struct TaskV2Store {
     registry: TaskRegistryStore,

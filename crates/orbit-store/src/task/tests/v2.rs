@@ -1,8 +1,8 @@
-pub(super) use crate::boundary::v2::*;
 pub(super) use crate::contract::TaskCreateParams;
 pub(super) use crate::repository::task_index::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
+pub(super) use crate::task::*;
 pub(super) use chrono::{TimeZone, Utc};
 pub(super) use orbit_types::task::{ExternalRef, TaskComment, TaskPriority, TaskStatus, TaskType};
 pub(super) use tempfile::TempDir;
