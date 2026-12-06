@@ -1848,7 +1848,7 @@ fn append_history(
         &orbit_store::maintenance::task_registry::task_registry_path(&ws.runtime.global_root()),
     )
     .unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         ws.runtime.workspace_id().unwrap(),
         ws.runtime.sqlite_store().unwrap(),

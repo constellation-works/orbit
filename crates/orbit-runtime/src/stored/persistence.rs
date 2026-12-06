@@ -42,7 +42,7 @@ impl RuntimeKernel {
     }
 
     pub fn ensure_persistence_ready(&self) -> Result<(), OrbitError> {
-        orbit_store::compose::ensure_sqlite_store_ready(&self.base().persistence().audit_db)
+        orbit_store::Store::ensure_sqlite_store_ready(&self.base().persistence().audit_db)
     }
 
     /// Identity used by this runtime's workspace-partitioned stores. A

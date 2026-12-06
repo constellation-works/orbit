@@ -47,7 +47,7 @@ fn writable_supported_store_is_ready_without_changing_state() {
     let database = supported_database(root.path());
     let before = std::fs::read(&database).unwrap();
 
-    ensure_sqlite_store_ready(&database).expect("writable store is ready");
+    orbit_store::Store::ensure_sqlite_store_ready(&database).expect("writable store is ready");
 
     assert_eq!(std::fs::read(&database).unwrap(), before);
     let conn = Connection::open(&database).unwrap();
@@ -72,7 +72,7 @@ fn observationally_read_only_supported_store_is_not_ready() {
     assert!(store.is_read_only(), "fixture must open observationally");
     assert!(store.forward_compatible_open().is_none());
     drop(store);
-    let readiness = ensure_sqlite_store_ready(&database);
+    let readiness = orbit_store::Store::ensure_sqlite_store_ready(&database);
 
     // Restore before asserting so the disposable fixture can be cleaned on
     // platforms that refuse to remove read-only files.
@@ -114,7 +114,7 @@ fn store_in_read_only_directory_degrades_to_observational_reads() {
     }
 
     let opened = Store::open(&database);
-    let readiness = ensure_sqlite_store_ready(&database);
+    let readiness = orbit_store::Store::ensure_sqlite_store_ready(&database);
 
     std::fs::set_permissions(&directory, original).unwrap();
     let store = opened.expect("a denied directory degrades instead of failing the open");
@@ -187,7 +187,7 @@ fn forward_compatible_read_only_store_keeps_migration_refusal() {
     assert!(!forward.writable);
     drop(store);
 
-    let error = ensure_sqlite_store_ready(&database)
+    let error = orbit_store::Store::ensure_sqlite_store_ready(&database)
         .expect_err("workers must refuse a newer read-only schema");
 
     assert!(matches!(error, OrbitError::Migration(_)), "{error}");
@@ -233,7 +233,11 @@ fn ledger_inspection_of_a_checkpointed_wal_store_creates_no_sidecars() {
 
     assert_eq!(status.current_version, SUPPORTED_SCHEMA_VERSION);
     assert!(status.pending.is_empty());
-    assert_eq!(std::fs::read(&database).unwrap(), before, "nothing migrated");
+    assert_eq!(
+        std::fs::read(&database).unwrap(),
+        before,
+        "nothing migrated"
+    );
     for sidecar in sidecars(&database) {
         assert!(!sidecar.exists(), "{} was created", sidecar.display());
     }
@@ -259,7 +263,9 @@ fn ledger_inspection_of_an_already_open_wal_store_reads_the_live_ledger() {
     for sidecar in sidecars(&database) {
         assert!(sidecar.exists(), "{} is the writer's", sidecar.display());
     }
-    store.write(|tx| tx.tool().set_enabled("fixture", false)).unwrap();
+    store
+        .write(|tx| tx.tool().set_enabled("fixture", false))
+        .unwrap();
     drop(store);
 }
 
@@ -305,25 +311,35 @@ fn read_only_store_reports_pending_legacy_friction_import() {
     let observed = Store::open_read_only(&database).expect("supported schema remains readable");
     assert!(observed.is_read_only(), "fixture must open observationally");
     assert!(
-        !orbit_store::compose::prepare_workspace_frictions(&observed, "ws_legacy", &legacy)
-            .unwrap(),
+        !orbit_store::migrate::friction::prepare_workspace_frictions(
+            &observed,
+            "ws_legacy",
+            &legacy
+        )
+        .unwrap(),
         "an unimported legacy report leaves the partition pending"
     );
     assert!(
-        orbit_store::compose::prepare_workspace_frictions(&observed, "ws_empty", &empty).unwrap(),
+        orbit_store::migrate::friction::prepare_workspace_frictions(&observed, "ws_empty", &empty)
+            .unwrap(),
         "a partition with no legacy corpus is complete"
     );
     drop(observed);
 
     let store = Store::open(&database).unwrap();
     assert!(
-        orbit_store::compose::prepare_workspace_frictions(&store, "ws_legacy", &legacy).unwrap()
+        orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_legacy", &legacy)
+            .unwrap()
     );
     drop(store);
     let observed = Store::open_read_only(&database).unwrap();
     assert!(
-        orbit_store::compose::prepare_workspace_frictions(&observed, "ws_legacy", &legacy)
-            .unwrap(),
+        orbit_store::migrate::friction::prepare_workspace_frictions(
+            &observed,
+            "ws_legacy",
+            &legacy
+        )
+        .unwrap(),
         "a completed import marker covers the partition"
     );
 }

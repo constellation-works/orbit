@@ -29,7 +29,6 @@ use super::super::selection::after_selection;
 use crate::Store;
 use crate::boundary::coordination::admission::{AdmissionCall, ValidationHold};
 use crate::boundary::v2::TaskV2Store;
-use crate::compose::workspace_coordinated_backends;
 use crate::contract::*;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
@@ -92,8 +91,12 @@ impl Owner {
             })
             .expect("bind workspace");
         let store = Store::open(&root.join("state.sqlite")).expect("open store");
-        let backends = workspace_coordinated_backends(registry.clone(), partition.into(), store)
-            .expect("compose");
+        let backends = crate::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+            registry.clone(),
+            partition.into(),
+            store,
+        )
+        .expect("compose");
         let tasks = Arc::new(TaskV2Store::with_commit_boundary(
             registry,
             partition.into(),

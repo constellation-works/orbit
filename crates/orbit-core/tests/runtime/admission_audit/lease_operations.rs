@@ -269,7 +269,7 @@ fn landed_facts_notify_only_matching_bases_once() {
         &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),

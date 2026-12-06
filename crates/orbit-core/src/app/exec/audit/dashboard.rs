@@ -229,7 +229,7 @@ impl GlobalDashboardAudit {
             // No workspace has opened the store yet when the dashboard serves
             // only this edit, so make the database the row goes to.
             if !audit_db.exists() {
-                orbit_store::compose::ensure_sqlite_store_ready(&audit_db)?;
+                orbit_store::Store::ensure_sqlite_store_ready(&audit_db)?;
             }
             orbit_store::Store::append_audit_event_at_path(&audit_db, &row, Default::default())
         });

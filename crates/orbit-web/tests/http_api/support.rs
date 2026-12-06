@@ -1426,7 +1426,7 @@ pub(super) fn bind_task_run_to_host(fixture: &Fixture, task_id: &str, run_id: &s
     use fixture_store::contract::TaskDocumentUpdateParams;
     use fixture_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 
-    let documents = fixture_store::compose::workspace_coordinated_backends(
+    let documents = fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         TaskRegistryStore::open(&task_registry_path(&fixture.global)).unwrap(),
         ws_id(fixture),
         store(fixture),

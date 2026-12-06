@@ -29,7 +29,6 @@ use crate::boundary::coordination::apply::{publish_checkpoint, slow_apply};
 use crate::boundary::v2::TaskV2Store;
 use crate::boundary::v2::listing::listing_status_checkpoint;
 use crate::boundary::v2::pending_document_write_checkpoint;
-use crate::compose::workspace_coordinated_backends;
 use crate::contract::*;
 use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
@@ -1416,8 +1415,12 @@ fn open_workspace_in_root(
         })
         .expect("bind workspace");
     let store = Store::open(&root.join("state.sqlite")).expect("open store");
-    let backends =
-        workspace_coordinated_backends(registry.clone(), partition.into(), store).expect("compose");
+    let backends = crate::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry.clone(),
+        partition.into(),
+        store,
+    )
+    .expect("compose");
     let task_store = Arc::new(TaskV2Store::with_commit_boundary(
         registry,
         partition.into(),

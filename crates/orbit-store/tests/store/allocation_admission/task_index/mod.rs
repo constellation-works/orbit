@@ -1,6 +1,6 @@
 //! Generated-index observation and publication through composed task backends.
 
-use orbit_store::compose::{WorkspaceTaskBackends, workspace_observational_backends};
+use orbit_store::WorkspaceTaskBackends;
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskListFilter, TaskListHydration};
 use serde_json::Value;
 use std::sync::Mutex;
@@ -44,7 +44,7 @@ impl<S: tracing::Subscriber> Layer<S> for EnvelopeReads {
 }
 
 fn observer(root: &Path) -> WorkspaceTaskBackends {
-    workspace_observational_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
         TaskRegistryStore::open_read_only(&task_registry_path(root)).unwrap(),
         PARTITION_ID.into(),
         Store::open_read_only(&root.join("state.sqlite")).unwrap(),
@@ -1198,7 +1198,7 @@ fn observation_fences_a_committed_decision_whose_lease_was_lost() {
     drop(owner);
 
     // A genuinely read-only observer refuses, and leaves the state untouched.
-    let refused = workspace_observational_backends(
+    let refused = orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
         TaskRegistryStore::open_read_only(&task_registry_path(root.path())).unwrap(),
         PARTITION_ID.into(),
         Store::open_read_only(&root.path().join("state.sqlite")).unwrap(),
@@ -1218,7 +1218,7 @@ fn observation_fences_a_committed_decision_whose_lease_was_lost() {
     );
 
     // A writable observation replays the decision before exposing history.
-    let writable = workspace_observational_backends(
+    let writable = orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
         registry_at(root.path()),
         PARTITION_ID.into(),
         Store::open(&root.path().join("state.sqlite")).unwrap(),

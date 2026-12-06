@@ -5,7 +5,6 @@
 //! `check_later` session-log entries. Empty is success, not an error.
 
 use orbit_engine::DispatchError;
-use orbit_store::compose::workspace_session_log_store;
 use orbit_store::contract::{JobRunQuery, SessionLogFilter, SessionLogKind};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
@@ -71,7 +70,7 @@ pub(crate) fn scan_unresolved_work(
     run_ids.sort();
 
     let mut check_later_ids: Vec<String> =
-        workspace_session_log_store(runtime.paths().orbit_dir.clone())
+        orbit_store::FileStore::workspace_session_log_store(runtime.paths().orbit_dir.clone())
             .read()
             .session_log()
             .list(SessionLogFilter {

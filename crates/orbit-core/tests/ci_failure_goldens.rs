@@ -27,7 +27,6 @@ use orbit_engine::Dispatch;
 use orbit_engine::DispatchError;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_store::compose::workspace_coordinated_backends;
 use orbit_store::contract::{
     AdmissionRunContext, BranchObservationOutcome, ClaimEvidence, ClaimInvocation, ClaimMutation,
     DEFERRED_BRANCH_OBSERVATION_KIND, DeferredBranchObservation, ExecutionClaim,
@@ -1935,7 +1934,12 @@ fn ci_failure_branch_receipt_retains_after_settlement_precedes_insertion() {
         release(&rt, &claim, "release-before-receipt");
         let reg = TaskRegistryStore::open(&task_registry_path(&rt.global_root())).unwrap();
         let db = orbit_store::Store::open(&rt.global_root().join("orbit.db")).unwrap();
-        let backends = workspace_coordinated_backends(reg, rt.workspace_id().unwrap(), db).unwrap();
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+            reg,
+            rt.workspace_id().unwrap(),
+            db,
+        )
+        .unwrap();
         let kind = DEFERRED_BRANCH_OBSERVATION_KIND;
         if queued {
             let rid = format!("{}:{}", owner.id, sha256_hex(obs.content.as_bytes()));

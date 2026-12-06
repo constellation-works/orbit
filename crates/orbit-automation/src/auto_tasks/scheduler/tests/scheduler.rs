@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
-use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
+use orbit_store::cursor_state_path;
 use orbit_types::workflow::automation::AutomationDiagnostic;
 use orbit_types::workflow::{AutoTaskCursor, AutoTaskDefinition};
 use std::fs;
@@ -173,7 +173,7 @@ fn due_fixture(name: &str) -> (tempfile::TempDir, TestDispatch, DateTime<Utc>) {
     write_interval_definition(&definition_root, name, "always");
     let dispatch = TestDispatch::new(definition_root, state_dir);
     let t0 = at(2026, 1, 1, 0, 0);
-    cursor_store(&cursor_state_path(&dispatch.state_dir))
+    orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .write(|tx| {
             let mut records = tx.auto_task()?;
             records
@@ -210,7 +210,7 @@ fn overlapping_due_passes_mint_one_task() {
     });
 
     assert_eq!(dispatch.minted.load(Ordering::SeqCst), 1);
-    let state = cursor_store(&cursor_state_path(&dispatch.state_dir))
+    let state = orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .read()
         .auto_task()
         .get()
@@ -233,7 +233,7 @@ fn loaded_definition_deleted_before_admission_cannot_recreate_cursor() {
     let t0 = at(2026, 1, 1, 0, 0);
     let state_path = cursor_state_path(&dispatch.state_dir);
     for name in ["removed", "survivor"] {
-        cursor_store(&state_path)
+        orbit_store::AutoTaskStore::cursor_store(&state_path)
             .write(|tx| {
                 let mut records = tx.auto_task()?;
                 records
@@ -261,7 +261,7 @@ fn loaded_definition_deleted_before_admission_cannot_recreate_cursor() {
             outcome.expect("scheduler pass")
         });
         loaded.wait();
-        cursor_store(&state_path)
+        orbit_store::AutoTaskStore::cursor_store(&state_path)
             .write(|tx| {
                 let mut session = tx.auto_task()?;
                 fs::remove_file(auto_tasks_dir(&definition_root).join("removed.yaml"))
@@ -283,7 +283,7 @@ fn loaded_definition_deleted_before_admission_cannot_recreate_cursor() {
         assert_eq!(outcome.reports[1].name, "survivor");
         assert_eq!(outcome.reports[1].action, "fired");
         assert_eq!(dispatch.minted.load(Ordering::SeqCst), 1);
-        let state = cursor_store(&state_path)
+        let state = orbit_store::AutoTaskStore::cursor_store(&state_path)
             .read()
             .auto_task()
             .get()
@@ -309,7 +309,7 @@ fn interruption_after_claim_reports_unresolved_and_does_not_remint() {
     .expect("interrupted");
     assert_eq!(interrupted.reports[0].action, "error");
     assert_eq!(dispatch.minted.load(Ordering::SeqCst), 0);
-    let state = cursor_store(&cursor_state_path(&dispatch.state_dir))
+    let state = orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .read()
         .auto_task()
         .get()
@@ -338,7 +338,7 @@ fn interruption_after_claim_reports_unresolved_and_does_not_remint() {
         retry.reports[0]
     );
     assert_eq!(dispatch.minted.load(Ordering::SeqCst), 0);
-    let state = cursor_store(&cursor_state_path(&dispatch.state_dir))
+    let state = orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .read()
         .auto_task()
         .get()
@@ -359,7 +359,7 @@ fn interruption_after_mint_reconciles_on_retry_without_reminting() {
     .expect("interrupted");
     assert_eq!(interrupted.reports[0].action, "error");
     assert_eq!(dispatch.minted.load(Ordering::SeqCst), 1);
-    let state = cursor_store(&cursor_state_path(&dispatch.state_dir))
+    let state = orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .read()
         .auto_task()
         .get()
@@ -390,7 +390,7 @@ fn interruption_after_mint_reconciles_on_retry_without_reminting() {
         retry.reports[0]
     );
     assert_eq!(dispatch.minted.load(Ordering::SeqCst), 1);
-    let state = cursor_store(&cursor_state_path(&dispatch.state_dir))
+    let state = orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .read()
         .auto_task()
         .get()
@@ -420,7 +420,7 @@ fn checkpoint_write_failure_records_mint_evidence_and_retry_reconciles() {
         "{:?}",
         failed.reports[0]
     );
-    let state = cursor_store(&cursor_state_path(&dispatch.state_dir))
+    let state = orbit_store::AutoTaskStore::cursor_store(&cursor_state_path(&dispatch.state_dir))
         .read()
         .auto_task()
         .get()

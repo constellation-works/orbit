@@ -91,7 +91,7 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
     )
     .unwrap();
     let at = chrono::Utc::now();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),

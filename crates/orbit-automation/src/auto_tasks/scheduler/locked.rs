@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_store::compose::auto_task::AutoTaskWriteRepository;
+use orbit_store::AutoTaskWriteRepository;
 use orbit_types::workflow::{AutoTaskCursor, AutoTaskDefinition, AutoTaskPendingClaim};
 
 use super::dispatch::AutoTaskDispatch;

@@ -1028,7 +1028,7 @@ fn seed_historical_scope_redraw(fx: &Fixture, task: &str) {
         &orbit_store::maintenance::task_registry::task_registry_path(&fx.runtime.global_root()),
     )
     .unwrap();
-    let backends = orbit_store::compose::workspace_coordinated_backends(
+    let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         fx.runtime.workspace_id().unwrap(),
         fx.runtime.sqlite_store().unwrap(),

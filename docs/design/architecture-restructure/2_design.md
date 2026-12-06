@@ -405,7 +405,9 @@ The declared order in [App order](../../architecture/orbit-core.md#app-order) ke
 
 ## 7. Store
 
-**Today.** `orbit-store` has `contracts/` (32 `*Backend` traits, parameter types, and some classification and validation rules), `driver/sqlite/` (about 30 `*_store.rs` that implement those traits on `Store` and hold the SQL), `driver/file/`, `repository/` (only where two drivers meet), `workflow/` (import, export, repair) and `compose/`. `orbit-runtime`'s `OrbitStores` holds twelve `Arc<dyn …Backend>` and the SQLite `Store`. `Store` has one writer connection and a read pool; `with_transaction` is used in 44 files, about 35 driver files lock the writer directly, three stores open their own connection, and the task registry owns a second writer. `Store::open` is called from 29 places outside the crate.
+**Status.** Store construction now lives on the types it builds; the former `compose/` module is retired.
+
+**Original state.** `orbit-store` has `contracts/` (32 `*Backend` traits, parameter types, and some classification and validation rules), `driver/sqlite/` (about 30 `*_store.rs` that implement those traits on `Store` and hold the SQL), `driver/file/`, `repository/` (only where two drivers meet), `workflow/` (import, export, repair) and `compose/`. `orbit-runtime`'s `OrbitStores` holds twelve `Arc<dyn …Backend>` and the SQLite `Store`. `Store` has one writer connection and a read pool; `with_transaction` is used in 44 files, about 35 driver files lock the writer directly, three stores open their own connection, and the task registry owns a second writer. `Store::open` is called from 29 places outside the crate.
 
 **Proposed layout**, the template's, with Orbit's two storage mechanisms:
 

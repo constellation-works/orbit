@@ -927,9 +927,9 @@ fn scheduler_ticks_collapse_catch_up_and_wait_for_terminal_overlap() {
                 "{name}: downtime must mint at most one task per latest slot"
             );
         }
-        let cursors = orbit_store::compose::auto_task::cursor_store(
-            &orbit_store::compose::auto_task::cursor_state_path(&host.state_dir()),
-        )
+        let cursors = orbit_store::AutoTaskStore::cursor_store(&orbit_store::cursor_state_path(
+            &host.state_dir(),
+        ))
         .read()
         .auto_task()
         .get()
@@ -996,9 +996,9 @@ fn two_files_defining_one_auto_task_name_are_both_refused() {
         refused.sort();
         assert_eq!(refused, ["twin.yaml", "twin.yml"], "{now}");
     }
-    let cursors = orbit_store::compose::auto_task::cursor_store(
-        &orbit_store::compose::auto_task::cursor_state_path(&host.state_dir()),
-    )
+    let cursors = orbit_store::AutoTaskStore::cursor_store(&orbit_store::cursor_state_path(
+        &host.state_dir(),
+    ))
     .read()
     .auto_task()
     .get()
@@ -1358,9 +1358,9 @@ fn blocked_candidate_precondition_skips_only_on_a_definite_none() {
         Some("no_blocked_candidates: 3 blocked task(s) read; no block episode awaits triage")
     );
     assert_eq!(host.minted.get(), 0, "a definite none mints nothing");
-    let cursors = orbit_store::compose::auto_task::cursor_store(
-        &orbit_store::compose::auto_task::cursor_state_path(&host.state_dir()),
-    )
+    let cursors = orbit_store::AutoTaskStore::cursor_store(&orbit_store::cursor_state_path(
+        &host.state_dir(),
+    ))
     .read()
     .auto_task()
     .get()

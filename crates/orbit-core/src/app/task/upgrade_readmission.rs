@@ -44,7 +44,7 @@ fn candidate_identity() -> Result<CompatibilityIdentity, String> {
     let Some(installed) =
         installed_executable_other_than_this_process(&orbit_common::Env::capture())
     else {
-        return Ok(orbit_store::compose::compiled_compatibility());
+        return Ok(orbit_store::migrate::compiled_compatibility());
     };
     reported_compatibility(&installed).ok_or_else(|| {
         format!(

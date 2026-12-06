@@ -58,7 +58,7 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
 - **Store.** `orbit-store` is the persistence crate: record shapes and query parameters in
   `crates/orbit-store/src/contract/`, private SQLite/file drivers in
   `crates/orbit-store/src/driver/`, concrete repositories in `repository`, explicit
-  import/export/repair/upgrade in `migrate`, construction in `compose`. Two roots:
+  import/export/repair/upgrade in `migrate`, construction on store types. Two roots:
   global `~/.orbit/` and workspace `.orbit/` (see Scoping rules in
   `ARCHITECTURE.md`). `orbit-search` maintains its own SQLite FTS5 index
   (`LexicalIndex`); `orbit-registry` persists machine identity and the

@@ -9,11 +9,11 @@ tags: [architecture, orbit-store]
 
 ## What it owns
 
-Persistence. Record shapes and query parameters in `contract` (no backend traits, no application rules), the `store` and `file_store` read/write facades (`Store::read`, `Store::write`, `FileStore::read`, `FileStore::write`), private `driver/file` + `driver/sqlite`, concrete per-record and cross-driver repositories in `repository`, task commit and recovery in `boundary`, one-shot import/export/repair/layout-upgrade in `migrate`, and `compose` construction.
+Persistence. Record shapes and query parameters in `contract` (no backend traits, no application rules), the `store` and `file_store` read/write facades (`Store::read`, `Store::write`, `FileStore::read`, `FileStore::write`), private `driver/file` + `driver/sqlite`, concrete per-record and cross-driver repositories in `repository`, task commit and recovery in `boundary`, one-shot import/export/repair/layout-upgrade in `migrate`, with construction on the store types.
 
 ## Main modules and types
 
-`store` (`Store::read` returning `Snapshot`, `Store::write` passing `&Tx`), `file_store` (`FileStore::read` returning `FileSnapshot`, `FileStore::write` passing `&FileTx`, plus `AutoTaskStore`), `contract` (record shapes and query parameters), `driver` (private SQLite and file drivers with private writer connections), `repository` (concrete per-record repositories such as `crates/orbit-store/src/repository/notice.rs` alongside cross-driver repositories), `boundary` (task commits and recovery), `migrate` (import, export, repair, layout upgrade), `compose`, `fs`, `json_schema`. See `crates/orbit-store/src/lib.rs`.
+`store` (`Store::read` returning `Snapshot`, `Store::write` passing `&Tx`), `file_store` (`FileStore::read` returning `FileSnapshot`, `FileStore::write` passing `&FileTx`, plus `AutoTaskStore`), `contract` (record shapes and query parameters), `driver` (private SQLite and file drivers with private writer connections), `repository` (concrete per-record repositories such as `crates/orbit-store/src/repository/notice.rs` alongside cross-driver repositories), `boundary` (task commits and recovery), `migrate` (import, export, repair, layout upgrade), `fs`, `json_schema`. See `crates/orbit-store/src/lib.rs`.
 
 ## Read and write path
 
@@ -46,14 +46,13 @@ Enforced by `scripts/check-dependency-direction.sh`; table in `ARCHITECTURE.md`.
 
 ## Entry points
 
-Start reading at [`crates/orbit-store/src/lib.rs`](../../crates/orbit-store/src/lib.rs). The rules for how the store's modules depend on each other (private drivers, `repository` invariants, explicit `migrate` operations, `compose` construction) are in [Crates in ARCHITECTURE.md](../../ARCHITECTURE.md#crates). Task writes commit through one boundary: [task commit boundary](../design-patterns/task_commit_boundary.md).
+Start reading at [`crates/orbit-store/src/lib.rs`](../../crates/orbit-store/src/lib.rs). The rules for how the store's modules depend on each other (private drivers, `repository` invariants, explicit `migrate` operations, constructors on store types) are in [Crates in ARCHITECTURE.md](../../ARCHITECTURE.md#crates). Task writes commit through one boundary: [task commit boundary](../design-patterns/task_commit_boundary.md).
 
 Design intent: [docs/design/state-compatibility/](../../docs/design/state-compatibility/) — this page describes the code as it is; the design folder holds intent.
 
 ## Ownership by module
 
-- `boundary`: Coordinates task mutations that span canonical files, the registry index and host reservations, including journal recovery and bulk maintenance writes; imports `contract`, `driver`, `fs`, `repository`, `orbit-common`, and `orbit-types`. The document, history, artifact and reservation repositories share the workspace’s commit boundary.
-- `compose`: Composition constructors that assemble driver, repository, and migration store handles; imports `boundary`, `contract`, `driver`, `file_store`, `repository`, `migrate`, and `orbit-common`.
+- `boundary`: Coordinates task mutations that span canonical files, the registry index and host reservations, including journal recovery and bulk maintenance writes; imports `contract`, `driver`, `fs`, `repository`, `store`, `orbit-common`, and `orbit-types`. The document, history, artifact and reservation repositories share the workspace’s commit boundary.
 - `contract`: Record shapes and query parameters with no backend traits or application rules; imports `orbit-common` and `orbit-types` only (no persistence drivers, no `rusqlite`).
 - `driver`: Private single-technology persistence drivers (`driver/file` and `driver/sqlite`, never importing each other) with private SQLite writer connections; imports `contract`, `fs`, `orbit-common`, and `orbit-types`. The host store, task registry, and recovery authority own separate ordered registries run by `orbit-common`'s SQLite ledger.
 - `file_store`: Facade exposing `FileStore::read` (`FileSnapshot`) and `FileStore::write` (`FileTx`) over one family of file-backed records and handing out their concrete repositories; imports `driver`, `repository`, and `orbit-common`.

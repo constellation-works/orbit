@@ -2360,7 +2360,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     // production callers cannot rewrite the trusted execution location.
     use orbit_store::contract::TaskDocumentUpdateParams;
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-    let documents = orbit_store::compose::workspace_coordinated_backends(
+    let documents = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         TaskRegistryStore::open(&task_registry_path(&owner.global_root())).unwrap(),
         owner.workspace_id().unwrap(),
         owner.sqlite_store().unwrap(),

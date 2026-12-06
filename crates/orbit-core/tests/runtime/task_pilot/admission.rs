@@ -175,7 +175,7 @@ fn update_task_history(workspace: &Workspace, task: &Task, params: TaskHistoryUp
         ),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         workspace.runtime.workspace_id().unwrap(),
         workspace.runtime.sqlite_store().unwrap(),
