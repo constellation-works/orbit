@@ -26,6 +26,9 @@ pub(crate) const INSPECTION_PROOF_KEY: &str = "inspection_proof_required";
 #[cfg(all(test, unix))]
 static TEST_FETCH_DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(all(test, unix))]
+static TEST_FETCH_RETRY_DEADLINE_MS: AtomicU64 = AtomicU64::new(0);
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceSnapshot {
     pub base_branch: String,
@@ -316,12 +319,16 @@ impl std::fmt::Display for InspectionProofError {
 }
 
 #[cfg(all(test, unix))]
-pub(in crate::app::task::pilot) struct FetchDeadlineGuard(u64);
+pub(in crate::app::task::pilot) struct FetchDeadlineGuard {
+    first_ms: u64,
+    retry_ms: u64,
+}
 
 #[cfg(all(test, unix))]
 impl Drop for FetchDeadlineGuard {
     fn drop(&mut self) {
-        TEST_FETCH_DEADLINE_MS.store(self.0, Ordering::Relaxed);
+        TEST_FETCH_DEADLINE_MS.store(self.first_ms, Ordering::Relaxed);
+        TEST_FETCH_RETRY_DEADLINE_MS.store(self.retry_ms, Ordering::Relaxed);
     }
 }
 
@@ -428,11 +435,14 @@ pub(crate) fn resolve_source_snapshot(
     // git-common-dir lock (`orbit-git-fetch`), the identity delivery
     // `fetch_remote_base` uses; see `publish_remote_tracking_ref`.
     let (source_ref, source_revision) = if has_origin {
+        let first_deadline = origin_fetch_deadline();
+        let retry_deadline = origin_fetch_retry_deadline(first_deadline);
         let revision = fetch_origin_branch(
             action,
             workspace_root,
             &base_branch,
-            origin_fetch_deadline(),
+            first_deadline,
+            retry_deadline,
         )?;
         publish_remote_tracking_ref(workspace_root, &base_branch, &revision);
         (format!("origin/{base_branch}"), revision)
@@ -498,10 +508,20 @@ fn normalize_base_branch(action: &str, base: &str) -> Result<String, DispatchErr
 pub(in crate::app::task::pilot) fn install_fetch_deadline_override(
     deadline: Duration,
 ) -> FetchDeadlineGuard {
-    let millis = u64::try_from(deadline.as_millis())
-        .unwrap_or(u64::MAX)
-        .max(1);
-    FetchDeadlineGuard(TEST_FETCH_DEADLINE_MS.swap(millis, Ordering::Relaxed))
+    install_fetch_deadline_override_with_retry(deadline, deadline)
+}
+
+#[cfg(all(test, unix))]
+pub(in crate::app::task::pilot) fn install_fetch_deadline_override_with_retry(
+    first: Duration,
+    retry: Duration,
+) -> FetchDeadlineGuard {
+    let first_ms = u64::try_from(first.as_millis()).unwrap_or(u64::MAX).max(1);
+    let retry_ms = u64::try_from(retry.as_millis()).unwrap_or(u64::MAX).max(1);
+    FetchDeadlineGuard {
+        first_ms: TEST_FETCH_DEADLINE_MS.swap(first_ms, Ordering::Relaxed),
+        retry_ms: TEST_FETCH_RETRY_DEADLINE_MS.swap(retry_ms, Ordering::Relaxed),
+    }
 }
 
 fn origin_fetch_deadline() -> Duration {
@@ -513,4 +533,15 @@ fn origin_fetch_deadline() -> Duration {
         }
     }
     GIT_REMOTE_TIMEOUT
+}
+
+fn origin_fetch_retry_deadline(first: Duration) -> Duration {
+    #[cfg(all(test, unix))]
+    {
+        let retry_ms = TEST_FETCH_RETRY_DEADLINE_MS.load(Ordering::Relaxed);
+        if retry_ms > 0 {
+            return Duration::from_millis(retry_ms);
+        }
+    }
+    first
 }

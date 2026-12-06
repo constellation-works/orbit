@@ -76,25 +76,32 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
         .any(|name| name == "origin"))
 }
 
-/// Fetch `origin/<branch>` and return the commit origin had, with each
-/// attempt bounded by `deadline`.
+/// Fetch `origin/<branch>` and return the commit origin had, with the first
+/// attempt bounded by `deadline` and the single timeout retry bounded by
+/// `retry_deadline`.
 ///
 /// The fetch writes only objects and a ref private to this call
 /// (`refs/orbit/pilot-source/…`, deleted again before returning): no
 /// remote-tracking ref, tag or `FETCH_HEAD`. Nothing it writes is shared with
 /// another Orbit fetch, so it takes no lock and a slow remote never holds up
 /// another workspace fetch; a stalled remote is still killed at the deadline.
-/// A timed-out fetch is retried once more with the same per-attempt deadline;
+/// A timed-out fetch is retried once more with the retry per-attempt deadline;
 /// non-timeout failures still fail immediately without retrying.
 pub(in crate::app::task::pilot) fn fetch_origin_branch(
     action: &str,
     workspace: &Path,
     branch: &str,
     deadline: Duration,
+    retry_deadline: Duration,
 ) -> Result<String, DispatchError> {
     let mut timeout_retried = false;
     let mut cas_attempts = 0;
     loop {
+        let attempt_deadline = if timeout_retried {
+            retry_deadline
+        } else {
+            deadline
+        };
         let private_ref = private_source_ref();
         let spec = format!("+refs/heads/{branch}:{private_ref}");
         match run_git_within(
@@ -111,7 +118,7 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
                 "origin",
                 &spec,
             ],
-            deadline,
+            attempt_deadline,
         ) {
             Ok(output) => {
                 if output.success {
