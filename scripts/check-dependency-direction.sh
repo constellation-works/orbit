@@ -2936,9 +2936,12 @@ def is_macro_use_module(opening):
 # A same-spelled macro private to another module is not the root forwarder.
 # A `#[cfg(...)]` definition may be absent from some configuration, such as
 # `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
-# non-forwarder definition does not shadow it.
+# non-forwarder definition does not shadow it. The same holds for a definition
+# inside a cfg-gated `#[macro_use]` module: the whole module may be absent, so
+# its non-forwarder macros never shadow, however they are gated themselves.
 item_macros = set()
 visible_scopes = []
+gated_scopes = []
 depth = 0
 index = 0
 forwarded_end = None
@@ -2949,7 +2952,7 @@ while index < len(tokens):
         if name is not None:
             item_macros.add(name)
         elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
-                and not cfg_gates_module(index)):
+                and not any(gated_scopes) and not cfg_gates_module(index)):
             item_macros.discard(tokens[index + 2])
     if (depth == 0 and value in item_macros and index + 2 < len(tokens)
             and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
@@ -2978,10 +2981,12 @@ while index < len(tokens):
     if value in ("{", "(", "["):
         depth += 1
         visible_scopes.append(value == "{" and is_macro_use_module(index))
+        gated_scopes.append(visible_scopes[-1] and cfg_gates_module(index - 2))
     elif value in ("}", ")", "]"):
         depth = max(0, depth - 1)
         if visible_scopes:
             visible_scopes.pop()
+            gated_scopes.pop()
     index += 1
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.
