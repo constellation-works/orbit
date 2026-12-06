@@ -29,8 +29,10 @@ use crate::{MachineIdentityState, inspect_machine_identity};
 
 /// The machine-global host file, beside `workspaces.json`.
 pub const HOSTS_FILE: &str = "hosts.toml";
+
 /// The retired predecessor of [`HOSTS_FILE`], rejected when present.
 pub const LEGACY_DESTINATIONS_FILE: &str = "mcp-destinations.toml";
+
 /// The host file schema this build reads and writes.
 pub const HOSTS_SCHEMA_VERSION: u32 = 1;
 
