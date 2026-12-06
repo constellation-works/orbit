@@ -1,4 +1,5 @@
 //! Host-certified rebase recovery checkpoint lookup.
+
 use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;

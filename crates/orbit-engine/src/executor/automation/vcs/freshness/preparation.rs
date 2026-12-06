@@ -2,6 +2,7 @@
 //!
 //! A preparation is immutable. Only this host boundary observes a new base,
 //! issues a different certificate, and retries with materially different inputs.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
@@ -23,9 +24,13 @@ use crate::context::{
 use crate::executor::automation::vcs::git::commit_sha;
 
 const PREPARE: &str = "prepare_branch";
+
 const REFRESH: &str = "sync_base_preparation";
+
 const MAX_REFRESHES: usize = 2;
+
 const REFRESH_BUDGET_MS: u64 = 120_000;
+
 const FIELDS: &[&str] = &[
     "head",
     "head_sha",

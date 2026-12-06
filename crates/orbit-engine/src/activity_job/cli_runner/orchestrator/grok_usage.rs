@@ -9,6 +9,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 const BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
+
 const MAX_BYTES: u64 = 64 * 1024;
 
 /// Account state and transport settings from the actual provider child environment.

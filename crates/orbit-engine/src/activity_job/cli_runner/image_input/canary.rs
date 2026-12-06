@@ -13,9 +13,12 @@ pub(super) const CODE_LENGTH: usize = 6;
 
 /// Pixels per glyph cell.
 const SCALE: usize = 12;
+
 /// Glyph cells around the code.
 const MARGIN_CELLS: usize = 3;
+
 const GLYPH_WIDTH: usize = 5;
+
 const GLYPH_HEIGHT: usize = 7;
 
 /// A fresh random code, or `None` when the host has no randomness source.

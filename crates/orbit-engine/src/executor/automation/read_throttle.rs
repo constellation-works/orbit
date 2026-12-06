@@ -11,7 +11,9 @@ use orbit_common::ProviderReadThrottle;
 
 /// The first wait when the provider named no reset, doubled per attempt.
 const UNKNOWN_RESET_BACKOFF_MS: u64 = 60_000;
+
 const MAX_UNKNOWN_RESET_BACKOFF_MS: u64 = 300_000;
+
 /// The least wait a provider-named reset earns, so a reset already past by
 /// this host's clock cannot make the next read immediate.
 const MIN_PROVIDER_WAIT_MS: u64 = 1_000;

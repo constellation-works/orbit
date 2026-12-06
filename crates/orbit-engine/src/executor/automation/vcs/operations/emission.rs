@@ -1,6 +1,7 @@
 //! Authenticated, bounded PR workflow emission proof for an older head.
 //! No workflow is executed or interpreted; path-filtered workflows contribute
 //! no guaranteed contexts, and other unsupported semantics refuse.
+
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};

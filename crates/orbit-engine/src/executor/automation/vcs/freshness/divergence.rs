@@ -1,4 +1,5 @@
 //! Branch divergence and commit/ref lookup.
+
 use orbit_common::OrbitError;
 use std::path::Path;
 
