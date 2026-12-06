@@ -37,6 +37,10 @@ APPLE_SECRETS = ("APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD", "APPLE_SIGNI
 DESKTOP_VERSION = "orbit-desktop-version.txt"
 DESKTOP_MANIFEST = "orbit-desktop-checksums.txt"
 DESKTOP_SIGNATURE = DESKTOP_MANIFEST + ".sig"
+# A container reference pinned to a manifest digest: the registry verifies the
+# bytes it serves against that sha256 on every pull, so a moved tag cannot change it.
+DIGEST_PINNED_IMAGE = re.compile(
+    r"[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}")
 
 
 def remaining_until(deadline, clock=time.monotonic):
@@ -855,6 +859,21 @@ class ReleaseWorkflowTests(unittest.TestCase):
             "hung step: hung-release-step "
             f"(command bash exceeded {self_test_hang.HANG_PROBE_SECONDS:g}s)",
             str(caught.exception))
+
+    def test_ubuntu_smoke_container_is_24_04_pinned_by_digest(self):
+        # The smoke job runs the published installer in this container, so a
+        # tag that moves between reruns of one release commit breaks STD-05 R23.
+        image = self.jobs["smoke-install-ubuntu"]["container"]["image"]
+        self.assertRegex(image, r"^ubuntu:24\.04@sha256:[0-9a-f]{64}$",
+                         f"smoke-install-ubuntu must pin ubuntu:24.04 by digest, got {image!r}")
+
+    def test_digest_guard_rejects_tag_only_references(self):
+        for reference in ("ubuntu:24.04", "ubuntu:latest", "ubuntu", "ubuntu@sha256:abc", None):
+            self.assertFalse(isinstance(reference, str)
+                             and DIGEST_PINNED_IMAGE.fullmatch(reference) is not None,
+                             f"tag-only or malformed reference accepted: {reference!r}")
+        digest = "0" * 64
+        self.assertIsNotNone(DIGEST_PINNED_IMAGE.fullmatch(f"ubuntu:24.04@sha256:{digest}"))
 
 
 if __name__ == "__main__":
