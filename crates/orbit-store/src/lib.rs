@@ -33,7 +33,7 @@ pub mod maintenance {
         pub use crate::repository::task_index::*;
     }
 
-    pub use crate::driver::sqlite::host::schema as migration;
+    pub use crate::driver::sqlite::host::ledger as migration;
 }
 pub mod skill_store {
     pub use crate::driver::file::skill_store::*;

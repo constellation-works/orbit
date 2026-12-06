@@ -2,7 +2,7 @@
 //! connection pragmas, read pool, migration ledger, and frozen schema steps.
 
 pub(crate) mod connection;
-pub(crate) mod ledger;
+pub mod ledger;
 pub(crate) mod read_pool;
 pub mod schema;
 

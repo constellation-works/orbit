@@ -16,7 +16,6 @@ use super::{
     BoundaryDepth, COMMIT_INTENT_SCHEMA_VERSION, PENDING_MARKER_FILE, Section, TaskCommitBoundary,
     TaskCommitIntent,
 };
-use crate::boundary::journal::JournalCommitOutcome;
 use crate::boundary::v2::sequencing::next_sequence;
 use crate::boundary::v2::tags_changed_event;
 use crate::boundary::v2_bundle::TaskBundleV2;
@@ -27,6 +26,7 @@ use crate::contract::{
 use crate::driver::file::task_bundle::{
     jsonl_valid_prefix_len, truncate_jsonl_file, validate_log_bound,
 };
+use crate::repository::task_commit_journal::JournalCommitOutcome;
 
 static JOURNAL_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

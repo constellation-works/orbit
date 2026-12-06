@@ -3,7 +3,6 @@
 //! Ordinary mutations and bulk maintenance retain their own lock and rollback rules.
 
 pub(crate) mod coordination;
-pub(crate) mod journal;
 mod operations;
 pub(crate) mod v2;
 pub(crate) mod v2_bundle;

@@ -2271,6 +2271,7 @@ if ! super_chains_into "$store_src" fs 'crate::driver|crate::repository|crate::m
 fi
 
 for retired_path in \
+  "$store_src/boundary/journal" \
   "$store_src/boundary/import.rs" \
   "$store_src/boundary/restore.rs" \
   "$store_src/boundary/reindex.rs" \
@@ -2284,6 +2285,18 @@ for retired_path in \
   "$store_src/workflow"; do
   if [[ -e "$retired_path" ]]; then
     echo "retired orbit-store ownership path still exists: $retired_path"
+    fail=1
+  fi
+done
+
+# A `schema/` directory holds only schema: `mod.rs` is the ordered step list
+# and defines no function, struct or enum. The code that opens a database, runs
+# or reads its ledger or reports compatibility sits in the driver directory
+# beside `schema/`.
+for schema_mod in "$store_src"/driver/sqlite/*/schema/mod.rs; do
+  [[ -f "$schema_mod" ]] || continue
+  if grep -nE '^(pub(\([^)]*\))? )?(const )?(fn|struct|enum) ' "$schema_mod"; then
+    echo "orbit-store schema/mod.rs must define no fn, struct or enum; move it beside schema/: $schema_mod"
     fail=1
   fi
 done
@@ -2842,8 +2855,10 @@ def cfg_disables_module(index):
 
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
-# widen the crate-root builder set. Braces inside a collected crate-root `use`
-# tree are skipped with the tree; other braces track module/function depth.
+# widen the crate-root builder set, and neither does a `use` token inside a
+# macro invocation such as `stringify!(pub use crate::builder as Name;)`.
+# Braces inside a collected crate-root `use` tree are skipped with the tree;
+# other braces, parentheses and brackets track nesting depth.
 depth = 0
 index = 0
 while index < len(tokens):
@@ -2855,9 +2870,9 @@ while index < len(tokens):
         end = use_tree(index + 1)
         index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
         continue
-    if value == "{":
+    if value in ("{", "(", "["):
         depth += 1
-    elif value == "}":
+    elif value in ("}", ")", "]"):
         depth = max(0, depth - 1)
     index += 1
 # Resolve all root bindings to a fixed point: a later binding can provide an

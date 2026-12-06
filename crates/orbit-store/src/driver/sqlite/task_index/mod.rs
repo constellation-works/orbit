@@ -1,15 +1,18 @@
 //! The task index SQLite database (`tasks/index.sqlite`): its file name, open
-//! path, connection pragmas, read pool and frozen schema steps. The SQL that
-//! reads and writes its rows lives in `crate::repository::task_index`.
+//! path, connection pragmas, read pool, ledger configuration and frozen schema
+//! steps. The SQL that reads and writes its rows lives in
+//! `crate::repository::task_index`.
 
 mod connection;
+pub(crate) mod ledger;
+mod open;
 pub(crate) mod schema;
 
 use std::path::{Path, PathBuf};
 
 pub(crate) use connection::TaskIndexDb;
-pub(crate) use schema::open::HIGH_WATER_UNKNOWN_AUTHORITY;
-pub(crate) use schema::registry_compatibility;
+pub(crate) use ledger::registry_compatibility;
+pub(crate) use open::HIGH_WATER_UNKNOWN_AUTHORITY;
 
 /// File name of the task index database inside `<global_root>/tasks/`.
 pub const FILE_NAME: &str = "index.sqlite";

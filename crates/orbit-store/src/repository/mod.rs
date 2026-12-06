@@ -12,6 +12,8 @@ pub(crate) mod consensus_lease;
 pub(crate) mod crew_memory;
 pub(crate) mod drain_intent;
 pub(crate) mod evolution;
+#[path = "executor_census.rs"]
+pub(crate) mod executor_census_record;
 pub(crate) mod executor_def;
 pub(crate) mod experiment;
 pub(crate) mod friction;
@@ -35,12 +37,15 @@ pub(crate) mod script_grant;
 pub(crate) mod session_log;
 pub(crate) mod skill;
 mod task_artifact;
+pub(crate) mod task_commit_journal;
+pub(crate) mod task_coordination;
 mod task_document;
 mod task_history;
 pub(crate) mod task_index;
 pub(crate) mod task_reservation;
 pub(crate) mod tool;
 
+pub(crate) use executor_census_record::upsert_executor_census_in;
 pub use task_artifact::TaskArtifactRepository;
 pub use task_document::TaskDocumentRepository;
 pub use task_history::TaskHistoryRepository;

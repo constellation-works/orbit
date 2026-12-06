@@ -1,3 +1,16 @@
+//! The durable commit decision behind the task/reservation commit boundary.
+//!
+//! Task bundles are files, the task index is one SQLite database, and
+//! reservations are another. No single technology can publish all three
+//! atomically, so the decision itself is made in one place: a journal row in
+//! the reservation database, flipped from `prepared` to `committed` in the
+//! *same* transaction that inserts the reservation and the dependent
+//! coordination rows. Everything before that transaction is undone on
+//! failure; everything after it is replayed until it lands.
+//!
+//! This module owns only the SQL. The protocol, its file-side apply, and the
+//! serialization boundary live in `boundary::coordination`.
+//!
 //! Prepare, settle and list task commit journal rows.
 
 use orbit_common::OrbitError;
@@ -5,7 +18,9 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::Store;
-use crate::contract::{TaskCommitJournalRecord, TaskCommitJournalState};
+use crate::contract::{
+    TaskCommitJournalRecord, TaskCommitJournalState, TaskReservationReserveResult,
+};
 
 impl Store {
     /// A durable boundary must reopen the same file-backed decision journal.
@@ -32,7 +47,7 @@ impl Store {
     /// died before deciding" from "this process decided and died before
     /// applying". Its own transaction commits, so the row survives the crash
     /// that the next step might not.
-    pub(in crate::boundary) fn prepare_task_commit_journal(
+    pub(crate) fn prepare_task_commit_journal(
         &self,
         journal_id: &str,
         workspace_id: &str,
@@ -60,19 +75,13 @@ impl Store {
     }
 
     /// Mark a committed decision fully applied to the task bundle.
-    pub(in crate::boundary) fn finish_task_commit_journal(
-        &self,
-        journal_id: &str,
-    ) -> Result<(), OrbitError> {
+    pub(crate) fn finish_task_commit_journal(&self, journal_id: &str) -> Result<(), OrbitError> {
         self.settle_task_commit_journal(journal_id, TaskCommitJournalState::Applied, "committed")
     }
 
     /// Mark an undecided intent abandoned after its pre-commit state was
     /// restored.
-    pub(in crate::boundary) fn abort_task_commit_journal(
-        &self,
-        journal_id: &str,
-    ) -> Result<(), OrbitError> {
+    pub(crate) fn abort_task_commit_journal(&self, journal_id: &str) -> Result<(), OrbitError> {
         self.settle_task_commit_journal(journal_id, TaskCommitJournalState::Aborted, "prepared")
     }
 
@@ -178,4 +187,17 @@ impl Store {
             Ok(records)
         })
     }
+}
+
+/// Outcome of the one transaction that decides a commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum JournalCommitOutcome {
+    Committed(Option<TaskReservationReserveResult>),
+    /// Reservation files overlap an active reservation; nothing was written.
+    Conflicted(TaskReservationReserveResult),
+    /// A dependent coordination row already exists under this identity.
+    RowExists {
+        kind: String,
+        row_id: String,
+    },
 }

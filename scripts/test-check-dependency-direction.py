@@ -334,6 +334,22 @@ class RelativeImportTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("orbit-runtime stored must not name builder", result.stdout)
 
+    def test_runtime_stringified_builder_alias_is_not_a_binding(self):
+        # A `use` inside a macro invocation is documentation text, not a
+        # crate-root binding, so its builder alias binds no name.
+        runtime = self.root / "crates/orbit-runtime/src"
+        stringified = "#![doc = stringify!(pub use crate::builder as foundation;)]\n"
+        self.check_files({
+            "lib.rs": stringified + "pub mod builder {}\n"
+                      "pub mod base {\n    pub mod shared {\n        pub struct Value;\n    }\n}\n"
+                      "pub use crate::base::shared as foundation;\npub mod stored;\n",
+            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+        }, rejected=False, base=runtime)
+        # A real crate-root alias of the builder next to the stringified one
+        # is still rejected.
+        self.check_rejected_exact_rows(runtime, [("stored/mod.rs", "pub use crate::foundation::Value;\n", 1)],
+                                       shared={"lib.rs": stringified + "pub use crate::builder as foundation;\n"})
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.

@@ -5,11 +5,12 @@ use orbit_common::{ClaimRefusalKind, OrbitError};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Store;
-use crate::boundary::journal::{JournalCommitOutcome, upsert_executor_census_in};
 use crate::contract::{
     TaskCoordinationRow, TaskReservationReserveParams, TaskReservationReserveResult,
 };
+use crate::repository::executor_census_record::upsert_executor_census_in;
 use crate::repository::friction::{allocate, project_committed_friction};
+use crate::repository::task_commit_journal::JournalCommitOutcome;
 use crate::repository::task_reservation::notices::{self, LeaseOverlapNotice};
 use crate::repository::task_reservation::reserve_files_in_tx;
 
