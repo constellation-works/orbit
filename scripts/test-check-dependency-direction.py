@@ -40,8 +40,10 @@ GUARD_RUNS_LOCK = threading.Lock()
 DEFERRED = None
 # Bounded wait for the runtime fixture compilers, macro-scope and always-active
 # alike (STD-03 §R17, §R22): a stalled rustc must not block the guard assertions
-# or fixture cleanup.
-RUSTC_COMPILE_TIMEOUT_SECONDS = 60
+# or fixture cleanup. The variable lets the deadline regression run a child
+# self-test with a short deadline; leave it unset otherwise.
+RUSTC_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_RUSTC_TIMEOUT_SECONDS"
+RUSTC_COMPILE_TIMEOUT_SECONDS = int(os.environ.get(RUSTC_TIMEOUT_ENV, "60"))
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
@@ -552,13 +554,11 @@ class RelativeImportTests(unittest.TestCase):
             self.assertIn("stored/mod.rs:1:pub use crate::assembly::build;", result.stdout)
             self.assertIn("orbit-runtime stored must not name builder", result.stdout)
 
-    def assert_runtime_compiles(self, files, run=subprocess.run):
+    def assert_runtime_compiles(self, files):
         """Check a runtime fixture compiles in production and test configurations.
 
         The sources go to a scratch directory outside the guard's tree, so the
-        check costs no guard run. Each compile has the fixture deadline. `run`
-        is injectable so a test can script a stalled compiler: the cases share a
-        thread pool, so patching subprocess.run globally would reach them too.
+        check costs no guard run. Each compile has the fixture deadline.
         """
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -569,7 +569,7 @@ class RelativeImportTests(unittest.TestCase):
                 (crate / relative).write_text(source)
             for mode, flags in (("production", ()), ("test", ("--test",))):
                 try:
-                    compiled = run(
+                    compiled = subprocess.run(
                         ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
                          *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
                         capture_output=True, text=True, timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
@@ -665,31 +665,53 @@ class RelativeImportTests(unittest.TestCase):
         })
         self.check_runtime_macro_scope(source, rejected=True)
 
-    def test_runtime_always_active_fixture_compile_is_bounded(self):
-        # Both fixture compiles carry the deadline, and a stalled compiler fails
-        # with a diagnostic once its scratch directory is removed [ORB-33041].
-        source = {"lib.rs": "pub mod stored;\n"}
-        deadlines = []
-
-        def succeed(argv, **kwargs):
-            deadlines.append(kwargs.get("timeout"))
-            return subprocess.CompletedProcess(argv, 0, "", "")
-
-        self.assert_runtime_compiles(source, run=succeed)
-        self.assertEqual(deadlines, [RUSTC_COMPILE_TIMEOUT_SECONDS] * 2)
-
-        compile_dirs = []
-
-        def stall(argv, **kwargs):
-            compile_dirs.append(Path(argv[-1]).parent)
-            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-
-        with self.assertRaisesRegex(
-                self.failureException,
-                rf"runtime fixture compile \(production\) timed out after {RUSTC_COMPILE_TIMEOUT_SECONDS}s"):
-            self.assert_runtime_compiles(source, run=stall)
-        self.assertEqual(len(compile_dirs), 1)
-        self.assertFalse(compile_dirs[0].exists())
+    def test_runtime_fixture_compile_deadline_holds_through_the_cli(self):
+        # An ordinary fixture case, run through this script's CLI with its default
+        # compiler launch, fails with a mode-specific diagnostic and removes its
+        # scratch directory when that mode's rustc stalls [ORB-33041]. The fault
+        # is a fake `rustc` on the child's PATH and a short child-only deadline,
+        # so it cannot reach cases running concurrently here. Dropping a mode's
+        # deadline lets the fake finish its stall and fail without the diagnostic.
+        case = "test_runtime_always_active_module_keeps_base_path_beside_builder_alias"
+        self.assertTrue(hasattr(RelativeImportTests, case), case)
+        fake_bin = self.root / "fake-bin"
+        fake_bin.mkdir()
+        fake = fake_bin / "rustc"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys, time\n"
+            "mode = 'test' if '--test' in sys.argv else 'production'\n"
+            "out = sys.argv[sys.argv.index('-o') + 1]\n"
+            "with open(os.environ['FAKE_RUSTC_LOG'], 'a') as log:\n"
+            "    log.write(f'{mode} {os.path.dirname(out)}\\n')\n"
+            "if mode == os.environ['FAKE_RUSTC_STALL']:\n"
+            "    time.sleep(5)\n"
+            "    sys.exit(1)\n"
+        )
+        fake.chmod(0o755)
+        deadline = 1
+        for stalled, seen in (("production", ["production"]), ("test", ["production", "test"])):
+            with self.subTest(stalled=stalled):
+                log = self.root / f"fake-rustc-{stalled}.log"
+                env = dict(
+                    self.env,
+                    PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                    FAKE_RUSTC_LOG=str(log),
+                    FAKE_RUSTC_STALL=stalled,
+                    **{RUSTC_TIMEOUT_ENV: str(deadline)},
+                )
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).resolve()), f"RelativeImportTests.{case}"],
+                    env=env, capture_output=True, text=True, timeout=120,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(
+                    f"runtime fixture compile ({stalled}) timed out after {deadline}s",
+                    result.stderr)
+                launches = [line.split(" ", 1) for line in log.read_text().splitlines()]
+                self.assertEqual([mode for mode, _ in launches], seen)
+                self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
+                                launches)
 
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
