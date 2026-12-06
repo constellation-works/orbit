@@ -2853,6 +2853,19 @@ def cfg_disables_module(index):
     return False
 
 
+# Recognize the simple item-forwarding macro form without treating arbitrary
+# macro arguments as exports. In particular, `stringify!` does not emit items.
+item_macros = set()
+for cursor in range(len(tokens) - 17):
+    head = tokens[cursor:cursor + 7]
+    if head[:2] != ["macro_rules", "!"] or head[3:6] != ["{", "(", "$"]:
+        continue
+    name, variable = head[2], head[6]
+    if tokens[cursor + 7:cursor + 18] == [
+        ":", "item", ")", "=", ">", "{", "$", variable, "}", ";", "}",
+    ]:
+        item_macros.add(name)
+
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
 # widen the crate-root builder set, and neither does a `use` token inside a
@@ -2861,8 +2874,26 @@ def cfg_disables_module(index):
 # other braces, parentheses and brackets track nesting depth.
 depth = 0
 index = 0
+forwarded_end = None
 while index < len(tokens):
     value = tokens[index]
+    if (depth == 0 and value in item_macros and index + 2 < len(tokens)
+            and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
+        opening = tokens[index + 2]
+        closing = {"(": ")", "[": "]", "{": "}"}[opening]
+        nesting = 1
+        end = index + 3
+        while end < len(tokens) and nesting:
+            nesting += (tokens[end] == opening) - (tokens[end] == closing)
+            end += 1
+        if nesting == 0:
+            forwarded_end = end - 1
+            index += 3
+            continue
+    if index == forwarded_end:
+        forwarded_end = None
+        index += 1
+        continue
     if (value == "mod" and depth == 0 and index + 1 < len(tokens)
             and not cfg_disables_module(index)):
         root_modules.add(tokens[index + 1].removeprefix("r#"))
