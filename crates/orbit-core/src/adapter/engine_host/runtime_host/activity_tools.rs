@@ -2,7 +2,7 @@ use orbit_engine::{DispatchError, ResolvedActivityTools};
 use orbit_tools::{ActivityBinding, FsAuditLogger, ReservationOwnerContext, ToolContext};
 use orbit_types::policy::UNRESTRICTED_FS_PROFILE;
 use orbit_types::task::{ReservationOwnerMetadata, Task};
-use orbit_types::tool::{ToolSessionContext, tool_requirement_name};
+use orbit_types::tool::{ToolSessionContext, tool_family_of_operation, tool_requirement_name};
 use orbit_types::workflow::{ActivityToolDenyPolicy, tool_allowed, tools_allowed_by_disallow_list};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -112,8 +112,11 @@ pub(super) fn resolve_activity_tools(
 ///
 /// For `agent_implement` only, an operator's `granted_tools` lift their exact
 /// disallow entries first, so the callable set is the baseline plus required
-/// plus granted names. A lift is list membership only: the tool still passes
-/// its capability, process, coordination and claimed-mode checks at call time.
+/// plus granted names. A live resident cycle's rights likewise lift the exact
+/// entries naming the actions they reach ([`resident_deny_lifts`]). A lift is
+/// list membership only: the tool still passes its capability, process,
+/// coordination and claimed-mode checks, and a cycle's call its guard, at
+/// call time.
 pub(super) fn resolve_activity_tool_denials(
     runtime: &OrbitRuntime,
     run_id: Option<&str>,
@@ -122,11 +125,17 @@ pub(super) fn resolve_activity_tool_denials(
     disallow_list: &[String],
 ) -> Result<ResolvedActivityTools, DispatchError> {
     let tasks = load_tasks(runtime, task_ids)?;
-    let grants = if activity == IMPLEMENTING_ACTIVITY {
+    let mut grants = if activity == IMPLEMENTING_ACTIVITY {
         resolve_granted_deny_lifts(runtime, &tasks, activity, disallow_list)?
     } else {
         GrantedDenyLifts::default()
     };
+    let resident_tools = run_id.map_or_else(Vec::new, |run_id| {
+        resident::resident_cycle_granted_tools(runtime, run_id, activity)
+    });
+    grants
+        .lifted
+        .extend(resident_deny_lifts(&resident_tools, disallow_list));
     let deny_policy = ActivityToolDenyPolicy {
         activity: activity.to_string(),
         disallow_list: disallow_list
@@ -172,11 +181,23 @@ pub(super) fn resolve_activity_tool_denials(
             .into_iter()
             .filter(|tool| !suppressed_tools.contains(tool))
             .collect(),
-        resident_tools: run_id.map_or_else(Vec::new, |run_id| {
-            resident::resident_cycle_granted_tools(runtime, run_id, activity)
-        }),
+        resident_tools,
         suppressed_tools,
     })
+}
+
+/// The disallow entries a live resident cycle's rights lift: exactly the
+/// `family:action` entry naming an operation one of its rights reaches, such
+/// as `orbit.auto_task:add` for `orbit.auto_task.add`. A bare family or a
+/// wildcard entry is never lifted, so every other action it covers stays
+/// denied, and a cycle without the right lifts nothing.
+fn resident_deny_lifts(resident_tools: &[String], disallow_list: &[String]) -> Vec<String> {
+    resident_tools
+        .iter()
+        .filter_map(|tool| tool_family_of_operation(tool))
+        .map(|(family, action)| family.qualified_action(action.action))
+        .filter(|entry| disallow_list.contains(entry))
+        .collect()
 }
 
 /// The crew memory agent tools these tasks' run in `activity` must not

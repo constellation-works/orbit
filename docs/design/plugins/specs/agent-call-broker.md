@@ -544,7 +544,7 @@ service side regardless.
   call's input `workspace` as their target, resolved by `resident_write_workspace`
   (`crates/orbit-core/src/app/resident/guard.rs`). A call that names no workspace stays in
   the run's own workspace. The broker still verifies that `cwd` lies inside the run's worktree.
-  Recovery requires `recover`, invocation and cancellation require `jobs`, a configuration write requires `config`, and auto-task definition add/update requires `auto_task`. Both auto-task operations default to `leader_approval`; their approval releases a definition write, not an immediate task mint. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
+  Recovery requires `recover`, invocation and cancellation require `jobs`, a configuration write requires `config`, and auto-task definition add/update requires `auto_task`. Both auto-task operations default to `leader_approval`. Approval only records the authorization: the resident must then repeat the same call with the same input while that approval is valid (six hours, or less if the requesting shift ends), and that repeat writes the definition. Neither operation mints a task. These tools reach this routing step only when the cycle activity's tool policy admits them. A named workspace
   must resolve to one local owner workspace the grant covers on this host. One it
   does not cover is refused with a `resident_scope_refused` message. That message reaches the
   agent as `plugin_broker_refused`, because every `PolicyDenied` maps to that code

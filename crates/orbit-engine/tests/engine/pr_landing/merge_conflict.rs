@@ -7,6 +7,7 @@
 //! merge-in-progress rows keep theirs in `base_race_fresh_gates` and
 //! `merge_in_progress_contracts`. Those requests now also carry the conflict
 //! opt-in.
+
 use super::*;
 
 const CONFLICT: &str = "gh: Pull Request has merge conflicts (HTTP 405)";

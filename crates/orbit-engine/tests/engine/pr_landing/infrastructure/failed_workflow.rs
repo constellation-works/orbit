@@ -1,4 +1,5 @@
 //! A malformed candidate workflow fails before the forge creates checks.
+
 use super::*;
 
 #[test]

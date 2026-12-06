@@ -5,6 +5,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
 use orbit_common::governance::authorization::INPUT_DEPENDENT_OPERATION_FLOORS;
 use orbit_tools::ToolContext;
+use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -113,8 +114,25 @@ impl RuntimeKernel {
                 capability_enforcement,
             )?;
         }
-        // Input-dependent floors, refused (never stripped) for a caller
-        // without the operation.
+        self.authorize_input_floors(
+            name,
+            input,
+            &tool_context.session_context,
+            capability_enforcement,
+        )
+    }
+
+    /// Input-dependent floors, refused (never stripped) for a caller without
+    /// the operation. A route that runs a tool without the registry's
+    /// admission, such as a resident cycle's brokered host-side action, still
+    /// applies them.
+    pub fn authorize_input_floors(
+        &self,
+        name: &str,
+        input: &Value,
+        session_context: &ToolSessionContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<(), OrbitError> {
         for floor in INPUT_DEPENDENT_OPERATION_FLOORS
             .iter()
             .filter(|floor| floor.applies(name, input))
@@ -127,7 +145,7 @@ impl RuntimeKernel {
             authorize(
                 self,
                 floor.operation,
-                &tool_context.session_context,
+                session_context,
                 capability_enforcement,
             )
             .map_err(|error| match (error, floor.remedy) {

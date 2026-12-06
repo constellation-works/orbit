@@ -10,6 +10,7 @@
 //! provider refuses because the base moved (HTTP 405) was never applied, so
 //! the run resolves its intent as unmerged and asks again on fresh evidence,
 //! up to the same attempt ceiling `pr_complete` uses.
+
 #[path = "quota.rs"]
 mod quota;
 
@@ -21,18 +22,27 @@ use super::absent_context::{AcceptedLanding, NEW, accepted_landing, setup};
 use super::*;
 
 const TLS: &str = "Post \"https://api.github.com/graphql\": net/http: TLS handshake timeout";
+
 const RESET: &str = "Get \"https://api.github.com/repos/orbit/test/pulls/42\": read tcp \
                      10.0.0.2:51234->140.82.112.6:443: read: connection reset by peer";
+
 const BAD_CREDENTIALS: &str = "gh: Bad credentials (HTTP 401)";
+
 /// `gh` on a host with no route to GitHub: the GraphQL dial never connects.
 const UNREACHABLE: &str = "Post \"https://api.github.com/graphql\": dial tcp 172.182.252.137:443: connect: network is unreachable";
+
 /// Only the PR status read carries this field list.
 const STATUS_READ: &str = "--json number,state,isDraft";
+
 const REQUIRED_READ: &str = "isRequired(pullRequestNumber";
+
 const MERGE_WRITE: &str = "pulls/42/merge";
+
 const INTENT: &str = "accepted-fixture:42";
+
 /// The intent id of the second merge request after one base-modified refusal.
 const RETRY_INTENT: &str = "accepted-fixture:42:2";
+
 const BASE_MODIFIED_405: &str =
     "gh: Base branch was modified. Review and try the merge again. (HTTP 405)";
 
