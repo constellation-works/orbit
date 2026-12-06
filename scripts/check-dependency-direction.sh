@@ -374,7 +374,7 @@ contracts_higher="${app_modules/|pull_drain/}"
 # local path, while one more `super` there names `application::tag_instructions`.
 # With `$5` set to `include-tests`, also scan sibling test modules.
 super_chains_into() {
-  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" <<'PY'
+  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}" <<'PY'
 import pathlib
 import re
 import sys
@@ -383,6 +383,7 @@ app = pathlib.Path(sys.argv[1])
 module = sys.argv[2]
 upper = set(sys.argv[3].split("|"))
 crate_root = sys.argv[4] == "crate-root"
+module_value_collisions = set(sys.argv[7].split("|")) - {""}
 climb_target = [] if crate_root else [app.name]
 path_starts = ("super", "crate")
 token = re.compile(
@@ -1375,6 +1376,12 @@ for path in paths:
                          and resolved[:depth] == climb_target
                          and len(resolved) > depth
                          and resolved[depth] in upper)
+            if named and crate_root:
+                # A further path segment resolves in the type namespace, where
+                # the declared module wins over a same-named value alias.
+                root_path = absolute if segments[0] == "crate" else resolved
+                if len(root_path) > 1 and root_path[0] in module_value_collisions:
+                    named = False
             if named:
                 number = source.count("\n", 0, start) + 1
                 print(f"{path}:{number}:{source.splitlines()[number - 1]}")
@@ -2723,7 +2730,7 @@ fi
 # another layer owns, such as `base::binding`, stays legal. A glob re-export
 # of the builder cannot be enumerated and fails the guard.
 if [[ -f "$runtime_src/lib.rs" ]]; then
-  runtime_builder_names="$(python3 - "$runtime_src/lib.rs" <<'PY'
+  runtime_builder_info="$(python3 - "$runtime_src/lib.rs" <<'PY'
 import pathlib, re, sys
 source = pathlib.Path(sys.argv[1]).read_text()
 # Expand each use tree with its prefix, preserving the bound name of aliases.
@@ -2825,16 +2832,18 @@ while True:
                 names.add(bound)
     if len(names) == previous:
         break
-print("|".join(sorted(names)))
+print("|".join(sorted(names)) + ":" + "|".join(sorted((names & root_modules) - {"builder"})))
 PY
 )" || {
     echo "orbit-runtime lib.rs must not glob re-export builder: name each item so lower layers cannot reach it"
     fail=1
-    runtime_builder_names=builder
+    runtime_builder_info=builder:
   }
 else
-  runtime_builder_names=builder
+  runtime_builder_info=builder:
 fi
+runtime_builder_names="${runtime_builder_info%%:*}"
+runtime_builder_module_collisions="${runtime_builder_info#*:}"
 
 # Inherent methods can hide upward edges from module-path scans. Check
 # accessor dispatch as well as the composition-only builder module.
@@ -2844,7 +2853,7 @@ for layer in base stored host; do
     stored) forbidden_accessors='host|host_mut|run|run_mut|task_pr_forge' ;;
     host) forbidden_accessors='run|run_mut' ;;
   esac
-  if ! super_chains_into "$runtime_src" "$layer" "$runtime_builder_names" crate-root include-tests; then
+  if ! super_chains_into "$runtime_src" "$layer" "$runtime_builder_names" crate-root include-tests "" "$runtime_builder_module_collisions"; then
     echo "orbit-runtime ${layer} must not name builder or its crate-root re-exports"
     fail=1
   fi
