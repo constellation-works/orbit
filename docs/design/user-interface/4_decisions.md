@@ -4,7 +4,7 @@ type: design
 title: "User Interface — Decisions"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-11-27
+updated_date: 2026-12-05
 last_validated: 2026-10-28
 status: Draft
 feature: user-interface
@@ -282,6 +282,36 @@ its current option instead of its longest option.
 - Cost: the task detail's lever positions can move when its selected crew
   changes.
 
+## Phone Scope Selects Keep Their 30px Frame
+
+**Recorded:** 2026-12-05 · [ORB-32772]
+
+### Context
+
+The compact viewports spec draws the host and workspace selects at 34px with a
+44px touch target, level with the header's icon buttons. Before [ORB-32772], the
+phone selects rendered 44px tall. That change gave both selects the compact 30px
+topbar size at phone width and removed their touch band.
+
+### Decision
+
+At phone width the host and workspace selects are 30px tall, and their frame and
+hit box are both 30px. This is a scoped exception to STD-07@20 §R6, which requires
+peer controls to match in rendered height: the selects are shorter than the icon
+buttons beside them. The search and New task buttons keep their 34px frames and
+44px targets. The shipped rule's comment records that the operator chose the
+consistent compact sizing knowing it brings back iOS Safari's focus zoom, which
+applies to text set below 16px.
+
+### Consequences
+
+- The header has two control heights: 30px for the selects and 34px for the
+  buttons, so the selects no longer share the buttons' height.
+- The selects keep the compact topbar size, and their hit box is the drawn frame.
+- Cost: iOS Safari zooms the page when a phone scope select takes focus. The
+  compact viewports spec records this trade-off under Concerns and Honest
+  Limitations.
+
 ## Task References
 
 - [T20260427-29] — introduced the Canon Refined UI direction.
@@ -303,5 +333,6 @@ its current option instead of its longest option.
 - [ORB-15355] — replaced Audit › Policy with the Codebase analytics view.
 - [ORB-20662] — removed the Health rail denial badge; the count stays on the audit summary and Events.
 - [ORB-29240] — made the task detail crew pill follow its selected crew name.
+- [ORB-32772] — sized the phone scope selects at 30px and recorded the iOS focus-zoom trade-off.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

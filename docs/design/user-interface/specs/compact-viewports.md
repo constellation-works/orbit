@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Compact Viewports"
 tags: ["user-interface"]
-last_validated: 2026-11-27
+last_validated: 2026-12-05
 ---
 
 # Spec: Compact Viewports
@@ -102,10 +102,13 @@ provider usage, spacer, search, New task, Notify.
   search becomes an icon button.
 - **Small.** All five steps apply and Notify is not shown. Background-tab notifications are
   a desktop use; the phone gets no replacement. The row is 48px: mark, host, workspace,
-  search, New task. The host and workspace selects and the icon buttons are drawn 34px tall
-  (icon buttons 34px wide), one height across the row, with about 6px above and below. Each keeps a
-  44px-tall touch target that overhangs that space without adding any (STD-07 R6, R40). New
-  task shows on Tasks only, as today.
+  search, New task. The search and New task icon buttons are drawn 34px tall (34px wide),
+  with about 6px above and below. Each keeps a 44px-tall touch target that overhangs that space
+  without adding any (STD-07 R6, R40). The host and workspace selects are drawn 30px tall with no
+  touch band: their frame and hit box are both 30px, the compact topbar size. Their rendered
+  height is shorter than the buttons beside them, a departure from STD-07 R6 recorded in
+  [4_decisions.md](../4_decisions.md#phone-scope-selects-keep-their-30px-frame) and covered
+  under Concerns and Honest Limitations. New task shows on Tasks only, as today.
 - **Search at small.** The icon opens the search field over the header row, with an `esc`
   button at its right (R44). It does not push the page (R5). Results use today's popover.
 
@@ -268,6 +271,11 @@ Drawn with the dashboard's tokens and a mock-only stylesheet
   from about 1170px. This spec does not move that breakpoint.
 - **Only the shell and Tasks are designed.** Other destinations get the new header, rail
   and bar, and keep their own content layouts and breakpoints.
+- **Phone scope selects sit below iOS Safari's focus-zoom size.** At small the host and
+  workspace selects are 30px tall, and their text is set below 16px (the workspace select uses
+  `--text-sm`, 12px). iOS Safari zooms the page when such a control takes focus. The shipped
+  rule records that the operator chose the consistent compact sizing knowing it brings back
+  that zoom, so the trade-off is accepted.
 
 ## Decided at Approval
 
