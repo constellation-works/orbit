@@ -2392,6 +2392,40 @@ class RelativeImportTests(unittest.TestCase):
             ("driver/file/probe.rs", "use super::super::super::contract::Probe;\n"),
         ], rejected=False, base=store)
 
+    def test_lower_store_layers_cannot_import_claim_rules(self):
+        # [ORB-33084] Contract, both drivers and the repositories sit below the
+        # claim rules, so a `crate::claim` import there is an upward edge, direct,
+        # grouped or through `super::`. The boundary keeps its temporary edge
+        # into claim, and claim may reach the boundary, the legal downward
+        # direction.
+        store = self.root / "crates/orbit-store/src"
+        self.check_rows([
+            ("contract/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("driver/file/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("driver/sqlite/probe.rs", "use crate::{Other, claim::TaskCoordination};\n"),
+            ("repository/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("repository/task_bundle/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("repository/tests/probe.rs", "use crate::claim::TaskCoordination;\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("contract/super_probe.rs", "use super::super::claim::Probe;\n"),
+            ("driver/file/super_probe.rs", "use super::super::super::claim::Probe;\n"),
+            ("driver/sqlite/super_probe.rs", "use super::super::super::claim::Probe;\n"),
+            ("repository/super_probe.rs", "use super::super::claim::Probe;\n"),
+            ("repository/task_bundle/super_probe.rs", "use super::super::super::claim::Probe;\n"),
+        ], rejected=True, base=store)
+        self.check_rows([
+            ("driver/file/probe.rs", "use crate::contract::Probe;\n"),
+            ("driver/sqlite/probe.rs", "use crate::contract::Probe;\n"),
+            ("repository/probe.rs", "use crate::driver::sqlite::Probe;\n"),
+            ("repository/task_bundle/probe.rs", "use crate::contract::Probe;\n"),
+            ("boundary/probe.rs", "use crate::claim::TaskCoordination;\n"),
+            ("claim/probe.rs", "use crate::boundary::TaskCommitBoundary;\n"),
+        ], rejected=False, base=store)
+        self.check_rows([
+            ("claim/probe.rs", "use crate::task::Probe;\n"),
+        ], rejected=True, base=store)
+
     def test_inline_module_super_resolves_at_its_lexical_depth(self):
         # [ORB-26522] `mod nested` in a file directly under application adds
         # one module. Two `super` segments there name application::adapter,

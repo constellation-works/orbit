@@ -2248,19 +2248,21 @@ fi
 # rules sit above the boundary, the task store above both, and repositories
 # below all three.
 store_src="$repo_root/crates/orbit-store/src"
-if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
+# [ORB-33084] Contract, both drivers and the repositories sit below the claim
+# rules, so none of them may name `crate::claim`.
+if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary|crate::claim' named-path ||
   dependency_matches -n '\brusqlite\b' \
     "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
   echo "orbit-store contract must not import persistence implementations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|crate::Store|crate::StoreTx' named-path; then
+if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|crate::claim|crate::Store|crate::StoreTx' named-path; then
   echo "orbit-store file driver must not import SQLite, repositories, migrations, or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::migrate|crate::boundary' named-path; then
+if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::migrate|crate::boundary|crate::claim' named-path; then
   echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, or the task boundary"
   fail=1
 fi
@@ -2270,8 +2272,12 @@ if ! super_chains_into "$store_src" repository 'crate::boundary|crate::claim|cra
   fail=1
 fi
 
-if ! super_chains_into "$store_src" boundary 'crate::claim|crate::task|crate::migrate' named-path include-tests; then
-  echo "orbit-store boundary must not import claim rules, the task store or migrations"
+# The claim rules sit above the commit protocol. `boundary` may still import
+# `claim` until the rules stop being methods of `TaskCommitBoundary` (slice 6 of
+# docs/design/architecture-restructure/specs/store-boundary.md); that rule joins
+# the one above then.
+if ! super_chains_into "$store_src" boundary 'crate::task|crate::migrate' named-path include-tests; then
+  echo "orbit-store boundary must not import the task store or migrations"
   fail=1
 fi
 
@@ -2280,7 +2286,7 @@ if ! super_chains_into "$store_src" claim 'crate::task|crate::migrate' named-pat
   fail=1
 fi
 
-if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate' named-path include-tests; then
+if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate|crate::claim' named-path include-tests; then
   echo "orbit-store task bundle repository must not import the task boundary or migrations"
   fail=1
 fi
