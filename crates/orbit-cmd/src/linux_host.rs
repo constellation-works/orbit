@@ -126,7 +126,7 @@ struct RealHost<'a> {
 impl<'a> RealHost<'a> {
     fn new(env: &'a Env, can_prompt: bool) -> Result<Self, OrbitError> {
         let probe_user = intended_probe_user(
-            unsafe { libc::geteuid() },
+            effective_uid(),
             env.sudo_uid().and_then(OsStr::to_str),
             env.sudo_gid().and_then(OsStr::to_str),
         )?;
@@ -192,7 +192,7 @@ impl Host for RealHost<'_> {
         if self.authorized {
             return Ok(());
         }
-        if unsafe { libc::geteuid() } == 0 {
+        if effective_uid() == 0 {
             self.authorized = true;
             return Ok(());
         }
@@ -243,7 +243,7 @@ impl Host for RealHost<'_> {
                 "privileged Linux setup command was not authorized".to_string(),
             ));
         }
-        let is_root = unsafe { libc::geteuid() } == 0;
+        let is_root = effective_uid() == 0;
         let mut command = if is_root {
             Command::new(path)
         } else {
@@ -288,6 +288,13 @@ impl Host for RealHost<'_> {
             Err(error) => Err(OrbitError::Execution(format!("read {path}: {error}"))),
         }
     }
+}
+
+/// Effective UID of the current process, used to detect a root execution
+/// context before privileged preparation.
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
 }
 
 fn os_release_value(release: &str, key: &str) -> Option<String> {
