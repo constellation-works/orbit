@@ -439,30 +439,39 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // Refuse by checkout path: the printed teardown must read back as that
-    // path in one argument, though the path holds a space.
+    // Refuse by checkout path and by the original name: each refusal must
+    // print the name-restoring init and read its teardown back as the selector
+    // in one argument, though both hold spaces.
     let checkout = kept_repo.canonicalize().expect("kept checkout");
     let checkout_arg = checkout.to_str().expect("utf-8 checkout");
-    let refused = run_orbit_as_operator(
-        &kept_repo,
-        &home,
-        &["workspace", "teardown", checkout_arg, "--confirm"],
-    )
-    .failure();
-    let refused_stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
-    assert_eq!(
-        printed_orbit_args(&refused_stderr, "workspace teardown"),
-        ["workspace", "teardown", checkout_arg, "--confirm"],
-        "refused teardown must print the checkout path as one argument: {refused_stderr}"
-    );
+    let expected_init = ["workspace", "init", "--name", name];
+    let mut refusal_text = String::new();
+    for selector in [checkout_arg, name] {
+        let refused = run_orbit_as_operator(
+            &kept_repo,
+            &home,
+            &["workspace", "teardown", selector, "--confirm"],
+        )
+        .failure();
+        let stderr = String::from_utf8_lossy(&refused.get_output().stderr).into_owned();
+        assert_eq!(
+            printed_orbit_args(&stderr, "workspace init"),
+            expected_init,
+            "refused teardown by {selector:?} must print the original name, not its slug: {stderr}"
+        );
+        assert_eq!(
+            printed_orbit_args(&stderr, "workspace teardown"),
+            ["workspace", "teardown", selector, "--confirm"],
+            "refused teardown must print the selector as one argument: {stderr}"
+        );
+        refusal_text = stderr;
+    }
     assert!(
         bundle.is_dir(),
         "refused teardown must keep the task bundle"
     );
 
-    // Each removal-printed command must read back as the literal name in one argument.
-    let expected_init = ["workspace", "init", "--name", name];
-    let expected_teardown = ["workspace", "teardown", name, "--confirm"];
+    // The removal prints the same route.
     assert_eq!(
         printed_orbit_args(&removal_text, "workspace init"),
         expected_init,
@@ -470,15 +479,16 @@ fn workspace_remove_recovery_route_round_trips_a_name_with_whitespace_and_metach
     );
     assert_eq!(
         printed_orbit_args(&removal_text, "workspace teardown"),
-        expected_teardown,
+        ["workspace", "teardown", name, "--confirm"],
         "removal must print a teardown command for the name: {removal_text}"
     );
 
-    // Follow the removal's printed route verbatim: re-register, then teardown.
-    let init_args = printed_orbit_args(&removal_text, "workspace init");
+    // Follow the last refusal's printed route verbatim: re-register, then
+    // teardown, the latter by the original name.
+    let init_args = printed_orbit_args(&refusal_text, "workspace init");
     let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
     run_orbit(&kept_repo, &home, &init_args).success();
-    let teardown_args = printed_orbit_args(&removal_text, "workspace teardown");
+    let teardown_args = printed_orbit_args(&refusal_text, "workspace teardown");
     let teardown_args: Vec<&str> = teardown_args.iter().map(String::as_str).collect();
     run_orbit_as_operator(&kept_repo, &home, &teardown_args).success();
     assert!(
