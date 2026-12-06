@@ -2247,40 +2247,44 @@ fi
 # isolated; task writes across drivers belong to the commit boundary; the claim
 # rules sit above the boundary, the task store above both, and repositories
 # below all three.
+# lib.rs also re-exports the task store and the boundary types at the crate
+# root, so each ban names the root spelling as well as the owning module.
 store_src="$repo_root/crates/orbit-store/src"
-if ! super_chains_into "$store_src" contract 'crate::driver|crate::repository|crate::migrate|crate::boundary' named-path ||
+store_task_names='crate::task|crate::TaskV2Store|crate::CoordinatedWorkspaceBackends|crate::TaskArtifactRepository|crate::TaskDocumentRepository|crate::TaskHistoryRepository|crate::TaskReservationRepository|crate::WorkspaceTaskBackends'
+store_boundary_names='crate::boundary|crate::TaskCommitBoundary|crate::TaskCoordination|crate::AdmissionCall|crate::admission_refusal'
+if ! super_chains_into "$store_src" contract "crate::driver|crate::repository|crate::migrate|${store_boundary_names}|${store_task_names}" named-path ||
   dependency_matches -n '\brusqlite\b' \
     "$store_src/contract" -g '*.rs' -g '!**/tests/**'; then
-  echo "orbit-store contract must not import persistence implementations"
+  echo "orbit-store contract must not import persistence implementations, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/file 'crate::driver::sqlite|crate::repository|crate::migrate|crate::boundary|crate::Store|crate::StoreTx' named-path; then
-  echo "orbit-store file driver must not import SQLite, repositories, migrations, or the task boundary"
+if ! super_chains_into "$store_src" driver/file "crate::driver::sqlite|crate::repository|crate::migrate|crate::Store|crate::StoreTx|${store_boundary_names}|${store_task_names}" named-path; then
+  echo "orbit-store file driver must not import SQLite, repositories, migrations, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::repository|crate::migrate|crate::boundary' named-path; then
-  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, or the task boundary"
+if ! super_chains_into "$store_src" driver/sqlite "crate::driver::file|crate::repository|crate::migrate|${store_boundary_names}|${store_task_names}" named-path; then
+  echo "orbit-store SQLite driver must not import file drivers, repositories, migrations, the task store or the task boundary"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" repository 'crate::boundary|crate::claim|crate::task|crate::migrate' named-path include-tests; then
+if ! super_chains_into "$store_src" repository "crate::claim|crate::migrate|${store_boundary_names}|${store_task_names}" named-path include-tests; then
   echo "orbit-store repository must not import the task boundary, claim rules, the task store or migrations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" boundary 'crate::claim|crate::task|crate::migrate' named-path include-tests; then
+if ! super_chains_into "$store_src" boundary "crate::claim|crate::migrate|${store_task_names}" named-path include-tests; then
   echo "orbit-store boundary must not import claim rules, the task store or migrations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" claim 'crate::task|crate::migrate' named-path include-tests; then
+if ! super_chains_into "$store_src" claim "crate::migrate|${store_task_names}" named-path include-tests; then
   echo "orbit-store claim rules must not import the task store or migrations"
   fail=1
 fi
 
-if ! super_chains_into "$store_src" repository/task_bundle 'crate::boundary|crate::migrate' named-path include-tests; then
+if ! super_chains_into "$store_src" repository/task_bundle "crate::migrate|${store_boundary_names}" named-path include-tests; then
   echo "orbit-store task bundle repository must not import the task boundary or migrations"
   fail=1
 fi
