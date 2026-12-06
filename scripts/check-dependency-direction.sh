@@ -2271,17 +2271,16 @@ if ! super_chains_into "$store_src" driver/sqlite 'crate::driver::file|crate::re
   fail=1
 fi
 
-if ! super_chains_into "$store_src" repository 'crate::boundary|crate::claim|crate::task|crate::migrate' named-path include-tests; then
+# The claim unit's crate-root re-exports (`pub use claim::{…}` in lib.rs) are the
+# same edge as `crate::claim`.
+store_claim_names='crate::claim|crate::AdmissionCall|crate::TaskCoordination|crate::admission_refusal'
+if ! super_chains_into "$store_src" repository "crate::boundary|${store_claim_names}|crate::task|crate::migrate" named-path include-tests; then
   echo "orbit-store repository must not import the task boundary, claim rules, the task store or migrations"
   fail=1
 fi
 
-# The claim rules sit above the commit protocol. `boundary` may still import
-# `claim` until the rules stop being methods of `TaskCommitBoundary` (slice 6 of
-# docs/design/architecture-restructure/specs/store-boundary.md); that rule joins
-# the one above then.
-if ! super_chains_into "$store_src" boundary 'crate::task|crate::migrate' named-path include-tests; then
-  echo "orbit-store boundary must not import the task store or migrations"
+if ! super_chains_into "$store_src" boundary "${store_claim_names}|crate::task|crate::migrate" named-path include-tests; then
+  echo "orbit-store boundary must not import claim rules, the task store or migrations"
   fail=1
 fi
 
