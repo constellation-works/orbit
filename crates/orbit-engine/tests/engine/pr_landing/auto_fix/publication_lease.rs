@@ -128,6 +128,91 @@ fn check_repair_publication_keeps_its_preserved_refusals() {
     );
 }
 
+/// The run adopted D, published P, recorded the accepted repair P→R on the
+/// same PR and branch, and then committed a validated second check repair on R.
+fn second_repair_on_recorded_head(
+    row: &std::path::Path,
+    case: &str,
+) -> (Fixture, DeliveryHost, String) {
+    let (fx, host) = auto_fix_resume_fixture(row);
+    bind_adopted_head(&fx, &host, &fx.base_sha);
+    record_push(&host, RUN_ID, BRANCH, &fx.candidate);
+    let first = fx.commit("repair.txt", "repair\n");
+    git(&fx.repo, &["push", "origin", BRANCH]);
+    let (pr, from, run) = match case {
+        "wrong_pr" => ("99", fx.candidate.as_str(), RUN_ID),
+        "discontinued" => (PR_NUMBER, fx.base_sha.as_str(), RUN_ID),
+        "foreign_run" => (PR_NUMBER, fx.candidate.as_str(), "jrun-foreign"),
+        _ => (PR_NUMBER, fx.candidate.as_str(), RUN_ID),
+    };
+    seed_auto_fix_history(
+        &host,
+        PR_AUTO_FIX_PUSHED_EVENT,
+        &PrAutoFixPush {
+            pr_number: pr.into(),
+            from_head_sha: from.into(),
+            to_head_sha: first.clone(),
+            blocker: PrAutoFixBlocker::FailedChecks,
+            run_id: run.into(),
+        },
+    );
+    seed_attempt(&host, &first, PrAutoFixBlocker::FailedChecks, 2, RUN_ID);
+    if case == "no_publication" {
+        host.run_states.lock().unwrap().clear();
+    }
+    fs::write(fx.repo.join("repair2.txt"), "repair two\n").unwrap();
+    git(&fx.repo, &["add", "repair2.txt"]);
+    git(&fx.repo, &["commit", "-m", "second check repair"]);
+    let second = fx.head();
+    host.require_commands(&["test -f repair2.txt"]);
+    fx.script_checks(&["success"]);
+    (fx, host, second)
+}
+
+#[test]
+fn second_check_repair_publishes_over_the_recorded_repair_head() {
+    auto_fix_table(
+        "auto_fix::publication_lease::second_check_repair_publishes_over_the_recorded_repair_head",
+        "chained",
+        |case, row| {
+            let (fx, host, second) = second_repair_on_recorded_head(row, case);
+            let first = fx.remote_tip(BRANCH);
+            action(&host, "pr_complete", &auto_fix_input(&fx)).expect(case);
+            assert_eq!(fx.remote_tip(BRANCH), second, "{case}");
+            let pushes = repair_pushes(&host);
+            assert_eq!(pushes.len(), 2, "{case}");
+            assert_eq!(pushes[1].from_head_sha, first, "{case}");
+            assert_eq!(pushes[1].to_head_sha, second, "{case}");
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
+#[test]
+fn second_check_repair_refuses_an_unauthenticated_publication_history() {
+    auto_fix_table(
+        "auto_fix::publication_lease::second_check_repair_refuses_an_unauthenticated_publication_history",
+        "no_publication wrong_pr discontinued foreign_run",
+        |case, row| {
+            let (fx, host, _) = second_repair_on_recorded_head(row, case);
+            let remote_before = fx.remote_tip(BRANCH);
+            let error = action(&host, "pr_complete", &auto_fix_input(&fx)).expect_err(case);
+            if case == "no_publication" {
+                assert_lease_refused(&error, case);
+            } else {
+                // The unauthenticated record never advances the pinned head,
+                // so completion stops before it publishes over the moved one.
+                assert!(error.to_string().contains("moved away"), "{case}: {error}");
+            }
+            assert_eq!(fx.remote_tip(BRANCH), remote_before, "{case}");
+            // Only the seeded record exists; the refused repair added none.
+            let seeded = usize::from(case != "wrong_pr");
+            assert_eq!(repair_pushes(&host).len(), seeded, "{case}");
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
+}
+
 /// An explicit lease still has to name this run's recorded publication, and
 /// a branch that moved past it loses the lease.
 #[test]

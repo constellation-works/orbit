@@ -6,8 +6,9 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::super::super::super::input::input_string_field;
-use super::{ledger, verdict};
+use super::verdict;
 use crate::context::{PrAutoFixAdmission, PrAutoFixRequest, ReviewGate, RunLifecycle};
+use crate::executor::automation::vcs::retry_lineage::repair_ledger_runs;
 
 /// What an auto-fix run may do, read once per completion step.
 pub(in crate::executor::automation::vcs::pr) struct AutoFix {
@@ -32,7 +33,7 @@ impl AutoFix {
             return Ok(None);
         }
         let run_id = input_string_field(input, "run_id").unwrap_or_else(|| batch_id.to_string());
-        let ledger_runs = ledger::repair_ledger_runs(host, &run_id)?;
+        let ledger_runs = repair_ledger_runs(host, &run_id)?;
         Ok(Some(Self {
             run_id,
             ledger_runs,
