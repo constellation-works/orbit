@@ -32,7 +32,7 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
     }
     let fx = fixture();
     let task = fx.task("Watched task");
-    let cases: [(&[&str], &[&str]); 7] = [
+    let cases: [(&[&str], &[&str]); 8] = [
         (&["promote", "plugin_upgrade"], &[]),
         (&["dispatch"], &["orbit.task.recover", "orbit.workflow"]),
         (&["merge"], &["orbit.workflow"]),
@@ -43,6 +43,10 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
             &["orbit.task.recover", "orbit.workflow"],
         ),
         (&["promote"], &[]),
+        (
+            &["auto_task"],
+            &["orbit.auto_task.add", "orbit.auto_task.update"],
+        ),
     ];
     for (rights, expected) in cases {
         let mandate = fx.mandate(&task);

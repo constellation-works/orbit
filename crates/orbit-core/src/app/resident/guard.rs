@@ -495,7 +495,9 @@ fn check_resident_cycle_grant(
     if !brokered_resident
         && matches!(
             class,
-            ResidentCallClass::Gated(ResidentRight::Jobs | ResidentRight::Config)
+            ResidentCallClass::Gated(
+                ResidentRight::Jobs | ResidentRight::Config | ResidentRight::AutoTask
+            )
         )
     {
         return Err(OrbitError::CapabilityDenied(format!(

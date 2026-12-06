@@ -5,7 +5,7 @@ created_date: 2026-12-05
 updated_date: 2026-12-05
 status: Accepted
 stage: building
-next: "Finish slice 3 with auto_task (ORB-32075). Build the quorum panel and decision tags (ORB-32079)."
+next: "Build the quorum panel and decision tags (ORB-32079)."
 feature: resident-consensus
 doc_role: overview
 type: design

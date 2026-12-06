@@ -10,6 +10,7 @@
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
+use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::evolution::EvolutionVerb;
@@ -197,7 +198,10 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             EvolutionVerb::Add => Open,
             EvolutionVerb::Decline => Refused,
         },
-        OrbitBuiltinAction::AutoTask(verb) => read_only(verb),
+        OrbitBuiltinAction::AutoTask(verb) => match verb {
+            AutoTaskVerb::Add | AutoTaskVerb::Update => Gated(ResidentRight::AutoTask),
+            _ => read_only(verb),
+        },
         OrbitBuiltinAction::Agents(verb) => read_only(verb),
         OrbitBuiltinAction::Automation(verb) => read_only(verb),
         OrbitBuiltinAction::Attention(verb) => read_only(verb),

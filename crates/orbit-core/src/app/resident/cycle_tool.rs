@@ -60,6 +60,7 @@ fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
         ResidentRight::Recover => &[RECOVER_TOOL],
         ResidentRight::AnswerTriage => &[ANSWER_TOOL],
         ResidentRight::Jobs => &["orbit.pipeline.invoke", "orbit.pipeline.cancel"],
+        ResidentRight::AutoTask => &["orbit.auto_task.add", "orbit.auto_task.update"],
         ResidentRight::Config => &["orbit.config.set"],
         ResidentRight::Promote | ResidentRight::PromoteHeld | ResidentRight::PluginUpgrade => &[],
     }

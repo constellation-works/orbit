@@ -173,6 +173,11 @@ spec:
     provide `consensus.reason`, `consensus.evidence` and `consensus.undo` so
     the broker can open the request. Record its ID and wait for approval.
 
+    Auto-tasks. With `auto_task`, use `orbit.auto_task.add` or
+    `orbit.auto_task.update` in a covered workspace. Both ship on the
+    leader approval list: provide `consensus.reason`, `consensus.evidence`
+    and `consensus.undo`, record the request ID and wait for approval.
+
     Config. With `config`, call `orbit.config.set` with `key`, `value` and
     `old_value`, each value as JSON text such as `\"main\"` or `true`
     (`old_value` is `null` when the key is unset). `old_value` is a binding:

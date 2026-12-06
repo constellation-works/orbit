@@ -441,6 +441,12 @@ fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAct
         "orbit.pipeline.invoke" => Some(OrbitBuiltinAction::PipelineInvoke),
         "orbit.pipeline.cancel" => Some(OrbitBuiltinAction::PipelineCancel),
         "orbit.config.set" => Some(OrbitBuiltinAction::ConfigSet),
+        "orbit.auto_task.add" => Some(OrbitBuiltinAction::AutoTask(
+            orbit_common::governance::auto_task::AutoTaskVerb::Add,
+        )),
+        "orbit.auto_task.update" => Some(OrbitBuiltinAction::AutoTask(
+            orbit_common::governance::auto_task::AutoTaskVerb::Update,
+        )),
         BROKERED_RESIDENT_LAND_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Land)),
         BROKERED_RESIDENT_REFRESH_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Refresh)),
         BROKERED_RESIDENT_REPILOT_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Repilot)),

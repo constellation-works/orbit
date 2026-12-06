@@ -165,7 +165,12 @@ fn build() -> Vec<ConsensusOperation> {
             .entry(spec.id)
             .or_insert_with(|| ConsensusOperation {
                 id: spec.id,
-                default_list: ConsensusList::NoApproval,
+                default_list: if matches!(spec.id, "orbit.auto_task.add" | "orbit.auto_task.update")
+                {
+                    ConsensusList::LeaderApproval
+                } else {
+                    ConsensusList::NoApproval
+                },
                 reads: spec.reads,
                 inputs: spec.inputs,
             });
