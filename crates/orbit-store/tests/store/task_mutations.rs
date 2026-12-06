@@ -17,9 +17,13 @@ fn store(temp: &TempDir) -> WorkspaceTaskBackends {
         })
         .unwrap();
     let store = Store::open(&root.join("orbit.db")).unwrap();
-    workspace_coordinated_backends(registry, binding.partition_id, store)
-        .unwrap()
-        .task
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry,
+        binding.partition_id,
+        store,
+    )
+    .unwrap()
+    .task
 }
 
 // Disk snapshots are fixture evidence, not a copy of the bundle reader.

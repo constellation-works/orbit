@@ -17,7 +17,7 @@ pub(super) fn plugins(runtime: &OrbitRuntime) -> orbit_store::Store {
 pub(super) fn tasks(runtime: &OrbitRuntime) -> Arc<TaskV2Store> {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     let registry = TaskRegistryStore::open(&task_registry_path(&runtime.global_root())).unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         runtime.workspace_id().unwrap(),
         runtime.sqlite_store().unwrap(),

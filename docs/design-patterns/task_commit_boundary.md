@@ -152,7 +152,7 @@ dead lease guards.
 Compose the participants together so every instance shares the same locks and decision journal:
 
 ```rust
-let backends = orbit_store::compose::workspace_coordinated_backends(registry, partition_id, store)?;
+let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(registry, partition_id, store)?;
 let boundary = backends.commit_boundary.clone(); // task + reservation backends share it
 ```
 

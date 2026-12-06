@@ -587,7 +587,7 @@ impl Fixture {
             ),
         )
         .unwrap();
-        let backends = orbit_store::compose::workspace_coordinated_backends(
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
             self.runtime.workspace_id().unwrap(),
             self.runtime.sqlite_store().unwrap(),

@@ -544,7 +544,7 @@ impl Fixture {
         use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
         let registry =
             TaskRegistryStore::open(&task_registry_path(&self.runtime.global_root())).unwrap();
-        orbit_store::compose::workspace_coordinated_backends(
+        orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
             self.runtime.workspace_id().unwrap(),
             self.runtime.sqlite_store().unwrap().clone(),

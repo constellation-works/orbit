@@ -136,14 +136,15 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
                 ),
             )
             .unwrap();
-            let history = fixture_store::compose::workspace_coordinated_backends(
-                registry,
-                fixture.runtime.workspace_id().unwrap(),
-                fixture.runtime.sqlite_store().unwrap(),
-            )
-            .unwrap()
-            .task
-            .history;
+            let history =
+                fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+                    registry,
+                    fixture.runtime.workspace_id().unwrap(),
+                    fixture.runtime.sqlite_store().unwrap(),
+                )
+                .unwrap()
+                .task
+                .history;
             history
                 .update_task_history(
                     &checkpoint_id,

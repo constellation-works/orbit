@@ -45,7 +45,7 @@ fn upgrade_admission_reports_the_feature_versions_a_store_holds() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    let compiled = compose::compiled_compatibility();
+    let compiled = orbit_store::migrate::compiled_compatibility();
     assert_eq!(compiled.features, held);
     let floor = &compiled.feature_floors["automation"];
     assert!(

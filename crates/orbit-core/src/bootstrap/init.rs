@@ -1,7 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{create_private_dir_all, remove_path_if_exists};
 use orbit_config::{ConfigRoots, ConfigSeed, seed_default_config, seed_workspace_review};
-use orbit_store::compose::{global_executor_def_store, global_policy_def_store};
 use orbit_store::friction_taxonomy;
 use orbit_types::workflow::ShipMode;
 use orbit_types::workspace::{DEFAULT_BASE_BRANCH, WorkspacePaths};
@@ -277,8 +276,10 @@ pub fn init_workspace_at_root(
         refreshed_default_policies,
     ) = match workspace_global_root {
         None => {
-            let executor_store = global_executor_def_store(layout.executors_dir.clone());
-            let policy_store = global_policy_def_store(layout.policies_dir.clone());
+            let executor_store =
+                orbit_store::FileStore::global_executor_def_store(layout.executors_dir.clone());
+            let policy_store =
+                orbit_store::FileStore::global_policy_def_store(layout.policies_dir.clone());
             // Skills/activities/jobs refresh on ordinary `orbit init`.
             // Executors do not: `refresh_defaults` overwrite would restore
             // shipped sandbox and wipe an operator `spec.sandbox: off`.

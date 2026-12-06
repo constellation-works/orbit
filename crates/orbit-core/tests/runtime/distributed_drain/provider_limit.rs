@@ -532,7 +532,7 @@ fn age_backlog_tasks(pair: &Pair) {
             &orbit_store::maintenance::task_registry::task_registry_path(&owner.global_root()),
         )
         .unwrap();
-        let backends = orbit_store::compose::workspace_coordinated_backends(
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
             owner.workspace_id().unwrap(),
             owner.sqlite_store().unwrap(),

@@ -1,7 +1,7 @@
 //! Pending-mint recovery through the scheduler boundary, including dry runs.
 
 use orbit_automation::auto_tasks::scheduler::{SchedulerOptions, run_auto_task_scheduler_at};
-use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
+use orbit_store::cursor_state_path;
 use orbit_types::workflow::{AutoTaskCursor, AutoTaskPendingClaim};
 use std::cell::{Cell, RefCell};
 use std::fs;
@@ -48,7 +48,7 @@ fn dry_run_matches_pending_recovery_before_enabled_check_without_writes() {
                 }),
                 last_skip: None,
             };
-            cursor_store(&state_path)
+            orbit_store::AutoTaskStore::cursor_store(&state_path)
                 .write(|tx| {
                     let mut records = tx.auto_task()?;
                     records
@@ -102,7 +102,11 @@ fn dry_run_matches_pending_recovery_before_enabled_check_without_writes() {
                 "pending recovery must agree for enabled={enabled}, task_id={task_id:?}"
             );
             assert_eq!(host.minted.get(), 0, "recovery must never remint");
-            let state = cursor_store(&state_path).read().auto_task().get().unwrap();
+            let state = orbit_store::AutoTaskStore::cursor_store(&state_path)
+                .read()
+                .auto_task()
+                .get()
+                .unwrap();
             let recovered = &state.definitions["pending"];
             if task_id.is_some() {
                 assert!(recovered.pending.is_none());

@@ -68,7 +68,7 @@ fn put_coverage(
 
     let registry =
         TaskRegistryStore::open(&task_registry_path(&workspace.runtime.global_root())).unwrap();
-    let stores = orbit_store::compose::workspace_coordinated_backends(
+    let stores = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         workspace.runtime.workspace_id().unwrap(),
         workspace.runtime.sqlite_store().unwrap(),

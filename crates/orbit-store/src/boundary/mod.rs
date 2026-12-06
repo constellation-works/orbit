@@ -10,6 +10,7 @@ pub(crate) mod reindex;
 pub(crate) mod restore;
 pub(crate) mod v2;
 pub(crate) mod v2_bundle;
+mod workspace;
 
 use orbit_types::task::task_id_prefix;
 
@@ -19,6 +20,7 @@ use crate::repository::task_index::parse_orb_task_number;
 
 pub use coordination::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
 pub use v2::TaskV2Store;
+pub use workspace::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
 
 /// Log a failed undo step of a rollback. Rollback runs while the caller is
 /// already returning the original error, so a failing step is reported here

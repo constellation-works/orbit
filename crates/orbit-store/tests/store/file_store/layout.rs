@@ -43,7 +43,7 @@ fn skipped_step_checkpoints_fence_layout_v8_writers() {
             if entry.version == 9 && entry.name == "skipped-step-checkpoints"),
         "{refusal}"
     );
-    let identity = orbit_store::compose::compiled_compatibility().workspace_layout;
+    let identity = orbit_store::migrate::compiled_compatibility().workspace_layout;
     assert_eq!(identity.version, report.to_version);
     assert!(identity.writer_floor >= 9, "live v8 writers must be fenced");
     assert!(

@@ -1,9 +1,6 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_policy_resource;
-use orbit_store::compose::{
-    global_policy_def_store, layered_policy_def_store, workspace_policy_def_store,
-};
 use orbit_types::policy::{FsProfile, PolicyDef, PolicyTimestamp};
 use orbit_types::resource::{
     POLICY_RESOURCE_SCHEMA_VERSION, PolicyResource, PolicyResourceSpec, ResourceKind,
@@ -53,7 +50,7 @@ fn rejects_traversal_policy_name_without_external_write() {
         return;
     }
     let dir = tempdir().expect("tempdir");
-    let store = global_policy_def_store(dir.path().join("policies"));
+    let store = orbit_store::FileStore::global_policy_def_store(dir.path().join("policies"));
 
     let err = store
         .write(|tx| tx.policy_def().put(&baseline_def("../x")))
@@ -83,7 +80,7 @@ fn rejects_traversal_policy_metadata_name_when_loading() {
     )
     .expect("seed");
 
-    let store = global_policy_def_store(policies_dir);
+    let store = orbit_store::FileStore::global_policy_def_store(policies_dir);
     let err = store
         .read()
         .policy_def()
@@ -342,7 +339,7 @@ fn policy_timestamps_preserve_legacy_records_offsets_precision_merges_and_reject
     )
     .expect("seed legacy global policy");
 
-    let global_store = global_policy_def_store(global_dir.clone());
+    let global_store = orbit_store::FileStore::global_policy_def_store(global_dir.clone());
     let loaded_global = global_store
         .read()
         .policy_def()
@@ -359,7 +356,7 @@ fn policy_timestamps_preserve_legacy_records_offsets_precision_merges_and_reject
     );
 
     // Upsert a workspace override with a newer updated_at and verify file-store serialization + layered merge.
-    let workspace_store = workspace_policy_def_store(workspace_dir.clone());
+    let workspace_store = orbit_store::FileStore::workspace_policy_def_store(workspace_dir.clone());
     let mut workspace_def = loaded_global.clone();
     workspace_def.description = Some("workspace override".to_string());
     workspace_def.created_at = Some("2026-11-18T03:00:00Z".parse().unwrap());
@@ -381,7 +378,7 @@ fn policy_timestamps_preserve_legacy_records_offsets_precision_merges_and_reject
         Some("2026-11-18T04:30:00.789Z".parse().unwrap())
     );
 
-    let layered = layered_policy_def_store(workspace_store, global_store);
+    let layered = orbit_store::FileStore::layered_policy_def_store(workspace_store, global_store);
     let merged = layered
         .read()
         .policy_def()

@@ -5,13 +5,9 @@ use orbit_config::ResolvedConfig;
 use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;
 use orbit_search::LexicalIndex;
+use orbit_store::CoordinatedWorkspaceBackends;
 use orbit_store::FileStore;
 use orbit_store::Store;
-use orbit_store::compose::{
-    CoordinatedWorkspaceBackends, global_executor_def_store, global_policy_def_store,
-    layered_policy_def_store, workspace_coordinated_backends, workspace_observational_backends,
-    workspace_policy_def_store,
-};
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, RegisterWorkspaceParams, TaskRegistryStore, WorkspaceConfig,
     read_workspace_config_optional, task_registry_path, write_workspace_config,
@@ -137,10 +133,16 @@ pub(crate) fn build_context_from_roots(
 
     // Executors and policies are global-only. Jobs always persist run state
     // under the workspace state directory.
-    let executor_def_store = global_executor_def_store(persistence.executor_dir.clone());
-    let global_policy_store = global_policy_def_store(persistence.policy_dir.clone());
-    let workspace_policy_store = workspace_policy_def_store(paths.policies_dir.clone());
-    let policy_def_store = layered_policy_def_store(workspace_policy_store, global_policy_store);
+    let executor_def_store =
+        orbit_store::FileStore::global_executor_def_store(persistence.executor_dir.clone());
+    let global_policy_store =
+        orbit_store::FileStore::global_policy_def_store(persistence.policy_dir.clone());
+    let workspace_policy_store =
+        orbit_store::FileStore::workspace_policy_def_store(paths.policies_dir.clone());
+    let policy_def_store = orbit_store::FileStore::layered_policy_def_store(
+        workspace_policy_store,
+        global_policy_store,
+    );
     let active_policy = policy_def_store
         .read()
         .policy_def()
@@ -531,7 +533,11 @@ fn compose_task_backends(
     access: StateAccess,
 ) -> Result<CoordinatedWorkspaceBackends, OrbitError> {
     if access == StateAccess::WriteFree {
-        return workspace_observational_backends(registry, workspace_id, store);
+        return orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+            registry,
+            workspace_id,
+            store,
+        );
     }
     // Opening the commit boundary initializes the partition: its directory,
     // lock file and journal marker. A read must not mint a partition, and an
@@ -540,9 +546,17 @@ fn compose_task_backends(
     let partition_dir = registry.workspace_partition_dir(&workspace_id)?;
     let partition_exists = partition_dir.try_exists()?;
     if access == StateAccess::ReadOnly && !partition_exists {
-        return workspace_observational_backends(registry, workspace_id, store);
+        return orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+            registry,
+            workspace_id,
+            store,
+        );
     }
-    match workspace_coordinated_backends(registry.clone(), workspace_id.clone(), store.clone()) {
+    match orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        registry.clone(),
+        workspace_id.clone(),
+        store.clone(),
+    ) {
         Ok(backends) => Ok(backends),
         // A partition on storage this process cannot write: the
         // setup writes are incidental, and the storage itself refuses any
@@ -557,7 +571,11 @@ fn compose_task_backends(
                 error = %error,
                 "skipped incidental task-partition coordination setup; opening it observationally"
             );
-            workspace_observational_backends(registry, workspace_id, store)
+            orbit_store::CoordinatedWorkspaceBackends::workspace_observational_backends(
+                registry,
+                workspace_id,
+                store,
+            )
         }
         Err(error) => Err(error),
     }

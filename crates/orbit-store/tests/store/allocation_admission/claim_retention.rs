@@ -186,7 +186,8 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
 
     let store = Store::open(&root.path().join("state.sqlite")).unwrap();
     let files_root = root.path().join("frictions");
-    compose::prepare_workspace_frictions(&store, PARTITION_ID, &files_root).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, PARTITION_ID, &files_root)
+        .unwrap();
     assert_eq!(
         store
             .read()
@@ -450,9 +451,9 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         store.schema_version().unwrap(),
         orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION
     );
-    compose::prepare_workspace_frictions(&store, "ws_a", &files_a).unwrap();
-    compose::prepare_workspace_frictions(&store, "ws_b", &files_b).unwrap();
-    compose::prepare_workspace_frictions(&store, "ws_c", &files_c).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_a", &files_a).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_b", &files_b).unwrap();
+    orbit_store::migrate::friction::prepare_workspace_frictions(&store, "ws_c", &files_c).unwrap();
 
     // All pre-migration rows remain readable with NULL automatic_dedupe_key.
     let ws_a_rows = store

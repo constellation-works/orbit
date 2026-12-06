@@ -19,7 +19,7 @@ use orbit_core::app::workspace::{
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::with_auto_task_manifest_read_hook;
-use orbit_store::compose::auto_task::cursor_state_path;
+use orbit_store::cursor_state_path;
 use orbit_types::workflow::AutoTaskSchedule;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};

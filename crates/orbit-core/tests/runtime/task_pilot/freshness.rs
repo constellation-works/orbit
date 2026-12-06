@@ -55,7 +55,7 @@ pub(super) fn append_history_entry(
         ),
     )
     .unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         workspace.runtime.workspace_id().unwrap(),
         workspace.runtime.sqlite_store().unwrap(),
@@ -537,7 +537,7 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
             ),
         )
         .unwrap();
-        let backends = orbit_store::compose::workspace_coordinated_backends(
+        let backends = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
             registry,
             workspace.runtime.workspace_id().unwrap(),
             workspace.runtime.sqlite_store().unwrap(),

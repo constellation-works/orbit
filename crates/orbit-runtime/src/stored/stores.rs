@@ -1,5 +1,5 @@
 use orbit_search::LexicalIndex;
-use orbit_store::compose::WorkspaceTaskBackends;
+use orbit_store::WorkspaceTaskBackends;
 use orbit_store::{ExecutorDefDir, FileStore, PolicyDefDirs, Store};
 use orbit_store::{
     TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository,

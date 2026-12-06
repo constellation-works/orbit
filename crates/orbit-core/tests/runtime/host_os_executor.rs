@@ -776,7 +776,8 @@ fn init_seeds_host_os_and_preserves_operator_constraints() {
         .expect("seed defaults through public init");
     };
     seed();
-    let store = orbit_store::compose::global_executor_def_store(global.join("resources/executors"));
+    let store =
+        orbit_store::FileStore::global_executor_def_store(global.join("resources/executors"));
     let defs = store
         .read()
         .executor_def()

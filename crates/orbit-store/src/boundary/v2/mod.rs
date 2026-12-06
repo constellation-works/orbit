@@ -83,7 +83,7 @@ pub struct TaskV2Store {
     /// Hydrated rows reused across listings; see [`row_cache`].
     row_cache: RowCache,
     /// The partition's durable commit boundary
-    /// ([`crate::compose::workspace_coordinated_backends`]).
+    /// ([`crate::CoordinatedWorkspaceBackends::workspace_coordinated_backends`]).
     ///
     /// Every ordinary mutation runs inside the boundary and every read settles
     /// an interrupted commit before exposing state, so an admission decision

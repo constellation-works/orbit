@@ -50,6 +50,38 @@ pub struct Store {
     prepared_frictions: Arc<Mutex<HashSet<(String, PathBuf)>>>,
 }
 
+impl Store {
+    /// Prove the store database is open-able *and writable by this binary*.
+    ///
+    /// Callers use this before work that must write (the pipeline worker's
+    /// pre-claim pre-flight). A database newer than this binary opens read-only
+    /// under the forward-compatibility contract (ORB-12434), which is not
+    /// readiness for those callers — fail here rather than mid-run.
+    /// Supported schemas must also pass a write-lock probe with rollback, so
+    /// observational read-only opens cannot pass readiness.
+    // A readiness probe opens its own handle; it hands none out.
+    #[allow(clippy::disallowed_methods)]
+    pub fn ensure_sqlite_store_ready(
+        database: &std::path::Path,
+    ) -> Result<(), orbit_common::OrbitError> {
+        let store = Store::open(database)?;
+        if let Some(forward) = store
+            .forward_compatible_open()
+            .filter(|forward| !forward.writable)
+        {
+            return Err(orbit_common::OrbitError::Migration(format!(
+                "store database '{}' records {} version {} and this orbit binary supports {}, \
+             so it opened read-only; work that writes needs a newer orbit",
+                database.display(),
+                forward.component,
+                forward.state_version,
+                forward.supported_version
+            )));
+        }
+        store.check_writable()
+    }
+}
+
 pub struct StoreTx<'a> {
     pub(crate) tx: Transaction<'a>,
     /// The opening handle's [`Store::footprint_lock_modes`].

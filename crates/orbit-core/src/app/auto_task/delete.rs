@@ -16,7 +16,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_common::security::release::sha256_hex;
-use orbit_store::compose::auto_task::{AutoTaskWriteRepository, cursor_store};
+use orbit_store::AutoTaskWriteRepository;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{AutoTaskCursor, AutoTaskDefinition};
 use serde::Serialize;
@@ -222,7 +222,7 @@ pub fn auto_task_delete_command(
     // Check refusals here so a task minted by a preceding pass or an
     // overlapping manual mint is visible, and finish the delete under it
     // so no pass observes a definition that is half removed.
-    let locked = cursor_store(&cursor_state_path(&rt.paths().state_dir)).write(|tx| {
+    let locked = super::state::cursor_store(&cursor_state_path(&rt.paths().state_dir)).write(|tx| {
         let mut session = tx.auto_task()?;
         let Some(definition) = super::crud::find_validated_auto_task(rt, name)? else {
             return Ok(LockedDelete::Refused(AutoTaskDeleteRefusal::NotFound {

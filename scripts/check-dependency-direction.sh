@@ -2266,6 +2266,7 @@ fi
 for retired_path in \
   "$store_src/backend" \
   "$store_src/contracts" \
+  "$store_src/compose" \
   "$store_src/file" \
   "$store_src/sqlite" \
   "$store_src/state_io" \

@@ -13,7 +13,6 @@
 )]
 
 mod boundary;
-pub mod compose;
 pub mod contract;
 mod driver;
 mod file_store;
@@ -150,6 +149,7 @@ use chrono::{DateTime, Utc};
 
 pub use boundary::TaskV2Store;
 pub use boundary::{AdmissionCall, TaskCommitBoundary, TaskCoordination, admission_refusal};
+pub use boundary::{CoordinatedWorkspaceBackends, WorkspaceTaskBackends};
 pub use contract::incident::{
     CauseBasis, DOCTOR_FINDINGS_MESSAGE_PREFIX, FailureClass, FailureIncident,
     FailureIncidentQuery, FailureIncidentReport, IncidentCause, IncidentEventRef,
@@ -177,6 +177,7 @@ pub use contract::{
     TaskTerminalTransition, ToolInvocationMetrics, V2AuditEventFilter, V2AuditEventInsertParams,
     V2AuditEventRow,
 };
+pub use driver::file::auto_task::cursor_state_path;
 pub use driver::file::executor_def_store::ExecutorDefDir;
 pub use driver::file::policy_def_store::PolicyDefDirs;
 pub use driver::file::session_log_store::SessionLogDir;
@@ -184,12 +185,13 @@ pub use driver::file::task_bundle::bundle_io::is_unpublished_stub;
 pub use driver::file::workspace_binding::workspace_id_for_orbit_dir;
 pub use driver::sqlite::host::connection::Store;
 pub(crate) use driver::sqlite::host::connection::StoreTx;
-pub use file_store::{FileSnapshot, FileStore, FileTx};
+pub use file_store::{AutoTaskStore, FileSnapshot, FileStore, FileTx};
 pub use fs::lock::read_lock_holder;
 pub use fs::routine_sweep_lock::try_acquire_routine_sweep_lock;
 pub use repository::admission_load::AdmissionLoadRepository;
 pub use repository::application_consent::ApplicationConsentRepository;
 pub use repository::audit::{AuditEventRepository, V2AuditRepository};
+pub use repository::auto_task::AutoTaskWriteRepository;
 pub use repository::automation::AutomationRepository;
 pub use repository::backlog_forecast::BacklogForecastRepository;
 pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};

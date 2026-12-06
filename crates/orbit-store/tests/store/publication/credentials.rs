@@ -245,7 +245,7 @@ esac
         )
     };
     let store = orbit_store::Store::open(&root.join("global/orbit.db")).unwrap();
-    orbit_store::compose::workspace_coordinated_backends(
+    orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry.clone(),
         "ws_credentials".into(),
         store,

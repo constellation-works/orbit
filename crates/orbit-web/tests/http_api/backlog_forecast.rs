@@ -443,7 +443,7 @@ pub(super) fn history(fixture: &Fixture) -> fixture_store::TaskHistoryRepository
         ),
     )
     .unwrap();
-    fixture_store::compose::workspace_coordinated_backends(
+    fixture_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry,
         fixture.runtime.workspace_id().unwrap(),
         fixture.runtime.sqlite_store().unwrap(),
