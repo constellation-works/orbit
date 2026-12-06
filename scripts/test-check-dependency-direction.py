@@ -449,6 +449,33 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + forwarder + "#[cfg(any())]\n" + stringifier + call
                     + "pub mod stored;\n", rejected=True)
 
+    def test_runtime_item_macro_qualified_call_uses_exported_forwarder(self):
+        export = "#[macro_export]\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            body = f"pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            call = f"crate::emit!{opening}" + body
+            with self.subTest(case="exported forwarder in inline module", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"mod nested {{\n    {export}    {forwarder}}}\n" + call, rejected=True)
+            with self.subTest(case="exported forwarder in macro_use module", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"#[macro_use]\nmod nested {{\n    {export}    {forwarder}}}\n"
+                    + f"self::emit!{opening}" + body, rejected=True)
+            with self.subTest(case="exported root forwarder shadowed by textual stringifier", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + export + forwarder + stringifier + call, rejected=True)
+            with self.subTest(case="qualified call to exported stringifier", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + export + stringifier + alias + call, rejected=False)
+            with self.subTest(case="private sibling forwarder stays hidden", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"mod nested {{\n    {forwarder}}}\n" + export + stringifier + alias + call,
+                    rejected=False)
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.

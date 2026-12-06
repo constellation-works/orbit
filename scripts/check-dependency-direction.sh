@@ -2878,6 +2878,28 @@ def forwarder_name(cursor):
     return None
 
 
+def has_macro_export(cursor):
+    # True when `#[macro_export]` (with or without arguments) is among the
+    # attributes directly preceding the item that starts at `cursor`.
+    while cursor and tokens[cursor - 1] == "]":
+        depth = 0
+        for position in range(cursor - 1, -1, -1):
+            if tokens[position] == "]":
+                depth += 1
+            elif tokens[position] == "[":
+                depth -= 1
+                if depth == 0:
+                    if position == 0 or tokens[position - 1] != "#":
+                        return False
+                    if tokens[position + 1:position + 2] == ["macro_export"]:
+                        return True
+                    cursor = position - 1
+                    break
+        else:
+            return False
+    return False
+
+
 def is_macro_use_module(opening):
     # `#[macro_use] mod name {` keeps the module's macro_rules in textual scope
     # after the module, so they behave like crate-root definitions.
@@ -2926,6 +2948,15 @@ def is_macro_use_module(opening):
 # at the crate root (or in a `#[macro_use]` module chain) before the call is
 # visible there, and a later same-named definition shadows an earlier one.
 # A same-spelled macro private to another module is not the root forwarder.
+# A `#[macro_export]` forwarder, wherever it is defined, also binds its name in
+# the crate-root path namespace, so a qualified `crate::name!` or `self::name!`
+# call resolves to it regardless of textual scope or order.
+exported_macros = set()
+for position, value in enumerate(tokens):
+    if value == "macro_rules" and has_macro_export(position):
+        name = forwarder_name(position)
+        if name is not None:
+            exported_macros.add(name)
 # A `#[cfg(...)]` definition may be absent from some configuration, such as
 # `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
 # non-forwarder definition does not shadow it.
@@ -2943,7 +2974,13 @@ while index < len(tokens):
         elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
                 and not cfg_gates_module(index)):
             item_macros.discard(tokens[index + 2])
-    if (depth == 0 and value in item_macros and index + 2 < len(tokens)
+    qualified = (index >= 2 and tokens[index - 1] == "::"
+                 and tokens[index - 2] in ("crate", "self")
+                 and (index < 3 or tokens[index - 3] != "::"))
+    unqualified = index == 0 or tokens[index - 1] != "::"
+    if (depth == 0 and index + 2 < len(tokens)
+            and ((unqualified and value in item_macros)
+                 or (qualified and value in exported_macros))
             and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
         opening = tokens[index + 2]
         closing = {"(": ")", "[": "]", "{": "}"}[opening]
