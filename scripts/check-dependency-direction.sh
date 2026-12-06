@@ -2923,6 +2923,9 @@ def is_macro_use_module(opening):
 # at the crate root (or in a `#[macro_use]` module chain) before the call is
 # visible there, and a later same-named definition shadows an earlier one.
 # A same-spelled macro private to another module is not the root forwarder.
+# A `#[cfg(...)]` definition may be absent from some configuration, such as
+# `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
+# non-forwarder definition does not shadow it.
 item_macros = set()
 visible_scopes = []
 depth = 0
@@ -2934,7 +2937,8 @@ while index < len(tokens):
         name = forwarder_name(index)
         if name is not None:
             item_macros.add(name)
-        elif index + 2 < len(tokens) and tokens[index + 1] == "!":
+        elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
+                and not cfg_gates_module(index)):
             item_macros.discard(tokens[index + 2])
     if (depth == 0 and value in item_macros and index + 2 < len(tokens)
             and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
