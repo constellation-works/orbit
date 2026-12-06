@@ -2,9 +2,9 @@
 title: "Remote Access — Design"
 owner: codex
 created_date: 2026-07-02
-updated_date: 2026-12-03
-last_validated: 2026-11-30
-status: Implemented
+updated_date: 2026-12-05
+last_validated: 2026-12-05
+status: Accepted
 feature: remote-access
 doc_role: design
 type: design
@@ -147,5 +147,6 @@ Operational limitations:
 - [ORB-16130] — bounded initial bind-collision reallocation without replaying remote commands.
 - [ORB-18488] — added optional browser-session tickets while preserving existing API authority.
 - [ORB-22808] — removed browser sessions and `orbit web open`.
+- [ORB-25377] — extended the proven bind-collision reallocation to the spawn child that reuses the attach port.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

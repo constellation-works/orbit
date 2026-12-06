@@ -2,11 +2,11 @@
 title: Operator Attention — Overview
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-28
-last_validated: 2026-11-28
+updated_date: 2026-12-05
+last_validated: 2026-12-05
 status: Draft
 stage: shipped
-next: "Show a hold on the dashboard and ask for it in the tag control [ORB-29658]"
+next: "—"
 feature: operator-attention
 doc_role: overview
 type: design

@@ -346,7 +346,7 @@ nothing is written, nothing is cached, and no item is presented without its host
 edits the federated-mcp design and spec to say so, including this hop
 ([4_decisions.md](../4_decisions.md#fan-out-is-a-named-exception-in-the-federated-mux)).
 
-[ORB-21164] specified federation; [ORB-21182] specified its untruncated candidate read.
+[ORB-21164] specified federation; [ORB-21171] implemented it; [ORB-21182] specified its untruncated candidate read.
 
 ## Task References
 
