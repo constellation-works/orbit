@@ -374,6 +374,30 @@ impl TaskCommitBoundary {
     }
 }
 
+/// Builds the report history to write beside a before-PR review report this
+/// update replaces [ORB-14192], appending its new revision to the held history.
+///
+/// Both artifact writers call this under the task lock. It lands in the same
+/// manifest rewrite as the report, so no accepted revision can be replaced
+/// before it is retained, whether or not settlement ran in between; a crash
+/// leaves either both or neither. A report that does not parse carries no
+/// obligations and adds no revision; settlement refuses it on its own. A held
+/// history this build cannot read refuses the update rather than being
+/// overwritten.
+///
+/// With `reviewer_can_correct`, the report must also meet the record-id
+/// contract [ORB-14370]: every required record carries a distinct stable id,
+/// and no earlier revision's required record id of its attempt is dropped.
+/// The reviewer's own put sets it — an ordinary update, or a claimed
+/// reviewer's live update reaching the owner — because a refusal returns to a
+/// reviewer that can still correct and resubmit the report. A claimed worker's
+/// evidence or failure settlement runs after the reviewer stopped, so it
+/// retains the revision and leaves any gap to settlement rather than
+/// discarding the rest of the evidence.
+///
+/// `reviewer_can_correct` is true when a reviewer can correct and resubmit the
+/// report, and false when recording claimed-worker evidence or failure
+/// settlement after the reviewer has stopped.
 pub(crate) fn review_report_history(
     bundle_dir: &Path,
     held: &BTreeMap<String, ArtifactManifestFileV2>,
