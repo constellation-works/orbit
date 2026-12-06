@@ -8,7 +8,7 @@ last_updated: 2026-12-05
 
 # Spec: Splitting the store's task boundary
 
-> **Status: proposal.** Nothing here is built and no task is filed. It was written for the
+> **Status: in progress.** Slice 1 is built; later slices remain proposed. It was written for the
 > operator on 2026-12-05 against Orbit at `84e4645141` [ORB-32340]. It extends
 > [2_design.md §7](../2_design.md#7-store), which named `boundary/` as "the one protocol
 > that writes two stores".
@@ -118,7 +118,7 @@ test. Each slice adds the gate rule its units can already meet and updates
 
 | # | Slice | Kind | What | About |
 |---|---|---|---|---|
-| 1 | Bulk maintenance | move | `import.rs`, `restore.rs`, `reindex.rs` and three helpers of `boundary/mod.rs` to `migrate/task/` | 1,100 lines |
+| 1 | Bulk maintenance (built) | move | `import.rs`, `restore.rs`, `reindex.rs` and three helpers of `boundary/mod.rs` to `migrate/task/` | 1,100 lines |
 | 2 | Journal rows | move | `journal/` to three `repository/` files | 750 |
 | 3 | Bundle store | move | `v2_bundle.rs` and the bundle helpers of `v2/` to `repository/task_bundle/` | 1,300 |
 | 4 | Task store | move | `v2/`, `operations.rs`, the three forwarding repositories and `TaskReservationRepository` to `task/` | 7,400 |
