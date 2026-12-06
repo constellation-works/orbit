@@ -9,8 +9,6 @@
 // collapsed to zero width is also cramped, even if it occupies only two lines.
 import { measureInPage, verdict } from "../lib/ui-context.mjs";
 
-export const MAX_WORDS = 5;
-
 export const rule = {
   id: "ui.cramped-wrap",
   title: "Text is not squeezed into narrow columns",

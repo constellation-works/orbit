@@ -13,29 +13,6 @@ import { measureInPage, verdict } from "../lib/ui-context.mjs";
 
 export const MIN_FONT_PX = 11;
 
-const CONTENT_TAGS = new Set([
-  "P",
-  "LI",
-  "TD",
-  "TH",
-  "DD",
-  "DT",
-  "BUTTON",
-  "A",
-  "LABEL",
-  "H1",
-  "H2",
-  "H3",
-  "H4",
-  "H5",
-  "H6",
-  "SELECT",
-  "INPUT",
-  "TEXTAREA",
-  "OPTION",
-  "SUMMARY",
-]);
-
 export const rule = {
   id: "ui.undersized-text",
   title: "Content text meets the 11px dashboard minimum",
