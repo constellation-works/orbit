@@ -2733,15 +2733,20 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=True, base=store)
 
     def test_store_facade_cannot_import_claim_rules_or_root_exports(self):
-        # The Store facade is below claim: claim snapshots call Store::read, so
-        # imports in the reverse direction would close an internal dependency
-        # cycle. Its direct paths and crate-root re-exports must both be rejected.
+        # The Store facade is below claim, boundary and task: their snapshots
+        # call Store::read, so imports in the reverse direction would close an
+        # internal dependency cycle. Direct paths and crate-root re-exports
+        # must both be rejected.
         store = self.root / "crates/orbit-store/src"
         self.check_rejected_exact_rows(store, [
             ("store.rs", "use crate::claim::TaskCoordination;\n", 1),
             ("store.rs", "fn check(_: &crate::TaskCoordination) {}\n", 1),
             ("store.rs", "use crate::{AdmissionCall, TaskCoordination};\n", 1),
             ("store.rs", "fn check() { crate::admission_refusal(); }\n", 1),
+            ("store.rs", "use crate::boundary::TaskCommitBoundary;\n", 1),
+            ("store.rs", "use crate::TaskCommitBoundary;\n", 1),
+            ("store.rs", "use crate::task::TaskV2Store;\n", 1),
+            ("store.rs", "use crate::TaskV2Store;\n", 1),
         ])
         self.check_files({
             "store.rs": (
