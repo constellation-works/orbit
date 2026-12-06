@@ -71,11 +71,19 @@ fn the_cycle_tool_list_follows_the_rights_its_grant_holds() {
                 .any(|tool| tool == "orbit.task.recover:review_reset"),
             "review_reset stays denied for {rights:?}"
         );
+        // Only the `auto_task` right lifts the two writes it reaches; every
+        // other auto-task write stays denied.
+        let lifts_auto_task = rights.contains(&"auto_task");
+        for write in ["orbit.auto_task:add", "orbit.auto_task:update"] {
+            assert_eq!(
+                effective.iter().any(|tool| tool == write),
+                lifts_auto_task,
+                "{write} for {rights:?}"
+            );
+        }
         assert!(
-            !effective
-                .iter()
-                .any(|tool| tool.starts_with("orbit.auto_task:add")),
-            "auto-task writes stay denied for {rights:?}"
+            !effective.iter().any(|tool| tool == "orbit.auto_task:mint"),
+            "mint stays denied for {rights:?}"
         );
         resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     }

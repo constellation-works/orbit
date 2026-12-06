@@ -20,3 +20,6 @@ pub use entry::run_cli_backend;
 pub(crate) use environment::provider_child_environment;
 pub use environment::{CLAUDE_WORKER_CREDENTIAL_REMEDY, claude_worker_credential_held};
 pub use policy::activity_tool_policy_env;
+
+#[cfg(feature = "test-support")]
+pub use policy::{ComposedActivityToolPolicy, composed_activity_tool_policy};

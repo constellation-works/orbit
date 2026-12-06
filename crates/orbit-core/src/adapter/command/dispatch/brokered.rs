@@ -337,6 +337,16 @@ impl BrokerDispatch for RunDispatch {
                         {
                             return Err(OrbitError::PolicyDenied(policy.denial_message(&tool)));
                         }
+                        // The tool host runs the action directly, past the
+                        // registry's admission, so its operator-only input
+                        // fields are authorized here: a right never carries
+                        // them.
+                        self.runtime.authorize_input_floors(
+                            &tool,
+                            &input,
+                            &session_context,
+                            CapabilityEnforcement::McpSessionOnly,
+                        )?;
                         let run_id = self.resident_run_id(&tool)?;
                         let target = if let Some(right) = workspace_right {
                             resident::resident_write_workspace(

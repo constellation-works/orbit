@@ -19,6 +19,8 @@ mod supervisor;
 pub(crate) use orchestrator::CliDispatchContext;
 
 #[cfg(feature = "test-support")]
+pub use orchestrator::{ComposedActivityToolPolicy, composed_activity_tool_policy};
+#[cfg(feature = "test-support")]
 pub use spawn::with_bwrap_probe_unavailable;
 #[cfg(feature = "test-support")]
 pub use supervisor::with_cli_supervision_clock;
