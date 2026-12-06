@@ -691,6 +691,47 @@ class RelativeImportTests(unittest.TestCase):
             self.assertIn("stored/mod.rs:1:pub use crate::assembly::build;", result.stdout)
             self.assertIn("orbit-runtime stored must not name builder", result.stdout)
 
+    def test_runtime_inner_cfg_test_root_module_keeps_builder_alias(self):
+        # `#[cfg(all(),)]` declares the module in every configuration, but its
+        # leading `#![cfg(test)]` removes the body in production, so the
+        # `cfg(not(test))` builder alias stands in for it there and stays rejected
+        # [ORB-33172]. A trailing comma in the outer predicate does not change that.
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(all(),)]\npub mod assembly { #![cfg(test)] pub fn build() {} }\n"
+            "#[cfg(not(test))]\npub use crate::builder as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::build;\n",
+        })
+        self.check_rejected_exact_rows(runtime, [
+            ("stored/mod.rs", "pub use crate::assembly::build;\n", 1),
+        ], shared={"lib.rs": source})
+
+    def test_runtime_always_active_root_module_with_inner_cfg_keeps_base_path(self):
+        # An always-true inner `#![cfg(all(),)]` keeps the module in every
+        # configuration, so the same-named builder function alias does not hide
+        # the module's base-owned path [ORB-33172].
+        runtime = self.root / "crates/orbit-runtime/src"
+        source = (
+            "pub mod base { pub struct Binding; }\n"
+            "pub mod builder { pub fn build() {} }\n"
+            "#[cfg(all(),)]\npub mod assembly { #![cfg(all(),)] pub use crate::base::Binding; }\n"
+            "pub use crate::builder::build as assembly;\n"
+            "pub mod stored;\n"
+        )
+        self.assert_runtime_compiles({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        })
+        self.check_files({
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::assembly::Binding;\n",
+        }, rejected=False, base=runtime)
+
     def assert_runtime_compiles(self, files):
         """Check a runtime fixture compiles in production and test configurations.
 
