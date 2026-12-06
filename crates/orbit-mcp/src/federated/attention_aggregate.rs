@@ -44,11 +44,14 @@ use super::host::{
 use super::probe::{DestinationProbe, DestinationSnapshot};
 
 const ATTENTION_TOOL: &str = "orbit.attention";
+
 /// Routing identity of a destination that did not answer, timed out, or
 /// answered under another `machine_id` than its pin.
 const UNREACHABLE: &str = "unreachable_destination";
+
 /// Routing identity of a reachable destination whose binary lacks the tool.
 const TOOL_MISSING: &str = "tool_not_on_this_host";
+
 /// A destination answered, but refused the read's input (including its scope).
 const READ_REFUSED: &str = "attention_read_refused";
 

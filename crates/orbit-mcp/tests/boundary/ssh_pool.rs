@@ -26,6 +26,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 const CHILD: &str = "ORBIT_SSH_POOL_FIXTURE";
+
 const MODE: &str = "ORBIT_SSH_POOL_MODE";
 
 /// The scripted peer. Each `ssh` process is one destination session and

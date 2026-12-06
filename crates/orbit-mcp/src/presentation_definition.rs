@@ -2,7 +2,9 @@
 
 /// The presentation tool's advertised and canonical names.
 pub(crate) const PRESENTATION_TOOL_NAME: &str = "orbit_ui";
+
 pub(crate) const PRESENTATION_TOOL_ALIAS: &str = "orbit.ui";
+
 pub(crate) const PRESENTATION_TOOL_TITLE: &str = "Orbit control center";
 
 pub(crate) const PRESENTATION_ACTIONS: &[PresentationAction] = &[

@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub(crate) const OWNER_MACHINE: &str = "hm_owner";
+
 pub(crate) const REPLICA_MACHINE: &str = "hm_replica";
 
 type RoutedCall = (String, String, Value);
