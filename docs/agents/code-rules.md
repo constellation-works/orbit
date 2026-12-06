@@ -58,6 +58,19 @@ surface within the recorded ceilings. If a change requires more surface, raise
 only the affected ceiling in this file as a reviewed decision and explain in
 the PR why the role needs the extra surface, as the file comment requires.
 
+Each advertised builtin tool description is also bounded at 300 characters
+(`chars().count()`). Move detailed policy or rules into the installed Orbit
+skill references rather than lengthening a description, as the bound test
+message directs. When a change edits a builtin tool's advertised description or
+input schema, run these focused pre-handoff commands and record each outcome:
+
+- `cargo test -p orbit-cli -p orbit-tools --test tools public_tool_surface::every_builtin_registry_description_is_within_length_bound`
+  (`crates/orbit-tools/tests/tools/public_tool_surface.rs`)
+- `cargo test -p orbit-cli --test tool tool_list::tool_list_json_bounds_builtin_description_length`
+  (`crates/orbit-cli/tests/tool/tool_list.rs`)
+- `cargo test -p orbit-cli -p orbit-mcp --test boundary role_surface`
+  (the role budget check in `crates/orbit-mcp/tests/boundary/role_surface.rs`)
+
 These five companions imply no other golden, snapshot, tool-list or routing
 file; any further companion needs its own source evidence. Separate rules below
 apply when their own triggers are met.
