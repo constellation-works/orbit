@@ -2861,17 +2861,57 @@ def cfg_gates_module(index):
 
 # Recognize the simple item-forwarding macro form without treating arbitrary
 # macro arguments as exports. In particular, `stringify!` does not emit items.
-item_macros = set()
-for cursor in range(len(tokens) - 16):
+def forwarder_name(cursor):
     head = tokens[cursor:cursor + 7]
     if head[:2] != ["macro_rules", "!"] or head[3:6] != ["{", "(", "$"]:
-        continue
-    name, variable = head[2], head[6]
-    if (tokens[cursor + 7:cursor + 16] == [
-            ":", "item", ")", "=", ">", "{", "$", variable, "}",
-        ] and (tokens[cursor + 16:cursor + 17] == ["}"]
-               or tokens[cursor + 16:cursor + 18] == [";", "}"])):
-        item_macros.add(name)
+        return None
+    variable = head[6]
+    # The `;` after the transcriber is optional before the closing brace.
+    if tokens[cursor + 7:cursor + 16] == [
+        ":", "item", ")", "=", ">", "{", "$", variable, "}",
+    ] and (tokens[cursor + 16:cursor + 17] == ["}"]
+           or tokens[cursor + 16:cursor + 18] == [";", "}"]):
+        return head[2]
+    return None
+
+
+def is_macro_use_module(opening):
+    # `#[macro_use] mod name {` keeps the module's macro_rules in textual scope
+    # after the module, so they behave like crate-root definitions.
+    if opening < 2 or tokens[opening - 2] != "mod":
+        return False
+    item_start = opening - 2
+    if item_start and tokens[item_start - 1] == ")":
+        depth = 0
+        for cursor in range(item_start - 1, -1, -1):
+            if tokens[cursor] == ")":
+                depth += 1
+            elif tokens[cursor] == "(":
+                depth -= 1
+                if depth == 0:
+                    if cursor and tokens[cursor - 1] == "pub":
+                        item_start = cursor - 1
+                    break
+    elif item_start and tokens[item_start - 1] == "pub":
+        item_start -= 1
+    while item_start and tokens[item_start - 1] == "]":
+        end = item_start - 1
+        depth = 0
+        for cursor in range(end, -1, -1):
+            if tokens[cursor] == "]":
+                depth += 1
+            elif tokens[cursor] == "[":
+                depth -= 1
+                if depth == 0:
+                    if cursor == 0 or tokens[cursor - 1] != "#":
+                        return False
+                    if tokens[cursor + 1:cursor + 2] == ["macro_use"]:
+                        return True
+                    item_start = cursor - 1
+                    break
+        else:
+            return False
+    return False
 
 # Only `use` items at the crate root bind crate-root names. A `use` inside an
 # inline module (or any brace block) binds its names there, so it must not
@@ -2879,11 +2919,23 @@ for cursor in range(len(tokens) - 16):
 # macro invocation such as `stringify!(pub use crate::builder as Name;)`.
 # Braces inside a collected crate-root `use` tree are skipped with the tree;
 # other braces, parentheses and brackets track nesting depth.
+# Item forwarders follow Rust's textual `macro_rules!` scope: only a definition
+# at the crate root (or in a `#[macro_use]` module chain) before the call is
+# visible there, and a later same-named definition shadows an earlier one.
+# A same-spelled macro private to another module is not the root forwarder.
+item_macros = set()
+visible_scopes = []
 depth = 0
 index = 0
 forwarded_end = None
 while index < len(tokens):
     value = tokens[index]
+    if value == "macro_rules" and all(visible_scopes):
+        name = forwarder_name(index)
+        if name is not None:
+            item_macros.add(name)
+        elif index + 2 < len(tokens) and tokens[index + 1] == "!":
+            item_macros.discard(tokens[index + 2])
     if (depth == 0 and value in item_macros and index + 2 < len(tokens)
             and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
         opening = tokens[index + 2]
@@ -2910,8 +2962,11 @@ while index < len(tokens):
         continue
     if value in ("{", "(", "["):
         depth += 1
+        visible_scopes.append(value == "{" and is_macro_use_module(index))
     elif value in ("}", ")", "]"):
         depth = max(0, depth - 1)
+        if visible_scopes:
+            visible_scopes.pop()
     index += 1
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.

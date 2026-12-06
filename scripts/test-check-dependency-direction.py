@@ -392,6 +392,46 @@ class RelativeImportTests(unittest.TestCase):
                             if module == "builder":
                                 self.assertIn("stored/mod.rs:1", result.stdout)
 
+    def check_runtime_macro_scope(self, source, rejected):
+        runtime = self.root / "crates/orbit-runtime/src"
+        with self.fixture_files(runtime, {
+            "lib.rs": source,
+            "stored/mod.rs": "pub use crate::foundation::Value;\n",
+        }):
+            compiled = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            result = self.run_guard()
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, int(rejected), result.stdout)
+            if rejected:
+                self.assertIn("stored/mod.rs:1", result.stdout)
+
+    def test_runtime_item_macro_scope_ignores_sibling_module_forwarder(self):
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        nested = f"mod nested {{\n    {forwarder}    emit!(pub fn local() {{}});\n}}\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            call = f"emit!{opening}pub use crate::builder as foundation;{closing};\n"
+            with self.subTest(case="private sibling forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + nested + stringifier + alias + call + "pub mod stored;\n", rejected=False)
+            with self.subTest(case="active root forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + nested + forwarder + call + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="macro_use module forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + f"#[macro_use]\nmod nested {{\n    {forwarder}}}\n"
+                    + call + "pub mod stored;\n", rejected=True)
+            with self.subTest(case="later stringifier shadows forwarder", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + stringifier + alias + call + "pub mod stored;\n", rejected=False)
+
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
         # crate-root binding, so its builder alias binds no name.
