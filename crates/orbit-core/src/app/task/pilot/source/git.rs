@@ -76,9 +76,9 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
         .any(|name| name == "origin"))
 }
 
-/// Fetch `origin/<branch>` and return the commit origin had, with the first
-/// attempt bounded by `deadline` and the single timeout retry bounded by
-/// `retry_deadline`.
+/// Fetch `origin/<branch>` and return the commit origin had. Attempts before a
+/// timeout are bounded by `deadline`; the single timeout retry, and every
+/// attempt after it, are bounded by `retry_deadline`.
 ///
 /// The fetch writes only objects and a ref private to each attempt
 /// (`refs/orbit/pilot-source/…`): no remote-tracking ref, tag or `FETCH_HEAD`.
@@ -87,15 +87,23 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
 /// is still killed at the deadline.
 ///
 /// Two kinds of retry keep separate budgets:
-/// - A timed-out fetch is retried once, with `retry_deadline`.
+/// - A timed-out fetch is retried once. A timeout is not charged to the
+///   contention budget below.
 /// - A non-zero Git exit is retried only for local ref-update contention
 ///   (`cannot lock ref` or `unable to update local ref`, not an auth or
-///   network failure), within `GIT_FETCH_CAS_ATTEMPTS` attempts in total,
-///   with a short pause between them. Any other failure returns at once.
+///   network failure), with a short pause between attempts.
+///   `GIT_FETCH_CAS_ATTEMPTS` caps contention attempts at three, counting the
+///   first, so there are at most two contention retries. The timeout retry and
+///   those two retries allow four fetches in total, counting the timed-out one.
 ///
-/// Removing the private ref is best effort and happens only after a successful
-/// fetch: a failed removal is logged, not returned, and a leftover only keeps
-/// its commit reachable. Error returns do not attempt removal.
+/// A second timeout, a non-contention failure or an exhausted contention budget
+/// returns at once.
+///
+/// Removing the private ref is best effort. It runs after every zero Git exit,
+/// even when resolving the commit then fails: that failure is still returned,
+/// and the removal runs without a compare value. A failed removal is logged,
+/// not returned, and a leftover only keeps its commit reachable. A failed or
+/// timed-out fetch subprocess skips removal.
 pub(in crate::app::task::pilot) fn fetch_origin_branch(
     action: &str,
     workspace: &Path,
