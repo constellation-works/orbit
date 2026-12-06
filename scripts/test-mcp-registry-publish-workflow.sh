@@ -3,8 +3,8 @@
 #
 # Each workflow `run` step is extracted and executed against fixture commands.
 # A check that only compares Actions structure names the invariant it protects:
-# manual dispatch, checkout of the verified commit, preflight order, and no
-# echo of a publication token. Those checks do not stand in for the tag,
+# manual dispatch, checkout of the verified commit, preflight order, no echo of
+# a publication token, and which steps may receive the dedicated PAT. Those checks do not stand in for the tag,
 # draft, checksum, login, or public-record behavior executed below.
 set -euo pipefail
 
@@ -30,7 +30,8 @@ contract_step="Verify the registry and npm publication contract"
 download_step="Download and verify the pinned MCP publisher"
 validate_step="Validate registry metadata"
 preflight_step="Require an active constellation-works administrator membership"
-publish_step="Authenticate and publish"
+login_step="Authenticate to the MCP Registry"
+publish_step="Publish the MCP Registry record"
 record_step="Verify the public registry record"
 
 system_path="/usr/bin:/bin"
@@ -612,7 +613,8 @@ assert_membership_preflight() {
 set -euo pipefail
 url=""
 has_fail=false
-has_auth=false
+has_config_stdin=false
+previous=""
 for argument in "$@"; do
   case "$argument" in
     https://*) url="$argument" ;;
@@ -620,13 +622,26 @@ for argument in "$@"; do
   if [[ "$argument" == "--fail" ]]; then
     has_fail=true
   fi
-  if [[ "$argument" == "Authorization: Bearer $MCP_REGISTRY_PAT_TOKEN" ]]; then
-    has_auth=true
+  if [[ "$previous" == "--config" && "$argument" == "-" ]]; then
+    has_config_stdin=true
   fi
+  if [[ "$argument" == *"$MCP_TEST_SECRET"* ]]; then
+    echo "the dedicated token appeared in a curl argument" >&2
+    exit 65
+  fi
+  previous="$argument"
 done
 printf '%s\n' "$url" >>"$MCP_TEST_REQUEST_LOG"
-if [[ "$has_fail" != true || "$has_auth" != true || -z "$url" ]]; then
-  echo "membership preflight must use curl --fail and the dedicated bearer token" >&2
+if [[ "$has_fail" != true || "$has_config_stdin" != true || -z "$url" ]]; then
+  echo "membership preflight must use curl --fail and a stdin config" >&2
+  exit 64
+fi
+if [[ -n "${MCP_REGISTRY_PAT_TOKEN:-}" || -n "${MCP_GITHUB_TOKEN:-}" ]]; then
+  echo "the dedicated token was inherited by curl" >&2
+  exit 65
+fi
+if [[ "$(cat)" != "header = \"Authorization: Bearer $MCP_TEST_SECRET\"" ]]; then
+  echo "membership preflight must send the dedicated bearer token on stdin" >&2
   exit 64
 fi
 case "$url" in
@@ -658,13 +673,15 @@ EOF
     local case_name="$1"
     local expected="$2"
     local require_page_two="$3"
+    local token="${4-$registry_token}"
     local output="$case_dir/$case_name.output"
     local request_log="$case_dir/$case_name.requests"
     : >"$request_log"
     local status
     status="$(run_extracted "$preflight_step" "$case_dir" "$output" \
       PATH="$case_dir/bin:$system_path" \
-      MCP_REGISTRY_PAT_TOKEN="$registry_token" \
+      MCP_REGISTRY_PAT_TOKEN="$token" \
+      MCP_TEST_SECRET="$registry_token" \
       MCP_TEST_CASE="$case_name" \
       MCP_TEST_FIXTURES="$case_dir/fixtures" \
       MCP_TEST_REQUEST_LOG="$request_log" \
@@ -684,6 +701,16 @@ EOF
   run_membership_case missing nonzero false || return
   run_membership_case malformed nonzero false || return
   run_membership_case api-error nonzero false || return
+  if ! grep -F -q -- "GitHub membership lookup failed" "$case_dir/api-error.output"; then
+    echo "property failed: a membership lookup failure was not replaced with the sanitized message" >&2
+    return 1
+  fi
+  run_membership_case unset-token nonzero false "" || return
+  run_membership_case unsafe-token nonzero false 'bad"token' || return
+  if [[ -s "$case_dir/unset-token.requests" || -s "$case_dir/unsafe-token.requests" ]]; then
+    echo "property failed: an absent or malformed token reached the GitHub API" >&2
+    return 1
+  fi
 }
 
 assert_login_and_publish() {
@@ -691,33 +718,80 @@ assert_login_and_publish() {
   mkdir -p "$case_dir/work"
   local output="$case_dir/output"
   local log="$case_dir/publisher.log"
+  local login_home="$case_dir/home"
+  local token_file="$login_home/.config/mcp-publisher/token.json"
+  # The stub records its argv and which credential names its environment holds.
+  # Like the real publisher, login stores a registry token that publish reads.
   cat >"$case_dir/work/mcp-publisher" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >>"$MCP_TEST_PUBLISHER_LOG"
-if [[ "${1:-}" == "login" && "$MCP_TEST_CASE" == "login-fail" ]]; then
-  printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
-  exit 1
+token_file="$HOME/.config/mcp-publisher/token.json"
+printf 'args=%s pat=%s github=%s\n' "$*" \
+  "${MCP_REGISTRY_PAT_TOKEN:+set}" "${MCP_GITHUB_TOKEN:+set}" >>"$MCP_TEST_PUBLISHER_LOG"
+for argument in "$@"; do
+  if [[ "$argument" == *"$MCP_TEST_SECRET"* ]]; then
+    echo "the dedicated token appeared in a publisher argument" >&2
+    exit 65
+  fi
+done
+if [[ "${1:-}" == "login" ]]; then
+  if [[ "${MCP_GITHUB_TOKEN:-}" != "$MCP_TEST_SECRET" ]]; then
+    echo "login did not receive the dedicated token privately" >&2
+    exit 65
+  fi
+  if [[ "$MCP_TEST_CASE" == "login-fail" ]]; then
+    printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
+    exit 1
+  fi
+  mkdir -p "$(dirname "$token_file")"
+  printf '{"token":"fixture-short-lived-registry-jwt"}\n' >"$token_file"
+  exit 0
 fi
-if [[ "${1:-}" == "publish" && "$MCP_TEST_CASE" == "publish-fail" ]]; then
-  printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
-  exit 1
+if [[ "${1:-}" == "publish" ]]; then
+  if [[ ! -s "$token_file" ]]; then
+    echo "publish requires the stored registry token" >&2
+    exit 66
+  fi
+  if [[ "$MCP_TEST_CASE" == "publish-fail" ]]; then
+    printf '%s\n' "$MCP_TEST_RAW_PUBLISHER_OUTPUT"
+    exit 1
+  fi
+  exit 0
 fi
-if [[ "${1:-}" != "login" && "${1:-}" != "publish" ]]; then
-  echo "unexpected publisher command" >&2
-  exit 64
-fi
+echo "unexpected publisher command" >&2
+exit 64
 EOF
   chmod 700 "$case_dir/work/mcp-publisher"
 
+  # Run the login step with the PAT it is allowed to hold, then the publish
+  # step with no PAT, as the workflow does.
+  run_login_case() {
+    local case_name="$1"
+    local expected="$2"
+    local token="${3-$registry_token}"
+    : >"$log"
+    rm -rf "$login_home"
+    mkdir -p "$login_home"
+    local status
+    status="$(run_extracted "$login_step" "$case_dir/work" "$output" \
+      HOME="$login_home" \
+      PATH="$system_path" \
+      MCP_REGISTRY_PAT_TOKEN="$token" \
+      MCP_TEST_SECRET="$registry_token" \
+      MCP_TEST_CASE="$case_name" \
+      MCP_TEST_PUBLISHER_LOG="$log" \
+      MCP_TEST_RAW_PUBLISHER_OUTPUT="$raw_publisher_output")" || true
+    require_status "$status" "$expected" "publisher login $case_name" "$output" || return
+    hide_secrets "$output" "$registry_token" "$raw_publisher_output" || return
+  }
   run_publish_case() {
     local case_name="$1"
     local expected="$2"
-    : >"$log"
     local status
     status="$(run_extracted "$publish_step" "$case_dir/work" "$output" \
+      HOME="$login_home" \
       PATH="$system_path" \
-      MCP_REGISTRY_PAT_TOKEN="$registry_token" \
+      MCP_TEST_SECRET="$registry_token" \
       MCP_TEST_CASE="$case_name" \
       MCP_TEST_PUBLISHER_LOG="$log" \
       MCP_TEST_RAW_PUBLISHER_OUTPUT="$raw_publisher_output")" || true
@@ -725,34 +799,51 @@ EOF
     hide_secrets "$output" "$registry_token" "$raw_publisher_output" || return
   }
 
-  run_publish_case success 0 || return
-  if [[ "$(sed -n '1p' "$log")" != "login github --token $registry_token" ]]; then
-    echo "property failed: publication did not log in with the dedicated token" >&2
+  run_login_case success 0 || return
+  if [[ "$(cat "$log")" != "args=login github pat= github=set" ]]; then
+    echo "property failed: login must pass the token only as MCP_GITHUB_TOKEN to the one login command" >&2
+    cat "$log" >&2
     return 1
   fi
-  if [[ "$(sed -n '2p' "$log")" != "publish server.json" ]]; then
-    echo "property failed: publication did not publish server.json after login" >&2
+  if ! grep -F -x -q -- "MCP Registry authentication completed" "$output"; then
+    echo "property failed: successful authentication did not report completion" >&2
+    return 1
+  fi
+  if [[ ! -s "$token_file" ]]; then
+    echo "property failed: login did not leave the registry token for the publish step" >&2
+    return 1
+  fi
+  run_publish_case success 0 || return
+  if [[ "$(sed -n '2p' "$log")" != "args=publish server.json pat= github=" ]]; then
+    echo "property failed: publication must run publish server.json with no PAT in its environment" >&2
+    cat "$log" >&2
     return 1
   fi
   if ! grep -F -x -q -- "MCP Registry publication completed" "$output"; then
     echo "property failed: successful publication did not report completion" >&2
     return 1
   fi
-
-  run_publish_case login-fail nonzero || return
-  if grep -F -q -- "publish server.json" "$log"; then
-    echo "property failed: publisher login failure continued into publish" >&2
+  if [[ -e "$token_file" ]]; then
+    echo "property failed: publication left the registry token file behind" >&2
     return 1
   fi
+
+  run_login_case login-fail nonzero || return
   if ! grep -F -q -- \
     "MCP Registry authentication failed; verify the dedicated token's active constellation-works admin membership" \
     "$output"; then
     echo "property failed: publisher login failure was not replaced with the sanitized authentication message" >&2
     return 1
   fi
+  run_login_case unset-token nonzero "" || return
+  if [[ -s "$log" ]]; then
+    echo "property failed: an empty token reached the publisher, which would start its interactive login" >&2
+    return 1
+  fi
 
+  run_login_case success 0 || return
   run_publish_case publish-fail nonzero || return
-  if ! grep -F -q -- "publish server.json" "$log"; then
+  if ! grep -F -q -- "args=publish server.json" "$log"; then
     echo "property failed: publication failure did not attempt publish" >&2
     return 1
   fi
@@ -916,11 +1007,71 @@ for job in jobs.values():
 
 names = [step.get("name") for step in publish.get("steps") or []]
 preflight = "Require an active constellation-works administrator membership"
-login = "Authenticate and publish"
-if preflight not in names or login not in names or names.index(preflight) >= names.index(login):
+login = "Authenticate to the MCP Registry"
+publish_name = "Publish the MCP Registry record"
+if (
+    preflight not in names
+    or login not in names
+    or publish_name not in names
+    or not names.index(preflight) < names.index(login) < names.index(publish_name)
+):
     errors.append(
         "structural invariant: the administrator membership preflight stays before "
         "publisher login, so a rejected token is not presented to the registry"
+    )
+
+# Credential inheritance: only the membership preflight and the registry login
+# may receive the dedicated PAT, and only as a step environment variable that
+# the script removes from its children. It is never a workflow-level or
+# job-level value, a `with:` input, or a process argument.
+pat_secret = "secrets.MCP_REGISTRY_PAT_TOKEN"
+pat_steps = {preflight, login}
+if any(pat_secret in str(document.get(key) or "") for key in ("env", "defaults")):
+    errors.append("credential inheritance: the PAT is not a workflow-level value")
+for job in jobs.values():
+    if pat_secret in str(job.get("env") or "") or pat_secret in str(job.get("outputs") or ""):
+        errors.append("credential inheritance: the PAT is not a job-level value or output")
+    for step in job.get("steps") or []:
+        name = step.get("name")
+        uses_pat = pat_secret in str(step.get("env") or "")
+        if uses_pat and name not in pat_steps:
+            errors.append(
+                "credential inheritance: step %r inherits the PAT but does not need it" % name
+            )
+        if pat_secret in str(step.get("with") or "") or pat_secret in str(step.get("run") or ""):
+            errors.append("credential inheritance: step %r takes the PAT outside env" % name)
+        if name in pat_steps:
+            script = step.get("run") or ""
+            if "export -n MCP_REGISTRY_PAT_TOKEN" not in script:
+                errors.append(
+                    "credential inheritance: step %r must unexport the PAT so its "
+                    "children do not inherit it" % name
+                )
+        script = step.get("run")
+        if not isinstance(script, str):
+            continue
+        for line in script.splitlines():
+            code = line.split("#", 1)[0]
+            if "--token" in code or re.search(r"--header\b.*MCP_REGISTRY_PAT_TOKEN", code):
+                errors.append(
+                    "credential handoff: step %r puts a credential in a process "
+                    "argument; hand it over on stdin or in a command-scoped "
+                    "environment variable" % name
+                )
+                break
+if "MCP_GITHUB_TOKEN=\"$MCP_REGISTRY_PAT_TOKEN\" ./mcp-publisher login github" not in str(
+    next((s.get("run") for s in publish.get("steps") or [] if s.get("name") == login), "")
+):
+    errors.append(
+        "credential handoff: the publisher login receives the PAT only as "
+        "MCP_GITHUB_TOKEN scoped to that command"
+    )
+if "--config -" not in str(
+    next((s.get("run") for s in publish.get("steps") or [] if s.get("name") == preflight), "")
+):
+    errors.append(
+        "credential handoff: the membership request reads its Authorization "
+        "header from curl's stdin config, not an argument"
     )
 
 echo_token = re.compile(
@@ -932,7 +1083,9 @@ for job in jobs.values():
         if not isinstance(script, str):
             continue
         for line in script.splitlines():
-            if echo_token.search(line):
+            if echo_token.search(line) and not line.lstrip().startswith(
+                "printf 'header = \"Authorization: Bearer %s\"\\n' "
+            ):
                 errors.append(
                     "structural invariant: no run step echoes MCP_REGISTRY_PAT_TOKEN "
                     "or GITHUB_TOKEN; the dedicated registry credential and the Actions "
@@ -1014,5 +1167,26 @@ expect_guard_rejects \
   'sha256sum --check' \
   'cat' \
   assert_checksum_rejects_substituted_archive
+
+expect_guard_rejects \
+  "passing the PAT to the publisher login as an argument" \
+  'MCP_GITHUB_TOKEN="$MCP_REGISTRY_PAT_TOKEN" ./mcp-publisher login github >' \
+  './mcp-publisher login github --token "$MCP_REGISTRY_PAT_TOKEN" >' \
+  assert_login_and_publish
+expect_guard_rejects \
+  "putting the PAT in curl's Authorization header argument" \
+  '--config - \' \
+  '--header "Authorization: Bearer $MCP_REGISTRY_PAT_TOKEN" \' \
+  assert_membership_preflight
+expect_guard_rejects \
+  "leaving the PAT exported to the publisher login's children" \
+  $'export -n MCP_REGISTRY_PAT_TOKEN\n\n          # An empty token' \
+  $'\n          # An empty token' \
+  assert_login_and_publish
+expect_guard_rejects \
+  "exposing the PAT in the publish step environment" \
+  $'      - name: Publish the MCP Registry record\n        shell: bash\n' \
+  $'      - name: Publish the MCP Registry record\n        shell: bash\n        env:\n          MCP_REGISTRY_PAT_TOKEN: ${{ secrets.MCP_REGISTRY_PAT_TOKEN }}\n' \
+  assert_structural_invariants
 
 echo "MCP Registry publication workflow checks passed"
