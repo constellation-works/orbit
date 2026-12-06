@@ -1,6 +1,3 @@
-#![allow(missing_docs)]
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 //! Canonical (`FR-NNNN`) and workspace-qualified (`<workspace>:FYYYY-MM-NNN`)
 //! friction references resolve to the same report across workspaces, while a
 //! bare monthly ID keeps its scoped meaning.
