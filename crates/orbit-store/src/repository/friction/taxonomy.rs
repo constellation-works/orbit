@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
-use crate::fs::yaml::parse_yaml_with;
+use crate::driver::file::yaml::parse_yaml_with;
 
 const TAGS_FILENAME: &str = "tags.yaml";
 

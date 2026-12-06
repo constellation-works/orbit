@@ -97,7 +97,6 @@ SCAN_DIRECTORIES = (
     "crates/orbit-store/src/contract",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
-    "crates/orbit-store/src/fs",
     # The vcs module directories the pr_answers and checks guards scan [ORB-25311].
     f"{VCS}/checks",
     f"{VCS}/pr",

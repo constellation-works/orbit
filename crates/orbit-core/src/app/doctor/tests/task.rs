@@ -93,7 +93,7 @@ fn stale_lock_cleanup_preserves_mutual_exclusion_for_queued_openers() {
         (original.dev(), original.ino())
     );
     assert_eq!(preserved.len(), 0, "cleanup clears only the holder record");
-    assert!(orbit_store::read_lock_holder(&lock_path).is_none());
+    assert!(orbit_common::fs::io::read_file_lock_holder(&lock_path).is_none());
     drop(queued);
     fresh
         .try_lock_exclusive()

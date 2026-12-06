@@ -1,6 +1,7 @@
+use orbit_common::fs::physical::normalize_path;
+
 use super::*;
 use crate::contract::TaskListFilter;
-use crate::fs::path_safety::normalize_path;
 
 impl TaskV2Store {
     pub(crate) fn automation_task_for_key_bare(

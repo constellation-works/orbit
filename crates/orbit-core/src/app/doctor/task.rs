@@ -479,7 +479,7 @@ fn remove_stale_lock_file_with_hook(
     path: &Path,
     after_acquire: impl FnOnce(),
 ) -> Result<bool, OrbitError> {
-    let Some(holder) = orbit_store::read_lock_holder(path) else {
+    let Some(holder) = orbit_common::fs::io::read_file_lock_holder(path) else {
         return Ok(false);
     };
     if process_is_alive(holder.pid) {
@@ -511,7 +511,7 @@ fn remove_stale_lock_file_with_hook(
 
     // Re-read after acquiring the advisory lock so a holder that appeared
     // after the first liveness probe is never cleared.
-    let should_clear = orbit_store::read_lock_holder(path)
+    let should_clear = orbit_common::fs::io::read_file_lock_holder(path)
         .is_some_and(|current_holder| !process_is_alive(current_holder.pid));
     if !should_clear {
         return Ok(false);

@@ -204,8 +204,10 @@ pub fn restore_publication(
     let workspace_root = registry.workspaces_dir().join(&task_workspace_id);
     create_private_dir_all(&workspace_root)
         .map_err(|error| OrbitError::from_write_io(&workspace_root, error))?;
-    let staging =
-        crate::fs::create_private_tempdir_in(&workspace_root, ".orbit-publication-restore-")?;
+    let staging = super::private_tempdir::create_private_tempdir_in(
+        &workspace_root,
+        ".orbit-publication-restore-",
+    )?;
     for published in &missing {
         stage_bundle(staging.path(), published)?;
     }

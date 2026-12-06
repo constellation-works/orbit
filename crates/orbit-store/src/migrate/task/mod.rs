@@ -87,6 +87,7 @@ mod git;
 mod import;
 mod inspect;
 mod manifest;
+mod private_tempdir;
 mod publication;
 mod publish;
 mod reindex;

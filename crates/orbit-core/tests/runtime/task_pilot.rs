@@ -1270,10 +1270,15 @@ fn fix_automation_pins_releases_only_owned_attempt_pins_nothing_names() {
     let before = workspace.pins();
     assert_eq!(before.len(), leaked.len() + 7);
 
-    let lock =
-        orbit_store::try_acquire_routine_sweep_lock(&workspace.runtime.global_root().join("state"))
-            .unwrap()
-            .unwrap();
+    let lock = orbit_common::fs::io::try_acquire_exclusive_file_lock(
+        &workspace
+            .runtime
+            .global_root()
+            .join("state/routine-sweep.lock"),
+        "routine sweep",
+    )
+    .unwrap()
+    .unwrap();
     assert!(release_unreferenced_attempt_pins(&workspace.runtime).is_err());
     assert_eq!(workspace.pins(), before, "a refused repair deletes nothing");
     drop(lock);

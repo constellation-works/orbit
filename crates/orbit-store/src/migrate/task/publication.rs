@@ -22,12 +22,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::git::{field_mismatch, remotes_match};
+use crate::driver::file::task_bundle::artifact_blob::read_contained_artifact_blob;
 use crate::driver::file::task_bundle::{
     PENDING_WRITE_FILE_NAME, TaskBundleV2, bundle_lock_target, read_bundle_at,
     recover_pending_bundle_at, write_bundle_at, write_bundle_with_artifacts_at,
 };
-use crate::fs::path_safety::read_contained_artifact_blob;
-use crate::fs::yaml::write_yaml_atomic_with;
+use crate::driver::file::yaml::write_yaml_atomic_with;
 use crate::repository::task_index::{TaskRegistryStore, WorkspaceBinding};
 
 /// Version of the publication envelope and tree contract.
@@ -297,7 +297,8 @@ pub(crate) fn build_publication_snapshot_from_task_workspace(
     task_ids.dedup();
     validate_sorted_unique_task_ids(&task_ids)?;
 
-    let staging = crate::fs::create_private_tempdir_in(parent, ".orbit-task-publication-")?;
+    let staging =
+        super::private_tempdir::create_private_tempdir_in(parent, ".orbit-task-publication-")?;
     let tasks_root = staging.path().join(PUBLICATION_TASKS_DIR_NAME);
     create_private_dir(&tasks_root)
         .map_err(|error| OrbitError::from_write_io(&tasks_root, error))?;
