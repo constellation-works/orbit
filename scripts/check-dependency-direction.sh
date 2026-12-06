@@ -3151,7 +3151,8 @@ index = 0
 forwarded_end = None
 while index < len(tokens):
     value = tokens[index]
-    if value == "macro_rules" and all(visible_scopes):
+    if (value == "macro_rules" and all(visible_scopes)
+            and not cfg_removes_item(index)):
         name = forwarder_name(index)
         if name is not None:
             item_macros.add(name)
@@ -3190,7 +3191,9 @@ while index < len(tokens):
         continue
     if value in ("{", "(", "["):
         depth += 1
-        visible_scopes.append(value == "{" and is_macro_use_module(index))
+        visible_scopes.append(
+            value == "{" and is_macro_use_module(index)
+            and not cfg_removes_item(index - 2) and not inner_cfg_removes_body(index))
         gated_scopes.append(visible_scopes[-1] and (
             cfg_gates_module(index - 2) or inner_cfg_gates_body(index)))
     elif value in ("}", ")", "]"):
