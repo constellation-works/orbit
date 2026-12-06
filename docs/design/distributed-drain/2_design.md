@@ -1155,9 +1155,10 @@ branches and candidate/base commit/tree identities. Owner observations and requi
 commands are trusted runtime context, never deserialized from worker input. Each validation
 reference pins the digest of an owner task artifact holding the exact identity, command, exit
 status and captured output. A log passes with exit status 0; a nonzero log is accepted only as
-known red when it carries the leaf's known-red report for the handed-off base, and acceptance
-admits it only when the owner's own run of that command on that base fails exactly the reported
-tests (the follower's base evidence for a cross-OS admission). Acceptance, approval and
+known red when it carries the leaf's known-red report for the handed-off base. For a matching
+or unknown host OS, the comparable owner base evidence must contain every reported failing test
+and may contain additional failures. For a different recorded OS, the owner confirms captured
+base-branch ancestry without rerunning the validation command. Acceptance, approval and
 merge-intent publication each re-read the pinned logs; the later rechecks carry no fresh owner
 observations and recheck what acceptance already judged. The
 summary-only handoff shape stays readable but refuses new writes. Handoff, `review` transition,
