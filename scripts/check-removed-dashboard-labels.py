@@ -180,19 +180,28 @@ REGEX_KEYWORDS = frozenset({
 # Identifier code points outside the Unicode ID_Continue tables: `$` and the
 # zero-width joiners.
 IDENTIFIER_JOINERS = frozenset("$\u200c\u200d")
+# ID_Continue code points excluded by Python's XID_Continue-based test.
+IDENTIFIER_ID_CONTINUE_ONLY = frozenset(
+    "\u037a"
+    "\ufc5e\ufc5f\ufc60\ufc61\ufc62\ufc63"
+    "\ufdfa\ufdfb"
+    "\ufe70\ufe72\ufe74\ufe76\ufe78\ufe7a\ufe7c\ufe7e"
+)
 # A `\u{...}` escape in source spells one identifier code point, so a keyword
 # right after it is the tail of that identifier.
 BRACED_ESCAPE_END = re.compile(r"\\u\{[0-9A-Fa-f]+\}$")
 
 
 def continues_identifier(char):
-    """Whether `char` can continue an ECMAScript identifier.
+    """Whether one code point can continue an ECMAScript identifier.
 
-    Python's `isidentifier` on a one-letter prefix tests XID_Continue, which
-    covers ID_Continue and its Other_ID_Continue code points (such as U+30FB,
-    KATAKANA MIDDLE DOT) and the marks and connectors a fixed set would miss.
+    Accept Python's XID_Continue code points, the ID_Continue-only code points
+    U+037A, U+FC5E–U+FC63, U+FDFA, U+FDFB, U+FE70, U+FE72, U+FE74, U+FE76,
+    U+FE78, U+FE7A, U+FE7C and U+FE7E, plus `$`, U+200C and U+200D.
     """
-    return char in IDENTIFIER_JOINERS or ("x" + char).isidentifier()
+    return (len(char) == 1 and (char in IDENTIFIER_JOINERS
+                                or char in IDENTIFIER_ID_CONTINUE_ONLY
+                                or ("x" + char).isidentifier()))
 
 
 def trailing_keyword(text, keywords):
