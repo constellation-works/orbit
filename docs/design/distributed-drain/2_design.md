@@ -67,8 +67,14 @@ serialization boundary. Pre-checking outside the transaction is insufficient.
 
 **Substrate (live, [ORB-12528]).** `orbit-store`'s task/reservation commit boundary publishes a
 task transition, its history, a reservation and dependent coordination rows as one durable
-decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Every runtime
-constructor uses `CoordinatedWorkspaceBackends::workspace_coordinated_backends`. The internal owner
+decision ([task_commit_boundary.md](../../design-patterns/task_commit_boundary.md)). Normal runtime
+construction uses `CoordinatedWorkspaceBackends::workspace_coordinated_backends`. Write-free opens
+(`RuntimeKernel::build_from_resolved_config_write_free`), read-only opens whose partition is
+absent, and the supported storage-access fallback (`is_readonly_or_access_failure`) use
+`CoordinatedWorkspaceBackends::workspace_observational_backends` instead. Both compose the same
+task and reservation backends over the shared boundary; the observational route opens it with
+`TaskCommitBoundary::for_observation`, so opening initializes nothing on a settled partition.
+The internal owner
 admission API builds immutable receipts and claim lock surfaces on that journal and shares
 its ordering with readiness reporting; a host admission lock serializes cross-workspace
 dependency checks.
