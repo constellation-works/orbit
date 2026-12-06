@@ -67,13 +67,15 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
   `--ignore-schedule` flag remains a no-op for compatibility.
 - **Precision is "at or after", not "at".** The schedule hold lifts on the
   next admission pass after `not_before`.
-  The admission listing still applies the other exclusions, and dispatch
-  requires the remaining admission and readiness conditions to pass. The
-  actual start may therefore be later; it depends on the drain or dispatcher
-  cadence. That cadence belongs to the consumer (orbit-office's dispatch pass,
-  in another repository) and is not stated here. A host that is off at that
-  time starts the task when it next dispatches. Surfaces must show the actual
-  start as well as the scheduled time, never imply the two are the same.
+  Other admission exclusions still apply, and dispatch requires the remaining
+  admission and readiness conditions to pass. If a host is offline when
+  `not_before` passes, its first admission pass after returning observes the
+  elapsed schedule and lifts the hold; dispatch can start the task only once
+  those other conditions pass. The actual start may therefore be later; it
+  depends on the drain or dispatcher cadence. That cadence belongs to the
+  consumer (orbit-office's dispatch pass, in another repository) and is not
+  stated here. Surfaces must show the actual start as well as the scheduled
+  time, never imply the two are the same.
 - **Not work in hand:** scheduled tasks are reported as waiting
   (`orbit run readiness`, `run show`), not runnable: readiness gives
   `reason: "scheduled"`, the `detail` and `not_before`; a pull drain records
