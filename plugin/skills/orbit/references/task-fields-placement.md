@@ -42,7 +42,11 @@
     after that time, which can be later than the time itself. Only an
     operator's explicit ship (`orbit run ship <id>` or the dashboard's Ship)
     starts it early, recording `schedule_overridden` and `readiness_overridden`
-    history events; changing `not_before` reinstates the hold. Other statuses ignore it.
+    history events. A future `not_before` is held unless a recorded
+    `schedule_overridden` event names that exact instant. Changing it to a new
+    instant reinstates the hold; restoring an instant that already has such an
+    event keeps it overridden, because task updates leave the earlier event in
+    place. Other statuses ignore it.
 - `origin` records why the task was filed, from a closed set:
   `operator_request` (a human operator asked for the work),
   `orchestrator_initiative` (the orchestrator judged it necessary on its own)

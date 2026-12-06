@@ -77,9 +77,12 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
   held task that the run skips because another named task is dispatchable.
   The `schedule_overridden` history event names the operator and scheduled
   time. Every admission route reads that event, so the override holds for
-  that `not_before` value, including if submission then fails; changing
-  `not_before` reinstates the hold. The CLI's hidden `--ignore-schedule` flag
-  remains a no-op for compatibility.
+  that `not_before` value, including if submission then fails. A future
+  `not_before` is held when its instant has no matching recorded override.
+  Changing `not_before` to a new instant reinstates the hold. Restoring an
+  instant that already has an override keeps it overridden without a second
+  ship, because task updates leave the earlier event in history. The CLI's
+  hidden `--ignore-schedule` flag remains a no-op for compatibility.
 - **Precision is "at or after", not "at".** The schedule hold lifts on the
   next admission pass after `not_before`.
   Other admission exclusions still apply, and dispatch requires the remaining
