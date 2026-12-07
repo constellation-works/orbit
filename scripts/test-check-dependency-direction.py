@@ -133,14 +133,17 @@ while True:
 
 
 @contextmanager
-def _fixture_process(command, env=None):
+def _fixture_process(command, env=None, *, native_launcher=None):
     """Launch a fixture process without an implicit, unbounded Popen exit wait."""
     options = dict(
         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, start_new_session=True,
     )
     if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
-        process = subprocess.Popen(command, **options)
+        if native_launcher is not None:
+            process = native_launcher(options)
+        else:
+            process = subprocess.Popen(command, **options)
     else:
         read_fd, write_fd = os.pipe()
         try:
@@ -681,7 +684,10 @@ class RelativeImportTests(unittest.TestCase):
         """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
         command = ["rustc", *args]
         deadline = self.rustc_deadline_seconds or RUSTC_COMPILE_TIMEOUT_SECONDS
-        with _fixture_process(command) as process:
+        with _fixture_process(
+            command,
+            native_launcher=lambda options: subprocess.Popen(["rustc", *args], **options),
+        ) as process:
             return self._supervise_group(
                 process,
                 command,
