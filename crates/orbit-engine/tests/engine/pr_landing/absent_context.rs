@@ -1109,29 +1109,38 @@ fn live_pr_gate_emission_contract_and_push_only_platform_workflows() {
             // The repository's own ci.yml gates its required jobs on the
             // change-scope job, and a full-mode head reports `Docs guards` as
             // skipped. Every mutation of that exact scope shape still refuses.
-            let ci = || -> Value {
-                serde_yaml::from_str(
-                    &fs::read_to_string(
-                        Path::new(env!("CARGO_MANIFEST_DIR"))
-                            .join("../../.github/workflows/ci.yml"),
-                    )
-                    .unwrap(),
-                )
-                .unwrap()
+            let ci_source = fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
+            )
+            .unwrap();
+            let ci = || -> Value { serde_yaml::from_str(&ci_source).unwrap() };
+            // Keep the live source exact for the full-workflow case below. The
+            // mutation cases only exercise emission metadata, so discard large
+            // unrelated step bodies after parsing to keep their fixtures within
+            // the production source bound despite YAML scalar reformatting.
+            let compact = |source: &Value| {
+                let mut source = source.clone();
+                for (id, job) in source["jobs"].as_object_mut().unwrap() {
+                    if !matches!(id.as_str(), "pr-state" | "scope") {
+                        job["steps"] = json!([{"run":"true"}]);
+                    }
+                }
+                source
             };
             let full = |row: &Path, source: &Value| {
-                let (fx, host) = setup_with_context(
-                    row,
-                    &serde_yaml::to_string(source).unwrap(),
-                    "Check / Clippy / Test",
-                );
+                let source = serde_yaml::to_string(&compact(source)).unwrap();
+                let (fx, host) = setup_with_context(row, &source, "Check / Clippy / Test");
                 fs::write(fx.forge.join("scope-checks"), "full").unwrap();
                 let mut input = fx.complete_input();
                 input["auto_fix"] = json!(true);
                 (fx, action(&host, "pr_complete", &input))
             };
             in_fresh_row(sandbox, |row| {
-                let (fx, result) = full(row, &ci());
+                let (fx, host) = setup_with_context(row, &ci_source, "Check / Clippy / Test");
+                fs::write(fx.forge.join("scope-checks"), "full").unwrap();
+                let mut input = fx.complete_input();
+                input["auto_fix"] = json!(true);
+                let result = action(&host, "pr_complete", &input);
                 result.unwrap_or_else(|error| panic!("ci.yml: {error}"));
                 assert_eq!(
                     fs::read_to_string(fx.forge.join("mutations")).unwrap(),
