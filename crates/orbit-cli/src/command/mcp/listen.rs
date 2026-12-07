@@ -34,7 +34,7 @@ pub struct ListenArgs {
     pub role: Option<String>,
     /// Advertise these toolsets beside the role's or the default surface
     ///
-    /// Takes the same values as `orbit mcp serve --toolset`, such as `leases`,
+    /// Takes the same values as `orbit mcp serve --toolset`, such as
     /// `experiments`, `analytics`, `decision-channel`, `notice`, or `all`.
     /// Replaces the `machine.mcp.toolsets` host config for this listener.
     #[arg(long, value_name = "TOOLSETS")]
