@@ -133,41 +133,44 @@ while True:
 
 
 @contextmanager
-def _fixture_process(command, env=None):
+def _fixture_process(command, env=None, *, native_launcher=None):
+    """Launch a fixture process without an implicit, unbounded Popen exit wait."""
     options = dict(
         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, text=True, start_new_session=True,
     )
     if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
-        with subprocess.Popen(command, **options) as process:
-            yield process
-        return
+        if native_launcher is not None:
+            process = native_launcher(options)
+        else:
+            process = subprocess.Popen(command, **options)
+    else:
+        read_fd, write_fd = os.pipe()
+        try:
+            process = subprocess.Popen(
+                [sys.executable, "-c", _FALLBACK_LEADER, str(write_fd), *command],
+                pass_fds=(write_fd,), **options,
+            )
+        except BaseException:
+            os.close(read_fd)
+            raise
+        finally:
+            os.close(write_fd)
+        status = []
 
-    read_fd, write_fd = os.pipe()
+        def read_status():
+            with os.fdopen(read_fd, "r") as stream:
+                status.append(stream.read())
+
+        thread = threading.Thread(target=read_status, daemon=True)
+        process._fixture_status = (thread, status)
+        thread.start()
     try:
-        process = subprocess.Popen(
-            [sys.executable, "-c", _FALLBACK_LEADER, str(write_fd), *command],
-            pass_fds=(write_fd,), **options,
-        )
-    except BaseException:
-        os.close(read_fd)
-        raise
+        yield process
     finally:
-        os.close(write_fd)
-    status = []
-
-    def read_status():
-        with os.fdopen(read_fd, "r") as stream:
-            status.append(stream.read())
-
-    thread = threading.Thread(target=read_status, daemon=True)
-    process._fixture_status = (thread, status)
-    thread.start()
-    try:
-        with process:
-            yield process
-    finally:
-        thread.join(timeout=STREAM_JOIN_TIMEOUT_SECONDS)
+        status_reader = getattr(process, "_fixture_status", None)
+        if status_reader:
+            status_reader[0].join(timeout=STREAM_JOIN_TIMEOUT_SECONDS)
 
 
 def _leader_exited_without_reaping(process):
@@ -260,6 +263,11 @@ def _wait_until_cannot_execute(pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
 
 
 class RelativeImportTests(unittest.TestCase):
+    # Per-instance deadline overrides for the reap-exhaustion regression; the
+    # concurrent runner shares the module constants, so tests never patch them.
+    rustc_deadline_seconds = None
+    guard_deadline_seconds = None
+
     def assert_cannot_execute(self, pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
         state = _wait_until_cannot_execute(pid, timeout_seconds)
         self.assertIn(state, (None, "Z", "X"), f"pid {pid} can still execute (state {state!r})")
@@ -675,26 +683,16 @@ class RelativeImportTests(unittest.TestCase):
     def compile_rustc_fixture(self, args, label="rustc fixture compile"):
         """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
         command = ["rustc", *args]
-        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
-            process_context = subprocess.Popen(
-                ["rustc", *args],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
-        else:
-            process_context = _fixture_process(command)
-        with process_context as process:
+        deadline = self.rustc_deadline_seconds or RUSTC_COMPILE_TIMEOUT_SECONDS
+        with _fixture_process(
+            command,
+            native_launcher=lambda options: subprocess.Popen(["rustc", *args], **options),
+        ) as process:
             return self._supervise_group(
                 process,
                 command,
-                timeout_seconds=RUSTC_COMPILE_TIMEOUT_SECONDS,
-                timeout_message=(
-                    f"{label} timed out after "
-                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22)"
-                ),
+                timeout_seconds=deadline,
+                timeout_message=f"{label} timed out after {deadline}s (STD-03 §R17/R22)",
             )
 
     def _supervise_group(self, process, command, *, timeout_seconds, timeout_message):
@@ -713,6 +711,7 @@ class RelativeImportTests(unittest.TestCase):
         )
         timed_out = False
         completed = False
+        reap_failed = False
         try:
             stdout_thread.start()
             stderr_thread.start()
@@ -759,7 +758,10 @@ class RelativeImportTests(unittest.TestCase):
                         process.kill()
                     except ProcessLookupError:
                         pass
-                    process.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+                    try:
+                        process.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+                    except subprocess.TimeoutExpired:
+                        reap_failed = True
             for thread in (stdout_thread, stderr_thread):
                 if thread.ident is not None:
                     thread.join(timeout=STREAM_JOIN_TIMEOUT_SECONDS)
@@ -767,6 +769,20 @@ class RelativeImportTests(unittest.TestCase):
             stdout = "".join(stdout_chunks)
             stderr = "".join(stderr_chunks)
             capture_failures = list(failures)
+        if reap_failed:
+            # The child stays unreaped; failing here, instead of waiting again,
+            # keeps fixture cleanup bounded (STD-03 §R17/R22).
+            cause = f"{timeout_message}; " if timed_out else ""
+            capture_detail = (
+                f"output capture failed: {'; '.join(capture_failures)}; "
+                if capture_failures else ""
+            )
+            self.fail(
+                f"{cause}child pid {process.pid} was not reaped within two "
+                f"{GROUP_REAP_TIMEOUT_SECONDS}s waits after SIGKILL; abandoning it so "
+                f"fixture cleanup stays bounded (STD-03 §R17/R22); "
+                f"{capture_detail}stdout={stdout!r} stderr={stderr!r}"
+            )
         if capture_failures:
             self.fail(
                 f"output capture failed for {command!r}: {'; '.join(capture_failures)}; "
@@ -1902,12 +1918,13 @@ class RelativeImportTests(unittest.TestCase):
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
         command = [shell, str(self.guard)]
+        deadline = self.guard_deadline_seconds or GUARD_TIMEOUT_SECONDS
         with _fixture_process(command, env=env or self.env) as process:
             return self._supervise_group(
                 process,
                 command,
-                timeout_seconds=GUARD_TIMEOUT_SECONDS,
-                timeout_message=f"dependency guard timed out after {GUARD_TIMEOUT_SECONDS}s",
+                timeout_seconds=deadline,
+                timeout_message=f"dependency guard timed out after {deadline}s",
             )
 
     def defer_batch(self, kind, *details):
@@ -4607,6 +4624,74 @@ class RunnerReportingTests(unittest.TestCase):
                         alive = False
                 self.assertFalse(alive, "capture failure left the process group running")
 
+    def test_launchers_bound_cleanup_when_the_child_cannot_be_reaped(self):
+        # Both launchers must fail within bounded waits once the second reap
+        # times out, never fall into Popen.__exit__'s implicit wait(), and keep
+        # the ordinary timeout diagnostic and group cleanup (STD-03 §R17/R22).
+        # The concurrent runner shares this process, so the Popen stand-in only
+        # misbehaves for children this thread launches.
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="reap-exhaustion-", dir=scratch)
+        self.addCleanup(temporary.cleanup)
+        fake = Path(temporary.name) / "rustc"
+        fake.write_text("#!/bin/sh\nexec sleep 30\n")
+        fake.chmod(0o755)
+        owner = threading.get_ident()
+        real_popen = subprocess.Popen
+        launchers = {
+            "compile_rustc_fixture": lambda case: case.compile_rustc_fixture(["--version"], label="fixture"),
+            "run_guard": lambda case: case.run_guard(shell="sleep"),
+        }
+        for stubborn in (True, False):
+            for name, launch in launchers.items():
+                with self.subTest(launcher=name, stubborn=stubborn):
+                    waits = []
+                    spawned = []
+
+                    class WatchedPopen(real_popen):
+                        def __init__(self, args, *rest, **kwargs):
+                            self.mine = threading.get_ident() == owner
+                            if self.mine:
+                                if args[0] == "rustc":
+                                    args = [str(fake), *args[1:]]
+                                spawned.append(self)
+                            super().__init__(args, *rest, **kwargs)
+
+                        def wait(self, timeout=None):
+                            if not (stubborn and self.mine):
+                                return super().wait(timeout=timeout)
+                            waits.append(timeout)
+                            if timeout is None:
+                                raise AssertionError("unbounded wait on an unreapable child")
+                            raise subprocess.TimeoutExpired(self.args, timeout)
+
+                    case = RelativeImportTests(name)
+                    case.guard = "30"
+                    case.env = dict(os.environ)
+                    case.rustc_deadline_seconds = 1
+                    case.guard_deadline_seconds = 1
+                    try:
+                        with mock.patch.object(subprocess, "Popen", WatchedPopen):
+                            with self.assertRaises(AssertionError) as raised:
+                                launch(case)
+                    finally:
+                        for child in spawned:
+                            try:
+                                os.killpg(child.pid, signal.SIGKILL)
+                            except (ProcessLookupError, PermissionError):
+                                pass
+                            real_popen.wait(child, timeout=10)
+                    message = str(raised.exception)
+                    self.assertIn("timed out after 1s", message)
+                    self.assertEqual(len(spawned), 1)
+                    if stubborn:
+                        self.assertEqual(waits, [GROUP_REAP_TIMEOUT_SECONDS] * 2)
+                        self.assertIn("was not reaped", message)
+                        self.assertIn(f"pid {spawned[0].pid}", message)
+                    else:
+                        self.assertNotIn("was not reaped", message)
+                        self.assertEqual(spawned[0].returncode, -signal.SIGTERM)
 
 # Each case builds its own fixture tree and spends most of its time in the
 # guard's Python and ripgrep subprocesses, so independent cases run concurrently.
