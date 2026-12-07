@@ -345,22 +345,32 @@ pub(super) fn rename(
                     "failed to update task-registry workspace slug after rename"
                 );
             }
-
-            // Update host-local routine state (`routine_breakers` and
-            // `routine_fires`) so tripped breakers, fire history, and
-            // `routine_tripped` attention items follow the new workspace name.
-            if let Ok(store) = runtime.sqlite_store()
-                && let Err(error) = store.write(|tx| {
-                    tx.routine()
-                        .rename_source_workspace(&outcome.old_name, &outcome.new_name)
-                })
-            {
-                tracing::warn!(
-                    workspace_id = %outcome.workspace_id,
-                    %error,
-                    "failed to update host routine state after workspace rename"
-                );
-            }
+        }
+        // Retired names remain reserved for this workspace. Reconcile all of
+        // them on every rename, including a same-name retry after a failed
+        // migration. Keep the updates in one transaction under the registry
+        // lock so a later rename cannot overtake them.
+        if let Ok(store) = runtime.sqlite_store()
+            && let Err(error) = store.write(|tx| {
+                for source in outcome
+                    .retired_names
+                    .iter()
+                    .map(String::as_str)
+                    .chain([outcome.old_name.as_str(), outcome.workspace_id.as_str()])
+                {
+                    if source != outcome.new_name {
+                        tx.routine()
+                            .rename_source_workspace(source, &outcome.new_name)?;
+                    }
+                }
+                Ok(())
+            })
+        {
+            tracing::warn!(
+                workspace_id = %outcome.workspace_id,
+                %error,
+                "failed to update host routine state after workspace rename"
+            );
         }
         Ok(outcome)
     })?;
