@@ -83,10 +83,10 @@ What building Orbit taught, one file each. They may not apply to everyone, but e
 
 | Lesson | What it taught | What it changed |
 |---|---|---|
-| [L01. Tool surface decides which fight your tool has to win](../../lessons/L01-tool-surface-decides-which-fight-your-tool-has-to-win.md) | A specialized tool is used only where it does not compete with a familiar primitive. The access surface decides, not the backend. | Orbit's tools are exposed to agents through MCP, each with a terminal twin. |
-| [L02. The May 2026 artifact loss incident](../../lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. | Task export and import, and task publication to a Git repository. |
-| [L03. The September 2026 test fixture fork storm](../../lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. | One kill-on-drop process supervisor, and the rule that a run's descendants end when the run ends. |
-| [L04. A measurement protocol can make a task impossible](../../lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. | How measurement tasks are written. The parked `performance-admission` design argues for a bounded measurement lane. |
+| [L01. Tool surface decides which fight your tool has to win](./references/lessons/L01-tool-surface-decides-which-fight-your-tool-has-to-win.md) | A specialized tool is used only where it does not compete with a familiar primitive. The access surface decides, not the backend. | Orbit's tools are exposed to agents through MCP, each with a terminal twin. |
+| [L02. The May 2026 artifact loss incident](./references/lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. | Task export and import, and task publication to a Git repository. |
+| [L03. The September 2026 test fixture fork storm](./references/lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. | One kill-on-drop process supervisor, and the rule that a run's descendants end when the run ends. |
+| [L04. A measurement protocol can make a task impossible](./references/lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. | How measurement tasks are written. The parked `performance-admission` design argues for a bounded measurement lane. |
 
 ## 6. Concerns & Honest Limitations
 

@@ -40,15 +40,16 @@ Stances Orbit holds across features, with the reason and the cost, one page each
 
 ### Lessons
 
-Lessons learned while building Orbit, one file each under `docs/lessons/`. They may not
-apply to everyone or in every case, but they shaped some of the decisions we made.
+Lessons learned while building Orbit, one file each under `docs/design/0-orbit/references/lessons/`,
+with the project design. They may not apply to everyone or in every case, but they shaped some of
+the decisions we made.
 
 | Lesson | Summary |
 | --- | --- |
-| [L01. Tool surface decides which fight your tool has to win](./lessons/L01-tool-surface-decides-which-fight-your-tool-has-to-win.md) | A specialized tool wins use only where it does not compete with familiar primitives; the access surface, not the backend, decides it. |
-| [L02. The May 2026 Artifact Loss Incident](./lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. |
-| [L03. The September 2026 Test Fixture Fork Storm](./lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. |
-| [L04. A measurement protocol can make a task impossible](./lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. |
+| [L01. Tool surface decides which fight your tool has to win](./design/0-orbit/references/lessons/L01-tool-surface-decides-which-fight-your-tool-has-to-win.md) | A specialized tool wins use only where it does not compete with familiar primitives; the access surface, not the backend, decides it. |
+| [L02. The May 2026 Artifact Loss Incident](./design/0-orbit/references/lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. |
+| [L03. The September 2026 Test Fixture Fork Storm](./design/0-orbit/references/lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. |
+| [L04. A measurement protocol can make a task impossible](./design/0-orbit/references/lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. |
 
 ### Architecture
 

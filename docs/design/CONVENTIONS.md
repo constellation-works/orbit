@@ -51,6 +51,7 @@ Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for 
 
 - It links to the doc that owns a fact and restates none: stances are in `docs/principles/`, the code map in `docs/architecture/`, mechanisms in the feature designs.
 - `3_vision.md` is required. It leads with the outcome Orbit is building towards (what it is, who it is for, what it is not, what done looks like, the smallest version that proves it), then open questions and references. It has no Prior Work or What May Be Distinctive section.
+- It holds the lessons: one file each under `references/lessons/`, summarized in `2_design.md`.
 - Its `1_overview.md` maps every feature folder once. A change that adds, archives or renames a feature folder updates that map in the same pull request.
 
 Feature designs are to carry ids `DS-01` onward in the order they began. Those ids are not assigned yet.
