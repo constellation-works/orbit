@@ -872,10 +872,12 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
     let template = request(&peers[0], raised["id"].as_str().unwrap());
     assert_eq!(template.state, DecisionRequestState::Answered);
     let aged_id = "dr-aged-no-approval-fixture";
-    let aged_at = Utc::now() - Duration::hours(3);
+    let original_expiry = Utc::now() + Duration::minutes(15);
+    let aged_at = original_expiry - Duration::hours(72);
     let mut aged = serde_json::to_value(&template).unwrap();
     aged["id"] = json!(aged_id);
     aged["raised_at"] = json!(aged_at);
+    aged["expires_at"] = json!(original_expiry);
     aged["state"] = json!("open");
     aged["resolution"] = Value::Null;
     let mut settlement = serde_json::to_value(template.resolution.as_ref().unwrap()).unwrap();
@@ -921,6 +923,53 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
     let route = disputed.consensus_route().unwrap();
     assert_eq!(route.list, ConsensusList::LeaderApproval);
     assert!(!route.to_operator, "{route:?}");
+
+    // Replay the successful dispute on a second request at a controlled
+    // earlier time. Its original expiry is now past, but fell inside the
+    // review interval, so the real leader brief must still include it.
+    let replay_id = "dr-expired-during-review-fixture";
+    let replay_at = Utc::now() - Duration::minutes(30);
+    let replay_raised_at = replay_at + Duration::minutes(15) - Duration::hours(72);
+    aged["id"] = json!(replay_id);
+    aged["raised_at"] = json!(replay_raised_at);
+    aged["expires_at"] = json!(replay_at + Duration::minutes(15));
+    settlement["request_id"] = json!(replay_id);
+    settlement["answered_at"] = json!(replay_raised_at);
+    let mut replay_dispute = serde_json::to_value(&disputed.consensus_disputes()[0]).unwrap();
+    replay_dispute["request_id"] = json!(replay_id);
+    replay_dispute["at"] = json!(replay_at);
+    select_workspace(&mut fx, peers[0].clone());
+    fx.append_history_at(
+        &requester,
+        DECISION_REQUESTED_EVENT,
+        aged.to_string(),
+        replay_raised_at,
+    );
+    fx.append_history_at(
+        &requester,
+        DECISION_ANSWERED_EVENT,
+        settlement.to_string(),
+        replay_raised_at,
+    );
+    peers[0]
+        .stores()
+        .task_history()
+        .update_task_history(
+            &requester,
+            orbit_store::contract::TaskHistoryUpdateParams {
+                actor: CONSENSUS_PEER_ACTOR.into(),
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        replay_at,
+                        CONSENSUS_PEER_ACTOR,
+                        orbit_types::workflow::CONSENSUS_DISPUTE_EVENT,
+                    )
+                    .with_note(Some(replay_dispute.to_string())),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     select_workspace(&mut fx, home_rt.clone());
     let home_run = fx.cycle_run(&home, "window-leader-reads");
     let home_brief = fx.begin_cycle(&home_run, started + Duration::minutes(11));
@@ -931,6 +980,14 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
         .find(|entry| entry["id"] == aged_id)
         .unwrap_or_else(|| panic!("the leader was not woken for the dispute: {home_brief}"));
     assert_eq!(wake["addressed_seat"], home_seat);
+    assert!(
+        home_brief["open_requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == replay_id && entry["addressed_seat"] == home_seat }),
+        "leader must receive the request after its original expiry: {home_brief}"
+    );
 
     // The operator only gets it once a full leader interval has run from the
     // dispute, not from the original raise.
@@ -938,6 +995,7 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
     let history = task::get_task_history(&peers[0], &requester).unwrap();
     let disputed_at = disputed.consensus_disputes()[0].at;
     let window = Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS);
+    assert!(disputed_at < original_expiry && original_expiry < disputed_at + window);
     let read = |at| {
         orbit_types::task::decision_requests_from_history(&task, &history, None, at)
             .into_iter()
@@ -945,9 +1003,22 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
             .unwrap()
     };
     let inside = read(disputed_at + window - Duration::minutes(1));
+    assert!(original_expiry < disputed_at + window - Duration::minutes(1));
+    assert_eq!(inside.state, DecisionRequestState::Open);
+    assert_eq!(
+        inside.consensus_route().unwrap().list,
+        ConsensusList::LeaderApproval
+    );
+    assert!(inside.consensus_route().unwrap().reader.is_some());
+    assert!(inside.consensus_verdicts().is_empty());
     assert!(!inside.consensus_route().unwrap().to_operator);
     let past = read(disputed_at + window);
     assert!(past.consensus_route().unwrap().to_operator);
+    assert!(past.awaits_operator());
+    assert_eq!(
+        read(disputed_at + Duration::hours(72)).state,
+        DecisionRequestState::Expired
+    );
 }
 
 #[test]
