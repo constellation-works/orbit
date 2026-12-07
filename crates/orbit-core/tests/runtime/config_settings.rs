@@ -754,24 +754,32 @@ fn shadow_note_names_the_overridden_global_value_even_when_empty() {
     let workspace = root.path().join("repo/.orbit");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let key = "workflow.required_validation_commands";
+    let key = "workflow.unlocked_path_validation_commands";
     std::fs::write(
         workspace.join("config.toml"),
-        "[workflow]\nrequired_validation_commands = [\"make ci-guards\"]\n",
+        "[workflow]\nunlocked_path_validation_commands = [\"make ci-guards\"]\n",
     )
     .unwrap();
-    let note_for = |global_toml: &str| {
+    let row_for = |global_toml: &str| {
         std::fs::write(global.join("config.toml"), global_toml).unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
         let effective = config::effective_view(&runtime).expect("effective view");
-        row(&effective, key)["shadowed_by"][0]["note"].clone()
+        row(&effective, key).clone()
     };
+    let blank_entry = row_for("[workflow]\nunlocked_path_validation_commands = [\"\"]\n");
+    assert_eq!(blank_entry["value"], json!(["make ci-guards"]));
     assert_eq!(
-        note_for("[workflow]\nrequired_validation_commands = []\n"),
+        blank_entry["shadowed_by"][0]["note"],
+        json!("overrides global: \"\""),
+    );
+    let empty_array = row_for("[workflow]\nunlocked_path_validation_commands = []\n");
+    assert_eq!(
+        empty_array["shadowed_by"][0]["note"],
         json!("overrides global: []"),
     );
     assert_eq!(
-        note_for("[workflow]\nrequired_validation_commands = [\"make test\"]\n"),
+        row_for("[workflow]\nunlocked_path_validation_commands = [\"make test\"]\n")["shadowed_by"]
+            [0]["note"],
         json!("overrides global: make test"),
     );
 }
