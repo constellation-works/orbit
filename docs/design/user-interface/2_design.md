@@ -564,9 +564,12 @@ for time to drain, cost and tokens, and a visible freshness label shared by its
 counts and figures (`Stored <age>` or `Live`). Counts and cost are in its
 tooltip and accessible text, and a metric with no quantile reads Unknown with its
 reason (see Analytics › Forecast). A failed or missing estimate shows a
-**Backlog forecast unavailable** link to Forecast; any muted rows are visibly
-labelled **Pre-regression baseline**. The reason, freshness and baseline caveat
-remain in the link's tooltip and accessible text. It does not delay the card or
+**Backlog forecast unavailable** link to Forecast; any muted rows with a quantile are visibly
+labelled **Pre-regression baseline**, with no Unknown rows. When the whole baseline has no quantile
+but its schedulable subset does, the muted rows are that subset's figures, labelled
+**Pre-regression baseline, ‹n› of ‹N› schedulable tasks**; a subset's cost or tokens with no
+quantile is left out. The reason, freshness and baseline caveat (with the same subset count when
+the subset is shown) remain in the link's tooltip and accessible text. It does not delay the card or
 action readback.
 
 The footer links the scoped run and names the admission mode. While a window
