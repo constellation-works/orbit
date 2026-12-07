@@ -25,10 +25,12 @@ Do not edit the minified blobs by hand.
    The blobs, manifest and lockfile are staged, checked together by
    `check-dashboard-vendor.py`, and only then published in blob,
    manifest, lockfile order. The outcome depends on when the refresh
-   fails. A failure before publication — tarball validation, a missing
-   asset, lockfile generation, or the staged guard check — names the
-   step and ends with `vendor blobs, manifest and lockfile are
-   unchanged`, leaving the working tree untouched. A failure during
+   fails. Any failure before publication leaves the working tree
+   untouched. Tarball validation and missing-asset failures identify the
+   error, for example `has unsafe member <member>` or `is missing
+   <asset>`; these messages do not use the unchanged suffix. Lockfile
+   generation and staged-guard failures end with `vendor blobs, manifest
+   and lockfile are unchanged`. A failure during
    publication rolls back every record already replaced and ends with
    `publication failed (<cause>) and was rolled back` plus the same
    unchanged suffix, again leaving the working tree untouched. If a
