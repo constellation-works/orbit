@@ -71,7 +71,7 @@ These are the proposal-time questions; later decisions and implementation detail
 15. Does any `*Backend` trait have a second implementation that a test depends on?
 16. How many `RuntimeHost` environment methods are plain getters?
 17. Does any operation need the store without a workspace, or a workspace without the store? That decides whether the workspace binding sits in `Base` or `Stored`.
-18. Which of the runtime modules named for a subject (`task/`, `application_consent/`, `friction.rs`, `cost.rs`) are mechanisms, and which are use cases that move up to an app?
+18. Which of the runtime modules named for a subject (`task/`, `friction.rs`, `cost.rs`) are mechanisms, and which are use cases that move up to an app?
 19. Do a worker's writes fit the same task access as its reads, or do routed tool calls need their own path in `Run`? Answered: their own path ([4_decisions.md](4_decisions.md#a-workers-routed-tool-calls-get-their-own-path-in-run)) [ORB-28393].
 
 ## 2. Prior Work

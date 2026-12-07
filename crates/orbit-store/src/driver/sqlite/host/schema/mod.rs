@@ -953,6 +953,15 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: consensus_lease::apply,
     },
+    // Application consent was removed: its consent table goes with it.
+    // Breaking: an older binary reads `application_consents` when it
+    // admits a call and would fail there rather than skip the check.
+    Migration {
+        version: 104,
+        name: "remove_application_consent",
+        compat: MigrationCompatibility::Breaking,
+        apply: application_consents::apply_remove_application_consent,
+    },
 ];
 
 #[cfg(test)]

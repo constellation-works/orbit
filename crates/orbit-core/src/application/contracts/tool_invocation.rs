@@ -43,7 +43,7 @@ pub(crate) trait ToolInvocationPort {
     ) -> Result<Value, OrbitError>;
 
     /// The admission a dispatch of `name` would pass, without running the
-    /// tool: enabled, active, application consent and the capability floors.
+    /// tool: enabled, active and the capability floors.
     fn authorize_tool(
         &self,
         name: &str,

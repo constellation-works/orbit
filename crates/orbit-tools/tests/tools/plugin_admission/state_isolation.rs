@@ -91,31 +91,3 @@ fn a_profile_denies_the_state_tree_and_re_allows_only_its_own_namespace() {
         );
     }
 }
-
-#[test]
-fn a_profile_denies_application_consent_witnesses() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let plugin_root = temp.path().join("demo");
-    let spec = spec(
-        plugin_root.join("backend.sh"),
-        &plugin_root,
-        fs_state_permissions(),
-        &[PluginGrant::Fs],
-    );
-    let global_root = plugin_root.join("global");
-    let profile = spec
-        .sandbox_profile(&orbit_common::Env::capture(), None)
-        .expect("profile");
-    let consent_witnesses =
-        global_root.join(orbit_common::fs::path::APPLICATION_CONSENT_WITNESS_DIR);
-
-    assert_eq!(
-        orbit_common::fs::path::APPLICATION_CONSENT_WITNESS_DIR,
-        "state/application-consents"
-    );
-    assert!(
-        profile.read_denies.contains(&consent_witnesses),
-        "application consent witnesses are host-owned: {:?}",
-        profile.read_denies
-    );
-}

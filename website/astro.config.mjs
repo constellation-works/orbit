@@ -268,7 +268,6 @@ export default defineConfig({
             { slug: 'reference/executor-yaml', label: 'Executor YAML' },
             { slug: 'reference/plugin-manifest', label: 'Plugin manifest' },
             { slug: 'reference/scoping', label: 'Where state lives' },
-            { slug: 'reference/application-consent', label: 'Application consent' },
             { slug: 'reference/resident-mandates', label: 'Resident mandates' },
           ],
         },

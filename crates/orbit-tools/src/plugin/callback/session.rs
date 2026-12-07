@@ -87,8 +87,6 @@ pub struct PluginCallbackIdentity {
     pub decision: Option<orbit_types::task::DecisionApplyProvenance>,
     /// The host actually spawned this backend without filesystem confinement.
     pub unconfined: bool,
-    /// Application authority minted by the host for this child, if any.
-    pub application: Option<Box<orbit_types::tool::ApplicationInvocation>>,
     /// This session's plugin identity, exactly like the identity behind a
     /// call the plugin made directly — except `grants` is always empty: a
     /// callback's authority is `effective_tools`, minted from the spawning
@@ -128,8 +126,6 @@ pub(super) struct SessionRecord {
     pub(super) spawning_caller: Option<Box<SpawningCaller>>,
     #[serde(default)]
     pub(super) unconfined: bool,
-    #[serde(default)]
-    pub(super) application: Option<Box<orbit_types::tool::ApplicationInvocation>>,
     pub(super) schema_version: u32,
     pub(super) plugin: String,
     pub(super) version: String,
@@ -196,35 +192,6 @@ impl PluginCallbackSession {
         rewrite_session_in_place(&self.path, &self.record)
     }
 
-    /// Bind completion authority before spawning a child. The app credential
-    /// is never delivered: this reference works only inside this host record.
-    pub fn bind_application(
-        &mut self,
-        invocation: Option<&orbit_types::tool::ApplicationInvocation>,
-    ) -> Result<(), OrbitError> {
-        if invocation.is_none() && self.record.application.is_none() {
-            return Ok(());
-        }
-        // A pin is host-route state, never part of what the child is handed.
-        // The entry dispatch's execution id is, so each callback audit row
-        // can be listed from that entry.
-        self.record.application = invocation.cloned().map(|mut invocation| {
-            invocation.callback = true;
-            invocation.pinned_task = None;
-            if invocation.entry_execution_id.is_none() {
-                invocation.entry_execution_id =
-                    orbit_common::observability::audit_id::current_dispatch_execution_id();
-            }
-            Box::new(invocation)
-        });
-        if session_bytes(&self.record)?.len() > MAX_SESSION_BYTES {
-            return Err(OrbitError::InvalidInput(
-                "application callback scope exceeds the session byte limit".into(),
-            ));
-        }
-        rewrite_session_in_place(&self.path, &self.record)
-    }
-
     /// Create the session file and return a guard that unlinks it on drop.
     ///
     /// `effective_tools` is the spawning caller's intersection — what this
@@ -262,7 +229,6 @@ impl PluginCallbackSession {
                 workspace_root: None,
                 spawning_caller: None,
                 unconfined: false,
-                application: None,
                 schema_version: SESSION_SCHEMA_VERSION,
                 plugin: provenance.name.clone(),
                 version: provenance.version.clone(),
@@ -354,7 +320,7 @@ impl PluginCallbackSession {
                 .record
                 .effective_tools
                 .iter()
-                .any(|tool| super::host_route::routes_on_host(&self.record, tool))
+                .any(|tool| super::host_route::routes_on_host(tool))
         {
             self.host_route = Some(super::host_route::HostRoute::start(
                 self.record.clone(),

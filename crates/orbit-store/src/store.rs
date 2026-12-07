@@ -11,7 +11,6 @@ use crate::Store;
 use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
 use crate::driver::sqlite::host::read_pool::ReadGuard;
 use crate::repository::admission_load::AdmissionLoadRepository;
-use crate::repository::application_consent::ApplicationConsentRepository;
 use crate::repository::audit::{AuditEventRepository, V2AuditRepository};
 use crate::repository::automation::AutomationRepository;
 use crate::repository::backlog_forecast::BacklogForecastRepository;
@@ -96,11 +95,6 @@ impl Snapshot<'_> {
     /// Read-only access to stored agent task-fact cache rows in this snapshot.
     pub fn agent_fact(&self) -> AgentFactRepository<'_, Self> {
         AgentFactRepository::for_snapshot(self)
-    }
-
-    /// Read-only access to application consent records in this snapshot.
-    pub fn application_consent(&self) -> ApplicationConsentRepository<'_, Self> {
-        ApplicationConsentRepository::for_snapshot(self)
     }
 
     /// Read-only access to stored backlog forecast records in this snapshot.
@@ -271,11 +265,6 @@ impl Tx<'_> {
     /// transaction.
     pub fn agent_fact(&self) -> AgentFactRepository<'_, Self> {
         AgentFactRepository::for_tx(self)
-    }
-
-    /// Read-write access to application consent records inside this transaction.
-    pub fn application_consent(&self) -> ApplicationConsentRepository<'_, Self> {
-        ApplicationConsentRepository::for_tx(self)
     }
 
     /// Read-write access to stored backlog forecast records inside this

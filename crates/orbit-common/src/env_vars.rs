@@ -253,10 +253,6 @@ env_vars! {
         "Unset.",
         "Explicit attribution via `orbit tool run --model` or the deprecated `--agent` takes precedence.",
     );
-    const ORBIT_APPLICATION_CREDENTIAL_FD: orbit_application_credential_fd = (
-        "Inherited descriptor for the managed application credential.",
-        "Unset.",
-    );
     const ORBIT_ATTENTION_WAIT_TOKEN: orbit_attention_wait_token = (
         "Session grant for `orbit attention wait`.",
         "Unset. The wait requires a token.",

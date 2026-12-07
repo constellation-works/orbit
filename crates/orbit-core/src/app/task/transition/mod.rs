@@ -41,9 +41,8 @@ pub(super) use lifecycle::{
 pub(crate) use lifecycle::{
     claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
     ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_status_change_allowed,
-    ensure_task_has_execution_plan, in_progress_transition_requires_plan,
-    is_application_consent_actor, is_operator_rescue_close, live_local_run_owning,
-    task_status_transition_allowed, task_status_transition_required_field,
+    ensure_task_has_execution_plan, in_progress_transition_requires_plan, is_operator_rescue_close,
+    live_local_run_owning, task_status_transition_allowed, task_status_transition_required_field,
 };
 pub use reject::{archive_task_as_operator, delete_task_guarded, reject_task};
 pub(crate) use reject::{reject_blocked_task_for_triage_decision, reject_task_with_identity};

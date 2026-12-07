@@ -62,7 +62,6 @@ whole.
 | `ORBIT_ADOPT_PIPELINE_RUN` | Identifies the pipeline run a replacement worker adopts during handover. | Unset. | — |
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |
 | `ORBIT_AGENT_NAME` | Agent or provider label stamped for agent attribution. | Unset. | Explicit attribution via `orbit tool run --model` or the deprecated `--agent` takes precedence. |
-| `ORBIT_APPLICATION_CREDENTIAL_FD` | Inherited descriptor for the managed application credential. | Unset. | — |
 | `ORBIT_ATTENTION_WAIT_TOKEN` | Session grant for `orbit attention wait`. | Unset. The wait requires a token. | — |
 | `ORBIT_BACKEND` | Retired backend selector retained for compatibility diagnostics. | Unset. | — |
 | `ORBIT_BIN` | Explicit Orbit executable pinned for tools launched by an agent. | The dispatching Orbit executable. | — |
