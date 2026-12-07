@@ -6,6 +6,7 @@ use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_store::ConsensusLease;
 use orbit_types::workflow::ResidentMandate;
 
+use super::seat::{ConfiguredSeat, SeatMandateEntry};
 use super::{ResidentMandateState, ResidentSeats};
 use crate::OrbitRuntime;
 
@@ -57,25 +58,17 @@ impl ConsensusLeader<'_> {
         })
     }
 
+    /// Refuse a seat the operator cannot name, before anything else changes.
+    pub(crate) fn ensure_nameable(&self, seat: &str) -> Result<(), OrbitError> {
+        self.nameable(seat).map(drop)
+    }
+
     pub(crate) fn name(
         &self,
         seat: &str,
         now: DateTime<Utc>,
     ) -> Result<ConsensusLease, OrbitError> {
-        self.0.ensure_coordination_task_write_permitted()?;
-        let (rt, seat, _) = ResidentSeats(self.0)
-            .resolve_seat_target(seat)?
-            .ok_or_else(|| {
-                OrbitError::InvalidInput(format!("unknown local resident seat `{seat}`"))
-            })?;
-        rt.ensure_coordination_task_write_permitted()?;
-        let live = ResidentSeats(&rt)
-            .scan_seat_mandates(&seat.seat, None)?
-            .live
-            .filter(|shift| shift.state == ResidentMandateState::Active)
-            .ok_or_else(|| {
-                OrbitError::InvalidInput(format!("seat `{}` has no active shift", seat.seat))
-            })?;
+        let (rt, seat, live) = self.nameable(seat)?;
         crate::app::task::with_task_write_locked(&rt, &live.task_id, || {
             let task = crate::app::task::get_task(&rt, &live.task_id)?;
             let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
@@ -161,6 +154,28 @@ impl ConsensusLeader<'_> {
             }
             Ok(())
         })
+    }
+
+    /// Resolve the seat an operator names and its live shift.
+    fn nameable(
+        &self,
+        seat: &str,
+    ) -> Result<(OrbitRuntime, ConfiguredSeat, SeatMandateEntry), OrbitError> {
+        self.0.ensure_coordination_task_write_permitted()?;
+        let (rt, seat, _) = ResidentSeats(self.0)
+            .resolve_seat_target(seat)?
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!("unknown local resident seat `{seat}`"))
+            })?;
+        rt.ensure_coordination_task_write_permitted()?;
+        let live = ResidentSeats(&rt)
+            .scan_seat_mandates(&seat.seat, None)?
+            .live
+            .filter(|shift| shift.state == ResidentMandateState::Active)
+            .ok_or_else(|| {
+                OrbitError::InvalidInput(format!("seat `{}` has no active shift", seat.seat))
+            })?;
+        Ok((rt, seat, live))
     }
 
     fn acquire(
