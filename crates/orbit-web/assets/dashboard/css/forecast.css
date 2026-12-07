@@ -105,7 +105,7 @@
 .fc-gap-groups { column-count: 2; column-width: 320px; column-gap: var(--space-24); }
 .fc-gap-group { break-inside: auto; }
 .fc-gap-group + .fc-gap-group { margin-top: var(--space-16); }
-.fc-gap-group > .fc-sub-title { break-after: avoid; }
+.fc-gap-group > .fc-sub-title { margin: 0; break-after: avoid; }
 .fc-gaps { display: block; margin: 0; }
 .fc-gap {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
