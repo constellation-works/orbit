@@ -28,6 +28,15 @@ impl ConsensusLeader<'_> {
         )
     }
 
+    /// The lease's current term, live or not; 0 before any lease.
+    pub(super) fn term(&self) -> Result<u64, OrbitError> {
+        Ok(self
+            .0
+            .sqlite_store()?
+            .consensus_lease()?
+            .map_or(0, |lease| lease.term))
+    }
+
     pub(super) fn live(&self, now: DateTime<Utc>) -> Result<Option<ConsensusLease>, OrbitError> {
         Ok(self
             .0

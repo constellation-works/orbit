@@ -250,8 +250,11 @@ impl ConsensusReader<'_> {
         Ok(ended)
     }
 
-    /// Give the lease to the winner a settling ballot named. The caller
-    /// holds the term lock.
+    /// Give the lease to the winner a settling ballot named, once: only
+    /// while the lease still holds the term that ballot recorded. A later
+    /// term means the winner was installed already or the lease moved on,
+    /// so a retry neither drops the win nor advances the term twice. The
+    /// caller holds the term lock.
     pub(super) fn install_winner(
         &self,
         request: &DecisionRequest,
@@ -270,10 +273,26 @@ impl ConsensusReader<'_> {
         else {
             return Ok(());
         };
-        if ConsensusLeader(self.0)
-            .install_elected(winner, now)?
-            .is_none()
-        {
+        // The settling ballot is the last one cast for the winner.
+        let Some(from_term) = request
+            .consensus_route()
+            .and_then(|route| route.panel.as_ref())
+            .and_then(|panel| {
+                panel
+                    .ballots
+                    .iter()
+                    .rev()
+                    .find(|ballot| &ballot.answer_id == winner)
+            })
+            .and_then(|ballot| ballot.lease_term)
+        else {
+            return Ok(());
+        };
+        let leader = ConsensusLeader(self.0);
+        if leader.term()? != from_term {
+            return Ok(());
+        }
+        if leader.install_elected(winner, now)?.is_none() {
             tracing::warn!(
                 request = %request.id,
                 seat = %winner,

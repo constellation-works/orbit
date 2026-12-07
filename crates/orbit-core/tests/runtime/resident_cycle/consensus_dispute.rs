@@ -1,7 +1,13 @@
 //! Disputes of peer settlements and leader elections.
 
-use orbit_types::task::{DECISION_REQUESTED_EVENT, DecisionRequestState};
-use orbit_types::workflow::{ConsensusCallState, ConsensusList, ELECTION_KEPT_PROVENANCE};
+use orbit_engine::RunLifecycle as _;
+use orbit_types::task::{
+    DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionRequestState, TaskHistoryEntry,
+};
+use orbit_types::workflow::{
+    CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, ConsensusCallState, ConsensusList,
+    ELECTION_KEPT_PROVENANCE,
+};
 
 use super::consensus_reader::{
     close_cycle, fixture_operator, held, held_call, request, seated, select_workspace,
@@ -232,11 +238,62 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         fx.agent_call("orbit.decision.answer", ballot(&won, "resting"))
             .unwrap();
     });
+    // The settling ballot commits but its run stops before the lease
+    // changes: the request is answered and the old lease stands.
+    let before = store.consensus_lease().unwrap().unwrap();
+    select_workspace(&mut fx, peers[0].clone());
+    let at = Utc::now();
+    let settled = |event: &str, note: Value| {
+        TaskHistoryEntry::new(at, CONSENSUS_PEER_ACTOR, event)
+            .with_operation_id(Some(won.clone()))
+            .with_note(Some(note.to_string()))
+    };
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &requester,
+            orbit_engine::TaskAutomationUpdate {
+                append_history: vec![
+                    settled(
+                        CONSENSUS_BALLOT_EVENT,
+                        json!({
+                            "request_id": won, "reader": home_seat, "answer_id": "resting",
+                            "checked": [
+                                {"id": pending_id, "confirmed": "The dispute is recorded."}
+                            ],
+                            "lease_term": before.term, "at": at,
+                        }),
+                    ),
+                    settled(
+                        DECISION_ANSWERED_EVENT,
+                        json!({
+                            "request_id": won, "answer_id": "resting",
+                            "answered_by": CONSENSUS_PEER_ACTOR,
+                            "provenance": "quorum panel", "answered_at": at,
+                        }),
+                    ),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        request(&peers[0], &won).state,
+        DecisionRequestState::Answered
+    );
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), before);
+    // Retrying the ballot installs the recorded winner once, and a second
+    // retry leaves the term where the first put it.
     select_workspace(&mut fx, home_rt.clone());
-    fx.as_brokered_cycle(&home, &home_run, || {
-        fx.agent_call("orbit.decision.answer", ballot(&won, "resting"))
-            .unwrap();
-    });
+    for _ in 0..2 {
+        let retried = fx.as_brokered_cycle(&home, &home_run, || {
+            fx.agent_call("orbit.decision.answer", ballot(&won, "resting"))
+                .unwrap()
+        });
+        assert_eq!(retried["state"], "answered", "{retried}");
+        let lease = store.consensus_lease().unwrap().unwrap();
+        assert_eq!(lease.term, before.term + 1);
+        assert_eq!(lease.seat, "resting");
+    }
     let elected = store.consensus_lease().unwrap().unwrap();
     assert_eq!(
         (elected.seat.as_str(), elected.mandate.as_str()),

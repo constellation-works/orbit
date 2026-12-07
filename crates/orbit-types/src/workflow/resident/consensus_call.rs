@@ -115,6 +115,11 @@ pub struct ConsensusBallot {
     pub reader_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_family: Option<bool>,
+    /// On an election ballot, the lease term current when it was cast. The
+    /// winner is installed only from this term, so a retry after an
+    /// interrupted installation finishes it once and never twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_term: Option<u64>,
     pub at: DateTime<Utc>,
 }
 
