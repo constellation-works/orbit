@@ -680,7 +680,7 @@ slice); the task IDs follow the table. Each starts with cookbook Step 0 and puts
 | 0c (planned; [ORB-31428] in backlog) | Audit the full friction warning window, then refuse undeclared fields | Preserves the 30-day compatibility window and resolves legitimate callers before tightening the tool contract |
 | 1 (done) | auto-task: 5 tools (`show` inactive), 10 CLI verbs | Second pilot. First noun whose CLI calls core directly; exercises `Enum`, `default`, parameter groups, CLI-only verbs (`toggle`, `delete`, `restore`, `recover`, `reset` with `mcp_scope: None`) and the tool-path rule |
 | 2 (done) | drain (6 tools) and workspace claim (3 inactive tools) | Tool-only, mechanical; collapses nine `OrbitBuiltinAction` variants; drain verbs keep their agent-floor rows in `GOVERNED_OPERATIONS` |
-| 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `flow`, `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
+| 3 (done) | task, in slices: reads (`show`, `list`, `eligible`, `lint`); writes (`add`, `update`, with the guarded schema extension); `artifact get`/`put` (nested); `locks` (nested); review (`reconcile_review`, `review_reset`, `reject`); `delete` | Largest noun; slices keep each PR reviewable. `export`, `import`, `publication`, `reindex`, `recheck-blocked` and `archive` have no tool and are judged per subcommand, not migrated by default |
 | 4 (done) | workflow run: `workflow.ship`, `workflow.run.show/list/resume`, `workflow.auto` | Operator-governed; the authorization matrix golden in `output_goldens.rs` must not move except as intended |
 | 5 (done) | `search` with `orbit search`; the remaining builtin tools judged individually below | Routine pause/resume is host-local state, not a definition toggle. Wider agent/job CLIs and tool-only operations retain their contracts |
 
@@ -891,7 +891,6 @@ added tool would move the all-tools authorization golden.
 
 | Subcommand | Verdict |
 |---|---|
-| `flow` | Stays hand-wired. A read-only report computed from status history; no tool and no second surface. |
 | `export` | Stays hand-wired. Writes a local archive file the operator names; a tool would hand a remote caller a path on this host. |
 | `import` | Stays hand-wired. Reads a local archive and writes bundles under the operator's conflict policy; the same path concern as `export`. |
 | `publication` | Stays hand-wired. Its own nested command (`publish`, `status`, `inspect`, `restore`) over the publication service, with `publish` governed on the CLI only; a tool would govern a second surface the baseline does not have. |

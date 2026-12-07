@@ -3,7 +3,6 @@ pub(crate) mod artifact;
 mod command;
 mod eligible;
 mod export;
-pub(crate) mod flow;
 mod import;
 mod lint;
 mod list;

@@ -95,7 +95,7 @@ Applied task commit journal:
   task's newest applied row plus all prepared, committed and aborted rows. Published
   task history and recovery inputs stay; older raw transition diagnostics are lost.
 - The fixed 1 GiB store-size warning deletes nothing.
-- Cost, task-store Codebase rankings, `orbit task flow` and friction stats keep working
+- Cost, task-store Codebase rankings and friction stats keep working
   across audit, run and journal pruning. Auto-concurrency profiles and forecast accuracy
   keep working on the rows the count exceptions keep at any age; raw samples outside
   those counts are lost.
