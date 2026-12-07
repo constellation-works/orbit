@@ -24,7 +24,7 @@ Options:
       --toolset <TOOLSETS>
           Advertise these toolsets beside the role's or the default surface
           
-          Takes the same values as `orbit mcp serve --toolset`, such as `leases`, `experiments`, `analytics`, `decision-channel`, `notice`, or `all`. Replaces the `machine.mcp.toolsets` host config for this listener.
+          Takes the same values as `orbit mcp serve --toolset`, such as `experiments`, `analytics`, `decision-channel`, `notice`, or `all`. Replaces the `machine.mcp.toolsets` host config for this listener.
 
   -h, --help
           Print help (see a summary with '-h')
