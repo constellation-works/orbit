@@ -546,10 +546,8 @@ fn a_consented_build_with_a_different_pinned_digest_is_not_installed() {
     assert_nothing_installed(&fixture);
 }
 
-/// Whether this host can apply the build profile. On Linux a probe denial
-/// reports the missing capability as a `DEFERRED:` notice, which the launcher
-/// forwards and a capable gate rejects; with
-/// `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` it fails the test instead.
+/// A nested namespace refusal may be deferred when live execution is optional;
+/// every other unavailable prerequisite fails, as does any required probe.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn build_profile_available(test: &str) -> bool {
     match orbit_exec::probe_build_sandbox(false) {
@@ -559,13 +557,93 @@ fn build_profile_available(test: &str) -> bool {
             panic!("Seatbelt apply succeeded but the build profile failed ({test}): {reason}");
             #[cfg(not(target_os = "macos"))]
             {
-                assert!(
-                    std::env::var("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX").as_deref() != Ok("1"),
-                    "required live plugin build sandbox is unavailable ({test}): {reason}"
-                );
-                orbit_exec::report_bwrap_deferral(test, &reason);
-                false
+                handle_unavailable_build_profile(
+                    test,
+                    &reason,
+                    std::env::var("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX").as_deref() == Ok("1"),
+                )
             }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) -> bool {
+    // Only a failed capability probe reached namespace setup. Selection and
+    // spawn failures must not acquire a deferral even if their text happens
+    // to contain a namespace-refusal phrase.
+    let capability_failure = reason.split_once("Bubblewrap capability probe failed: ");
+    let nested_refusal = capability_failure
+        .is_some_and(|(_, detail)| orbit_types::workflow::is_bubblewrap_namespace_refusal(detail));
+    assert!(
+        !required && nested_refusal,
+        "plugin build sandbox is unavailable ({test}): {reason}"
+    );
+    orbit_exec::report_bwrap_deferral(test, reason);
+    false
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn build_profile_defers_only_optional_namespace_refusals() {
+    const TEST: &str = "build_profile_defers_only_optional_namespace_refusals";
+    const CASE: &str = "PLUGIN_BUILD_PROBE_TEST_CASE";
+    let refusal = concat!(
+        "the build profile needs Bubblewrap: Bubblewrap capability probe failed: ",
+        "bwrap: No permissions to create new namespace"
+    );
+    let reasons = [
+        refusal,
+        "trusted Bubblewrap not available at /usr/bin/bwrap",
+        "Bubblewrap does not support the required --bind-fd",
+        "could not execute Bubblewrap: No permissions to create new namespace",
+        "Bubblewrap capability probe failed: invalid argument",
+    ];
+    if let Ok(case) = std::env::var(CASE) {
+        let (index, required) = case.split_once(':').expect("case");
+        let reason = reasons[index.parse::<usize>().expect("case index")];
+        if !crate::admission_audit::isolate(module_path!(), TEST)
+            || !super::plugin_fixture::enter_isolated_child(module_path!(), TEST)
+            || !enter_fake_git_commit_child(TEST, BUILD_MANIFEST, &[])
+        {
+            return;
+        }
+        assert!(!handle_unavailable_build_profile(
+            TEST,
+            reason,
+            required == "1"
+        ));
+        return;
+    }
+
+    let module = module_path!()
+        .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+        .unwrap_or(module_path!());
+    let exact_test = format!("{module}::{TEST}");
+    for (index, reason) in reasons.iter().enumerate() {
+        for required in [false, true] {
+            let logs = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+                .expect("probe fixture logs");
+            let mut command =
+                std::process::Command::new(std::env::current_exe().expect("test binary"));
+            command
+                .args(["--exact", &exact_test, "--nocapture"])
+                .env(CASE, format!("{index}:{}", u8::from(required)));
+            let output =
+                orbit_common::test_env::run_child_test(&mut command, &exact_test, logs.path());
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let deferred = index == 0 && !required;
+            assert_eq!(output.status.success(), deferred, "{combined}");
+            assert_eq!(
+                combined.contains(orbit_types::workflow::BUBBLEWRAP_DEFERRAL_PREFIX),
+                deferred,
+                "{combined}"
+            );
+            assert!(combined.contains(reason), "{combined}");
         }
     }
 }
