@@ -176,6 +176,17 @@ fn prerequisite_bounds_entire_repeated_failed_job() {
                         ))
                         .unwrap()
                     } else {
+                        if case == "actual_ci" {
+                            // Keep the live prerequisite graph and the state/scope
+                            // job bodies. Unrelated CI step bodies do not affect
+                            // this graph test, and serializing them expands ci.yml
+                            // past the production source limit.
+                            for (id, job) in source["jobs"].as_object_mut().unwrap() {
+                                if !matches!(id.as_str(), "pr-state" | "scope") {
+                                    job["steps"] = json!([{"run":"true"}]);
+                                }
+                            }
+                        }
                         serde_yaml::to_string(&source).unwrap()
                     };
                     let fx = fixture_with_source(row, &raw_source);
