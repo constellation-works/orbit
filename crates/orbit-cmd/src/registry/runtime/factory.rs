@@ -66,6 +66,15 @@ impl ResolvedWorkspaceSelection {
     }
 }
 
+/// Runtime selection and forwarding warning for one CLI tool invocation.
+#[derive(Default)]
+pub struct CliToolWorkspaceBinding {
+    /// Runtime to use when the selected workspace differs from the current checkout.
+    pub core: Option<orbit_core::Core>,
+    /// Warning to print when the input selected a retired workspace name.
+    pub forward_warning: Option<String>,
+}
+
 /// Stat-based fingerprint of the layered `config.toml` files a runtime's
 /// settings are resolved from: the global `config.toml` and the workspace
 /// `.orbit/config.toml`.
@@ -469,14 +478,14 @@ impl RegisteredRuntimeFactory {
         composition_snapshot: Option<&(dyn std::any::Any + Send + Sync)>,
         input: &mut Value,
         tool: &str,
-    ) -> Result<Option<orbit_core::Core>, OrbitError> {
+    ) -> Result<CliToolWorkspaceBinding, OrbitError> {
         let Some(selector) = cli_workspace_selector(input)? else {
-            return Ok(None);
+            return Ok(CliToolWorkspaceBinding::default());
         };
         super::refuse_cli_callback_workspace(global_root, tool, &selector)?;
         let (identity, registry) = cli_tool_bind_inputs(global_root, composition_snapshot)?;
         match resolve_cli_workspace_target(&registry, repo_root, &selector, identity.id())? {
-            CliWorkspaceTarget::CurrentRuntime => Ok(None),
+            CliWorkspaceTarget::CurrentRuntime => Ok(CliToolWorkspaceBinding::default()),
             CliWorkspaceTarget::Checkout {
                 workspace,
                 checkout,
@@ -494,21 +503,23 @@ impl RegisteredRuntimeFactory {
                     workspace_registry::workspace_forward_warning(retired, workspace)
                 });
                 if same_cli_checkout(repo_root, checkout) {
-                    return Ok(None);
+                    return Ok(CliToolWorkspaceBinding {
+                        core: None,
+                        forward_warning,
+                    });
                 }
-                Self::open_registered_checkout_with_identity(
+                let core = Self::open_registered_checkout_with_identity(
                     global_root,
                     workspace,
                     checkout,
                     &identity,
                     Some(&registry),
-                )
-                .map(|opened| {
-                    Some(
-                        opened
-                            .with_workspace_forward_warning(forward_warning)
-                            .into_command_core(),
-                    )
+                )?
+                .with_workspace_forward_warning(forward_warning.clone())
+                .into_command_core();
+                Ok(CliToolWorkspaceBinding {
+                    core: Some(core),
+                    forward_warning,
                 })
             }
         }

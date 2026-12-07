@@ -582,6 +582,81 @@ fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
         &[("ORBIT_OPERATOR", "1")],
     );
 
+    // `orbit tool run` warns for retired names whether it keeps the current
+    // runtime or opens the selected workspace from another checkout.
+    let same_checkout_input = json!({ "id": task_id, "workspace": "boson" }).to_string();
+    let same_checkout = run_orbit(
+        &repo,
+        &home,
+        &[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &same_checkout_input,
+        ],
+        &[],
+    );
+    assert!(
+        same_checkout.status.success(),
+        "same-checkout tool run failed: {}",
+        String::from_utf8_lossy(&same_checkout.stderr)
+    );
+    let same_checkout_json: Value = serde_json::from_slice(&same_checkout.stdout)
+        .expect("same-checkout tool run should keep stdout as JSON");
+    assert_eq!(same_checkout_json["id"], task_id);
+    assert_eq!(same_checkout_json["workspace"]["name"], "limbus");
+    let same_checkout_stderr = String::from_utf8_lossy(&same_checkout.stderr);
+    assert!(
+        same_checkout_stderr.contains("boson")
+            && same_checkout_stderr.contains("limbus")
+            && same_checkout_stderr.contains("ws_boson"),
+        "same-checkout tool run should warn on stderr: {same_checkout_stderr}"
+    );
+
+    let other_repo = temp.path().join("other-repo");
+    git_repo::init(&other_repo);
+    let other_workspace_init = run_orbit(
+        &other_repo,
+        &home,
+        &["workspace", "init", "--name", "other"],
+        &[],
+    );
+    assert!(
+        other_workspace_init.status.success(),
+        "other workspace init failed: {}",
+        String::from_utf8_lossy(&other_workspace_init.stderr)
+    );
+    let other_checkout_input = json!({ "id": task_id, "workspace": "boson" }).to_string();
+    let other_checkout = run_orbit(
+        &other_repo,
+        &home,
+        &[
+            "tool",
+            "run",
+            "orbit.task.show",
+            "--input",
+            &other_checkout_input,
+        ],
+        &[],
+    );
+    assert!(
+        other_checkout.status.success(),
+        "other-checkout tool run failed: {}",
+        String::from_utf8_lossy(&other_checkout.stderr)
+    );
+    let other_checkout_json: Value = serde_json::from_slice(&other_checkout.stdout)
+        .expect("other-checkout tool run should keep stdout as JSON");
+    assert_eq!(other_checkout_json["id"], task_id);
+    assert_eq!(other_checkout_json["workspace"]["name"], "limbus");
+    let other_checkout_stderr = String::from_utf8_lossy(&other_checkout.stderr);
+    assert!(
+        other_checkout_stderr.contains("boson")
+            && other_checkout_stderr.contains("limbus")
+            && other_checkout_stderr.contains("ws_boson"),
+        "other-checkout tool run should warn on stderr: {other_checkout_stderr}"
+    );
+
     // 1. CLI forwarding: `--workspace boson` resolves cleanly, names `limbus`, and warns on stderr.
     let (shown_old, stderr_old) = orbit_json(
         &home,
