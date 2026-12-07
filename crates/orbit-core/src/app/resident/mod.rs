@@ -185,6 +185,12 @@ pub use grant::{ResidentGrantCaller, grant_resident_authority_as_dashboard_opera
 pub use guard::with_resident_action_close_failure;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use leader::{
+    notify_operator_naming_withdrawal, with_election_open_arrival_signal,
+    with_operator_naming_withdrawal_checkpoint,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use metric::resident_metrics;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

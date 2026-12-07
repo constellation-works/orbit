@@ -1,5 +1,76 @@
 //! The owner-host lease and its shift fence.
 
+#[cfg(feature = "test-support")]
+mod test_support {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, mpsc};
+
+    thread_local! {
+        static WITHDRAWAL_HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    static ELECTION_ARRIVAL_SIGNAL: Mutex<Option<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(None);
+
+    /// Run `operation` with `hook` invoked once on this thread right after
+    /// operator leader naming completes its open-election withdrawal scan and
+    /// before it writes the new lease.
+    pub fn with_operator_naming_withdrawal_checkpoint<T>(
+        hook: impl FnOnce() + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                WITHDRAWAL_HOOK.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        WITHDRAWAL_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let _clear = Clear;
+        operation()
+    }
+
+    #[doc(hidden)]
+    pub fn notify_operator_naming_withdrawal() {
+        let hook = WITHDRAWAL_HOOK.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// Run `operation` with `signal` notified when an election-opening answer
+    /// reaches the naming lock on `global_root`, before waiting on it.
+    pub fn with_election_open_arrival_signal<T>(
+        global_root: &Path,
+        signal: mpsc::Sender<()>,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        fn set(value: Option<(PathBuf, mpsc::Sender<()>)>) {
+            if let Ok(mut slot) = ELECTION_ARRIVAL_SIGNAL.lock() {
+                *slot = value;
+            }
+        }
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                set(None);
+            }
+        }
+        set(Some((global_root.to_path_buf(), signal)));
+        let _clear = Clear;
+        operation()
+    }
+
+    pub(in crate::app::resident) fn notify_election_open_arrival(global_root: &Path) {
+        if let Ok(slot) = ELECTION_ARRIVAL_SIGNAL.lock()
+            && let Some((root, signal)) = slot.as_ref()
+            && root == global_root
+        {
+            let _ = signal.send(());
+        }
+    }
+}
+
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
@@ -9,6 +80,14 @@ use orbit_types::workflow::ResidentMandate;
 use super::seat::{ConfiguredSeat, SeatMandateEntry};
 use super::{ResidentMandateState, ResidentSeats};
 use crate::OrbitRuntime;
+
+#[cfg(feature = "test-support")]
+pub(in crate::app::resident) use test_support::notify_election_open_arrival;
+#[cfg(feature = "test-support")]
+pub use test_support::{
+    notify_operator_naming_withdrawal, with_election_open_arrival_signal,
+    with_operator_naming_withdrawal_checkpoint,
+};
 
 const LEASE_GRACE_MINUTES: i64 = 5;
 
@@ -24,6 +103,20 @@ impl ConsensusLeader<'_> {
         with_exclusive_file_lock(
             &self.0.global_root().join("consensus-leader"),
             "consensus leader",
+            op,
+        )
+    }
+
+    /// Serialize operator leader naming (withdrawing open elections and
+    /// writing the new lease) against opening a new election. Callers lock
+    /// this before any task write lock or term lock.
+    pub(crate) fn with_naming<T>(
+        &self,
+        op: impl FnOnce() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        with_exclusive_file_lock(
+            &self.0.global_root().join("consensus-naming"),
+            "consensus naming",
             op,
         )
     }
@@ -77,23 +170,28 @@ impl ConsensusLeader<'_> {
         seat: &str,
         now: DateTime<Utc>,
     ) -> Result<ConsensusLease, OrbitError> {
-        let (rt, seat, live) = self.nameable(seat, now)?;
-        crate::app::task::with_task_write_locked(&rt, &live.task_id, || {
-            let task = crate::app::task::get_task(&rt, &live.task_id)?;
-            let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
-            if super::read::resident_view(&rt, task, &history)?.state().0
-                != ResidentMandateState::Active
-            {
-                return Err(OrbitError::InvalidInput(format!(
-                    "seat `{}` has no active shift",
-                    seat.seat
-                )));
-            }
-            ConsensusLeader(&rt)
-                .acquire(&seat.seat, &live.task_id, &live.mandate, now, true)?
-                .ok_or_else(|| {
-                    OrbitError::InvalidInput(format!("seat `{}` has no active shift", seat.seat))
-                })
+        self.with_naming(|| {
+            let (rt, seat, live) = self.nameable(seat, now)?;
+            crate::app::task::with_task_write_locked(&rt, &live.task_id, || {
+                let task = crate::app::task::get_task(&rt, &live.task_id)?;
+                let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
+                if super::read::resident_view(&rt, task, &history)?.state().0
+                    != ResidentMandateState::Active
+                {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "seat `{}` has no active shift",
+                        seat.seat
+                    )));
+                }
+                ConsensusLeader(&rt)
+                    .acquire(&seat.seat, &live.task_id, &live.mandate, now, true)?
+                    .ok_or_else(|| {
+                        OrbitError::InvalidInput(format!(
+                            "seat `{}` has no active shift",
+                            seat.seat
+                        ))
+                    })
+            })
         })
     }
 
@@ -213,7 +311,8 @@ impl ConsensusLeader<'_> {
             let active = before
                 .as_ref()
                 .filter(|lease| lease.expires_at_ms > now.timestamp_millis());
-            let renew = active.is_some_and(|lease| lease.mandate == task_id && lease.seat == seat);
+            let renew = !operator
+                && active.is_some_and(|lease| lease.mandate == task_id && lease.seat == seat);
             let preferences = self.0.consensus_settings().leader();
             let rank = |seat: &str| {
                 preferences

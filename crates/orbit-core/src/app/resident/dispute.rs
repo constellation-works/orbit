@@ -98,8 +98,8 @@ impl ConsensusReader<'_> {
         self.record_reader_history(&request.task_id, vec![entry])
     }
 
-    /// Open an election on the caller's mandate. The caller holds its
-    /// mandate's task lock.
+    /// Open an election on the caller's mandate. The caller holds the
+    /// naming lock and its mandate's task lock.
     pub(super) fn call_election(
         &self,
         caller: (&str, &str),

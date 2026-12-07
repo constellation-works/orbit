@@ -121,6 +121,7 @@ pub mod test_support {
     pub use crate::app::automation::with_reset_probe_hook;
     pub use crate::app::notice::{with_notice_close_snapshot_hook, with_notice_post_time};
     pub use crate::app::resident::{
+        with_election_open_arrival_signal, with_operator_naming_withdrawal_checkpoint,
         with_resident_action_close_failure, with_resident_cycle_admission_checkpoint,
     };
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
