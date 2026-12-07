@@ -555,7 +555,7 @@ function autoDrainWindowLength(seconds) {
   return `${hours}h${minutes ? ` ${String(minutes).padStart(2, "0")}m` : ""} window`;
 }
 
-// Windows started while another runs wait for its slot (one coordinator per
+// Windows started while another runs wait to start (one coordinator per
 // workspace). Each is listed under the live window with what it will admit,
 // when it starts and, when its start lacked every Claude credential, the
 // Claude crews in its window that will run without one. Null when none wait,
@@ -574,14 +574,37 @@ function autoDrainQueued(payload) {
   return section;
 }
 
+// A queued drain's wait, read from its own `wait_reason` and `blocking_run_id`
+// as `orbit run readiness` reads them. Only a drain blocked by the live window
+// itself waits for that window's end (`startsAfterLive`); any other blocker is
+// named by its run ID alone, so the live window and its deadline never describe
+// a different drain.
+function autoDrainQueuedWait(capacity, drain) {
+  const blocker = drain.blocking_run_id ? String(drain.blocking_run_id) : "";
+  const live = capacity.drain_run_id ? String(capacity.drain_run_id) : "";
+  const behind = (suffix = "") => ({ state: `Waiting behind ${autoDrainShortRunId(blocker)}${suffix}`, title: blocker });
+  switch (drain.wait_reason) {
+    case "live_predecessor":
+      if (blocker && blocker === live) return { state: "Waiting for the live window", startsAfterLive: true };
+      return blocker ? behind() : { state: "Liveness unknown" };
+    case "slot_free":
+      return { state: "Slot free, starting" };
+    case "stalled_launcher":
+      return { state: "Launcher stopped before starting" };
+    default:
+      return blocker ? behind(", liveness unknown") : { state: "Liveness unknown" };
+  }
+}
+
 function autoDrainQueuedRow(payload, drain) {
   const capacity = payload.capacity || {};
   const runId = String(drain.run_id);
+  const wait = autoDrainQueuedWait(capacity, drain);
   const row = el("li", { class: "drain-queued-row" });
   row.dataset.runId = runId;
   const head = el("div", { class: "drain-queued-head" }, [
     runLink(runId, selectedWorkspace()?.id, autoDrainShortRunId(runId)),
-    el("span", { class: "drain-queued-state", text: capacity.drain_run_id ? "Waiting for the live window" : "Waiting for its slot" }),
+    el("span", { class: "drain-queued-state", text: wait.state, title: wait.title }),
     isAggregateView() || boardDrainHost ? null : autoDrainQueuedCancel(payload, runId),
   ]);
   const crews = Array.isArray(drain.allowed_crews) && drain.allowed_crews.length ? drain.allowed_crews.join(", ") : "all crews";
@@ -596,7 +619,7 @@ function autoDrainQueuedRow(payload, drain) {
     return fact;
   }));
   row.append(head, facts);
-  if (capacity.drain_run_id) {
+  if (wait.startsAfterLive) {
     const left = autoDrainTimeLeft(capacity.ends_at);
     const ends = Date.parse(capacity.ends_at || "");
     row.append(el("div", {

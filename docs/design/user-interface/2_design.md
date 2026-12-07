@@ -4,7 +4,7 @@ type: design
 title: "User Interface — Design"
 owner: gemini
 created_date: 2026-04-26
-updated_date: 2026-11-29
+updated_date: 2026-12-06
 last_validated: 2026-11-29
 status: Draft
 feature: user-interface
@@ -577,7 +577,7 @@ completion, crews, duration and start time, their missing-credential warnings,
 and a confirmed per-run Cancel that leaves the live window alone. That Cancel
 posts `queued_only: true`: a window that started after the card rendered is
 refused with 409 and keeps running, and the card says so and refreshes
-[ORB-20120].
+[ORB-20120]. Each queued row states its wait from the drain's own `wait_reason`, as `orbit run readiness` does: **Waiting for the live window**, with a **Starts when** line naming that window's run and time left, only when the live window is the row's blocker; **Waiting behind** another run's ID for any other live predecessor; **Slot free, starting**; **Launcher stopped before starting**; or **Liveness unknown** [ORB-33419]. No other queued row names the live window or its deadline.
 
 **Start a window** posts `POST /api/workflows/auto` after confirmation. The
 window-length stepper selects whole hours from 1 to 24 (default `1h`), shown
@@ -744,5 +744,6 @@ Targeted axe scans cover contrast and scroll-region focus on the affected routes
 - [ORB-24677] — paged the Tasks board per status with true section totals.
 - [ORB-28165] — made one grouped Tasks read validate task-index freshness once for all its sections.
 - [ORB-24281] — kept Notify on the phone top bar's first row and moved Search and New task onto the next row, so the bar no longer scrolls those controls off screen at 375px.
+- [ORB-33419] — stated each queued window's wait from its own wait reason and blocker, so only a window blocked by the live drain names that drain and its window deadline.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
