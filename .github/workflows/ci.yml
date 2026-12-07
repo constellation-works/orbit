@@ -1460,6 +1460,35 @@ jobs:
           cargo nextest run --profile ci --no-fail-fast "${reuse[@]}" \
             -E 'package(orbit-exec) & test(/^linux_landlock::tests::ruleset::/)'
 
+      # The two native plugin-build tests return early with a `DEFERRED:`
+      # notice when the host cannot apply the Bubblewrap build profile. Run
+      # them once, in the first shard, with the capability required: a runner
+      # that cannot apply it fails this step instead of reporting the
+      # install-time build as covered (STD-04 §R8). The list count is checked
+      # first so a renamed test cannot pass on an empty selection.
+      - name: Linux plugin build sandbox gate
+        if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-core')) }}
+        env:
+          ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX: "1"
+        run: |
+          set -euo pipefail
+          reuse=(--binaries-metadata target/nextest/binaries-metadata.json
+            --cargo-metadata target/nextest/cargo-metadata.json
+            --workspace-remap "$PWD" --target-dir-remap "$PWD/target")
+          filter='package(orbit-core) & binary(runtime) & test(/^admission_audit::plugin_build::a_consented_build_/)'
+          selected=$(cargo nextest list "${reuse[@]}" -E "$filter" --message-format json |
+            jq '[."rust-suites"[].testcases[] | select(."filter-match".status == "matches")] | length')
+          if [[ "$selected" -ne 2 ]]; then
+            echo "Linux plugin build sandbox gate expected two tests, selected $selected" >&2
+            exit 1
+          fi
+          cargo nextest run --profile ci --success-output immediate "${reuse[@]}" -E "$filter" 2>&1 |
+            tee "$RUNNER_TEMP/plugin-build-sandbox-gate.log"
+          if grep -Eq '(^|[[:space:]])(SKIP:|DEFERRED:)' "$RUNNER_TEMP/plugin-build-sandbox-gate.log"; then
+            echo "Linux plugin build sandbox gate skipped or deferred coverage" >&2
+            exit 1
+          fi
+
       # Require the public CLI permission-denial regression on an ordinary
       # user. The isolated child forwards skip notices to nextest's output.
       - name: Unreadable search index gate
