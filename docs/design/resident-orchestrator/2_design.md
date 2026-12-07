@@ -95,19 +95,26 @@ not the prompt.
   leaf that may make the needed source changes to a stopped delivery's preserved candidate and
   submits it to the normal PR pipeline with review as the completion target; fresh validation
   and review run where their gates apply, subject to normal light-delivery exemptions; handoff
-  remains at review), and
+  remains at review),
   `promote_held` (move an eligible `no-auto-approve` proposal to `backlog` with a current clean
-  pilot). Task-pilot assessment
+  pilot), `answer_triage` (answer a final-recovery block-triage request with its low-risk,
+  reversible recommended answer), `jobs` (invoke a directly runnable catalog job or cancel a run
+  in a covered workspace), `config` (set one non-floor configuration key in a covered workspace)
+  and `auto_task` (create or update an auto-task definition in a covered workspace). Task-pilot assessment
   is a separate gate: it can assess
   eligible `proposed` or `backlog` tasks. Reading (including `orbit.attention` runtime attention
   for covered workspaces [ORB-25254]), commenting, filing `proposed` tasks, filing
   friction records in the mandate's own workspace, updating friction records in any covered
   workspace (without moving them via `rehome_to`) [ORB-26833], and checkpointing need no right. Anything not
-  listed (releases, tags, publishing, host changes, config edits, secrets) is not grantable to a
-  resident in v1.
+  listed (releases, tags, publishing, host changes, secrets, and any configuration key on the
+  resident config floor) is not grantable to a resident in v1.
 - **Scope.** A list of covered workspaces. A tool call naming a workspace outside the list is
-  refused. Friction updates and delivery recovery may also write in another covered workspace on
-  the same host; every other write stays in the mandate's own workspace.
+  refused. The cross-workspace writes are friction updates, which need no right, and four
+  brokered routes: delivery recovery (`recover`), job invoke and cancel (`jobs`), config set
+  (`config`) and auto-task add and update (`auto_task`). Each brokered call goes through the
+  run's authenticated broker on the mandate's home workspace, where core verifies the live
+  cycle, the right and that the target is covered before the target opens or anything is
+  written. Every other write stays in the mandate's own workspace.
 - **Enforcement.** The cycle's tool grant is computed from the authority at cycle start and frozen
   for the cycle, like a dispatched attempt's [granted tools](../granted-tools/1_overview.md). A right the
   mandate lacks is a tool the cycle cannot call; a workspace outside scope fails the call in core.
@@ -129,9 +136,10 @@ not the prompt.
   `dashboard.operations` audit row all name it. A dashboard served without `--operator` cannot
   widen, narrow or answer a `resident_authority` request (403 `authorization_denied`). Agents and
   MCP sessions are unchanged: they only raise requests.
-- **Who narrows.** Anyone who can write the assignment: the human, the manager, and the resident
-  itself. Removing a right, dropping a workspace, shortening the deadline, pausing and stopping are
-  all narrowing. Widening is gated and narrowing is free
+- **Who narrows.** The human and the manager, through `orbit.resident.grant` and
+  `orbit.resident.control`. A model cycle cannot narrow itself that way: core refuses grant, relay
+  and control calls from a resident cycle. Removing a right, dropping a workspace, shortening the
+  deadline, pausing and stopping are all narrowing. Widening is gated and narrowing is free
   ([4_decisions.md](./4_decisions.md#narrowing-is-free-widening-needs-the-human)).
 - **What always goes to the human.** Product scope, architecture, security, material cost, and
   anything beyond the mandate. [§8](#8-escalation) lists the classes.
@@ -225,8 +233,11 @@ no change starts a model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
-entry point can record an `unchanged` checkpoint and return without starting a model cycle. Any
-other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
+entry point can record an `unchanged` checkpoint and return without starting a model cycle, but
+only while all of these hold: the deadline has not passed, no maintenance notice is open, the
+previous checkpoint exists and did not end `incomplete` or `handoff`, and no request the resident
+raised on the assignment, or on a task in its baseline, is still open. Otherwise the heartbeat
+runs the model cycle. Any other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
 still starts one. The configured heartbeat is not a maximum interval between model cycles. With
 `sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
 permitting; a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
@@ -243,9 +254,12 @@ The wake digest is a hash over the facts that can change what a cycle should do:
 | A new comment on the assignment not written by the resident (a relay, an operator note) | assignment history |
 | The mandate or authority changed | assignment artifacts |
 
-Watched tasks are the mandate's explicit list plus the tasks it dispatched or filed (from its
-checkpoints), capped at 200 per mandate. Above the cap, the observation hashes only status and
-revision.
+The watch set is built in this order and cut at 200 tasks per mandate: the tasks and tag matches
+the mandate's `watch` names (by id, sorted), then the subjects of the last checkpoint's actions,
+then the tasks the previous shift of the same seat acted on, then tasks still open in the previous baseline. Tasks past the
+cap contribute no item at all, not even a status and revision hash, so a change to one wakes
+nothing until it enters the set. The explicit `watch` entries sort first, so a large `watch` can
+crowd out the resident's own acted-on tasks.
 
 Waiting costs one store read per mandate per tick and starts no agent. That is what "waiting is a
 cheap no-op" means here.
@@ -359,14 +373,19 @@ the other route: core assigns the key. The cycle's tool guard numbers every writ
 an action ledger, and a recovery cycle's identical retry gets the recorded result
 ([§5.1](#51-slice-3-as-implemented)). No mutating tool takes a caller-supplied resident key.
 
-**Crash recovery.** A killed cycle leaves a held lease that expires (lease TTL = agent budget + 5
-min, 35 min by default from lease acquisition) and no checkpoint. The next cycle cannot start
-before expiry. With the default 10 min cadence floor, the floor has elapsed by then; if a wake digest
-is pending, recovery starts on the next eligible clock tick (60 sec default). Otherwise the next
-heartbeat makes the unchanged mandate due within 2 h of its last checkpoint. The finalize step of the
-killed cycle never ran, so the next observe treats it as described above. Recovery therefore waits
-for the remaining lease TTL and may wait longer for a due heartbeat or eligible clock tick; it is not
-bounded by one floor interval. Recovery cost is measured ([§9](#9-metrics-that-gate-widening)).
+**Crash recovery.** A killed cycle leaves a live-cycle record whose lease expires 40 minutes after
+observe (the agent step's 30 min budget plus margin) and no checkpoint. The record counts as dead,
+and the next due check adds a `recovery:<cycle>` reason, as soon as any of these holds: the lease
+expired, the cycle's run is terminal with a stopped owner, or the run is gone. So takeover can
+happen well before expiry when the run died, and the lease is only the fallback for a run that
+cannot be shown dead. Recovery is still subject to the cadence floor, which counts from the dead
+cycle's start and defaults to the heartbeat, so a mandate with the default floor waits until the
+heartbeat has elapsed since that start, then for the next eligible clock tick (60 sec default). A
+mandate with a lower explicit floor recovers as soon as that floor has elapsed. The finalize step
+of the killed cycle never ran, so the next observe synthesizes its `incomplete` checkpoint as
+described above. Recovery latency is therefore bounded by the later of death detection and the
+floor plus one tick, not by the lease alone. Recovery cost is measured
+([§9](#9-metrics-that-gate-widening)).
 
 **Checkpoint and resume contract.** The checkpoint carries the cycle id, the wake reasons and digest,
 actions with keys and results, decisions taken with their class and reversibility, open requests,
@@ -402,7 +421,7 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   revision), `assignment` (the assignment's settled decision requests), `watch` (one hash over the
   tasks `watch` names by id or tag: status, review decision, `updated_at` and settled decision
   requests, so any change to them wakes), `task:<id>` for each task the resident acted on,
-  `notice:<id>` for each open incident or maintenance notice in scope, and `comments` (a hash over
+  `notice:<id>` for each open `warn`, incident or maintenance notice in scope, and `comments` (a hash over
   the wake comments). Tasks the resident acted on are the subjects of the last checkpoint's actions
   plus the still-open ones the previous baseline carried; with the `watch` tasks they are capped at
   200. Their state is a class (`active` for proposed, backlog and in-progress; otherwise the
@@ -511,11 +530,17 @@ left `started` is refused as `resident_action_in_doubt` for the agent to check b
   tasks `watch` names), not read from the PR or CI evidence directly: a red check wakes the
   resident when the pipeline blocks the task or files a repair task it watches.
 - Info notices and a notice's edits that keep its status do not wake (§7 says any notice change
-  does); they still reach the brief.
+  does); they still reach the brief. A `notice:<id>` item is keyed only by "open", so editing an
+  open warn leaves it unchanged; opening or clearing one wakes. The resident's own notices (its
+  status line rows and any notice authored by the mandate's cycles) are excluded, because a status
+  line changes every cycle and would wake the mandate at its floor.
 - Cross-workspace writes through another workspace's MCP server are limited to `orbit.friction`
-  action `update` and brokered `orbit.task.recover` action `resume_delivery`. Delivery recovery may
-  target one covered workspace on the same host; every other such write is refused as
-  `resident_scope_refused`. `orbit.friction` action `update` in a covered workspace on the same host
+  action `update` and the brokered writes of rights that name a covered workspace:
+  `orbit.task.recover` action `resume_delivery` (`recover`), `orbit.pipeline.invoke` and
+  `orbit.pipeline.cancel` (`jobs`), `orbit.config.set` (`config`) and `orbit.auto_task.add` and
+  `orbit.auto_task.update` (`auto_task`). The guard verifies the live cycle and that the target is
+  covered before the write; every other such write is refused as `resident_scope_refused`.
+  `orbit.friction` action `update` in a covered workspace on the same host
   records its action ledger row on the mandate's home workspace, while updates carrying `rehome_to`
   or `move` are refused as `resident_tool_refused`.
 - `plugin_upgrade` maps to no builtin tool yet; `orbit.task.update` with `approve` or `force`
@@ -635,7 +660,9 @@ cycle. The resident design adds rules on top; the notice record and poster class
   state-compatibility rules (additive fields, versioned schema).
 - **Notices as wake events.** An incident or maintenance notice opened or cleared in scope wakes the
   resident ([§5.1](#51-slice-3-as-implemented)).
-  An `incident` notice about a watched task's failure is the usual reason for an early cycle.
+  An `incident` notice about a watched task's failure is the usual reason for an early cycle. An
+  open `warn` notice from another author in scope wakes the same way, and the resident's own
+  notices do not.
 
 ## 8. Escalation
 

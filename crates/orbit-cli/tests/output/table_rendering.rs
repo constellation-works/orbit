@@ -962,6 +962,14 @@ fn config_keys_obeys_format_plain_and_header_and_table_and_ndjson() {
     assert!(keys[0].get("type").is_some());
     assert!(keys[0].get("section").is_some());
     assert!(keys[0].get("description").is_some());
+    let experiments_config_keys = keys
+        .iter()
+        .find(|key| key["key"] == "experiments.config_keys")
+        .expect("experiments.config_keys registry entry");
+    assert_eq!(
+        experiments_config_keys["description"],
+        "Listed keys arms may store for compatibility; they have no per-run effect."
+    );
 
     // 2. Plain without header: key_count rows, all tab-separated, no header row.
     let plain = workspace.run(

@@ -845,6 +845,14 @@ fn legacy_db_adopts_versioned_ledger() {
                 "friction_applicability".to_string()
             ),
             ("migration.v0103".to_string(), "consensus_lease".to_string()),
+            (
+                "migration.v0104".to_string(),
+                "remove_application_consent".to_string()
+            ),
+            (
+                "migration.v0105".to_string(),
+                "remove_crew_memory".to_string()
+            ),
         ]
     );
 }

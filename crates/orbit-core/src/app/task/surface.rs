@@ -2,7 +2,6 @@
 //! identity, the registry verbs sent as fields, and the hand-written task
 //! commands. Every flow calls the runtime method the surface called before.
 
-use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::governance::decision::DecisionVerb;
@@ -10,11 +9,10 @@ use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_registry::workspace_registry;
 use orbit_tools::ToolContext;
-use orbit_types::task::{TaskType, TaskWriteProvenance, TaskWriteSurface};
+use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::flow::{FlowPoint, compute_flow};
 use super::{
     Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskRunReadPort,
     Written,
@@ -74,7 +72,6 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
         Command::Archive(archive) => {
             unlisted("archive").target(Some("task"), Some(archive.id.clone()))
         }
-        Command::Flow { .. } => unlisted("flow"),
         Command::Contention => unlisted("locks-contention"),
         Command::RecheckBlocked { .. } => unlisted("recheck-blocked"),
         Command::SettleMerged(settle) => match settle {
@@ -276,25 +273,6 @@ pub(super) fn archive(runtime: &OrbitRuntime, archive: Archive) -> Result<Outcom
         &TaskWriteMetadata::default(),
     )
     .map(Outcome::Answer)
-}
-
-pub(super) fn flow(
-    runtime: &OrbitRuntime,
-    tags: &[String],
-    task_type: Option<TaskType>,
-    now: DateTime<Utc>,
-    width: Duration,
-    buckets: usize,
-) -> Result<Outcome, OrbitError> {
-    let points = task::list_tasks_by_tags(runtime, tags)?
-        .into_iter()
-        .filter(|task| task_type.is_none_or(|kind| task.task_type == kind))
-        .map(|task| {
-            let history = task::get_task_history(runtime, &task.id)?;
-            Ok(FlowPoint::from_task(&task, &history))
-        })
-        .collect::<Result<Vec<_>, OrbitError>>()?;
-    Ok(Outcome::Flow(compute_flow(&points, now, width, buckets)))
 }
 
 pub(super) fn recheck_blocked(

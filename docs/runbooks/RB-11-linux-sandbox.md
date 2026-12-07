@@ -12,7 +12,7 @@ paths:
   - "scripts/build-bundled-bwrap.sh"
 related_features: [policy-sandbox, executors]
 related_artifacts: []
-last_validated: 2026-10-19
+last_validated: 2026-12-06
 ---
 
 # Linux sandbox onboarding and diagnostics
@@ -32,9 +32,17 @@ Preparation first runs Orbit's exact namespace-and-mount probe as that account a
 an available package manager and, on Ubuntu with the exact
 `setting up uid map: Permission denied` probe failure, only the packaged
 `bwrap-userns-restrict` AppArmor rule. When the host still has no Bubblewrap, or only one
-without either descriptor-backed bind option, Orbit installs its signed [bundled Bubblewrap](#bundled-bubblewrap). Administrator authentication is requested
-only during explicit interactive installation/onboarding. `orbit init --non-interactive`
-requires root or existing/passwordless `sudo` authority and never waits for a password.
+without either descriptor-backed bind option, Orbit installs its signed
+[bundled Bubblewrap](#bundled-bubblewrap). Administrator authority is needed only
+for such a host change, and it is requested only then. Interactive onboarding
+shows the normal administrator authentication prompt. `orbit init --non-interactive`
+never waits for a password: before a host change it runs `sudo -n -v`, which
+accepts existing sudo credentials or passwordless `sudo` and never prompts. Root
+runs the change without it only when `SUDO_UID` and `SUDO_GID` identify an
+unprivileged account, as `sudo` sets them; a direct root run without them fails
+preparation before any host change, unless host prerequisites are skipped. A host
+whose Bubblewrap passes the probe needs none of this, unless a bundled binary older
+than this release must be replaced.
 Package/profile failures are retryable with `orbit init --host-prerequisites-only` after
 correcting the reported cause. This explicit host-preparation command exits non-zero on
 failure and does not seed an Orbit root or machine identity. Dispatch itself never

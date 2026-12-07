@@ -181,7 +181,7 @@ requests without the header still work. Older browsers omitting both Fetch
 Metadata and `Origin` on GETs miss the extra Fetch Metadata protection.
 
 Anyone reaching the forwarded port can call mutation endpoints with the
-server's application authority; keep access within the intended operator
+server's authority; keep access within the intended operator
 boundary.
 
 ## Dashboard over Tailscale Serve

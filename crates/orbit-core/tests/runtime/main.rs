@@ -56,7 +56,6 @@ mod admission_audit;
 mod admission_forecast;
 mod admitted_crew_write_back;
 mod agent_sandbox_mask;
-mod application_authority;
 mod artifact_tools;
 mod attention_observation;
 mod attention_provider;

@@ -87,27 +87,6 @@ Surfaces are the ones conflict admission reserves: declared selectors,
 including valid ones whose target no longer exists. A task declaring
 nothing locks nothing and is counted apart.
 
-## Task flow
-
-Examples:
-  orbit task flow
-  orbit task flow --tag code-review
-  orbit task flow --tag security-review --window 14d --buckets 4
-  orbit task flow --type bug --json
-
-FILED counts tasks created in the window. REOPENED counts terminal tasks that
-re-entered the backlog. CLOSED counts tasks that reached `done`; DROPPED counts
-`rejected` and `archived`, which clear the backlog without fixing anything — a drain driven by DROPPED is not the same result
-as one driven by CLOSED. NET is FILED plus REOPENED minus both outflows.
-OPEN AT END is how much of the population was still open when that window
-closed.
-
-The verdict compares total inflow against total outflow across every
-window: draining, flat, or growing.
-
-Status transitions come from task history, so reopened tasks retain their prior
-CLOSED or DROPPED events while their re-entry is counted as fresh inflow.
-
 ## Run job
 
 Examples:

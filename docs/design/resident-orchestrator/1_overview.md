@@ -24,7 +24,9 @@ rather than held in an open chat. It is an Orbit activity, not a daemon and not 
 **fire** comes from the clock or from a change in the state the mandate watches. A fire reloads
 the mandate's assignment task, runs one bounded **cycle** (check, recover, dispatch, promote,
 merge, only within the authority the human granted), writes a structured **checkpoint** and
-exits. When nothing has changed, a fire is a deterministic no-op that starts no model. In front
+exits. When nothing has changed and only the heartbeat is due, a fire can end as an `unchanged`
+checkpoint core writes without starting a model; a sweep, a change, a deadline, maintenance or an
+open request still runs one cycle. In front
 of the residents sits one **manager**: an interactive session of any provider and the human's
 only conversational surface. It files and scopes mandates, relays the human's grants and
 directions verbatim, posts fleet notices and summarises progress. It holds no loop and no state
@@ -79,12 +81,15 @@ resident that quietly works around a gap hides it. The evolution loop
   workspaces, crew and cadence, held as a versioned artifact on an `[orchestration]` assignment
   task ([specs/mandate-and-authority.md](./specs/mandate-and-authority.md)).
 - **Authority** — the rights a mandate grants (`dispatch`, `promote`, `merge`, `plugin_upgrade`,
-  `refresh`, `recover`, `promote_held`)
-  over its covered workspaces. Only the human widens it; anyone may narrow it.
+  `refresh`, `recover`, `promote_held`, `answer_triage`, `jobs`, `config`, `auto_task`) over its
+  covered workspaces. Only the human widens it; the human or the manager narrows it. A model cycle is refused
+  `orbit.resident.grant`, relay and control.
 - **Resident** — the mandate's loop, run by Orbit as cycles. It has state (`active`, `paused`,
   `taken_over`, `ended`) but no process between cycles.
 - **Fire** — the clock tick at which a mandate is due: something it acts on changed, its planned
-  next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor.
+  next wake came, its heartbeat elapsed or its sweep elapsed, never faster than its cadence floor
+  (which defaults to the heartbeat). A heartbeat-only fire over an unchanged baseline records an
+  `unchanged` checkpoint without a model.
 - **Cycle** — one bounded run of the `resident_cycle_pipeline` job: observe, one agent loop,
   finalize ([2_design.md §5](./2_design.md#5-the-cycle)).
 - **Checkpoint** — the structured `resident.checkpoint` comment a cycle leaves on the assignment

@@ -105,7 +105,7 @@ macro_rules! with_housekeeping_keys {
     },
     experiments_config_keys: Vec<String> => Vec<String> {
         key: "experiments.config_keys", value_type: "array<string>",
-        description: "Config keys an experiment arm may override in this workspace.",
+        description: "Listed keys arms may store for compatibility; they have no per-run effect.",
         section: ConfigSection::Housekeeping, order: 162,
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<Vec<String>>| Ok::<_, OrbitError>(raw.unwrap_or_default()),

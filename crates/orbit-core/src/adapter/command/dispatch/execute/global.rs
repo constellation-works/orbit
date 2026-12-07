@@ -199,14 +199,6 @@ where
         audit_writer,
         |input| {
             enforce_plugin_callback_allowlist_from_root(env, opener, global_root, name)?;
-            if session_context.application.is_some()
-                || (entry_point == ToolEntryPoint::Cli
-                    && env.orbit_application_credential_fd().is_some())
-            {
-                return Err(OrbitError::CapabilityDenied(
-                    "application calls require an explicitly resolved workspace runtime".into(),
-                ));
-            }
             dispatch(input)
         },
     )
@@ -235,10 +227,7 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
         .plugin_binding(name)
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::Tool, name.to_string()))?;
     #[cfg(unix)]
-    let broker_refusal = if let Some(socket) = env.orbit_plugin_broker()
-        && session_context.application.is_none()
-        && env.orbit_application_credential_fd().is_none()
-    {
+    let broker_refusal = if let Some(socket) = env.orbit_plugin_broker() {
         let cwd = std::env::current_dir()?;
         let result = crate::runtime::plugin::broker::forward_call_with_status(
             Path::new(socket),
@@ -331,9 +320,6 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
             // resolved here — inside the audited closure, so a refusal lands
             // on the row for this call.
             enforce_plugin_callback_allowlist_from_root(env, opener, &global_root, name)?;
-            if orbit_common::security::application_credential::ApplicationCredential::from_process_descriptor(env)?.is_some() || tool_context.session_context.application.is_some() {
-                return Err(OrbitError::CapabilityDenied("application calls require an explicitly resolved workspace runtime".into()));
-            }
             authorize_plugin_tool(
                 env,
                 binding.execution_kind == orbit_types::plugin::PluginExecutionKind::Mutating,

@@ -465,7 +465,10 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("experiments.max_running", EXPERIMENTS_FIXED_NOTE),
     ("experiments.min_delivered_rate", EXPERIMENTS_FIXED_NOTE),
     ("jobs.failure_streak_warn", JOB_FAILURE_STREAK_FIXED_NOTE),
-    ("machine.application_consent_max_days", MACHINE_FIXED_NOTE),
+    (
+        "machine.application_consent_max_days",
+        MACHINE_APPLICATION_CONSENT_NOTE,
+    ),
     ("machine.host_shutdown_hold_minutes", MACHINE_FIXED_NOTE),
     (
         "machine.auto_concurrency.admit_memory_percent",
@@ -590,10 +593,12 @@ const JOB_FAILURE_STREAK_FIXED_NOTE: &str = "ignored: the dashboard warns that a
      failing after a fixed 5 consecutive failed runs; delete the key. This key stops being \
      recognised after 2026-12-08";
 
-const MACHINE_FIXED_NOTE: &str = "ignored: a constrained application consent lasts at most 30 \
-     days, and unattended admissions hold 180 minutes before a scheduled shutdown; both are \
-     fixed. Delete the key from the global config.toml. This key stops being recognised after \
-     2026-12-08";
+const MACHINE_FIXED_NOTE: &str = "ignored: unattended admissions hold 180 minutes before a \
+     scheduled shutdown; this is fixed. Delete the key from the global config.toml. This key \
+     stops being recognised after 2026-12-08";
+
+const MACHINE_APPLICATION_CONSENT_NOTE: &str = "ignored: application consent was removed. Delete \
+     the key from the global config.toml. This key stops being recognised after 2026-12-08";
 
 const AUTO_CONCURRENCY_FIXED_NOTE: &str = "ignored: forecast admission keeps a fixed 75% \
      memory ceiling, a 50-delivery profile window, a 120-minute horizon cap, and a starvation \

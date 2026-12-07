@@ -10,10 +10,7 @@
 //!
 //! This is an **accident guard, not a security boundary**. Every agent on a
 //! development box runs as the same OS user and can bypass Orbit entirely with
-//! `git`, `rm`, or a direct write to the data root. Application credentials
-//! identify exact host-issued consents within this guard; they do not protect
-//! against arbitrary same-user code. No surrounding sandbox or authority check
-//! may be relaxed because a credential exists.
+//! `git`, `rm`, or a direct write to the data root.
 //!
 //! The goal is narrower and achievable: unintended destruction fails loudly
 //! and leaves a record.
@@ -60,14 +57,6 @@
 //! `crates/orbit-tools/src/builtin/orbit/tests/authorization.rs`, which lives
 //! in the lowest crate that can see both axes at once [ORB-10478].
 //!
-//! # Application consent
-//!
-//! Host-issued application sessions are a separate, exact-call authority,
-//! verified against live workspace, input, digest and consent state by the
-//! runtime before capability resolution. They never add Operator, Runner or
-//! Agent grants to this catalog. Ordinary callers keep every denial here;
-//! self-declared application metadata contributes nothing to their envelope.
-//!
 //! # Layering
 //!
 //! The kernel lives in the leaf crate for the same reason the operations-as-data
@@ -84,9 +73,6 @@ mod grants;
 
 pub use caller::{CallerCapabilities, CallerEnvelope, CallerProvenance, CapabilityResolution};
 pub use catalog::{
-    APPLICATION_BACKLOG_TRANSITION_SOURCES, APPLICATION_DIRECT_TASK_STATUSES,
-    APPLICATION_EXACT_TASK_STATUSES, APPLICATION_OPERATION_CEILINGS, APPLICATION_TASK_SHOW_FIELDS,
-    APPLICATION_TRANSITION_TASK_STATUSES, ApplicationOperationCeiling,
     DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED, DASHBOARD_AUTO_DRAIN_AUTO_FIX,
     DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_AUTO_DRAIN_MODE, DASHBOARD_AUTO_DRAIN_STOP,
     DASHBOARD_AUTO_TASK_CREATE, DASHBOARD_AUTO_TASK_DELETE, DASHBOARD_AUTO_TASK_MINT,
@@ -104,7 +90,6 @@ pub use catalog::{
     GovernedOperation, INPUT_DEPENDENT_OPERATION_FLOORS, InputFloorTrigger, InputOperationFloor,
     OperationSurface, PLUGIN_TOOL_AGENT_CALLABLE, PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY,
     RESIDENT_GRANT_OPERATION_ID, TASK_GRANT_TOOLS_OPERATION_ID, TASK_REPILOT_REMEDY,
-    application_callback_tool, application_operation_ceiling, application_operator_floored,
     governed_command, governed_plugin_tool, governed_tool,
 };
 pub use decision::{AuthorizationDenial, authorize};

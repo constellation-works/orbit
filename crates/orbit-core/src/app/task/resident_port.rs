@@ -84,6 +84,14 @@ pub(crate) trait TaskResidentPort {
         actor_label: &str,
     ) -> Result<(), OrbitError>;
 
+    /// Raise a tagged decision through a live resident ledger ticket.
+    fn raise_consensus_as_resident(
+        &self,
+        action_key: &str,
+        params: super::AgentDecisionRaise,
+        tags: Vec<String>,
+    ) -> Result<super::AgentDecisionRaised, OrbitError>;
+
     /// Handle a peer answer or appeal through a live resident ledger ticket.
     fn answer_consensus_as_resident(
         &self,

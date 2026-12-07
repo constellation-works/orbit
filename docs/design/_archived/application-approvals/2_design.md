@@ -2,9 +2,9 @@
 title: "Bounded application approvals — Design"
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-03
+updated_date: 2026-12-06
 last_validated: 2026-12-03
-status: Draft
+status: Deprecated
 feature: application-approvals
 doc_role: design
 type: design
@@ -16,6 +16,8 @@ related_artifacts: [ORB-20852, ORB-20362, ORB-20363]
 ---
 
 # Bounded application approvals — Design
+
+> Retired in [ORB-33317] (2026-12-06): kept for history, not authoritative. See [1_overview.md](./1_overview.md) and the [removal decision](./4_decisions.md#remove-application-consent).
 
 This doc specifies the mechanisms behind [1_overview.md](./1_overview.md). It compares the
 three candidate flows and states the chosen flow's threat model, consent schema,
@@ -177,7 +179,7 @@ Other crates are named explicitly.
    exactly one of an exact JSON object (`input`) or a constrained field map (`fields`).
    A plugin tool must name its installed, enabled manifest digest. A built-in must
    have a row in `APPLICATION_OPERATION_CEILINGS`
-   (`crates/orbit-common/src/governance/authorization/catalog/application.rs`). Exact
+   (`orbit-common/src/governance/authorization/catalog/application.rs`). Exact
    operations retain their key and status lists; constrained operations also pass the
    field, identity, transition and callback rules in `validation.rs` (§4.4). Admission
    runs validation again on every call, so a stale plugin digest refuses later calls.
@@ -418,7 +420,7 @@ Field rules:
 
 ### 4.4 Ceilings
 
-A closed table in `crates/orbit-common/src/governance/authorization/catalog/application.rs`
+A closed table in `orbit-common/src/governance/authorization/catalog/application.rs`
 (`APPLICATION_OPERATION_CEILINGS`) replaces `APPLICATION_BUILTIN_OPERATIONS`. A consent
 may narrow a ceiling, never exceed it. Consent-time validation checks every scope
 against it, and admission checks again. Each row also keeps the v1 exact-form key list
@@ -517,7 +519,7 @@ Abridged to accept and send-back. Slice 6 owns the full profile.
 
 ### 4.6 Persisted types
 
-The changes in `crates/orbit-types/src/tool/application.rs`, all additive:
+The changes in `orbit-types/src/tool/application.rs`, all additive:
 
 - `ApplicationConsent.schema_version` is `2` when any scope is constrained, named or
   rate-limited. Any other consent is still written as `1` (see
@@ -569,7 +571,7 @@ and the new ones marked **new**:
    No match is a refusal: `completion callback is outside application consent`.
 7. Record the invocation in the audit slot and the session (:409-411).
 
-Execution (`crates/orbit-core/src/application/application_authority.rs`):
+Execution (`orbit-core/src/application/application_authority.rs`):
 
 - `orbit.task.update` passes `plan`, `execution_summary` and `note` through to
   `update_task_as_application` (`crates/orbit-core/src/app/task/update/entry.rs`), after its
@@ -587,7 +589,7 @@ Execution (`crates/orbit-core/src/application/application_authority.rs`):
 Host route (**new**): an app-bound session sends every consented callback tool to the
 host, not only the two completion tools. The routed set is the ceiling table's callback
 column (`application_callback_tool` in
-`crates/orbit-common/src/governance/authorization/catalog/application.rs`), so `orbit.task.show` and
+`orbit-common/src/governance/authorization/catalog/application.rs`), so `orbit.task.show` and
 `orbit.task.artifact` action `get` are routed too. The read executors run beside the task
 handlers (`execute_application_read`, `crates/orbit-core/src/app/task/read.rs`),
 because the projection and artifact serialization they reuse are the handlers'.
@@ -692,7 +694,7 @@ not a deprecated one. The v1 reader and v1 admission semantics (key and status l
 apply to every `input`-form scope.
 
 **Writer and window.** The 30-day, release-gated window follows
-[state-compatibility](../state-compatibility/4_decisions.md#compatibility-paths-expire-on-a-30-day-release-gated-window)
+[state-compatibility](../../state-compatibility/4_decisions.md#compatibility-paths-expire-on-a-30-day-release-gated-window)
 ([ORB-15732]).
 
 1. A request whose scopes are all exact, unnamed and unlimited is still written as
@@ -781,7 +783,7 @@ restriction.
   tell a real click from the app server or a credential thief making the same call. That
   is the cost of keeping approvals in the app. A host that needs click authentication
   needs an independent channel, such as the decision channel's signed reply (see
-  [human-decision-channel](../human-decision-channel/2_design.md)), and that would be a
+  [human-decision-channel](../../human-decision-channel/2_design.md)), and that would be a
   separate design.
 - **Predicate reads are not transactional with the write.** Status races are closed by
   lifecycle preconditions on the write. Payload races are closed by the digest recheck

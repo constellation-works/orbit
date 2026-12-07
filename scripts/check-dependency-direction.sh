@@ -2856,7 +2856,8 @@ def use_tree(index, prefix=()):
     relative = path
     while relative[:1] in (("crate",), ("self",)) and len(relative) > 1:
         relative = relative[1:]
-    bindings.append((relative, bound))
+    qualified = path[:1] in (("crate",), ("self",)) and len(path) > 1
+    bindings.append((relative, bound, qualified))
     return index
 
 
@@ -2865,8 +2866,8 @@ root_modules = set()
 
 
 def strip_raw_identifier(token):
-    # Raw identifiers (`r#any`, `r#cfg`) name the same item as the plain
-    # spelling, so cfg classifiers must compare the stripped form [ORB-33176].
+    # Raw identifiers name the same item as the plain spelling, so cfg and
+    # macro namespace comparisons use one canonical spelling [ORB-33176].
     return token[2:] if token.startswith("r#") else token
 
 
@@ -3089,7 +3090,7 @@ def forwarder_name(cursor):
         ":", "item", ")", "=", ">", "{", "$", variable, "}",
     ] and (tokens[cursor + 16:cursor + 17] == ["}"]
            or tokens[cursor + 16:cursor + 18] == [";", "}"]):
-        return head[2]
+        return strip_raw_identifier(head[2])
     return None
 
 
@@ -3198,8 +3199,14 @@ for position, value in enumerate(tokens):
 # qualified call through that import resolves to the forwarder even without
 # `#[macro_export]`. `use` is order-independent, so rescan until no new
 # imported forwarder appears; each pass rebuilds the bindings from scratch.
+# Macro namespace sets store canonical plain spellings for definitions,
+# imports, lookups and shadowing. An imported forwarder is also callable by its
+# bare bound name unless a nearer textual definition of that name shadows it.
+imported_macros = set()
 while True:
     exported_before = len(exported_macros)
+    imported_before = len(imported_macros)
+    shadowed_macros = set()
     bindings = []
     root_modules = set()
     item_macros = set()
@@ -3215,16 +3222,22 @@ while True:
             name = forwarder_name(index)
             if name is not None:
                 item_macros.add(name)
+                shadowed_macros.discard(name)
             elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
                     and not any(gated_scopes) and not cfg_gates_module(index)):
-                item_macros.discard(tokens[index + 2])
+                name = strip_raw_identifier(tokens[index + 2])
+                item_macros.discard(name)
+                shadowed_macros.add(name)
+        callee = strip_raw_identifier(value)
         qualified = (index >= 2 and tokens[index - 1] == "::"
                      and tokens[index - 2] in ("crate", "self")
                      and (index < 3 or tokens[index - 3] != "::"))
         unqualified = index == 0 or tokens[index - 1] != "::"
         if (depth == 0 and index + 2 < len(tokens)
-                and ((unqualified and value in item_macros)
-                     or (qualified and value in exported_macros))
+                and ((unqualified and (callee in item_macros
+                                       or (callee in imported_macros
+                                           and callee not in shadowed_macros)))
+                     or (qualified and callee in exported_macros))
                 and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
             opening = tokens[index + 2]
             closing = {"(": ")", "[": "]", "{": "}"}[opening]
@@ -3234,6 +3247,12 @@ while True:
                 nesting += (tokens[end] == opening) - (tokens[end] == closing)
                 end += 1
             if nesting == 0:
+                # A call whose path carries an always-false cfg never expands, so
+                # its arguments bind nothing and are skipped whole. A `self::` or
+                # `crate::` path starts two tokens back [ORB-33334].
+                if cfg_removes_item(index - 2 if qualified else index):
+                    index = end
+                    continue
                 forwarded_end = end - 1
                 index += 3
                 continue
@@ -3254,9 +3273,15 @@ while True:
             if cfg_removes_item(index):
                 del bindings[first_binding:]
             else:
-                for relative, bound in bindings[first_binding:]:
-                    if len(relative) == 1 and relative[0] in item_macros and bound != "_":
+                for relative, bound, qualified in bindings[first_binding:]:
+                    # Bare imports prefer textual macros, then the root path
+                    # namespace (including exports from ordinary child modules),
+                    # skipping any name a nearer textual definition shadows.
+                    macro_namespace = (exported_macros if qualified else
+                                       item_macros | (exported_macros - shadowed_macros))
+                    if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)
+                        imported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue
         if value in ("{", "(", "["):
@@ -3272,7 +3297,7 @@ while True:
                 visible_scopes.pop()
                 gated_scopes.pop()
         index += 1
-    if len(exported_macros) == exported_before:
+    if len(exported_macros) == exported_before and len(imported_macros) == imported_before:
         break
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.
@@ -3282,7 +3307,7 @@ while True:
 names = {"builder"}
 while True:
     previous = len(names)
-    for relative, bound in bindings:
+    for relative, bound, _qualified in bindings:
         if (relative and relative[0] in names
                 and (relative[0] == "builder" or relative[0] not in root_modules)):
             if relative[-1] == "*":

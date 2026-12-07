@@ -15,10 +15,10 @@ use orbit_types::task::{
     DecisionRequestState, TaskHistoryEntry, decision_requests_from_history,
 };
 use orbit_types::workflow::{
-    ConsensusCallBindings, ConsensusCallRequest, ConsensusCallRoute, ConsensusCallState,
-    ConsensusList, ConsensusReaderRoute, ConsensusSettingBinding, RESIDENT_ACTION_EVENT,
-    RESIDENT_TAG, ResidentActionConsensus, ResidentActionPhase, ResidentActionRow,
-    ResidentAuthority, ResidentCycleGrant, resident_control_ended,
+    ConsensusCallBindings, ConsensusCallRequest, ConsensusCallState, ConsensusList,
+    ConsensusSettingBinding, RESIDENT_ACTION_EVENT, RESIDENT_TAG, ResidentActionConsensus,
+    ResidentActionPhase, ResidentActionRow, ResidentAuthority, ResidentCycleGrant,
+    resident_control_ended,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -241,23 +241,24 @@ impl ConsensusHold<'_> {
                 )
             };
             let filer = format!("resident:{task_id}");
-            let reader = if consensus.list == ConsensusList::LeaderApproval {
-                super::resident_mandate_from_artifact(rt, task_id)?.ok()
+            let requester = if matches!(
+                consensus.list,
+                ConsensusList::LeaderApproval | ConsensusList::QuorumApproval
+            ) {
+                super::resident_mandate_from_artifact(rt, task_id)?
+                    .ok()
                     .and_then(|mandate| mandate.seat)
-                    .map(|requester| ConsensusReaderRoute {
-                        requester,
-                        requester_family: super::ConsensusReader(rt).model_family(&grant.run_id),
-                        shadow: rt.consensus_settings().shadow(),
-                    })
             } else {
                 None
             };
-            let to_operator = reader.as_ref().is_none_or(|route| route.shadow);
-            let leader_term = if reader.is_some() {
-                super::ConsensusLeader(rt).live(now)?.map(|lease| lease.term)
-            } else {
-                None
-            };
+            let route = super::ConsensusReader(rt).route(
+                consensus.list,
+                consensus.decided_by.clone(),
+                requester,
+                &grant.run_id,
+                now,
+            )?;
+            let to_operator = route.to_operator;
             let call_request = ConsensusCallRequest {
                 operation: tool.to_string(),
                 input: input.clone(),
@@ -269,13 +270,7 @@ impl ConsensusHold<'_> {
                     authority_revision: authority.revision,
                     setting,
                 },
-                route: ConsensusCallRoute {
-                    list: consensus.list,
-                    decided_by: consensus.decided_by.clone(),
-                    leader_term,
-                    to_operator,
-                    reader,
-                },
+                route,
                 verdicts: Vec::new(),
                 mandate_id: task_id.to_string(),
                 cycle: grant.cycle.clone(),

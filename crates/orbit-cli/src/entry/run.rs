@@ -320,21 +320,6 @@ fn guard_invocation(
     env: &orbit_common::Env,
     sink: &OutputSink,
 ) {
-    if env.orbit_application_credential_fd().is_some()
-        && operation
-            .audit_meta
-            .as_ref()
-            .is_none_or(|meta| meta.command != "tool" || meta.subcommand.as_deref() != Some("run"))
-    {
-        print_error(
-            &orbit_common::OrbitError::CapabilityDenied(
-                "application credentials may invoke only workspace tool calls".into(),
-            ),
-            sink,
-            operation.json_error_preference,
-        );
-        orbit_common::observability::logging::exit(1);
-    }
     if !operation.plugin_callback_entry_point
         && let Err(error) = refuse_plugin_child_cli(&operation.audit_meta, resolved, env)
     {

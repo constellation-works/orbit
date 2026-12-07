@@ -828,6 +828,7 @@ fn resident_broker_under(
         "orbit.task.recover:resume_delivery",
         "orbit.task.recover:recover_claim",
         "orbit.decision.answer",
+        "orbit.decision:raise",
         "orbit.config.set",
     ]
     .map(String::from)

@@ -110,6 +110,21 @@ pub struct AgentDecisionRaised {
     pub deduplicated: bool,
 }
 
+pub(crate) fn normalize_decision_question(question: &str) -> Result<&str, OrbitError> {
+    let question = question.trim();
+    if question.is_empty() {
+        return Err(OrbitError::InvalidInput(
+            "`question` must not be empty".into(),
+        ));
+    }
+    if question.chars().count() > MAX_QUESTION_CHARS {
+        return Err(OrbitError::InvalidInput(format!(
+            "`question` must be at most {MAX_QUESTION_CHARS} characters: name the decision, not its whole history"
+        )));
+    }
+    Ok(question)
+}
+
 /// Raise an agent's multiple-choice decision request on a human-crew
 /// task, or return the open request that already holds the same question.
 ///
@@ -123,17 +138,7 @@ pub fn raise_agent_decision_request(
 ) -> Result<AgentDecisionRaised, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let invalid = |error: &dyn std::fmt::Display| OrbitError::InvalidInput(error.to_string());
-    let question = params.question.trim().to_string();
-    if question.is_empty() {
-        return Err(OrbitError::InvalidInput(
-            "`question` must not be empty".into(),
-        ));
-    }
-    if question.chars().count() > MAX_QUESTION_CHARS {
-        return Err(OrbitError::InvalidInput(format!(
-            "`question` must be at most {MAX_QUESTION_CHARS} characters: name the decision, not its whole history"
-        )));
-    }
+    let question = normalize_decision_question(&params.question)?.to_string();
     let (answers, recommended) =
         agent_decision_answers(&params.options).map_err(|e| invalid(&e))?;
     let topic = params

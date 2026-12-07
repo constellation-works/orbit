@@ -4,7 +4,6 @@ use orbit_common::governance::task::{TASK, TaskVerb};
 use super::super::operation_args::Invocation;
 use super::archive::TaskArchiveArgs;
 use super::export::TaskExportArgs;
-use super::flow::TaskFlowArgs;
 use super::import::TaskImportArgs;
 use super::publication::TaskPublicationCommand;
 use super::recheck_blocked::TaskRecheckBlockedArgs;
@@ -49,8 +48,6 @@ pub enum TaskSubcommand {
     Operation(TaskInvocation),
     /// Archive a task
     Archive(TaskArchiveArgs),
-    /// Show filed-vs-closed rates over time — whether the backlog is draining
-    Flow(TaskFlowArgs),
     /// Re-check tasks blocked by a missing provider launcher or transient
     /// infrastructure; `--confirm` returns the cleared ones to backlog
     RecheckBlocked(TaskRecheckBlockedArgs),
@@ -72,7 +69,6 @@ impl TaskSubcommand {
         match self {
             TaskSubcommand::Archive(args) => ExecuteCore::execute(args, context.core()?),
             TaskSubcommand::Operation(invocation) => invocation.execute_in(context),
-            TaskSubcommand::Flow(args) => ExecuteCore::execute(args, context.core()?),
             TaskSubcommand::RecheckBlocked(args) => ExecuteCore::execute(args, context.core()?),
             TaskSubcommand::SettleMerged(args) => ExecuteCore::execute(args, context.core()?),
             TaskSubcommand::Export(args) => ExecuteCore::execute(args, context.core()?),

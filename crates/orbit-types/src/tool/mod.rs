@@ -1,6 +1,5 @@
-//! Tool schema, family, invocation, MCP toolset/rules, and application-consent contracts; imports `identity` and `task` within `orbit-types` only (I/O-free).
+//! Tool schema, family, invocation and MCP toolset/rules; imports `identity` and `task` only.
 
-mod application;
 mod attention;
 mod definition;
 mod error;
@@ -9,15 +8,6 @@ mod invocation;
 mod mcp_rules;
 mod mcp_toolset;
 
-pub use application::{
-    APPLICATION_CONSENT_SCHEMA_V1, APPLICATION_CONSENT_SCHEMA_V2, ApplicationAdmissionMatch,
-    ApplicationArtifactDigest, ApplicationArtifactEvidence, ApplicationArtifactJson,
-    ApplicationAuditRefusal, ApplicationConsent, ApplicationConsentRequest, ApplicationConstraint,
-    ApplicationEmptyConstraint, ApplicationInvocation, ApplicationOperation,
-    ApplicationPluginConsent, ApplicationPredicateEvidence, ApplicationRateLimit, ApplicationScope,
-    ApplicationTaskPredicate, ApplicationTextConstraint, ApplicationTextDigest,
-    ApplicationTokenConstraint, ApplicationTransition,
-};
 pub use attention::*;
 pub use definition::{
     ExecutionResult, McpCapability, McpToolAnnotations, McpToolDefinition, McpToolDefinitionError,

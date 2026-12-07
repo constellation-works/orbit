@@ -184,6 +184,8 @@ pub(super) fn workspace_drains(
         .stores()
         .jobs()
         .list_pending_or_running_job_runs(DRAIN_JOB_NAME)?;
+    // The rows worker admission counts: pending and running, not retrying.
+    let scheduler_rows = runs.clone();
     runs.extend(
         runtime
             .stores()
@@ -197,8 +199,6 @@ pub(super) fn workspace_drains(
     );
     let mut queued = Vec::new();
     let mut active = None;
-    let mut active_liveness = None;
-    let mut active_order = None;
     for run in runs {
         if run.state == orbit_types::workflow::JobRunState::Pending {
             queued.push(((run.scheduled_at, run.created_at, run.run_id.clone()), run));
@@ -214,8 +214,6 @@ pub(super) fn workspace_drains(
         if active.is_some() {
             continue;
         }
-        active_liveness = Some(crate::app::run::run_owner_liveness(&run));
-        active_order = Some((run.scheduled_at, run.created_at, run.run_id.clone()));
         let input = run.input.unwrap_or_else(|| json!({}));
         let submitted = input
             .get("max_active_leaf_runs")
@@ -244,16 +242,47 @@ pub(super) fn workspace_drains(
     queued.sort_by(|(left, _), (right, _)| left.cmp(right));
     let queued = queued
         .into_iter()
-        .map(|(order, run)| {
-            let predecessor = active.as_ref().filter(|_| {
-                active_order
-                    .as_ref()
-                    .is_some_and(|active_order| active_order < &order)
-            });
-            queued_drain(runtime, &run, predecessor, active_liveness)
-        })
+        .map(|(_, run)| queued_drain(runtime, &run, &scheduler_rows))
         .collect();
     Ok((active, queued))
+}
+
+/// Why a queued drain has not started, read the way the detached worker's
+/// admission reads it: its own launcher, then the job's `max_active_runs`
+/// against the pending and running rows ahead of it.
+fn queued_wait(
+    run: &JobRun,
+    scheduler_rows: &[JobRun],
+    max_active_runs: Option<u32>,
+) -> (&'static str, Option<String>) {
+    use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+    let owner = run.pid.map(|_| run_owner_liveness(run));
+    if owner == Some(RunOwnerLiveness::Stopped) {
+        return ("stalled_launcher", None);
+    }
+    // Without the definition the ceiling is unknown, so no blocker is named.
+    let Some(max_active_runs) = max_active_runs else {
+        return ("unknown_liveness", None);
+    };
+    if !scheduler_rows.iter().any(|row| row.run_id == run.run_id) {
+        return ("unknown_liveness", None);
+    }
+    match crate::app::run::pipeline_run_blocker(scheduler_rows, &run.run_id, max_active_runs) {
+        Some(blocker) => {
+            let alive =
+                blocker.pid.is_some() && run_owner_liveness(blocker) == RunOwnerLiveness::Alive;
+            (
+                if alive {
+                    "live_predecessor"
+                } else {
+                    "unknown_liveness"
+                },
+                Some(blocker.run_id.clone()),
+            )
+        }
+        None if owner == Some(RunOwnerLiveness::Alive) => ("slot_free", None),
+        None => ("unknown_liveness", None),
+    }
 }
 
 /// One drain waiting for the live one's slot, with what its window will do
@@ -261,21 +290,11 @@ pub(super) fn workspace_drains(
 /// was submitted with, the `execution.env.pass` names its submission did not
 /// hold (names only), and the Claude crews in its window that will start
 /// without a worker credential.
-fn queued_drain(
-    runtime: &OrbitRuntime,
-    run: &JobRun,
-    active: Option<&ActiveDrain>,
-    active_liveness: Option<crate::app::run::RunOwnerLiveness>,
-) -> Value {
-    use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
-    let owner = run.pid.map(|_| run_owner_liveness(run));
-    let (wait_reason, blocking_run_id) = match (owner, active, active_liveness) {
-        (Some(RunOwnerLiveness::Stopped), _, _) => ("stalled_launcher", None),
-        (_, Some(drain), Some(RunOwnerLiveness::Alive)) => {
-            ("live_predecessor", Some(drain.run_id.as_str()))
-        }
-        _ => ("unknown_liveness", None),
-    };
+fn queued_drain(runtime: &OrbitRuntime, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
+    let max_active_runs = crate::app::run::resolve_run_definition(runtime, run)
+        .ok()
+        .map(|(_, spec)| spec.max_active_runs);
+    let (wait_reason, blocking_run_id) = queued_wait(run, scheduler_rows, max_active_runs);
     let wait_seconds = Utc::now()
         .signed_duration_since(run.created_at)
         .num_seconds()

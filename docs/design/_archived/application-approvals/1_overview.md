@@ -2,19 +2,24 @@
 title: Application Approvals — Overview
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-28
+updated_date: 2026-12-06
 last_validated: 2026-12-03
-status: Draft
-stage: building
-next: "Orbit slices 1-5 shipped; office profile remains ORB-20363, compatibility retirement ORB-21043"
+status: Deprecated
 feature: application-approvals
 doc_role: overview
 type: design
-summary: "Parameterised application consent scopes (typed per-field constraints bound to live task state, bound read callbacks, named transitions) so an app can carry a user's approvals without operator authority"
+summary: "Retired: parameterised application consent scopes (typed per-field constraints bound to live task state, bound read callbacks, named transitions) so an app can carry a user's approvals without operator authority"
 tags: [application-approvals, application-authority, plugins, security]
 ---
 
 # Application Approvals — Overview
+
+Retired in [ORB-33317] (2026-12-06): Orbit removed application consent
+(the `orbit application` command), its inherited credential, its
+host-route callbacks and its audit provenance after the consent table held no rows on any
+host and no application used it. The consent rows were archived as empty exports before
+removal. Nothing here describes current behaviour; this overview and
+[2_design.md](./2_design.md) are kept for history. [Removal decision](./4_decisions.md#remove-application-consent)
 
 This folder is the design deliverable of [ORB-20852]. Orbit implementation slices 1-5
 have shipped as [ORB-21038], [ORB-21039], [ORB-21040], [ORB-21041] and [ORB-21042]: schema v2, constrained entries, bound
@@ -33,7 +38,7 @@ owner-only witness file, so a modified row alone grants nothing. Every call is a
 with an `application` object. Exact scopes keep their original matching; constrained
 scopes admit entries and callbacks against typed fields and current task state. The
 contract is documented for users in the installed `orbit-setup` skill reference
-`applications.md`. The admission code is `crates/orbit-runtime/src/host/application_consent/invocation.rs`.
+`applications.md`. The admission code is `orbit-runtime/src/host/application_consent/invocation.rs`.
 
 ### The gap
 
@@ -46,7 +51,7 @@ is still tracked by [ORB-20363].
 
 1. **Admission matches the whole input exactly.** A direct call is admitted only when a
    consented scope has the same tool and a structurally equal input
-   (`admit_application_call`, `crates/orbit-runtime/src/host/application_consent/invocation.rs`).
+   (`admit_application_call`, `orbit-runtime/src/host/application_consent/invocation.rs`).
    Every app approval embeds a value that does not exist at consent time: a proposal id
    and the payload digest the user reviewed (`office.proposal-accept {id, sha256}`), a
    draft id and digest (`gateway.http-send`), or a comment the user typed (send-back,
@@ -54,18 +59,18 @@ is still tracked by [ORB-20363].
    operator, and that consent would itself be the approval.
 2. **Callbacks are limited to two exact writes.** Only `orbit.task.update` and
    `orbit.decision.answer` may be consented
-   (`APPLICATION_OPERATION_CEILINGS` in `crates/orbit-common/src/governance/authorization/catalog/application.rs`, formerly `APPLICATION_BUILTIN_OPERATIONS`).
+   (`APPLICATION_OPERATION_CEILINGS` in `orbit-common/src/governance/authorization/catalog/application.rs`, formerly `APPLICATION_BUILTIN_OPERATIONS`).
    `orbit.task.update` admits only `id`, `status`, `comment` and `workspace`, with
    `status` limited to `backlog`, `done`, `rejected` or `archived`
    (`APPLICATION_OPERATION_CEILINGS` and `APPLICATION_EXACT_TASK_STATUSES` in
-   `crates/orbit-common/src/governance/authorization/catalog/application.rs`).
+   `orbit-common/src/governance/authorization/catalog/application.rs`).
    `office.proposal-accept` reads the task and its `proposal.json` artifact, moves the task to `in-progress` with a `plan`, then to
    `review` and `done` with an `execution_summary`. Auto-task proposals also call
    `orbit.auto_task` action `add` and `orbit.auto_task` action `update`. Every one of those callbacks is
    refused before the plugin applies anything.
 3. **Routine control is refused at consent time.** `orbit.routine.control` and
    `orbit.auto_task` action `mint` fall to the "does not support application consent" arm
-   (`crates/orbit-runtime/src/host/application_consent/validation.rs`).
+   (`orbit-runtime/src/host/application_consent/validation.rs`).
 
 The original app integration used `ORBIT_OPERATOR` to accept proposals. That standing
 operator grant to a login service is what ORB-20363 rules out; the scoped office profile

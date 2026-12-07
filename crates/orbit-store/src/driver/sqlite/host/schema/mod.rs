@@ -953,6 +953,23 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: consensus_lease::apply,
     },
+    // Application consent was removed: its consent table goes with it.
+    // Breaking: an older binary reads `application_consents` when it
+    // admits a call and would fail there rather than skip the check.
+    Migration {
+        version: 104,
+        name: "remove_application_consent",
+        compat: MigrationCompatibility::Breaking,
+        apply: application_consents::apply_remove_application_consent,
+    },
+    // Crew memory was retired: its revision, proposal and event tables go.
+    // Breaking: an older binary that still carries crew memory reads them.
+    Migration {
+        version: 105,
+        name: "remove_crew_memory",
+        compat: MigrationCompatibility::Breaking,
+        apply: crew_memory_revisions::apply_remove_crew_memory,
+    },
 ];
 
 #[cfg(test)]

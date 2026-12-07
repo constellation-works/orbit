@@ -109,6 +109,7 @@ pub fn decision_digest(
         .filter(|request| {
             request.expires_at <= horizon
                 && request.gate != DecisionGate::ModelAnswerReview
+                && (request.consensus_route().is_none() || request.awaits_operator())
                 && !(matches!(
                     request.gate,
                     DecisionGate::ProposedApproval | DecisionGate::ReviewApproval
@@ -182,7 +183,8 @@ fn raise_approval_decision_request(
             | DecisionGate::ResidentAuthority
             | DecisionGate::ScriptGrant
             | DecisionGate::PluginRequest
-            | DecisionGate::ConsensusCall => {
+            | DecisionGate::ConsensusCall
+            | DecisionGate::ConsensusDecision => {
                 return Ok(());
             }
         };

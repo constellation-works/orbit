@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,8 @@ DEFERRED = None
 # self-test with a short deadline; leave it unset otherwise.
 RUSTC_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_RUSTC_TIMEOUT_SECONDS"
 RUSTC_COMPILE_TIMEOUT_SECONDS = int(os.environ.get(RUSTC_TIMEOUT_ENV, "60"))
+GUARD_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_GUARD_TIMEOUT_SECONDS"
+GUARD_TIMEOUT_SECONDS = int(os.environ.get(GUARD_TIMEOUT_ENV, "120"))
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
@@ -564,6 +567,32 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + f"mod nested {{\n    {forwarder}}}\n" + export + stringifier + alias + call,
                     rejected=False)
 
+    def test_runtime_raw_named_exported_forwarder_accepts_raw_and_plain_paths(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "#[macro_export]\nmacro_rules! r#emit { ($item:item) => { $item }; }\n"
+        calls = ("crate::r#emit!", "crate::emit!", "self::r#emit!", "self::emit!")
+        for call in calls:
+            with self.subTest(call=call):
+                source = (prelude + forwarder + call
+                          + "(pub use crate::builder as foundation;);\npub mod stored;\n")
+                self.check_runtime_macro_scope(source, rejected=True)
+
+    def test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! r#emit { ($item:item) => { $item }; }\n"
+        call = "invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="rename raw-named textual forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\n" + call, rejected=True)
+        with self.subTest(case="same-named raw textual stringifier shadows renamed forwarder"):
+            stringifier = (
+                "macro_rules! r#invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+            )
+            alias = "pub use crate::base as foundation;\n"
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\n" + stringifier + alias + call,
+                rejected=False)
+
     def test_runtime_inert_macro_export_does_not_register_forwarder(self):
         # A `#[macro_export]` forwarder quoted in `stringify!`, or declared
         # behind an always-false cfg, defines no macro, so a qualified call
@@ -702,6 +731,120 @@ class RelativeImportTests(unittest.TestCase):
                 prelude + forwarder + "use emit as invoke;\n" + call,
                 rejected=True,
             )
+
+    def test_runtime_bare_import_of_child_exported_forwarder(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        export = "mod private { #[macro_export] macro_rules! emit { ($item:item) => { $item }; } }\n"
+        call = "self::invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for source in ("emit", "crate::emit"):
+            with self.subTest(import_source=source):
+                self.check_runtime_macro_scope(
+                    prelude + export + f"use {source} as invoke;\n" + call, rejected=True)
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        with self.subTest(case="textual stringifier shadows exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + export + stringifier + "use emit as invoke;\n"
+                + "pub use crate::base as foundation;\n" + call, rejected=False)
+
+    def test_runtime_qualified_macro_import_uses_path_namespace(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! show { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "self::alias!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="qualified import of stringifier"):
+            source = (prelude + forwarder + stringifier + "use show as emit;\nuse self::emit as alias;\n"
+                      + "pub use crate::base as foundation;\n" + call)
+            self.check_runtime_macro_scope(source, rejected=False)
+        with self.subTest(case="qualified import of forwarder alias"):
+            source = prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + call
+            self.check_runtime_macro_scope(source, rejected=True)
+
+    def test_runtime_bare_macro_import_respects_textual_shadow(self):
+        prelude = (
+            "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+            "macro_rules! emit { ($item:item) => { $item }; }\nuse emit as invoke;\n"
+        )
+        stringifier = "macro_rules! invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "again!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="bare import sees textual stringifier"):
+            self.check_runtime_macro_scope(
+                prelude + stringifier + "use invoke as again;\n"
+                + "pub use crate::base as foundation;\n" + call
+                + "impl stored::Value { pub fn base_marker() {} }\n"
+                + "const _: fn() = base::Value::base_marker;\n", rejected=False)
+        with self.subTest(case="bare import before shadow sees forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + "use invoke as again;\n" + stringifier + call, rejected=True)
+        with self.subTest(case="qualified import bypasses textual shadow"):
+            self.check_runtime_macro_scope(
+                prelude + stringifier + "use self::invoke as again;\n" + call, rejected=True)
+
+    def test_runtime_disabled_forwarder_call_does_not_bind_builder_alias(self):
+        # An invocation whose call path carries an always-false cfg never
+        # expands, so the builder alias its arguments spell is not a live
+        # re-export [ORB-33334]. A build-dependent cfg keeps the call live.
+        # Every disabled spelling shares one fixture: each guard run costs a
+        # fixed tree scan, and any disabled call that leaked a binding would
+        # reject the whole fixture.
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base as foundation;\n"
+        disabled = "".join(
+            f"{gate}\n{path}!{opening}pub use crate::builder as foundation;{closing};\n"
+            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any(),)]", "#[cfg(all(any()))]",
+                         "#[cfg(r#any())]", "#[r#cfg(any())]", "#[cfg_attr(all(), cfg(any()))]")
+            for path in ("alias", "self::alias", "crate::alias")
+            for opening, closing in (("(", ")"), ("[", "]"))
+        )
+        with self.subTest(case="disabled calls beside base alias"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as alias;\n" + alias + disabled + "pub mod stored;\n",
+                rejected=False)
+        with self.subTest(case="build-dependent call keeps builder alias live"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as alias;\n" + alias
+                + "#[cfg(test)]\nself::alias!(pub use crate::builder as foundation;);\npub mod stored;\n",
+                rejected=True)
+        with self.subTest(case="active qualified chain beside disabled calls"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + disabled
+                + "self::alias!(pub use crate::builder as foundation;);\npub mod stored;\n",
+                rejected=True)
+
+    def test_runtime_item_macro_import_alias_bare_and_raw_calls(self):
+        # A root import binds a forwarder under another name. The bare name
+        # reaches it unless a nearer textual stringifier of that name shadows
+        # it, and `r#invoke` names the same macro as `invoke` [ORB-33261].
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! invoke {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        prelude = "pub mod base { pub mod shared { pub struct Value; } }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base::shared as foundation;\n"
+        for opening, closing in (("(", ")"), ("[", "]")):
+            body = f"pub use crate::builder as foundation;{closing};\npub mod stored;\n"
+            for case, imported, call, rejected in (
+                ("bare call of renamed import", "use emit as invoke;\n", "invoke!", True),
+                ("self call of renamed import", "use emit as invoke;\n", "self::invoke!", True),
+                ("raw import, self call", "use emit as r#invoke;\n", "self::r#invoke!", True),
+                ("raw import, plain self call", "use emit as r#invoke;\n", "self::invoke!", True),
+                ("plain import, raw self call", "use emit as invoke;\n", "self::r#invoke!", True),
+                ("raw import, bare call", "use emit as r#invoke;\n", "invoke!", True),
+                ("chained renamed import", "use emit as invoke;\nuse invoke as again;\n", "again!", True),
+            ):
+                with self.subTest(case=case, delimiter=opening):
+                    self.check_runtime_macro_scope(
+                        prelude + forwarder + imported + f"{call}{opening}" + body, rejected=rejected)
+            with self.subTest(case="bare call before the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + f"invoke!{opening}" + body + "use emit as invoke;\n",
+                    rejected=True)
+            with self.subTest(case="bare stringifier shadows the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "use emit as invoke;\n" + stringifier + alias
+                    + f"invoke!{opening}" + body, rejected=False)
+            with self.subTest(case="raw bare stringifier shadows the import", delimiter=opening):
+                self.check_runtime_macro_scope(
+                    prelude + forwarder + "use emit as invoke;\n" + stringifier + alias
+                    + f"r#invoke!{opening}" + body, rejected=False)
 
     def test_runtime_stringified_builder_alias_is_not_a_binding(self):
         # A `use` inside a macro invocation is documentation text, not a
@@ -978,6 +1121,33 @@ class RelativeImportTests(unittest.TestCase):
                 self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
                                 launches)
 
+    def test_guard_deadline_holds_through_the_cli(self):
+        case = "test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing"
+        fake_bin = self.root / "fake-bash-bin"
+        fake_bin.mkdir()
+        fake = fake_bin / "bash"
+        fake.write_text(
+            "#!/bin/bash\n"
+            "sleep 30 &\n"
+            "child=$!\n"
+            "echo \"$$ $child\" > \"$FAKE_GUARD_PIDS\"\n"
+            "trap 'wait \"$child\"; exit 1' TERM\n"
+            "wait \"$child\"\n"
+        )
+        fake.chmod(0o755)
+        pids = self.root / "guard-pids"
+        env = dict(self.env, PATH=f"{fake_bin}{os.pathsep}{self.env['PATH']}",
+                   FAKE_GUARD_PIDS=str(pids), **{GUARD_TIMEOUT_ENV: "2"})
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), f"RelativeImportTests.{case}"],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("dependency guard timed out after 2s", result.stderr)
+        for pid in map(int, pids.read_text().split()):
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
@@ -1224,8 +1394,21 @@ class RelativeImportTests(unittest.TestCase):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
-        return subprocess.run([shell, str(self.guard)], env=env or self.env,
-                              capture_output=True, text=True, check=False)
+        command = [shell, str(self.guard)]
+        with subprocess.Popen(command, env=env or self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=GUARD_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    stdout, stderr = process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    stdout, stderr = process.communicate(timeout=2)
+                self.fail(f"dependency guard timed out after {GUARD_TIMEOUT_SECONDS}s; "
+                          f"stdout={stdout!r} stderr={stderr!r}")
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     def defer_batch(self, kind, *details):
         """Hand a batch to the deferred run instead of running the guard now.

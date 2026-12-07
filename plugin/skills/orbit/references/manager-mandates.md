@@ -79,8 +79,10 @@ caller resolved.
   refusal as `worktree_removal_error` and does not fail. A refused stop
   leaves the mandate and its live cycle unchanged.
 - **Audit:** the mandate's own history records each accepted control event
-  with its writer (`by`), `by_session` and `reason`. Read it with
-  `orbit resident show <TASK_ID>`, where `control.last` is the latest one.
+  with its writer (`by`), `by_session` and `reason`. Read the latest with
+  `orbit resident show <TASK_ID> --json` (or `orbit.resident.show`): the
+  `control.last` field is the latest accepted control event, with its `by`,
+  `by_session` and `reason`. Plain text output omits `control`.
   Refused attempts are not in that history. Authorization decisions are audit
   rows, accepted and refused alike: read the refusals with
   `orbit audit list --tool orbit.resident.control --status denied`, and the

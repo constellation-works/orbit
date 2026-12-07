@@ -75,7 +75,6 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Tag a task: `no-drain`, `ui`, tags that carry instructions, light delivery | [`references/task-authoring-tags.md`](references/task-authoring-tags.md) |
 | Review a delivered diff | [`references/task-review.md`](references/task-review.md) |
 | Find prior tasks or frictions | [`references/search.md`](references/search.md) |
-| Run and interpret task-flow analytics | [`references/concepts.md#task-flow-analytics`](references/concepts.md#task-flow-analytics) |
 | Understand Orbit nouns | [`references/concepts.md`](references/concepts.md) |
 | Record a concrete recurring obstacle | [`references/friction.md`](references/friction.md) |
 | Resolve tool transport, schema shape, store selection, task IDs, host routing or common MCP arguments | [`references/tool-surface-routing.md`](references/tool-surface-routing.md) |

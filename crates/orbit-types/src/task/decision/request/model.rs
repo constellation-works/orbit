@@ -7,7 +7,10 @@ use super::gates::{DecisionGate, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO};
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
 use crate::task::{TaskHistoryEntry, TaskStatus};
 use crate::workflow::activity_job::ScriptGrantRequest;
-use crate::workflow::{ConsensusCallRequest, ResidentGrantRequest};
+use crate::workflow::{
+    ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusVerdict,
+    ResidentGrantRequest,
+};
 
 /// History event that raises a [`DecisionRequest`].
 pub const DECISION_REQUESTED_EVENT: &str = "decision_requested";
@@ -454,6 +457,9 @@ pub struct DecisionRequest {
     /// for a [`DecisionGate::ConsensusCall`] request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consensus_call: Option<Box<ConsensusCallRequest>>,
+    /// Tags and peer routing for a resident decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consensus_decision: Option<Box<ConsensusDecision>>,
     /// Seats directly addressed by this request, independent of its gate.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub addressed_seats: Vec<String>,
@@ -496,7 +502,7 @@ impl DecisionRequest {
                     }
                     None => DecisionRiskTier::Unknown,
                 },
-                DecisionGate::AgentRequest => answer.risk_tier,
+                DecisionGate::AgentRequest | DecisionGate::ConsensusDecision => answer.risk_tier,
                 DecisionGate::ModelAnswerReview => match answer.id.as_str() {
                     MODEL_ANSWER_CONFIRM => DecisionRiskTier::Routine,
                     MODEL_ANSWER_VETO => DecisionRiskTier::Reversible,
@@ -540,6 +546,7 @@ impl DecisionRequest {
             script_grant: None,
             plugin_apply: None,
             consensus_call: None,
+            consensus_decision: None,
             addressed_seats: Vec::new(),
         }
     }
@@ -608,10 +615,30 @@ impl DecisionRequest {
     /// Whether this open request belongs in the operator's queue.
     pub fn awaits_operator(&self) -> bool {
         self.state == DecisionRequestState::Open
-            && self.consensus_call.as_ref().map_or_else(
+            && self.consensus_route().map_or_else(
                 || self.addressed_seats.is_empty(),
-                |call| call.route.to_operator,
+                |route| route.to_operator,
             )
+    }
+
+    /// Peer routing shared by held calls and tagged decisions.
+    pub fn consensus_route(&self) -> Option<&ConsensusCallRoute> {
+        if let Some(call) = &self.consensus_call {
+            return Some(&call.route);
+        }
+        self.consensus_decision
+            .as_ref()
+            .map(|decision| &decision.route)
+    }
+
+    /// Leader verdicts, including shadow verdicts.
+    pub fn consensus_verdicts(&self) -> &[ConsensusVerdict] {
+        if let Some(call) = &self.consensus_call {
+            return &call.verdicts;
+        }
+        self.consensus_decision
+            .as_ref()
+            .map_or(&[], |decision| &decision.verdicts)
     }
 
     /// The answer `answer_id` names, if this request allows it.
