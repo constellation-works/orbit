@@ -162,6 +162,7 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
     let (watched, requester) = seated(&fx, "other", "Requester's work");
     let requester_run = fx.cycle_run(&requester, "quorum-requester");
     let brief = fx.begin_cycle(&requester_run, Utc::now());
+    record_model(&fx, &requester_run, "gpt-5.4");
     let held_id = held(
         &fx,
         &requester_run,
@@ -411,7 +412,67 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
                 .iter()
                 .any(|entry| entry["event"] == "consensus_ballot")
         );
+        let tagged: Vec<_> = history
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["event"] == "consensus_tag_added")
+            .collect();
+        assert!(
+            !tagged.is_empty(),
+            "escalating add_tag must leave a consensus_tag_added entry: {history}"
+        );
+        for entry in &tagged {
+            let note = entry["note"].as_str().expect("tag note is JSON text");
+            assert!(!note.contains("requester_family"), "{note}");
+            assert!(!note.contains("reader_family"), "{note}");
+            assert!(!note.contains("same_family"), "{note}");
+            let parsed: Value = serde_json::from_str(note).unwrap();
+            assert!(
+                parsed["route"]["reader"].get("requester_family").is_none(),
+                "{parsed}"
+            );
+        }
+        let full = fx
+            .agent_call("orbit.task.show", json!({"id": requester}))
+            .unwrap();
+        let full_tagged: Vec<_> = full["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["event"] == "consensus_tag_added")
+            .collect();
+        assert!(
+            !full_tagged.is_empty(),
+            "full task show must also carry the tag addition: {full}"
+        );
+        for entry in full_tagged {
+            let note = entry["note"].as_str().expect("tag note is JSON text");
+            assert!(!note.contains("requester_family"), "{note}");
+            assert!(!note.contains("reader_family"), "{note}");
+            assert!(!note.contains("same_family"), "{note}");
+        }
     });
+    let operator_history = fx.operator_call(
+        "orbit.task.show",
+        json!({"id": requester, "field": "history"}),
+    );
+    let operator_tagged: Vec<_> = operator_history
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["event"] == "consensus_tag_added")
+        .collect();
+    assert!(
+        !operator_tagged.is_empty(),
+        "operator history must keep the tag addition: {operator_history}"
+    );
+    assert!(
+        operator_tagged.iter().any(|entry| entry["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("requester_family"))),
+        "{operator_history}"
+    );
 
     select_workspace(&mut fx, peers[2].clone());
     let (_, resting) = seated(&fx, "resting", "Third voter's work");
