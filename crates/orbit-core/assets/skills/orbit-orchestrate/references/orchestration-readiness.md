@@ -32,10 +32,17 @@ will start; the answer can change at once.
 free slots. Without it the live drain's restriction applies
 (`capacity.allowed_crews` in JSON); with none, all configured crews are allowed.
 
-A drain started while another runs waits, listed as `Queued drain:` with its
-completion, ceiling, crews and window. `Unset env:` names the
-`execution.env.pass` variables its start lacked, and any Claude crew in its
-window without a worker credential is named. JSON: `capacity.queued_drains`.
+A drain started while others are live is listed as `Queued drain:` with its
+completion, ceiling, crews and window. It waits only when the drain job's
+`max_active_runs` is already filled by earlier pending or running drains; with
+a free slot its launcher starts it (`slot_free`). A reported `blocking_run_id`
+is an earlier drain the scheduler holds it behind: `live_predecessor` when that
+drain's owner is alive, else `unknown_liveness` with the ID still named.
+`stalled_launcher` means its own launcher stopped; `unknown_liveness` with no
+ID means the launcher is unclaimed or the ceiling could not be read. `Unset
+env:` names the `execution.env.pass` variables its start lacked, and any Claude
+crew in its window without a worker credential is named. JSON:
+`capacity.queued_drains`.
 
 A scheduled host shutdown or reboot is named with its mode. Within the fixed
 180-minute hold, tasks report `host_shutdown_scheduled` and new unattended
