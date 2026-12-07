@@ -21,11 +21,14 @@ use std::collections::{HashMap, HashSet};
 
 /// How far back failed runs are counted: the dashboard's summary window.
 const FAILED_SINCE: &str = "24h";
+
 /// Items read per request. Review tasks must be read across every page because
 /// creation order does not track when a task enters review.
 const PAGE: usize = 200;
+
 /// More new items than this in one read become a single notification.
 const MAX_SEPARATE: usize = 3;
+
 /// Failed rows, and separately review rows, kept for the tray menu.
 pub const TRAY_ITEM_LIMIT: usize = 8;
 
