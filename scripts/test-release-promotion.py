@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import self_test_hang
 import shlex
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -465,9 +466,9 @@ class ReleasePreparationTests(PromotionFixture):
     def recover(self):
         script = recovery_script(RELEASING.read_text(encoding="utf-8"), self.VERSION)
         self.log_before = len(self.push_log())
-        # No `-e`: the documented block must stop itself, not rely on the shell.
+        # Ordinary POSIX shell: no `-e` or pipefail to hide a broken chain.
         return self_test_hang.run(
-            ["bash", "-o", "pipefail", "-c", script],
+            ["sh", "-c", script],
             step="release recovery",
             cwd=self.operator,
             env=self.env,
@@ -597,6 +598,33 @@ class ReleasePreparationTests(PromotionFixture):
         self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
         self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"])
         self.assert_agent_main_tracks_integration()
+
+    def test_recovery_stops_when_remote_lookup_fails(self):
+        self.stage_bump()
+        self.git(self.operator, "config", "remote.origin.pushurl", str(self.root / "unreachable.git"))
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.git(self.operator, "config", "--unset", "remote.origin.pushurl")
+        git_log = self.root / "git-stub.log"
+        real_git = shutil.which("git", path=self.env["PATH"])
+        self.assertIsNotNone(real_git)
+        stub = self.root / "bin" / "git"
+        stub.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" >> {shlex.quote(str(git_log))}\n"
+            "if [ \"$1\" = ls-remote ]; then exit 17; fi\n"
+            f"exec {shlex.quote(real_git)} \"$@\"\n"
+        )
+        stub.chmod(0o755)
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 17, self.describe(recovered))
+        calls = git_log.read_text().splitlines()
+        self.assertTrue(any(call.startswith("ls-remote ") for call in calls))
+        self.assertFalse(any(call.startswith("push ") for call in calls))
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"))
 
     def test_recovery_after_failed_pull_request_opens_it_without_a_new_push(self):
         self.stage_bump()

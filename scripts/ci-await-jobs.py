@@ -613,7 +613,7 @@ def await_workflow_jobs(args, poller):
                         return 1
                     if name not in reported:
                         reported.add(name)
-                        print(f"ci-await: {name} step '{args.step}' succeeded started={started}")
+                        print(f"ci-await: {name} step '{args.step}' succeeded started={started}", flush=True)
                     continue
                 if status != "completed":
                     pending.append(f"{name} ({status})")
@@ -626,7 +626,7 @@ def await_workflow_jobs(args, poller):
                 if name not in reported:
                     reported.add(name)
                     print(f"ci-await: {name} succeeded started={started} completed={completed} "
-                          f"elapsed_s={elapsed(started, completed)}")
+                          f"elapsed_s={elapsed(started, completed)}", flush=True)
             if absent:
                 # A job whose `needs` are unfinished is not listed yet. It
                 # stays pending while another job could still be one of its
