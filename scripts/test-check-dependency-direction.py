@@ -556,7 +556,18 @@ class RelativeImportTests(unittest.TestCase):
     def compile_rustc_fixture(self, args, label="rustc fixture compile"):
         """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
         command = ["rustc", *args]
-        with _fixture_process(command) as process:
+        if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+            process_context = subprocess.Popen(
+                ["rustc", *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+        else:
+            process_context = _fixture_process(command)
+        with process_context as process:
             return self._supervise_group(
                 process,
                 command,
