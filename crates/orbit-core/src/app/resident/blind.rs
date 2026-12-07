@@ -82,6 +82,12 @@ impl<'a> BlindSeats<'a> {
                         item["note"] = json!(verdict.to_string());
                         item["by"] = verdict["reader"].clone();
                     }
+                    if item["event"] == orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT
+                        && let Some(mut addition) = parse_json_text(&item["note"])
+                    {
+                        omit_identity(&mut addition);
+                        item["note"] = json!(addition.to_string());
+                    }
                     self.project_consensus(item);
                 }
             }
@@ -97,6 +103,14 @@ impl<'a> BlindSeats<'a> {
                     self.project_consensus(&mut record);
                     *note = json!(record.to_string());
                     fields.insert("by".into(), record["filer"].clone());
+                }
+                if fields.get("event").and_then(Value::as_str)
+                    == Some(orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT)
+                    && let Some(note) = fields.get_mut("note")
+                    && let Some(mut addition) = parse_json_text(note)
+                {
+                    omit_identity(&mut addition);
+                    *note = json!(addition.to_string());
                 }
                 fields
                     .values_mut()

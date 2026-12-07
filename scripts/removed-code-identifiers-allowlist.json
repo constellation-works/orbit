@@ -425,6 +425,16 @@
     "reason": "The performance protocol records the two benchmark revisions in its evidence."
   },
   {
+    "identifier": "consent",
+    "doc": "docs/design/plugins/specs/install-time-build.md",
+    "reason": "Names the unrelated consent column of the build-consent record, not the removed application consent test helper."
+  },
+  {
+    "identifier": "consent",
+    "doc": "docs/design/resident-consensus/2_design.md",
+    "reason": "Names the unrelated word consent in the resident-consensus consent-time floor, not the removed application consent test helper."
+  },
+  {
     "identifier": "flow",
     "doc": "docs/design-patterns/test_strategy.md",
     "reason": "Names the unrelated update flow module and its tests, not the removed task flow function."

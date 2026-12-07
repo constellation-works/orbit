@@ -8,10 +8,6 @@ use crate::OrbitError;
 /// `orbit.task.artifact.put` accepts it, and run-scoped in a job worktree.
 pub use crate::env_vars::ORBIT_SCRATCH_DIR as ORBIT_SCRATCH_DIR_ENV;
 
-/// Host-owned application-consent witnesses, relative to Orbit's global root.
-/// Runtime storage and both sandbox boundaries use this same directory.
-pub const APPLICATION_CONSENT_WITNESS_DIR: &str = "state/application-consents";
-
 /// Whether `path` names an executable regular file.
 ///
 /// On Unix this follows symbolic links and returns true when the target is a

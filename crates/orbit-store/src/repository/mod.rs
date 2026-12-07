@@ -1,7 +1,6 @@
 //! Concrete record repositories and cross-driver repositories.
 
 pub(crate) mod admission_load;
-pub(crate) mod application_consent;
 pub(crate) mod audit;
 pub(crate) mod auto_task;
 pub(crate) mod automation;

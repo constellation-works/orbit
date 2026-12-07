@@ -2,9 +2,9 @@
 title: Bounded application approvals — Decisions
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-11-01
+updated_date: 2026-12-06
 last_validated: 2026-11-01
-status: Draft
+status: Deprecated
 feature: application-approvals
 doc_role: decisions
 type: design
@@ -17,11 +17,11 @@ related_artifacts: [ORB-20852]
 
 # Bounded application approvals — Decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
 All four entries are proposed with the design in [ORB-20852]. They become binding when
 Daniel accepts the design. The comparison of options (a), (b) and (c) itself is design
-prose, in [2_design.md §2](./2_design.md#2-options-compared). The entries below are the
+prose, in the retired design document (§2). The entries below are the
 standing rules that comparison produced.
 
 ## A relayed click is no stronger than its relayer
@@ -78,10 +78,10 @@ every new consentable tool.
 
 ### Consequences
 
-- `crates/orbit-runtime/src/host/application_consent/validation.rs::validate_application_operation`
+- the retired application-operation validation in the runtime host
   (as extended) refuses `text` on identity fields at consent time.
 - Gateway draft ids are `token`-constrained, so Orbit relies on the gateway plugin for
-  the draft digest (resolved question 3 in [2_design.md](./2_design.md#open-questions):
+  the draft digest (resolved question 3 in the retired design document:
   "No, plugin checks it").
 - Cost: every consumer's ids must be resolvable by Orbit or be a plugin-internal token.
   An app that addresses Orbit work by a value Orbit cannot check needs a new predicate
@@ -90,7 +90,7 @@ every new consentable tool.
 ## Operator-floored operations stay off application authority
 
 **Recorded:** 2026-11-01 · [ORB-20852]
-**Code anchors:** `crates/orbit-common/src/governance/authorization/catalog/application.rs::APPLICATION_OPERATION_CEILINGS` (recorded as `catalog.rs::APPLICATION_BUILTIN_OPERATIONS`, to become the ceiling table), `crates/orbit-runtime/src/tool_exec.rs::authorize_registered_tool`
+**Code anchors:** the retired application ceiling table and the registered-tool authorisation step (`authorize_registered_tool`)
 
 ### Context
 
@@ -123,9 +123,9 @@ and treat a change to a catalogue floor as a change to what applications may do.
   message for routine control and mint.
 - `orbit.auto_task.add` and `orbit.auto_task.update {name, enabled}` carry no Operator
   floor. They are admitted only as callbacks bound to the reviewed proposal payload
-  (2_design.md §9 slice 5).
+  (retired design §9 slice 5).
 - Approve and gateway-send close walks must avoid `proposed` to `backlog`, so they start
-  at `in-progress` instead (2_design.md §9 slice 6).
+  at `in-progress` instead (retired design §9 slice 6).
 - Cost: the office app cannot be the single front door for routine management, and the
   user must open the dashboard or CLI to toggle routines or mint. Lowering any
   operation's floor also widens what a consent can name, so floor changes need the same
@@ -134,7 +134,7 @@ and treat a change to a catalogue floor as a change to what applications may do.
 ## Consent migration never rewrites authority
 
 **Recorded:** 2026-11-01 · [ORB-20852]
-**Code anchors:** `crates/orbit-runtime/src/host/application_consent/invocation.rs::verify_application_witness`
+**Code anchors:** the retired application witness verification in the runtime host
 
 ### Context
 
@@ -160,9 +160,44 @@ future change to consent, channel registration or other dual-record authority.
 - Cost: a long-expiry v1 consent can keep the old reader alive past the 30-day window,
   until someone rotates or revokes it.
 
+## Remove application consent
+
+**Recorded:** 2026-12 · [ORB-33317]
+
+### Context
+
+Application consent let an operator give one application a scoped, audited credential. No
+application ever used it: `application_consents` held no rows on the Mac or on dk-server-2,
+and the audit log recorded no application command or tool on either host. orbit-office
+holds no reference to it, and the office profile that was meant to consume it was never
+built. The feature spanned the CLI, the runtime admission path, a witness store and
+credential descriptor, plugin callback routing and audit fields.
+
+### Decision
+
+Remove the feature. The rows were exported first, as 0-row archives dated 2026-12-06 on
+each host. The consent table is dropped by a new migration. `audit_events.application_json`
+stays as an unread column: dropping it rewrites the whole audit table for no benefit.
+Task transitions stay authorised as before: only an `application:` actor reached the
+consent-specific branches (the wait-or-ask run-ownership guidance and the dedicated
+update entry), and every other caller already passes through the unchanged lifecycle
+checks. Those branches go with the feature.
+`is_human_attributed_task_actor` keeps its `application` exclusion so no caller can claim
+human attribution under that label.
+
+### Consequences
+
+- `orbit application` and its credential descriptor no longer exist; `orbit audit show` no
+  longer lists callbacks of an application entry.
+- The migration is `Breaking`: an older binary reads `application_consents` when it admits a
+  call, so a host upgraded past it cannot be opened by an older release.
+- Cost: bringing the feature back means redesigning it from this archive, since the
+  witness store and credential format are gone with the code.
+
 ## Task References
 
 - [ORB-15732] — recorded the 30-day, release-gated compatibility window.
 - [ORB-20852] — designed bounded application approvals and proposed these decisions.
+- [ORB-33317] — removed application consent and archived this design.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

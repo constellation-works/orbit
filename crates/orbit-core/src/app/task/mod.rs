@@ -464,9 +464,8 @@ pub(crate) use transition::{
     ensure_post_deploy_criteria_met, ensure_resolves_are_workspace_local,
     ensure_status_change_allowed, ensure_task_can_enter_workflow_as_system,
     ensure_task_can_enter_workflow_honouring_schedule, ensure_task_has_execution_plan,
-    guard_open_approval_decision, in_progress_transition_requires_plan,
-    is_application_consent_actor, is_operator_rescue_close, live_local_run_owning,
-    reject_blocked_task_for_triage_decision, reject_task_with_identity,
+    guard_open_approval_decision, in_progress_transition_requires_plan, is_operator_rescue_close,
+    live_local_run_owning, reject_blocked_task_for_triage_decision, reject_task_with_identity,
     run_deferred_approval_effects, start_task_as_system, task_status_transition_allowed,
     task_status_transition_required_field, transition_task_to_backlog_with_identity,
     workflow_admissible_statuses,
@@ -479,9 +478,8 @@ pub(crate) use transition::{
 };
 pub(crate) use update::{
     TaskFieldWriter, admit_agent_artifact, ensure_seat_admitted, may_publish_live_mandate,
-    task_field_writer, update_task, update_task_as_application, update_task_as_decision_automation,
-    update_task_as_precedent, update_task_as_system, update_task_with_owner,
-    validate_and_normalize_task_field_edits,
+    task_field_writer, update_task, update_task_as_decision_automation, update_task_as_precedent,
+    update_task_as_system, update_task_with_owner, validate_and_normalize_task_field_edits,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use update::{
@@ -500,8 +498,7 @@ pub(crate) use write_response::{
     task_write_response_json, tasks_in_pilot_preparation,
 };
 pub(crate) use write_response::{
-    TaskFieldProjection, task_fields_response_json_projected,
-    task_fields_response_json_projected_hydrated, task_reference_status_index,
+    TaskFieldProjection, task_fields_response_json_projected_hydrated, task_reference_status_index,
 };
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task_bundle::migration::{

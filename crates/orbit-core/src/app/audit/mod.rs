@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::{parse_duration_seconds, parse_since_with};
-use orbit_store::contract::{AuditEventFilter, FailureIncidentQuery};
+use orbit_store::contract::FailureIncidentQuery;
 use orbit_types::telemetry::incident::FailureIncidentReport;
 use orbit_types::telemetry::{AuditEvent, AuditStats};
 
@@ -45,17 +45,6 @@ pub use event::{
     list_audit_events_filtered, list_audit_events_with_kind,
 };
 
-/// One audit event plus its application callback rows when it is an
-/// application entry invocation.
-pub struct AuditEventDetail {
-    /// The requested audit event.
-    pub event: AuditEvent,
-    /// Callback audit rows, oldest first (empty when none or not an entry).
-    pub callbacks: Vec<AuditEvent>,
-    /// True when more callbacks existed than `callback_limit`.
-    pub callbacks_incomplete: bool,
-}
-
 /// One audit or process-log command.
 pub enum Command {
     /// List audit events for CLI or HTTP pagination.
@@ -65,12 +54,10 @@ pub enum Command {
         /// Surface-specific pagination and post-filter profile.
         profile: AuditListingProfile,
     },
-    /// Show one audit event and any application callback rows it owns.
+    /// Show one audit event.
     Show {
         /// Audit row ID.
         id: i64,
-        /// Maximum callback rows to return.
-        callback_limit: usize,
     },
     /// Export every matching audit event newest-first.
     Export {
@@ -156,8 +143,8 @@ impl LogTailSession {
 pub enum Outcome {
     /// One page of audit events.
     Listed(AuditListingPage),
-    /// One audit event with its optional callback rows.
-    Shown(Box<AuditEventDetail>),
+    /// One audit event.
+    Shown(Box<AuditEvent>),
     /// Exported audit events.
     Exported(Vec<AuditEvent>),
     /// Aggregate audit statistics and policy-denial counts.
@@ -230,34 +217,7 @@ impl App for AuditApp {
             Command::List { columns, profile } => {
                 Outcome::Listed(event::audit_listing_page(runtime, *columns, profile)?)
             }
-            Command::Show { id, callback_limit } => {
-                let event = event::show_audit_event(runtime, id)?;
-                let (callbacks, callbacks_incomplete) = if event
-                    .application
-                    .as_ref()
-                    .is_some_and(|application| !application.callback)
-                {
-                    let mut callbacks = event::list_audit_events_filtered(
-                        runtime,
-                        &AuditEventFilter {
-                            application_entry_execution_id: Some(event.execution_id.clone()),
-                            limit: callback_limit + 1,
-                            ..AuditEventFilter::default()
-                        },
-                    )?;
-                    let incomplete = callbacks.len() > callback_limit;
-                    callbacks.truncate(callback_limit);
-                    callbacks.reverse();
-                    (callbacks, incomplete)
-                } else {
-                    (Vec::new(), false)
-                };
-                Outcome::Shown(Box::new(AuditEventDetail {
-                    event,
-                    callbacks,
-                    callbacks_incomplete,
-                }))
-            }
+            Command::Show { id } => Outcome::Shown(Box::new(event::show_audit_event(runtime, id)?)),
             Command::Export { since, tool } => {
                 Outcome::Exported(event::export_audit_events(runtime, since, tool)?)
             }

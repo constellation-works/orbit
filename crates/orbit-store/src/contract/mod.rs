@@ -1,7 +1,6 @@
 //! Record shapes and query parameters; no backend traits and no persistence drivers; imports `orbit-common` and `orbit-types` only.
 
 mod admission_load;
-mod application_consent;
 mod audit;
 mod backlog_forecast;
 mod codebase_facts;
@@ -27,7 +26,6 @@ mod task_import;
 mod v2_audit;
 
 pub use admission_load::*;
-pub use application_consent::*;
 pub use audit::*;
 pub use backlog_forecast::*;
 pub use codebase_facts::*;

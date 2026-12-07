@@ -2866,8 +2866,8 @@ root_modules = set()
 
 
 def strip_raw_identifier(token):
-    # Raw identifiers (`r#any`, `r#cfg`) name the same item as the plain
-    # spelling, so cfg classifiers must compare the stripped form [ORB-33176].
+    # Raw identifiers name the same item as the plain spelling, so cfg and
+    # macro namespace comparisons use one canonical spelling [ORB-33176].
     return token[2:] if token.startswith("r#") else token
 
 
@@ -3090,7 +3090,7 @@ def forwarder_name(cursor):
         ":", "item", ")", "=", ">", "{", "$", variable, "}",
     ] and (tokens[cursor + 16:cursor + 17] == ["}"]
            or tokens[cursor + 16:cursor + 18] == [";", "}"]):
-        return head[2]
+        return strip_raw_identifier(head[2])
     return None
 
 
@@ -3199,9 +3199,9 @@ for position, value in enumerate(tokens):
 # qualified call through that import resolves to the forwarder even without
 # `#[macro_export]`. `use` is order-independent, so rescan until no new
 # imported forwarder appears; each pass rebuilds the bindings from scratch.
-# An imported forwarder is also callable by its bare bound name unless a nearer
-# textual definition of that name shadows it. A raw identifier (`r#invoke`)
-# names the same macro as the plain spelling, so callees compare stripped.
+# Macro namespace sets store canonical plain spellings for definitions,
+# imports, lookups and shadowing. An imported forwarder is also callable by its
+# bare bound name unless a nearer textual definition of that name shadows it.
 imported_macros = set()
 while True:
     exported_before = len(exported_macros)
@@ -3225,15 +3225,16 @@ while True:
                 shadowed_macros.discard(name)
             elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
                     and not any(gated_scopes) and not cfg_gates_module(index)):
-                item_macros.discard(tokens[index + 2])
-                shadowed_macros.add(tokens[index + 2].removeprefix("r#"))
-        callee = value.removeprefix("r#")
+                name = strip_raw_identifier(tokens[index + 2])
+                item_macros.discard(name)
+                shadowed_macros.add(name)
+        callee = strip_raw_identifier(value)
         qualified = (index >= 2 and tokens[index - 1] == "::"
                      and tokens[index - 2] in ("crate", "self")
                      and (index < 3 or tokens[index - 3] != "::"))
         unqualified = index == 0 or tokens[index - 1] != "::"
         if (depth == 0 and index + 2 < len(tokens)
-                and ((unqualified and (value in item_macros
+                and ((unqualified and (callee in item_macros
                                        or (callee in imported_macros
                                            and callee not in shadowed_macros)))
                      or (qualified and callee in exported_macros))
@@ -3268,7 +3269,8 @@ while True:
             else:
                 for relative, bound, qualified in bindings[first_binding:]:
                     macro_namespace = (
-                        exported_macros if qualified else item_macros | imported_macros
+                        exported_macros if qualified
+                        else item_macros | (imported_macros - shadowed_macros)
                     )
                     if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)

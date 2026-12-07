@@ -22,8 +22,7 @@ use crate::app::task;
 use crate::app::task::transition::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_completion_run_stopped,
     ensure_post_deploy_criteria_met, ensure_status_change_allowed,
-    ensure_status_change_not_run_owned, is_application_consent_actor,
-    run_ownership_recovery_for_caller,
+    ensure_status_change_not_run_owned, run_ownership_recovery_for_caller,
 };
 use crate::app::task::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskEvolutionPort,
@@ -291,8 +290,7 @@ pub(super) fn update_task_locked(
     {
         let recovery = run_ownership_recovery_for_caller(
             rt.actor().kind,
-            writer == TaskFieldWriter::Operator
-                && !is_application_consent_actor(&classification_label),
+            writer == TaskFieldWriter::Operator,
             canonical_agent.as_deref(),
             canonical_model.as_deref(),
         );

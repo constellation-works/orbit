@@ -11,11 +11,9 @@
 //! - Tool names: `tool_name_migration`.
 //! - Workspace, host, and stores: `host_labels`, `change_watch`,
 //!   `store_opener`.
-//! - Policy: `application_authority`, `contracts`,
-//!   `pilot_note`, `tag_instructions`.
+//! - Policy: `contracts`, `pilot_note`, `tag_instructions`.
 //! - `test_support` and `tests` are compiled only for tests.
 
-mod application_authority;
 pub mod change_watch;
 pub mod contracts;
 pub(crate) mod executor;

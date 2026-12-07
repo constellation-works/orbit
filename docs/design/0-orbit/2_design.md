@@ -66,16 +66,16 @@ Seven stances apply across features. Each has its own page with the reason and t
 
 ## 4. How Orbit got here
 
-The order the feature designs began in, by the `created_date` of each entry doc. It shows what the project needed next at each point.
+The order the feature designs began in, by the `created_date` of each entry doc. It shows what the project needed next at each point. Designs since archived are under [`_archived/`](../_archived/) and are not listed.
 
 | When | What was being built | Designs begun |
 |---|---|---|
 | April to May 2026 | One host, done properly: a job model, a sandbox, an audit trail, a dashboard, search, artifacts that survive, more than one provider | `activity-job`, `auditability`, `policy-sandbox`, `user-interface`, `orbit-search`, `task-artifacts`, `agent-families`, `mcp-session-context` |
 | July to September 2026 | Past one session and one machine: recurring work, a host registry, one MCP namespace over several machines, followers that pull work, plugins, automatic review | `remote-access`, `routines`, `orbit-core`, `task-migration`, `auto-tasks`, `host-registry`, `mcp-bridge`, `resident-orchestrator`, `operations-as-data`, `terminal-interface`, `federated-mcp`, `task-publication`, `automation-triggers`, `state-compatibility`, `distributed-drain`, `plugins`, `review-gate`, `cloud-dispatch` |
 | October 2026 | Volume without supervision: admission by forecast load, one process supervisor, steering a live run, scoring crews, spending provider capacity well, a channel for the operator's decisions | `auto-concurrency`, `process-supervision`, `mid-run-steering`, `agent-scorecards`, `crew-credentials`, `usage-pressure`, `human-decision-channel`, `backlog-forecast`, `experiments`, `conflict-budget`, `path-leases`, `granted-tools`, `condition-triggers`, `script-steps`, `symbol-risk-index`, `distributions`, `scheduled-tasks`, `task-risk`, `owner-failover` |
-| November to December 2026 | The operator's attention and Orbit's knowledge of itself: one view of what waits on a person, ranking models, residents with standing seats, a restructured core, a layout for the docs | `application-approvals`, `fleet-notices`, `operator-attention`, `model-ranking`, `task-pilot`, `context-index`, `eval-harness`, `standing-drain`, `signal-acknowledgement`, `architecture-restructure`, `claude-code-mod`, `pilot-notes`, `doc-layout`, `plugin-pages`, `executors`, `host-onboarding`, `friction`, `orbit-hook`, `task-store-sqlite`, `performance-admission`, `process-inventory`, `resident-consensus`, `standing-residents` |
+| November to December 2026 | The operator's attention and Orbit's knowledge of itself: one view of what waits on a person, ranking models, residents with standing seats, a restructured core, a layout for the docs | `fleet-notices`, `operator-attention`, `model-ranking`, `task-pilot`, `context-index`, `eval-harness`, `standing-drain`, `signal-acknowledgement`, `architecture-restructure`, `claude-code-mod`, `pilot-notes`, `doc-layout`, `plugin-pages`, `executors`, `host-onboarding`, `friction`, `orbit-hook`, `task-store-sqlite`, `performance-admission`, `process-inventory`, `resident-consensus`, `standing-residents` |
 
-Each feature design is to carry a permanent id, `DS-nn`, assigned in this order; this folder is `DS-00`. The ids for the 68 feature designs are not assigned yet.
+Each feature design is to carry a permanent id, `DS-nn`, assigned in this order; this folder is `DS-00`. The ids for the feature designs are not assigned yet, and an archived design keeps the place it began in.
 
 ## 5. Lessons
 

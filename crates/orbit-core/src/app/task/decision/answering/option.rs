@@ -13,7 +13,6 @@ use crate::app::task;
 use crate::app::task::TaskRecordUpdateParams;
 use crate::app::task::TriageTarget;
 use crate::app::task::decision::candidate_disposition::open_review_finding_lines;
-use crate::app::task::is_application_consent_actor;
 use crate::app::task::pilot::{PilotAdmissionHold, pilot_assessable_status};
 use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
@@ -272,7 +271,6 @@ pub(super) fn apply_option_answer(
                     reason,
                     Some(comment),
                     resolution_history,
-                    is_application_consent_actor(actor_label),
                 )?;
                 return Ok(DecisionAnswerEffects {
                     deferred_approval: Some(effects),
@@ -310,7 +308,6 @@ pub(super) fn apply_option_answer(
             task_id,
             note.map(str::to_string),
             None,
-            is_application_consent_actor(actor_label),
         )?;
         Some(effects)
     } else {

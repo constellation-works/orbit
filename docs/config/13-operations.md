@@ -133,6 +133,6 @@ Across the global and workspace files, these lists layer by entry rather than re
 
 Every operation ships a default list. Catalog job invocation and run cancellation default to `no_approval`. The shipped selector `orbit.pipeline.invoke job_name=store_gc_pipeline` uses `leader_approval`. A call takes the most specific selector that matches it: more pairs beat fewer, an exact value beats `*`, a tie goes to the stricter list, and order in the file does not matter. An operation outside the catalogue, such as a plugin tool, needs leader approval. Reads are never classified.
 
-**The floor** is `operator_only` whatever the lists say: granting or widening resident rights, a configuration write to a `consensus` key, changing application credentials, and answering a `resident_authority` decision request. A selector that lists one of these under a weaker list loads with a warning, and `orbit consensus show` repeats it.
+**The floor** is `operator_only` whatever the lists say: granting or widening resident rights, a configuration write to a `consensus` key, changing credentials, and answering a `resident_authority` decision request. A selector that lists one of these under a weaker list loads with a warning, and `orbit consensus show` repeats it.
 
 Only the operator edits `[consensus]`, by editing `config.toml`: `orbit config set` does not write these keys.

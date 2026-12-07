@@ -57,27 +57,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         allowed: &[McpCapability::Agent, McpCapability::Operator],
         rationale: "attention reads task-level operator waits",
     },
-    GovernedOperation {
-        id: "application consent",
-        surface: OperationSurface::CliCommand,
-        consensus: ConsensusList::OperatorOnly,
-        allowed: &[McpCapability::Operator],
-        rationale: "issuing application credentials requires explicit operator consent",
-    },
-    GovernedOperation {
-        id: "application rotate",
-        surface: OperationSurface::CliCommand,
-        consensus: ConsensusList::OperatorOnly,
-        allowed: &[McpCapability::Operator],
-        rationale: "rotating application authority requires the operator",
-    },
-    GovernedOperation {
-        id: "application revoke",
-        surface: OperationSurface::CliCommand,
-        consensus: ConsensusList::OperatorOnly,
-        allowed: &[McpCapability::Operator],
-        rationale: "revoking application authority requires the operator",
-    },
     // Fleet notices: an identification floor. Poster class, rights and
     // limits are decided in core from the caller's session.
     GovernedOperation {

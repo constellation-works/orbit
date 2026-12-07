@@ -51,21 +51,6 @@ const FLOOR: &[FloorRule] = &[
         reason: CONSENSUS_CHANGE,
     },
     FloorRule {
-        operation: "application consent",
-        input: FloorInput::Any,
-        reason: CREDENTIALS,
-    },
-    FloorRule {
-        operation: "application rotate",
-        input: FloorInput::Any,
-        reason: CREDENTIALS,
-    },
-    FloorRule {
-        operation: "application revoke",
-        input: FloorInput::Any,
-        reason: CREDENTIALS,
-    },
-    FloorRule {
         operation: "orbit.decision.answer",
         input: FloorInput::Equals("gate", "resident_authority"),
         reason: AUTHORITY_ANSWER,

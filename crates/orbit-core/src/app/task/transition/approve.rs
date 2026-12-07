@@ -33,8 +33,6 @@ struct ApprovalRequest {
     agent: Option<String>,
     model: Option<String>,
     guard_run_ownership: bool,
-    /// The decision was answered through an application consent.
-    application_consent: bool,
     guard_open_decision: bool,
 }
 
@@ -111,7 +109,6 @@ pub fn approve_task_with_identity(
             agent,
             model,
             guard_run_ownership: false,
-            application_consent: false,
             guard_open_decision: false,
         },
     )
@@ -137,7 +134,6 @@ pub(crate) fn approve_task_with_decision(
             agent: None,
             model: None,
             guard_run_ownership: false,
-            application_consent: false,
             guard_open_decision: false,
         },
     )
@@ -166,7 +162,6 @@ pub(crate) fn approve_task_guarding_run_ownership(
             agent,
             model,
             guard_run_ownership: true,
-            application_consent: false,
             guard_open_decision: false,
         },
     )
@@ -191,7 +186,6 @@ pub(crate) fn approve_task_for_dashboard(
             agent,
             model,
             guard_run_ownership: true,
-            application_consent: false,
             guard_open_decision: true,
         },
     )
@@ -245,7 +239,6 @@ pub(crate) fn approve_task_guarded_deferring_effects(
     id: &str,
     note: Option<String>,
     comment: Option<String>,
-    application_consent: bool,
 ) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
     approve_task_deferring_effects(
         rt,
@@ -257,7 +250,6 @@ pub(crate) fn approve_task_guarded_deferring_effects(
             agent: None,
             model: None,
             guard_run_ownership: true,
-            application_consent,
             guard_open_decision: false,
         },
     )
@@ -298,7 +290,6 @@ fn approve_task_deferring_effects(
         agent,
         model,
         guard_run_ownership,
-        application_consent,
         guard_open_decision,
     } = request;
     rt.ensure_coordination_task_write_permitted()?;
@@ -336,7 +327,6 @@ fn approve_task_deferring_effects(
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
                 effective_label.as_str(),
-                application_consent,
             );
             ensure_status_change_not_run_owned(rt, id, recovery)?;
         }

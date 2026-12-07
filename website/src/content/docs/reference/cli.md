@@ -235,13 +235,6 @@ See [Schedule recurring work](/how-to/recurring-work/).
 
 ## Advanced
 
-### Applications
-
-| Command | Purpose |
-|---|---|
-| `orbit application consent --input-file <file> --credential-file <file>` | Operator only. Approve a [consent request](/reference/application-consent/) so a Unix service or CLI child can make scoped calls into a workspace. |
-| `orbit application rotate\|revoke <consent_id>` | Replace a consent's credential (same two files as `consent`), or revoke the consent. |
-
 ### Decision requests
 
 With `decision_channel.enabled` on, work held on a human decision raises a
