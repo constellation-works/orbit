@@ -3247,6 +3247,12 @@ while True:
                 nesting += (tokens[end] == opening) - (tokens[end] == closing)
                 end += 1
             if nesting == 0:
+                # A call whose path carries an always-false cfg never expands, so
+                # its arguments bind nothing and are skipped whole. A `self::` or
+                # `crate::` path starts two tokens back [ORB-33334].
+                if cfg_removes_item(index - 2 if qualified else index):
+                    index = end
+                    continue
                 forwarded_end = end - 1
                 index += 3
                 continue

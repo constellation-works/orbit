@@ -741,6 +741,7 @@ class RelativeImportTests(unittest.TestCase):
         with self.subTest(case="qualified import of forwarder alias"):
             source = prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + call
             self.check_runtime_macro_scope(source, rejected=True)
+
     def test_runtime_bare_macro_import_respects_textual_shadow(self):
         prelude = (
             "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
@@ -760,6 +761,38 @@ class RelativeImportTests(unittest.TestCase):
         with self.subTest(case="qualified import bypasses textual shadow"):
             self.check_runtime_macro_scope(
                 prelude + stringifier + "use self::invoke as again;\n" + call, rejected=True)
+
+    def test_runtime_disabled_forwarder_call_does_not_bind_builder_alias(self):
+        # An invocation whose call path carries an always-false cfg never
+        # expands, so the builder alias its arguments spell is not a live
+        # re-export [ORB-33334]. A build-dependent cfg keeps the call live.
+        # Every disabled spelling shares one fixture: each guard run costs a
+        # fixed tree scan, and any disabled call that leaked a binding would
+        # reject the whole fixture.
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        alias = "pub use crate::base as foundation;\n"
+        disabled = "".join(
+            f"{gate}\n{path}!{opening}pub use crate::builder as foundation;{closing};\n"
+            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any(),)]", "#[cfg(all(any()))]",
+                         "#[cfg(r#any())]", "#[r#cfg(any())]", "#[cfg_attr(all(), cfg(any()))]")
+            for path in ("alias", "self::alias", "crate::alias")
+            for opening, closing in (("(", ")"), ("[", "]"))
+        )
+        with self.subTest(case="disabled calls beside base alias"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as alias;\n" + alias + disabled + "pub mod stored;\n",
+                rejected=False)
+        with self.subTest(case="build-dependent call keeps builder alias live"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as alias;\n" + alias
+                + "#[cfg(test)]\nself::alias!(pub use crate::builder as foundation;);\npub mod stored;\n",
+                rejected=True)
+        with self.subTest(case="active qualified chain beside disabled calls"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + disabled
+                + "self::alias!(pub use crate::builder as foundation;);\npub mod stored;\n",
+                rejected=True)
 
     def test_runtime_item_macro_import_alias_bare_and_raw_calls(self):
         # A root import binds a forwarder under another name. The bare name
