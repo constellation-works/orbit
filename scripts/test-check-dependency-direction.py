@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,8 @@ DEFERRED = None
 # self-test with a short deadline; leave it unset otherwise.
 RUSTC_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_RUSTC_TIMEOUT_SECONDS"
 RUSTC_COMPILE_TIMEOUT_SECONDS = int(os.environ.get(RUSTC_TIMEOUT_ENV, "60"))
+GUARD_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_GUARD_TIMEOUT_SECONDS"
+GUARD_TIMEOUT_SECONDS = int(os.environ.get(GUARD_TIMEOUT_ENV, "120"))
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
@@ -729,6 +732,20 @@ class RelativeImportTests(unittest.TestCase):
                 rejected=True,
             )
 
+    def test_runtime_bare_import_of_child_exported_forwarder(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        export = "mod private { #[macro_export] macro_rules! emit { ($item:item) => { $item }; } }\n"
+        call = "self::invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for source in ("emit", "crate::emit"):
+            with self.subTest(import_source=source):
+                self.check_runtime_macro_scope(
+                    prelude + export + f"use {source} as invoke;\n" + call, rejected=True)
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        with self.subTest(case="textual stringifier shadows exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + export + stringifier + "use emit as invoke;\n"
+                + "pub use crate::base as foundation;\n" + call, rejected=False)
+
     def test_runtime_qualified_macro_import_uses_path_namespace(self):
         prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
@@ -1137,6 +1154,33 @@ class RelativeImportTests(unittest.TestCase):
                 self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
                                 launches)
 
+    def test_guard_deadline_holds_through_the_cli(self):
+        case = "test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing"
+        fake_bin = self.root / "fake-bash-bin"
+        fake_bin.mkdir()
+        fake = fake_bin / "bash"
+        fake.write_text(
+            "#!/bin/bash\n"
+            "sleep 30 &\n"
+            "child=$!\n"
+            "echo \"$$ $child\" > \"$FAKE_GUARD_PIDS\"\n"
+            "trap 'wait \"$child\"; exit 1' TERM\n"
+            "wait \"$child\"\n"
+        )
+        fake.chmod(0o755)
+        pids = self.root / "guard-pids"
+        env = dict(self.env, PATH=f"{fake_bin}{os.pathsep}{self.env['PATH']}",
+                   FAKE_GUARD_PIDS=str(pids), **{GUARD_TIMEOUT_ENV: "2"})
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), f"RelativeImportTests.{case}"],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("dependency guard timed out after 2s", result.stderr)
+        for pid in map(int, pids.read_text().split()):
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
         # host and test fixtures. Shared orbit-types paths remain legal.
@@ -1383,8 +1427,21 @@ class RelativeImportTests(unittest.TestCase):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
-        return subprocess.run([shell, str(self.guard)], env=env or self.env,
-                              capture_output=True, text=True, check=False)
+        command = [shell, str(self.guard)]
+        with subprocess.Popen(command, env=env or self.env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=GUARD_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    stdout, stderr = process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    stdout, stderr = process.communicate(timeout=2)
+                self.fail(f"dependency guard timed out after {GUARD_TIMEOUT_SECONDS}s; "
+                          f"stdout={stdout!r} stderr={stderr!r}")
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     def defer_batch(self, kind, *details):
         """Hand a batch to the deferred run instead of running the guard now.

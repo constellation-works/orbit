@@ -175,8 +175,8 @@ What ends or overrides a treatment:
 - **Concluding or abandoning** stops the treatment for fresh admissions. Runs
   already admitted keep the treatment they captured for supported surfaces
   (instructions, skills, tools, crew), including on resume. Allowlisted config
-  values remain stored in the capture for compatibility but have no per-run effect.
-  Historical crew-memory captures remain stored but are no longer delivered.
+  values remain stored in the capture for compatibility but have no per-run
+  effect.
 - **An explicit crew** on the run or the task wins over an arm's crew
   overlay. Orbit then suppresses the arm's crew treatment for that admission,
   records the override on the run, and does not count it as delivered.

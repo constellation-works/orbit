@@ -47,7 +47,7 @@ Delete `3_vision.md`, `specs/` or `references/` when the feature has no use for 
 
 ### The project design
 
-[`docs/design/0-orbit/`](./0-orbit/1_overview.md) is the design for Orbit as a whole. The `0-` prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the same scaffold with three differences:
+[`docs/design/0-orbit/`](./0-orbit/1_overview.md) is the design for Orbit as a whole. The `0-` prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the same scaffold with four differences:
 
 - It links to the doc that owns a fact and restates none: stances are in `docs/principles/`, the code map in `docs/architecture/`, mechanisms in the feature designs.
 - `3_vision.md` is required. It leads with the outcome Orbit is building towards (what it is, who it is for, what it is not, what done looks like, the smallest version that proves it), then open questions and references. It has no Prior Work or What May Be Distinctive section.

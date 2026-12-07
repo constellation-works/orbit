@@ -351,7 +351,7 @@ const ABANDON: OperationSpec<ExperimentVerb> = OperationSpec {
     tool_description: concat!(
         "Abandon a draft, running or paused experiment. Enrollment ends. ",
         "Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. ",
-        "Runs and claims keep treatment where supported; historical crew-memory captures stay stored, not delivered. ",
+        "Runs and claims keep treatment where supported. ",
         "Operators only.",
     ),
     cli_about: "Abandon an experiment without a conclusion",
