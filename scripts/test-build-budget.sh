@@ -545,14 +545,15 @@ pid_tmp.write_text(
 os.replace(pid_tmp, helper_pid_file)
 
 signal.signal(signal.SIGTERM, terminate)
+block_deadline = time.monotonic() + 60.0
 update("start")
 try:
     if mode == "sleep":
         time.sleep(duration)
     elif mode == "block":
-        deadline = time.monotonic() + (duration if duration > 0 else 60.0)
-        while state.exists() and time.monotonic() < deadline:
+        while state.exists() and time.monotonic() < block_deadline:
             time.sleep(0.05)
+        raise SystemExit("block owner abandoned or watchdog expired")
     elif mode == "term-delay":
         deadline = time.monotonic() + (duration if duration > 0 else 60.0)
         while state.exists() and time.monotonic() < deadline:
@@ -732,7 +733,7 @@ for label in a b c d; do
 done
 
 run_queue_case() {
-  local case_name="$1" first_mode="$2"
+  local case_name="$1" first_mode="$2" waiter_delay="${3:-0}"
   local case_state="$TMP/$case_name"
   local owner_status owner_mode wait_interval=0.05
   mkdir -p "$case_state"
@@ -746,6 +747,10 @@ run_queue_case() {
   local owner_pid=$!
   track_pid "$owner_pid"
   wait_for "$case_state/started-owner"
+  # Exercise a waiter starting after the old 0.25-second owner lifetime.
+  if [[ "$waiter_delay" != 0 ]]; then
+    "$REAL_PYTHON3" -c 'import sys, time; time.sleep(float(sys.argv[1]))' "$waiter_delay"
+  fi
   ORBIT_BUILD_BUDGET_DIR="$TMP/locks-$case_name" ORBIT_BUILD_SLOTS=1 \
     _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS="$wait_interval" \
     run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$case_state" queued sleep 0.01 \
@@ -779,6 +784,7 @@ run_queue_case() {
 run_queue_case after-success sleep
 run_queue_case after-failure fail
 run_queue_case after-termination block
+run_queue_case after-termination-delayed block 0.5
 
 # A detached descendant must not retain admission after its direct parent exits.
 # fork() deliberately retains inherited descriptors to reproduce the leaked flock.
