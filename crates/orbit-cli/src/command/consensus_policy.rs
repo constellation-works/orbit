@@ -61,7 +61,7 @@ pub enum ConsensusSubcommand {
     Show,
     /// Print the list a call lands in and the selector that decided it; a read is not classified
     Explain(ExplainArgs),
-    /// Name the leader for a seat's active shift
+    /// Name the leader for a seat's active shift and end any open election
     Lead {
         /// Resident seat
         seat: String,

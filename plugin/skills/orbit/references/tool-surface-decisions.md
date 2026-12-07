@@ -179,6 +179,17 @@ the decision to a stricter list. The requester can appeal a peer decline
 of a held call with `answer: "appeal"`. The operator can reopen a peer
 settlement with `orbit decision reverse`.
 
+Any seat can dispute a peer settlement with `answer: "dispute"` and the
+reason as `note`. If the call has not run, the request moves up one list
+(no approval to leader, leader to panel, panel to operator) and its
+settlement is withdrawn. If it ran, the dispute is only recorded for the
+operator. To call a leader election, answer a disputed request with
+`answer: "elect"` and a `note`. A seat can call one election every 6 hours,
+and only one can be open. The election's options are the seats, and every
+other seat casts one ballot with `checked`. A seat cannot vote for itself.
+A seat that reaches the quorum leads under a new term until its shift ends.
+A split or a timeout keeps the current leader.
+
 ## Plugin-raised requests
 
 An installed and enabled plugin can call `orbit.decision.plugin_raise` from an

@@ -14,6 +14,16 @@ pub struct ConsensusLease {
     pub mandate: String,
     pub term: u64,
     pub expires_at_ms: i64,
+    /// The term an election granted, if any.
+    pub elected_term: Option<u64>,
+}
+
+impl ConsensusLease {
+    /// Whether an election granted the current term, which its holder then
+    /// keeps to the end of its shift.
+    pub fn elected(&self) -> bool {
+        self.elected_term == Some(self.term)
+    }
 }
 
 impl Store {
@@ -21,7 +31,7 @@ impl Store {
         self.read()?
             .connection()
             .query_row(
-                "SELECT seat, mandate, term, expires_at_ms FROM consensus_lease WHERE id = 1",
+                "SELECT seat, mandate, term, expires_at_ms, elected_term FROM consensus_lease WHERE id = 1",
                 [],
                 |row| {
                     Ok(ConsensusLease {
@@ -29,6 +39,7 @@ impl Store {
                         mandate: row.get(1)?,
                         term: row.get(2)?,
                         expires_at_ms: row.get(3)?,
+                        elected_term: row.get(4)?,
                     })
                 },
             )
@@ -47,16 +58,22 @@ impl Store {
             let conn = tx.connection();
             let changed = match before {
                 None => conn.execute(
-                    "INSERT INTO consensus_lease (id, seat, mandate, term, expires_at_ms)
-                     VALUES (1, ?1, ?2, ?3, ?4) ON CONFLICT(id) DO NOTHING",
-                    params![after.seat, after.mandate, after.term, after.expires_at_ms],
-                ),
-                Some(before) => conn.execute(
-                    "UPDATE consensus_lease SET seat = ?1, mandate = ?2, term = ?3, expires_at_ms = ?4
-                     WHERE id = 1 AND seat = ?5 AND mandate = ?6 AND term = ?7 AND expires_at_ms = ?8",
+                    "INSERT INTO consensus_lease (id, seat, mandate, term, expires_at_ms, elected_term)
+                     VALUES (1, ?1, ?2, ?3, ?4, ?5) ON CONFLICT(id) DO NOTHING",
                     params![
                         after.seat, after.mandate, after.term, after.expires_at_ms,
-                        before.seat, before.mandate, before.term, before.expires_at_ms
+                        after.elected_term
+                    ],
+                ),
+                Some(before) => conn.execute(
+                    "UPDATE consensus_lease
+                     SET seat = ?1, mandate = ?2, term = ?3, expires_at_ms = ?4, elected_term = ?5
+                     WHERE id = 1 AND seat = ?6 AND mandate = ?7 AND term = ?8
+                       AND expires_at_ms = ?9 AND elected_term IS ?10",
+                    params![
+                        after.seat, after.mandate, after.term, after.expires_at_ms,
+                        after.elected_term, before.seat, before.mandate, before.term,
+                        before.expires_at_ms, before.elected_term
                     ],
                 ),
             }
