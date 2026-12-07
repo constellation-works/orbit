@@ -82,12 +82,7 @@ impl<'a> BlindSeats<'a> {
                         item["note"] = json!(verdict.to_string());
                         item["by"] = verdict["reader"].clone();
                     }
-                    if item["event"] == orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT
-                        && let Some(mut addition) = parse_json_text(&item["note"])
-                    {
-                        omit_identity(&mut addition);
-                        item["note"] = json!(addition.to_string());
-                    }
+                    omit_recorded_identity(item);
                     self.project_consensus(item);
                 }
             }
@@ -104,14 +99,7 @@ impl<'a> BlindSeats<'a> {
                     *note = json!(record.to_string());
                     fields.insert("by".into(), record["filer"].clone());
                 }
-                if fields.get("event").and_then(Value::as_str)
-                    == Some(orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT)
-                    && let Some(note) = fields.get_mut("note")
-                    && let Some(mut addition) = parse_json_text(note)
-                {
-                    omit_identity(&mut addition);
-                    *note = json!(addition.to_string());
-                }
+                omit_recorded_identity_fields(fields);
                 fields
                     .values_mut()
                     .for_each(|value| self.project_consensus(value));
@@ -394,6 +382,29 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
             "operator"
         };
         *answered_by = json!(reader);
+    }
+}
+
+/// History notes that embed a reader route as JSON text: a tag addition and a
+/// dispute both carry the requester's and reader's model family.
+fn omit_recorded_identity(entry: &mut Value) {
+    if let Some(fields) = entry.as_object_mut() {
+        omit_recorded_identity_fields(fields);
+    }
+}
+
+fn omit_recorded_identity_fields(fields: &mut Map<String, Value>) {
+    if matches!(
+        fields.get("event").and_then(Value::as_str),
+        Some(
+            orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT
+                | orbit_types::workflow::CONSENSUS_DISPUTE_EVENT
+        )
+    ) && let Some(note) = fields.get_mut("note")
+        && let Some(mut recorded) = parse_json_text(note)
+    {
+        omit_identity(&mut recorded);
+        *note = json!(recorded.to_string());
     }
 }
 
