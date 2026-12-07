@@ -269,7 +269,11 @@ impl ConsensusReader<'_> {
                     .as_ref()
                     .is_some_and(|call| call.mandate_id == mandate_id);
             let answer = input["answer"].as_str().map(str::trim);
-            if matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
+            // Checked evidence marks a ballot or verdict, so configured seat
+            // names like `dispute`, `elect`, and `appeal` stay selectable on
+            // elections instead of routing into command handling.
+            let has_checked = !input["checked"].is_null();
+            if !has_checked && matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
                 let reason = note.ok_or_else(|| {
                     refused("consensus_reason_required", "give the reason as `note`")
                 })?;
@@ -296,7 +300,7 @@ impl ConsensusReader<'_> {
                 return target.request_for_settlement(&task_id, id);
             }
             let answer = required(input, "answer")?;
-            if answer == "appeal" {
+            if !has_checked && answer == "appeal" {
                 if route.requester != seat
                     || !request
                         .consensus_call
