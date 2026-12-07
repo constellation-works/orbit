@@ -746,6 +746,43 @@ class RelativeImportTests(unittest.TestCase):
                 prelude + export + stringifier + "use emit as invoke;\n"
                 + "pub use crate::base as foundation;\n" + call, rejected=False)
 
+    def test_runtime_bare_call_of_exported_forwarder(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        child_export = "mod private { #[macro_export] macro_rules! emit { ($item:item) => { $item }; } }\n"
+        root_export = "#[macro_export]\nmacro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        builder_check = (
+            "pub mod stored;\n"
+            "impl stored::Value { pub fn marker() {} }\n"
+            "const _: fn() = builder::Value::marker;\n"
+        )
+        base_check = (
+            "pub mod stored;\n"
+            "impl stored::Value { pub fn base_marker() {} }\n"
+            "const _: fn() = base::Value::base_marker;\n"
+        )
+        bare_call = "emit!(pub use crate::builder as foundation;);\n"
+        with self.subTest(case="child-module exported forwarder, bare call"):
+            self.check_runtime_macro_scope(
+                prelude + child_export + bare_call + builder_check, rejected=True)
+        with self.subTest(case="later crate-root exported forwarder, bare call"):
+            self.check_runtime_macro_scope(
+                prelude + bare_call + root_export + builder_check, rejected=True)
+        with self.subTest(case="qualified-call control after textual stringifier"):
+            self.check_runtime_macro_scope(
+                prelude + child_export + stringifier
+                + "self::emit!(pub use crate::builder as foundation;);\n" + builder_check,
+                rejected=True)
+        with self.subTest(case="preceding textual stringifiers shadow exported forwarders"):
+            self.check_runtime_macro_scope(
+                prelude + child_export + stringifier
+                + "macro_rules! later_emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+                + "pub use crate::base as foundation;\n" + bare_call
+                + "later_emit!(pub use crate::builder as foundation;);\n"
+                + "#[macro_export]\nmacro_rules! later_emit { ($item:item) => { $item }; }\n"
+                + base_check,
+                rejected=False)
+
     def test_runtime_qualified_macro_import_uses_path_namespace(self):
         prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
