@@ -15,10 +15,10 @@
 //! [ORB-15517] Nor is a claimed leaf its provider's usage limit stopped: the
 //! claim goes back to its owner, and the leaf holds on the provider and the
 //! reset it reported ([`HeldFailure::of_claimed_leaf`]).
-//! Owner-local runs also hold on capacity, usage limits and an unusable
-//! provider (an expired login, say): admission can choose another crew while
-//! the task keeps its provider failure hold, so the expired-login attempt is
-//! not counted as a failed run.
+//! Owner-local runs also hold on capacity, usage limits, an unusable
+//! provider (an expired login, say), and provider refusals: admission can
+//! choose another crew while the task keeps its provider failure hold, so
+//! the held attempt is not counted as a failed run.
 
 use serde::{Deserialize, Serialize};
 
