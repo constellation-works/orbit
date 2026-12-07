@@ -97,6 +97,69 @@ def _drain_stream(stream, chunks, lock):
         stream.close()
 
 
+
+# On interpreters without waitid/WNOWAIT, a small group leader waits for the
+# command and reports its status, then stays alive until the final group sweep.
+# Reaping the command is safe because the wrapper still owns the group ID.
+_FALLBACK_LEADER = """
+import os, signal, subprocess, sys
+fd = int(sys.argv[1])
+try:
+    child = subprocess.Popen(sys.argv[2:])
+except OSError as error:
+    print(error, file=sys.stderr)
+    os.write(fd, b"127")
+    os.close(fd)
+    os.close(1)
+    os.close(2)
+    while True:
+        signal.pause()
+os.close(1)
+os.close(2)
+status = child.wait()
+os.write(fd, str(status).encode())
+os.close(fd)
+while True:
+    signal.pause()
+"""
+
+
+@contextmanager
+def _fixture_process(command, env=None):
+    options = dict(
+        env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        with subprocess.Popen(command, **options) as process:
+            yield process
+        return
+
+    read_fd, write_fd = os.pipe()
+    try:
+        process = subprocess.Popen(
+            [sys.executable, "-c", _FALLBACK_LEADER, str(write_fd), *command],
+            pass_fds=(write_fd,), **options,
+        )
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        os.close(write_fd)
+    status = []
+
+    def read_status():
+        with os.fdopen(read_fd, "r") as stream:
+            status.append(stream.read())
+
+    thread = threading.Thread(target=read_status, daemon=True)
+    process._fixture_status = (thread, status)
+    thread.start()
+    with process:
+        yield process
+        thread.join(timeout=STREAM_JOIN_TIMEOUT_SECONDS)
+
+
 def _leader_exited_without_reaping(process):
     """Return True once the group leader exits, keeping its zombie unreaped (STD-03 §R14)."""
     if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
@@ -105,7 +168,8 @@ def _leader_exited_without_reaping(process):
             return info is not None
         except ChildProcessError:
             return True
-    return process.returncode is not None
+    thread, status = process._fixture_status
+    return not thread.is_alive() and bool(status[0])
 
 
 def _signal_owned_group(process, signum):
@@ -492,14 +556,7 @@ class RelativeImportTests(unittest.TestCase):
     def compile_rustc_fixture(self, args, label="rustc fixture compile"):
         """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
         command = ["rustc", *args]
-        with subprocess.Popen(
-            ["rustc", *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        ) as process:
+        with _fixture_process(command) as process:
             return self._supervise_group(
                 process,
                 command,
@@ -572,7 +629,9 @@ class RelativeImportTests(unittest.TestCase):
             stderr = "".join(stderr_chunks)
         if timed_out:
             self.fail(f"{timeout_message}; stdout={stdout!r} stderr={stderr!r}")
-        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        status = getattr(process, "_fixture_status", None)
+        returncode = int(status[1][0]) if status and status[1] and status[1][0] else process.returncode
+        return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
     def check_runtime_macro_scope(self, source, rejected):
         runtime = self.root / "crates/orbit-runtime/src"
@@ -1700,15 +1759,7 @@ class RelativeImportTests(unittest.TestCase):
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
         command = [shell, str(self.guard)]
-        with subprocess.Popen(
-            command,
-            env=env or self.env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
-        ) as process:
+        with _fixture_process(command, env=env or self.env) as process:
             return self._supervise_group(
                 process,
                 command,
@@ -4162,6 +4213,56 @@ class RunnerReportingTests(unittest.TestCase):
                     path.write_text(f"#[cfg({condition})]\nuse crate::edge::Probe;\n")
                     sources = module.rust_sources(root)
                     self.assertEqual("crate::edge::Probe" in sources[0].masked, visible)
+
+    def test_fixture_launchers_without_exit_observation_primitive(self):
+        case = RelativeImportTests("test_deferred_batches_report_as_expected")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        compiler = case.root / "rustc"
+        compiler.write_text("#!/bin/bash\nprintf 'compiler out\\n'\nprintf 'compiler err\\n' >&2\n")
+        compiler.chmod(0o755)
+        case.guard = case.root / "guard.sh"
+        case.guard.write_text("printf 'guard out\\n'\nprintf 'guard err\\n' >&2\n")
+        env = dict(os.environ, PATH=f"{case.root}:{os.environ.get('PATH', '')}")
+        for missing in ("waitid", "WNOWAIT"):
+            with self.subTest(missing=missing), mock.patch.dict(os.__dict__):
+                os.__dict__.pop(missing, None)
+                with mock.patch.dict(os.environ, env), mock.patch(
+                    __name__ + ".RUSTC_COMPILE_TIMEOUT_SECONDS", 2
+                ), mock.patch(__name__ + ".GUARD_TIMEOUT_SECONDS", 2):
+                    compiled = case.compile_rustc_fixture([])
+                    guard = case.run_guard()
+                self.assertEqual((compiled.returncode, compiled.stdout, compiled.stderr),
+                                 (0, "compiler out\n", "compiler err\n"))
+                self.assertEqual((guard.returncode, guard.stdout, guard.stderr),
+                                 (0, "guard out\n", "guard err\n"))
+
+    def test_fixture_timeout_keeps_group_owned_until_final_signal(self):
+        case = RelativeImportTests("test_deferred_batches_report_as_expected")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        case.guard = case.root / "guard.sh"
+        case.guard.write_text("exec /bin/sleep 10\n")
+        signal_group = _signal_owned_group
+        for fallback in (False, True):
+            if not fallback and not (hasattr(os, "waitid") and hasattr(os, "WNOWAIT")):
+                continue
+            signals = []
+
+            def observe(process, signum):
+                self.assertIsNone(process.returncode)
+                signals.append(signum)
+                signal_group(process, signum)
+
+            with self.subTest(fallback=fallback), mock.patch.dict(os.__dict__):
+                if fallback:
+                    os.__dict__.pop("waitid", None)
+                with mock.patch(__name__ + ".GUARD_TIMEOUT_SECONDS", 0.15), mock.patch(
+                    __name__ + ".TERMINATION_GRACE_SECONDS", 0.05
+                ), mock.patch(__name__ + "._signal_owned_group", side_effect=observe):
+                    with self.assertRaisesRegex(AssertionError, "timed out"):
+                        case.run_guard()
+            self.assertEqual(signals, [signal.SIGTERM, signal.SIGKILL])
 
     def test_supervisor_sweeps_group_before_reap_on_eof_and_clean_exit(self):
         for scenario in ("eof_after_term", "unknown_probe", "clean_exit"):
