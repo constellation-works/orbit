@@ -237,7 +237,8 @@ If the commit succeeded, do not rerun the block. `git commit` then fails with `n
 release_branch=release/vX.Y.Z &&
 test "$(git branch --show-current)" = "$release_branch" &&
 git log -1 --format=%s | grep -q '^chore: prepare v<X.Y.Z> release \[' &&
-remote=$(git ls-remote --heads origin "refs/heads/$release_branch" | cut -f1) &&
+remote_ref=$(git ls-remote --heads origin "refs/heads/$release_branch") &&
+remote=$(printf '%s\n' "$remote_ref" | cut -f1) &&
 if [ -z "$remote" ]; then
   git push --set-upstream origin "$release_branch"
 elif [ "$remote" != "$(git rev-parse HEAD)" ]; then
