@@ -2,20 +2,22 @@
 title: Orbit — Vision
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-06
-last_validated: 2026-12-06
+updated_date: 2026-12-07
+last_validated: 2026-12-07
 status: Draft
 feature: 0-orbit
 doc_role: vision
 type: design
 summary: "The outcome Orbit is building towards, as a proposal for the owner: a backlog handed over comes back as landed, reviewed, traceable changes without being watched, with the operator asked only for the decisions that are theirs."
 tags: [orbit, project-design, vision]
-related_artifacts: [ORB-33383]
+related_artifacts: [ORB-33383, ORB-33455]
 ---
 
 # Orbit — Vision
 
 A direction, not a commitment. This is the compass for the project: feature designs may change shape, and they should keep moving this way. It is a proposal written for the owner's review, and nothing here is approved to build. What is built today is in [`2_design.md`](./2_design.md).
+
+The owner asked to keep the vision at the level of a high-level picture [ORB-33455].
 
 ## 1. The outcome
 
@@ -39,5 +41,6 @@ A direction, not a commitment. This is the compass for the project: feature desi
 ## Task References
 
 - [ORB-33383] — wrote the project design.
+- [ORB-33455] — narrowed the vision to the high-level picture at the owner's request.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
