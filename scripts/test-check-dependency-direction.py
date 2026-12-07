@@ -793,6 +793,39 @@ class RelativeImportTests(unittest.TestCase):
                 prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + disabled
                 + "self::alias!(pub use crate::builder as foundation;);\npub mod stored;\n",
                 rejected=True)
+    def test_runtime_module_reexported_forwarder_resolves_through_root_import(self):
+        # A root `use macros::emit;` binds the macro the module re-exports, so a
+        # qualified alias of it reaches that macro, forwarder or stringifier,
+        # whatever same-named textual definition sits at the crate root.
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
+        stringifier = "macro_rules! emit {\n    ($item:item) => { const _: &str = stringify!($item); };\n}\n"
+        reexport = "    pub(crate) use emit;\n"
+        call = "self::alias!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        fallback = "pub use crate::base as foundation;\n"
+        for attribute in ("#[macro_use]\n", ""):
+            module = f"{attribute}mod macros {{\n"
+            with self.subTest(case="module re-exported forwarder", attribute=attribute):
+                source = (prelude + module + "    " + forwarder + reexport + "}\n"
+                          + "use macros::emit;\nuse self::emit as alias;\n" + call)
+                self.check_runtime_macro_scope(source, rejected=True)
+            for path in ("crate::macros::emit", "self::macros::emit"):
+                with self.subTest(case="qualified module path", path=path, attribute=attribute):
+                    source = (prelude + module + "    " + forwarder + reexport + "}\n"
+                              + f"use {path};\nuse self::emit as alias;\n" + call)
+                    self.check_runtime_macro_scope(source, rejected=True)
+            with self.subTest(case="renamed module import", attribute=attribute):
+                source = (prelude + module + "    " + forwarder + reexport + "}\n"
+                          + "use macros::emit as invoke;\nuse self::invoke as alias;\n" + call)
+                self.check_runtime_macro_scope(source, rejected=True)
+            with self.subTest(case="control: module path is a stringifier", attribute=attribute):
+                source = (prelude + forwarder + module + "    " + stringifier + reexport + "}\n"
+                          + "use macros::emit;\nuse self::emit as alias;\n" + fallback + call)
+                self.check_runtime_macro_scope(source, rejected=False)
+        with self.subTest(case="import before the module declaration"):
+            source = (prelude + "use macros::emit;\nuse self::emit as alias;\n"
+                      + "mod macros {\n    " + forwarder + reexport + "}\n" + call)
+            self.check_runtime_macro_scope(source, rejected=True)
 
     def test_runtime_item_macro_import_alias_bare_and_raw_calls(self):
         # A root import binds a forwarder under another name. The bare name

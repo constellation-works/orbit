@@ -3189,6 +3189,47 @@ for position, value in enumerate(tokens):
         name = forwarder_name(position)
         if name is not None:
             exported_macros.add(name)
+# A forwarder that an inline module re-exports (`mod macros { macro_rules! emit
+# {...} pub(crate) use emit; }`) is reachable by path as `macros::emit`, and a
+# root `use macros::emit;` binds that macro in the root path namespace whatever
+# same-named textual macro sits at the crate root. Only a `use` of a forwarder
+# defined in the same module path installs the binding: a stringifier of that
+# name there shadows the forwarder, so it does not [ORB-33333].
+module_forwarders = {}
+module_stack = []
+module_macros = {}
+for position, value in enumerate(tokens):
+    if value in ("{", "(", "["):
+        name = None
+        if (value == "{" and position >= 2 and tokens[position - 2] == "mod"
+                and not cfg_removes_item(position - 2)
+                and not inner_cfg_removes_body(position)):
+            name = tokens[position - 1].removeprefix("r#")
+        module_stack.append(name)
+        continue
+    if value in ("}", ")", "]"):
+        if module_stack:
+            module_stack.pop()
+        continue
+    if None in module_stack:
+        continue
+    path = tuple(module_stack)
+    if value == "macro_rules" and path:
+        local = module_macros.setdefault(path, set())
+        name = forwarder_name(position)
+        if name is not None:
+            local.add(name)
+        elif (position + 2 < len(tokens) and tokens[position + 1] == "!"
+                and not cfg_gates_module(position)):
+            local.discard(tokens[position + 2])
+    elif value == "use" and path and not cfg_removes_item(position):
+        first_binding = len(bindings)
+        use_tree(position + 1)
+        for relative, bound, _qualified in bindings[first_binding:]:
+            if (len(relative) == 1 and relative[0] in module_macros.get(path, ())
+                    and bound != "_"):
+                module_forwarders.setdefault(path, set()).add(bound)
+        del bindings[first_binding:]
 # A `#[cfg(...)]` definition may be absent from some configuration, such as
 # `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
 # non-forwarder definition does not shadow it. The same holds for a definition
@@ -3278,7 +3319,13 @@ while True:
                         exported_macros if qualified
                         else item_macros | (imported_macros - shadowed_macros)
                     )
-                    if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
+                    if bound == "_":
+                        continue
+                    if len(relative) == 1 and relative[0] in macro_namespace:
+                        exported_macros.add(bound)
+                        imported_macros.add(bound)
+                    elif len(relative) > 1 and relative[-1] in module_forwarders.get(
+                            tuple(segment.removeprefix("r#") for segment in relative[:-1]), ()):
                         exported_macros.add(bound)
                         imported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
