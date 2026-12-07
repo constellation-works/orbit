@@ -44,9 +44,10 @@ function windowName(window, scope = '') {
   return words.length ? words.join(' · ') : base.replace(/_/g, ' ');
 }
 
-/// A reading observed on an earlier UTC date is stale. The payload's `stale`
-/// wins; an older payload with only `observed_at` uses that UTC date, so a
-/// same-day reading still reads as today. `label` is `today` or `Nm|h|d old`.
+/// A reading is stale when its gate deadline has passed or it was observed
+/// on an earlier UTC date. The payload's `stale` wins; an older payload with
+/// only `observed_at` uses that UTC date, so same-day readings read as today.
+/// `label` is `today` or `Nm|h|d old`.
 export function providerReadingAge(reading, now = Date.now()) {
   const observed = reading?.observed_at ? new Date(reading.observed_at) : null;
   const valid = observed && !Number.isNaN(observed.getTime());
@@ -205,8 +206,8 @@ function pillFor(group) {
   if (gated.length) {
     const until = gated.map(item => item.until).filter(validDate).sort().at(-1);
     const base = until ? `gated until ${formatDateTime(until)}` : 'gated';
-    // A stale-by-date reading still gates until its lifetime/reset, so the
-    // gate stays visible and the age label rides along.
+    // A reading can be stale by date while its gate is still active; keep the
+    // active gate visible with the age label.
     if (group.stale) return { tone: 'critical', text: `${base} · ${group.items[0].ageLabel}` };
     return { tone: 'critical', text: base };
   }
