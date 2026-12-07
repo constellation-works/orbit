@@ -19,8 +19,11 @@ It reports, per surface (`events.jsonl` history rows and `comments.jsonl` rows):
 
 Usage:
 
-    scripts/measure-history-signal.py ~/.orbit/tasks/workspaces/<workspace-id>
-    scripts/measure-history-signal.py ~/.orbit/tasks/workspaces/<workspace-id> --json
+    scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"
+    scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example" --json
+
+Replace ws_example with the task-store partition ID (the directory name), which
+can differ from the workspace-registry ID.
 
 Nothing is written and nothing is mutated; it only reads task bundles.
 """
@@ -188,7 +191,7 @@ def main() -> int:
     parser.add_argument(
         "tasks_root",
         type=Path,
-        help="canonical task bundle root (for example ~/.orbit/tasks/workspaces/<workspace-id>)",
+        help="canonical task bundle root; final directory is the task-store partition ID",
     )
     parser.add_argument(
         "--blob-threshold",

@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -710,6 +711,39 @@ class HistorySignalTests(unittest.TestCase):
             self.assertEqual(report["bundles"], 1)
             self.assertEqual(report["surfaces"][0]["entries"]["n"], 1)
             self.assertEqual(report["surfaces"][1]["entries"]["n"], 1)
+
+    def test_documented_measurement_commands(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as temp_dir:
+            home = Path(temp_dir) / "home with spaces"
+            bundle = home / ".orbit/tasks/workspaces/ws_example/ORB-00001"
+            bundle.mkdir(parents=True)
+            (bundle / "events.jsonl").write_text(json.dumps({"note": "seed", "type": "created"}) + "\n")
+            (bundle / "comments.jsonl").write_text(json.dumps({"body": "seed"}) + "\n")
+            sources = [
+                "scripts/measure-history-signal.py",
+                "scripts/check-history-note-size.sh",
+                "docs/design/task-artifacts/4_decisions.md",
+                "docs/design/task-artifacts/specs/task-bundle-v2.md",
+            ]
+            pattern = r'scripts/measure-history-signal\.py "\$HOME/\.orbit/tasks/workspaces/ws_example"(?: --json)?'
+            for source in sources:
+                commands = re.findall(pattern, (ROOT / source).read_text())
+                self.assertTrue(commands, source)
+                for command in commands:
+                    with self.subTest(source=source, command=command):
+                        result = subprocess.run(
+                            command, shell=True, cwd=ROOT,
+                            env={**os.environ, "HOME": str(home)},
+                            capture_output=True, text=True, check=True,
+                        )
+                        if command.endswith("--json"):
+                            report = json.loads(result.stdout)
+                            self.assertEqual([s["entries"]["n"] for s in report["surfaces"]], [1, 1])
+                        else:
+                            self.assertRegex(result.stdout, r'\[events\.jsonl\]\n  entries n=1\b')
+                            self.assertRegex(result.stdout, r'\[comments\.jsonl\]\n  entries n=1\b')
 
 
 if __name__ == "__main__":
