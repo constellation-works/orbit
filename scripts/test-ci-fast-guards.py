@@ -1041,6 +1041,11 @@ log("end {name}")
         standards = self.root / "docs/standards"
         shutil.copytree(SCRIPTS.parent / "docs/standards", standards, dirs_exist_ok=True)
         shutil.copy2(SCRIPTS.parent / "AGENTS.md", self.root / "AGENTS.md")
+        # STD-11 §R17 requires every path AGENTS.md names to resolve in the checked root.
+        shutil.copytree(SCRIPTS.parent / "docs", self.root / "docs", dirs_exist_ok=True)
+        shutil.copy2(SCRIPTS.parent / "ARCHITECTURE.md", self.root / "ARCHITECTURE.md")
+        shutil.copy2(SCRIPTS.parent / "RELEASING.md", self.root / "RELEASING.md")
+        shutil.copy2(SCRIPTS / "codeql-rust-local.sh", self.scripts / "codeql-rust-local.sh")
         shutil.copy2(SCRIPTS.parent / "Makefile", self.root)
         standard = standards / "STD-01-cli-surface/STD-01.md"
         original = standard.read_bytes()
