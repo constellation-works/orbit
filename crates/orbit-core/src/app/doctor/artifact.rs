@@ -52,16 +52,15 @@
 //! outside the active catalog exactly as init-time reconciliation does, and a
 //! faulty user-authored file is never touched.
 
+use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
+use orbit_config::DEMOTED_DEFAULT_AUTO_TASKS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_config::DEMOTED_DEFAULT_AUTO_TASKS;
 
 use super::artifact_diagnostic;
 use crate::OrbitRuntime;
 use crate::app::auto_task::auto_tasks_dir;
-
 use crate::app::auto_task::{
     DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
 };
@@ -77,7 +76,6 @@ use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
     load_managed_asset_manifest, preserve_modified_retired_asset, resolve_confined_asset_path,
 };
-use orbit_common::security::release::sha256_hex;
 
 /// The five definition-artifact kinds Orbit ships defaults for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

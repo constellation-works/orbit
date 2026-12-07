@@ -1,9 +1,9 @@
 //! Sparse-tier expectations use conservative exchanges of rate evidence.
 //! Each exchange moves a sparse tier toward its reference and applies the
 //! opposite expected-count change to the reference, preserving fleet totals.
-use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::performance::{
     ESCAPED_REGRESSIONS, Fleet, MIN_TIER_TASKS, TERMS, is_implementer_review_term,

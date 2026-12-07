@@ -1,14 +1,12 @@
+use orbit_common::OrbitError;
 use std::borrow::Cow;
 use std::path::Path;
 
-use orbit_common::OrbitError;
-
+use super::catalog::DEFAULT_SKILL_FILES;
 use crate::paths::ORBIT_ROOT_TOKEN;
 use crate::unit::managed_asset::{
     ManagedAssetLayout, ManagedAssetReconciliation, reconcile_managed_assets,
 };
-
-use super::catalog::DEFAULT_SKILL_FILES;
 
 /// Materialize the shipped skill trees under `skills_root`, recording the
 /// digest Orbit wrote for each file so a skill (or a single reference file)

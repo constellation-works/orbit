@@ -1,10 +1,12 @@
 //! Assessment readiness, recommendation validation and evidence gaps.
-use super::super::input::{required_string, required_string_array, string_array_value};
-use super::super::{CONTRACT_CONFLICTS, FINDING_INVALID, VALIDATION_TOOL_WARNINGS};
+
 use orbit_engine::DispatchError;
 use orbit_types::task::TaskComplexity;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+
+use super::super::input::{required_string, required_string_array, string_array_value};
+use super::super::{CONTRACT_CONFLICTS, FINDING_INVALID, VALIDATION_TOOL_WARNINGS};
 
 /// Whether a validated assessment leaves the task ready for the state
 /// automation to promote it on its own. Actionable selectors are necessary but

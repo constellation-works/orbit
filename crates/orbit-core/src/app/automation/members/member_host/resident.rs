@@ -1,7 +1,5 @@
 //! The `resident_due` consumer: one member per due mandate.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::members::{MemberAdmission, MemberHost, MemberOutcome, MemberPage};
@@ -12,6 +10,7 @@ use orbit_types::workflow::automation::members::{
     MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember,
 };
 use serde_json::json;
+use std::collections::BTreeMap;
 
 use super::super::Host;
 use crate::app::automation::{AutomationResidentPort, MandateDue, MandateEvaluationMode};

@@ -1,6 +1,5 @@
-use std::path::Path;
-
 use serde_json::Value;
+use std::path::Path;
 
 pub(super) fn render_golden_value(value: &Value, workspace: &Path, plugin_root: &Path) -> Value {
     match value {

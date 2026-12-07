@@ -73,16 +73,17 @@ pub(crate) mod worker_command_override {
     }
 }
 
-#[cfg(test)]
-use super::scope::contain_worker_command_with_availability;
-use super::scope::{STRICT_WORKER_CONTAINMENT_ENV, WorkerLimits, contain_worker_command};
-use super::*;
-use crate::app::run::pipeline_worker_file_name;
 use orbit_common::env_vars;
 use orbit_common::security::child_env::{
     MCP_MANAGED_BINDING_ENV_VARS, MCP_MANAGED_REGISTRY_ROOT_ENV, MCP_MANAGED_WORKSPACE_ENV,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(test)]
+use super::scope::contain_worker_command_with_availability;
+use super::scope::{STRICT_WORKER_CONTAINMENT_ENV, WorkerLimits, contain_worker_command};
+use super::*;
+use crate::app::run::pipeline_worker_file_name;
 
 /// Set only by a production Orbit binary's `main` before it can submit runs.
 /// A library consumer or libtest harness starts with this unset, regardless of

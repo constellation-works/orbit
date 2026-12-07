@@ -319,13 +319,12 @@ pub(super) mod filesystem {
     }
 }
 
-use std::path::PathBuf;
-
 use orbit_common::fs::path::orbit_scratch_dir;
 use orbit_runtime::JobRuns;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde::Serialize;
+use std::path::PathBuf;
 
 use crate::{OrbitError, OrbitRuntime};
 

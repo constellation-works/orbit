@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_automation::members::{MemberAdmission, MemberHost, MemberOutcome, MemberPage};
 use orbit_automation::{AutomationError, DeferredReason};
@@ -11,6 +9,7 @@ use orbit_types::workflow::automation::members::{
     MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, StateTriggerKind, bundle_crew,
 };
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::Host;
 use crate::OrbitRuntime;

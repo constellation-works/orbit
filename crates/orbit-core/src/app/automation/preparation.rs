@@ -1,11 +1,5 @@
 //! Authoritative task/source inputs for the shared material fingerprint.
 
-use crate::OrbitRuntime;
-use crate::app::automation::source::{
-    BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
-};
-use crate::app::task;
-use crate::application::contracts::PilotFingerprints;
 use orbit_automation::members::preparation::{self, MaterialEvidence};
 use orbit_automation::routines::loader::declared_routine_names;
 use orbit_automation::{AutomationError, DeferredReason};
@@ -23,6 +17,13 @@ use orbit_types::workflow::automation::members::{
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use crate::OrbitRuntime;
+use crate::app::automation::source::{
+    BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
+};
+use crate::app::task;
+use crate::application::contracts::PilotFingerprints;
 
 /// Repository instructions captured from one immutable source revision.
 ///

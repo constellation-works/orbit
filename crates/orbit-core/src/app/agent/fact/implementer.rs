@@ -20,10 +20,9 @@
 //! whatever effort its records give. The landed attempt is never marked:
 //! its credit stays where landing put it.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-
 use orbit_runtime::run::cost::IMPLEMENT_INVOCATION_IDS;
 use serde_json::Value;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::invocations::AgentInvocationFacts;
 use super::launches::AgentLaunchFacts;

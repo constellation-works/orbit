@@ -1,11 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::ExperimentRecord;
 use orbit_types::workflow::TagInstructionRole;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::model::{
+    ArmDelivery, CrewCount, EXPERIMENT_READOUT_SCHEMA_VERSION, ExperimentReadout, GuardrailReadout,
+    Lagging, PerProtocolReadout, PrimaryObservation, ReadoutArm, ReadoutEnrollment,
+    ReadoutExperiment, ReadoutMetric, ReadoutWarning, SAMPLE_RATIO_ALPHA, SampleRatio,
+    SampleRatioSegment, SegmentCount,
+};
+use super::{metrics, stats, verdict};
 use crate::OrbitRuntime;
 use crate::app::experiment::assignment::{EXPLICIT_CREW_EXCLUSION, SURFACE_CONFLICT_EXCLUSION};
 use crate::app::experiment::definition::{
@@ -17,14 +23,6 @@ use crate::app::experiment::overlay::instruction_role;
 use crate::app::experiment::readout::outcome::{
     Observed, Outcome, REGRESSION_WINDOW_DAYS, TaskOutcome,
 };
-
-use super::model::{
-    ArmDelivery, CrewCount, EXPERIMENT_READOUT_SCHEMA_VERSION, ExperimentReadout, GuardrailReadout,
-    Lagging, PerProtocolReadout, PrimaryObservation, ReadoutArm, ReadoutEnrollment,
-    ReadoutExperiment, ReadoutMetric, ReadoutWarning, SAMPLE_RATIO_ALPHA, SampleRatio,
-    SampleRatioSegment, SegmentCount,
-};
-use super::{metrics, stats, verdict};
 
 /// The label of the per-protocol view.
 const PER_PROTOCOL_LABEL: &str = "per-protocol (delivered runs only)";

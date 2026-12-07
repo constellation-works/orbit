@@ -1,12 +1,10 @@
-use std::collections::BTreeSet;
-
+use chrono::{DateTime, Duration, Utc};
 use orbit_store::contract::ExperimentRecord;
-
-use crate::app::experiment::definition::{Better, Kind, MetricSpec, metric_spec};
-use crate::app::experiment::readout::model::{
-    CostSource, Outcome, ReviewableDenominator, TaskOutcome,
-};
-use crate::app::experiment::readout::stats::Cell;
+use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
+use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use super::model::{
     ArmEstimate, ComplexityDifference, CostCoverage, Difference, DifferenceEstimate, Estimate,
@@ -14,12 +12,12 @@ use super::model::{
 };
 use super::outcome::REGRESSION_WINDOW_DAYS;
 use super::stats;
+use crate::app::experiment::definition::{Better, Kind, MetricSpec, metric_spec};
+use crate::app::experiment::readout::model::{
+    CostSource, Outcome, ReviewableDenominator, TaskOutcome,
+};
+use crate::app::experiment::readout::stats::Cell;
 use crate::application::statistics;
-use chrono::{DateTime, Duration, Utc};
-use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
-use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker};
-use serde::Deserialize;
-use std::collections::BTreeMap;
 
 /// The task history event of an auto-fix started outside the run.
 const AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";

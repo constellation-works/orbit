@@ -3,8 +3,6 @@
 //! admission applies, so it and `orbit run readiness` agree on why the task
 //! waits.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::governance::attention::cursor;
 use orbit_types::task::{
@@ -12,6 +10,7 @@ use orbit_types::task::{
 };
 use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::subject::Subject;
 use crate::app::task;

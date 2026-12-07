@@ -1,11 +1,10 @@
 //! Read-only manager view; task comments stay canonical.
 
-use std::collections::BTreeSet;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusList, ResidentComment};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::ResidentMandateState;
 use super::due::checkpoints;

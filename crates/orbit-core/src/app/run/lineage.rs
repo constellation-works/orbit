@@ -3,10 +3,11 @@
 //! History folds a task's pipeline runs into one group per attempt from the
 //! listed runs' child dispatches and their retry sources'.
 
-use crate::JobRun;
-use crate::app::run::JobRunListStates;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+
+use crate::JobRun;
+use crate::app::run::JobRunListStates;
 
 /// Set `parent_run_id` on each listed run's value.
 ///

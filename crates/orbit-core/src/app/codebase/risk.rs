@@ -36,15 +36,14 @@
 //! number of tasks without another history read. The backlog forecast
 //! consumes [`TaskRiskiness::probability`] unchanged.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Mutex, OnceLock};
-
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::LandedDiffStats;
 use orbit_types::task::{Task, TaskStatus};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Mutex, OnceLock};
 
 use super::diff_stat::{candidate_diff_lines, landed_diff_stats};
 use super::fact::{Anchor, CodebaseFacts};

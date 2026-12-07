@@ -1,11 +1,10 @@
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
     GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskComment, TaskHistoryEntry, TaskRelationType,
     TaskStatus, tags_at,
 };
 use orbit_types::workflow::{self, ReviewVerdict};
+use std::collections::BTreeSet;
 
 use super::attempts::{
     PulledClaimRunners, assigned_runner, execution_mode, final_attempt, landed_at, opened_by_claim,

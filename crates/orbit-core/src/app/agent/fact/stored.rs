@@ -28,12 +28,11 @@
 //! reads they would have saved, and dropping the table rebuilds it on the
 //! next scan with identical facts.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Utc};
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::AgentTaskFactsRow;
 use orbit_types::task::{Task, TaskHistoryEntry};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::attempts::PulledClaimRunners;
 use super::model::{RunRecord, Runner, TaskFacts};

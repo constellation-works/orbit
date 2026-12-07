@@ -1,11 +1,10 @@
 //! The update report, its outcome, and the post-replacement convergence that
 //! settles it.
 
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::fs::generation::{ParticipantRecord, ParticipantRole};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
 
 use super::admission::{CandidatePins, MigrationFences};
 use super::converge::{ConvergenceStep, run_reporting_step, run_step, run_step_lending};

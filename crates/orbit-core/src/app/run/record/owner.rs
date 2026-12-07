@@ -3,11 +3,6 @@
 //! All Unix-specific; non-Unix shims return neutral outcomes without signalling.
 
 use orbit_common::OrbitError;
-/// Re-exported so the historical `owner::process_is_alive` path keeps working
-/// for this module's callers and sibling tests; the probe itself now lives in
-/// `orbit-common` so other run surfaces can share it [ORB-10496].
-#[cfg(unix)]
-pub(super) use orbit_common::process::identity::process_is_alive;
 #[cfg(unix)]
 use orbit_common::process::identity::{
     KernelLiveness, PidNamespaceScope, ProbeOutcome, is_stable_token, pid_namespace_scope,
@@ -18,6 +13,12 @@ use orbit_types::workflow::{JobRun, JobRunState};
 use std::thread;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
+
+/// Re-exported so the historical `owner::process_is_alive` path keeps working
+/// for this module's callers and sibling tests; the probe itself now lives in
+/// `orbit-common` so other run surfaces can share it [ORB-10496].
+#[cfg(unix)]
+pub(super) use orbit_common::process::identity::process_is_alive;
 
 #[cfg(unix)]
 pub(super) const RUN_OWNER_TERMINATION_GRACE: Duration = Duration::from_secs(2);

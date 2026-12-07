@@ -1,8 +1,5 @@
 //! Hold external checks without accepting a candidate or blocking for repairs.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_automation::review::{
     ValidationContext, combined_task_meaning_digest, same_host_command, task_meaning_digest,
     validation_evidence,
@@ -24,6 +21,8 @@ use orbit_types::workflow::{
     SEATBELT_DEFERRAL_PREFIX, ValidationOutcome, ValidationRole, is_reserved_review_artifact,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::cargo_target::CargoOwners;
 use crate::OrbitRuntime;

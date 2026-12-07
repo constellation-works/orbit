@@ -4,13 +4,6 @@
 //! range the traversal check admits, and swallowing a deadline on the
 //! canonical pass turns that failure into an ambiguous mapping.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::io::{Seek, Write as _};
-use std::path::Path;
-use std::time::{Duration, Instant};
-
 use orbit_automation::delivery::digest;
 use orbit_automation::delivery::recovery::{
     self, HISTORY_REPLAY_COMMIT_LIMIT, HistoryReplayInput, Recovery,
@@ -24,6 +17,12 @@ use orbit_types::workflow::automation::{
     AutomationState, CoverageClass, Delivery, DeliveryExclusion, DeliveryTrigger, ExcludedDelivery,
     SourcePage,
 };
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::{Seek, Write as _};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::app::automation::source::{
     Source, arm_canonical_signature_deadline, arm_expire_source_after_next_head,

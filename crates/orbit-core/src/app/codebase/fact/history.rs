@@ -1,10 +1,9 @@
 //! Per-task history reduction kept between workspace scans.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, TaskStatus};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::block_cause::{SettledFailure, classify_block, entry_marks_run};
 use super::scan::entered;

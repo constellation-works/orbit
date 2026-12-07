@@ -2,12 +2,11 @@
 //! directories on an injected clock, into a real store. Deterministic: every
 //! counter is written by the test, nothing generates load.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Barrier};
-
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use orbit_store::Store;
 use orbit_store::contract::HostResourceMinute;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Barrier};
 use tempfile::TempDir;
 
 use crate::app::run::WorkerScopeCgroup;

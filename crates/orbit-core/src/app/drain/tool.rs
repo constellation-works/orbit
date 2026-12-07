@@ -6,10 +6,6 @@
 //! `orbit tool run` reach the same application entry points, so the two
 //! surfaces cannot drift into different lifecycle checks.
 
-use crate::OrbitRuntime;
-use crate::app::exec::Operation;
-use crate::app::run::Command;
-use crate::unit::distributed::DeclaredCallerContract;
 use orbit_common::OrbitError;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
@@ -18,6 +14,11 @@ use orbit_store::contract::{
 };
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
+
+use crate::OrbitRuntime;
+use crate::app::exec::Operation;
+use crate::app::run::Command;
+use crate::unit::distributed::DeclaredCallerContract;
 
 /// The run command for one drain operation of the owner surface.
 pub(crate) fn tool<'a>(

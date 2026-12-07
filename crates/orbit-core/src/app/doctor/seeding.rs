@@ -1,11 +1,11 @@
 //! The `seeding-policy` rows: what a workspace's `seeding.routines` and
 //! `seeding.auto_tasks` leave out.
 
-use crate::OrbitRuntime;
-use crate::application::seeding_policy::SeedingPolicyExclusions;
 use orbit_config::SeedingPolicy;
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::OrbitRuntime;
+use crate::application::seeding_policy::SeedingPolicyExclusions;
 
 const CHECK: &str = "seeding-policy";
 

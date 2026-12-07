@@ -1,8 +1,7 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::{MANIFEST_FILE_NAME, is_valid_namespace, plugin_root_in};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::Scaffold;
 

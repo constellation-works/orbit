@@ -23,12 +23,11 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use crate::OrbitRuntime;
-use crate::app::task;
-
 use super::context::GateContext;
 use super::judgement::Judgement;
 use super::settle::validation_scope;
+use crate::OrbitRuntime;
+use crate::app::task;
 
 /// The open attempt's report, judged as settlement would read it, and the
 /// scope settlement would judge it over.

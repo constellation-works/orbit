@@ -53,6 +53,7 @@ pub(crate) use request::search_with_profile;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use request::{SearchRequest, SearchRequestProfile};
 pub(crate) use runtime::search_index_coverage;
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use runtime::{global_search, search_reindex};

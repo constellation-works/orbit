@@ -1,13 +1,6 @@
 //! Provider and record sources: `ci_red` from the provider read behind
 //! `github.run.list`, cached per workspace and bounded by the source timeout.
 
-use super::source::{
-    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    workspace_degraded,
-};
-use crate::OrbitRuntime;
-use crate::app::task;
-use crate::application::contracts::ToolInvocationPort;
 use chrono::{DateTime, Utc};
 use orbit_common::governance::attention::cursor;
 use orbit_types::tool::{
@@ -20,6 +13,14 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
+
+use super::source::{
+    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
+    workspace_degraded,
+};
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::application::contracts::ToolInvocationPort;
 
 const CI_BRANCH_RUN_LIMIT: usize = 100;
 

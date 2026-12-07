@@ -2,8 +2,6 @@
 //! settled window, eligibility, shrinkage, bands, within-band order, unmeasured
 //! measures, parity with the implementer scorecard's expectations and
 //! calibrated seasons, and the top band reserved for fully measured models.
-use std::collections::BTreeMap;
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
@@ -12,6 +10,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::ReviewVerdict;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use crate::app::agent::fact::{Attempt, RegressionLink, RejectOutcome, Review, TaskFacts};
 use crate::app::agent::rank::agent_rank_calibration;

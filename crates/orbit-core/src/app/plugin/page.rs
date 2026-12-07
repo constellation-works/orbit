@@ -12,8 +12,6 @@
 //! exact plugin, page, tool and input. Everything is checked before anything
 //! runs.
 
-use std::sync::Arc;
-
 use orbit_common::governance::authorization::DASHBOARD_PLUGIN_PAGE_ACTION;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_tools::plugin::{
@@ -24,6 +22,7 @@ use orbit_types::plugin::{PluginExecutionKind, plugin_tool_name};
 use orbit_types::task::TaskWriteSurface;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::app::exec::{DashboardOrigin, Operation};
 use crate::application::contracts::ToolInvocationPort;

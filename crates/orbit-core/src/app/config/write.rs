@@ -52,6 +52,10 @@ use orbit_types::workflow::ResidentRight;
 use serde_json::{Map, Value as JsonValue, json};
 use std::path::PathBuf;
 
+use super::path::{config_roots, global_config_path, workspace_config_path};
+use super::provenance::fallback_preserves_effective;
+use super::row::{CREW_FIELDS, CREW_REFERENCE_KEYS, crew_rows, effective_row};
+use super::view::{crew_value, effective_value};
 use crate::app::resident::{
     DefaultRightsCommit, DefaultRightsPlanInput, DefaultRightsWritePlan,
     RESIDENT_DEFAULT_RIGHTS_KEY, RESIDENT_SEATS_KEY, ResidentGrantCaller, ResidentSeats,
@@ -60,11 +64,6 @@ use crate::app::resident::{
 };
 use crate::runtime::OrbitRuntime;
 use crate::{ActorIdentity, Core};
-
-use super::path::{config_roots, global_config_path, workspace_config_path};
-use super::provenance::fallback_preserves_effective;
-use super::row::{CREW_FIELDS, CREW_REFERENCE_KEYS, crew_rows, effective_row};
-use super::view::{crew_value, effective_value};
 
 /// How a write initializes a workspace `config.toml` that does not exist yet.
 ///

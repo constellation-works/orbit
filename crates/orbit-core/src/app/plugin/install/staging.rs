@@ -1,8 +1,5 @@
 //! Refusing an in-repository source, and staging a tree for an atomic swap.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, try_acquire_exclusive_file_lock,
@@ -10,6 +7,8 @@ use orbit_common::fs::io::{
 use orbit_tools::plugin::{
     is_live_plugin_build_dir, plugin_symlink_refusal, refuse_plugin_tree_symlinks,
 };
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::OrbitRuntime;
 use crate::runtime::plugin::grants::plugin_grant_witness_path;

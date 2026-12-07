@@ -1,8 +1,5 @@
 //! Known shipped bodies, independent of a checkout's last-written manifest.
 
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
-
 use orbit_automation::auto_tasks::settings::{
     AutoTaskOverrides, AutoTaskSettings, split_overrides,
 };
@@ -12,6 +9,8 @@ use orbit_types::task::normalize_required_tools;
 use orbit_types::tool::pre_family_tool_name;
 use orbit_types::workflow::AutoTaskDefinition;
 use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use super::BASE_BRANCH_PLACEHOLDER;
 

@@ -78,8 +78,10 @@ use serde_json::Value;
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 use crate::app::task;
-pub use crate::application::operator_input::replay_key;
 
+pub use crate::application::operator_input::replay_key;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use admission::pull_review_request_refusal;
 pub(crate) use admission::{
     JobPort, apply_security_state_review, delivery_requires_security_state_review,
     input_run_review_admission, local_route_before_landing_conflict,
@@ -93,32 +95,26 @@ pub(crate) use crew::{
     draw_review_crew, pre_landing_review_crew_pool_members, review_crew_candidates,
 };
 pub(crate) use distributed_port::ReviewDistributedPort;
-#[cfg(feature = "test-support")]
-pub(crate) use fulfilment::test_support as fulfilment_test_support;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use fulfilment::run_review_evidence_fulfilment_tick;
 pub(crate) use fulfilment::{fulfil_review_evidence, fulfilment_artifact_paths};
 pub(crate) use handoff::accept_task_handoff_outcome;
 pub(crate) use handoff::{
     ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims, raw_claim_json,
 };
-pub(crate) use landing::record_review_landing;
-pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
-pub(crate) use projection::task_review_projection;
-pub(crate) use scenario_row::unreconciled_scenario_deferrals;
-pub(crate) use task_port::TaskPort;
-
-#[cfg(not(feature = "test-support"))]
-pub(crate) use admission::pull_review_request_refusal;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use fulfilment::run_review_evidence_fulfilment_tick;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use handoff::{
     ClaimingHostRun, ObservedClaim, RESIDENT_RECOVER_REPLAY_SCOPE, abandoned_claim_evidence,
     accepted_task_handoff, current_claim, recover_claim_as_operator,
     repair_missing_handoff_pr_refs, resident_recovery_target, revoke_handoff_as_operator,
 };
+pub(crate) use landing::record_review_landing;
+pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
+pub(crate) use projection::task_review_projection;
+pub(crate) use scenario_row::unreconciled_scenario_deferrals;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use switches::{ReviewSwitches, review_switches, review_switches_view};
-
+pub(crate) use task_port::TaskPort;
 // Surface re-exports: what the dashboard names from this subject.
 /// The owner handoff console [ORB-12516]: what an authorized owner surface
 /// reads and the typed refusals it renders. Adapters above Core cannot reach
@@ -128,6 +124,8 @@ pub use handoff::{DistributedClaimState, ExpectedCandidate, HandoffConsoleRefusa
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use admission::{pull_review_request_refusal, run_review_layer};
+#[cfg(feature = "test-support")]
+pub(crate) use fulfilment::test_support as fulfilment_test_support;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use fulfilment::{

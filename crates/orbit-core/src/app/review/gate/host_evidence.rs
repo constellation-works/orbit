@@ -38,8 +38,6 @@
 //! record, and a passed verdict's handoff pins each result and log for the
 //! owner to check.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_engine::review_gate::run_host_sandbox_test;
 use orbit_types::workflow::automation::SourceRevision;
@@ -48,17 +46,17 @@ use orbit_types::workflow::{
     ReviewExternalEvidence, ReviewVerdict, ValidationOutcome, ValidationRole,
 };
 use serde_json::json;
-
-use crate::OrbitRuntime;
-use crate::app::review::CargoOwners;
-use crate::application::contracts::EngineHostPort;
+use std::collections::BTreeMap;
 
 use super::context::GateContext;
 use super::judgement::{Judgement, write_artifact};
+use crate::OrbitRuntime;
+use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{
     canonical_requirements, covers_deferral, satisfied_external_evidence,
 };
 use crate::app::review::fulfilment_artifact_paths;
+use crate::application::contracts::EngineHostPort;
 
 impl Judgement {
     /// Run each `host_sandbox_test` requirement this settlement's host can

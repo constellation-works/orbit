@@ -2,9 +2,8 @@
 //! A launch is recorded before its provider starts, so a run whose
 //! invocation never completed still carries its dispatch effort here.
 
-use std::collections::HashMap;
-
 use orbit_store::contract::AgentExecutionRecord;
+use std::collections::HashMap;
 
 /// Keep scan order for aggregate readers and narrow launch attribution to
 /// its own run without repeatedly walking every workspace launch.

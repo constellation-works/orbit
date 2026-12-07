@@ -1,9 +1,10 @@
 //! Scheduling health: enabled cron routines whose last success has gone stale,
 //! and a host shutdown or reboot that holds unattended admissions.
 
+use orbit_common::storage::timestamp::parse_stored_timestamp;
+
 use super::pull::format_age;
 use crate::app::doctor::*;
-use orbit_common::storage::timestamp::parse_stored_timestamp;
 
 /// Warn when an enabled cron routine's last success is older than three times
 /// its schedule interval. A routine that has never succeeded is judged from

@@ -2,13 +2,12 @@
 
 use orbit_common::OrbitError;
 
-use crate::OrbitRuntime;
-use crate::app::plugin::install;
-use crate::runtime::plugin::paths::plugin_namespace_dir;
-
 use super::super::inspect::PluginSummary;
 use super::record::{installed_plugin, set_enabled, verified_install_path};
+use crate::OrbitRuntime;
+use crate::app::plugin::install;
 use crate::app::plugin::skill::unlink_plugin_skills;
+use crate::runtime::plugin::paths::plugin_namespace_dir;
 
 /// Take the plugin off the surface: its tools stop registering, its seeded
 /// definitions are skipped with a warning by the clock tick, and its skills

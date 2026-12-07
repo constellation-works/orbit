@@ -1,11 +1,10 @@
 //! The wire form of a friction record, and the status names the flows share.
 
-use std::str::FromStr;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{FrictionRehomeOutcome, StoredFrictionRecord};
 use orbit_types::record::FrictionStatus;
 use serde_json::{Value, json};
+use std::str::FromStr;
 
 use crate::runtime::RuntimeKernel;
 use crate::unit::friction::{identify, record_to_json, render_applicability, workspace_names};

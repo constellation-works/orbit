@@ -1,8 +1,5 @@
 //! Retention and explicit read-only drops of review finding evidence.
-use super::super::CONTEXT_EVIDENCE_DROPPED;
-use super::super::input::required_string;
-use super::super::source::{GitPathKind, SourceSnapshot};
-use super::selectors;
+
 use orbit_common::fs::selector::{
     anchor_path, canonical_selector, canonical_selector_in_workspace, exists_in_workspace,
 };
@@ -10,6 +7,11 @@ use orbit_engine::DispatchError;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
+
+use super::super::CONTEXT_EVIDENCE_DROPPED;
+use super::super::input::required_string;
+use super::super::source::{GitPathKind, SourceSnapshot};
+use super::selectors;
 
 /// The selectors of a review-filed task's prepared scope that `after` omits
 /// and that still resolve, with their recorded kind, at the pinned source (or

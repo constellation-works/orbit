@@ -14,9 +14,8 @@ use orbit_store::contract::{JobRunOrder, JobRunQuery};
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
-
 use super::root_cause::RunFailureContextProfile;
+use crate::OrbitRuntime;
 
 /// Newest finished runs read per job. A streak that fills it is reported as
 /// "at least" that long, because an older success could still be unseen.

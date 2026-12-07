@@ -1,10 +1,10 @@
 //! Unit admission: deterministic lock-holder interleaving during stale-lock cleanup.
 #![cfg(unix)]
-use std::fs;
-use std::path::Path;
 
 use chrono::Utc;
 use fs2::FileExt;
+use std::fs;
+use std::path::Path;
 
 fn reaped_child_pid() -> u32 {
     let mut child = std::process::Command::new("true")

@@ -1,8 +1,7 @@
-use std::time::Duration;
-
 use chrono::SecondsFormat;
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use super::{AgentFacts, AgentQuery, AgentRole, WindowBounds, attribution, fact, role, score};
 use crate::OrbitRuntime;

@@ -3,14 +3,12 @@
 //! A directory marker protects supported composition/bootstrap paths; it is
 //! not an authorization boundary against raw filesystem/store access.
 
+use orbit_common::OrbitError;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-use orbit_common::OrbitError;
-
 // Shared with the plugin sandbox, which grants a confined `orbit tool run`
 // read on each marker this check visits.
 use orbit_tools::plugin::ORBIT_PRODUCT_MARKER as PRODUCT_MARKER;

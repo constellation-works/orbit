@@ -1,9 +1,5 @@
 //! Provider identities establish grouping; first-parent commits establish ordering.
 
-use crate::OrbitRuntime;
-use crate::app::automation::source::Source;
-use crate::app::task;
-use crate::app::task::TaskListFilter;
 use orbit_automation::{AutomationError, DeferredReason, delivery::digest};
 use orbit_common::OrbitError;
 use orbit_types::task::ExternalRef;
@@ -11,6 +7,11 @@ use orbit_types::workflow::automation::*;
 use orbit_types::workflow::handoff::{AcceptedHandoff, HandoffDelivery};
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
+use crate::app::task;
+use crate::app::task::TaskListFilter;
 
 const PR_KEY_PREFIX: &str = "pr:";
 

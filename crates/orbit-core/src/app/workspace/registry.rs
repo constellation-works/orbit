@@ -1,8 +1,6 @@
 //! The host workspace registry commands, each on the workspace the `Core` is
 //! bound to.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_registry::workspace_registry::{
     self, WorkspaceRename, WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind,
@@ -15,6 +13,7 @@ use orbit_types::workspace::{
     WorkspaceRegistry,
 };
 use serde_json::json;
+use std::path::Path;
 
 use super::preset::applied_workspace_preset;
 use super::{Registered, RoleAssignment, Seeding, Shown};

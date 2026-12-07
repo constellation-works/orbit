@@ -1,10 +1,5 @@
 //! Bounded authoritative run lineage and current task-intent evidence.
 
-use crate::app::task;
-use crate::{
-    OrbitRuntime,
-    app::run::{RunOwnerLiveness, run_owner_liveness},
-};
 use chrono::{DateTime, Utc};
 use orbit_automation::{
     AutomationError, DeferredReason,
@@ -17,6 +12,12 @@ use orbit_types::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::app::task;
+use crate::{
+    OrbitRuntime,
+    app::run::{RunOwnerLiveness, run_owner_liveness},
+};
 
 pub(crate) type IncidentMembers = BTreeMap<String, Vec<String>>;
 

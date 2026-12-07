@@ -1,8 +1,5 @@
 //! Read-only diagnostics share persisted scheduler state; inspection never ticks.
 
-use crate::OrbitRuntime;
-use crate::app::automation::AutomationAutoTaskPort;
-use crate::app::task;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
@@ -15,7 +12,10 @@ use orbit_types::workflow::{
 };
 
 use super::{SourceCache, ownership};
+use crate::OrbitRuntime;
+use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
+use crate::app::task;
 
 /// An enabled delivery definition this host owns whose configured branch does
 /// not resolve in the repository. No tick can baseline it, so `orbit doctor`

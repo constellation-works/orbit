@@ -1,11 +1,10 @@
 //! The task-publication workflow: publish the bound workspace's snapshot,
 //! compare it with the remote, read a snapshot and restore one.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_registry::{load_machine_identity, workspace_registry};
 use orbit_types::workspace::WorkspaceCheckoutRole;
+use std::path::PathBuf;
 
 use super::{Outcome, Publication, PublicationSource};
 use crate::OrbitRuntime;

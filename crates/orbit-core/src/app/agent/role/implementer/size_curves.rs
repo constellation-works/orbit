@@ -10,10 +10,9 @@
 //! Wilson 95% interval. The selection's execution scope narrows the cohort
 //! as it narrows the scorecard (managed tasks by default).
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::performance::{counted, tier};
 use crate::app::agent::fact::{Attempt, TaskFacts};

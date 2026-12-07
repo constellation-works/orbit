@@ -3,9 +3,8 @@
 //! attributed counts and same-mix expectations for that task, so the ranking
 //! pools, resamples and compares them without recomputing either.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::performance::{TERMS, counted, evaluate_implementers, key, tier};
 use crate::app::agent::fact::ExecutionMode;

@@ -1,12 +1,11 @@
 //! The `workflow.purpose_crews.final_recovery` draw: once per run, frozen in run
 //! state, and never outside the run's crew allowlist.
 
-use std::cell::Cell;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{FINAL_RECOVERY_CREWS_KEY, PipelineState};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use tempfile::{TempDir, tempdir};
 
 use crate::OrbitRuntime;

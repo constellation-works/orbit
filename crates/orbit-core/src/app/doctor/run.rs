@@ -1,10 +1,9 @@
 //! The doctor commands' flows: the repairs and the report, the admission
 //! receipt storage, the provider rows' facts and the policy verdicts.
 
-use std::time::Instant;
-
 use orbit_common::{Env, OrbitError};
 use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
+use std::time::Instant;
 
 use super::report::{provider_limit_findings, run_doctor_report};
 use super::{Host, Outcome, Providers, Repaired, Repairs};

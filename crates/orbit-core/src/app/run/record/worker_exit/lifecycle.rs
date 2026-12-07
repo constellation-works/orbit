@@ -4,16 +4,15 @@
 //! outage can reject its exit audit. These diagnostic receipts survive both.
 //! They never grant execution authority or change failure classification.
 
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::observability::logging::redact_event_text;
 use orbit_common::process::identity::{process_start_identity_token, stable_tokens_match};
 use orbit_types::workflow::JobRun;
 use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 use super::{SIGNAL_SENDER_MARKER, ScopeEvidence, WorkerExit};
 use crate::app::run::WorkerScopeCgroup;

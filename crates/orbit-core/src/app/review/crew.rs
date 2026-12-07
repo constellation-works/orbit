@@ -34,8 +34,6 @@
 //! selection for the same work comes out the same while the pool's state is
 //! unchanged.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_config::{PRE_LANDING_REVIEW_CREW_KEY, REVIEW_CREW_KEY, canonical_crew_pool};
@@ -43,6 +41,7 @@ use orbit_types::identity::{AutoEffortChoice, Crew};
 use orbit_types::task::TaskOsRequirement;
 use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCrew};
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::task;

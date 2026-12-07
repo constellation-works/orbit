@@ -1,14 +1,13 @@
 //! Admitted frozen batches close to their admission deadline [ORB-14624].
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::BatchState;
+use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 use super::consumer_states;
 use crate::OrbitRuntime;
-use std::ops::ControlFlow;
 
 /// How close to its deadline a frozen batch must be for its task to sort
 /// ahead of same-priority backlog at admission.

@@ -1,17 +1,13 @@
 //! Task classification, candidate ranking and the deterministic batch
 //! preparation pass, including the evidence-less hold payload.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::{Task, TaskType};
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::super::source::SourceSnapshot;
-
 use super::exclusions::{
     GitAttributeRules, PathExclusion, classify_path_exclusion, count_lines,
     has_generated_header_marker, is_binary_bytes,
@@ -24,11 +20,11 @@ use super::ledger::{
     LedgerResolution, OpenTaskScan, ledger_json, load_carried_ledger, load_open_task_footprints,
     open_tasks_json,
 };
-
 use super::{
     BLOB_BATCH_SIZE, COMMENT_HYGIENE_ESCALATION_TAG, COMMENT_HYGIENE_TAG, HoldReason, LINE_BUDGET,
     MAX_BATCH_FILES, MAX_RANKED_CANDIDATES, MAX_REPORTED_EXCLUSIONS, OVERSIZED_LINE_THRESHOLD,
 };
+use crate::OrbitRuntime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CandidateBucket {

@@ -1,8 +1,7 @@
 //! Bounded, complete walks of a workspace's automation consumer states.
 
-use std::ops::ControlFlow;
-
 use orbit_common::OrbitError;
+use std::ops::ControlFlow;
 
 const WORKSPACE_CONSUMER_PAGE_SIZE: usize = 100;
 

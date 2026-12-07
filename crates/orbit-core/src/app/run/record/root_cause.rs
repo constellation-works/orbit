@@ -10,20 +10,18 @@
 //! run view uses to name the failed descendants behind a run, by walking its
 //! child dispatches live. It reads records and never stamps a root cause.
 
-use std::collections::{HashMap, HashSet};
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     JobRun, JobRunState, JobTargetType, OPERATOR_STOPPED_ERROR_CODE, PipelineState, RunRootCause,
 };
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
+use super::projection::{job_run_task_ids, run_error_step};
 use crate::OrbitRuntime;
 use crate::app::run::JobPullSettlementPort;
 use crate::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
-
-use super::projection::{job_run_task_ids, run_error_step};
 
 #[cfg(feature = "test-support")]
 thread_local! {

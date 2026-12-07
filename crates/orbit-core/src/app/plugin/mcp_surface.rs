@@ -1,16 +1,15 @@
 //! Stamp-aware host plugin discovery for long-lived MCP servers.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
-
 use orbit_common::OrbitError;
 use orbit_config::ResolvedConfig;
 use orbit_store::Store;
 use orbit_tools::plugin::manifest_digest;
 use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME, PluginStatus};
 use orbit_types::tool::{McpToolDefinition, McpToolScope};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::plugin::{build_witness, cache, discovery, grants};

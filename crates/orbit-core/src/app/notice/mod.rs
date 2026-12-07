@@ -35,43 +35,44 @@ mod resident_port;
 #[cfg(feature = "test-support")]
 mod test_support;
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::governance::notice::{NOTICE_LIST_DEFAULT_LIMIT, NoticeVerb};
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_types::record::{AuthorClass, EffectiveStatus, Notice, NoticeKind, NoticeScope};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
 use audit::{NoticeAudit, notice_row, parse_notice_row};
+use close::linked_done_at;
+
+pub use super::tool_call::Input;
 pub use authority::NoticeCaller;
 pub(crate) use authority::resident_cycle_mandate_of_run;
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use close::TaskPort;
-use close::linked_done_at;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use close::run_notice_closure_tick;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use close::{close_notice, run_notice_closure_tick};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use limit::AGENT_POSTS_PER_TASK_PER_DAY;
 pub(crate) use limit::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use post::post_notice;
 pub(crate) use post::post_resident_control_line;
 pub use post::{NoticePostRawFields, NoticePostRequest, NoticePostResult};
 pub(crate) use read::{
     list_notices, notice_linked_task, resident_status_line, resident_status_lines,
 };
 pub(crate) use resident_port::NoticeResidentPort;
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use close::{close_notice, run_notice_closure_tick};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use limit::AGENT_POSTS_PER_TASK_PER_DAY;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use post::post_notice;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use test_support::{with_notice_close_snapshot_hook, with_notice_post_time};

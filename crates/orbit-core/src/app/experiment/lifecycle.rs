@@ -4,8 +4,6 @@
 //! actor, time and reason, and is refused if another write landed since the
 //! experiment was read.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::token;
@@ -14,6 +12,7 @@ use orbit_store::contract::{
     ExperimentWriteOutcome,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::definition::{
     ArmDefinition, ExperimentOverlay, experiment_metric_is_review_derived,
