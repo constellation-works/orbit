@@ -155,6 +155,11 @@ class ProductionPathsTests(unittest.TestCase):
         # The shared guard invokes the vendored integrity checker against these real inputs.
         shutil.copytree(ROOT / "docs/standards", self.root / "docs/standards")
         shutil.copy2(ROOT / "AGENTS.md", self.root / "AGENTS.md")
+        # STD-11 §R17 requires every path AGENTS.md names to resolve in the checked root.
+        shutil.copytree(ROOT / "docs", self.root / "docs", dirs_exist_ok=True)
+        shutil.copy2(ROOT / "ARCHITECTURE.md", self.root / "ARCHITECTURE.md")
+        shutil.copy2(ROOT / "RELEASING.md", self.root / "RELEASING.md")
+        shutil.copy2(ROOT / "scripts/codeql-rust-local.sh", self.root / "scripts/codeql-rust-local.sh")
         # The Node guard runs this module directly, so the fixture needs an
         # empty one for `node` to load and pass.
         self.write("plugin/hooks/mod/tests/linkify.mjs", "")
