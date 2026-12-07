@@ -462,11 +462,12 @@ render_index() {
     printf '| --- | --- |\n'
     render_guide_rows "$docs_dir/principles" CONVENTIONS.md
     printf '\n### Lessons\n\n'
-    printf 'Lessons learned while building Orbit, one file each under `docs/lessons/`. They may not\n'
-    printf 'apply to everyone or in every case, but they shaped some of the decisions we made.\n\n'
+    printf 'Lessons learned while building Orbit, one file each under `docs/design/0-orbit/references/lessons/`,\n'
+    printf 'with the project design. They may not apply to everyone or in every case, but they shaped some of\n'
+    printf 'the decisions we made.\n\n'
     printf '| Lesson | Summary |\n'
     printf '| --- | --- |\n'
-    render_guide_rows "$docs_dir/lessons"
+    render_guide_rows "$docs_dir/design/0-orbit/references/lessons"
     printf '\n### Architecture\n\n'
     printf 'Code map of the current tree: end-to-end data flow, store and federation, surfaces, and one page per crate. Design intent stays in `docs/design/`.\n\n'
     printf '| Page | Purpose |\n'

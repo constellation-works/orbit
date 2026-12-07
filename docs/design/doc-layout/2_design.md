@@ -2,7 +2,7 @@
 title: Doc Layout — Design
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-28
+updated_date: 2026-12-06
 last_validated: 2026-11-28
 status: Implemented
 feature: doc-layout
@@ -40,7 +40,7 @@ docs/
 │   └── …
 ├── config/               [ORB-29292]
 ├── agents/               rule files, corpus, records/               [ORB-29290]
-└── architecture/  design/  design-patterns/  lessons/  runbooks/  standards/  assets/
+└── architecture/  design/  design-patterns/  runbooks/  standards/  assets/
 ```
 
 Each folder answers one question, and a page goes where its question is answered:
@@ -54,7 +54,6 @@ Each folder answers one question, and a page goes where its question is answered
 | `config/` | What does a setting do? |
 | `runbooks/` | How do I operate it? |
 | `agents/` | What must an agent follow, and what did agents record? |
-| `lessons/` | What went wrong, and what did it teach? |
 | `standards/` | Which shared engineering rules bind this repository? |
 
 Rules:
@@ -82,7 +81,7 @@ the others fits:
 |---|---|---|
 | Standard rule | `docs/standards/` (vendored) | Code in every adopting repository. A principle cites a standard and never restates it. |
 | Decision | a feature's `4_decisions.md` | A site in the code, or a standing preference within one feature. |
-| Lesson | `docs/lessons/` | One incident and what it taught. |
+| Lesson | `docs/design/0-orbit/references/lessons/` | One incident, or one pattern across the work, and what it taught. Kept with the project design ([ORB-33383]). |
 | Principle | `docs/principles/` | A stance that decides cases across features and that someone using Orbit can observe. |
 
 A page is admitted when all four hold:
@@ -225,5 +224,6 @@ The operator settled these on 2026-11-27, each as recommended:
 - [ORB-29315] — wrote the `refuse-not-degrade.md` principle page (done).
 - [ORB-29316] — added the `operating-model.md` page (done).
 - [ORB-29729] — linked the Tasks concept from `docs/development/operating-model.md` (done).
+- [ORB-33383] — moved the lessons under the project design, `docs/design/0-orbit/`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
