@@ -538,7 +538,8 @@ stop so the keeper may open the next shift.
 
 `control` needs a capability on the calling session: `agent`, `operator` or
 `runner`. A caller that holds none is refused with a capability denial that
-names no grants, and the refused call writes nothing. The capability decides
+names no grants; the refused call leaves the mandate unchanged but records a
+`denied` row with no capabilities in the audit log. The capability decides
 only admission. A control action does not change the resident's authority, so
 an agent-class caller may use every action.
 
@@ -549,10 +550,16 @@ Each route resolves its caller as follows:
 | Terminal CLI: standard input and standard error are both terminals, and the process declares no agent | `operator` | Yes |
 | CLI process that declares an agent: an agent name or model in its environment, a managed run, or an agent actor kind | `agent` | Yes |
 | Any other CLI process: not both standard streams on a terminal, and no agent declaration | None | No |
-| MCP session: the session's own grants, whatever terminal or environment hosts the server. `agent` for a server started without `--operator`, `operator` for one started with it, and `runner` for a session a workflow run starts | As granted | Yes, while the session holds one of the three |
+| MCP session: the session's own grants, whatever terminal or environment hosts the server. `agent` for a server started without `--operator`, `agent` and `operator` for one started with it | As granted | Yes, while the session holds `agent` or `operator` |
 
-Setting `ORBIT_OPERATOR` resolves a CLI process to `operator` whatever its
-terminal or agent declaration, and each use is logged.
+`runner` is never granted to an MCP session. It is an in-process grant the
+workflow engine stamps only on deterministic workflow steps; an agent session
+hosted inside a workflow run does not inherit it.
+
+Setting `ORBIT_OPERATOR` to a truthy value (`1`, `true`, `yes`, or `on`,
+case-insensitive — for example `ORBIT_OPERATOR=1`) resolves a CLI process to
+`operator` whatever its terminal or agent declaration. Asserted session
+grants take precedence over `ORBIT_OPERATOR`, and each use is logged.
 
 ## Stalled residents
 
