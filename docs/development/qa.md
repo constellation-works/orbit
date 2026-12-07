@@ -118,6 +118,17 @@ A script that starts `web serve` for screenshots, instead of a person pressing C
 
 For a static Jobs screenshot, use the prepared Playwright kit and wait for the rendered panel instead of page or network quiescence. The capture deadline is 20 seconds from Chromium launch, including page creation and evidence writing. Browser cleanup has a separate five-second bound; the Node process exits after that bound even if Playwright retains open handles, allowing server teardown to start. Navigate with `waitUntil: "domcontentloaded"`, observe the real `/api/events/stream` response, then wait for `#runs-body` to show its settled content: a `#runs-body .runs-row` when runs are in flight, or a `#runs-body .empty-state` on an idle workspace, where `#runs-count` reads "nothing in flight". Then wait for `#runs-count` to leave its placeholders (`-`, `—`) and its loading value (`…`). That pair means the Jobs › History request rendered (its default Running filter lists the runs in flight, or reports none); the `EventSource` remains open. `browser.close()` runs in `finally`, then `qa_serve_stop` sends TERM, waits at most five seconds, escalates to KILL, reaps the exact server child and confirms its port closed. A screenshot from a static fixture that stubs `/api/events/stream` proves only the rendered state; keep event delivery, reconnect and resync checks on the real stream.
 
+Two dashboard states decide what a scripted capture shows, and the `browser_shoot` capture below sets neither. Set the theme and check the workspace before the first navigation.
+
+- **Theme.** `localStorage` key `orbit.dashboard.theme` holds the saved choice: `dark`, `light` or `system`. An absent or unknown value means `dark`. Only `system` follows `prefers-color-scheme`, so Playwright's `colorScheme` changes the theme only when the saved choice is `system`; with `dark` or `light` saved, it has no effect. Set the key in an init script, which runs before the page's own scripts on every navigation:
+
+```js
+// Right after browser.newPage(...): use 'dark', 'light' or 'system'.
+await page.addInitScript(() => localStorage.setItem('orbit.dashboard.theme', 'light'));
+```
+
+- **Workspace status.** The All workspaces task filter selects only `/api/workspaces` rows whose `status` is `active`; the server reports any other row as `invalid`, and the filter lists it as unavailable. A selected workspace whose row is not `active` renders read-only: Auto-drain shows `Read-only` and its controls report that the workspace is inactive. Check the capture's workspace row is `active` before reading a workspace-scoped pane.
+
 ```bash
 # Define once, after `qa workspace init`. Run the capture below as `bash script.sh` or in a ( ) subshell.
 QA_LOG="$QA_BASE/serve.log"; SHOTS="$QA_BASE/shots"; mkdir -p "$SHOTS"
