@@ -2044,6 +2044,8 @@ percent, threshold, gate deadline (`until`), and the crews skipped. A
 deadline, and its skipped crews, and `orbit doctor` warns on the provider's
 `provider-limits:<provider>` row.
 
+A ledger budget reading is recomputed on each read and gates until its calculated
+spend expiry, even when non-exhausted; the six-hour cap does not apply.
 For an exhausted reading, the gate deadline is the provider reset (or its
 backoff/window lifetime without a reset). For a stored non-exhausted reading
 (below exhaustion, even at or above threshold), the gate deadline—and its
@@ -2052,8 +2054,8 @@ hours after observation, while the reading itself stays visible (with `gated`
 false) until its reset or lifetime; stale readings with no other qualifying
 weekly window leave pressure neutral (`1`). Nothing failed and nothing needs
 repair: the wait lifts by itself at the next admission pass after the gate
-deadline so admission can retry a crew and refresh usage, without waiting for
-a multi-day reset or claiming the provider account has already reset.
+deadline. A stored reading can then be refreshed by a run without claiming
+the provider account has already reset; a ledger gate waits for spend expiry.
 
 To run it sooner, give the pool an unlimited member, set the task's `crew` to
 a crew on another provider, or raise the threshold

@@ -75,14 +75,14 @@ gate deadline (`until`), and the crews admission skips until that deadline. For
 an exhausted reading, `until` is the provider reset (or backoff/window lifetime
 without one); for a stored non-exhausted reading, the gate deadline—and its
 effect on weekly usage pressure—is the earlier of that lifetime and six hours
-after `observed_at`, so admission retries a crew after six hours to refresh
-usage without claiming the provider account has already reset. A task with
+after `observed_at`, so admission retries a crew after that deadline to refresh
+usage without claiming the provider account has already reset. A ledger budget reading is recomputed on each read and gates until its calculated spend expiry, even when non-exhausted; the six-hour cap does not apply. A task with
 every crew skipped reports `provider_limit` with that gate deadline in `detail`.
 JSON keeps every live reading in `provider_limits` until its reset or window
 lifetime (`provider`, `account`, `scope`, `window`, `used_percent`, `exhausted`,
 `resets_at`, `source`, `observed_at`, `age_seconds`, `stale`, `gating`,
 `partial`, `threshold`, `gated`, `until` and `crews`): once the six-hour gate
-deadline passes on a non-exhausted reading, `gated` becomes `false`, `until`
+deadline passes on a stored non-exhausted reading, `gated` becomes `false`, `until`
 reverts to the reading's reset/lifetime while it remains visible, and a stale
 weekly reading with no other qualifying window leaves pressure neutral (`1`).
 
