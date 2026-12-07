@@ -10,7 +10,7 @@ use orbit_types::workflow::{
 };
 
 use super::consensus_reader::{
-    close_cycle, fixture_operator, held, held_call, request, seated, select_workspace,
+    close_cycle, fixture_operator, held, held_call, record_model, request, seated, select_workspace,
 };
 use super::*;
 
@@ -54,6 +54,7 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     let (watched, requester) = seated(&fx, "other", "Requester's work");
     let requester_run = fx.cycle_run(&requester, "dispute-requester");
     fx.begin_cycle(&requester_run, Utc::now());
+    record_model(&fx, &requester_run, "gpt-5.4");
     let ran_call = held_call(&watched, "The first result is ready.");
     let ran_id = held(&fx, &requester_run, &ran_call);
     let pending_call = held_call(&watched, "The second result is ready.");
@@ -133,6 +134,61 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     assert_eq!(ran_record.route.list, ConsensusList::LeaderApproval);
     assert!(ran_record.disputes[0].ran);
     select_workspace(&mut fx, peers[0].clone());
+    // Resident history keeps the dispute evidence without model families, in
+    // the scalar history and in the full task; the operator keeps the audit
+    // fields.
+    let family_free = |note: &str| {
+        for field in ["requester_family", "reader_family", "same_family"] {
+            assert!(!note.contains(field), "{field} in {note}");
+        }
+    };
+    let dispute_notes = |history: &Value| -> Vec<String> {
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["event"] == "consensus_dispute")
+            .map(|entry| {
+                entry["note"]
+                    .as_str()
+                    .expect("dispute note is JSON text")
+                    .to_string()
+            })
+            .collect()
+    };
+    fx.as_cycle_agent(&requester_run, || {
+        let history = fx
+            .agent_call(
+                "orbit.task.show",
+                json!({"id": requester, "field": "history"}),
+            )
+            .unwrap();
+        let full = fx
+            .agent_call("orbit.task.show", json!({"id": requester}))
+            .unwrap();
+        for notes in [dispute_notes(&history), dispute_notes(&full["history"])] {
+            assert_eq!(notes.len(), 2, "{history}");
+            for note in &notes {
+                family_free(note);
+                let parsed: Value = serde_json::from_str(note).unwrap();
+                assert!(parsed["reason"].is_string(), "{parsed}");
+                assert!(
+                    parsed["route"]["reader"].is_null()
+                        || parsed["route"]["reader"]["requester"].is_string()
+                );
+            }
+        }
+    });
+    let operator_history = fx.operator_call(
+        "orbit.task.show",
+        json!({"id": requester, "field": "history"}),
+    );
+    assert!(
+        dispute_notes(&operator_history)
+            .iter()
+            .any(|note| note.contains("requester_family")),
+        "{operator_history}"
+    );
     let digest = fx.operator_call("orbit.resident.digest", json!({}));
     let disputes = digest["consensus_disputes"].as_array().unwrap();
     assert!(
