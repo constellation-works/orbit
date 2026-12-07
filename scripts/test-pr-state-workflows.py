@@ -1096,6 +1096,17 @@ class NextestShardWorkflowTests(unittest.TestCase):
                     "the download attempts must fit the shard's job timeout, or the job timeout cancels "
                     "a stalled shard before its last attempt fails the gate")
                 self.assertEqual({step["uses"] for step in downloads}, {downloads[0]["uses"]})
+                for download in downloads:
+                    self.assertEqual(
+                        download["with"].get("digest-mismatch"), "error",
+                        "an attempt must fail, not accept, a part whose digest differs")
+                    self.assertGreaterEqual(
+                        download["timeout-minutes"], 2,
+                        "the slowest of 285 first attempts took 50.7 s; a one-minute bound failed "
+                        "all three attempts of a slow transfer (F2026-12-127)")
+                self.assertLessEqual(
+                    sum(download["timeout-minutes"] for download in downloads), 6,
+                    "the step comment states at most 360 s of total archive wait")
                 self.assertIs(downloads[0].get("continue-on-error"), True)
                 self.assertIs(downloads[1].get("continue-on-error"), True)
                 self.assertNotIn(
