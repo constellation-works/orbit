@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 URI = "ui://orbit/control-center/v1/index.html"
 LEGACY_URI = "ui://orbit/task-panel/v1/index.html"
 # Retired: the old panel URI now answers resource_not_found like any unknown URI.
+TOOLSETS = "ui,dispatch,routines,pipelines,runs"
 
 
 def require(condition, message):
@@ -73,7 +74,8 @@ def main():
         raise RuntimeError("fixture routing mismatch; no task authored")
     lines = queue.Queue(maxsize=256)
     stderr = (output / "server-stderr.log").open("w")
-    process = subprocess.Popen([str(binary), "mcp", "serve"], cwd=work, env=env,
+    serve_command = [str(binary), "mcp", "serve", "--toolset", TOOLSETS]
+    process = subprocess.Popen(serve_command, cwd=work, env=env,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True)
     def receive(stream):
         for line in stream:
@@ -98,12 +100,17 @@ def main():
             raise RuntimeError(f"tool call failed: {response}")
         require(isinstance(result.get("structuredContent"), dict), "structured tool response absent")
         return result["structuredContent"]
-    def refused(name, arguments):
+    def refused(name, arguments, expected_code=None):
         response = rpc("tools/call", {"name": name, "arguments": arguments})
         data = response.get("result", {}).get("structuredContent", {})
         require("error" in response or response.get("result", {}).get("isError") is True
                 or (data.get("mutation_applied") is False and data.get("refusal")),
                 f"expected refusal for {name}: {response}")
+        require("toolset_not_enabled" not in json.dumps(response),
+                f"expected toolset to be enabled before refusal for {name}: {response}")
+        if expected_code is not None:
+            require(data.get("code") == expected_code,
+                    f"expected {expected_code} for {name}: {response}")
     def read(scope, **fields):
         name, action = {"tasks": ("orbit_task_list", None), "task": ("orbit_task_show", None),
                         "runs": ("orbit_run", "list"), "run": ("orbit_run", "show")}[scope]
@@ -133,9 +140,11 @@ def main():
         require(tool["_meta"]["openai/ui"]["entrypoints"] == [{"type": "global"}, {"type": "thread"}], "entrypoint metadata mismatch")
         require(tool["inputSchema"]["properties"]["action"]["enum"] == ["open", "inspect"], "orbit_ui actions mismatch")
         require(tool["annotations"]["readOnlyHint"] is True, "opening a panel must be read-only")
-        for name in ("orbit_task_show", "orbit_task_list", "orbit_task_add", "orbit_task_update", "orbit_workflow", "orbit_routine_control", "orbit_pipeline_invoke"):
+        for name in ("orbit_task_show", "orbit_task_list", "orbit_task_add", "orbit_task_update"):
             require(name in by_name, f"missing daily control-center tool {name}")
             require("ui" not in by_name[name].get("_meta", {}), "ordinary data tools acquired automatic widgets")
+        for name in ("orbit_workflow", "orbit_routine_control", "orbit_pipeline_invoke", "orbit_run"):
+            require(name not in by_name, f"unprivileged session advertised operator-only tool {name}")
         require(not any(name.startswith("orbit_desktop_") for name in by_name), "retired desktop wrappers are still advertised")
         resources = rpc("resources/list", {})["result"]["resources"]
         require(any(resource["uri"] == URI for resource in resources), "canonical resource not listed")
@@ -202,8 +211,11 @@ def main():
         after = read("task", id=task_key)
         require(after["revision"] == accepted["revision"], "refused completion left a partial mutation")
         require(read("tasks", status="review")["total"] == 1, "review queue does not show fixture")
-        refused("orbit_run", {"action": "list", "workspace": str(work), "view": "bounded"})
-        refused("orbit_run", {"action": "show", "workspace": str(work), "view": "bounded", "id": "jrun-probe-unprivileged"})
+        refused("orbit_run", {"action": "list", "workspace": str(work), "view": "bounded"}, expected_code="capability_denied")
+        refused("orbit_run", {"action": "show", "workspace": str(work), "view": "bounded", "id": "jrun-probe-unprivileged"}, expected_code="capability_denied")
+        refused("orbit_workflow", {"action": "auto", "workspace": str(work), "mode": "status"}, expected_code="capability_denied")
+        refused("orbit_routine_control", {"action": "list", "workspace": str(work)}, expected_code="capability_denied")
+        refused("orbit_pipeline_invoke", {"workspace": str(work), "job_name": "probe-missing", "input": {}}, expected_code="capability_denied")
         refused("orbit_ui", {"action": "inspect", "id": task_key})
         refused("orbit_ui", {"action": "inspect", "workspace": "missing-disposable-workspace", "id": task_key})
         forged_name, forged_args = write_arguments("probe-forged-authority", {**accept, "expected_revision": after["revision"], "complete": True})
@@ -220,7 +232,7 @@ def main():
         stderr.close()
         (output / "protocol-transcript.json").write_text(json.dumps(transcript, indent=2) + "\n")
     launcher = output / "serve-candidate.py"
-    launcher.write_text("#!" + sys.executable + "\nimport os\nos.chdir(" + repr(str(work)) + ")\nos.execve(" + repr(str(binary)) + ", " + repr([str(binary), "mcp", "serve"]) + ", " + repr(env) + ")\n")
+    launcher.write_text("#!" + sys.executable + "\nimport os\nos.chdir(" + repr(str(work)) + ")\nos.execve(" + repr(str(binary)) + ", " + repr(serve_command) + ", " + repr(env) + ")\n")
     launcher.chmod(0o700)
     plugin = work / "plugins/orbit-probe"
     (plugin / ".codex-plugin").mkdir(parents=True, mode=0o700)

@@ -55,6 +55,29 @@ class FreeNamesTest(unittest.TestCase):
         self.assertIn(f"{DASHBOARD}/app.js:7: hidden", result.stderr)
         self.assertIn(f"{DASHBOARD}/app.js:7: missingName", result.stderr)
 
+    def test_switch_discriminant_uses_enclosing_scope_not_case_block(self):
+        self.app.write_text(
+            "switch (value) { case 1: let value = 1; break; }\n",
+            encoding="utf-8",
+        )
+        unresolved = self.run_guard()
+        self.assertEqual(unresolved.returncode, 1, unresolved.stdout + unresolved.stderr)
+        self.assertIn(f"{DASHBOARD}/app.js:1: value", unresolved.stderr)
+
+        self.app.write_text(
+            "let value = 1;\n"
+            "switch (value) { case 1: let caseLocal = 2; break; }\n",
+            encoding="utf-8",
+        )
+        declared = self.run_guard()
+        self.assertEqual(declared.returncode, 0, declared.stdout + declared.stderr)
+
+        with self.app.open("a", encoding="utf-8") as out:
+            out.write("caseLocal;\n")
+        leaked = self.run_guard()
+        self.assertEqual(leaked.returncode, 1, leaked.stdout + leaked.stderr)
+        self.assertIn(f"{DASHBOARD}/app.js:3: caseLocal", leaked.stderr)
+
     def test_parse_failure_is_not_silent(self):
         self.app.write_text("const = ;\n", encoding="utf-8")
         self.assertNotEqual(self.run_guard().returncode, 0)

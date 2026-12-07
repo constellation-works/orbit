@@ -484,6 +484,80 @@ class GenerateDocIndexesFixture(unittest.TestCase):
             )
             self.assertFalse(calls.exists(), "inherited hook must not run")
 
+    def test_copy_failure_reports_error_and_omits_updated_for_both_destinations(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        real_cp = subprocess.run(
+            ["which", "cp"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+        for target_rel in ("docs/INDEX.md", "docs/design/FEATURES.md"):
+            with self.subTest(target=target_rel):
+                with tempfile.TemporaryDirectory(
+                    prefix="doc-indexes-copy-fail-", dir=scratch
+                ) as directory:
+                    host = Path(directory)
+                    repo = make_repo(host / "repo")
+                    commit_all(repo)
+                    initial = run_generator(repo)
+                    self.assertEqual(
+                        initial.returncode, 0, initial.stdout + initial.stderr
+                    )
+                    unchanged = run_generator(repo)
+                    self.assertEqual(
+                        unchanged.returncode, 0, unchanged.stdout + unchanged.stderr
+                    )
+                    self.assertIn("unchanged docs/INDEX.md", unchanged.stdout)
+                    self.assertIn("unchanged docs/design/FEATURES.md", unchanged.stdout)
+                    verified = run_generator(repo, "--check")
+                    self.assertEqual(
+                        verified.returncode, 0, verified.stdout + verified.stderr
+                    )
+                    self.assertIn("verified docs/INDEX.md", verified.stdout)
+                    self.assertIn("verified docs/design/FEATURES.md", verified.stdout)
+
+                    target_path = repo / target_rel
+                    before_bytes = target_path.read_bytes()
+                    (repo / "docs/design/valid-feature/1_overview.md").write_text(
+                        "---\nstage: building\nnext: Ship next.\nowner: Fixture\n"
+                        "summary: Updated summary.\n---\n\n# Renamed Feature\n",
+                        encoding="utf-8",
+                    )
+                    (repo / "docs/runbooks/RB-01-fixture.md").write_text(
+                        "---\nid: RB-01-fixture\ntype: runbook\nsummary: Fixture runbook.\n---\n\n# Fixture Runbook\n",
+                        encoding="utf-8",
+                    )
+                    stale = run_generator(repo, "--check")
+                    self.assertNotEqual(stale.returncode, 0)
+                    self.assertIn(f"error: {target_rel} is stale", stale.stderr)
+
+                    fake_bin = host / "bin"
+                    fake_bin.mkdir()
+                    fake_cp = fake_bin / "cp"
+                    fake_cp.write_text(
+                        f"#!/bin/sh\n"
+                        f'case "$2" in\n'
+                        f'  *"{target_rel}")\n'
+                        f'    echo "cp: injected copy failure for $2" >&2\n'
+                        f'    exit 1\n'
+                        f'    ;;\n'
+                        f'esac\n'
+                        f'exec "{real_cp}" "$@"\n',
+                        encoding="utf-8",
+                    )
+                    fake_cp.chmod(0o755)
+                    env = git_env()
+                    env["PATH"] = f"{fake_bin}{os.pathsep}{env['PATH']}"
+                    failed = subprocess.run(
+                        ["bash", str(GENERATOR), str(repo)],
+                        capture_output=True, text=True, check=False, env=env,
+                    )
+                    self.assertNotEqual(
+                        failed.returncode, 0, failed.stdout + failed.stderr
+                    )
+                    self.assertNotIn(f"updated {target_rel}", failed.stdout)
+                    self.assertIn(f"error: failed to update {target_rel}", failed.stderr)
+                    self.assertEqual(target_path.read_bytes(), before_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()

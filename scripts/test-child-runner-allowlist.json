@@ -46,14 +46,14 @@
     "function": "cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome",
     "call": ".spawn()",
     "ordinal": 0,
-    "reason": "Live orbit job inside ReapOnDrop; the test signals the worker. run_child_test would own the process group."
+    "reason": "Live orbit job launcher owned by ChildGuard; the test polls the DB, cancels the run, and polls launcher.try_wait() under a 30s deadline. run_child_test would wait the child to completion."
   },
   {
     "path": "crates/orbit-cli/tests/process/server_readiness.rs",
     "function": "server_child",
     "call": ".spawn()",
     "ordinal": 0,
-    "reason": "Ignored holder child stays alive until stdin releases it. A blocking runner cannot hold that child."
+    "reason": "Ignored pipe-holder grandchild runs with stdin=null and stays alive over a UnixStream control socket past server_child's exit, under BoundServer's process-group cleanup. A blocking runner cannot spawn a grandchild that outlives server_child."
   },
   {
     "path": "crates/orbit-cli/tests/process/update/integrity.rs",
@@ -193,7 +193,7 @@
     "function": "hold_with_grandchild",
     "call": ".spawn()",
     "ordinal": 0,
-    "reason": "Grandchild stays alive until a ready file, then the parent joins it. The measurement needs the live process."
+    "reason": "Spawns grandchild and polls grandchild-ready under a 20s deadline (killing and reaping grandchild on timeout), then enters an infinite sleep loop so both stay alive until OwnedChild kills the live process group."
   },
   {
     "path": "crates/orbit-core/src/app/plugin/tests/fixture.rs",

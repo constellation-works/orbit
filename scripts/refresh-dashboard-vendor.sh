@@ -235,12 +235,31 @@ try:
             replaced.append((destination, backup))
             install_staged(staged_path, destination)
     except BaseException as error:
+        rollback_errors = []
         for destination, backup in reversed(replaced):
-            if backup is None:
-                destination.unlink(missing_ok=True)
-            else:
-                shutil.copyfile(backup, destination)
-        print(unchanged(f"publication failed ({error}) and was rolled back"), file=sys.stderr)
+            try:
+                if backup is None:
+                    if destination.exists() or destination.is_symlink():
+                        destination.unlink(missing_ok=True)
+                else:
+                    same = False
+                    try:
+                        if destination.is_file() and destination.read_bytes() == backup.read_bytes():
+                            same = True
+                    except OSError:
+                        same = False
+                    if not same:
+                        shutil.copyfile(backup, destination)
+            except Exception as rollback_error:
+                rollback_errors.append(f"{destination}: {rollback_error}")
+        if rollback_errors:
+            details = "; ".join(rollback_errors)
+            print(
+                f"refresh-dashboard-vendor: publication failed ({error}) and rollback left inconsistent state ({details})",
+                file=sys.stderr,
+            )
+        else:
+            print(unchanged(f"publication failed ({error}) and was rolled back"), file=sys.stderr)
         raise
 finally:
     shutil.rmtree(stage_root, ignore_errors=True)
