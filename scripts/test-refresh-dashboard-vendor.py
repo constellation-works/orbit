@@ -155,6 +155,12 @@ exec(compile(sys.stdin.read(), '<refresh-dashboard-vendor>', 'exec'))
         after = {path: path.read_bytes() for path in self.package.rglob("*") if path.is_file()}
         self.assertEqual(after, self.before)
 
+    def assert_refused_without_unchanged_suffix(self, result, message):
+        self.assert_refused(result)
+        self.assertIn("refresh-dashboard-vendor:", result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertNotIn("vendor blobs, manifest and lockfile are unchanged", result.stderr)
+
     def refreshed_lock(self):
         lock = json.loads((self.package / CHECKER.LOCKFILE_NAME).read_text())
         lock["packages"]["node_modules/dompurify"]["integrity"] = "sha512-fixture"
@@ -243,7 +249,9 @@ exec(compile(sys.stdin.read(), '<refresh-dashboard-vendor>', 'exec'))
         for name in ("package/../../../escaped", str(self.sentinel)):
             with self.subTest(name=name):
                 self.write_tarball([tarfile.TarInfo(name)])
-                self.assert_refused(self.refresh())
+                self.assert_refused_without_unchanged_suffix(
+                    self.refresh(), f"has unsafe member {name!r}"
+                )
 
     def test_links_and_special_members_are_refused(self):
         for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE):
@@ -253,11 +261,15 @@ exec(compile(sys.stdin.read(), '<refresh-dashboard-vendor>', 'exec'))
                 member.linkname = str(self.tmp)
                 follow = tarfile.TarInfo("package/link/escaped")
                 self.write_tarball([member, follow])
-                self.assert_refused(self.refresh())
+                self.assert_refused_without_unchanged_suffix(
+                    self.refresh(), "has unsupported member 'package/link'"
+                )
 
     def test_missing_asset_is_refused(self):
         self.write_tarball(include_assets=False)
-        self.assert_refused(self.refresh())
+        self.assert_refused_without_unchanged_suffix(
+            self.refresh(), f"is missing {self.assets[0]['npm_file']}"
+        )
 
     def test_safe_archive_refreshes_assets_without_extraction(self):
         self.write_tarball()
