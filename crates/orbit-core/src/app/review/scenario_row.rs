@@ -7,11 +7,10 @@
 //! The index is read from the candidate's Git tree, like [`CargoOwners`], and
 //! a row yields a home only when exactly one libtest in the workspace runs it.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
-
 use git2::{ObjectType, Repository, Tree};
 use orbit_types::workflow::{ReviewValidation, ValidationOutcome, ValidationRole};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::cargo_target::CargoOwners;
 use super::evidence::deferred_test;

@@ -1,13 +1,12 @@
 //! The state scheduler's side of the task-owned automation port
 //! [ORB-17924], [ORB-17943].
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskPilotState};
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::automation::members;

@@ -1,8 +1,7 @@
-use std::time::Duration;
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use super::super::query::{SpanError, parse_span};
 use super::super::{AgentFacts, AgentQuery, WindowBounds, WindowSpan};

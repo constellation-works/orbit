@@ -9,15 +9,13 @@
 //! port is the way in: `review` implements it on a runtime-backed adapter
 //! bound in `app::port`.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
-
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
 use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCrew};
 use orbit_types::workflow::automation::{AutomationState, SourcePage};
+use std::collections::BTreeSet;
 
 use crate::app::automation::source::Source;
 use crate::application::contracts::{CrewCandidate, CrewPoolDraw};

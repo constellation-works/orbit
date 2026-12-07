@@ -1,13 +1,14 @@
 //! Which claimed tasks a branch move made stale.
 
-use super::super::source::Source;
-use crate::OrbitRuntime;
-use crate::app::task;
 use orbit_automation::automation_error_to_orbit;
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::members::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
+
+use super::super::source::Source;
+use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Which of `task_ids` the branch made stale since `claim` froze its source,
 /// each with the reason; empty while every one is still fresh.

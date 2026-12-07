@@ -6,17 +6,16 @@
 //! It becomes a warning once `ui` tasks this host could otherwise start wait
 //! for it, so a single-host user's UI work never waits unexplained.
 
-use std::path::Path;
-
-use crate::OrbitRuntime;
-use crate::app::task;
 use orbit_common::Env;
 use orbit_exec::browser_kit::{KIT_HOME_RELATIVE, KitLayout, WORKER_ENV_NAMES};
 use orbit_types::task::BROWSER_KIT_INSTALL_COMMAND;
+use std::path::Path;
 
 use super::command::Probe;
 use super::host::BrowserKit;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::OrbitRuntime;
+use crate::app::task;
 
 pub(super) fn browser_kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> {
     let mut rows = kit_rows(probe);

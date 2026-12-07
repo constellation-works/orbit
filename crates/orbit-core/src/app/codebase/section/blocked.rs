@@ -1,6 +1,5 @@
-use super::*;
-
 use super::rollup::*;
+use super::*;
 
 /// Unclassified events the Blocked section names, most frequent first.
 const UNCLASSIFIED_EVENT_LIMIT: usize = 5;

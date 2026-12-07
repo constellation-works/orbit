@@ -1,7 +1,5 @@
 //! Reading the reviewer's reports into a judgement and checking the task meaning.
 
-use std::collections::BTreeMap;
-
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
@@ -11,14 +9,13 @@ use orbit_types::workflow::{
     RetainedObligation, ReviewAttempt, ReviewCertificate, ReviewReport, ReviewReportHistory,
     ReviewReportRevision, ReviewValidation, ReviewVerdict, ValidationRole,
 };
+use std::collections::BTreeMap;
 
+use super::super::context::GateContext;
+use super::Judgement;
 use crate::OrbitRuntime;
 use crate::app::review::automation_error;
 use crate::app::task;
-
-use super::super::context::GateContext;
-
-use super::Judgement;
 
 impl Judgement {
     /// Read the reports the reviewer persisted for this attempt on any of

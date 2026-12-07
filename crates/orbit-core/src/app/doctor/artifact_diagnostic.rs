@@ -1,12 +1,14 @@
 //! Diagnosis half of definition-artifact health: classify one managed
 //! catalog's files and collect load faults through the production loaders.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
+use orbit_automation::auto_tasks::settings::{
+    AutoTaskOverrides, AutoTaskSettings, load_settings_table,
+};
 use orbit_common::protocol::yaml::{parse_auto_task_yaml, parse_routine_yaml};
 use orbit_common::security::release::sha256_hex;
 use orbit_engine::activity_job::load_job_asset;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use super::activity_catalog::{
     ActivityCatalogFault, collect_activity_catalog_faults, read_confined_text,
@@ -26,9 +28,6 @@ use crate::app::routine::{ShippedShape, shipped_shape_of};
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetOutcome, ManagedAssetReconcileMode,
     load_managed_asset_manifest, reconcile_managed_assets_in_mode, resolve_confined_asset_path,
-};
-use orbit_automation::auto_tasks::settings::{
-    AutoTaskOverrides, AutoTaskSettings, load_settings_table,
 };
 
 struct LoadFault {

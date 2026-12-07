@@ -6,11 +6,10 @@
 //! second update should say so immediately, not queue behind a download and
 //! then apply a version the operator has since stopped wanting.
 
-use std::fs::{File, OpenOptions};
-use std::path::{Path, PathBuf};
-
 use fs2::FileExt;
 use orbit_common::OrbitError;
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
 
 /// Held for the duration of one update; released when dropped.
 #[derive(Debug)]

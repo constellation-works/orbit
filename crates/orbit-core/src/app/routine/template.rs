@@ -1,15 +1,13 @@
 //! Recognize and render shipped routine templates: which template family an
 //! on-disk routine is a lifecycle-only variant of, and the binding it renders.
 
-use std::fs;
-use std::path::Path;
-
+use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::RoutineDefinition;
-
-use orbit_automation::routines::loader::ROUTINES_DIR;
+use std::fs;
+use std::path::Path;
 
 use super::materialize::write_confined_routine;
 use super::seed::{

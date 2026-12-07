@@ -1,12 +1,6 @@
 //! Surface-specific list rows over the shared listing state. Profiles retain
 //! the published field presence and text policies without repeating them in adapters.
 
-use super::scheduler::open_auto_task_instances_from_tasks;
-use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
-use crate::app::task;
-use crate::application::contracts::ScheduleDisplayState;
-use crate::runtime::audit::run_logs::bounded_redacted_text;
-use crate::{OrbitRuntime, Task};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_config::SHIPPED_DEFAULT_AUTO_TASKS;
@@ -15,6 +9,13 @@ use orbit_types::workflow::{
     AutoTaskCursor, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy,
 };
 use serde_json::{Value, json};
+
+use super::scheduler::open_auto_task_instances_from_tasks;
+use super::{AutoTaskListingRow, AutoTaskSkip, ListedAutoTask};
+use crate::app::task;
+use crate::application::contracts::ScheduleDisplayState;
+use crate::runtime::audit::run_logs::bounded_redacted_text;
+use crate::{OrbitRuntime, Task};
 
 /// The existing list document contract of each caller. Profiles perform only
 /// the reads that caller already required; HTTP supplies its request-wide task scan.

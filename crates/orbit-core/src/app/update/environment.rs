@@ -1,11 +1,12 @@
 //! The installation, platform, and workspace an update runs against.
 
-use super::channel::InstallChannel;
-use super::source::ReleaseSource;
 use chrono::NaiveDate;
 use orbit_common::security::release::TrustedReleaseKey;
 use std::path::PathBuf;
 use std::time::Duration;
+
+use super::channel::InstallChannel;
+use super::source::ReleaseSource;
 
 /// The machine facts an update runs against.
 ///

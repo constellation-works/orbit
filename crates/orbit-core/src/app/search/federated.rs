@@ -20,15 +20,14 @@
 
 use orbit_common::OrbitError;
 
+use super::merge_round_robin;
+use super::model::{
+    GlobalSearchHit, GlobalSearchParams, GlobalSearchResponse, HitWorkspace, WorkspaceSearchReport,
+};
 use crate::OrbitRuntime;
 use crate::fan_out::fan_out;
 use crate::runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
-};
-
-use super::merge_round_robin;
-use super::model::{
-    GlobalSearchHit, GlobalSearchParams, GlobalSearchResponse, HitWorkspace, WorkspaceSearchReport,
 };
 
 /// How many registered checkouts one federated query will open.

@@ -57,6 +57,8 @@ use std::marker::PhantomData;
 use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
+#[cfg(not(feature = "test-support"))]
+use assignment::force_experiment_assignment;
 use lifecycle::{clone_experiment, delete_experiment, experiment_views};
 
 pub use super::tool_call::Input;
@@ -66,29 +68,27 @@ pub(crate) use distributed_port::DistributedPort;
 pub use enrollment::ExperimentProgress;
 pub(crate) use job_port::JobPort;
 pub use lifecycle::{ExperimentActor, ExperimentChange, ExperimentDefinitionInput};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use lifecycle::{
+    change_experiment, create_experiment, experiment_view, update_experiment,
+};
 pub(crate) use overlay::experiment_overlays_for_activity;
 pub use readout::ExperimentReadout;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use readout::experiment_readout;
 pub(crate) use tag_instruction_port::TagInstructionPort;
 pub(crate) use task_port::TaskPort;
 pub use view::{ExperimentArmView, ExperimentEventView, ExperimentView};
 
-#[cfg(not(feature = "test-support"))]
-use assignment::force_experiment_assignment;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use assignment::{force_experiment_assignment, task_experiments};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use lifecycle::{change_experiment, create_experiment, experiment_view, update_experiment};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use lifecycle::{
-    change_experiment, create_experiment, experiment_view, update_experiment,
-};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use readout::experiment_readout;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use readout::experiment_readout;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use record::{AssignmentMode, assign_experiments, write_experiment};

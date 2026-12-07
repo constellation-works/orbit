@@ -1,10 +1,5 @@
 //! Task/job adapters retain existing creation and evidence provenance boundaries.
 
-use crate::OrbitRuntime;
-use crate::app::automation::AutomationAutoTaskPort;
-use crate::app::automation::source::Source;
-use crate::app::task;
-use crate::runtime::run_input::recorded_task_ids;
 use chrono::{DateTime, Utc};
 use orbit_automation::{
     AutomationError, DeferredReason,
@@ -21,6 +16,12 @@ use orbit_types::workflow::automation::*;
 use orbit_types::workflow::{AutoTaskDefinition, JobRunState};
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
+
+use crate::OrbitRuntime;
+use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::source::Source;
+use crate::app::task;
+use crate::runtime::run_input::recorded_task_ids;
 
 /// [ORB-15186] Settlement reason for a review task that closed while its
 /// agent had persisted no execution summary of its own.

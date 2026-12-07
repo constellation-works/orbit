@@ -1,7 +1,5 @@
 //! The install and upgrade flow: resolve, check, stage, publish and record.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     PluginSourceRequest, PluginValidationPolicy, first_party_source, load_plugin_dir,
@@ -9,18 +7,7 @@ use orbit_tools::plugin::{
 };
 use orbit_types::plugin::{InstalledPlugin, PluginStatus, SemverRange, Version};
 use orbit_types::record::OrbitEvent;
-
-use crate::OrbitRuntime;
-use crate::runtime::plugin::build_witness::record_build_witness;
-use crate::runtime::plugin::grants::{
-    PageActionConsent, record_authorization, record_authorized_grants, verify_install_path,
-};
-use crate::runtime::plugin::host::projected_status;
-use crate::runtime::plugin::paths::plugin_install_path;
-
-use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
-use crate::app::plugin::lifecycle::{resolve_consented_programs, unrequested_grant_warnings};
-use crate::app::plugin::secret::{prune_undeclared_secrets, unset_secret_warnings};
+use std::path::Path;
 
 use super::permissions::{
     fs_compare_layout, fs_request_references_config, permission_diff, permission_widening_message,
@@ -29,6 +16,16 @@ use super::staging::{
     StagedInstall, copy_tree, lock_plugin_namespace, prune_namespace, refuse_in_repository_source,
 };
 use super::{PluginAddOptions, PluginInstallOutcome, PluginUpgradeOptions, PluginUpgradeResult};
+use crate::OrbitRuntime;
+use crate::app::plugin::inspect::{PluginSummary, summary_for_installed};
+use crate::app::plugin::lifecycle::{resolve_consented_programs, unrequested_grant_warnings};
+use crate::app::plugin::secret::{prune_undeclared_secrets, unset_secret_warnings};
+use crate::runtime::plugin::build_witness::record_build_witness;
+use crate::runtime::plugin::grants::{
+    PageActionConsent, record_authorization, record_authorized_grants, verify_install_path,
+};
+use crate::runtime::plugin::host::projected_status;
+use crate::runtime::plugin::paths::plugin_install_path;
 
 /// Where a digest came from when the operator passed one directly, named in
 /// the refusal an unpinned or mismatching archive produces.

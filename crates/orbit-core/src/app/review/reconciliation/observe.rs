@@ -2,8 +2,6 @@
 //! claim journal, the provider and the owner checkout every time it matters:
 //! at submission, before validation, before recording, and at completion.
 
-use std::collections::BTreeSet;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::git::run_git;
@@ -15,6 +13,7 @@ use orbit_types::workflow::{
     ReconciledExecution, ReconciledPullRequest, ReconciliationBinding, ReconciliationCommandSource,
     ReconciliationContract, ReviewReconciliation,
 };
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::review::crew::{configured_pool_members, pool_source};

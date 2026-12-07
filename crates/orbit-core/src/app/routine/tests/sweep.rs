@@ -1,5 +1,6 @@
 //! A workspace that uses up the tick budget cannot renew it for later phases.
 
+use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +9,6 @@ use super::super::RoutineMachineIdentity;
 use super::super::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use super::super::sweep::{SweepContext, SweepOptions, run_sweep_pass};
 use crate::{OrbitError, OrbitRuntime};
-use orbit_types::workspace::{Workspace, WorkspaceStatus};
 
 struct BlockedWorkspace(Vec<(Workspace, OrbitRuntime)>);
 

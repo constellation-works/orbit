@@ -1,9 +1,6 @@
 //! `orbit plugin enable`: record grant consent and apply what the plugin
 //! contributes.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_automation::auto_tasks::loader::AUTO_TASKS_DIR;
 use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
@@ -12,20 +9,21 @@ use orbit_tools::plugin::{
     LoadedPlugin, PluginProgramGrants, load_plugin_dir, resolve_program_with_link,
 };
 use orbit_types::plugin::{parse_stored_grants, resolve_grant_selection};
-
-use crate::OrbitRuntime;
-use crate::app::plugin::install;
-use crate::runtime::plugin::backend::plugin_backend;
-use crate::runtime::plugin::grants::{
-    PageActionConsent, recorded_program_grants, witnessed_program_grants,
-};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::super::inspect::PluginSummary;
 use super::super::seed::{PluginSeedOutcome, seed_plugin_definitions};
 use super::record::{installed_plugin, set_enabled, verified_install_path};
+use crate::OrbitRuntime;
+use crate::app::plugin::install;
 use crate::app::plugin::secret::unset_secret_warnings;
 use crate::app::plugin::skill::{PluginSkillLink, link_plugin_skills};
+use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::definitions::load_plugin_definitions;
+use crate::runtime::plugin::grants::{
+    PageActionConsent, recorded_program_grants, witnessed_program_grants,
+};
 
 /// What `orbit plugin enable` was asked to do beyond recording grants.
 #[derive(Debug, Clone, Default)]

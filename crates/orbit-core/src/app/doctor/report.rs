@@ -6,8 +6,6 @@
 //! probe here is read-only; repairs stay separate functions
 //! that only the `orbit doctor` repair flags run.
 
-use crate::OrbitRuntime;
-use crate::app::task;
 use orbit_common::Env;
 use orbit_config::{ConfigRoots, ResolvedConfig, canonical_crew_pool};
 use orbit_types::task::{HostOs, quoted_labels};
@@ -24,7 +22,9 @@ use super::script_grant::script_grant_rows;
 use super::standing_drain::standing_drain_row;
 use super::worker_containment::worker_containment_row;
 use super::{DoctorProbe, Host, WORKSPACE_PROBES, WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::OrbitRuntime;
 use crate::app::port::DoctorWorkspaceConvergence;
+use crate::app::task;
 
 /// The checks after the workspace ones, in report order.
 const REPORT_PROBES: &[DoctorProbe] = &[

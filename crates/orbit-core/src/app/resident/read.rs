@@ -1,7 +1,5 @@
 //! Runtime reads of resident mandates and their current state.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::record::Notice;
 use orbit_types::task::{DecisionRequestState, Task, TaskComment, TaskHistoryEntry};
@@ -10,6 +8,7 @@ use orbit_types::workflow::{
     ResidentCycleGrant, ResidentMandate, ResidentRight,
 };
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ResidentMandateState, ResidentRoutineStatusPort, ResidentView, control, cycle, due,

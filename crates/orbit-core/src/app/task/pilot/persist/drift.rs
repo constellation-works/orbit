@@ -3,11 +3,10 @@
 use orbit_types::task::Task;
 use orbit_types::workflow::automation::members::PreparationPolicy;
 
-use crate::OrbitRuntime;
-use crate::app::task::TaskAutomationPort;
-
 use super::super::apply::admission::{PreparedTaskSnapshot, ValidatedTask};
 use super::history::{MATERIAL_CHANGED_DETAIL, material_change_detail, status_only_fingerprint};
+use crate::OrbitRuntime;
+use crate::app::task::TaskAutomationPort;
 
 pub(super) fn task_snapshot_drift(
     runtime: &OrbitRuntime,

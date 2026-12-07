@@ -1,8 +1,7 @@
 use orbit_types::task::DecisionHistoryProjection;
 
-use crate::app::task::DecisionHistoryMatches;
-
 use super::GlobalSearchHit;
+use crate::app::task::DecisionHistoryMatches;
 
 /// Decision hits for `query`, newest first, and the notes a partial scan
 /// owes the caller.

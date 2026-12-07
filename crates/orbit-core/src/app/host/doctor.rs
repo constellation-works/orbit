@@ -1,13 +1,12 @@
 //! The `hosts` row of `orbit doctor`.
 
+use orbit_common::HostRegistryCode;
+use orbit_registry::hosts::{HostEntry, load_host_registry};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::app::doctor::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
-use orbit_common::HostRegistryCode;
-use orbit_registry::hosts::{HostEntry, load_host_registry};
-
 use super::{HostRow, Probe, in_parallel, replica_owners};
+use crate::app::doctor::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
 
 const CHECK: &str = "hosts";
 

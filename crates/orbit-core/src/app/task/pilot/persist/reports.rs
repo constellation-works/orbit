@@ -1,22 +1,20 @@
 //! Stale, superseded, task-outcome and failed-partition reports.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ContextCreationState, Task, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::app::task;
-use crate::app::task::TaskAutomationPort;
-use crate::app::task::legacy_decision;
-use crate::application::contracts::SUPERSEDED_BY_SOURCE;
+use std::collections::BTreeMap;
 
 use super::super::apply::admission::PreparedTaskSnapshot;
 use super::apply_task::{CONTEXT_CREATION_CHANGED, CONTEXT_CREATION_CHANGED_DETAIL};
 use super::drift::task_snapshot_drift;
 use super::history::{material_change_detail, status_only_fingerprint};
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::TaskAutomationPort;
+use crate::app::task::legacy_decision;
+use crate::application::contracts::SUPERSEDED_BY_SOURCE;
 
 pub(in super::super) fn stale_task(task_id: &str, reason: &str, detail: &str) -> Value {
     json!({

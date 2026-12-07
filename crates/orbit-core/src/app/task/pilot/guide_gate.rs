@@ -13,10 +13,9 @@
 //! words. Any other citation stays with the caller's portable-criterion
 //! refusal, so a platform mention alone never becomes an OS lock.
 
-use std::path::Path;
-
 use orbit_engine::DispatchError;
 use orbit_types::task::HostOs;
+use std::path::Path;
 
 use super::gate_source::{self, GateSource};
 use super::source::SourceSnapshot;

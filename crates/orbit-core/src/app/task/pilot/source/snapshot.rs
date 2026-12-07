@@ -1,20 +1,18 @@
 //! Landing-branch source snapshot for task-pilot prepare/apply.
 
+use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git, try_with_git_fetch_lock};
+use orbit_engine::DispatchError;
+use serde_json::{Value, json};
 use std::path::Path;
 #[cfg(all(test, unix))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git, try_with_git_fetch_lock};
-use orbit_engine::DispatchError;
-use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-
 use super::git::{
     FetchLockError, fetch_origin_branch, git, git_tree_path, has_origin_remote, is_commit_id,
     is_git_work_tree, publish_remote_tracking_ref, rev_parse_commit, tree_of,
 };
+use crate::OrbitRuntime;
 
 /// The prepared-checkpoint key that marks a run admitted under the
 /// observed-revision proof contract. Its results must carry the proof.

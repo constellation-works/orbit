@@ -1,7 +1,6 @@
-use std::collections::BTreeMap;
-
 use orbit_config::TaskTypeDefinition;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::performance::{
     self, Fleet, MIN_TIER_TASKS, TERMS, admitted_tags, compute_tallies, configured_type,

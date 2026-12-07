@@ -1,19 +1,17 @@
 //! Per-workspace `[plugin_enablement]` toggles.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_config::{ConfigScope, ConfigStore};
 use orbit_tools::plugin::load_plugin_dir;
 use orbit_types::plugin::{PluginDisabledLayer, PluginStatus};
-
-use crate::OrbitRuntime;
-use crate::runtime::plugin::host::projected_status;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::super::inspect::{PluginSummary, summary_for_installed};
 use super::enable::{PluginEnableResult, apply_enabled_contributions};
 use super::record::{installed_plugin, verified_install_path};
+use crate::OrbitRuntime;
+use crate::runtime::plugin::host::projected_status;
 
 /// Switch a host-enabled plugin back on in this workspace only: seed this
 /// workspace's routines and auto-tasks, then write its `[plugin_enablement]`

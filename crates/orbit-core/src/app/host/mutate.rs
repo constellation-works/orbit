@@ -1,13 +1,12 @@
 //! Host registry mutations.
 
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_common::security::child_env::os_login_name;
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, ResolvedHost, load_host_registry, validate_ssh_target};
 use orbit_types::identity::{HostOffline, validate_machine_name};
 use serde::Serialize;
+use std::path::Path;
 
 use super::{
     HostDependents, HostRow, Ports, ProbedHost, entry_row, host_dependents, local_binary_version,

@@ -1,11 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, TaskComplexity, TaskStatus, is_no_diff_expected,
 };
 use orbit_types::workflow::ReviewVerdict;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::invocations::AgentInvocationFacts;
 use super::launches::AgentLaunchFacts;

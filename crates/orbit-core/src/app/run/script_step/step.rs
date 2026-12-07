@@ -25,8 +25,6 @@
 //! the recorded argv before any of them leaves this host boundary, so the
 //! audit record, `orbit run show` and `orbit script history` never hold it.
 
-use std::path::{Path, PathBuf};
-
 use orbit_engine::activity_job::{ScriptSnapshot, load_script_snapshot, render_script_args};
 use orbit_engine::{ScriptStepRan, ScriptStepRequest, ScriptStepRun};
 use orbit_exec::{ScriptRootAccess, ScriptSandboxInput, ScriptSandboxNetwork};
@@ -34,15 +32,15 @@ use orbit_types::workflow::activity_job::{
     ScriptExecutionRecord, ScriptGrant, ScriptHostRole, ScriptNetwork, script_refusal,
 };
 use serde_json::Value;
-
-use super::input::{ScriptInputSources, admit_script_inputs};
-use super::output::keep_declared_outputs;
-use crate::OrbitRuntime;
-use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
+use std::path::{Path, PathBuf};
 
 use super::execution::{
     RunPlan, ScriptScratch, run_in_scratch, script_launcher_env, script_passed_env,
 };
+use super::input::{ScriptInputSources, admit_script_inputs};
+use super::output::keep_declared_outputs;
+use crate::OrbitRuntime;
+use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
 
 /// Why `machine.worker_containment = strict` refuses a script step on macOS.
 const MACOS_STRICT_REFUSAL: &str = "machine.worker_containment is strict, and macOS gives a \

@@ -1,8 +1,5 @@
 //! `orbit plugin doctor` and its drift and seed checks.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_automation::auto_tasks::loader::AUTO_TASKS_DIR;
 use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
@@ -13,9 +10,10 @@ use orbit_types::plugin::{
     PluginBuildRecord, PluginDisabledLayer, PluginStatus, SemverRange, Version,
     format_plugin_build_argv, parse_archive_digest, remote_archive_source,
 };
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::summary::{PluginSummary, list_plugins_with_pins, pinned_names};
-
 use crate::OrbitRuntime;
 use crate::app::plugin::lifecycle::build_pin_drift;
 use crate::runtime::plugin::backend::plugin_backend;

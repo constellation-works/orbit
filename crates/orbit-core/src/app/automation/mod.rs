@@ -135,18 +135,18 @@ pub use condition::{
     ConditionChainLink, ConditionEnablePreview, ConditionFireView, ConditionListing,
     ConditionStallCleared, ConditionStatus,
 };
-pub use explain::{AutomationExplain, ConditionExplain, JobStepsExplain, explain_automation};
-pub use pins::AttemptPinCleanup;
-pub use projection::automation_summary;
-
 #[cfg(not(feature = "test-support"))]
 pub(crate) use evaluation::evaluate_auto_task;
+pub use explain::{AutomationExplain, ConditionExplain, JobStepsExplain, explain_automation};
+pub use pins::AttemptPinCleanup;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use pins::release_unreferenced_attempt_pins;
+pub use projection::automation_summary;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use reset::reset_auto_task;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use stall::stalled_consumers;
+
 // Fixture re-exports: what integration fixtures drive directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

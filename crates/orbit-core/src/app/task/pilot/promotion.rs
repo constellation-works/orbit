@@ -7,9 +7,6 @@
 //! honour the filer's `no-auto-approve` opt-out. Reading and validating those
 //! findings lives here once so the two modes cannot drift.
 
-use std::cell::Cell;
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_store::RegisteredTaskResolution;
@@ -19,6 +16,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::DrainHoldFinding;
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};

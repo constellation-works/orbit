@@ -28,5 +28,4 @@ pub(in crate::app::agent) use model::{
 };
 pub(crate) use review::review_gate_verdicts;
 pub(in crate::app::agent) use review::review_settlement_facts;
-
 pub(in crate::app::agent) use scan::scan;

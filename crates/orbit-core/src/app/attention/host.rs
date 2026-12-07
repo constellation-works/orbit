@@ -5,14 +5,15 @@
 //! of the failing rows. Registered hosts' reachability, version and protocol
 //! are judged by the federated aggregator, which probes them on every call.
 
-use super::source::attention_reason;
-use crate::OrbitRuntime;
 use orbit_common::{OrbitError, governance::attention::cursor};
 use orbit_types::tool::{
     AttentionHealthCheck, AttentionHost, AttentionItem, AttentionKind, AttentionNext,
     AttentionSeverity, AttentionWorkspace,
 };
 use serde_json::json;
+
+use super::source::attention_reason;
+use crate::OrbitRuntime;
 
 /// Checks kept in `detail.checks`; the fingerprint still covers every row.
 const DETAIL_CHECK_CAP: usize = 32;

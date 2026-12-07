@@ -1,7 +1,6 @@
+use super::*;
 use crate::app::task;
 use crate::app::task::EpisodeDisposition;
-
-use super::*;
 
 pub(super) struct UnpublishedBundleScan {
     stubs: Vec<PathBuf>,

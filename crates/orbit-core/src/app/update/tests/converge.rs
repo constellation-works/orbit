@@ -1,14 +1,13 @@
 //! Deterministic deadline faults at the probe boundary, where inherited pipes
 //! must finish even after the probe leader exits (test-strategy fault injection).
 
+use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
+use orbit_common::test_env::{wait_until, with_supervision_clock};
 use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
-use orbit_common::test_env::{wait_until, with_supervision_clock};
 
 use crate::app::update::converge::{
     DEFAULT_PROBE_TIMEOUT, probe_version, require_admission_contract,

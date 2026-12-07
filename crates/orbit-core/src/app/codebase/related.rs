@@ -1,9 +1,9 @@
 //! One-file co-change, reservation overlap and undeclared landed partners.
-use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_common::OrbitError;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::fact::{CodebaseFacts, TaskFacts};
 use super::section::{Params, rate_fields};

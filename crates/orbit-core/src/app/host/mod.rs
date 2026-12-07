@@ -38,12 +38,13 @@ mod list;
 
 mod mutate;
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_registry::hosts::HostEntry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+use dependent::{host_dependents, replica_owners};
 
 pub use dashboard::{DashboardHostEdit, dashboard_edit};
 pub use dependent::dependents_of;
@@ -54,9 +55,6 @@ pub use list::{
 pub use mutate::{
     HostChange, HostChangeEntry, add_host, remove_host, rename_host, set_host_offline,
 };
-
-use dependent::{host_dependents, replica_owners};
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::composition::{
     captured_env, compiled_compatibility, composition_env, host_resource_monitor,

@@ -1,16 +1,14 @@
 //! Applied assessment receipts, history summaries and material-change detail.
 
-use std::collections::BTreeSet;
-
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::OrbitRuntime;
-use crate::app::task::{TaskAutomationPort, legacy_decision};
+use std::collections::BTreeSet;
 
 use super::super::apply::admission::PreparedTaskSnapshot;
+use crate::OrbitRuntime;
+use crate::app::task::{TaskAutomationPort, legacy_decision};
 
 pub(super) const MATERIAL_CHANGED_DETAIL: &str =
     "task meaning or dependency evidence changed after preparation";

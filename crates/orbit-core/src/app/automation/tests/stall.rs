@@ -3,11 +3,6 @@
 //! The miss hook is the deterministic interleaving seam: both reporters pass
 //! the preliminary lookup, and the store is still empty, before either insert.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
-
-use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use chrono::{TimeZone, Utc};
 use orbit_automation::delivery::stall::StallReport;
 use orbit_common::OrbitError;
@@ -18,9 +13,13 @@ use orbit_store::contract::{
 use orbit_types::record::{FrictionDedupeKey, FrictionStatus};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::automation::recovery::HistoryDivergence;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use super::super::stall::{self, dedupe_miss_hook};
 use crate::OrbitRuntime;
+use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 
 struct ClearHook;
 

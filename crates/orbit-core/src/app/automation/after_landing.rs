@@ -9,15 +9,17 @@
 //! batch is due; `orbit doctor` fails on anything less than healthy and the
 //! review read views print the same line.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
+use orbit_types::task::TaskOsRequirement;
+use orbit_types::workflow::ReviewCrewPoolMember;
+use orbit_types::workflow::automation::recovery::{CrewOsHold, ModelRefusedCrew, OsExcludedCrew};
 use orbit_types::workflow::automation::{
     AutomationState, BatchAttempt, CoverageClass, Delivery, DeliveryTrigger,
 };
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 use super::{AutomationReviewPort, inspect};
 use crate::OrbitRuntime;
@@ -25,9 +27,6 @@ use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
 use crate::app::task;
 use crate::unit::crew_pool::seeded_crew_ticket;
-use orbit_types::task::TaskOsRequirement;
-use orbit_types::workflow::ReviewCrewPoolMember;
-use orbit_types::workflow::automation::recovery::{CrewOsHold, ModelRefusedCrew, OsExcludedCrew};
 
 /// The auto-task definition after-landing review runs through.
 pub(crate) const AFTER_LANDING_CONSUMER: &str = "delivery-code-review";

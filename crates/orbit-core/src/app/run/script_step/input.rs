@@ -11,11 +11,6 @@
 //! [`SCRIPT_INPUT_TREE_DOMAIN`] over every entry's relative path, kind and
 //! content. The digest is taken at admission; the bind is made at spawn.
 
-use std::ffi::OsStr;
-use std::fs::{File, OpenOptions};
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_engine::activity_job::render_script_args;
 use orbit_exec::{ScriptSandboxInput, script_input_conflict};
 use orbit_types::workflow::activity_job::{
@@ -23,6 +18,10 @@ use orbit_types::workflow::activity_job::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
 

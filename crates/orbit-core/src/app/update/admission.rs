@@ -1,14 +1,13 @@
 //! Generation admission: which authorities an update locks, and pinning the
 //! candidate in each.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::generation::{
     CandidateAdmission, CompatibilityIdentity, CurrentAdmission, FenceRefusal, GENERATION_CONTRACT,
     GenerationGuard, GenerationUpdate, HandoverCandidate, InstalledGeneration, ParticipantRecord,
     authority_root,
 };
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 type ObservationHook = Box<dyn FnMut(&Path)>;

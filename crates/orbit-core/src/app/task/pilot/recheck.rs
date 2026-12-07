@@ -26,14 +26,13 @@
 //! proofs and atomic write of a full one; only the merge of kept fields is
 //! added in front of them.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::run_git;
 use orbit_types::task::{DECISION_ANSWERED_EVENT, Task, TaskHistoryEntry};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::admission::OPERATOR_TOOL_CLASSIFICATIONS;
 use super::note::{NOTES, NOTES_DROPPED};

@@ -1,14 +1,15 @@
 //! Run detail JSON and supplementary audit projections.
 
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
 use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RecordedJobRun,
     display_steps_with_agent_execution_to_json, project_job_run, run_display_steps,
 };
 use crate::runtime::audit::run::{RunAuditView, RunProviderProcess};
 use crate::{JobRun, NotFoundKind, OrbitError, OrbitRuntime};
-use serde_json::{Value, json};
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 
 /// One lazy scan of a run's audit trail, shared by the steps and
 /// provider-process halves of a single run-detail response.

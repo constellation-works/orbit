@@ -1,18 +1,14 @@
-use crate::app::resident;
-use crate::app::task;
-use crate::unit::landing;
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Instant;
-
 use chrono::Utc;
 use orbit_automation::routines::sweep::run_sweep_core;
 use orbit_clock::TICK_DEADLINE;
 use orbit_common::OrbitError;
 use orbit_common::observability::log_rotation::{self, LogRotationConfig};
 use orbit_store::Store;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
 
 use super::super::RoutineMachineIdentity;
 use super::super::loader::{
@@ -27,9 +23,12 @@ use super::{
 use crate::app::auto_task::SchedulerOptions;
 use crate::app::auto_task::run_auto_task_scheduler_with_cache;
 use crate::app::automation::SourceCache;
+use crate::app::resident;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
+use crate::app::task;
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
+use crate::unit::landing;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// What one sweep pass reads, and the clock and host probe it judges due work

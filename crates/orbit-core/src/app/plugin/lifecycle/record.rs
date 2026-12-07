@@ -1,15 +1,16 @@
 //! The installed row every lifecycle verb reads and writes: lookup, install
 //! path verification and the host enable flag.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{PluginProgramGrants, load_plugin_dir};
 use orbit_types::plugin::{
     InstalledPlugin, PluginDisabledLayer, PluginStatus, parse_stored_grants,
 };
 use orbit_types::record::OrbitEvent;
+use std::path::{Path, PathBuf};
 
+use super::super::inspect::{PluginSummary, show_plugin, summary_for_installed};
+use super::workspace::workspace_plugin_toggles;
 use crate::OrbitRuntime;
 use crate::runtime::plugin::grants::{
     PageActionConsent, record_authorization, recorded_page_actions, recorded_program_grants,
@@ -17,9 +18,6 @@ use crate::runtime::plugin::grants::{
 };
 use crate::runtime::plugin::host::projected_status;
 use crate::runtime::plugin::paths::read_pin_file;
-
-use super::super::inspect::{PluginSummary, show_plugin, summary_for_installed};
-use super::workspace::workspace_plugin_toggles;
 
 /// The installed tree a lifecycle verb may read from or delete, or the
 /// operator-facing refusal that says why it may not.

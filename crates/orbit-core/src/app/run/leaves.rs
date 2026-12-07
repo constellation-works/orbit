@@ -8,15 +8,16 @@
 //! place. It is additive: the drain's state and every existing field are
 //! unchanged.
 
-use crate::app::run::{job_run_task_ids, run_error_step};
-use crate::app::task;
-use crate::{JobRun, OrbitRuntime};
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, DrainCapacity, DrainWaitingTask, JobRunState,
     PipelineState, ResourceThrottle,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+use crate::app::run::{job_run_task_ids, run_error_step};
+use crate::app::task;
+use crate::{JobRun, OrbitRuntime};
 
 /// The coordinator job whose leaves this summarizes.
 const DRAIN_JOB: &str = "workspace_auto_pipeline";

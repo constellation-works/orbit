@@ -7,9 +7,8 @@
 //!
 //! Read-only and informational: it reports, and nothing acts on it.
 
-use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork, OrbitRuntime};
-
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::{IDLE_WITH_WORK_DAYS, IdleWithWork, OrbitRuntime};
 
 const CHECK: &str = "standing-drain";
 

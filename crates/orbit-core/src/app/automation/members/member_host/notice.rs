@@ -1,7 +1,5 @@
 //! The `notice_standing` consumer: one member per standing fleet notice.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::members::{MemberAdmission, MemberHost, MemberOutcome, MemberPage};
@@ -10,6 +8,7 @@ use orbit_types::workflow::automation::members::{
     MAX_BATCH_SIZE, MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, bundle_crew,
 };
 use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::automation::AutomationNoticePort;
 use crate::app::automation::members::Host;

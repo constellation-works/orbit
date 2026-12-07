@@ -1,6 +1,5 @@
-use super::*;
-
 use super::rollup::*;
+use super::*;
 
 #[derive(Default)]
 pub(in crate::app::codebase) struct LockRow {

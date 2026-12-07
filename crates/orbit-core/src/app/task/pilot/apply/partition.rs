@@ -4,10 +4,9 @@
 //! partition mutates none of its tasks, but it cannot discard an unrelated
 //! partition whose agent result and prepared snapshot are still current.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_engine::DispatchError;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::PILOT_NORMALIZATIONS;
 use super::super::persist::{failed_partition, task_outcome};

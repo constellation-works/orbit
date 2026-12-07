@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
-
 use orbit_automation::AutomationError;
 use orbit_automation::members::MemberOutcome;
 use orbit_types::workflow::automation::members::{MemberAttempt, MemberBatchEvidence};
 use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, is_git_object_link_escape_held};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::super::{Host, stale_tasks};
 use super::pilot_steps::{PilotStep, PilotSteps, checkpoint, is_apply_output, member_evidence};

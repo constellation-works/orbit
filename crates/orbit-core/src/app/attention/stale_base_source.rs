@@ -1,8 +1,5 @@
 //! Read-only observation of owner-base setup refusals.
 
-use super::source::{
-    AttentionCandidates, AttentionSourceContext, attention_reason, workspace_degraded,
-};
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
@@ -16,6 +13,10 @@ use orbit_types::workflow::{
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::time::Instant;
+
+use super::source::{
+    AttentionCandidates, AttentionSourceContext, attention_reason, workspace_degraded,
+};
 
 const KIND: AttentionKind = AttentionKind::DeliveryStaleBase;
 

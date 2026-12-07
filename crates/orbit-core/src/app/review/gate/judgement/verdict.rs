@@ -1,7 +1,5 @@
 //! Reconciling the verdict with external evidence and validation.
 
-use std::collections::BTreeMap;
-
 use orbit_automation::review::{
     ValidationDefect, mutation_targets, repaired_paths, validation_evidence,
 };
@@ -11,15 +9,15 @@ use orbit_types::workflow::{
     CommitIdentity, FindingDisposition, ReviewEvidenceRequirement, ReviewExternalEvidence,
     ReviewVerdict, ValidationOutcome, ValidationRole,
 };
+use std::collections::BTreeMap;
 
+use super::{Judgement, SettlementInputs};
 use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{
     covers_deferral, unreconciled_library_deferrals, unreconciled_opaque_deferrals,
 };
 use crate::app::review::unreconciled_scenario_deferrals;
-
-use super::{Judgement, SettlementInputs};
 
 impl Judgement {
     /// Whether the report is otherwise evidence-only: with every check the

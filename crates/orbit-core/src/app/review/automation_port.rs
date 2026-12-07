@@ -1,14 +1,12 @@
 //! Review's side of the automation-owned port [ORB-17939].
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
-
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
 use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCrew};
 use orbit_types::workflow::automation::{AutomationState, SourcePage};
+use std::collections::BTreeSet;
 
 use super::coverage::exclusions;
 use super::crew::configured_pool_members;

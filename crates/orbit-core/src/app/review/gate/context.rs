@@ -1,8 +1,5 @@
 //! Inputs both gate steps share: the admitted run, its tasks and their digests.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
 use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
 use orbit_common::OrbitError;
 use orbit_engine::BaseSyncMode;
@@ -12,6 +9,8 @@ use orbit_types::workflow::{
     ReviewGateNotApplicable, ReviewTiming,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use crate::OrbitRuntime;
 use crate::app::automation::source::Source;

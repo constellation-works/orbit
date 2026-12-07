@@ -5,10 +5,9 @@
 //! which sits above `task`, and re-exports the classifier for `codebase` and
 //! `agents` consumers.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{ClaimSettlementKind, ExecutionClaimPhase};
+use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::unit::distributed::LeafSettlement;

@@ -1,7 +1,5 @@
 //! Task-level adapters over the existing authoritative predicates.
-use crate::OrbitRuntime;
-use crate::app::resident;
-use crate::app::task;
+
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
@@ -17,6 +15,9 @@ use serde_json::json;
 use super::source::{
     SharedOpenTasks, Subject, attention_reason, attention_task, finalize_attention_item,
 };
+use crate::OrbitRuntime;
+use crate::app::resident;
+use crate::app::task;
 
 fn notice_attention_severity(notice: &Notice, now: DateTime<Utc>) -> AttentionSeverity {
     use AttentionSeverity as S;

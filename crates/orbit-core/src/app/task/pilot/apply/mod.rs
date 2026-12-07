@@ -20,17 +20,16 @@ mod task;
 mod unresolved;
 mod write;
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use orbit_types::workflow::{ActivityCrewDraw, PilotNoteInstruction};
 use serde_json::Value;
-
-use crate::OrbitRuntime;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::source::SourceSnapshot;
+use crate::OrbitRuntime;
 use admission::PromotionAuthority;
+
 pub(crate) use batch::apply;
 
 /// The outcome of a task whose valid assessment a lower-effort `@auto`

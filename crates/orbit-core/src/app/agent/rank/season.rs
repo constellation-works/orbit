@@ -3,14 +3,13 @@
 //! newest season calibrated under the current measure definition, and
 //! records which one it used.
 
-use std::io::Read as _;
-use std::path::PathBuf;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::io::Read as _;
+use std::path::PathBuf;
 
 use super::measures::{MEASURE_COUNT, MEASURES};
 use crate::OrbitRuntime;

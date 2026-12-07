@@ -10,9 +10,6 @@
 //! the exported `run_update` reaches is tested from the CLI crate's
 //! `tests/process/update/flow.rs`, against its own copy of this fixture.
 
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-
 use chrono::NaiveDate;
 use orbit_common::OrbitError;
 use orbit_common::security::release::{
@@ -23,6 +20,8 @@ use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer};
 use sha2::Sha256;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::app::update::channel::InstallChannel;

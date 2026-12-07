@@ -7,15 +7,15 @@
 //! for the next drain pass, the run ends without dispatching a child, and the
 //! deferral names the blocking tasks and any execution claim holding them.
 
-use std::collections::BTreeSet;
-
 use orbit_engine::DispatchError;
 use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
 use orbit_tools::ToolContext;
 use orbit_types::telemetry::AuditEventStatus;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
+use super::reservation::{context_conflict_check, dependency_admission_for_input};
 use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;
 use crate::application::contracts::ToolInvocationPort;
@@ -23,8 +23,6 @@ use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
 use crate::runtime::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
-
-use super::reservation::{context_conflict_check, dependency_admission_for_input};
 
 /// Parsed once where the rendered step input enters the dispatcher.
 #[derive(Deserialize)]

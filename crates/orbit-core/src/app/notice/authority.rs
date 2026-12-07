@@ -5,7 +5,6 @@
 //! same trust task filing extends), so the rights it unlocks are the ones a
 //! mistaken unmanaged session could use without lasting harm.
 
-use crate::app::task;
 use chrono::Duration;
 use orbit_common::{NotFoundKind, NoticeRefusalCode, OrbitError};
 use orbit_tools::ActivityBinding;
@@ -19,6 +18,7 @@ use orbit_types::workflow::{JobRun, RESIDENT_CYCLE_JOB, RESIDENT_TAG};
 use super::limit as limits;
 use super::resident_port::NoticeResidentPort;
 use crate::OrbitRuntime;
+use crate::app::task;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::run_input::carried_task_ids;
 

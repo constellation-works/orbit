@@ -23,14 +23,13 @@
 //! when a kept link names a site under it) and the crew and complexity
 //! rates.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_config::RegressionLayerDefinition;
 use orbit_types::task::{
     RegressionClassification, RegressionEscape, RegressionNature, Task, TaskOrigin,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::fact::{Anchor, CodebaseFacts, TaskFacts, actor_kind};
 use super::section::{Params, Tally, rate_fields};

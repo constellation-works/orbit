@@ -1,8 +1,7 @@
 //! Completed external analysis and deterministic findings-transition interleavings.
 
-use std::cell::RefCell;
-
 use orbit_types::workflow::{ReviewEvidenceFinding, ReviewEvidenceHold};
+use std::cell::RefCell;
 
 use super::{EvidenceRun, FulfilmentRefusal};
 

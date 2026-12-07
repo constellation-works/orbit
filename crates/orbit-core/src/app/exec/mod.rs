@@ -13,6 +13,10 @@ mod caller;
 
 mod operation;
 
+use serde_json::Value;
+
+use crate::{Core, Error};
+
 pub use admit::dashboard_authorize;
 pub(crate) use admit::require;
 pub use audit::record_audit_event;
@@ -26,10 +30,6 @@ pub(crate) use caller::Caller;
 pub use caller::Session;
 pub use operation::DashboardOrigin;
 pub(crate) use operation::Operation;
-
-use serde_json::Value;
-
-use crate::{Core, Error};
 
 /// What an app supplies to the chokepoint: its types, the operation a command
 /// performs, and how to run it.

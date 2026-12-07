@@ -7,8 +7,6 @@
 //! mutating source never reaches an installed plugin), and a read here
 //! executes only a tool a panel names, with no caller-supplied input.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::LoadedPlugin;
 use orbit_types::plugin::{
@@ -17,6 +15,7 @@ use orbit_types::plugin::{
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 use crate::application::contracts::ToolInvocationPort;

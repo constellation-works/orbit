@@ -1,4 +1,8 @@
 //! Admission under the apply authority and atomic writes of validated tasks.
+
+use orbit_types::task::{Task, TaskStatus};
+use serde_json::Value;
+
 use super::super::drain_promotion;
 use super::super::persist::{
     ApplyTaskOutcome, apply_task, operation_was_applied, record_applied_assessment, stale_task,
@@ -12,8 +16,6 @@ use super::task::{Settled, refused};
 use super::{Applied, ApplyContext, invalid_finding};
 use crate::app::task;
 use crate::app::task::{CiSweepAdmission, CiSweepAdmissionRequest, TaskSweepFilingPort};
-use orbit_types::task::{Task, TaskStatus};
-use serde_json::Value;
 
 /// The promotion decision the apply's authority makes for this task.
 fn admit(

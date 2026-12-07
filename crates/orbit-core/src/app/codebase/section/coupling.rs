@@ -1,6 +1,5 @@
-use super::*;
-
 use super::rollup::*;
+use super::*;
 
 /// One ranked pair: its paths, the reservations holding both (the
 /// numerator), how many held either, and how many held each path.

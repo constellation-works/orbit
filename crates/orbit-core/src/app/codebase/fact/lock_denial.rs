@@ -1,9 +1,8 @@
 //! Lock-denial extraction and stable requester identities.
 
-use std::collections::BTreeMap;
-
 use orbit_store::contract::TaskLockDenialRecord;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::scan::LockDenial;
 use super::types::Anchor;

@@ -1,12 +1,11 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::TaskListFilter;
 
-use crate::OrbitRuntime;
-use crate::app::task;
-
 use super::candidate::BranchContext;
 use super::filter::{SearchStatusFilters, resolve_decision_states};
 use super::{GlobalSearchParams, GlobalSearchResponse, merge_round_robin, whitespace_query_note};
+use crate::OrbitRuntime;
+use crate::app::task;
 
 /// Rebuild the lexical task corpus, including previously unindexed tasks.
 ///

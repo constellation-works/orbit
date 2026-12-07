@@ -34,15 +34,14 @@
 //! Recording is telemetry: a failed read skips a sample and a failed write
 //! loses a row, and neither touches the run.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread::{self, JoinHandle};
-
 use chrono::{DateTime, DurationRound, TimeDelta, Utc};
 use orbit_store::Store;
 use orbit_store::contract::{HostResourceMinute, RunResourceMinute};
 use orbit_types::workflow::JobRun;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
 
 use super::super::scope::ScopeUsage;
 use super::tree::TreeSampler;

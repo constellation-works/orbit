@@ -29,9 +29,8 @@ mod web_ui;
 #[cfg(test)]
 mod tests;
 
+pub use host::{NODE_FIX, find_in_path_value};
 pub use install::{InstallOptions, InstallReport, LibraryOutcome, install};
 pub use status::{KitProblem, KitStatus, kit_status, remove};
 pub use verify::{VerifyReport, verify};
 pub use web_ui::web_ui_marker;
-
-pub use host::{NODE_FIX, find_in_path_value};

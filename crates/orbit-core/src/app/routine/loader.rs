@@ -1,11 +1,5 @@
 //! Core assembly for routine sources and target catalog resolution.
 
-use super::template::sync_retires_routine;
-use crate::OrbitRuntime;
-pub use orbit_automation::routines::loader::{
-    LoadedRoutine, RetiredRoutine, RoutineCatalogLookup, RoutineCollection, RoutineLoadError,
-    RoutineSource,
-};
 use orbit_automation::routines::loader::{
     ROUTINES_DIR, manual_retirement_advice, retired_routine_job_reason, retired_routine_reason,
     retired_trigger_reason,
@@ -15,6 +9,14 @@ use orbit_types::workflow::RoutineDefinition;
 use orbit_types::workspace::Workspace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use super::template::sync_retires_routine;
+use crate::OrbitRuntime;
+
+pub use orbit_automation::routines::loader::{
+    LoadedRoutine, RetiredRoutine, RoutineCatalogLookup, RoutineCollection, RoutineLoadError,
+    RoutineSource,
+};
 
 /// Worktree GC, the replica-local job that reclaims this host's run worktrees
 /// [ORB-14173].

@@ -1,7 +1,6 @@
-use super::*;
-
 use super::super::edit_contract::{RoutineEditOutcome, RoutineEditRefusal};
 use super::super::guarded_edit::guarded_routine_edit;
+use super::*;
 
 /// The two operator actions on a tripped routine's circuit breaker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

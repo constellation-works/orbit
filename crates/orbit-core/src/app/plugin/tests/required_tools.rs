@@ -1,10 +1,11 @@
+use orbit_engine::Recovery;
+
 use super::fixture::{PluginFixture, PluginSpecFixture, enter_isolated_child};
 use crate::OrbitRuntime;
 use crate::app::plugin::{PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin};
 use crate::app::task;
 use crate::app::task::TaskAddParams;
 use crate::application::contracts::EngineHostPort;
-use orbit_engine::Recovery;
 
 #[test]
 fn filing_requires_plugin_tools_an_agent_can_call() {

@@ -8,9 +8,6 @@
 //! workspace sync` leave it absent. `restore` is the one way back for a
 //! shipped default: it writes the shipped content and clears the opt-out.
 
-use std::fmt;
-use std::path::PathBuf;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
@@ -21,7 +18,14 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{AutoTaskCursor, AutoTaskDefinition};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::fmt;
+use std::path::PathBuf;
 
+use super::loader::{auto_tasks_dir, definition_path};
+use super::scheduler::open_auto_task_instances;
+use super::setting::AUTO_TASK_ASSET_KIND as ASSET_KIND;
+use super::state::cursor_state_path;
+use super::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
 use crate::OrbitRuntime;
 use crate::app::automation::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
@@ -32,12 +36,6 @@ use crate::runtime::audit::system::{
 use crate::unit::managed_asset::{
     ManagedAssetLayout, ManagedAssetOptOut, record_managed_asset_opt_out, restore_managed_asset,
 };
-
-use super::loader::{auto_tasks_dir, definition_path};
-use super::scheduler::open_auto_task_instances;
-use super::setting::AUTO_TASK_ASSET_KIND as ASSET_KIND;
-use super::state::cursor_state_path;
-use super::{DEFAULT_AUTO_TASK_FILES, render_default_auto_task};
 
 /// Reset reason recorded for a delivery consumer when the delete gave none.
 const DEFAULT_DELETE_REASON: &str = "auto-task definition deleted";

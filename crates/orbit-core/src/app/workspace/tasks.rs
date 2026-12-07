@@ -8,11 +8,10 @@
 //! coordinated read. The selected rows share one hydration deadline across
 //! sections. Completion order does not affect page order or the cursor.
 
+use orbit_common::OrbitError;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
 
 use super::{
     AggregateCursorAnchor, AggregateTaskPage, AggregateTaskPages, AggregateTaskRequest,

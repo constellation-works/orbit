@@ -1,16 +1,14 @@
 //! `orbit plugin validate`.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     PLUGIN_TIMEOUT_CEILING_MS, PluginValidationPolicy, load_plugin_dir, manifest_refusal,
     refuse_covering_fs_write_roots, resolve_plugin_root, validate_loaded_plugin,
 };
 use orbit_types::plugin::{PluginSandbox, plugin_tool_name};
+use std::path::Path;
 
 use super::profile::{PluginRenderedProfile, render_backend_profile};
-
 use crate::OrbitRuntime;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_section;

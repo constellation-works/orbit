@@ -8,16 +8,14 @@
 //! minimum support. A row none of whose units is judged yet has no score
 //! and no rank, and stays out of the fleet average.
 
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
-
-use crate::application::statistics::{SplitMix64, percentile};
-
 use super::AgentRole;
 use super::fact::TaskFacts;
+use crate::application::statistics::{SplitMix64, percentile};
 
 /// Units of fleet-average evidence a row's score is blended with:
 /// `score = min(raw, (units × raw + K × fleet_average) ÷ (units + K))`.
