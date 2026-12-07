@@ -1,8 +1,9 @@
 use clap::{Args, Subcommand, ValueEnum};
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV;
-use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs};
+use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs, StdioExit};
 use orbit_types::tool::{McpRole, McpToolset, McpToolsetSelection};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -136,6 +137,7 @@ impl ServeArgs {
         root_override: Option<&Path>,
         env: &Env,
         resolved: &Resolved,
+        generation: &mut Option<GenerationGuard>,
     ) -> CommandOut {
         if matches!(self.mode, Some(ServeMode::Remote))
             && (root_override.is_some()
@@ -161,7 +163,7 @@ impl ServeArgs {
                 "managed workers require an agent session with preserved invocation context".into(),
             ));
         }
-        match self.mode {
+        let exit = match self.mode {
             Some(ServeMode::Remote) => {
                 // Each mode owns its own argument rule, so the pairing lives
                 // here rather than in a derive attribute that cannot express
@@ -186,7 +188,8 @@ impl ServeArgs {
                         )?,
                     },
                     env,
-                )?
+                )?;
+                StdioExit::Closed
             }
             Some(ServeMode::Federated) => {
                 if let Some(ssh_host) = self.ssh_host {
@@ -246,7 +249,8 @@ impl ServeArgs {
                     env,
                 )?
             }
-        }
+        };
+        super::server::finish_stdio_session(exit, generation)?;
         Ok(CommandOutput::Silent)
     }
 }

@@ -13,6 +13,7 @@
 
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::governance::operation::{Effect, OperationVerb};
 use orbit_common::governance::task::TaskVerb;
 use orbit_core::Core;
@@ -95,6 +96,8 @@ pub struct DispatchContext<'a> {
     /// The roots, worker invocation, actor and managed workspace the entry
     /// resolved once from `env`.
     pub(super) resolved: &'a Resolved,
+    /// The entry's pin, which a drained stdio server releases before exec.
+    generation: &'a mut Option<GenerationGuard>,
 }
 
 impl<'a> DispatchContext<'a> {
@@ -104,6 +107,7 @@ impl<'a> DispatchContext<'a> {
         workspace_selector: Option<&'a str>,
         env: &'a Env,
         resolved: &'a Resolved,
+        generation: &'a mut Option<GenerationGuard>,
     ) -> Self {
         Self {
             core: Some(core),
@@ -111,6 +115,7 @@ impl<'a> DispatchContext<'a> {
             workspace_selector,
             env,
             resolved,
+            generation,
         }
     }
 
@@ -119,6 +124,7 @@ impl<'a> DispatchContext<'a> {
         workspace_selector: Option<&'a str>,
         env: &'a Env,
         resolved: &'a Resolved,
+        generation: &'a mut Option<GenerationGuard>,
     ) -> Self {
         Self {
             core: None,
@@ -126,6 +132,7 @@ impl<'a> DispatchContext<'a> {
             workspace_selector,
             env,
             resolved,
+            generation,
         }
     }
 
@@ -423,7 +430,12 @@ pub(super) fn dispatch_mcp(command: Commands, context: DispatchContext<'_>) -> C
         }) => args.execute_without_runtime(context.root_override, context.env, context.resolved),
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Serve(args),
-        }) => args.execute_without_runtime(context.root_override, context.env, context.resolved),
+        }) => args.execute_without_runtime(
+            context.root_override,
+            context.env,
+            context.resolved,
+            context.generation,
+        ),
         Commands::Mcp(McpCommand {
             command: McpSubcommand::Listen(args),
         }) => {

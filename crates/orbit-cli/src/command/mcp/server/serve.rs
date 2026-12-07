@@ -1,5 +1,6 @@
 //! MCP transports and server composition.
 
+use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::{Env, OrbitError};
 use orbit_mcp::federated;
 use orbit_mcp::{ListenerExposure, McpHost, McpListener, McpSessionAuthority};
@@ -63,23 +64,22 @@ pub(in super::super) fn serve_mcp_stdio(
     config: McpServerConfig,
     launch: StdioLaunch,
     env: &Env,
-) -> Result<(), OrbitError> {
+) -> Result<orbit_mcp::StdioExit, OrbitError> {
     let (host, mut session_context) = compose_server(config, env)?;
     session_context.worker_host_call = launch.worker_host;
-    let exit = if launch.internal_drain {
+    if launch.internal_drain {
         block_on_server(orbit_mcp::serve_internal_drain_stdio(
             host,
             session_context,
             env,
-        ))?
+        ))
     } else {
         block_on_server(orbit_mcp::serve_stdio_with_context(
             host,
             session_context,
             env,
-        ))?
-    };
-    finish_stdio_session(exit)
+        ))
+    }
 }
 
 /// The federated client a workspace-less CLI notice list or a fanned-out
@@ -165,7 +165,7 @@ pub(in super::super) fn serve_mcp_federated_stdio(
     toolsets: McpToolsetSelection,
     worker_invocation: Option<WorkerInvocation>,
     env: &Env,
-) -> Result<(), OrbitError> {
+) -> Result<orbit_mcp::StdioExit, OrbitError> {
     let remotes = federated::load_destinations(&global_root)?;
     // The mux is a client to each remote, and identifies itself with the same
     // audit label the v1 proxy forwards. `authority` is one statement serving
@@ -246,22 +246,29 @@ pub(in super::super) fn serve_mcp_federated_stdio(
     );
     // Session-unbound by construction: the federated list takes no workspace,
     // and a routed call is addressed only by the copied host-qualified selector.
-    finish_stdio_session(block_on_server(orbit_mcp::serve_stdio_with_context(
+    block_on_server(orbit_mcp::serve_stdio_with_context(
         host,
         identity.session_context,
         env,
-    ))?)
+    ))
 }
 
 /// Complete a stdio session: re-exec this command under the installed
 /// executable when the session was handed over to it. `exec` keeps the pid
-/// and stdio descriptors, so the client keeps its session; every Orbit lock
-/// is close-on-exec, so this image's participation ends with the exec.
-fn finish_stdio_session(exit: orbit_mcp::StdioExit) -> Result<(), OrbitError> {
+/// and stdio descriptors, so the client keeps its session.
+pub(in crate::command::mcp) fn finish_stdio_session(
+    exit: orbit_mcp::StdioExit,
+    generation: &mut Option<GenerationGuard>,
+) -> Result<(), OrbitError> {
     match exit {
         orbit_mcp::StdioExit::Closed | orbit_mcp::StdioExit::Yielded => Ok(()),
         orbit_mcp::StdioExit::HandOver { executable, resume } => {
             let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+            // After the server has drained, release the guard in protocol
+            // order. macOS can close the registration descriptor before the
+            // generation descriptor during exec, making the still-held
+            // generation look unregistered to the updater.
+            drop(generation.take());
             Err(orbit_common::fs::generation::reexec(
                 &executable,
                 &args,

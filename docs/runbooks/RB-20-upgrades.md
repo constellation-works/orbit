@@ -759,8 +759,10 @@ recorded, so a same-tick rewrite cannot alias an earlier entry. A read-only
 participant reads the cache but never writes it, so a read-only join leaves the
 root byte-identical. A writer whose join creates the root records its digest once
 that join is admitted, so commands after the first `workspace init` reuse it.
-OS locks release on exit or crash (and on exec, which is how a handover leaves);
-never unlink `.generation.lock`, `.generation-admission.lock`,
+OS locks release on exit, crash, or exec. An MCP stdio server explicitly releases its
+generation guard before handing over: its registration stays visible as releasing
+until the generation lock is free, regardless of the OS descriptor close order.
+Never unlink `.generation.lock`, `.generation-admission.lock`,
 `.generation-compat.json`, `.generation-pending.json`, `.generation-participants/`
 or live records under `.generation-admission-waiters/`
 to force admission. Keep them in the authoritative root and out of lock-file garbage
