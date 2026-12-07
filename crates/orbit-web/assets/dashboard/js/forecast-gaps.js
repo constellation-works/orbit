@@ -221,7 +221,8 @@ function withheldTotalsSentence(forecast) {
       quantilePair(subset.tokens) ? `tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
     if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
-    return `${lead} The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
+    const subsetFigures = `The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
+    return [lead, subsetFigures, why.figuresText].filter(Boolean).join(" ");
   }
   if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
   if (forecastCount(forecastView.payload.coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
