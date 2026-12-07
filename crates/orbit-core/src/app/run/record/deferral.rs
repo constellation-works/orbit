@@ -56,6 +56,7 @@ pub(crate) fn record_held_deferral(
         held @ (HeldFailure::ProviderCapacity
         | HeldFailure::ProviderLimit
         | HeldFailure::ProviderUnavailable
+        | HeldFailure::ProviderRefusal
         | HeldFailure::GitObjectLinkEscape
         | HeldFailure::FootprintUnavailable),
     ) = held

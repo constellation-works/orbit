@@ -1,5 +1,5 @@
 //! Provider failures through the public worker and its real run finalizer.
-//! A scripted CLI makes capacity, usage limits and the negative control
+//! A scripted CLI makes capacity, refusals, usage limits and the negative control
 //! deterministic without consuming provider quota or relying on host load.
 #![cfg(unix)]
 
@@ -18,8 +18,9 @@ use orbit_types::resource::ExecutorResource;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::activity_job::Provider;
 use orbit_types::workflow::{
-    ExecutorSandboxKind, IMPLEMENT_ONE_STEP_ID, JobRunState, MUSE_MODEL_ACCESS_OUTPUT_KEY,
-    MuseModelAccess, PipelineState, ProviderFailureClass, TASK_LOCAL_PIPELINE_JOB,
+    ExecutorSandboxKind, HeldFailure, IMPLEMENT_ONE_STEP_ID, JobRunState,
+    MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess, PipelineState, ProviderFailureClass,
+    TASK_LOCAL_PIPELINE_JOB,
 };
 use serde_json::json;
 
@@ -714,10 +715,14 @@ model = "muse-spark-1.3"
 }
 
 fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
-    let fx = fixture(
+    let mut config = String::from(
         "[workflow]\ndefault_crew = \"fixture\"\n\n\
          [crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\n",
     );
+    if class == Some(ProviderFailureClass::Refusal) {
+        config.push_str("\n[crews.other]\nprovider = \"codex\"\nmodel = \"other-model\"\n");
+    }
+    let fx = fixture(&config);
     let frame = json!({"type": "turn.failed", "error": {"message": detail}});
     let cli = FakeCodex::named(&fx.repo, "codex", &frame.to_string());
     if class.is_none() {
@@ -806,7 +811,18 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
     if let Some(class) = class {
         let hold = fx.last_hold(&task);
         assert_eq!(hold.class, class);
-        assert_eq!(hold.excluded_crews, ["fixture"]);
+        if class == ProviderFailureClass::Refusal {
+            assert_eq!(hold.excluded_crews, ["fixture", "other"]);
+            assert!(
+                diagnostic
+                    .error_message
+                    .as_deref()
+                    .unwrap()
+                    .contains("[provider_refusal] provider=codex")
+            );
+        } else {
+            assert_eq!(hold.excluded_crews, ["fixture"]);
+        }
         assert_eq!(hold.run_id, run.run_id);
         assert!(hold.not_before > stored.finished_at.unwrap());
         let deferred = orbit_core::app::audit::audit_failure_incidents(
@@ -943,6 +959,28 @@ fn local_usage_limit_is_held_with_its_task_and_parents() {
     local_provider_outcome(
         "You've hit your usage limit.",
         Some(ProviderFailureClass::Limit),
+    );
+}
+
+#[test]
+fn local_refusal_is_held_with_its_task_and_parents() {
+    for (code, message) in [
+        (Some("provider_refusal"), None),
+        (None, Some("[provider_refusal] provider=codex refused")),
+    ] {
+        let hold = HeldFailure::of_local(code, message);
+        assert_eq!(hold, Some(HeldFailure::ProviderRefusal));
+        assert_eq!(hold.map(HeldFailure::error_code), Some("provider_refusal"));
+    }
+    assert_eq!(HeldFailure::of_local(None, Some("generic failure")), None);
+    if !super::dispatch_admission::isolated(
+        "local_provider_holds::local_refusal_is_held_with_its_task_and_parents",
+    ) {
+        return;
+    }
+    local_provider_outcome(
+        "This content was flagged for possible cybersecurity risk.",
+        Some(ProviderFailureClass::Refusal),
     );
 }
 
