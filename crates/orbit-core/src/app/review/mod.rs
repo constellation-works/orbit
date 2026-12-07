@@ -188,7 +188,7 @@ pub enum Command {
     },
     /// One governed owner handoff or claim action from an authenticated
     /// dashboard session.
-    Dashboard(DashboardOrigin, DashboardAction),
+    Dashboard(DashboardOrigin, Box<DashboardAction>),
 }
 
 /// One owner handoff or claim action sent from the dashboard, with its
@@ -307,7 +307,7 @@ impl App for ReviewApp {
                 state,
                 detail,
             )?),
-            Command::Dashboard(_, action) => Outcome::Dashboard(dashboard::write(core, action)?),
+            Command::Dashboard(_, action) => Outcome::Dashboard(dashboard::write(core, *action)?),
         })
     }
 

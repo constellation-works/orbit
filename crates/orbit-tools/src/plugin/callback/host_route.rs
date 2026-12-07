@@ -181,8 +181,7 @@ mod unix {
             Err(error) => PluginHostRouteReply::unanswered(&error),
             Ok((tool, _)) if !routes_on_host(&tool) => {
                 PluginHostRouteReply::unanswered(&OrbitError::PolicyDenied(format!(
-                    "the plugin host route admits only {} and, for an application-bound host \
-                     session, application callback operations; '{tool}' is refused",
+                    "the plugin host route admits only {}; '{tool}' is refused",
                     DECISION_CALLBACK_TOOLS.join(" and ")
                 )))
             }
