@@ -1568,7 +1568,9 @@ fn render_attention_ref_priority_child() {
             item(serde_json::json!({"friction_id": "FR-1", "run_id": "jrun-9"})),
             item(serde_json::json!({"run_id": "jrun-1", "claim_id": "CLM-9", "routine": "other"})),
             item(serde_json::json!({"claim_id": "CLM-1", "routine": "other"})),
-            item(serde_json::json!({"routine": "nightly-sweep", "run_id": null})),
+            item(serde_json::json!({
+                "routine": "nightly-sweep", "run_id": null, "seat": "seat-name"
+            })),
         ],
         "counts": {"returned": 6},
         "cursor": {"next": "atc1.x"},
