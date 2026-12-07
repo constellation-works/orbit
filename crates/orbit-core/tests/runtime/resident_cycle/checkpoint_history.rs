@@ -927,6 +927,39 @@ fn resident_cycle_activity_aligns_with_single_accepted_checkpoint_retry_rule() {
 }
 
 #[test]
+fn resident_cycle_open_request_cap_retry_uses_checkpoint_actions() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
+    let checkpoint = prompt
+        .split_once("End the cycle with exactly one accepted `orbit.resident.checkpoint` record:")
+        .map(|(_, checkpoint)| checkpoint)
+        .expect("resident_cycle.yaml must include its checkpoint instructions");
+
+    for instruction in [
+        "every `open-request-cap` entry in `actions[]`",
+        "until a raise on that same human task returns an id",
+        "The task id stays in `subject`",
+        "retry the raise on that task even when no request id appears in the brief or `requests[]`",
+    ] {
+        assert!(
+            checkpoint.contains(instruction),
+            "resident_cycle.yaml checkpoint instructions must keep the open-request-cap retry state: {instruction}"
+        );
+    }
+    for retired_instruction in [
+        "`wait` cost naming the call and its code",
+        "`open-request-cap` wait cost",
+        "that cost's `what`",
+        "Cost `kind` is only",
+    ] {
+        assert!(
+            !activity.contains(retired_instruction),
+            "resident_cycle.yaml must not tell the resident to persist retired checkpoint costs: {retired_instruction}"
+        );
+    }
+}
+
+#[test]
 fn resident_cycle_activity_names_the_final_recovery_triage_case_that_permits_recovery() {
     let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
     // Wrapped YAML lines read as one sentence, so match on joined words.
