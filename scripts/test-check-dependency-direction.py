@@ -71,8 +71,12 @@ DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
 
-def _drain_stream(stream, chunks, lock):
-    """Read a child pipe to EOF within MAX_CAPTURED_CHARS so waits never deadlock."""
+def _drain_stream(stream, chunks, lock, failures, name):
+    """Read a child pipe to EOF within MAX_CAPTURED_CHARS so waits never deadlock.
+
+    A read or decode failure is appended to `failures` as `name: error` so the
+    supervisor reports a capture failure instead of an empty capture.
+    """
     captured = 0
     truncated = False
     try:
@@ -93,6 +97,9 @@ def _drain_stream(stream, chunks, lock):
         if truncated:
             with lock:
                 chunks.append("\n...[truncated]")
+    except Exception as error:
+        with lock:
+            failures.append(f"{name}: {type(error).__name__}: {error}")
     finally:
         stream.close()
 
@@ -582,12 +589,15 @@ class RelativeImportTests(unittest.TestCase):
         """Drain output and supervise an owned process-group leader under a bounded deadline."""
         stdout_chunks = []
         stderr_chunks = []
+        failures = []
         lock = threading.Lock()
         stdout_thread = threading.Thread(
-            target=_drain_stream, args=(process.stdout, stdout_chunks, lock), daemon=True,
+            target=_drain_stream, args=(process.stdout, stdout_chunks, lock, failures, "stdout"),
+            daemon=True,
         )
         stderr_thread = threading.Thread(
-            target=_drain_stream, args=(process.stderr, stderr_chunks, lock), daemon=True,
+            target=_drain_stream, args=(process.stderr, stderr_chunks, lock, failures, "stderr"),
+            daemon=True,
         )
         timed_out = False
         completed = False
@@ -597,10 +607,15 @@ class RelativeImportTests(unittest.TestCase):
             deadline = time.monotonic() + timeout_seconds
             while True:
                 remaining = deadline - time.monotonic()
+                with lock:
+                    capture_failed = bool(failures)
+                if capture_failed:
+                    # A stopped reader leaves its pipe undrained: sweep the group, then report.
+                    break
                 if stdout_thread.is_alive():
-                    stdout_thread.join(timeout=max(0.0, remaining))
+                    stdout_thread.join(timeout=min(0.1, max(0.0, remaining)))
                 elif stderr_thread.is_alive():
-                    stderr_thread.join(timeout=max(0.0, remaining))
+                    stderr_thread.join(timeout=min(0.1, max(0.0, remaining)))
                 elif _leader_exited_without_reaping(process):
                     break
                 else:
@@ -614,7 +629,8 @@ class RelativeImportTests(unittest.TestCase):
                         break
                     timed_out = True
                     break
-            completed = not timed_out
+            with lock:
+                completed = not timed_out and not failures
         finally:
             if not completed:
                 _signal_owned_group(process, signal.SIGTERM)
@@ -638,6 +654,12 @@ class RelativeImportTests(unittest.TestCase):
         with lock:
             stdout = "".join(stdout_chunks)
             stderr = "".join(stderr_chunks)
+            capture_failures = list(failures)
+        if capture_failures:
+            self.fail(
+                f"output capture failed for {command!r}: {'; '.join(capture_failures)}; "
+                f"stdout={stdout!r} stderr={stderr!r}"
+            )
         if timed_out:
             self.fail(f"{timeout_message}; stdout={stdout!r} stderr={stderr!r}")
         status = getattr(process, "_fixture_status", None)
@@ -4358,6 +4380,52 @@ class RunnerReportingTests(unittest.TestCase):
                         self.assertIn(("killpg", int(signal.SIGTERM)), events[:wait_index])
                         self.assertIn(("killpg", int(signal.SIGKILL)), events[:wait_index])
                         self.assertEqual(events[wait_index:], ["wait"])
+
+    def test_launchers_report_undecodable_pipe_output_as_capture_failure(self):
+        """Malformed diagnostic bytes fail the launcher instead of yielding empty stderr."""
+        child = (
+            "import os, subprocess, sys\n"
+            "pid_path = sys.argv[1]\n"
+            "sleeper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+            "open(pid_path, 'w').write(str(sleeper.pid))\n"
+            "os.write(2, b'warning: example\\xff\\n')\n"
+        )
+        real_popen = subprocess.Popen
+        # The Popen patch is process-wide, so this runs here, after the concurrent cases.
+        case = RelativeImportTests("compile_rustc_fixture")
+        case.guard = Path("guard.sh")
+        case.env = dict(os.environ)
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="capture-failure-", dir=scratch)
+        self.addCleanup(temporary.cleanup)
+        launchers = {
+            "compiler": lambda: case.compile_rustc_fixture(["--version"]),
+            "guard": lambda: case.run_guard(),
+        }
+        for name, launch in launchers.items():
+            with self.subTest(launcher=name):
+                pid_path = Path(temporary.name) / f"{name}-grandchild.pid"
+
+                def popen(command, *args, **kwargs):
+                    return real_popen([sys.executable, "-c", child, str(pid_path)], *args, **kwargs)
+
+                with mock.patch.object(subprocess, "Popen", side_effect=popen):
+                    with self.assertRaises(AssertionError) as raised:
+                        launch()
+                message = str(raised.exception)
+                self.assertIn("output capture failed", message)
+                self.assertIn("stderr: UnicodeDecodeError", message)
+                grandchild = int(pid_path.read_text())
+                deadline = time.monotonic() + GROUP_REAP_TIMEOUT_SECONDS
+                alive = True
+                while alive and time.monotonic() < deadline:
+                    try:
+                        os.kill(grandchild, 0)
+                        time.sleep(0.02)
+                    except ProcessLookupError:
+                        alive = False
+                self.assertFalse(alive, "capture failure left the process group running")
 
 
 # Each case builds its own fixture tree and spends most of its time in the
