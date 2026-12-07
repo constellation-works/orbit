@@ -19,9 +19,13 @@ use crate::sidecar::Sidecar;
 use crate::update::{self, Requests};
 
 const OPEN: &str = "open";
+
 const RESTART: &str = "restart";
+
 const UPDATE: &str = "update";
+
 const LOGIN: &str = "launch-at-login";
+
 const QUIT: &str = "quit";
 
 /// What the tray reports.

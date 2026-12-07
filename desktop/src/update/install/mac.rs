@@ -14,13 +14,17 @@ use super::{
 
 /// The bundle's name inside the release disk image.
 const DMG_APP: &str = "Orbit.app";
+
 /// Output kept from each stream of a helper tool.
 const MAX_CAPTURE: u64 = 64 * 1024;
+
 /// Poll interval while a helper tool runs.
 const POLL: Duration = Duration::from_millis(50);
+
 /// Deadlines for the helper tools: reading a signature or a plist, and
 /// mounting, verifying or copying a whole bundle.
 const QUICK: Duration = Duration::from_secs(30);
+
 const SLOW: Duration = Duration::from_secs(10 * 60);
 
 /// `MAJOR.MINOR.PATCH`, matching the release client's stable versions.

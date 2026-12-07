@@ -18,27 +18,36 @@ use url::Url;
 
 /// Printed by `orbit web serve` once its listener is bound.
 const LISTENING_PREFIX: &str = "Dashboard listening on ";
+
 /// How long a starting server has to report its address.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// A server that ran this long before stopping restarts without backoff.
 const HEALTHY_RUN: Duration = Duration::from_secs(60);
+
 /// Upper bound on the delay between restarts of a failing server.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
 /// Covers the server's own 10-second connection drain on SIGTERM.
 const STOP_TIMEOUT: Duration = Duration::from_secs(12);
+
 /// Poll interval for child exit and control messages.
 const POLL: Duration = Duration::from_millis(250);
+
 /// Room for a burst of retry clicks; extra ones are dropped.
 const CONTROL_CAPACITY: usize = 8;
+
 /// Address announcements waiting for the supervisor. A server announces once
 /// per process image, so this only fills if the supervisor stalls.
 const ADDRESS_CAPACITY: usize = 4;
+
 /// The log is truncated on launch past this size.
 const MAX_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The bundled status page, at the address Tauri serves app assets from.
 #[cfg(not(windows))]
 const STATUS_PAGE: &str = "tauri://localhost/index.html";
+
 #[cfg(windows)]
 const STATUS_PAGE: &str = "http://tauri.localhost/index.html";
 
