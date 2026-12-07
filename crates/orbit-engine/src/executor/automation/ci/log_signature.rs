@@ -190,7 +190,10 @@ pub fn diagnostic_anchor(lines: &[(LineKind, &str)]) -> Option<usize> {
         LineKind::LabelledDiagnostic,
         LineKind::Marker,
     ] {
-        if let Some(index) = lines.iter().rposition(|(kind, _)| *kind == wanted) {
+        if let Some(index) = lines
+            .iter()
+            .rposition(|(kind, line)| *kind == wanted && !is_await_success(line))
+        {
             return Some(index);
         }
     }
@@ -209,17 +212,23 @@ pub fn diagnostic_anchor(lines: &[(LineKind, &str)]) -> Option<usize> {
             return Some(previous);
         }
     }
-    // A waiter that only reports `ci-await:` has no compiler or trailer
-    // anchor. That line is still the failure, so it must not fall through to
-    // the step name. Stronger diagnostics above keep their own identity.
+    // Preserve a waiter failure even without a trailer anchor.
     lines
         .iter()
         .rposition(|(kind, line)| *kind == LineKind::Content && is_await_waiter_signal(line))
 }
 
-/// `ci-await:` from the job waiter. `ci-await-api:` bookkeeping does not match.
+/// Waiter diagnostics exclude its success reports and API bookkeeping.
 fn is_await_waiter_signal(line: &str) -> bool {
-    signature_payload(line).trim().starts_with("ci-await:")
+    signature_payload(line).trim().starts_with("ci-await:") && !is_await_success(line)
+}
+
+fn is_await_success(line: &str) -> bool {
+    let payload = signature_payload(line);
+    let Some(rest) = payload.trim().strip_prefix("ci-await:") else {
+        return false;
+    };
+    rest.contains(" succeeded started=") || rest.contains(" awaited jobs succeeded")
 }
 
 /// `ci-await-api:` counters the waiter prints in a `finally` block, after any
@@ -567,6 +576,7 @@ fn is_diagnostic_content(line: &str) -> bool {
     trimmed.chars().any(char::is_alphanumeric)
         && !trimmed.starts_with("##[")
         && !is_await_api_bookkeeping(line)
+        && !is_await_success(line)
 }
 
 /// The `##[group]Run …` line that opens a step's command.
