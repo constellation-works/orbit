@@ -83,9 +83,11 @@ usage-budget wait reports `reason: "provider_limit"` with a
 `Provider limits:` line naming each gated window, its gate deadline (`until`),
 and skipped crews; `orbit doctor` warns on the provider's `provider-limits` row.
 Nothing failed: admission retries the crews after the gate deadline (at the
-provider reset for an exhausted reading, or at the earlier of reset/lifetime
-and six hours after observation for a non-exhausted reading so a run refreshes
-usage, without claiming the account has already reset). A stored non-exhausted
+calculated spend expiry for a ledger budget reading, at the provider reset or
+lifetime for an exhausted reading, or at the earlier of reset/lifetime
+and six hours after observation for a stored non-exhausted reading so a run refreshes
+usage, without claiming the account has already reset). Ledger readings are
+recomputed on each read and are not subject to the six-hour cap. A stored non-exhausted
 reading stays visible (with `gated` false) until its reset or lifetime, and
 stops steering weekly usage pressure at that same six-hour deadline (leaving
 pressure neutral when no other qualifying weekly window applies).
