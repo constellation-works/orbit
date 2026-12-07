@@ -1,20 +1,20 @@
 //  Generation admission forgets participants that have exited, admits ordinary
 //  startups in parallel, and lets exclusive waiters progress under startup load.
-// 
+//
 //  `.generation-compat.json` is the envelope of identities admitted since the
 //  authority last had no holder of `.generation.lock`. A guard drop does not
 //  rewrite that file; the next join must, or a departed writer keeps refusing
 //  newcomers and forcing live, compatible processes to yield.
-// 
+//
 //  Joins that write nothing shared hold admission shared, so concurrent
 //  startups are admitted side by side; a breaking upgrade or an update still
 //  excludes them. A join that cannot get admission within its bound says
 //  whether an upgrade held it or other startups did.
-// 
+//
 //  An updater waits for short-lived participants and refuses long-lived ones,
 //  except those a candidate-aware admission knows will hand over after the
 //  rename.
-// 
+//
 //  A feature schema widens like the store schema: a newer binary whose newer
 //  feature migrations are all additive or data-only joins live older ones.
 //  The task registry ledger does too, and a participant that predates it
@@ -1121,4 +1121,150 @@ fn an_update_waits_for_a_short_lived_participant_instead_of_refusing() {
     assert!(began.elapsed() >= hold, "the update waited for the tick");
     finishing.join().expect("tick thread");
     drop(update);
+}
+
+#[cfg(unix)]
+#[test]
+fn generation_admission_refuses_symlinks_at_lock_files() {
+    for lock_name in [".generation.lock", ".generation-admission.lock"] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().join("authority");
+        std::fs::create_dir(&root).expect("authority dir");
+        let outside = temp.path().join("outside-target");
+        std::fs::write(&outside, format!("1:{}\n", digest(1))).expect("outside target");
+        std::os::unix::fs::symlink(&outside, root.join(lock_name)).expect("symlink");
+
+        for access in [Access::ReadOnly, Access::Write] {
+            let Err(error) = join(
+                &root,
+                &digest(1),
+                &identity(0, 0),
+                ParticipantRole::Command,
+                access,
+            ) else {
+                panic!("symlink at generation lock file {lock_name} must be refused");
+            };
+            assert!(
+                matches!(error, OrbitError::UpgradeAdmissionRefused(_)),
+                "expected UpgradeAdmissionRefused for {lock_name}, got: {error:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn generation_admission_refuses_fifos_at_lock_files_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::mpsc;
+
+    for lock_name in [".generation.lock", ".generation-admission.lock"] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = temp.path().to_path_buf();
+        let fifo = root.join(lock_name);
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).expect("fifo cstring");
+        // SAFETY: `c_fifo` is a valid NUL-terminated path for the call's duration.
+        assert_eq!(
+            unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) },
+            0,
+            "mkfifo failed: {}",
+            std::io::Error::last_os_error()
+        );
+
+        for access in [Access::ReadOnly, Access::Write] {
+            let (tx, rx) = mpsc::channel();
+            let thread_root = root.clone();
+            let handle = std::thread::spawn(move || {
+                let result = join(
+                    &thread_root,
+                    &digest(10),
+                    &identity(10, 0),
+                    ParticipantRole::Command,
+                    access,
+                );
+                let _ = tx.send(result);
+            });
+            let Err(error) = rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("FIFO at generation lock file must fail immediately without blocking")
+            else {
+                panic!("FIFO at generation lock file {lock_name} must be refused");
+            };
+            handle.join().expect("join thread");
+            assert!(
+                matches!(error, OrbitError::UpgradeAdmissionRefused(_)),
+                "expected UpgradeAdmissionRefused for {lock_name}, got: {error:?}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_participation_on_read_only_authority_directory_succeeds() {
+    struct ReadOnlyRestore {
+        dirs: Vec<PathBuf>,
+        files: Vec<PathBuf>,
+    }
+
+    impl Drop for ReadOnlyRestore {
+        fn drop(&mut self) {
+            for dir in &self.dirs {
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+            }
+            for file in &self.files {
+                let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("authority");
+    let writer = join(
+        &root,
+        &digest(10),
+        &identity(10, 0),
+        ParticipantRole::McpServe,
+        Access::Write,
+    )
+    .expect("initial writer initializes the authority");
+
+    let participants_dir = root.join(".generation-participants");
+    let files = vec![
+        root.join(".generation.lock"),
+        root.join(".generation-admission.lock"),
+        root.join(".generation-compat.json"),
+    ];
+    let dirs = vec![root.clone(), participants_dir.clone()];
+    for file in &files {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444))
+            .expect("make generation file read-only");
+    }
+    for dir in dirs.iter().rev() {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555))
+            .expect("make authority directory read-only");
+    }
+    let _restore = ReadOnlyRestore { dirs, files };
+
+    let reader_beside_live = join(
+        &root,
+        &digest(10),
+        &identity(10, 0),
+        ParticipantRole::Command,
+        Access::ReadOnly,
+    )
+    .expect("read-only participant joins beside live writer on read-only authority");
+    drop(reader_beside_live);
+    drop(writer);
+
+    let reader_after_exit = join(
+        &root,
+        &digest(11),
+        &identity(11, 0),
+        ParticipantRole::Command,
+        Access::ReadOnly,
+    )
+    .expect("read-only participant still joins empty read-only authority");
+    drop(reader_after_exit);
 }

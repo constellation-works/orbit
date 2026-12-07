@@ -6,7 +6,6 @@
 //! from "it could not be told".
 
 use fs2::FileExt;
-use std::fs::File;
 use std::path::Path;
 
 use super::identity::{Access, CompatibilityIdentity};
@@ -56,7 +55,7 @@ fn barrier(root: &Path, candidate: &CompatibilityIdentity) -> Result<Option<Stri
     if !path.starts_with(&root) {
         return Err("the generation record path escapes the root".to_string());
     }
-    let mut file = match File::open(&path) {
+    let mut file = match crate::fs::io::open_read_only_no_follow(&path) {
         Ok(file) => file,
         // No generation was ever recorded: no participant holds one.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
