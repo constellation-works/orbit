@@ -79,7 +79,7 @@ Each feature design is to carry a permanent id, `DS-nn`, assigned in this order;
 
 ## 5. Lessons
 
-What building Orbit taught, one file each. They may not apply to everyone, but each changed a decision here.
+What building Orbit taught, one file each. Some come from one incident and some from a pattern across the work. They may not apply to everyone, but each shaped a decision here.
 
 | Lesson | What it taught | What it changed |
 |---|---|---|
@@ -87,6 +87,10 @@ What building Orbit taught, one file each. They may not apply to everyone, but e
 | [L02. The May 2026 artifact loss incident](./references/lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. | Task export and import, and task publication to a Git repository. |
 | [L03. The September 2026 test fixture fork storm](./references/lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. | One kill-on-drop process supervisor, and the rule that a run's descendants end when the run ends. |
 | [L04. A measurement protocol can make a task impossible](./references/lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. | How measurement tasks are written. The parked `performance-admission` design argues for a bounded measurement lane. |
+| [L05. Many painters, one canvas](./references/lessons/L05-many-painters-one-canvas.md) | Each model has its own tendencies. Parts stay coherent while the whole becomes a patchwork. | Enforceable standards, conventions and principles that every agent's change is held to. |
+| [L06. Audits and metrics pay off at unexpected moments](./references/lessons/L06-audits-and-metrics-pay-off-at-unexpected-moments.md) | What looked unnecessary saved the project at moments nobody planned for. | Auditability as the primary focus, and measurement built on the record. |
+| [L07. The codebase is living documentation](./references/lessons/L07-the-codebase-is-living-documentation.md) | Agents consolidate knowledge in written artifacts, so maintained docs are what they stand on. | Docs change with the code, stale docs block review, and indexes are generated and checked. |
+| [L08. You do not need a detailed blueprint](./references/lessons/L08-you-do-not-need-a-detailed-blueprint.md) | Explore, adjust, shed and repeat until the shape is right. | Features are parked or removed when they do not earn their place, and the vision fixes a direction, not a shape. |
 
 ## 6. Concerns & Honest Limitations
 

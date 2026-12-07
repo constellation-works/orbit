@@ -50,6 +50,10 @@ the decisions we made.
 | [L02. The May 2026 Artifact Loss Incident](./design/0-orbit/references/lessons/L02-may-2026-artifact-loss-incident.md) | Backup and recovery are not optional for long-lived artifacts. |
 | [L03. The September 2026 Test Fixture Fork Storm](./design/0-orbit/references/lessons/L03-september-2026-test-fixture-fork-storm.md) | Bound test synchronization, reap every spawned child on every exit path, and contain descendants at the sandbox as a separate layer. |
 | [L04. A measurement protocol can make a task impossible](./design/0-orbit/references/lessons/L04-a-measurement-protocol-can-make-a-task-impossible.md) | Price a task's measurement protocol before dispatch, and give the implementer a way out when the harness, not the change, is what fails. |
+| [L05. Many painters, one canvas](./design/0-orbit/references/lessons/L05-many-painters-one-canvas.md) | Each model has its own tendencies, so an agent-driven project needs enforceable rules, conventions and guiding principles to keep the whole coherent. |
+| [L06. Audits and metrics pay off at unexpected moments](./design/0-orbit/references/lessons/L06-audits-and-metrics-pay-off-at-unexpected-moments.md) | Audits and metrics look like work you will not need, then save you at moments you did not plan for; keep them for the what-ifs and as the material improvements are made from. |
+| [L07. The codebase is living documentation](./design/0-orbit/references/lessons/L07-the-codebase-is-living-documentation.md) | Humans consolidate knowledge in the mind and agents consolidate it in written artifacts, so maintained documentation is what agents stand on to decide well. |
+| [L08. You do not need a detailed blueprint](./design/0-orbit/references/lessons/L08-you-do-not-need-a-detailed-blueprint.md) | A project needs neither a detailed blueprint nor a finish line; explore, adjust, shed and repeat until it takes the right shape. |
 
 ### Architecture
 

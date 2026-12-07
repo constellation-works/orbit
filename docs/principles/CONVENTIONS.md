@@ -21,7 +21,7 @@ the others fits:
 |---|---|---|
 | Standard rule | `docs/standards/` (vendored) | Code in every adopting repository. A principle cites a standard and never restates it. |
 | Decision | a feature's `4_decisions.md` | A site in the code, or a standing preference within one feature. |
-| Lesson | `docs/design/0-orbit/references/lessons/` | One incident and what it taught. Kept with the project design. |
+| Lesson | `docs/design/0-orbit/references/lessons/` | One incident, or one pattern across the work, and what it taught. Kept with the project design. |
 | Principle | `docs/principles/` | A stance that decides cases across features and that someone using Orbit can observe. |
 
 A page is admitted when all four hold:
