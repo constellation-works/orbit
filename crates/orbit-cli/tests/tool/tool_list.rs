@@ -242,10 +242,6 @@ fn abandon_tool_description_scopes_effect_to_selected_experiment() {
         "other running experiments must retain their overlays: {description}"
     );
     assert!(
-        description.contains("historical crew-memory captures stay stored, not delivered."),
-        "historical crew-memory behavior must remain clear: {description}"
-    );
-    assert!(
         description.chars().count() <= 300,
         "abandon description exceeds the 300-character budget: {description}"
     );

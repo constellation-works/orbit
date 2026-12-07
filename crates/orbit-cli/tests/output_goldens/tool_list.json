@@ -1397,7 +1397,7 @@
   },
   {
     "name": "orbit.experiment.abandon",
-    "description": "Abandon a draft, running or paused experiment. Enrollment ends. Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. Runs and claims keep treatment where supported; historical crew-memory captures stay stored, not delivered. Operators only.",
+    "description": "Abandon a draft, running or paused experiment. Enrollment ends. Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. Runs and claims keep treatment where supported. Operators only.",
     "enabled": true,
     "active": true,
     "status": "active",

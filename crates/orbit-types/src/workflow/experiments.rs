@@ -31,79 +31,10 @@ pub struct CapturedExperiment {
     /// Repository skill bundles resolved by the owner at the claim base.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<ExperimentSkillBundle>,
-    /// Historical data from receipts captured before crew memory was retired.
+    /// Receipt data captured before crew memory was retired. Kept opaque so a
+    /// stored capture still decodes and round-trips; nothing reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<CapturedExperimentMemory>,
-}
-
-/// One note file of a delivered model memory space.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CrewMemoryNote {
-    pub path: String,
-    pub text: String,
-}
-
-/// The revisions a memory block was rendered from; `None` when that space
-/// had no revision yet (or, for `global`, when the arm leaves it out).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CrewMemoryRevisions {
-    pub model: Option<u32>,
-    pub global: Option<u32>,
-}
-
-/// The rendered block stored in legacy experiment captures.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CrewMemoryBlock {
-    pub model: Vec<CrewMemoryNote>,
-    pub global: String,
-    pub revision: CrewMemoryRevisions,
-}
-
-/// One activity role's crew memory as the owner resolved it for one model:
-/// the rendered block and its digest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CrewMemoryDelivery {
-    pub role: TagInstructionRole,
-    /// The memory key: the model the drawn crew records.
-    pub model: String,
-    /// Whether the arm delivers the global memory too.
-    pub global: bool,
-    pub renderer_version: u32,
-    /// When the newest delivered revision was written (RFC 3339); `None`
-    /// for an empty block.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revised_at: Option<String>,
-    pub block: CrewMemoryBlock,
-    /// `sha256:<hex>` over the renderer version, key, global flag and block.
-    pub digest: String,
-}
-
-/// Legacy receipt data, retained for decoding and round trips.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CapturedExperimentMemory {
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deliveries: Vec<CrewMemoryDelivery>,
-}
-
-/// What a dispatch's audit row records of the crew memory it received.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrewMemoryRecord {
-    pub model: String,
-    pub global: bool,
-    pub renderer_version: u32,
-    pub model_revision: Option<u32>,
-    pub global_revision: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revised_at: Option<String>,
-    pub bytes: usize,
-    /// The delivery's content digest; it changes with every revision.
-    pub digest: String,
+    pub memory: Option<serde_json::Value>,
 }
 
 /// One immutable skill tree. Paths are relative to its root; symlinks and
@@ -258,9 +189,6 @@ pub struct ExperimentOverlayRecord {
     /// Skill name to the digest of the bundle actually delivered.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, String>,
-    /// The crew memory delivered, with its content digest and revisions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory: Option<CrewMemoryRecord>,
     /// `sha256:<hex>` over the received instruction hash, tool delta and
     /// skill bundle digests when present.
     pub digest: String,
@@ -303,7 +231,6 @@ impl ExperimentOverlayRecord {
             tools_added,
             tools_removed,
             skills,
-            memory: None,
             digest: format!(
                 "sha256:{}",
                 crate::identity::sha256_hex(received.to_string().as_bytes())

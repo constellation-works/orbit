@@ -71,3 +71,20 @@ pub(super) fn apply_crew_memory(conn: &Connection) -> Result<(), OrbitError> {
     )
     .map_err(sqlite_store_error)
 }
+
+/// v105 `remove_crew_memory` migration: drop the three crew-memory tables
+/// that v87 created. Crew memory was retired and nothing reads or writes
+/// them. `DROP TABLE` removes each table's indexes and its append-only
+/// triggers with it; those triggers guard `UPDATE` and `DELETE` only, so
+/// they do not block the drop. Rows are not copied: the operator archived
+/// them to dated JSONL files on every host before this step shipped.
+pub(super) fn apply_remove_crew_memory(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch(
+        r#"
+            DROP TABLE IF EXISTS crew_memory_events;
+            DROP TABLE IF EXISTS crew_memory_proposals;
+            DROP TABLE IF EXISTS crew_memory_revisions;
+        "#,
+    )
+    .map_err(sqlite_store_error)
+}
