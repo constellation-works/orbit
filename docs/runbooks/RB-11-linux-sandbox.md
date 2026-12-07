@@ -37,9 +37,12 @@ without either descriptor-backed bind option, Orbit installs its signed
 for such a host change, and it is requested only then. Interactive onboarding
 shows the normal administrator authentication prompt. `orbit init --non-interactive`
 never waits for a password: before a host change it runs `sudo -n -v`, which
-accepts existing sudo credentials or passwordless `sudo` and never prompts; root
-runs the change without it. A host whose Bubblewrap passes the probe needs none of
-this, unless a bundled binary older than this release must be replaced.
+accepts existing sudo credentials or passwordless `sudo` and never prompts. Root
+runs the change without it only when `SUDO_UID` and `SUDO_GID` identify an
+unprivileged account, as `sudo` sets them; a direct root run without them fails
+preparation before any host change, unless host prerequisites are skipped. A host
+whose Bubblewrap passes the probe needs none of this, unless a bundled binary older
+than this release must be replaced.
 Package/profile failures are retryable with `orbit init --host-prerequisites-only` after
 correcting the reported cause. This explicit host-preparation command exits non-zero on
 failure and does not seed an Orbit root or machine identity. Dispatch itself never
