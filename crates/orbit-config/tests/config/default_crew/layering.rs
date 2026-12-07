@@ -251,3 +251,60 @@ operator_only = [" spend "]
         );
     }
 }
+
+#[test]
+fn consensus_built_in_election_tag_is_refused_in_either_layer() {
+    let cases = [
+        (
+            "built-in election tag in global, matched case-insensitively",
+            true,
+            r#"
+[consensus.decisions]
+quorum_approval = [" Election "]
+"#,
+            "",
+            "consensus.decisions.quorum_approval",
+        ),
+        (
+            "built-in election tag in workspace beside a valid global",
+            false,
+            r#"
+[consensus.decisions]
+leader_approval = ["spend"]
+"#,
+            r#"
+[consensus.decisions]
+operator_only = ["election"]
+"#,
+            "consensus.decisions.operator_only",
+        ),
+    ];
+
+    let env = orbit_common::Env::capture();
+    for (label, expect_global_path, global_body, workspace_body, expected_key) in cases {
+        let global = tempdir().expect("global tempdir");
+        let workspace = tempdir().expect("workspace tempdir");
+        default_crew_write_config(global.path(), global_body);
+        default_crew_write_config(workspace.path(), workspace_body);
+
+        let error = ResolvedConfig::load(&env, &ConfigRoots::new(global.path(), workspace.path()))
+            .expect_err(label);
+        let OrbitError::InvalidInput(message) = error else {
+            panic!("{label}: expected InvalidInput, got {error}");
+        };
+        assert!(
+            message.contains(expected_key) && message.contains("`election`"),
+            "{label}: error `{message}` should name `{expected_key}` and `election`"
+        );
+        let expected_path = if expect_global_path {
+            global.path().join("config.toml")
+        } else {
+            workspace.path().join("config.toml")
+        };
+        let expected_file = expected_path.display().to_string();
+        assert!(
+            message.contains(&expected_file),
+            "{label}: error `{message}` should name `{expected_file}`"
+        );
+    }
+}
