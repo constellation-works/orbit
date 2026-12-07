@@ -3268,7 +3268,8 @@ while True:
             else:
                 for relative, bound, qualified in bindings[first_binding:]:
                     macro_namespace = (
-                        exported_macros if qualified else item_macros | imported_macros
+                        exported_macros if qualified
+                        else item_macros | (imported_macros - shadowed_macros)
                     )
                     if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)

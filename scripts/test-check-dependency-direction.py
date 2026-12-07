@@ -715,6 +715,26 @@ class RelativeImportTests(unittest.TestCase):
         with self.subTest(case="qualified import of forwarder alias"):
             source = prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + call
             self.check_runtime_macro_scope(source, rejected=True)
+    def test_runtime_bare_macro_import_respects_textual_shadow(self):
+        prelude = (
+            "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+            "macro_rules! emit { ($item:item) => { $item }; }\nuse emit as invoke;\n"
+        )
+        stringifier = "macro_rules! invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        call = "again!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="bare import sees textual stringifier"):
+            self.check_runtime_macro_scope(
+                prelude + stringifier + "use invoke as again;\n"
+                + "pub use crate::base as foundation;\n" + call
+                + "impl stored::Value { pub fn base_marker() {} }\n"
+                + "const _: fn() = base::Value::base_marker;\n", rejected=False)
+        with self.subTest(case="bare import before shadow sees forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + "use invoke as again;\n" + stringifier + call, rejected=True)
+        with self.subTest(case="qualified import bypasses textual shadow"):
+            self.check_runtime_macro_scope(
+                prelude + stringifier + "use self::invoke as again;\n" + call, rejected=True)
+
     def test_runtime_item_macro_import_alias_bare_and_raw_calls(self):
         # A root import binds a forwarder under another name. The bare name
         # reaches it unless a nearer textual stringifier of that name shadows
