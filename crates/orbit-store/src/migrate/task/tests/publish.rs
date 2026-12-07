@@ -24,9 +24,13 @@ use super::task::{bundle_store, make_bundle, open_registry, seed};
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore};
 
 const WORKSPACE_ID: &str = "ws_pub_pending";
+
 const PUBLICATION_ID: &str = "pub_pending";
+
 const FINGERPRINT: &str = "ssh://source.test/orbit.git";
+
 const AUTHORITY: &str = "hm_pub_owner";
+
 const BRANCH: &str = "main";
 
 struct Fixture {

@@ -32,10 +32,13 @@ use crate::repository::task_index::{TaskRegistryStore, WorkspaceBinding};
 
 /// Version of the publication envelope and tree contract.
 pub const TASK_PUBLICATION_FORMAT_VERSION: u32 = 1;
+
 /// Root envelope name in a publication snapshot.
 pub const PUBLICATION_ENVELOPE_FILE_NAME: &str = "orbit-task-publication.yaml";
+
 /// Root directory holding canonical task projections.
 pub const PUBLICATION_TASKS_DIR_NAME: &str = "tasks";
+
 /// Capture attempts per task; each retry follows one pending-write recovery.
 const PENDING_WRITE_RECOVERY_ATTEMPTS: usize = 3;
 

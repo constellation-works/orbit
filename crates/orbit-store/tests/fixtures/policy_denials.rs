@@ -7,7 +7,9 @@ use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
 
 pub const SQL_POLICY_COUNT: i64 = 7;
+
 pub const V2_POLICY_COUNT: i64 = 1;
+
 pub const RAW_DENIED_COUNT: i64 = 12;
 
 pub fn seed(runtime: &OrbitRuntime) {

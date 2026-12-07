@@ -31,6 +31,7 @@ use super::envelope_cache::EnvelopeStamp;
 
 /// How long a rejected rebuild suppresses retries over unchanged bundles.
 const REJECTED_RETRY_INTERVAL: Duration = Duration::from_secs(600);
+
 /// How long any other failure — a busy or unwritable registry — does.
 const STORE_RETRY_INTERVAL: Duration = Duration::from_secs(15);
 

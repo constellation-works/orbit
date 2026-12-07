@@ -19,6 +19,7 @@ impl TaskV2Store {
         self.create_task_with_key(params, None)
             .map(|(task, _)| task)
     }
+
     pub(crate) fn create_task_with_key(
         &self,
         params: TaskCreateParams,
@@ -39,6 +40,7 @@ impl TaskV2Store {
             },
         )
     }
+
     pub fn lookup_committed_creation_id(
         &self,
         key: &str,

@@ -18,6 +18,7 @@ use rusqlite::{Connection, types::Value};
 /// The pre-ledger reader floor: the format v1 adopts and pre-ledger binaries
 /// accept.
 const PRE_LEDGER_VERSION: u32 = 5;
+
 /// The shipped PR1509 marker for v5 plus action keys, which v1 also adopts
 /// once [`is_known_additive_v6`] recognizes its shape.
 const PRE_LEDGER_V6: u32 = 6;

@@ -10,6 +10,7 @@
 //! same authority and evidence rechecks the merge-intent write runs, inside the
 //! claim journal transaction, so a revoked, stale or re-validated candidate
 //! cannot reach `review -> done` through this path either.
+
 use chrono::Utc;
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::plugin::is_full_commit_id;
@@ -22,7 +23,9 @@ use super::lifecycle::{decode, invalid, row};
 use crate::contract::*;
 
 const ATTEMPT: &str = "distributed-landing-attempt-v1";
+
 const HISTORY: &str = "distributed-landing-attempt-history-v1";
+
 const RETRY: &str = "distributed-landing-retry-v1";
 
 /// The commit a landing mutation writes into: the task row's params and the
@@ -218,6 +221,7 @@ impl TaskCoordination {
         params.status_event = Some("landing_retry_reserved".into());
         Ok(())
     }
+
     /// Prove the attached run belongs to this exact owner dispatch and has
     /// irreversibly ended. Read in the reservation's admission section; terminal
     /// job states cannot be restarted in place. The scoped action key fences
