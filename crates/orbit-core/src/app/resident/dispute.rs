@@ -218,7 +218,18 @@ impl ConsensusReader<'_> {
                 continue;
             }
             let (owner, task_id) = self.locate(&election.id)?;
-            task::with_task_write_locked(&owner, &task_id, || {
+            let withdrawn = task::with_task_write_locked(&owner, &task_id, || {
+                // A ballot that settled it while we waited for the lock
+                // already ended it; leave that outcome as it is.
+                let open = task::local_task_decision_requests(&owner, &task_id)?
+                    .requests
+                    .iter()
+                    .any(|request| {
+                        request.id == election.id && request.state == DecisionRequestState::Open
+                    });
+                if !open {
+                    return Ok(false);
+                }
                 owner.stores().task_records().update(
                     &task_id,
                     TaskRecordUpdateParams {
@@ -229,9 +240,12 @@ impl ConsensusReader<'_> {
                         ],
                         ..Default::default()
                     },
-                )
+                )?;
+                Ok(true)
             })?;
-            ended.push(election.id);
+            if withdrawn {
+                ended.push(election.id);
+            }
         }
         Ok(ended)
     }

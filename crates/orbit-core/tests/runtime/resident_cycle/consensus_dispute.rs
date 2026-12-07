@@ -269,6 +269,23 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         panic!("expected a named leader");
     };
     assert_eq!(named.seat, home_seat);
+    assert!(named.term > elected.term);
+    assert_eq!(
+        request(&home_rt, &open).state,
+        DecisionRequestState::Superseded
+    );
+
+    // A ballot that would have decided the ended election arrives after the
+    // operator named the leader: it is refused, and the lease stays as named.
+    select_workspace(&mut fx, peers[2].clone());
+    for voter in ["other", "swing"] {
+        let late = fx.as_brokered_cycle(&resting, &resting_run, || {
+            fx.agent_call("orbit.decision.answer", ballot(&open, voter))
+                .unwrap_err()
+        });
+        assert!(late.contains("consensus_voter_refused"), "{late}");
+    }
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), named);
     assert_eq!(
         request(&home_rt, &open).state,
         DecisionRequestState::Superseded
