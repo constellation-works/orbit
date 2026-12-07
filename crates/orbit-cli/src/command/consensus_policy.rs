@@ -146,7 +146,7 @@ fn stats_payload(stats: serde_json::Value) -> Payload {
     let mut table = Table::new(vec![
         Column::new("MODEL FAMILY"),
         Column::new("MATCHED"),
-        Column::new("REQUESTS"),
+        Column::new("OBSERVATIONS"),
         Column::new("AGREEMENT"),
     ]);
     for (key, label) in [
