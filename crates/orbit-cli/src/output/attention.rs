@@ -166,6 +166,7 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
             "run_id",
             "claim_id",
             "routine",
+            "seat",
         ]
         .into_iter()
         .find_map(|key| {
