@@ -186,7 +186,8 @@ copied link can restore that scope.
 **All workspaces** is mostly a read view:
 
 - Tasks lists tasks from every active workspace, each row with a workspace
-  pill. The **Workspaces** chip narrows the list.
+  pill. Opening a task's full page from **All workspaces** adds a **Workspace**
+  row first in its metadata card; the side pane omits it. The **Workspaces** chip narrows the list.
 - Task actions go to the owner the row names. A row without an owner is
   read-only. Review approval requires selecting the owning workspace.
 - The Drain tab stays usable: pick the workspace and drain host on its card.
@@ -567,7 +568,7 @@ The card shows the live window, including windows started from the CLI:
 |---|---|
 | **Draining** | A window is admitting work. The card shows time left and the live pilots, recovery, and reviewers figures. |
 | **Winding down · N workers still running** | Admissions have stopped; admitted workers are finishing. |
-| A queued window | A window started while another runs waits under the live one. **Cancel** removes it only before it starts. |
+| A queued window | A window started while another runs waits under the live one, showing its wait state, parallel ceiling, completion mode, crews, and window length. **Cancel** removes it only before it starts. |
 | A line under the capacity bar | Why nothing more can start. |
 | Admission forecast | The last pass's forecast CPU and memory peaks against the admit thresholds, such as `85.6% / 98%`, and the tasks it admitted or held. Shadow decisions are marked hypothetical and hold nothing. |
 
@@ -594,19 +595,28 @@ Click one to filter the list.
 ## Residents
 
 **Residents** is a tab on the Tasks dock (**Tasks dock > Residents**). It sets
-up and steers [resident mandates](/reference/resident-mandates/) in the
-selected workspace. `#tasks/residents` (or `#operations/residents`) opens Tasks
-with this tab selected.
+up and steers [resident mandates](/reference/resident-mandates/) and standing
+seats in the selected workspace. `#tasks/residents` (or `#operations/residents`)
+opens Tasks with this tab selected.
 
-To start one, click **Start** to open the dialog and fill in three steps: what
-it should do, what it may do (rights need **Your words**; with no rights the
-resident only observes), and when it runs. The flow creates the mandate,
-grants the rights, then turns the cycle routine on. If a later step is refused,
-the message names the step and says what already exists.
+Configured [standing seats](/reference/resident-mandates/#standing-seats)
+appear first, showing each seat's status (`filled`, `between shifts`, `paused`,
+`stopped`, or `fill failed`), crew, and live shift (its goal, state, and next
+wake, or why the seat is empty). **Details** opens that shift's dialog, or an
+empty seat's status and **Shift handoffs** list (`#tasks/residents/seat:<name>`).
+Mandates with no configured seat appear below under **No seat**, followed by
+**Ended**.
 
-The **Cycle routine** row must be on: without it, no cycle wakes a mandate.
-Mandates that need you (an open request, an invalid mandate, or a stall) sort
-first. Select a mandate to answer its requests and steer it:
+To start an unseated mandate, click **Start** to open the dialog and fill in
+three steps: what it should do, what it may do (rights need **Your words**;
+with no rights the resident only observes), and when it runs. The flow creates
+the mandate, grants the rights, then turns the cycle routine on. If a later step
+is refused, the message names the step and says what already exists.
+
+The **Cycle routine** row has a **Turn on** / **Turn off** control and must be
+on: without it, no cycle wakes a mandate. Mandates that need you (an open
+request, an invalid mandate, or a stall) sort first. Select a mandate to answer
+its requests and steer it:
 
 - **Pause**, **Takeover**, and **Stop** ask for a reason, as
   `orbit resident control` does. **Relay** asks for the direction to send, as

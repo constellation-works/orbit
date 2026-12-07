@@ -86,7 +86,8 @@ holds the record.
 
 - `orbit notice list` shows the workspace's open notices and the global
   notices homed elsewhere on the same owner, ordered by kind (`warn`,
-  `incident`, `maintenance`, `info`), then newest update time.
+  `incident`, `maintenance`, `info`), then newest update time. It returns up to
+  50 notices by default (`--limit <n>` changes the cap) and warns when more match.
 - A federated list with no workspace merges every reachable owner. Check its
   `degraded` result for owners that could not be read.
 - `orbit notice show` prints the full body in any state, and the history for

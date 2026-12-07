@@ -178,6 +178,7 @@ whose `context_files` overlap cannot run at once;
 | `human_crew` | The task is assigned to a [human crew](/reference/config/#human-crews), so no drain admits it. | Reassign it to an agent crew. |
 | `no_drain_tag` | The task carries `no-drain`: it ships only when you ship it explicitly, and a drain does not auto-approve it. | Remove the tag. |
 | `delivery_job_unavailable` | The task's `delivery:<job>` tag names a plugin delivery job that is disabled, uninstalled, or lacks the drain's ship mode. | Enable the plugin the detail names, or remove the tag. |
+| `provider_limit` | Every runnable crew option for the task is held by a recorded provider usage limit until its reset time. | Wait for the reset time shown in the detail, switch the task's crew, or widen the crew pool. |
 | `pr_forge_remote_missing` | The workspace ships through pull requests, but the checkout has no Git remote on a network host. | Run `orbit workspace ship-mode local`, add a forge remote, or tag the task `delivery:task_local_pipeline`. |
 | `local_route_before_pr`, `local_route_before_landing` | `review.timing` is `before_pr` or `before_landing`, but the task ships locally, where neither review runs. | Set `review.timing` to `off`, or ship through the PR route. |
 
@@ -224,10 +225,11 @@ decisions release nothing, and all other admission checks still apply.
 | `--complete` | **Mark shipped tasks done** | Moves every task the window ships from `review` to `done`; without it they stop at `review`. See [Completing work with `--complete`](/getting-started/workflows/#completing-work-with---complete). |
 | `--approve-proposed` | **Approve qualifying proposals** | [Lets the window approve](#let-the-window-approve) qualifying `proposed` tasks. |
 | `--auto-fix` | **Auto-fix PR blockers** | [Repairs the window's blocked pull requests](#repair-blocked-pull-requests). |
+| `--review <layer>` | **Review before landing** | Adds `before-landing` review to this window only (`before-pr` is deprecated). |
 | `--allow-crew <crews>` | None | [Restricts the window to some crews](#restrict-a-window-to-some-crews). |
 | `--auto-concurrency <mode>` | None | Forecast-based admission: `off`, `shadow` (record what the forecast would admit) or `enforce` (fit new work within measured CPU and memory capacity, under the `--concurrency` ceiling). Omitted, the host's configured mode applies. |
 
-In the dashboard, the three optional controls need an operator session.
+In the dashboard, **Mark shipped tasks done**, **Approve qualifying proposals**, and **Auto-fix PR blockers** need an operator session.
 
 ### Follow the window
 
