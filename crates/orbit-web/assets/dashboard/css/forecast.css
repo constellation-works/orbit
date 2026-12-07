@@ -98,13 +98,19 @@
 .fc-wait dt { color: var(--fg-dim); }
 .fc-wait-value { margin: 0; color: var(--fg); font: var(--text-sm) var(--font-mono); white-space: nowrap; }
 
-/* Data gaps: one sentence, then the non-zero counts in two groups. */
+/* Data gaps: one sentence, then the non-zero counts in two groups. The rows
+   flow across two columns, so the columns balance by row and neither ends
+   short; a narrow card keeps one column. */
 .fc-gaps-sentence { margin: 0; color: var(--fg-soft); font: var(--text-lg)/1.5 var(--font-sans); }
-.fc-gap-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--space-12); align-items: start; }
-.fc-gaps { display: flex; flex-direction: column; margin: 0; }
+.fc-gap-groups { column-count: 2; column-width: 320px; column-gap: var(--space-24); }
+.fc-gap-group { break-inside: auto; }
+.fc-gap-group + .fc-gap-group { margin-top: var(--space-16); }
+.fc-gap-group > .fc-sub-title { break-after: avoid; }
+.fc-gaps { display: block; margin: 0; }
 .fc-gap {
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-16);
   min-height: 40px; border-top: 1px solid var(--hair); font: var(--text-md) var(--font-sans);
+  break-inside: avoid;
 }
 .fc-gap dt { color: var(--fg-dim); }
 .fc-gap-count { margin: 0; color: var(--fg); font: var(--text-md) var(--font-mono); font-variant-numeric: tabular-nums; }
