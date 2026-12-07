@@ -741,6 +741,7 @@ class RelativeImportTests(unittest.TestCase):
         with self.subTest(case="qualified import of forwarder alias"):
             source = prelude + forwarder + "use emit as invoke;\nuse self::invoke as alias;\n" + call
             self.check_runtime_macro_scope(source, rejected=True)
+
     def test_runtime_bare_macro_import_respects_textual_shadow(self):
         prelude = (
             "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
