@@ -1185,6 +1185,439 @@ fn optional_fixed_columns_fit_or_leave_required_cells_whole() {
     }
 }
 
+#[test]
+fn notice_list_format_ndjson_streams_records_without_envelope() {
+    let workspace = workspace();
+
+    let empty_ndjson = workspace.run(
+        &["notice", "list", "--format", "ndjson"],
+        "empty notice list ndjson",
+    );
+    assert!(
+        String::from_utf8_lossy(&empty_ndjson.stdout)
+            .trim()
+            .is_empty(),
+        "empty notice list must emit 0 ndjson lines: {}",
+        String::from_utf8_lossy(&empty_ndjson.stdout)
+    );
+
+    workspace.run_as_operator(
+        &[
+            "notice",
+            "post",
+            "--kind",
+            "info",
+            "--scope",
+            "workspace",
+            "--title",
+            "First NDJSON notice",
+            "--json",
+        ],
+        "post first notice",
+    );
+    workspace.run_as_operator(
+        &[
+            "notice",
+            "post",
+            "--kind",
+            "warn",
+            "--scope",
+            "workspace",
+            "--title",
+            "Second NDJSON notice",
+            "--json",
+        ],
+        "post second notice",
+    );
+
+    let ndjson = workspace.run(
+        &["notice", "list", "--format", "ndjson"],
+        "notice list ndjson",
+    );
+    let stdout = String::from_utf8(ndjson.stdout).expect("utf-8 stdout");
+    let records: Vec<Value> = stdout
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid notice ndjson line"))
+        .collect();
+    assert_eq!(records.len(), 2, "one ndjson record per notice: {stdout}");
+    for record in &records {
+        assert!(
+            record.get("notices").is_none() && record.get("id").is_some(),
+            "ndjson must emit notice records, not the envelope: {record}"
+        );
+    }
+
+    let json = workspace.run(&["notice", "list", "--json"], "notice list json");
+    let doc: Value = serde_json::from_slice(&json.stdout).expect("valid notice json");
+    assert_eq!(doc["notices"].as_array().map(Vec::len), Some(2), "{doc}");
+    assert!(doc["degraded"].is_array(), "{doc}");
+
+    // Also verify degraded stderr notice survives in ndjson mode via the notice output boundary.
+    let logs =
+        tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).expect("child logs");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([
+            "--exact",
+            "table_rendering::render_notice_degraded_ndjson_child",
+            "--nocapture",
+        ])
+        .env("ORBIT_NOTICE_DEGRADED_NDJSON_CHILD", "1");
+    let output = orbit_common::test_env::run_child_test(
+        &mut command,
+        "table_rendering::render_notice_degraded_ndjson_child",
+        logs.path(),
+    );
+    orbit_common::test_env::assert_child_test_passed(
+        "table_rendering::render_notice_degraded_ndjson_child",
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+    let child_stdout = String::from_utf8(output.stdout).expect("utf-8 child stdout");
+    let child_stderr = String::from_utf8(output.stderr).expect("utf-8 child stderr");
+    let body = child_stdout
+        .split_once("BEGIN_NOTICE_NDJSON\n")
+        .expect("start marker")
+        .1
+        .split_once("END_NOTICE_NDJSON")
+        .expect("end marker")
+        .0;
+    let child_lines: Vec<Value> = body
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+        .collect();
+    assert_eq!(child_lines.len(), 1, "{body}");
+    assert_eq!(child_lines[0]["id"], "NTC-1");
+    assert!(
+        child_stderr.contains("not read: hm-offline"),
+        "degraded notice must stay on stderr in ndjson mode: {child_stderr}"
+    );
+}
+
+#[test]
+fn render_notice_degraded_ndjson_child() {
+    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
+    use orbit_common::governance::notice::NoticeVerb;
+    use std::io::Write as _;
+
+    if std::env::var_os("ORBIT_NOTICE_DEGRADED_NDJSON_CHILD").is_none() {
+        return;
+    }
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Ndjson),
+        false,
+    );
+    let payload = crate::output::notice::render_notice(
+        NoticeVerb::List,
+        serde_json::json!({
+            "notices": [{
+                "id": "NTC-1",
+                "kind": "info",
+                "scope": "workspace",
+                "title": "Degraded check",
+                "status": "open",
+                "author": {"class": "human"},
+                "opened_at": "2026-12-01T00:00:00Z",
+                "expires_at": "2026-12-02T00:00:00Z"
+            }],
+            "degraded": ["hm-offline"]
+        }),
+    );
+    writeln!(std::io::stdout(), "BEGIN_NOTICE_NDJSON").expect("start marker");
+    crate::output::common::render::emit(payload.into(), &sink).expect("emit");
+    writeln!(std::io::stdout(), "END_NOTICE_NDJSON").expect("end marker");
+}
+
+#[test]
+fn config_show_handles_dotted_crews_and_empty_policy_workspace_execution_warning() {
+    let workspace = workspace();
+
+    workspace.run(
+        &[
+            "config",
+            "set",
+            "--global",
+            "execution.codex.approval_policy",
+            "never",
+        ],
+        "set global execution policy",
+    );
+
+    let ws_config = workspace.work.join(".orbit/config.toml");
+
+    // Empty / comment-only / table-only policy-setting workspace configs have no
+    // Workspace-sourced effective entries yet still block global execution.* inheritance.
+    for (label, content) in [
+        ("empty", ""),
+        ("comment-only", "# policy workspace file\n"),
+        ("empty-execution-table", "[execution]\n"),
+        ("review-skip-tags-table", "[workflow.review_skip_tags]\n"),
+    ] {
+        std::fs::write(&ws_config, content).expect("write workspace config");
+        let shown = workspace.run(&["config", "show"], label);
+        let text = String::from_utf8(shown.stdout).expect("utf-8 config show");
+        let banner = "⚠ security keys (execution.*) do not inherit from global once a \
+                      workspace file exists";
+        assert!(
+            text.contains(banner),
+            "{label}: missing top-level banner:\n{text}"
+        );
+        let exec_heading = text
+            .lines()
+            .find(|line| line.starts_with("Execution"))
+            .expect("Execution heading");
+        assert!(
+            exec_heading.contains("⚠ workspace file present: global execution values are ignored"),
+            "{label}: missing Execution heading warning:\n{exec_heading}"
+        );
+    }
+
+    // A `[plugin_enablement]`-only workspace file is not a policy layer.
+    std::fs::write(&ws_config, "[plugin_enablement]\n").expect("write plugin_enablement only");
+    let non_policy = workspace.run(&["config", "show"], "plugin_enablement only");
+    let non_policy_text = String::from_utf8(non_policy.stdout).expect("utf-8 config show");
+    assert!(
+        !non_policy_text.contains("⚠ security keys (execution.*)"),
+        "plugin_enablement-only file should not show banner:\n{non_policy_text}"
+    );
+    let non_policy_exec = non_policy_text
+        .lines()
+        .find(|line| line.starts_with("Execution"))
+        .expect("Execution heading");
+    assert!(
+        !non_policy_exec.contains("⚠ workspace file present"),
+        "plugin_enablement-only file should not show Execution heading warning:\n{non_policy_exec}"
+    );
+
+    // Dotted crew names keep their full name and columns without colliding on
+    // the prefix before `.`.
+    std::fs::write(
+        &ws_config,
+        concat!(
+            "[workflow]\n",
+            "default_crew = \"gpt-5.4\"\n\n",
+            "[crews.\"gpt-5.3\"]\n",
+            "provider = \"codex\"\n",
+            "model = \"gpt-5.3\"\n\n",
+            "[crews.\"gpt-5.4\"]\n",
+            "provider = \"claude\"\n",
+            "model = \"gpt-5.4\"\n",
+        ),
+    )
+    .expect("write dotted crews config");
+
+    let crews_shown = workspace.run(&["config", "show"], "dotted crews config show");
+    let crews_text = String::from_utf8(crews_shown.stdout).expect("utf-8 config show");
+    let line_53 = crews_text
+        .lines()
+        .find(|line| line.trim_start().starts_with("gpt-5.3 "))
+        .unwrap_or_else(|| panic!("missing gpt-5.3 crew row:\n{crews_text}"));
+    assert!(
+        line_53.contains("codex") && line_53.contains("gpt-5.3"),
+        "gpt-5.3 lost its fields: {line_53}"
+    );
+    let line_54 = crews_text
+        .lines()
+        .find(|line| line.trim_start().starts_with("gpt-5.4 "))
+        .unwrap_or_else(|| panic!("missing gpt-5.4 crew row:\n{crews_text}"));
+    assert!(
+        line_54.contains("claude")
+            && line_54.contains("gpt-5.4")
+            && line_54.contains("workflow.default_crew"),
+        "gpt-5.4 lost its fields or annotation: {line_54}"
+    );
+    assert!(
+        !crews_text
+            .lines()
+            .any(|line| line.trim_start().starts_with("gpt-5 ")),
+        "dotted crews must not collapse into gpt-5:\n{crews_text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn attention_human_and_plain_ref_covers_non_task_and_non_notice_identifiers() {
+    let workspace = workspace();
+    let friction_out = workspace.run(
+        &[
+            "tool",
+            "run",
+            "orbit.friction",
+            "--input",
+            r#"{"action":"add","title":"REF check friction","body":"Verify non-task REF","tags":["other"]}"#,
+        ],
+        "add friction",
+    );
+    let friction: Value = serde_json::from_slice(&friction_out.stdout).expect("friction JSON");
+    let friction_id = friction["id"].as_str().expect("friction id");
+
+    let plain = workspace.run_as_operator(
+        &[
+            "attention",
+            "--kind",
+            "friction_untriaged",
+            "--format",
+            "plain",
+            "--header",
+        ],
+        "attention friction plain",
+    );
+    let plain_stdout = String::from_utf8(plain.stdout).expect("utf-8 stdout");
+    let lines: Vec<&str> = plain_stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{plain_stdout}");
+    let headers: Vec<&str> = lines[1].split('\t').collect();
+    let fields: Vec<&str> = lines[2].split('\t').collect();
+    let ref_idx = headers
+        .iter()
+        .position(|h| *h == "REF")
+        .expect("REF header");
+    assert_eq!(fields[ref_idx], friction_id, "{plain_stdout}");
+
+    let terminal = run_cli_on_terminal_at_width_as_operator(
+        &workspace,
+        &["attention", "--kind", "friction_untriaged"],
+        "120",
+    );
+    let term_stdout = String::from_utf8(terminal.stdout).expect("utf-8 terminal stdout");
+    assert!(
+        term_stdout.contains(&format!("({friction_id})")),
+        "terminal attention must render ({friction_id}):\n{term_stdout}"
+    );
+
+    // Also verify the full priority order across task_id, notice_id, friction_id,
+    // run_id, claim_id, and routine through the attention output boundary.
+    let logs =
+        tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).expect("child logs");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([
+            "--exact",
+            "table_rendering::render_attention_ref_priority_child",
+            "--nocapture",
+        ])
+        .env("ORBIT_ATTENTION_REF_CHILD", "1");
+    let output = orbit_common::test_env::run_child_test(
+        &mut command,
+        "table_rendering::render_attention_ref_priority_child",
+        logs.path(),
+    );
+    orbit_common::test_env::assert_child_test_passed(
+        "table_rendering::render_attention_ref_priority_child",
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+    let child_stdout = String::from_utf8(output.stdout).expect("utf-8 child stdout");
+    let body = child_stdout
+        .split_once("BEGIN_ATTENTION_REF\n")
+        .expect("start marker")
+        .1
+        .split_once("END_ATTENTION_REF")
+        .expect("end marker")
+        .0;
+    let body_lines: Vec<&str> = body.lines().collect();
+    assert_eq!(body_lines.len(), 8, "{body}");
+    let refs: Vec<&str> = body_lines[2..]
+        .iter()
+        .map(|line| line.split('\t').nth(3).expect("REF column"))
+        .collect();
+    assert_eq!(
+        refs,
+        vec!["ORB-1", "NTC-1", "FR-1", "jrun-1", "CLM-1", "nightly-sweep"],
+    );
+}
+
+#[test]
+fn render_attention_ref_priority_child() {
+    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
+    use std::io::Write as _;
+
+    if std::env::var_os("ORBIT_ATTENTION_REF_CHILD").is_none() {
+        return;
+    }
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Plain),
+        false,
+    )
+    .with_plain_header(true);
+    let item = |refs: Value| {
+        serde_json::json!({
+            "severity": "medium",
+            "kind": "run_failed",
+            "workspace": {"name": "ws"},
+            "refs": refs,
+            "age_seconds": 3600,
+            "reason": "sample",
+            "next": {"command": ""}
+        })
+    };
+    let envelope = serde_json::json!({
+        "message": "6 items need attention",
+        "items": [
+            item(serde_json::json!({"task_id": "ORB-1", "notice_id": "NTC-9", "run_id": "jrun-9"})),
+            item(serde_json::json!({"notice_id": "NTC-1", "friction_id": "FR-9"})),
+            item(serde_json::json!({"friction_id": "FR-1", "run_id": "jrun-9"})),
+            item(serde_json::json!({"run_id": "jrun-1", "claim_id": "CLM-9", "routine": "other"})),
+            item(serde_json::json!({"claim_id": "CLM-1", "routine": "other"})),
+            item(serde_json::json!({
+                "routine": "nightly-sweep", "run_id": null, "seat": "seat-name"
+            })),
+        ],
+        "counts": {"returned": 6},
+        "cursor": {"next": "atc1.x"},
+        "degraded": []
+    });
+    let output = crate::output::attention::envelope_output(envelope).expect("envelope");
+    writeln!(std::io::stdout(), "BEGIN_ATTENTION_REF").expect("start marker");
+    crate::output::common::render::emit(output, &sink).expect("emit");
+    writeln!(std::io::stdout(), "END_ATTENTION_REF").expect("end marker");
+}
+
+#[cfg(unix)]
+#[test]
+fn critical_priority_renders_with_error_styling_in_terminal_tables_and_show() {
+    let workspace = workspace();
+    let id = workspace.add_task("Critical priority styling check");
+    workspace.run(
+        &["task", "update", &id, "--priority", "critical", "--json"],
+        "set critical priority",
+    );
+    workspace.run_as_operator(
+        &["task", "update", &id, "--approve", "--json"],
+        "approve task to backlog",
+    );
+
+    let list_table = run_on_terminal(&workspace, &["task", "list", "--format", "table"]);
+    let list_stdout = String::from_utf8(list_table.stdout).expect("utf-8 list stdout");
+    assert!(
+        list_stdout.contains("\x1b[91mcritical"),
+        "task list must render critical priority with error styling:\n{list_stdout:?}"
+    );
+
+    let eligible_table = run_on_terminal(&workspace, &["task", "eligible", "--format", "table"]);
+    let eligible_stdout = String::from_utf8(eligible_table.stdout).expect("utf-8 eligible stdout");
+    assert!(
+        eligible_stdout.contains("\x1b[91mcritical"),
+        "task eligible must render critical priority with error styling:\n{eligible_stdout:?}"
+    );
+
+    let show_table = run_on_terminal(&workspace, &["task", "show", &id, "--format", "table"]);
+    let show_stdout = String::from_utf8(show_table.stdout).expect("utf-8 show stdout");
+    assert!(
+        show_stdout.contains("\x1b[31mcritical"),
+        "task show must render critical priority with error styling:\n{show_stdout:?}"
+    );
+}
+
 fn render_overflow_fixture(case: &str) -> OverflowFixture {
     use orbit_common::test_env;
     let logs = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("child logs");

@@ -47,6 +47,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
         let workspace = Workspace {
             id: self.0.workspace_id()?,
             name: "test-workspace".into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,

@@ -118,7 +118,6 @@ fn resident_reads_report_checkpoint_comment_time_and_keep_empty_state_with_notic
                 "actions": [],
                 "decisions": [],
                 "requests": [],
-                "costs": [],
                 "notes": "",
                 "next_wake": {
                     "reason": "heartbeat",

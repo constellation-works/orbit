@@ -9,8 +9,11 @@ use crate::contract::SkillMeta;
 use crate::json_schema::validate_schema_document;
 
 const META_NAME: &str = "name";
+
 const META_SUMMARY: &str = "summary";
+
 const META_TAGS: &str = "tags";
+
 const META_VERSION: &str = "version";
 
 #[derive(Debug)]

@@ -38,7 +38,7 @@ The domain modules are `desktop`, `identity`, `plugin`, `policy`, `record`, `res
 - `identity`: Stable identity contracts (`OrbitId`, `ActorIdentity`, machine/workspace/agent/human crew identifiers); imports `task` and `workflow` within `orbit-types` only (I/O-free).
 - `plugin`: Plugin standard contracts (`plugin.yaml` v2 manifest, `.orbit/plugins.yaml` pin file, install record, and namespace rules); imports no sibling modules (I/O-free).
 - `policy`: Filesystem policy profile, glob matching, role, and policy-definition contracts; imports `resource` and `timestamp` within `orbit-types` only (I/O-free).
-- `record`: Durable record contracts (`OrbitEvent`, `Audit`, friction, notice, evolution, and crew discovery); imports `identity`, `telemetry`, and `workflow` within `orbit-types` only (I/O-free).
+- `record`: Durable record contracts (`OrbitEvent`, `Audit`, friction, notice, and crew discovery); imports `identity`, `telemetry`, and `workflow` within `orbit-types` only (I/O-free).
 - `resource`: Generic resource envelope, header, and executor/policy resource contracts; imports `policy`, `task`, `timestamp`, and `workflow` within `orbit-types` only (I/O-free).
 - `task`: Task model, lifecycle status, plan, decision, artifact, readiness, and regression contracts; imports `identity` and `workflow` within `orbit-types` only (I/O-free).
 - `telemetry`: Audit event, actor attribution, invocation trace, pricing, provider limit, and incident contracts and grouping; imports `identity`, `plugin`, `record`, `task`, `tool`, and `workflow` within `orbit-types` only (I/O-free).

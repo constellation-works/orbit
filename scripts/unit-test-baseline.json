@@ -750,8 +750,6 @@
     "orbit-tools": {
       "test_function_paths": [
         "builtin/proc/tests/git_config.rs::config_writes_are_refused_in_flag_and_subcommand_form",
-        "gh_request.rs::limited_account_extracts_graphql_and_rest_numeric_ids",
-        "gh_request.rs::read_throttle_attributes_graphql_and_rejects_unauthenticated_or_unrelated",
         "plugin/tests/callback/credential.rs::a_forged_record_on_the_callback_descriptor_is_not_a_credential",
         "plugin/tests/callback/mod.rs::a_failed_credential_open_removes_the_minted_record",
         "plugin/tests/envelope.rs::a_delivered_value_in_an_update_name_cannot_reach_diagnostics_or_audit",
@@ -759,7 +757,9 @@
         "plugin/tests/line_queue.rs::dropping_the_consumer_releases_a_blocked_reader",
         "plugin/tests/source.rs::a_compression_bomb_is_bounded_by_its_unpacked_size",
         "plugin/tests/source.rs::a_tar_member_that_traverses_out_of_the_root_is_refused",
-        "plugin/tests/source.rs::first_party_source_verifies_only_the_repository_git_would_fetch"
+        "plugin/tests/source.rs::first_party_source_verifies_only_the_repository_git_would_fetch",
+        "tests/gh_request.rs::limited_account_extracts_graphql_and_rest_numeric_ids",
+        "tests/gh_request.rs::read_throttle_attributes_graphql_and_rejects_unauthenticated_or_unrelated"
       ]
     },
     "orbit-types": {
@@ -770,8 +770,8 @@
         "telemetry/incident/tests/classify.rs::stale_base_refusals_are_expected_but_unrelated_setup_failures_stay_unexpected",
         "telemetry/incident/tests/classify.rs::task_pilot_refusals_are_expected_by_code_but_prose_mentions_stay_unexpected",
         "telemetry/incident/tests/grouping.rs::cached_citations_preserve_recorded_folds_and_combinatorial_precedence",
-        "workflow/run/transient_infra.rs::graphql_and_rest_rate_limits_on_delivery_actions_match",
-        "workflow/run/transient_infra.rs::non_delivery_quoted_unauthenticated_and_unrelated_errors_do_not_match"
+        "workflow/run/tests/transient_infra.rs::graphql_and_rest_rate_limits_on_delivery_actions_match",
+        "workflow/run/tests/transient_infra.rs::non_delivery_quoted_unauthenticated_and_unrelated_errors_do_not_match"
       ]
     },
     "orbit-web": {

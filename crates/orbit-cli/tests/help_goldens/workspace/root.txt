@@ -14,6 +14,7 @@ Commands:
   role           Validate or reassert this checkout's declared local role
   publication    Manage the owner-local task-publication repository binding
   remove         Remove a workspace from the registry (does not delete .orbit)
+  rename         Rename a workspace while keeping its stable id fixed and forwarding the old name
   teardown       Remove all Orbit artifacts from a named workspace
 
 Options:

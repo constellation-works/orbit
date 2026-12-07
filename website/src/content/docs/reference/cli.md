@@ -262,7 +262,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit experiment show <id>` \| `list` | Show one experiment with its arms and event log, or list the workspace's experiments. |
 | `orbit experiment delete <id> --reason <text>` | Delete a finished experiment that never applied a treatment. |
 
-### Residents and evolution
+### Residents
 
 | Command | Purpose |
 |---|---|
@@ -271,8 +271,6 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident relay <task> --quote <words> --source <json>` | Relay a human's words to a resident, verbatim. It never changes authority. |
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `pause` and `resume` accept a seat name; the other actions need the mandate's task id. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
-| `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations, reversals, top pains and open proposals. |
+| `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations and reversals. |
 | `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a `consensus_call` request. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
 | `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. A read is never classified: the text output says `only reads, never classified`, and JSON has `list: null` and `decided_by: "read"`. |
-| `orbit evolution add --event <json>` \| `list` \| `show <id>` | Record an interactive cost event, list evolution signatures with summed costs, or show one record with its occurrences. |
-| `orbit evolution decline <id> [--days <n>]` | Operator only: suppress proposals for a signature. |

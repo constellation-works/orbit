@@ -27,10 +27,6 @@ impl OrbitRuntime {
             .map(Self::from_kernel)
     }
 
-    pub fn without_worker_routing(&self) -> Self {
-        Self::from_kernel(self.kernel.without_worker_routing())
-    }
-
     pub fn with_owner_coordinator(
         self,
         coordinator: Arc<dyn orbit_tools::OwnerCoordinator>,
@@ -150,8 +146,8 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.with_opened_registered_workspace(identity))
     }
 
-    pub fn admission_policy_snapshot(&self) -> Self {
-        Self::from_kernel(self.kernel.admission_policy_snapshot())
+    pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {
+        Self::from_kernel(self.kernel.with_workspace_forward_warning(warning))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -162,5 +158,13 @@ impl OrbitRuntime {
     #[cfg(feature = "test-support")]
     pub fn with_claim_known_red_budget(self, budget: std::time::Duration) -> Self {
         Self::from_kernel(self.kernel.with_claim_known_red_budget(budget))
+    }
+
+    pub fn without_worker_routing(&self) -> Self {
+        Self::from_kernel(self.kernel.without_worker_routing())
+    }
+
+    pub fn admission_policy_snapshot(&self) -> Self {
+        Self::from_kernel(self.kernel.admission_policy_snapshot())
     }
 }

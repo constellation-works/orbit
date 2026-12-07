@@ -10,7 +10,7 @@ See the [configuration reference index](config/README.md#orbit-configuration) fo
 
 ## [Environment variables](config/01-environment.md#environment-variables)
 
-## [Resident evolution ledger](config/README.md#resident-evolution-ledger)
+## [Resident digest](config/README.md#resident-digest)
 
 ## [Where config lives](config/README.md#where-config-lives)
 

@@ -13,7 +13,6 @@
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::drain::DrainVerb;
-use orbit_common::governance::evolution::EvolutionVerb;
 use orbit_common::governance::friction::FrictionVerb;
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::operation::{Effect, OperationVerb};
@@ -184,12 +183,6 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
                 }
             }
             FrictionVerb::Resolve | FrictionVerb::Rehome => Refused,
-        },
-        OrbitBuiltinAction::Evolution(verb) => match verb {
-            EvolutionVerb::List | EvolutionVerb::Show => Read,
-            // A cost event is recorded like friction; declining is the operator's.
-            EvolutionVerb::Add => Open,
-            EvolutionVerb::Decline => Refused,
         },
         OrbitBuiltinAction::AutoTask(verb) => match verb {
             AutoTaskVerb::Add | AutoTaskVerb::Update => Gated(ResidentRight::AutoTask),

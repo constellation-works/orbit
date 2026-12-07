@@ -131,11 +131,24 @@ impl FederatedMcpHost {
         confirm_pinned_identity(destination, &snapshot)?;
         let wanted = workspace.trim();
         let listed = listed_workspaces(&snapshot);
-        let mut matches = snapshot
-            .workspaces
-            .into_iter()
-            .filter(|observed| observed.id == wanted || observed.name == wanted)
-            .collect::<Vec<_>>();
+        let mut live_matches = Vec::new();
+        let mut retired_matches = Vec::new();
+        for observed in snapshot.workspaces {
+            if observed.id == wanted || observed.name == wanted {
+                live_matches.push(observed);
+            } else if observed
+                .retired_names
+                .iter()
+                .any(|retired| retired == wanted)
+            {
+                retired_matches.push(observed);
+            }
+        }
+        let (mut matches, forwarded) = if !live_matches.is_empty() {
+            (live_matches, false)
+        } else {
+            (retired_matches, true)
+        };
         let candidate = match matches.len() {
             0 => {
                 return Err(OrbitError::StaleRoute(format!(
@@ -157,6 +170,20 @@ impl FederatedMcpHost {
                 )));
             }
         };
+        if forwarded {
+            tracing::warn!(
+                host = %destination.machine_name_display(),
+                retired_name = wanted,
+                workspace_id = %candidate.id,
+                workspace_name = %candidate.name,
+                "workspace '{}' on host '{}' was renamed to '{}' ({}); forwarding to '{}'",
+                wanted,
+                destination.machine_name_display(),
+                candidate.name,
+                candidate.id,
+                candidate.name,
+            );
+        }
         let descriptor = WorkspaceDescriptor::reachable(destination, candidate);
         descriptor.selector().map(str::to_string).ok_or_else(|| {
             OrbitError::UnknownSelector(format!(

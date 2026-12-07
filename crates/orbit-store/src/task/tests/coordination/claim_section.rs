@@ -35,6 +35,7 @@ use crate::task::listing::listing_status_checkpoint;
 use crate::task::pending_document_write_checkpoint;
 
 const PARTITION: &str = "orbit-test-123456";
+
 const MACHINE: &str = "machine-a";
 
 /// Claims already bound in the partition before the measured one.
@@ -235,6 +236,7 @@ impl Owner {
         }
     }
 }
+
 impl Admitted {
     pub(super) fn worker(&self) -> ClaimInvocation {
         ClaimInvocation::trusted_worker(
@@ -279,7 +281,9 @@ impl Admitted {
         }
     }
 }
+
 type Events = Arc<Mutex<Vec<BTreeMap<String, String>>>>;
+
 fn request(id: &str) -> AdmissionRequest {
     AdmissionRequest {
         request_id: id.into(),
@@ -443,6 +447,7 @@ pub(super) fn lock_events_observed<T>(
     let events = events.lock().expect("events").clone();
     (value, events)
 }
+
 /// [ORB-22425] A commit shows its envelope before its deferred apply updates
 /// the index row, with the partition already released. A listing in that window
 /// used to take the row for stale and scan and rebuild the whole workspace inside
@@ -532,6 +537,7 @@ fn a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the
         "the listing returns the decided state"
     );
 }
+
 /// [ORB-16389] Criterion: a claim commit's apply runs after its admission
 /// section has released the partition. While a slow apply holds the task's
 /// bundle, another admission in the partition decides and an envelope read

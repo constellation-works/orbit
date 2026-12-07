@@ -216,7 +216,7 @@ const RAISE_PARAMS: &[ParamSpec] = &[
         ParamType::Array,
         "2-4 {label, consequence, recommended, risk_tier?} objects (risk_tier: routine|reversible|irreversible|authority|spend).",
         CliArgKind::flag("options"),
-        "The options as a JSON array of {label, consequence, recommended, risk_tier?} objects. risk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.",
+        "The options as a JSON array of {label, consequence, recommended, risk_tier?} objects\n\nrisk_tier may be routine, reversible, irreversible, authority or spend; omitted means unknown, and any other value is refused.",
     )),
     both(
         "topic",

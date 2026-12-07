@@ -588,11 +588,14 @@ fn install_zip(members: &[ZipMember<'_>]) -> (tempfile::TempDir, Result<(), Stri
 #[test]
 fn a_zip_source_with_a_member_escaping_the_unpack_root_is_refused() {
     let outside = tempfile::tempdir().expect("outside dir");
-    let absolute = outside.path().join("planted");
-    let absolute = absolute.to_str().expect("utf-8 path");
+    let absolute = outside
+        .path()
+        .join("planted")
+        .to_string_lossy()
+        .replace('\\', "/");
     for (member, why) in [
         ("../escaped.txt", "`..`"),
-        (absolute, "absolute path"),
+        (absolute.as_str(), "absolute path"),
         ("..\\escaped.txt", "`\\` as a path separator"),
     ] {
         let (_staging, result) = install_zip(&[ZipMember::File(member)]);

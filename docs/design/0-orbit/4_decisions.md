@@ -2,8 +2,8 @@
 title: Orbit — Decisions
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-06
-last_validated: 2026-12-06
+updated_date: 2026-12-07
+last_validated: 2026-12-07
 status: Draft
 feature: 0-orbit
 doc_role: decisions
@@ -45,7 +45,7 @@ Many of Orbit's features are built before their final shape is known. A design c
 
 ### Decision
 
-`3_vision.md` in this folder states the outcome Orbit is building towards: what it is, who it is for, what it is not, what done looks like and the smallest version that proves it, with open questions after. It is required here, where a feature's vision is optional. A decision in any feature that moves away from that outcome names the departure in its own entry, and either changes the vision in the same pull request or says why the departure is local. The owner approves every change to the vision.
+`3_vision.md` in this folder states the outcome Orbit is building towards as a high-level picture, with open questions after. It does not say how, for whom or by what measure. It is required here, where a feature's vision is optional. A decision in any feature that moves away from that outcome names the departure in its own entry, and either changes the vision in the same pull request or says why the departure is local. The owner approves every change to the vision.
 
 ### Consequences
 

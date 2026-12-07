@@ -909,6 +909,47 @@ fn guarded_config_delete_preserves_effective_value_and_keeps_single_delete_uncon
                     .any(|crew| crew["name"] == "ws_only"),
                 "workspace crew must be active in effective config: {effective_crew}"
             );
+
+            // Dotted crew names keep their full name and fields without
+            // colliding on the prefix before `.`.
+            std::fs::write(
+                &workspace_path,
+                concat!(
+                    "[workflow]\nbase_branch = \"workspace-only\"\ndefault_crew = \"gpt-5.4\"\n",
+                    "[crews.\"gpt-5.3\"]\nprovider = \"codex\"\nmodel = \"gpt-5.3\"\n",
+                    "[crews.\"gpt-5.4\"]\nprovider = \"claude\"\nmodel = \"gpt-5.4\"\n",
+                ),
+            )
+            .unwrap();
+            let dotted_effective = super::support::json_ok(
+                server.get("/api/config/effective?workspace=ws_http_fixture"),
+            );
+            let dotted_crews = dotted_effective["crews"].as_array().unwrap();
+            let c53 = dotted_crews
+                .iter()
+                .find(|crew| crew["name"] == "gpt-5.3")
+                .unwrap_or_else(|| panic!("missing gpt-5.3: {dotted_effective}"));
+            assert_eq!(c53["provider"], "codex", "{c53}");
+            assert_eq!(c53["model"], "gpt-5.3", "{c53}");
+            let c54 = dotted_crews
+                .iter()
+                .find(|crew| crew["name"] == "gpt-5.4")
+                .unwrap_or_else(|| panic!("missing gpt-5.4: {dotted_effective}"));
+            assert_eq!(c54["provider"], "claude", "{c54}");
+            assert_eq!(c54["model"], "gpt-5.4", "{c54}");
+            assert!(
+                !dotted_crews.iter().any(|crew| crew["name"] == "gpt-5"),
+                "dotted crews must not collapse into gpt-5: {dotted_effective}"
+            );
+
+            std::fs::write(
+                &workspace_path,
+                concat!(
+                    "[workflow]\nbase_branch = \"workspace-only\"\ndefault_crew = \"ws_only\"\n",
+                    "[crews.ws_only]\nprovider = \"claude\"\nmodel = \"opus\"\n",
+                ),
+            )
+            .unwrap();
             let ws_with_crew = std::fs::read(&workspace_path).unwrap();
             let refused_unknown = server.send(
                 "DELETE",

@@ -3,10 +3,12 @@ use super::*;
 /// Small scans avoid helper startup; large scans bound simultaneous probes
 /// just as envelope freshness does. Bundle reads never leave the caller.
 const PARALLEL_BUNDLE_STAMP_MIN_TASKS: usize = 256;
+
 const MAX_BUNDLE_STAMP_THREADS: usize = 16;
 
 /// Bounds for fanning out settled event-log reads outside a commit section.
 const PARALLEL_HISTORY_READ_MIN_TASKS: usize = 64;
+
 const MAX_HISTORY_READ_THREADS: usize = 4;
 
 impl TaskV2Store {

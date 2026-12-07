@@ -10,7 +10,7 @@ next: "Audit friction warnings, then refuse unknown fields: ORB-31428"
 feature: operations-as-data
 doc_role: overview
 type: design
-summary: One spec per operation drives the CLI, MCP, and runtime adapters; dashboard routes remain separately wired. Kernel v2 serves friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase operations, agent scorecards, resident checkpoint and evolution.
+summary: One spec per operation drives the CLI, MCP, and runtime adapters; dashboard routes remain separately wired. Kernel v2 serves friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase operations, agent scorecards, resident checkpoint.
 tags: [operations-as-data, architecture, adr-0209]
 paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-core/src/adapter/tool_host/dispatch.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-cli/src/command/agents/**"]
 related_features: [operations-as-data, orbit-core]
@@ -127,7 +127,6 @@ and again in the tool handler.
 | The codebase registry (read-only `analytics`, `show`, and `related`, on the CLI and MCP) | [crates/orbit-common/src/governance/codebase.rs](../../../crates/orbit-common/src/governance/codebase.rs) | [ORB-16787] |
 | The agent scorecard registry (`scorecard` and `show`, on the CLI and MCP) | [crates/orbit-common/src/governance/agents.rs](../../../crates/orbit-common/src/governance/agents.rs) | [ORB-16957] |
 | The governed resident checkpoint write | [crates/orbit-common/src/governance/resident.rs](../../../crates/orbit-common/src/governance/resident.rs), [dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs) | [ORB-21243] |
-| The evolution ledger operations | [crates/orbit-common/src/governance/evolution.rs](../../../crates/orbit-common/src/governance/evolution.rs), [dispatch.rs](../../../crates/orbit-core/src/adapter/tool_host/dispatch.rs) | [ORB-21248] |
 | MCP adapter: generic `OperationTool<V>`, schema, scope and execution kind | [crates/orbit-tools/src/builtin/orbit/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/operation.rs) | [ORB-10358], [ORB-15932], [ORB-28222] |
 | Auto-task guarded modes (bounded list, acknowledged mint, checked toggle), keyed on `AutoTaskVerb` | [crates/orbit-tools/src/builtin/orbit/auto_task.rs](../../../crates/orbit-tools/src/builtin/orbit/auto_task.rs) | [ORB-15935] |
 | Task guarded modes (bounded `show`/`list`, versioned `show` snapshot), keyed on `TaskVerb` | [crates/orbit-tools/src/builtin/orbit/task/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/task/operation.rs) | [ORB-15937] |
@@ -194,6 +193,6 @@ and again in the tool handler.
 - [ORB-23582] — removed the orchestrator aliases and the orchestrators role.
 - [ORB-21243] — added the governed resident checkpoint write through the
   shared operation registry.
-- [ORB-21248] — added evolution ledger operations through the shared registry.
+- [ORB-21248] — added evolution ledger operations through the shared registry; removed in [ORB-33314].
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -141,8 +141,7 @@ pub(super) fn classify_action(action: OrbitBuiltinAction) -> Option<AuditTarget>
         | OrbitBuiltinAction::Workflow(_)
         | OrbitBuiltinAction::WorkspaceClaim(_)
         | OrbitBuiltinAction::Notice(_)
-        | OrbitBuiltinAction::Resident(_)
-        | OrbitBuiltinAction::Evolution(_) => None,
+        | OrbitBuiltinAction::Resident(_) => None,
     }
 }
 

@@ -1400,6 +1400,7 @@ fn ambiguous_workspace_id_name_selector_is_refused_without_touching_either_works
             Workspace {
                 id: "ws_alpha".to_string(),
                 name: "alpha".to_string(),
+                retired_names: Vec::new(),
                 owner_machine_id: None,
                 git_remote: None,
                 ship_mode: None,
@@ -1411,6 +1412,7 @@ fn ambiguous_workspace_id_name_selector_is_refused_without_touching_either_works
             Workspace {
                 id: "ws_ws_alpha".to_string(),
                 name: "ws_alpha".to_string(),
+                retired_names: Vec::new(),
                 owner_machine_id: None,
                 git_remote: None,
                 ship_mode: None,

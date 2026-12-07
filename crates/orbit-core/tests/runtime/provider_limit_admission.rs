@@ -325,6 +325,66 @@ fn a_task_waits_on_an_exhausted_provider_until_the_reset() {
     assert_eq!(entry["eligible"], true, "{entry}");
 }
 
+/// A weekly reading below exhaustion stops gating six hours after it was
+/// taken, though its reset is days away: the gated crew is the only source of
+/// a fresh reading. An exhausted reading still gates until its reset.
+fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
+    let fx = Fixture::new(&config(r#"["opus"]"#, ""));
+    let task = fx.task(None);
+    let reset = (Utc::now() + Duration::days(4)).trunc_subsecs(6);
+    let record = |used: f64, exhausted: bool, age: Duration| {
+        fx.runtime()
+            .record_provider_limit(&ProviderLimitObservation {
+                provider: "claude".into(),
+                account: None,
+                model: None,
+                window: Some("seven_day".into()),
+                exhausted,
+                source: ProviderLimitSource::Event,
+                resets_at: Some(reset),
+                used_percent: Some(used),
+                window_minutes: Some(10080),
+                gating: true,
+                partial: false,
+                observed_at: Utc::now() - age,
+                run_id: None,
+                crew: None,
+                detail: String::new(),
+            })
+            .unwrap();
+    };
+
+    // The store keeps a window's newest reading, so each one below is newer
+    // than the last.
+    record(94.0, false, Duration::hours(8));
+    let entry = fx.readiness(&task);
+    assert_eq!(
+        entry["eligible"], true,
+        "a 94% reading taken 8h ago no longer gates: {entry}"
+    );
+    let limit = fx
+        .limits()
+        .into_iter()
+        .find(|limit| limit["window"] == "seven_day")
+        .expect("the reading stays visible until its reset");
+    assert_eq!(limit["gated"], false, "{limit}");
+
+    record(100.0, true, Duration::hours(7));
+    let entry = fx.readiness(&task);
+    assert_eq!(
+        entry["eligible"], false,
+        "an exhausted reading gates until its reset: {entry}"
+    );
+
+    record(94.0, false, Duration::hours(5));
+    let entry = fx.readiness(&task);
+    assert_eq!(
+        entry["eligible"], false,
+        "a 94% reading taken 5h ago gates: {entry}"
+    );
+    assert_eq!(entry["reason"], "provider_limit", "{entry}");
+}
+
 fn an_explicit_crew_waits_unless_the_policy_draws_from_its_pool() {
     substitute_worker();
     let pool = r#"["opus", "sol"]"#;
@@ -1595,6 +1655,7 @@ crate::scenario_table!(
     a_task_waits_on_an_exhausted_provider_until_the_reset_scenarios,
     creation_pool_draws_skip_provider_limited_crews,
     a_task_waits_on_an_exhausted_provider_until_the_reset,
+    a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken,
     live_provider_policy_reloads_and_keeps_the_last_good_config,
     an_explicit_crew_waits_unless_the_policy_draws_from_its_pool,
     an_override_at_one_hundred_gates_only_an_exhausted_window,

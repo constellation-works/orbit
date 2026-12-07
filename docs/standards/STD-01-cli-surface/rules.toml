@@ -1,0 +1,323 @@
+[R1]
+state = "live"
+cluster = "Command grammar"
+added = { version = 1, date = "2026-09-26" }
+origin = "direction"
+refs = ["standard-5"]
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Command grammar"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R3]
+state = "live"
+cluster = "Command grammar"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11765"]
+check = "local"
+partial = true
+
+[R4]
+state = "live"
+cluster = "Command grammar"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R26]
+state = "live"
+cluster = "Command grammar"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12169", "F2026-09-133", "ORB-12134"]
+check = "local"
+partial = true
+
+[R5]
+state = "live"
+cluster = "Command grammar"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R27]
+state = "live"
+cluster = "Command grammar"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11595"]
+check = "local"
+
+[R28]
+state = "live"
+cluster = "Inputs and effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10563", "F2026-07-138", "ORB-10731", "ORB-11165", "ORB-11388", "ORB-10928", "ORB-11417", "ORB-12129", "ORB-12208", "ORB-13005", "ORB-13022", "ORB-12121", "ORB-12586"]
+check = "local"
+
+[R29]
+state = "live"
+cluster = "Inputs and effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11698", "ORB-12205", "ORB-12622", "ORB-11666", "F2026-07-110", "F2026-07-056", "F2026-07-080", "F2026-08-070", "F2026-08-048"]
+check = "local"
+
+[R30]
+state = "live"
+cluster = "Inputs and effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12122", "ORB-12133", "ORB-12149", "ORB-12223", "ORB-12132"]
+check = "local"
+
+[R31]
+state = "live"
+cluster = "Inputs and effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10713", "ORB-10732", "ORB-12941", "ORB-12943", "F2026-08-060", "F2026-09-143"]
+check = "local"
+
+[R32]
+state = "live"
+cluster = "Inputs and effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-13021", "ORB-12339", "ORB-12134"]
+check = "local"
+
+[R33]
+state = "live"
+cluster = "Inputs and effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10310", "F2026-07-111"]
+check = "local"
+
+[R6]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10228"]
+check = "local"
+
+[R7]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-13117"]
+check = "local"
+
+[R8]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-13117"]
+check = "local"
+
+[R9]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10567", "ORB-10570", "ORB-12113"]
+check = "local"
+
+[R10]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12198"]
+check = "local"
+
+[R11]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12198"]
+check = "review"
+
+[R12]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10570", "ORB-10791", "ORB-11597", "ORB-11596"]
+check = "local"
+
+[R13]
+state = "live"
+cluster = "Output modes and streams"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R34]
+state = "live"
+cluster = "Output modes and streams"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12195", "ORB-12198", "ORB-12203"]
+check = "local"
+
+[R14]
+state = "live"
+cluster = "Tables"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10567"]
+check = "local"
+
+[R15]
+state = "live"
+cluster = "Tables"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10567"]
+check = "local"
+partial = true
+
+[R16]
+state = "live"
+cluster = "Tables"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10567"]
+check = "local"
+
+[R37]
+state = "live"
+cluster = "Tables"
+added = { version = 5, date = "2026-11-29" }
+changed = { version = 6, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-33", "standard-36"]
+check = "review"
+
+[R38]
+state = "live"
+cluster = "Tables"
+added = { version = 5, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-33"]
+check = "review"
+
+[R17]
+state = "live"
+cluster = "Color and TTY"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10570", "ORB-13117"]
+check = "local"
+
+[R18]
+state = "live"
+cluster = "Color and TTY"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["T20260427-43", "ORB-10202"]
+check = "review"
+
+[R19]
+state = "live"
+cluster = "Errors and exit codes"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-13117"]
+check = "local"
+partial = true
+
+[R20]
+state = "live"
+cluster = "Errors and exit codes"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-13117"]
+check = "local"
+
+[R21]
+state = "live"
+cluster = "Errors and exit codes"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R22]
+state = "live"
+cluster = "Help and public-surface stability"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R23]
+state = "live"
+cluster = "Help and public-surface stability"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R24]
+state = "live"
+cluster = "Help and public-surface stability"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10358", "ORB-10571"]
+check = "local"
+
+[R25]
+state = "live"
+cluster = "Help and public-surface stability"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["ORB-10358", "ORB-28029", "standard-17"]
+check = "local"
+partial = true
+
+[R35]
+state = "live"
+cluster = "Help and public-surface stability"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R36]
+state = "live"
+cluster = "Help and public-surface stability"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-08-005", "F2026-07-111", "ORB-12581"]
+check = "local"
+partial = true

@@ -1,0 +1,192 @@
+[R1]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R3]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R4]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R5]
+state = "live"
+cluster = "Authority and identity"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R6]
+state = "live"
+cluster = "Filesystem boundaries"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R7]
+state = "live"
+cluster = "Filesystem boundaries"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R8]
+state = "live"
+cluster = "Filesystem boundaries"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11032"]
+check = "local"
+
+[R9]
+state = "live"
+cluster = "Filesystem boundaries"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12450"]
+check = "local"
+partial = true
+
+[R10]
+state = "live"
+cluster = "Process and environment"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11031"]
+check = "local"
+
+[R11]
+state = "live"
+cluster = "Process and environment"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11607", "ORB-12768"]
+check = "local"
+
+[R12]
+state = "live"
+cluster = "Process and environment"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11134", "ORB-11184"]
+check = "review"
+
+[R13]
+state = "live"
+cluster = "Secrets and redaction"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-10958"]
+check = "local"
+
+[R14]
+state = "live"
+cluster = "Secrets and redaction"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-08-081", "ORB-12084"]
+check = "local"
+
+[R15]
+state = "live"
+cluster = "Secrets and redaction"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R16]
+state = "live"
+cluster = "Network surfaces"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R17]
+state = "live"
+cluster = "Network surfaces"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11613"]
+check = "local"
+
+[R18]
+state = "live"
+cluster = "Network surfaces"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12929", "F2026-09-214"]
+check = "local"
+
+[R19]
+state = "live"
+cluster = "Network surfaces"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R20]
+state = "live"
+cluster = "Network surfaces"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R21]
+state = "live"
+cluster = "Supply chain and consent"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12767", "ORB-12803"]
+check = "local"
+
+[R22]
+state = "live"
+cluster = "Supply chain and consent"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R23]
+state = "live"
+cluster = "Supply chain and consent"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11515", "ORB-12452"]
+check = "local"
+partial = true
+
+[R24]
+state = "live"
+cluster = "Supply chain and consent"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12684"]
+check = "local"
+
+[R25]
+state = "live"
+cluster = "Supply chain and consent"
+added = { version = 1, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11065"]
+check = "review"

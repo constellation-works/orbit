@@ -23,8 +23,12 @@ with no new arrivals, while Analytics reflects its selected **History** and
 When the adjusted forecast is unavailable the card link reads **Backlog forecast
 unavailable** and shows only the muted fallback rows with a drawable percentile,
 labelled **Pre-regression baseline**, with no **Unknown** rows;
-the reason, freshness and baseline caveat stay in the link tooltip and
-accessible text, and with no drawable baseline the link shows the unavailable
+when the whole baseline has no quantile but its schedulable subset does, the
+muted rows are that subset's figures, labelled **Pre-regression baseline, ‹n›
+of ‹N› schedulable tasks**, leaving a subset cost or tokens with no quantile
+out; the reason, freshness and baseline caveat stay in the link tooltip and
+accessible text (with the same subset count in the tooltip and accessible
+caveat), and with no drawable baseline the link shows the unavailable
 state without figures.
 
 Time to drain excludes tasks whose effective `not_before` is still future and
@@ -64,10 +68,11 @@ own address; switching tabs never refetches and changes nothing.
   Residual charts, stored forecasts and the method note (which tasks were
   sampled, since when) sit behind it.
 - **Data gaps** (`#analytics/forecast/data-gaps`): one sentence on where the
-  figures stand and why, then only nonzero coverage checks, grouped into
-  **This backlog** and **History** cards with a count and a definition behind
-  each info icon. The tab label carries the open-check count; the header says
-  how many other checks are clear.
+  figures stand and why, then only nonzero coverage checks, in one
+  **Open gaps** card. Its **This backlog** and **History** groups flow across
+  two columns where the width allows, each check with a count and a definition
+  behind its info icon. The tab label carries the open-check count; the header
+  says how many other checks are clear.
 
   - A collapsed **Details** section holds the unavailable-forecast note with
     its evidence, a partial-history note when historical checkpoints could not

@@ -73,7 +73,6 @@ mod context_repair;
 mod context_widening;
 mod corpus_path;
 mod distributed_port;
-mod evolution_port;
 mod executor_host_os_limit;
 mod experiment_port;
 mod finding_verification;
@@ -232,7 +231,6 @@ pub(crate) use escalation_triage_step::{
     PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
     record_pilot_warning_triage,
 };
-pub(crate) use evolution_port::TaskEvolutionPort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use executor_host_os_limit::task_host_fleet_note;
 pub(crate) use executor_host_os_limit::{
@@ -1305,12 +1303,6 @@ pub struct PageRead {
 pub struct RowsRead {
     /// The rows.
     pub rows: Vec<TaskRow>,
-    /// The status of each dependency of the rows.
-    pub dependency_statuses: BTreeMap<String, TaskStatus>,
-    /// Delivery attention per task id.
-    pub delivery_attention: BTreeMap<String, Value>,
-    /// The local run branch per task id.
-    pub run_branches: BTreeMap<String, String>,
     /// The riskiness model the rows are estimated from.
     pub riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
 }

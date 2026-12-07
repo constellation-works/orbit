@@ -1,0 +1,392 @@
+[R1]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["#5878", "ORB-15181", "ORB-17520"]
+check = "local"
+
+[R2]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-16937", "ORB-15188", "ORB-19331", "ORB-21636", "ORB-14442", "ORB-19590", "ORB-22614"]
+check = "local"
+
+[R3]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-15180", "ORB-17764", "ORB-17900", "ORB-17956", "ORB-13839", "ORB-16199"]
+check = "local"
+
+[R4]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-19685", "ORB-19908", "ORB-12652", "ORB-17294", "ORB-15633", "ORB-23172"]
+check = "local"
+
+[R5]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-20011", "ORB-20022", "ORB-22628", "ORB-23530"]
+check = "review"
+
+[R6]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+changed = { version = 18, date = "2026-11-25" }
+origin = "direction"
+refs = ["ORB-23271", "ORB-12889", "standard-6"]
+check = "local"
+
+[R7]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-22754", "ORB-21656", "ORB-17511"]
+check = "review"
+
+[R27]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "unrecorded"
+check = "review"
+
+[R28]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R30]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-19326", "ORB-19336", "ORB-19357"]
+check = "review"
+
+[R31]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 1, date = "2026-11-09" }
+origin = "unrecorded"
+check = "local"
+
+[R33]
+state = "live"
+cluster = "Layout and alignment"
+added = "unknown"
+changed = { version = 3, date = "2026-11-11" }
+origin = "incident"
+refs = ["ORB-24113"]
+check = "review"
+
+[R40]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 8, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25033", "F2026-11-303", "ORB-20629", "ORB-17603"]
+check = "review"
+
+[R47]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 19, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-3"]
+check = "review"
+
+[R48]
+state = "live"
+cluster = "Layout and alignment"
+added = { version = 20, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-4", "ORB-28134"]
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Typography"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["#8842", "ORB-14678", "ORB-19326", "ORB-19336", "ORB-17951"]
+check = "local"
+
+[R9]
+state = "live"
+cluster = "Typography"
+added = { version = 1, date = "2026-11-09" }
+changed = { version = 12, date = "2026-11-17" }
+origin = "incident"
+refs = ["ORB-20526", "ORB-20536", "ORB-25399"]
+check = "local"
+
+[R35]
+state = "live"
+cluster = "Typography"
+added = "unknown"
+changed = { version = 3, date = "2026-11-11" }
+origin = "incident"
+refs = ["ORB-24114"]
+check = "review"
+
+[R10]
+state = "live"
+cluster = "Colour and theme"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-23534", "ORB-22757", "ORB-17763"]
+check = "local"
+
+[R11]
+state = "live"
+cluster = "Colour and theme"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-19357", "ORB-17120", "ORB-16076"]
+check = "review"
+
+[R12]
+state = "live"
+cluster = "Colour and theme"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-13354"]
+check = "review"
+
+[R45]
+state = "live"
+cluster = "Colour and theme"
+added = { version = 16, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R13]
+state = "live"
+cluster = "Words"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-22789", "ORB-21727", "ORB-22319", "ORB-22326", "ORB-22331", "ORB-22329"]
+check = "local"
+
+[R14]
+state = "live"
+cluster = "Words"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-22321", "ORB-18093", "ORB-17505", "ORB-12978", "ORB-14829", "ORB-19685"]
+check = "local"
+
+[R15]
+state = "live"
+cluster = "Words"
+added = { version = 1, date = "2026-11-09" }
+origin = "unrecorded"
+check = "review"
+
+[R16]
+state = "live"
+cluster = "Words"
+added = { version = 1, date = "2026-11-09" }
+changed = { version = 12, date = "2026-11-17" }
+origin = "incident"
+refs = ["ORB-20662", "ORB-21641", "ORB-19252", "ORB-19253", "ORB-22598", "ORB-22627", "ORB-19161", "ORB-17276", "ORB-20509", "ORB-20502", "ORB-22935", "ORB-22755", "ORB-22756", "ORB-19697", "ORB-25399"]
+check = "review"
+
+[R32]
+state = "live"
+cluster = "Words"
+added = { version = 3, date = "2026-11-11" }
+changed = { version = 18, date = "2026-11-25" }
+origin = "direction"
+refs = ["ORB-24124", "standard-6", "ORB-25398"]
+check = "review"
+
+[R41]
+state = "live"
+cluster = "Words"
+added = { version = 9, date = "2026-11-15" }
+changed = { version = 18, date = "2026-11-25" }
+origin = "direction"
+refs = ["F2026-11-304", "standard-6", "ORB-25398"]
+check = "review"
+
+[R46]
+state = "live"
+cluster = "Words"
+added = "unknown"
+origin = "direction"
+refs = ["standard-7"]
+check = "review"
+
+[R17]
+state = "live"
+cluster = "Data display"
+added = { version = 1, date = "2026-11-09" }
+changed = { version = 2, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-23343", "ORB-23384", "ORB-20525", "ORB-22329", "ORB-23480", "ORB-23520", "ORB-19610"]
+check = "review"
+
+[R18]
+state = "live"
+cluster = "Data display"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-20609", "ORB-23361", "ORB-17931", "ORB-21605"]
+check = "review"
+
+[R19]
+state = "live"
+cluster = "Data display"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-18538", "ORB-20003", "ORB-23415", "ORB-23451"]
+check = "review"
+
+[R29]
+state = "live"
+cluster = "Data display"
+added = { version = 1, date = "2026-11-09" }
+origin = "unrecorded"
+check = "review"
+
+[R34]
+state = "live"
+cluster = "Data display"
+added = "unknown"
+changed = { version = 3, date = "2026-11-11" }
+origin = "incident"
+refs = ["ORB-24120"]
+check = "local"
+partial = true
+
+[R36]
+state = "live"
+cluster = "Data display"
+added = "unknown"
+changed = { version = 3, date = "2026-11-11" }
+origin = "incident"
+refs = ["ORB-24118"]
+check = "review"
+
+[R20]
+state = "live"
+cluster = "State and feedback"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-13634", "ORB-20653", "ORB-20709"]
+check = "review"
+
+[R21]
+state = "live"
+cluster = "State and feedback"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-22628", "ORB-16517", "ORB-19300"]
+check = "local"
+
+[R22]
+state = "live"
+cluster = "State and feedback"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-13281", "ORB-15216", "ORB-16065", "ORB-23332"]
+check = "review"
+
+[R23]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-20453", "ORB-22756", "ORB-14442", "ORB-23530", "ORB-23172"]
+check = "local"
+
+[R24]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 1, date = "2026-11-09" }
+origin = "unrecorded"
+check = "review"
+
+[R37]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = "unknown"
+changed = { version = 3, date = "2026-11-11" }
+origin = "incident"
+refs = ["ORB-24111", "ORB-23882", "ORB-24027"]
+check = "review"
+
+[R38]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 4, date = "2026-11-14" }
+changed = { version = 5, date = "2026-11-14" }
+origin = "incident"
+refs = ["ORB-24686", "F2026-11-288", "ORB-24777", "F2026-11-294"]
+check = "review"
+
+[R39]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 6, date = "2026-11-14" }
+changed = { version = 18, date = "2026-11-25" }
+origin = "direction"
+refs = ["ORB-24812", "F2026-11-296", "ORB-24810", "ORB-25032", "F2026-11-302", "standard-6"]
+check = "review"
+
+[R42]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 10, date = "2026-11-15" }
+changed = { version = 18, date = "2026-11-25" }
+origin = "direction"
+refs = ["ORB-25031", "ORB-25074", "F2026-11-310", "standard-6"]
+check = "review"
+
+[R43]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 11, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-19732", "ORB-25093", "F2026-11-311"]
+check = "review"
+
+[R44]
+state = "live"
+cluster = "Responsiveness and interaction"
+added = { version = 14, date = "2026-11-17" }
+origin = "incident"
+refs = ["ORB-25406", "ORB-25389"]
+check = "review"
+
+[R25]
+state = "live"
+cluster = "Process"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-21727", "ORB-21345", "ORB-20525", "ORB-22329", "ORB-23480", "ORB-23520", "ORB-17763", "ORB-17933", "ORB-17934"]
+check = "review"
+
+[R26]
+state = "live"
+cluster = "Process"
+added = { version = 1, date = "2026-11-09" }
+origin = "incident"
+refs = ["ORB-20526", "ORB-20536", "ORB-21637", "ORB-20865"]
+check = "review"

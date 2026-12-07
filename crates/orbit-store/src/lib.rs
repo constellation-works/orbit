@@ -22,6 +22,7 @@ pub mod migrate;
 mod repository;
 mod store;
 mod task;
+
 /// Operator-only SQLite and coordination-registry access. Ordinary consumers
 /// should depend on [`contract`] and obtain implementations from composition.
 pub mod maintenance {
@@ -36,6 +37,7 @@ pub mod maintenance {
 
     pub use crate::driver::sqlite::host::ledger as migration;
 }
+
 pub mod skill_store {
     pub use crate::driver::file::skill_store::*;
     pub use crate::repository::skill::SkillRepository;
@@ -55,6 +57,7 @@ pub mod friction_taxonomy {
         ensure_default_tag_taxonomy, load_tag_taxonomy, load_tag_taxonomy_with_descriptions,
     };
 }
+
 /// Host-only recovery authority persistence (`authority.db`).
 pub mod recovery_authority {
     pub use crate::driver::sqlite::authority::FILE_NAME;
@@ -63,6 +66,7 @@ pub mod recovery_authority {
         RecoveryAuthorityStore, RecoveryAuthorityTx, RecoveryCertificateRecord,
     };
 }
+
 /// Hooks for tests in crates that depend on `orbit-store`, behind the
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
@@ -195,7 +199,6 @@ pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository}
 pub use repository::condition::ConditionRepository;
 pub use repository::consensus_lease::ConsensusLease;
 pub use repository::drain_intent::DrainIntentRepository;
-pub use repository::evolution::EvolutionRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 pub use repository::friction::FrictionRepository;

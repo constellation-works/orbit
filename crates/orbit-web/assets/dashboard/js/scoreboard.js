@@ -149,10 +149,31 @@ function fmtScoreboardWhole(value) {
   return wholeFormatter.format(asScoreboardNumber(value));
 }
 
-function formatTokenDelta(current, previous) {
-  if (!previous) return "lifetime window · no comparison baseline";
-  const delta = asScoreboardNumber(current) - asScoreboardNumber(previous.normalized_token_total);
-  return `${delta >= 0 ? "+" : ""}${fmtScoreboardCount(delta)} vs preceding ${getWindow()}`;
+// Share of a window's invocations whose tokens are measured, to one decimal. Null
+// when none is measured: that window's total is then not a measured zero.
+function measuredShare(usage) {
+  const invocations = asScoreboardNumber(usage.invocation_count);
+  const covered = asScoreboardNumber(usage.covered_invocation_count);
+  if (invocations === 0 || covered === 0) return null;
+  return `${Math.round((covered / invocations) * 1000) / 10}%`;
+}
+
+// The delta is a comparison of measured subtotals, so it names that and shows
+// the coverage of both windows. It never reads as a change in total usage, and a
+// side with no measured invocations withholds the comparison with its reason.
+function formatTokenDelta(usage, previous) {
+  const selected = getWindow();
+  if (!previous) {
+    return selected === "all"
+      ? "lifetime window · no comparison baseline"
+      : `preceding ${selected} unavailable · no comparison baseline`;
+  }
+  const currentShare = measuredShare(usage);
+  if (currentShare === null) return `no measured invocations in ${selected} · comparison withheld`;
+  const previousShare = measuredShare(previous);
+  if (previousShare === null) return `no measured invocations in preceding ${selected} · comparison withheld`;
+  const delta = asScoreboardNumber(usage.normalized_token_total) - asScoreboardNumber(previous.normalized_token_total);
+  return `${delta >= 0 ? "+" : ""}${fmtScoreboardCount(delta)} measured-subtotal change vs preceding ${selected} · coverage ${currentShare} now, ${previousShare} before`;
 }
 
 function pluralize(count, noun) {
@@ -191,7 +212,7 @@ function renderNormalizedTokenUsage(tokens, previous) {
     el("div", { class: "scoreboard-token-usage-head" }, [
       el("span", { class: "token-label", text: "Normalized token usage" }),
       el("strong", { class: "token-total", text: fmtScoreboardCount(total) }),
-      el("span", { class: "token-delta", text: formatTokenDelta(total, previous) }),
+      el("span", { class: "token-delta", text: formatTokenDelta(usage, previous) }),
     ]),
     el("div", { class: "token-ratios" }, [
       tokenStat(fmtScoreboardCount(invocations), "invocations"),

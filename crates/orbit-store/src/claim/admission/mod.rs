@@ -32,11 +32,13 @@ pub use refusal::admission_refusal;
 pub(super) const RECEIPT_KIND: &str = "distributed-admission-receipt-v1";
 
 pub const ADMISSION_RESERVATION_TTL_SECONDS: u32 = 14_400;
+
 /// The in-section re-check of assessment-scoped holds a caller gives
 /// [`TaskCoordination::admit_task`]: the candidate with the comments and
 /// history read with it, to the hold's diagnostic, or `None` when it is free.
 pub type ValidationHold<'a> =
     dyn Fn(&Task, &[TaskComment], &[TaskHistoryEntry]) -> Result<Option<String>, OrbitError> + 'a;
+
 /// Owner callback invoked only for the selected task, before claim persistence.
 pub type AdmissionGuidanceCapture<'a> =
     dyn Fn(&Task) -> Result<AdmissionTaskGuidance, OrbitError> + 'a;
@@ -99,6 +101,7 @@ pub(super) fn digest<T: Serialize>(value: &T) -> Result<String, OrbitError> {
         super::lifecycle::codec::encode(value)?.as_bytes(),
     ))
 }
+
 fn receipt_key(machine: &str, request: &str) -> Result<String, OrbitError> {
     digest(&(machine, request))
 }

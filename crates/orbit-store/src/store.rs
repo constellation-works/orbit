@@ -17,7 +17,6 @@ use crate::repository::backlog_forecast::BacklogForecastRepository;
 use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 use crate::repository::condition::ConditionRepository;
 use crate::repository::drain_intent::DrainIntentRepository;
-use crate::repository::evolution::EvolutionRepository;
 use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 use crate::repository::friction::FrictionRepository;
 use crate::repository::incident::IncidentRepository;
@@ -107,11 +106,6 @@ impl Snapshot<'_> {
         CodebaseFactRepository::for_snapshot(self)
     }
 
-    /// Read-only access to evolution ledger records in this snapshot.
-    pub fn evolution(&self) -> EvolutionRepository<'_, Self> {
-        EvolutionRepository::for_snapshot(self)
-    }
-
     /// Read-only access to landed-delivery diff stat records in this snapshot.
     pub fn landed_diff(&self) -> LandedDiffRepository<'_, Self> {
         LandedDiffRepository::for_snapshot(self)
@@ -131,19 +125,23 @@ impl Snapshot<'_> {
     pub fn notice(&self) -> NoticeRepository<'_, Self> {
         NoticeRepository::for_snapshot(self)
     }
+
     /// Read-only access to job runs, their steps, pipeline states, task bindings
     /// and automation action keys in this snapshot.
     pub fn job_run(&self) -> JobRunRepository<'_, Self> {
         JobRunRepository::for_snapshot(self)
     }
+
     /// Read-only access to local pull admissions in this snapshot.
     pub fn local_pull(&self) -> LocalPullRepository<'_, Self> {
         LocalPullRepository::for_snapshot(self)
     }
+
     /// Read-only access to workspace drain intents in this snapshot.
     pub fn drain_intent(&self) -> DrainIntentRepository<'_, Self> {
         DrainIntentRepository::for_snapshot(self)
     }
+
     /// Read-only access to lease notices in this snapshot.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_snapshot(self)
@@ -279,11 +277,6 @@ impl Tx<'_> {
         CodebaseFactRepository::for_tx(self)
     }
 
-    /// Read-write access to evolution ledger records inside this transaction.
-    pub fn evolution(&self) -> EvolutionRepository<'_, Self> {
-        EvolutionRepository::for_tx(self)
-    }
-
     /// Read-write access to landed-delivery diff stat records inside this
     /// transaction.
     pub fn landed_diff(&self) -> LandedDiffRepository<'_, Self> {
@@ -304,19 +297,23 @@ impl Tx<'_> {
     pub fn notice(&self) -> NoticeRepository<'_, Self> {
         NoticeRepository::for_tx(self)
     }
+
     /// Read-write access to job runs, their steps, pipeline states, task bindings
     /// and automation action keys inside this transaction.
     pub fn job_run(&self) -> JobRunRepository<'_, Self> {
         JobRunRepository::for_tx(self)
     }
+
     /// Read-write access to local pull admissions inside this transaction.
     pub fn local_pull(&self) -> LocalPullRepository<'_, Self> {
         LocalPullRepository::for_tx(self)
     }
+
     /// Read-write access to workspace drain intents inside this transaction.
     pub fn drain_intent(&self) -> DrainIntentRepository<'_, Self> {
         DrainIntentRepository::for_tx(self)
     }
+
     /// Read-write access to lease notices inside this transaction.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_tx(self)

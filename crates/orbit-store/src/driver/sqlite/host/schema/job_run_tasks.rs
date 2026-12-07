@@ -3,6 +3,7 @@
 //! Backfill once at upgrade, then maintain on every writer's insert, timing,
 //! input and deletion changes, including writers from older additive-compatible
 //! binaries. Reads never evaluate JSON against unrelated run history.
+
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;

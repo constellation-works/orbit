@@ -64,9 +64,11 @@ pub struct UpdateCommand {
     /// Check whether running Orbit processes prevent an upgrade, without opening stores
     #[arg(long, conflicts_with_all = ["check", "version", "allow_downgrade", "local_candidate"])]
     pub preflight: bool,
-    /// With --preflight: the executable an installer will rename over this one.
-    /// Live processes that hand over to it after the rename are admitted and named,
-    /// as `orbit update` and --local-candidate admit them when they install
+    /// With --preflight: the executable an installer will rename over this one
+    ///
+    /// Live processes that hand over to it after the rename are admitted and
+    /// named, as `orbit update` and --local-candidate admit them when they
+    /// install.
     #[arg(long, value_name = "PATH", requires = "preflight")]
     pub candidate: Option<PathBuf>,
     /// Install this locally built executable instead of a published release

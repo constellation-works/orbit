@@ -531,7 +531,7 @@ pub(super) fn crew_rows(runtime: &OrbitRuntime, values: &[EffectiveConfigValue])
         let Some(rest) = entry.key.strip_prefix("crews.") else {
             continue;
         };
-        let Some((name, field)) = rest.split_once('.') else {
+        let Some((name, field)) = rest.rsplit_once('.') else {
             continue;
         };
         crews.entry(name.to_string()).or_default().insert(
@@ -580,6 +580,7 @@ pub(super) fn crew_rows(runtime: &OrbitRuntime, values: &[EffectiveConfigValue])
 }
 
 fn shadow_note(layer: ConfigValueSourceKind, value: &JsonValue, reason: ShadowReason) -> String {
+    // Empty values keep their literals so the note never ends in a bare colon.
     let rendered = render_value(value);
     let layer = layer.label();
     match reason {
@@ -592,7 +593,9 @@ fn shadow_note(layer: ConfigValueSourceKind, value: &JsonValue, reason: ShadowRe
 
 fn render_value(value: &JsonValue) -> String {
     match value {
+        JsonValue::String(text) if text.trim().is_empty() => format!("{text:?}"),
         JsonValue::String(text) => text.clone(),
+        JsonValue::Array(items) if items.is_empty() => "[]".to_string(),
         JsonValue::Array(items) => items.iter().map(render_value).collect::<Vec<_>>().join(" "),
         other => other.to_string(),
     }

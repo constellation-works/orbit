@@ -18,6 +18,7 @@
 //! ([`AdmissionOrdering::repairs_only`]). That pull is admitted here like any
 //! other, with the same crew, OS, browser-kit and capacity screens, under the
 //! owner's local identity.
+
 /// Treat [`REPAIR_OWNER_FALLBACK_SECONDS`] as already passed on one thread,
 /// so a test of the owner's fallback need not wait half an hour.
 #[cfg(feature = "test-support")]

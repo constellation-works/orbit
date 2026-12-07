@@ -527,7 +527,7 @@ function writeLogStatusBar(ev) {
     ag.title = ev.target || ev.source || "";
   }
   if (m) {
-    m.innerHTML = ev.message_html || "";
+    setLogMessage(m, ev.message_html);
     m.dataset.level = getLogClass(ev.level, ev.code);
   }
   bar.classList.remove("empty");
@@ -548,6 +548,44 @@ function logTime(ts) {
   const d = new Date(raw);
   if (isNaN(d.getTime())) return { text: raw, title: "" };
   return { text: formatClock(d, { zone: false }), title: formatDateTime(d, { seconds: true }) };
+}
+
+// A log message's markup comes from the selected host, which can be another
+// machine. Orbit's log renderer emits only escaped text, <b>, <code> and a
+// code's title, so the message is read as exactly those tokens and anything
+// else is shown as text. The string never reaches an HTML parser.
+const LOG_MESSAGE_TOKEN = /<b>|<\/b>|<code>|<code title="([^"<>]*)">|<\/code>/g;
+const LOG_MESSAGE_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+
+function decodeLogText(text) {
+  return text.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => LOG_MESSAGE_ENTITIES[name]);
+}
+
+function setLogMessage(target, html) {
+  const source = String(html ?? "");
+  const open = [target];
+  const append = (node) => open[open.length - 1].appendChild(node);
+  const appendText = (text) => {
+    if (text) append(document.createTextNode(decodeLogText(text)));
+  };
+  target.replaceChildren();
+  let at = 0;
+  for (const match of source.matchAll(LOG_MESSAGE_TOKEN)) {
+    appendText(source.slice(at, match.index));
+    at = match.index + match[0].length;
+    const token = match[0];
+    if (token.startsWith("</")) {
+      const tag = token === "</b>" ? "B" : "CODE";
+      if (open.length > 1 && open[open.length - 1].tagName === tag) open.pop();
+      else append(document.createTextNode(token));
+      continue;
+    }
+    const element = document.createElement(token === "<b>" ? "b" : "code");
+    if (match[1] !== undefined) element.title = decodeLogText(match[1]);
+    append(element);
+    open.push(element);
+  }
+  appendText(source.slice(at));
 }
 
 function getLogClass(level, code) {
@@ -582,7 +620,7 @@ function renderLogEvent(ev, isFresh) {
   const agent = ev.agent_stdout === true;
   const lvSpan = el("span", { class: `lv ${agent ? "agent" : lvClass}`, title: ev.code || "", text: agent ? "AGENT" : ev.code || "" });
   const mSpan = el("span", { class: "m" });
-  mSpan.innerHTML = ev.message_html || "";
+  setLogMessage(mSpan, ev.message_html);
   const taskId = LOG_TASK_ID.exec(mSpan.textContent || "")?.[1];
   let task = null;
   if (taskId) {

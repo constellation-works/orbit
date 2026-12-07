@@ -58,6 +58,16 @@ impl TaskV2Store {
         self.registry.global_task_status_index()
     }
 
+    /// Read referenced statuses from the generated index without entering
+    /// the commit boundary or running recovery.
+    pub fn observe_task_status_index_for(
+        &self,
+        workspace_id: &str,
+        targets: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
+        self.task_status_index_for_bare(workspace_id, targets)
+    }
+
     /// The listed row of one task (see [`Self::get_task_row`] with
     /// `list_read`) from its settled bundle, with no recovery. `None` when the
     /// task is absent or a writer has its bundle in flight.

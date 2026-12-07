@@ -18,6 +18,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const LOG_FILE_NAME: &str = "session-log.jsonl";
+
 const LOCK_FILE_NAME: &str = ".session-log.jsonl.lock";
 
 /// One workspace's `.orbit` directory, which holds its session log.

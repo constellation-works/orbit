@@ -58,9 +58,7 @@ pub(crate) fn builtin_mcp_toolset(name: &str) -> Option<McpToolset> {
         "orbit.search" => T::Search,
         "orbit.command.exec" => T::Exec,
         _ if name.starts_with("orbit.notice.") => T::Notice,
-        _ if name.starts_with("orbit.resident.") || name.starts_with("orbit.evolution.") => {
-            T::Resident
-        }
+        _ if name.starts_with("orbit.resident.") => T::Resident,
         _ if name.starts_with("orbit.experiment.") => T::Experiments,
         _ if name.starts_with("orbit.agents.") || name.starts_with("orbit.crew.") => T::Analytics,
         _ => return None,

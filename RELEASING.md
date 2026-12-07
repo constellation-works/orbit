@@ -93,7 +93,7 @@ git log v<prev>..HEAD --pretty='%s' --no-merges | grep -oE '\[[A-Z]+-[0-9]+\]' |
 scripts/release-breaking-changes.py --range v<prev>..HEAD
 ```
 
-- `scripts/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. If Orbit is unavailable, or with `--offline`, it takes task IDs from commit subjects and `Orbit-Task` trailers and says so; task-store tags and execution summaries are missing from that report.
+- `scripts/release-breaking-changes.py` lists the breaking candidates (tagged, or detected and untagged), decides the bump and drafts the Breaking Changes bullets. Add `--json` for a machine-readable report. It reads tags and execution summaries with `orbit task show` from the checkout. It finds task IDs in commit subjects and `Orbit-Task: ID` lines anywhere in commit bodies, including squash messages. If Orbit is unavailable, or with `--offline`, task-store tags and execution summaries are missing from the report.
 - Use the last tag whose version files actually match it. A recovery tag (e.g. `v0.10.1`, whose files still said `0.10.0`) is not a baseline.
 - With more than about 30 task IDs, file a read-only survey task for the release crew (`luna`) instead of looking each one up in-session. The survey lands as an artifact on that task, not as a file in `docs/`.
 - The survey is for understanding and breaking-change triage, not a CHANGELOG inventory.
@@ -237,7 +237,8 @@ If the commit succeeded, do not rerun the block. `git commit` then fails with `n
 release_branch=release/vX.Y.Z &&
 test "$(git branch --show-current)" = "$release_branch" &&
 git log -1 --format=%s | grep -q '^chore: prepare v<X.Y.Z> release \[' &&
-remote=$(git ls-remote --heads origin "refs/heads/$release_branch" | cut -f1) &&
+remote_ref=$(git ls-remote --heads origin "refs/heads/$release_branch") &&
+remote=$(printf '%s\n' "$remote_ref" | cut -f1) &&
 if [ -z "$remote" ]; then
   git push --set-upstream origin "$release_branch"
 elif [ "$remote" != "$(git rev-parse HEAD)" ]; then

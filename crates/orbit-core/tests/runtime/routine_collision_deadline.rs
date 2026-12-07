@@ -22,6 +22,7 @@ impl RoutineWorkspaceProvider for SlowPeerScan {
         let workspace = Workspace {
             id: self.runtime.workspace_id()?,
             name: "horizon".into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,

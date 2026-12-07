@@ -199,6 +199,117 @@ fn ps_keeps_readable_authority_when_global_root_is_invalid() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn ps_format_ndjson_streams_process_records_and_preserves_incomplete_notice() {
+    use orbit_common::fs::generation::{Access, GenerationGuard, Participant, ParticipantRole};
+
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    fs::create_dir(&home).expect("create home");
+    let empty_root = temp.path().join("empty-authority");
+    fs::create_dir(&empty_root).expect("create empty authority");
+
+    let empty_cmd = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orbit"));
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(temp.path())
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .arg("--root")
+            .arg(&empty_root);
+        command
+    };
+    let empty_out = empty_cmd()
+        .args(["ps", "--format", "ndjson"])
+        .output()
+        .expect("run empty ps ndjson");
+    assert!(
+        empty_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&empty_out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&empty_out.stdout).trim().is_empty(),
+        "empty ps --format ndjson must emit 0 stdout lines: {}",
+        String::from_utf8_lossy(&empty_out.stdout)
+    );
+
+    // Invalid global authority alongside a live participant triggers `complete: false`
+    // and the `Incomplete:` stderr notice.
+    let global = home.join(".orbit");
+    fs::write(&global, "not a directory").expect("invalid global authority");
+    let root = temp.path().join("authority");
+    fs::create_dir(&root).expect("create authority");
+    let identity = orbit_core::composition::compiled_compatibility();
+    let digest = "a".repeat(64);
+    let _record = GenerationGuard::acquire(&orbit_common::Env::capture(), &root, &digest)
+        .expect("record generation");
+    let _participant = GenerationGuard::join(
+        &root,
+        &Participant {
+            digest: &digest,
+            identity: &identity,
+            role: ParticipantRole::Dashboard,
+            access: Access::Write,
+            handover: None,
+            in_activity: false,
+        },
+        Duration::ZERO,
+        || Ok(identity.store_schema.version),
+    )
+    .expect("hold participant");
+
+    let ps_cmd = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orbit"));
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(temp.path())
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .arg("--root")
+            .arg(&root);
+        command
+    };
+
+    let ndjson = ps_cmd()
+        .args(["ps", "--all", "--format", "ndjson"])
+        .output()
+        .expect("run ps ndjson");
+    let ndjson_stderr = String::from_utf8_lossy(&ndjson.stderr);
+    assert!(ndjson.status.success(), "{ndjson_stderr}");
+    assert!(
+        ndjson_stderr.contains("Incomplete: "),
+        "ps --format ndjson must keep Incomplete notice on stderr: {ndjson_stderr}"
+    );
+    let ndjson_stdout = String::from_utf8(ndjson.stdout).expect("utf-8 ndjson stdout");
+    let records: Vec<Value> = ndjson_stdout
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid ps ndjson line"))
+        .collect();
+    assert_eq!(records.len(), 1, "one record per process: {ndjson_stdout}");
+    assert!(
+        records[0].get("processes").is_none() && records[0]["claimed"]["pid"] == std::process::id(),
+        "ps ndjson must emit process record, not envelope: {}",
+        records[0]
+    );
+
+    let json = ps_cmd()
+        .args(["ps", "--all", "--json"])
+        .output()
+        .expect("run ps json");
+    assert!(json.status.success());
+    let doc: Value = serde_json::from_slice(&json.stdout).expect("ps json");
+    assert_eq!(doc["complete"], false, "{doc}");
+    assert_eq!(doc["processes"].as_array().map(Vec::len), Some(1), "{doc}");
+}
+
 /// A canonical authority path with a non-UTF-8 byte keeps the document
 /// [ORB-32558]. Only Linux creates such a name: macOS refuses it.
 #[cfg(target_os = "linux")]

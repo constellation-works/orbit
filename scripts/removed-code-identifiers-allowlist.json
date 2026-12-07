@@ -415,11 +415,6 @@
     "reason": "The archived crew-memory design documents the former memory_strata contract and the decision to retire it."
   },
   {
-    "identifier": "open_proposals",
-    "doc": "docs/design/resident-orchestrator/specs/evolution-ledger.md",
-    "reason": "The evolution ledger has its own open_proposals field."
-  },
-  {
     "identifier": "revisions",
     "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
     "reason": "The performance protocol records the two benchmark revisions in its evidence."
@@ -468,5 +463,180 @@
     "identifier": "net",
     "doc": "website/src/content/docs/how-to/dashboard.md",
     "reason": "Names the unrelated tailnet host `ts.net`, not the removed task flow report method."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "docs/config/15-validation.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "docs/config/README.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "decline",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/resident-cycle-act.md",
+    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
+  },
+  {
+    "identifier": "decline",
+    "doc": "plugin/skills/orbit/references/resident-cycle-act.md",
+    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
+  },
+  {
+    "identifier": "decline",
+    "doc": "docs/design/resident-consensus/2_design.md",
+    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
+  },
+  {
+    "identifier": "APPLICATION_EXACT_TASK_STATUSES",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "APPLICATION_OPERATION_CEILINGS",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "APPLICATION_OPERATION_CEILINGS",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationConsent",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationConstraint",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationInvocation",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationOperation",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationOperationCeiling",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationRateLimit",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationScope",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "admit_application_call",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "admit_application_call",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_callback_tool",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_consent",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_consent",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_operator_floored",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "artifact_json",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "bind_application",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "consent",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "consent_application",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "execute_application_builtin",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "execute_application_read",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "pin_routed_application_task",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "update_task_as_application",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "validate_application_operation",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
   }
 ]

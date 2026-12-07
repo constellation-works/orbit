@@ -44,6 +44,54 @@ fn latest_cycle_note(fx: &Fixture, mandate: &str) -> String {
 }
 
 #[test]
+fn legacy_checkpoint_costs_are_accepted_but_not_serialized() {
+    let legacy = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": "ORB-12345",
+        "cycle": "cycle-1",
+        "run_id": "run-1",
+        "crew": "sol",
+        "recovery_of": null,
+        "wake": {
+            "reasons": ["heartbeat"],
+            "digest": format!("sha256:{}", "0".repeat(64))
+        },
+        "authority": {
+            "rights": [],
+            "observe_only": true,
+            "narrowed_by": null
+        },
+        "actions": [],
+        "decisions": [],
+        "requests": [],
+        "costs": [{
+            "kind": "manual_step",
+            "what": "Checked the checkpoint schema",
+            "minutes": 1
+        }],
+        "notes": "",
+        "next_wake": {
+            "reason": "heartbeat",
+            "not_before": "2030-01-01T00:00:00Z"
+        },
+        "continuity": "off",
+        "outcome": "idle",
+        "probe": false
+    });
+
+    let parsed = ResidentComment::parse(&legacy.to_string()).unwrap();
+    let checkpoint = match &parsed {
+        ResidentComment::Checkpoint(checkpoint) => checkpoint,
+        _ => panic!("legacy checkpoint parsed as another comment kind"),
+    };
+    assert_eq!(checkpoint.costs.len(), 1);
+
+    let serialized = serde_json::to_value(parsed).unwrap();
+    assert!(serialized.get("costs").is_none());
+}
+
+#[test]
 fn live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::checkpoint_history::live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant",
@@ -322,17 +370,17 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
             "narrowed_by": brief["authority"]["narrowed_by"]
         },
         "actions": [],
-        "decisions": [],
-        "requests": [],
-        "costs": [{
-            "kind": "manual_step",
-            "what": "Checked the checkpoint schema",
-            "minutes": 1,
-            "retries": 0,
-            "slot_minutes": 0,
-            "signature": "manual-schema-check"
+        "decisions": [{
+            "id": "d1",
+            "summary": "Choose the next step",
+            "class": "routine",
+            "reversible": false,
+            "p_wrong": "certain",
+            "rework_units": 0,
+            "precedent": null
         }],
-        "notes": "Correct the rejected cost and record the cycle.",
+        "requests": [],
+        "notes": "Correct the rejected decision and record the cycle.",
         "next_wake": {
             "reason": "heartbeat",
             "not_before": Utc::now() + Duration::hours(2)
@@ -363,7 +411,7 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
     )
     .unwrap_err();
     assert!(
-        error.contains("resident_record_invalid") && error.contains("costs.wished"),
+        error.contains("resident_record_invalid") && error.contains("decisions.p_wrong"),
         "unexpected refusal: {error}"
     );
     assert_eq!(
@@ -378,7 +426,7 @@ fn invalid_checkpoint_can_be_corrected_before_single_accepted_write() {
         "validation refusal wrote no checkpoint"
     );
 
-    record["costs"][0]["wished"] = json!("Automatic checkpoint schema validation");
+    record["decisions"][0]["p_wrong"] = json!("low");
     let accepted = call(
         &fx.runtime,
         "orbit.resident.checkpoint",
@@ -439,7 +487,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     };
 
     // Case 1: Live cycle performs an action, hits `resident_record_invalid` on
-    // `costs.wished`, then exits without retrying and is recovered by the next
+    // `decisions.p_wrong`, then exits without retrying and is recovered by the next
     // cycle's `observe`. The synthesized incomplete checkpoint surfaces the
     // validation cause and field, preserves the earlier action receipt, and the
     // recovery cycle replays the action as `already_done` without repeating it.
@@ -478,16 +526,16 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             "result": "ok",
             "ref": watched
         }],
-        "decisions": [],
-        "requests": [],
-        "costs": [{
-            "kind": "manual_step",
-            "what": "Manually inspected CI status",
-            "minutes": 1,
-            "retries": 0,
-            "slot_minutes": 0,
-            "signature": "manual-ci-check"
+        "decisions": [{
+            "id": "d1",
+            "summary": "Choose the next step",
+            "class": "routine",
+            "reversible": false,
+            "p_wrong": "certain",
+            "rework_units": 0,
+            "precedent": null
         }],
+        "requests": [],
         "notes": "Action recorded before checkpoint failed validation.",
         "next_wake": {
             "reason": "heartbeat",
@@ -507,7 +555,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         .unwrap_err()
     });
     assert!(
-        refusal.contains("resident_record_invalid") && refusal.contains("costs.wished"),
+        refusal.contains("resident_record_invalid") && refusal.contains("decisions.p_wrong"),
         "{refusal}"
     );
     assert!(
@@ -520,7 +568,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     let recorded_refusal = run_state.resident_checkpoint_refusal.unwrap();
     assert_eq!(recorded_refusal.cycle, dead_cycle);
     assert_eq!(recorded_refusal.code, "resident_record_invalid");
-    assert_eq!(recorded_refusal.field.as_deref(), Some("costs.wished"));
+    assert_eq!(recorded_refusal.field.as_deref(), Some("decisions.p_wrong"));
 
     // Exited before finalize (step failure); next observe synthesizes incomplete.
     fx.stop_run(&dead_run, JobRunState::Failed);
@@ -539,7 +587,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     assert_eq!(synthesized.outcome, "incomplete");
     let error = synthesized.error.as_deref().unwrap();
     assert!(
-        error.contains("resident_record_invalid") && error.contains("costs.wished"),
+        error.contains("resident_record_invalid") && error.contains("decisions.p_wrong"),
         "synthesized error must preserve cause and field: {error}"
     );
     assert!(
@@ -613,7 +661,6 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         "actions": [],
         "decisions": [],
         "requests": [],
-        "costs": [],
         "notes": "x".repeat(601),
         "next_wake": {
             "reason": "heartbeat",
@@ -707,7 +754,7 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
             stdout_truncated: None,
             stderr_truncated: None,
             error_message: Some(
-                "resident_record_invalid: invalid checkpoint field `costs.wished`: missing wished"
+                "resident_record_invalid: invalid checkpoint field `decisions.p_wrong`: unsupported value unknown"
                     .into(),
             ),
             host: None,
@@ -736,7 +783,8 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
     assert_eq!(audit_checkpoints.len(), 1);
     let audit_error = audit_checkpoints[0].error.as_deref().unwrap();
     assert!(
-        audit_error.contains("resident_record_invalid") && audit_error.contains("costs.wished"),
+        audit_error.contains("resident_record_invalid")
+            && audit_error.contains("decisions.p_wrong"),
         "audit fallback must preserve cause and field: {audit_error}"
     );
     fx.stop_run(&audit_dead_run, JobRunState::Success);
@@ -790,17 +838,17 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
             "result": "ok",
             "ref": watched
         }],
-        "decisions": [],
-        "requests": [],
-        "costs": [{
-            "kind": "workaround",
-            "what": "Checked backlog manually",
-            "minutes": 1,
-            "retries": 0,
-            "slot_minutes": 0,
-            "signature": "manual-backlog-check"
+        "decisions": [{
+            "id": "d1",
+            "summary": "Choose the next step",
+            "class": "routine",
+            "reversible": false,
+            "p_wrong": "certain",
+            "rework_units": 0,
+            "precedent": null
         }],
-        "notes": "Retry after adding wished.",
+        "requests": [],
+        "notes": "Retry after correcting the decision.",
         "next_wake": {
             "reason": "heartbeat",
             "not_before": Utc::now() + Duration::hours(2)
@@ -820,11 +868,11 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
         .unwrap_err()
     });
     assert!(
-        err.contains("resident_record_invalid") && err.contains("costs.wished"),
+        err.contains("resident_record_invalid") && err.contains("decisions.p_wrong"),
         "{err}"
     );
 
-    record["costs"][0]["wished"] = json!("Automatic backlog status summary");
+    record["decisions"][0]["p_wrong"] = json!("low");
     let accepted = fx.as_cycle_agent(&run, || {
         call(
             &fx.runtime,

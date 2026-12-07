@@ -77,7 +77,7 @@ confirm the config loads without that key's deprecation warning.
 | `machine.application_consent_max_days` | Application consent was removed. Global `config.toml` only. | 2026-12-08 |
 | `machine.host_shutdown_hold_minutes` | 180 minutes. Global `config.toml` only. | 2026-12-08 |
 | `machine.auto_concurrency.admit_memory_percent`, `profile_window`, `horizon_cap_minutes`, `head_max_wait_minutes`, `head_stuck_passes` | 75% memory ceiling; 50-delivery profile window; 120-minute horizon cap; 30-minute and 20-pass starvation guard. `mode`, `admit_cpu_percent` and `min_profile_deliveries` stay settable. | 2026-12-08 |
-| `resident.evolution.window_days`, `resident.evolution.decline_suppress_days` | 14 days of cost; a declined proposal stays declined 30 days unless the decline names its own length | 2026-12-08 |
+| `resident.evolution.window_days`, `resident.evolution.decline_suppress_days` | None; the evolution ledger was removed | 2026-12-08 |
 | `retention.journal_days`, `retention.store_warn_bytes` | 14 days; `orbit doctor` warns on a store file over 1 GiB. `retention.audit_days` and `retention.runs_days` stay settable. | 2026-12-08 |
 | `runtime.log_retention_days`, `runtime.log_max_total_mb`, `runtime.log_max_file_mb` | Archives kept 7 days within 500 MiB; log rolls at 100 MiB. Delete from `[runtime]`. | 2026-12-08 |
 | `security_alert_sweep.min_severity` | Moderate and above; a sweep job's own `min_severity` input still overrides it. | 2026-12-08 |

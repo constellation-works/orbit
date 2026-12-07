@@ -31,9 +31,7 @@
 
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
-use orbit_types::task::{
-    Task, TaskStatus, is_valid_orb_task_id, ordered_external_refs_for_show, task_base_json,
-};
+use orbit_types::task::{Task, TaskStatus, ordered_external_refs_for_show, task_base_json};
 use orbit_types::workflow::{
     FINAL_RECOVERY_CREWS_CONFIG_KEY, FINAL_RECOVERY_CREWS_KEY, JobRunState,
 };
@@ -376,16 +374,7 @@ pub(crate) fn task_reference_status_index(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Result<BTreeMap<String, TaskStatus>, OrbitError> {
-    let referenced_ids = task
-        .dependencies()
-        .into_iter()
-        .chain(
-            task.relations
-                .iter()
-                .map(|relation| relation.target.clone()),
-        )
-        .filter(|id| is_valid_orb_task_id(id))
-        .collect::<BTreeSet<_>>();
+    let referenced_ids = super::query::task_reference_targets([task]);
     let mut status_by_id = task::task_status_index_for(runtime, &referenced_ids)?;
     task::satisfy_completed_archived_dependencies(runtime, &mut status_by_id, [task]);
     Ok(status_by_id)

@@ -35,12 +35,11 @@ codegen-units = 1
 strip = "symbols"
 
 [workspace.package]
-version = "0.58.0"
+version = "0.59.0"
 edition = "2024"
 license = "MIT"
-# MSRV [ORB-10010]: edition 2024 requires >= 1.85; the highest `rust-version`
-# among locked dependencies is 1.88 (time, cookie_store, ort), and workspace
-# code uses the file-locking API (`File::unlock`) stabilized in 1.89. Enforced
+# MSRV [ORB-10010]: edition 2024 requires >= 1.85, and workspace code uses the
+# file-locking API (`File::unlock`) stabilized in 1.89. Enforced
 # by the `msrv` job in .github/workflows/msrv.yml (keep its MSRV env var in sync).
 rust-version = "1.89"
 

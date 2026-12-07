@@ -221,7 +221,8 @@ function withheldTotalsSentence(forecast) {
       quantilePair(subset.tokens) ? `tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)}` : null,
     ].filter(Boolean);
     if (!figures.length) return [lead, why.figuresText].filter(Boolean).join(" ");
-    return `${lead} The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
+    const subsetFigures = `The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
+    return [lead, subsetFigures, why.figuresText].filter(Boolean).join(" ");
   }
   if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
   if (forecastCount(forecastView.payload.coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
@@ -252,7 +253,7 @@ function gapsSentence() {
   return `The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`;
 }
 
-// One card of open gaps; a group with none renders nothing.
+// One group of open gaps; a group with none renders nothing.
 function gapGroup(title, items) {
   if (!items.length) return null;
   const rows = [...items]
@@ -261,7 +262,10 @@ function gapGroup(title, items) {
       el("dt", {}, [label, pinnedInfoHint(hint)]),
       el("dd", { class: "fc-gap-count", text: String(value) }),
     ]));
-  return forecastCard(title, null, [el("dl", { class: "fc-gaps" }, rows)], "fc-gap-group");
+  return el("section", { class: "fc-gap-group" }, [
+    el("h3", { class: "fc-sub-title", text: title }),
+    el("dl", { class: "fc-gaps" }, rows),
+  ]);
 }
 
 /// The Data gaps tab.
@@ -269,10 +273,10 @@ export function dataGapsPanelNodes() {
   const open = openCoverageItems();
   return [
     el("p", { class: "fc-gaps-sentence", text: gapsSentence() }),
-    open.length ? el("div", { class: "fc-gap-groups" }, [
+    open.length ? forecastCard("Open gaps", null, [el("div", { class: "fc-gap-groups" }, [
       gapGroup("This backlog", open.filter(([key]) => !HISTORY_CHECK_KEYS.has(key))),
       gapGroup("History", open.filter(([key]) => HISTORY_CHECK_KEYS.has(key))),
-    ]) : null,
+    ])]) : null,
     el("div", { class: "fc-more-list" }, [
       forecastMoreSection("gaps-details", "Details", null, [unavailableNote(), partialHistoryNote(), ...coverageChecklist()]),
     ]),

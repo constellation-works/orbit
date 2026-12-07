@@ -85,6 +85,12 @@ impl Commands {
                         }
                     },
                     WorkspaceSubcommand::Remove(_) => ("remove", RuntimeNeed::Required),
+                    WorkspaceSubcommand::Rename(args) => (
+                        "rename",
+                        RuntimeNeed::SelectedWorkspace {
+                            selector: args.workspace.clone(),
+                        },
+                    ),
                     WorkspaceSubcommand::Teardown(_) => ("teardown", RuntimeNeed::Required),
                 };
                 let mut operation = CommandOperation::new(
@@ -543,9 +549,6 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Notice))
             }
             // Resident mandates are registry-driven like notices.
-            Commands::Evolution(command) => {
-                registry_operation(&command.command, core_dispatch!(Evolution))
-            }
             Commands::Resident(command) => {
                 registry_operation(&command.command, core_dispatch!(Resident))
             }

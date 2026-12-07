@@ -84,6 +84,8 @@ build/
 .gstack/
 .locks
 *.lock
+# Canon's adopter pin is required for the vendored standards integrity check.
+!docs/standards/canon.lock
 # Cargo lockfiles remain repository content at any workspace depth.
 !Cargo.lock
 # npm lockfiles are the Dependabot / GitHub security-alert manifest for JS pins.

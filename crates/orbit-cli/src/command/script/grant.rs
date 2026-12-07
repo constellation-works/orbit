@@ -37,10 +37,10 @@ pub struct ScriptGrantArgs {
     /// bounded by files times bytes and never exceeds 256 MiB.
     #[arg(long, value_name = "BYTES")]
     pub output_max_file_bytes: Option<u64>,
-    /// Memory ceiling of the script's own systemd scope: bytes with an
-    /// optional K, M, G or T suffix (default: this host's
-    /// `machine.worker_memory_max`). Never above the host's value; a
-    /// re-grant without it returns to the default.
+    /// Memory ceiling of the script's own systemd scope, in bytes or K/M/G/T
+    ///
+    /// Default: this host's `machine.worker_memory_max`. Never above the
+    /// host's value; a re-grant without it returns to the default.
     #[arg(long, value_name = "SIZE", value_parser = parse_script_memory_max)]
     pub memory_max: Option<u64>,
     /// Process and thread ceiling of the script's own scope (default:
@@ -48,9 +48,10 @@ pub struct ScriptGrantArgs {
     #[arg(long, value_name = "COUNT")]
     pub tasks_max: Option<u32>,
     /// CPU ceiling of the script's own scope, as a percentage of one core
-    /// (`200` = two cores; default: `machine.worker_cpu_quota`). Never above
-    /// the host's value when that is set. Enforced only where systemd
-    /// delegates the cpu controller.
+    ///
+    /// `200` = two cores; default: `machine.worker_cpu_quota`. Never above the
+    /// host's value when that is set. Enforced only where systemd delegates the
+    /// cpu controller.
     #[arg(long, value_name = "PERCENT")]
     pub cpu_quota: Option<u32>,
 }

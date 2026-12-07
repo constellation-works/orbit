@@ -19,8 +19,8 @@ use crate::app::task::{
 use crate::app::task::{TaskResidentTicket, ToolCall, ToolCaller};
 use crate::app::tool_call;
 use crate::app::{
-    agent, attention, auto_task, automation, codebase, drain, evolution, experiment, friction,
-    notice, remote_command, run, search, workspace,
+    agent, attention, auto_task, automation, codebase, drain, experiment, friction, notice,
+    remote_command, run, search, workspace,
 };
 use crate::runtime::authorization::resolved_caller_capabilities;
 
@@ -607,14 +607,6 @@ fn execute_admitted(
             ),
         )?
         .into_value(),
-        OrbitBuiltinAction::Evolution(verb) => evolution::exec(
-            core,
-            evolution::Command::new(
-                verb,
-                evolution::Input::from_tool_entry(input, tool_call::Caller::default()),
-            ),
-        )
-        .map(evolution::Outcome::into_value),
         OrbitBuiltinAction::Resident(verb) => resident::exec(
             core,
             resident::Command::Operation(

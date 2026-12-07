@@ -10,6 +10,12 @@ use tempfile::TempDir;
 
 const ISOLATED_CHILD_ENV: &str = "ORBIT_TEST_PLUGIN_FIXTURE_CHILD";
 
+/// The line prefixes a passing test prints when it did not run a path this
+/// host cannot confine (`docs/development/testing.md`). The launcher captures
+/// the child's output, so it repeats these lines on its own stderr, past
+/// libtest's capture, or a passing child would hide its skip from the gate.
+const HOST_NOTICE_PREFIXES: [&str; 4] = ["SKIP:", "DEFERRED:", "skipping:", "skipping "];
+
 /// Run a mutable plugin test in an exact child of the test binary. The parent
 /// never changes its environment or opens a fixture runtime.
 pub(crate) fn enter_isolated_child(module: &str, test: &str) -> bool {
@@ -61,6 +67,7 @@ pub(crate) fn assert_child_passed(output: &Output, exact_test: &str) {
             && stdout.contains("test result: ok. 1 passed;"),
         "isolated plugin child must execute exactly `{exact_test}`:\n{stdout}\n{stderr}"
     );
+    forward_host_notices(&stdout, &stderr);
 }
 
 pub(crate) struct PluginFixture {
@@ -283,4 +290,22 @@ pub(crate) fn write_plugin_at(source: &Path, spec: PluginSpecFixture<'_>) -> Pat
     };
     std::fs::write(root.join("plugin.yaml"), manifest).expect("write manifest");
     root.clone()
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a child's skip notice must bypass test output capture"
+)]
+fn forward_host_notices(stdout: &str, stderr: &str) {
+    use std::io::Write;
+    let mut sink = std::io::stderr();
+    for line in stdout.lines().chain(stderr.lines()) {
+        let line = line.trim_start();
+        if HOST_NOTICE_PREFIXES
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+        {
+            let _ = writeln!(sink, "{line}");
+        }
+    }
 }

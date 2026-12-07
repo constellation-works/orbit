@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use super::run_support::insert_pending_run;
 use super::tool_support::{
     invalid_input_message, managed_tool_env_guard, run_tool_as_operator, test_runtime,
     unmanaged_tool_env_guard,
@@ -801,16 +802,27 @@ fn tool_run_refuses_a_family_action_name_with_the_family_call() {
     );
 
     // The refused family call behind the hint still refuses an agent caller.
+    // The input is valid observable run input: the same call succeeds for an
+    // operator, so only authorization can explain the agent's refusal.
+    let run = insert_pending_run(&runtime, "observe-authorization");
+    let observe_input = || json!({ "action": "observe", "id": run.run_id });
+    let observed = run_tool_as_operator(&runtime, "orbit.run", observe_input())
+        .expect("an operator observes the stored run through the family call");
+    assert_eq!(observed["run_id"], json!(run.run_id), "{observed}");
     let error = runtime
         .execute_tool_command_dispatch_with_session_context(
             "orbit.run",
-            json!({ "action": "observe" }),
+            observe_input(),
             None,
             None,
             ToolEntryPoint::Cli,
             agent(),
         )
         .expect_err("the operator-only observe action stays refused for agents");
+    assert!(
+        matches!(error, OrbitError::CapabilityDenied(_)),
+        "an agent's observe is a typed authorization refusal: {error:?}"
+    );
     assert!(
         !error.to_string().contains("(call "),
         "the family call's own refusal carries no further hint: {error}"

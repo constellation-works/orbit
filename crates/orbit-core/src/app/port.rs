@@ -25,8 +25,8 @@ use crate::app::run::{
 };
 use crate::app::task::{
     TaskAgentPort, TaskAutomationPort, TaskCodebasePort, TaskCrewPoolPort, TaskDispatchPort,
-    TaskDistributedPort, TaskEvolutionPort, TaskExperimentPort, TaskNoticePort,
-    TaskPluginApplyPort, TaskPublicationPort, TaskResidentPort, TaskResidentTicket, TaskReviewPort,
+    TaskDistributedPort, TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort,
+    TaskPublicationPort, TaskResidentPort, TaskResidentTicket, TaskReviewPort,
     TaskRiskinessEstimator, TaskRunReadPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 use crate::app::{codebase, gc};
@@ -43,7 +43,6 @@ pub(crate) use super::auto_task::{
     JobPort as JobAutoTask,
 };
 pub(crate) use super::automation::{JobPort as JobAutomation, TaskPort as TaskAutomation};
-pub(crate) use super::evolution::TaskPort as TaskEvolution;
 pub(crate) use super::experiment::{
     DistributedPort as DistributedExperiment, JobPort as JobExperiment,
     TagInstructionPort as TagInstructionExperiment, TaskPort as TaskExperiment,
@@ -95,7 +94,6 @@ const _: () = {
     const fn binds_task_agent<T: TaskAgentPort>() {}
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
-    const fn binds_task_evolution<T: TaskEvolutionPort>() {}
     const fn binds_task_crew_pool<T: TaskCrewPoolPort>() {}
     const fn binds_task_dispatch<T: TaskDispatchPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
@@ -110,7 +108,6 @@ const _: () = {
     binds_task_agent::<TaskAgent<'_>>();
     binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
-    binds_task_evolution::<TaskEvolution<'_>>();
     binds_task_crew_pool::<TaskJob<'_>>();
     binds_task_dispatch::<TaskJob<'_>>();
     binds_task_notice::<TaskNotice<'_>>();

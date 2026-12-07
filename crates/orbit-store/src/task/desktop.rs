@@ -59,6 +59,7 @@ impl TaskV2Store {
         self.ensure_recovered()?;
         revision(&self.read_existing_bundle(id)?)
     }
+
     pub fn apply_desktop_task_mutation(
         &self,
         id: &str,
@@ -221,6 +222,7 @@ impl TaskV2Store {
         })
     }
 }
+
 fn revision(bundle: &TaskBundleV2) -> Result<String, OrbitError> {
     let bytes = serde_json::to_vec(&(
         &bundle.envelope,

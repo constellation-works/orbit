@@ -92,13 +92,6 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         ],
         rationale: "resident memory is a governed task write; core validates the record and fences it against the mandate's live cycle",
     },
-    GovernedOperation {
-        id: "orbit.evolution.decline",
-        surface: OperationSurface::Tool,
-        consensus: ConsensusList::NoApproval,
-        allowed: &[McpCapability::Operator],
-        rationale: "suppressing evolution proposals is an operator decision",
-    },
     // Resident authority: an identification floor. Core applies a widening
     // only for an operator caller; any other caller's widening becomes a
     // resident_authority decision request a human must answer.
@@ -611,6 +604,14 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         consensus: ConsensusList::NoApproval,
         allowed: &[McpCapability::Operator],
         rationale: "removing a workspace deregisters it for every other surface",
+    },
+    GovernedOperation {
+        id: "workspace rename",
+        surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "renaming a workspace rewrites host-wide workspace routing \
+            and retired-name forwards",
     },
     GovernedOperation {
         id: "audit prune",

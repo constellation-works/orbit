@@ -11,8 +11,11 @@ use crate::contract::*;
 /// Steps of a claim mutation's admission section, so a long hold's report
 /// names where it went rather than the section's whole operation.
 const RECEIPT_STEP: &str = "claim receipt";
+
 const AUTHORITY_STEP: &str = "claim authority";
+
 const DECISION_STEP: &str = "claim decision";
+
 const COMMIT_STEP: &str = "claim commit";
 
 /// A decided claim mutation, laid out as the one task commit that applies it.

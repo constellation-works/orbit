@@ -102,19 +102,11 @@ For registered settings, fallback values and global comparisons use the config l
 
 ---
 
-## Resident evolution ledger
+## Resident digest
 
-Resident checkpoints record capability gaps, with their occurrences and cost, in the
-workspace's evolution ledger. `orbit evolution add|list|show` and the `orbit.evolution.*` tools
-record and read ledger records; the operator-only `orbit evolution decline` suppresses one. Nothing files evolution proposal tasks automatically: the weekly
-evolution pass routine was removed [ORB-22844]. `orbit resident digest --json` reports state,
-escalations, vetoable decisions, the top five pains, open proposals and metrics; `--top` changes
-the pain limit (1–100), and `--since` accepts a span or RFC 3339 window start.
+`orbit resident digest --json` reports resident state, escalations, vetoable decisions and
+metrics; `--since` accepts a span or RFC 3339 window start (default 14 days).
 
-The digest's default window and the ledger-cost span for a decline are fixed at 14 days. A
-decline suppresses proposals for 30 days by default; `--days` overrides the duration for
-that individual decline. A declined record reopens early only when its cost within the window
-doubles. `resident.evolution.window_days` and `decline_suppress_days`, which set these defaults
-before, are [deprecated](15-validation.md#validation-and-errors), as are the removed pass's thresholds
-(`min_occurrences`, `min_distinct_cycles`, `min_distinct_mandates`, `min_cost_minutes`,
-`max_proposals`).
+The evolution ledger, `orbit evolution` and the `orbit.evolution.*` tools were removed, and a
+checkpoint's `costs[]` is ignored. `resident.evolution.*` keys are
+[deprecated](15-validation.md#validation-and-errors).

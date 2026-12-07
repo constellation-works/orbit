@@ -8,7 +8,6 @@ pub mod codebase;
 pub mod consensus_policy;
 pub mod decision;
 pub mod drain;
-pub mod evolution;
 pub mod experiment;
 pub mod friction;
 pub mod notice;

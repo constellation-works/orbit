@@ -81,14 +81,17 @@ pub struct ShipCommand {
     /// (repeatable, comma-separated).
     #[arg(long = "allow-crew", value_name = "CREW", value_delimiter = ',')]
     pub allow_crew: Vec<String>,
-    /// Add a review layer before landing to this run when workspace policy
-    /// applies none. Only adds review. `before-landing` is recommended;
-    /// `before-pr` is deprecated but still holds PR creation for a reviewer.
+    /// Add a review layer to this run when workspace policy applies none
+    ///
+    /// Only adds review. `before-landing` is recommended; `before-pr` is
+    /// deprecated but still holds PR creation for a reviewer.
     #[arg(long, value_enum, value_name = "LAYER")]
     pub review: Option<orbit_types::workflow::ReviewLayer>,
-    /// Skip the dependency-delivery check for the named tasks. Use it when a
-    /// done dependency's work reached the base under a commit message that
-    /// carries no `[ORB-…]` marker, so the setup refuses it as undelivered.
+    /// Skip the dependency-delivery check for the named tasks
+    ///
+    /// Use it when a done dependency's work reached the base under a commit
+    /// message that carries no `[ORB-…]` marker, so the setup refuses it as
+    /// undelivered.
     #[arg(long, requires = "task_ids")]
     pub ignore_dependency_delivery: bool,
     /// Require a systemd user scope for this run and every worker it starts.

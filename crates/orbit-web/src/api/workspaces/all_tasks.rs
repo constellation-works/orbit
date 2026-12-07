@@ -9,25 +9,31 @@ use orbit_core::app::workspace::{
     AggregateTaskSection, AggregateWorkspace, AggregateWorkspaceSource, Command, Outcome,
     UnavailableWorkspace,
 };
-use orbit_core::app::workspace::{available_workers, fan_out};
+use orbit_core::app::workspace::{available_workers, fan_out, fan_out_until};
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::MAX_AGGREGATE_FAN_OUT;
 use super::list::{abbreviate_home, entry_is_owned};
 use crate::api::pagination::TaskPageQuery;
 use crate::api::{bad_request, blocking, server_error};
 use crate::projections::cached_riskiness_model;
-use crate::state::{DashboardState, Pinned, Ws, WsCore, WsEntry};
+use crate::state::{DashboardState, Pinned, WsCore, WsEntry};
+
+/// Shared by every section and workspace's projection, including optional
+/// reads such as an uncached risk model or live review attention.
+const ROW_PROJECTION_BUDGET: Duration = Duration::from_millis(400);
 
 /// One workspace an aggregate page opened: its app entry, and the runtime its
 /// row projections still read.
+#[derive(Clone)]
 struct Source {
     core: Arc<Core>,
-    ws: Ws,
+    runtime: Arc<Core>,
 }
 
 /// Shared rendering state for one `/api/tasks/all` response.
@@ -63,7 +69,9 @@ struct RenderContext<'a> {
 /// `group=status` and `status_limit` answer the per-status form documented on
 /// `list_tasks`: each section is cut workspace by workspace like a plain page,
 /// its cursor names the workspace it resumes in, and `unavailable` names each
-/// unreadable workspace once across every section.
+/// unreadable workspace once across every section. A row that misses the
+/// hydration or projection deadline keeps its place and returns a summary
+/// with `degraded: true` and the identity needed to open task detail.
 pub(in crate::api) async fn list_all_tasks(
     State(state): State<DashboardState>,
     RawQuery(raw_query): RawQuery,
@@ -134,10 +142,8 @@ fn aggregate_tasks_json(
         return render_grouped_pages(&context, query, section_queries, pages);
     }
     let opened = open_workspaces(pinned, entries);
-    let pages = fetch_aggregate_pages(entries, &opened, vec![section_spec(query)], resume_index)?;
-    let page = pages.sections.into_iter().next().ok_or_else(|| {
-        orbit_common::OrbitError::Execution("aggregate task list answered no page".to_string())
-    })?;
+    let mut pages =
+        fetch_aggregate_pages(entries, &opened, vec![section_spec(query)], resume_index)?;
     let context = RenderContext {
         state,
         scope,
@@ -145,7 +151,11 @@ fn aggregate_tasks_json(
         opened: &opened,
         home,
     };
-    render_task_page(&context, query, page)
+    let mut rendered = project_rows(&context, &mut pages.sections);
+    let page = pages.sections.pop().ok_or_else(|| {
+        orbit_common::OrbitError::Execution("aggregate task list answered no page".to_string())
+    })?;
+    render_task_page(&context, query, page, rendered.pop().unwrap_or_default())
 }
 
 /// The workspaces `/api/tasks/all` reads, in `/api/workspaces` order.
@@ -210,7 +220,7 @@ fn open_workspaces(pinned: &Pinned, entries: &[&WsEntry]) -> Vec<Result<Source, 
             })?;
             Ok(Source {
                 core: WsCore::over(&runtime, pinned.session()).0,
-                ws: Ws(runtime),
+                runtime,
             })
         },
     )
@@ -283,9 +293,6 @@ fn unavailable_pages(
             total: 0,
             candidate_count: 0,
             next_cursor: None,
-            delivery_attention: BTreeMap::new(),
-            run_branches: BTreeMap::new(),
-            dependency_statuses: BTreeMap::new(),
             unavailable: unavailable.clone(),
         })
         .collect();
@@ -298,14 +305,19 @@ fn render_grouped_pages(
     context: &RenderContext<'_>,
     query: &TaskPageQuery,
     section_queries: Vec<(TaskStatus, TaskPageQuery)>,
-    pages: AggregateTaskPages,
+    mut pages: AggregateTaskPages,
 ) -> Result<Value, orbit_common::OrbitError> {
+    let rendered = project_rows(context, &mut pages.sections);
     let mut sections = Vec::with_capacity(section_queries.len());
     let mut total = 0_u64;
     let mut unavailable = Vec::new();
     let mut unavailable_ids = HashSet::new();
-    for ((status, section_query), page) in section_queries.into_iter().zip(pages.sections) {
-        let mut section = render_task_page(context, &section_query, page)?;
+    for (((status, section_query), page), values) in section_queries
+        .into_iter()
+        .zip(pages.sections)
+        .zip(rendered)
+    {
+        let mut section = render_task_page(context, &section_query, page, values)?;
         if let Value::Object(map) = &mut section {
             if let Some(Value::Array(sources)) = map.remove("unavailable") {
                 for source in sources {
@@ -336,6 +348,7 @@ fn render_task_page(
     context: &RenderContext<'_>,
     query: &TaskPageQuery,
     page: AggregateTaskPage,
+    values: Vec<Value>,
 ) -> Result<Value, orbit_common::OrbitError> {
     let offset = query.offset();
     let next_offset = offset.saturating_add(page.candidate_count);
@@ -368,7 +381,6 @@ fn render_task_page(
             })
         })
         .collect();
-    let values = project_rows(context, page)?;
     Ok(json!({
         "items": values,
         "total": total,
@@ -380,63 +392,102 @@ fn render_task_page(
     }))
 }
 
-fn project_rows(
-    context: &RenderContext<'_>,
-    mut page: AggregateTaskPage,
-) -> Result<Vec<Value>, orbit_common::OrbitError> {
-    // Rows are rendered a workspace at a time, each by its own task app, and
-    // set back in page order.
-    let mut by_workspace: BTreeMap<usize, (Vec<usize>, Vec<_>)> = BTreeMap::new();
-    for (position, row) in page.rows.into_iter().enumerate() {
-        let AggregateTaskRow {
-            workspace_index,
-            row,
-        } = row;
-        let (positions, rows) = by_workspace.entry(workspace_index).or_default();
-        positions.push(position);
-        rows.push(row);
+/// Keep workspace-wide enrichment batched within each section. The jobs
+/// run across all sections together, so a workspace's enrichment cannot
+/// consume another workspace or section's projection time.
+fn project_rows(context: &RenderContext<'_>, pages: &mut [AggregateTaskPage]) -> Vec<Vec<Value>> {
+    let mut batches = Vec::new();
+    let mut projected = Vec::with_capacity(pages.len());
+    for (section_index, page) in pages.iter_mut().enumerate() {
+        let mut by_workspace: BTreeMap<usize, (Vec<usize>, Vec<_>)> = BTreeMap::new();
+        let mut values = Vec::with_capacity(page.rows.len());
+        for (position, aggregate_row) in std::mem::take(&mut page.rows).into_iter().enumerate() {
+            let AggregateTaskRow {
+                workspace_index,
+                candidate,
+                row,
+            } = aggregate_row;
+            let mut fallback = json!({
+                "id": candidate.id,
+                "created_at": candidate.created_at,
+                "status": candidate.status.cli_name(),
+                "projection": "summary",
+                "degraded": true,
+            });
+            if let Some(row) = row {
+                fallback["title"] = json!(row.task.title);
+                fallback["status"] = json!(row.task.status.cli_name());
+                let (positions, rows) = by_workspace.entry(workspace_index).or_default();
+                positions.push(position);
+                rows.push(row);
+            }
+            values.push((workspace_index, fallback));
+        }
+        projected.push(values);
+        for (workspace_index, (positions, rows)) in by_workspace {
+            if let Ok(source) = &context.opened[workspace_index] {
+                batches.push((
+                    section_index,
+                    workspace_index,
+                    positions,
+                    source.clone(),
+                    rows,
+                ));
+            }
+        }
     }
-    let mut values = Vec::new();
-    for (workspace_index, (positions, rows)) in by_workspace {
-        let entry = context.entries[workspace_index];
-        let source = context.opened[workspace_index].as_ref().map_err(|error| {
-            orbit_common::OrbitError::Execution(format!(
-                "missing opened workspace for hydrated row: {error}"
-            ))
-        })?;
-        // On the blocking pool: wait for this workspace's model as the
-        // per-workspace list does.
-        let riskiness = tokio::runtime::Handle::current()
-            .block_on(cached_riskiness_model(context.state, &source.ws.0));
-        let rendered = task::exec(
+    let (locations, batches): (Vec<_>, Vec<_>) = batches
+        .into_iter()
+        .map(|(section, workspace, positions, source, rows)| {
+            ((section, workspace, positions), (source, rows))
+        })
+        .unzip();
+    let state = context.state.clone();
+    let handle = tokio::runtime::Handle::current();
+    let deadline = Instant::now() + ROW_PROJECTION_BUDGET;
+    let results = fan_out_until(batches, deadline, move |(source, rows)| {
+        let riskiness = handle.block_on(cached_riskiness_model(&state, &source.runtime));
+        task::exec(
             &source.core,
             task::Command::Read(task::Read::Rows(Box::new(task::RowsRead {
                 rows,
-                dependency_statuses: page.dependency_statuses.clone(),
-                delivery_attention: page
-                    .delivery_attention
-                    .remove(&workspace_index)
-                    .unwrap_or_default(),
-                run_branches: page
-                    .run_branches
-                    .remove(&workspace_index)
-                    .unwrap_or_default(),
                 riskiness,
             }))),
         )
-        .and_then(task::Outcome::into_rows)?;
-        for (position, mut value) in positions.into_iter().zip(rendered) {
-            if let Value::Object(map) = &mut value {
-                map.insert("workspace_id".to_string(), json!(entry.id));
-                map.insert("workspace_name".to_string(), json!(entry.name));
-                map.insert(
-                    "workspace_root".to_string(),
-                    json!(abbreviate_home(&entry.repo_root, context.home.as_deref())),
-                );
+        .and_then(task::Outcome::into_rows)
+    });
+    for ((section, workspace, positions), result) in locations.into_iter().zip(results) {
+        match result {
+            Some(Ok(rows)) => {
+                for (position, row) in positions.into_iter().zip(rows) {
+                    projected[section][position].1 = row;
+                }
             }
-            values.push((position, value));
+            Some(Err(error)) => tracing::warn!(
+                workspace = %context.entries[workspace].id,
+                %error,
+                "fleet task row details unavailable"
+            ),
+            None => tracing::debug!(
+                workspace = %context.entries[workspace].id,
+                "fleet task row projection missed its deadline"
+            ),
         }
     }
-    values.sort_by_key(|(position, _)| *position);
-    Ok(values.into_iter().map(|(_, value)| value).collect())
+    projected
+        .into_iter()
+        .map(|section| {
+            section
+                .into_iter()
+                .map(|(workspace_index, mut value)| {
+                    let entry = context.entries[workspace_index];
+                    value["workspace_id"] = json!(entry.id);
+                    value["workspace_name"] = json!(entry.name);
+                    value["workspace_root"] =
+                        json!(abbreviate_home(&entry.repo_root, context.home.as_deref()));
+                    value
+                })
+                .collect()
+        })
+        .collect()
 }
