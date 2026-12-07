@@ -96,7 +96,7 @@ log. Every tool takes the `workspace` selector described below.
 |---|---|---|
 | `orbit_experiment_pause` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | Pause a running experiment and stop new enrollment. Tasks already assigned keep their arm. |
 | `orbit_experiment_resume` | `{"workspace":"<selector>","id":"<ID-or-name>"}`; optional `reason` | Resume a paused experiment and allow enrollment again. Refused while 3 other experiments are running. |
-| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay from the abandoned experiment; other running experiments keep theirs. Runs and claims already admitted keep their captured treatment for supported surfaces; historical crew-memory captures remain stored but are no longer delivered. |
+| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay from the abandoned experiment; other running experiments keep theirs. Runs and claims already admitted keep their captured treatment for supported surfaces. |
 
 The other operator verbs use the same pattern (`orbit_experiment_create`,
 `_update`, `_clone`, `_start`, `_reweight`, `_assign`, `_conclude`) and the same
@@ -142,8 +142,10 @@ needs `workspace` depends on the route and the session's binding:
 
 Arm assignments and exclusions are sticky and enrollment stays historical.
 Concluded and abandoned experiments apply no treatment to a fresh admission.
-Already-admitted owner runs and claim receipts keep their captured treatment for supported surfaces (instructions, skills, tools, crew) on
-resume. Allowlisted config values remain stored in the capture for compatibility but have no per-run effect. Historical crew-memory captures remain stored but are no longer delivered. For
+Already-admitted owner runs and claim receipts keep their captured treatment for
+supported surfaces (instructions, skills, tools, crew), including on resume.
+Allowlisted config values remain stored in the capture for compatibility but
+have no per-run effect. For
 a fresh crew admission, an explicit run choice or a later audited task pin wins;
 a force supersedes an older task pin (and wins an exact timestamp tie). A crew
 override suppresses the whole crew-bearing arm and records the intended digest
@@ -157,7 +159,9 @@ operator-only:
 - `orbit experiment readout <id-or-name>`
 
 `shadow` records assignments without applying treatments; `live` applies the
-arm's instructions, skills, tools, and crew. Allowed config values are validated and stored in the capture for compatibility but have no per-run effect. Retired crew-memory captures are historical only: they remain stored but are never delivered.
+arm's instructions, skills, tools, and crew. Allowed config values are
+validated and stored in the capture for compatibility but have no per-run
+effect.
 
 Verify with `orbit experiment list [--status <status>]`,
 `orbit experiment show <id-or-name>` (arms and event log) and
