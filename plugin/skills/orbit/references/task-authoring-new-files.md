@@ -19,16 +19,16 @@ task whose outcome creates a file:
    new file only in prose grants nothing. For any new or moved Rust module
    (including a `dir:` destination), also trace its parent declaration chain
    under [Rust parent module declarations](#rust-parent-module-declarations).
-2. List each such path exactly once as its canonical `file:` selector (or
-   `dir:` for a new directory) in `context_files`, alongside the verified
-   existing targets and any self-owned parent declaration selectors required by
-   the parent check below. A missing `file:` whose parent directory exists gets
-   an automatic creation grant for that exact path, with a warning. Use
-   `allow_missing_context: true` when an intended missing target has no
-   existing parent or is another missing selector type; that explicit grant
-   covers every missing selector in the list, so review them all before filing.
-   Never add a creation grant for a missing parent owned by another task; link
-   the verified predecessor in `dependencies` instead.
+2. List each such path exactly once as its canonical `file:` selector (or `dir:`
+   for a new directory) in `context_files`, alongside the verified existing
+   targets and any self-owned parent declaration selectors required by the
+   parent check below. A missing `file:` whose parent directory exists gets an
+   automatic creation grant for that exact path, with a warning.
+   - Use `allow_missing_context: true` when an intended missing target has no
+     existing parent or is another missing selector type; that explicit grant
+     covers every missing selector in the list, so review them all before
+     filing. Never add a creation grant for a missing parent owned by another
+     task; link the verified predecessor in `dependencies` instead.
 3. If an exact destination (including a required new parent layout) cannot be
    named yet, do not file the task. Record the unnamed destination as an
    evidence gap in your own execution summary or artifact instead; never file
@@ -81,14 +81,16 @@ replaying a write that already succeeded.
 Missing-file selectors remain valid declarations; do not prune them because a
 checkout cannot yet resolve them.
 
-Empty context holds no context lock, so a
-drain or ship with more than one slot holds such a task while a preparation
-routine is enabled: it waits for an enabled task pilot to prepare it
-(`awaiting_footprint`), and otherwise runs only alone (`awaiting_exclusive_slot`),
-unless an operator has tagged it `readiness-waived`. With no enabled preparation
-routine the footprint rule is waived and the task runs beside other editing work
-with no file lock or whole-tree reservation. A single-slot run, an explicit
-`orbit run ship <id>` and owner pull admission still admit it.
+Empty context holds no context lock, so a drain or ship with more than one slot
+holds such a task while a preparation routine is enabled: it waits for an
+enabled task pilot to prepare it (`awaiting_footprint`), and otherwise runs only
+alone (`awaiting_exclusive_slot`), unless an operator has tagged it
+`readiness-waived`.
+
+With no enabled preparation routine the footprint rule is waived and the task
+runs beside other editing work with no file lock or whole-tree reservation. A
+single-slot run, an explicit `orbit run ship <id>` and owner pull admission
+still admit it.
 
 Do not invent paths to satisfy admission,
 and do not add `readiness-waived` yourself: only an operator adds it, and an
@@ -126,10 +128,12 @@ When a task creates or moves a Rust source file or module directory under `src/`
 (including `src/**/tests/*.rs` under the sibling-test layout), a `dir:` or child
 `file:` selector grants only the child path itself — it does not authorize or
 lock the enclosing parent module files (`main.rs`, `lib.rs`, `mod.rs`, or
-`<dir>.rs`) needed to declare `mod <child>;` (or `#[path = "..."]`) so the
-crate compiles and stays free of orphan modules. Skip this check only for
-Cargo-discovered entrypoints (`src/lib.rs`, `src/main.rs`, `src/bin/*.rs`,
-`src/bin/*/main.rs`, and crate-root `tests/*.rs` integration binaries).
+`<dir>.rs`) needed to declare `mod <child>;` (or `#[path = "..."]`) so the crate
+compiles and stays free of orphan modules.
+
+Skip this check only for Cargo-discovered entrypoints (`src/lib.rs`,
+`src/main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`, and crate-root `tests/*.rs`
+integration binaries).
 
 Starting from each new or moved Rust module destination at the pinned base
 revision, trace its parent declaration chain upward until reaching an existing
@@ -148,8 +152,9 @@ declaration on that chain, resolve it under exactly one of these three cases:
      `mod.rs`) as a verified existing `file:` selector (or add each intermediate
      missing parent the same way), and pass `allow_missing_context: true` so
      every new selector receives an explicit `context_creation_authorized`
-     grant. Confirm in `orbit.task.show` history that both the child and every
-     self-owned new parent appear in the grant.
+     grant.
+     - Confirm in `orbit.task.show` history that both the child and every
+       self-owned new parent appear in the grant.
 2. **Existing parent needing wiring:** the declaration file (`main.rs`, `lib.rs`,
    `mod.rs`, or `<dir>.rs`) already exists at the pinned revision and does not
    yet declare `mod <child>;` (or the `#[path = "..."]` attribute or re-exports
@@ -161,25 +166,27 @@ declaration on that chain, resolve it under exactly one of these three cases:
 3. **Verified predecessor supplying the parent (owned by another task):** the
    parent declaration file does not exist at the pinned revision, and another
    task owns creating it.
-   - **Never grant a path owned by another task** and never assume ownership from
-     a task title or prose reference alone. Inspect the candidate predecessor
-     with `orbit.task.show` to confirm both that it is recorded in this task's
-     `dependencies` and that either it is already `done` (so the parent is
-     present at the base — re-classify as case 2) or its own `context_files`
-     and `context_creation_authorized` history explicitly cover creating that
-     exact parent selector and wiring its enclosing root.
+   - **Never grant a path owned by another task** and never assume ownership
+     from a task title or prose reference alone.
+     - Inspect the candidate predecessor with `orbit.task.show` to confirm both
+       that it is recorded in this task's `dependencies` and that either it is
+       already `done` (so the parent is present at the base — re-classify as
+       case 2) or its own `context_files` and `context_creation_authorized`
+       history explicitly cover creating that exact parent selector and wiring
+       its enclosing root.
    - If the predecessor is missing from `dependencies`, add it to `dependencies`.
      If its grants do not cover creating the parent, it is not a verified
      supplier: update or coordinate the owning predecessor first, or record an
      evidence gap rather than duplicating the creation grant here.
    - When verified, omit the predecessor-owned parent from this task's creation
-     grants, name the predecessor task ID and supplied parent path under
-     `## Scope and prerequisites` in the description, and keep the blocking edge
-     in `dependencies`. If this task must also wire its own `mod <child>;`
-     line into that parent after the predecessor lands, record that wiring
-     dependency in `## Scope and prerequisites` so execution and re-piloting
-     wire it as an existing file once the predecessor lands without creating a
-     duplicate creation grant.
+     grants, name the predecessor task ID and supplied parent path under `##
+     Scope and prerequisites` in the description, and keep the blocking edge in
+     `dependencies`.
+     - If this task must also wire its own `mod <child>;` line into that parent
+       after the predecessor lands, record that wiring dependency in `## Scope
+       and prerequisites` so execution and re-piloting wire it as an existing
+       file once the predecessor lands without creating a duplicate creation
+       grant.
 
 ### Deterministic parent-declaration check
 

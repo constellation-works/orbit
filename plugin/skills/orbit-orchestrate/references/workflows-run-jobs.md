@@ -24,18 +24,20 @@ For a task-backed agent activity using `tools` as an allowlist, Orbit computes
 `effective_tools = deduplicate(activity.tools union task.required_tools)`. Task
 requirements are immutable after creation; the activity list is the baseline,
 kept exactly when the task list is empty. An agent activity selecting a batch
-unions every selected task's requirements into that list. Admission rejects
-invalid required names before provider launch; the run envelope,
-`ORBIT_ACTIVITY_TOOLS` and audit evidence carry the effective list.
+unions every selected task's requirements into that list.
+
+Admission rejects invalid required names before provider launch; the run
+envelope, `ORBIT_ACTIVITY_TOOLS` and audit evidence carry the effective list.
 
 A deny-list activity, like the shipped `agent_implement`, exposes registered
 agent-facing tools except those `tool_disallow_list` covers; a task requirement
 never overrides it. Filing refuses an unliftable covered requirement (a mutating
 tool, an always-operator-only tool, or a name a wildcard entry still covers),
-and a stored one still refuses dispatch when covered. A read/repeat-safe exact
-denial can still be required, since a grant could lift it. Tool inclusion
-bypasses no later role, capability, policy, sandbox, subprocess or
-authentication check.
+and a stored one still refuses dispatch when covered.
+
+A read/repeat-safe exact denial can still be required, since a grant could lift
+it. Tool inclusion bypasses no later role, capability, policy, sandbox,
+subprocess or authentication check.
 
 ## Running a job
 

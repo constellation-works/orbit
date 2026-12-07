@@ -10,15 +10,16 @@
 
 ## The seeded routines
 
-`orbit workspace init` seeds the routines `seeding.routines` selects (`"all"`
-by default), named `<base>-<workspace>`; see
-[Seeding policy](configuration-layers.md#seeding-policy) to change the
-selection or reconcile a workspace. All start disabled except `worktree-gc`
-and `task-pilot`, which start enabled only when the policy selects them; a
-workspace seeded while they shipped disabled keeps its `enabled` value. The
-`host-health` auto-task is seeded disabled, like every shipped auto-task
-([Auto-tasks](auto-tasks-authoring.md)). Cron routines resolve nothing per
-machine, so two hosts seed identical bytes.
+`orbit workspace init` seeds the routines `seeding.routines` selects (`"all"` by
+default), named `<base>-<workspace>`; see [Seeding
+policy](configuration-layers.md#seeding-policy) to change the selection or
+reconcile a workspace.
+
+All start disabled except `worktree-gc` and `task-pilot`, which start enabled
+only when the policy selects them; a workspace seeded while they shipped
+disabled keeps its `enabled` value. The `host-health` auto-task is seeded
+disabled, like every shipped auto-task ([Auto-tasks](auto-tasks-authoring.md)).
+Cron routines resolve nothing per machine, so two hosts seed identical bytes.
 
 The state-triggered `task-pilot` and `resident-cycle` also pin this host's
 machine id (`trigger.state.owner_machine`) and the registered base branch
@@ -112,8 +113,9 @@ with subject and fire in its input. Unknown values never fire.
 
 Enabling baselines subjects already true unless `on_enable: fire_existing`;
 `orbit auto-task toggle <name> on --dry-run` previews the count, and an enable
-over `max_matches` is refused (a routine stalls as `too_many_matches`). Fire
-caps and cooldown defer fires; a match storm, a chain deeper than 5
+over `max_matches` is refused (a routine stalls as `too_many_matches`).
+
+Fire caps and cooldown defer fires; a match storm, a chain deeper than 5
 (`loop_suspected`) or a subject flipping more than three times an hour stalls
 the definition until `orbit automation clear-stall <name> --reason <text>`
 (operator, audited). `host` and `file` scopes are refused.
@@ -133,14 +135,15 @@ reference, Condition triggers.
 
 A job step may target an auto-task (`target: auto-task:<name>`) with CEL
 `wait_until`, `expire_when` and `reuse_when`, checked on load and explained by
-`orbit automation explain job:<name>`. An enabled job declares
-`schemaVersion: 3` and runs detached; a waiting step parks the run durably
-until the owner clock revisits it. A step with `require_result` also needs a
-matching `completion` block
+`orbit automation explain job:<name>`. An enabled job declares `schemaVersion:
+3` and runs detached; a waiting step parks the run durably until the owner clock
+revisits it.
+
+A step with `require_result` also needs a matching `completion` block
 ([auto-tasks](auto-tasks-authoring.md#proving-a-job-step-with-a-completion-contract))
-or holds. Under `schemaVersion: 2` these fields fail to load, even when null,
-so an older Orbit refuses the file rather than drop its waits. Keys: the
-website's Activity and job YAML reference, Auto-task steps.
+or holds. Under `schemaVersion: 2` these fields fail to load, even when null, so
+an older Orbit refuses the file rather than drop its waits. Keys: the website's
+Activity and job YAML reference, Auto-task steps.
 
 ## Routines a plugin seeds
 

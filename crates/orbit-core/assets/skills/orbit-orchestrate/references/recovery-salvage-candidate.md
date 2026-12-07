@@ -9,17 +9,19 @@ a reviewer stopped mid-review leaves its uncommitted repair as a marked commit
 at `refs/orbit/candidates/<task>/<run>-review`; the attempt's report stays on
 the task. The task's next claim continues from those automatically.
 
-An owner-local delivery leaf that died after opening its pull request, with
-its task in `review`, is resumed on that pull request once by the owner
-drain's next pass, when that drain holds the leaf's `--complete` and
-`--auto-fix` grants. An `--auto-fix` drain also hands a conflicting or red
-pull request of a task with no live run back to its stopped leaf's completion
-step, unless an operator holds the task. This includes a leaf that succeeded
-at review without `--complete` whose pull request later conflicts or fails a
-required check, but only while the pull request carries the head that leaf
-published, or an Orbit-audited clean refresh of it. A head moved any other way
-is listed as `publication_identity_changed` and left alone. When you must
-decide what happens next:
+An owner-local delivery leaf that died after opening its pull request, with its
+task in `review`, is resumed on that pull request once by the owner drain's next
+pass, when that drain holds the leaf's `--complete` and `--auto-fix` grants.
+
+An `--auto-fix` drain also hands a conflicting or red pull request of a task
+with no live run back to its stopped leaf's completion step, unless an operator
+holds the task.
+
+This includes a leaf that succeeded at review without `--complete` whose pull
+request later conflicts or fails a required check, but only while the pull
+request carries the head that leaf published, or an Orbit-audited clean refresh
+of it. A head moved any other way is listed as `publication_identity_changed`
+and left alone. When you must decide what happens next:
 
 1. **Diagnose the preserved worktree.** On the host that owns it (`orbit run
    show <run-id> --json` names it), read it yourself or run your provider's

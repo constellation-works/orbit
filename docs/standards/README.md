@@ -16,11 +16,12 @@ This directory holds read-only copies of the standards this repository adopts fr
 | STD-06 | 5 | Design docs and feature tracking — one folder per feature, a delivery stage separate from doc approval, a generated feature board, admitted decisions, and tasks tagged with their feature | [STD-06-design-docs-and-feature-tracking/STD-06.md](STD-06-design-docs-and-feature-tracking/STD-06.md) |
 | STD-07 | 20 | UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts, stable layouts, visible state | [STD-07-ui-ux/STD-07.md](STD-07-ui-ux/STD-07.md) |
 | STD-08 | 4 | Economy — bounded agent context, delta-only records, one channel per ask, bookkeeping off the page, one-line errors, complete stored records, size stated at design time | [STD-08-economy/STD-08.md](STD-08-economy/STD-08.md) |
+| STD-11 | 6 | Agent context files — skills and instruction files loaded by an agent harness | [STD-11-agent-context/STD-11.md](STD-11-agent-context/STD-11.md) |
 | STD-12 | 7 | Source style — names, vertical spacing, line width and the formatter gate, as a language-neutral core with one profile per language | [STD-12-source-style/STD-12.md](STD-12-source-style/STD-12.md) |
 
 Each standard is a directory. `STD-nn.md` holds its rules, where they apply and how to deviate: read it first. `why.md` explains each rule, `checks.md` names what enforces it, `exemplars.md` gives worked examples, `CHANGELOG.md` records its versions, and `rules.toml` indexes its rules.
 
-Source: `https://github.com/constellation-works/constellation.git` at commit `ef77b940cc85394af76573e62bccf8a90199fc1c`; `canon.lock` records each standard's pin.
+Source: `https://github.com/constellation-works/constellation.git` at commit `b51efc4480436d769caf580f26f730c4bfdaa8b8`; `canon.lock` records each standard's pin.
 
 ## Normative
 

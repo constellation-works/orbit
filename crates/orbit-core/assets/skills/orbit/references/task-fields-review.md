@@ -12,15 +12,16 @@ without repeating its fields; the host still checks them.
 - `evidence` is an array of strings.
 - `expected_run_id` and `expected_head` are a string or null.
 
-`decision`, `rationale`, `criteria` and `evidence` are required. A review
-write also requires `request_id` and `expected_revision` from task show with
+`decision`, `rationale`, `criteria` and `evidence` are required. A review write
+also requires `request_id` and `expected_revision` from task show with
 `snapshot` true. Snapshot reads accept `fields` or `field` over the snapshot,
 including `revision`; a supplied `limit` is ignored and noted. Guarded review
-writes also accept `fields` or `field` over a successful result. A revision
-conflict, pre-mutation refusal, or accepted write whose refresh failed returns
-the complete outcome receipt regardless of projection. Inspect its `conflict`,
-`mutation_applied`/`refusal`, or `accepted`/`refresh_error` fields before
-interpreting the result or retrying.
+writes also accept `fields` or `field` over a successful result.
+
+A revision conflict, pre-mutation refusal, or accepted write whose refresh
+failed returns the complete outcome receipt regardless of projection. Inspect
+its `conflict`, `mutation_applied`/`refusal`, or `accepted`/`refresh_error`
+fields before interpreting the result or retrying.
 
 Relation types and `regression_from` attribution are in
 [Behavior-affecting optional fields](task-fields-relations.md#behavior-affecting-optional-fields).
@@ -30,7 +31,7 @@ Context-file creation intent is in [Context selectors](task-fields-projections.m
 Granted tools, required tools, capability labels and OS tags are in
 [Behavior-affecting optional fields: tools and grants](task-fields-tools.md#behavior-affecting-optional-fields-tools-and-grants)
 and [Behavior-affecting optional fields: placement and provenance](task-fields-placement.md#behavior-affecting-optional-fields-placement-and-provenance).
-Field projection is in [Task projections and delivery evidence](task-fields-projections.md#task-projections-and-delivery-evidence).
+Field projection is in [Task projections and delivery evidence](task-fields-delivery.md#task-projections-and-delivery-evidence).
 
 ## Severity rubric
 

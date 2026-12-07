@@ -154,16 +154,19 @@ through its callback session, or the operator, never an agent session
 orbit decision digest --channel <channel>
 ```
 
-One call returns the whole digest. For every proposed task without an open
-`proposed_approval` request, and every review task without an open
-`review_approval` request, it first raises one open request (idempotent per
-task, gate and binding; answers `approve`/`reject`), then returns `requests`
-(the digest), `raised` (raised by this call) and `expiring` (every open
-request expiring within the 24-hour digest window, except legacy
-`model_answer_review` requests and approval requests on a task with an open
-plugin request). A proposed or review task with an open plugin request gets
-no digest-raised approval, and its approval requests are left out of
-`requests`, `raised` and `expiring`.
+One call returns the whole digest.
+
+For every proposed task without an open `proposed_approval` request, and every
+review task without an open `review_approval` request, it first raises one open
+request (idempotent per task, gate and binding; answers `approve`/`reject`),
+then returns `requests` (the digest), `raised` (raised by this call) and
+`expiring` (every open request expiring within the 24-hour digest window, except
+legacy `model_answer_review` requests and approval requests on a task with an
+open plugin request).
+
+A proposed or review task with an open plugin request gets no digest-raised
+approval, and its approval requests are left out of `requests`, `raised` and
+`expiring`.
 
 A second call raises nothing and returns the same ids. A
 `proposed_approval` request binds to the task's description, acceptance
@@ -173,14 +176,14 @@ next digest raises a fresh one. With the channel disabled, the digest raises
 and writes nothing and returns no requests or notices.
 
 When enabled, the result may include `notices`, oldest first, ties broken by
-notice id. Each has `id`, `title`, `workspace` (home workspace `id` and
-`name`), `linked_task` (or `null`) and `age_seconds` (whole seconds since
-opened).
+notice id. Each has `id`, `title`, `workspace` (home workspace `id` and `name`),
+`linked_task` (or `null`) and `age_seconds` (whole seconds since opened).
+
 Only readable, effective-open `warn` notices in this workspace or global
-qualify, excluding operator-authored and resident status-line notices, and
-only after open for `notice_after` (default 60 minutes), whether or not the
-transport already notified the human. Omitted when none qualify, when
-`notice_after` is `off`, or when the channel is disabled.
+qualify, excluding operator-authored and resident status-line notices, and only
+after open for `notice_after` (default 60 minutes), whether or not the transport
+already notified the human. Omitted when none qualify, when `notice_after` is
+`off`, or when the channel is disabled.
 
 The tool form takes the same
 `channel` field. Mail rendering, batching, quiet hours and parsing a

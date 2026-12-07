@@ -24,11 +24,14 @@ Authorization semantics: [orchestration-completion.md](orchestration-completion.
 it to every leaf like `completion`; without the flag the key is absent. In
 `task_pr_pipeline` it runs `pr_complete` even under `completion: review`, as a
 watcher that never merges or completes the task and returns once the PR is
-mergeable or merged elsewhere. A failed required check fails the step with a
-marked hand-off that the executor routes to the job's `step_failure_recovery`;
-a conflict goes to the step's existing `pr_conflict_recovery`. Both draw their
-crew from `workflow.purpose_crews.auto_fix`, else
-`workflow.low_complexity_crews`. The retried `pr_complete` validates and
-publishes the repair, then watches the new head. A reviewed head goes through
-the `re_review_*` round instead. See
+mergeable or merged elsewhere.
+
+A failed required check fails the step with a marked hand-off that the executor
+routes to the job's `step_failure_recovery`; a conflict goes to the step's
+existing `pr_conflict_recovery`. Both draw their crew from
+`workflow.purpose_crews.auto_fix`, else `workflow.low_complexity_crews`. The
+retried `pr_complete` validates and publishes the repair, then watches the new
+head.
+
+A reviewed head goes through the `re_review_*` round instead. See
 [orchestration-auto-fix.md](orchestration-auto-fix.md#auto-fix-authorization).

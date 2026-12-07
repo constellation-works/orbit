@@ -115,9 +115,11 @@ Download that script from
 to `scripts/codeql-rust-local.sh` in the workspace and make it executable
 (`chmod +x scripts/codeql-rust-local.sh`, committed as mode 100755): the
 fulfilment executes that path directly, so a copy without the executable bit
-cannot run. Its default extractor toolchain is Rust 1.99.0 plus rust-src,
-confirmed for CodeQL 2.27.5. For another CodeQL bundle, pass `--toolchain
-<version>`; do not substitute the host's installed stable Rust.
+cannot run.
+
+Its default extractor toolchain is Rust 1.99.0 plus rust-src, confirmed for
+CodeQL 2.27.5. For another CodeQL bundle, pass `--toolchain <version>`; do not
+substitute the host's installed stable Rust.
 
 The script exits 1 with `missing CodeQL configuration` unless the checkout
 holds `.github/codeql/codeql-config.yml`. The fulfilment runs the held

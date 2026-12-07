@@ -37,7 +37,7 @@ settings and manifests.
 On a shipped default, `toggle` and `update` of settings fields (`enabled`, the
 schedule, dedupe, the operator's granted tools, and the template's crew,
 priority, complexity and added tags) are stored in
-`.orbit/auto_tasks/.orbit-auto-task-settings.json` and applied over the bundled
+`.orbit-auto-task-settings.json` under `.orbit/auto_tasks/` and applied over the bundled
 body, which keeps receiving upstream fixes on `orbit workspace sync`.
 
 Changing any other field forks the definition: Orbit preserves the file as
@@ -72,7 +72,7 @@ task's grant: exact canonical names of agent-facing, enabled tools, never an
 operator-only tool. A minted task with a grant runs only on the owner host.
 
 What a grant lets the task's `agent_implement` run do is in the installed Orbit
-skill `references/task-fields-tools.md`.
+skill [task-fields-tools](../../orbit/references/task-fields-tools.md).
 
 The definition file is per-user checkout state. Orbit checks authority on `add`
 and `update`, not on a hand edit of the YAML, so guard it like the rest of
@@ -91,14 +91,15 @@ definitions; `orbit workspace sync --check` lists pending rewrites as
 next mint, scheduler tick or dispatch. A rewrite changes only list items,
 keeping comments and the managed or forked state.
 
-Each rewrite is logged to `.orbit/state/tool-name-migrations.jsonl` (plugin
+Each rewrite is logged to `tool-name-migrations.jsonl` under `.orbit/state/` (plugin
 rewrites to `~/.orbit/state/`), and a task gets a `tool_names_migrated` history
 entry.
 
 Plugin rewrites preserve exact consent. Before changing a matching installed
 manifest, Orbit durably retains its original bytes under
-`~/.orbit/state/plugin-tool-name-originals/`, keyed by original SHA-256. If the
-rewritten file lands but its digest record and rollback do not, a later
+`~/.orbit/state/plugin-tool-name-originals/`, keyed by original SHA-256.
+
+If the rewritten file lands but its digest record and rollback do not, a later
 ordinary open verifies the retained original against the recorded digest and
 accepts only its exact tool-name rewrite, including mixed legacy and canonical
 names and repeated items. The loader snapshots before migration, so the next
@@ -113,18 +114,20 @@ list-shaped comment items. The all-legacy candidate is still tried when a
 pass exceeds the cutoff.
 
 Each pass evaluates at most 1,023 candidate spellings. Since the
-comment-inclusive pass runs only when it adds comment items, both passes make
-at most 1,534 evaluations (511 for nine items, then 1,023 for ten). Spellings
-from the first pass may be evaluated again in the second, so evaluation and
-distinct-string counts differ; there are at most 1,024 distinct strings
-overall. An inclusive pass within the cutoff includes the first pass's
-candidates, while one above the cutoff can add only its all-legacy candidate.
-Each candidate preimage must hash to the recorded digest and replay to the
-exact on-disk bytes with the current rewrite. For historical comment-list
-rewrites, the former scanner must reproduce those bytes and its parsed YAML
-document must equal the current rewrite's parsed document. Larger ambiguous old
-lists need the reviewed plugin reinstalled with `orbit plugin add --force` and
-enabled with the intended grants.
+comment-inclusive pass runs only when it adds comment items, both passes make at
+most 1,534 evaluations (511 for nine items, then 1,023 for ten). Spellings from
+the first pass may be evaluated again in the second, so evaluation and
+distinct-string counts differ; there are at most 1,024 distinct strings overall.
+
+An inclusive pass within the cutoff includes the first pass's candidates, while
+one above the cutoff can add only its all-legacy candidate. Each candidate
+preimage must hash to the recorded digest and replay to the exact on-disk bytes
+with the current rewrite.
+
+For historical comment-list rewrites, the former scanner must reproduce those
+bytes and its parsed YAML document must equal the current rewrite's parsed
+document. Larger ambiguous old lists need the reviewed plugin reinstalled with
+`orbit plugin add --force` and enabled with the intended grants.
 
 An unrelated manifest edit never gains consent through recovery. The plugin
 migration has its own versioned completion marker, so installs the older pass

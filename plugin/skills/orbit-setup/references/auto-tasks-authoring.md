@@ -105,10 +105,12 @@ The scheduler resolves the ref's tip, finds the newest `done` chore carrying
 every tag in `cursor.tags` (falling back to `legacy_tags` only when the current
 tags select nothing), and reads that sweep's `sweep-cursor.json` artifact,
 `{"schema_version":1,"ref":"<branch>","cursor":"<commit SHA>"}`, which the
-sweep's template must write. If the cursor covers the tip, the tick skips
-without consuming its slot, so the first new commit fires the pending
-occurrence. `orbit clock tick` reports the skip and the cursor keeps it, so
-`orbit auto-task show <name>` and the dashboard show the reason and both SHAs.
+sweep's template must write.
+
+If the cursor covers the tip, the tick skips without consuming its slot, so the
+first new commit fires the pending occurrence. `orbit clock tick` reports the
+skip and the cursor keeps it, so `orbit auto-task show <name>` and the dashboard
+show the reason and both SHAs.
 
 It **fails open**: no completed sweep, a missing or malformed cursor, an
 unresolvable ref or commit, or any probe failure mints as before and records

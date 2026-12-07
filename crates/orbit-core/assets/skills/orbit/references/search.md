@@ -1,5 +1,9 @@
 # Search
 
+## Contents
+
+- [Decisions](#decisions)
+
 `orbit search` and `orbit.search` retrieve tasks, frictions and earlier decision
 requests using lexical matching. For source callers, symbols, and implementations, read repository
 files or use `rg`. Include the returned workspace selector when calling
@@ -80,16 +84,20 @@ note reporting a listing cut at `limit`.
 Kind `decision` finds earlier human decision requests by their words. A request
 matches when every query term appears, case-insensitively, in its question,
 topic, option labels and consequences, resolution note, request id or task id.
-Hits are newest first, not ranked. Each hit carries the request id as `id`, the
-question as `title`, the effective state as `status`, a `summary` naming the
-task, the chosen answer and the answer date, and a `snippet` of the matched
-text. A query matches `answered` requests by default; `--all` / `all: true`
-adds `open`, `superseded` and `expired` ones, and a `decision:<state>` status
-token (such as `decision:superseded`) selects one state. Decisions carry no
-tags or path, so `--tag` skips them and names `decision` in `skipped_kinds`.
-Kind `all` includes decisions. The search scans closed-request projections:
-it adds no index rows, writes no history entry and `orbit search reindex` does
-not touch it.
+Hits are newest first, not ranked.
+
+Each hit carries the request id as `id`, the question as `title`, the effective
+state as `status`, a `summary` naming the task, the chosen answer and the answer
+date, and a `snippet` of the matched text.
+
+A query matches `answered` requests by default; `--all` / `all: true` adds
+`open`, `superseded` and `expired` ones, and a `decision:<state>` status token
+(such as `decision:superseded`) selects one state. Decisions carry no tags or
+path, so `--tag` skips them and names `decision` in `skipped_kinds`. Kind `all`
+includes decisions.
+
+The search scans closed-request projections: it adds no index rows, writes no
+history entry and `orbit search reindex` does not touch it.
 
 Before raising a question with `orbit.decision`, search decisions for its
 subject. When an earlier request answers the same thing, cite its id in the new

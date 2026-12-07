@@ -50,15 +50,15 @@ terms: it may also post `warn`, needs no linked task or evidence, and keeps one
 `info` status line under `resident:<mandate>:status` whose expiry Orbit sets to
 twice the mandate's heartbeat (naming an expiry there is refused).
 
-Each post of
-a resident's notice renews it: a warn lasts 72 h from the post, at most 168 h.
-An omitted key on a resident's warn is `resident:<mandate>:` plus the usual
-derived key. Keys under `resident:` are refused for every other poster. Its
-limits are 10 open non-status notices per mandate, with its mandatory status
-line exempt from that count. All open notices, including the status line,
-count toward the 20-per-workspace limit; the post rate is 30 an hour per
-mandate. See
-[Resident cycle](resident-cycle-escalate.md#6-status-line-and-warns).
+Each post of a resident's notice renews it: a warn lasts 72 h from the post, at
+most 168 h. An omitted key on a resident's warn is `resident:<mandate>:` plus
+the usual derived key. Keys under `resident:` are refused for every other
+poster. Its limits are 10 open non-status notices per mandate, with its
+mandatory status line exempt from that count.
+
+All open notices, including the status line, count toward the 20-per-workspace
+limit; the post rate is 30 an hour per mandate. See [Resident
+cycle](resident-cycle-checkpoint.md#6-status-line-and-warns).
 
 Anyone else is refused `notice_poster_unidentified`. Defaults when no expiry is
 named: warn and incident 72 h, maintenance 12 h, info 168 h. A request beyond the cap is
@@ -90,15 +90,17 @@ run posts only for a problem outside its task that affects other agents,
 with a linked task (prefer the fix) or evidence, after checking the brief's
 open notices; re-posting the same subject corroborates it.
 
-`orbit.notice.close` takes `id` or `dedupe_key` and a `reason`; the operator
-may close any notice, an orchestrator may close its own crew's notices and any
+`orbit.notice.close` takes `id` or `dedupe_key` and a `reason`; the operator may
+close any notice, an orchestrator may close its own crew's notices and any
 orchestrator- or agent-authored notice, and a managed agent (a resident cycle
-included) may close only its own task's notices. A notice that is
-already closed or expired comes back unchanged with `already_inactive: true`. A notice
-whose linked task reaches `done` closes itself. `orbit.notice.list` filters by
-`status` (`open` by default, `closed`, `expired` or `all`), `include_global`,
-`scope`, `kind`, `linked_task`, `author_class`, `host` and `limit` (1–200, default 50), and orders
-warn, incident, maintenance, info, newest first.
+included) may close only its own task's notices. A notice that is already closed
+or expired comes back unchanged with `already_inactive: true`.
+
+A notice whose linked task reaches `done` closes itself. `orbit.notice.list`
+filters by `status` (`open` by default, `closed`, `expired` or `all`),
+`include_global`, `scope`, `kind`, `linked_task`, `author_class`, `host` and
+`limit` (1–200, default 50), and orders warn, incident, maintenance, info,
+newest first.
 
 Called without a workspace in a
 federated session (or as `orbit notice list` outside any workspace on a host

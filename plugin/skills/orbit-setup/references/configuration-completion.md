@@ -75,12 +75,13 @@ landing, the rules come from the owner's workspace config.
 Loading fails on an unknown key, an empty rule, a blank name, glob or tag, a
 glob that is not a confined relative path, an exclude-only `paths`, an unknown
 type, or a complexity outside the four levels (`unassessed` refused too).
+
 Errors found after a rule decodes name its 1-based position
-(`completion.hold[2]`): empty rule, blank name/glob/tag, bad glob,
-exclude-only `paths`, `complexity_at_least = "unassessed"`. Schema errors
-(unknown key, unknown complexity or type value) name only `completion.hold`
-and the bad field or value. Verify with `orbit config show completion.hold`
-and `orbit config keys`.
+(`completion.hold[2]`): empty rule, blank name/glob/tag, bad glob, exclude-only
+`paths`, `complexity_at_least = "unassessed"`. Schema errors (unknown key,
+unknown complexity or type value) name only `completion.hold` and the bad field
+or value. Verify with `orbit config show completion.hold` and `orbit config
+keys`.
 
 ## Distributed-drain completion policy
 

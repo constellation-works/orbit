@@ -16,23 +16,27 @@ Its JSON note holds `state` (`passed`, `failed`, `conflicting`,
 
 A provider rate limit on the job listing read records classification `deferred`;
 a non-throttle listing failure, or no deciding job after log reads, records
-`inconclusive`. One unreadable non-throttle failed-job log does not void a readable
-job's classification; a rate-limited failed-job log read records `deferred` with
-the provider's reset evidence. The watch retries authenticated transient CI
-failures under that same bounded policy, then resumes observing. A status read lost
-to a transient provider outage keeps it polling until its deadline; if the outage,
-a status read, or a CI retry/deferred-read poll wait reaches deadline expiry while
-the task stays in review, the watch records a `pending` note with `hold_reason` and
-no `head_sha`. A permanent read failure (credentials, permission, not found) still
-fails the watch at once.
+`inconclusive`. One unreadable non-throttle failed-job log does not void a
+readable job's classification; a rate-limited failed-job log read records
+`deferred` with the provider's reset evidence.
 
-To repair a red or conflicting pull
-request, use the dashboard's **Fix PR** or an `--auto-fix` drain under
-[auto-fix authorization](orchestration-auto-fix.md#auto-fix-authorization). Fix PR
-resumes the succeeded leaf at its completion step under the leaf's own
-`completion`. An `--auto-fix` drain pass does the same while the pull request still
-carries the leaf's published head, or an Orbit-audited clean refresh of it; a head
-moved any other way is listed as `publication_identity_changed` and left alone.
+The watch retries authenticated transient CI failures under that same bounded
+policy, then resumes observing. A status read lost to a transient provider
+outage keeps it polling until its deadline; if the outage, a status read, or a
+CI retry/deferred-read poll wait reaches deadline expiry while the task stays in
+review, the watch records a `pending` note with `hold_reason` and no `head_sha`.
+
+A permanent read failure (credentials, permission, not found) still fails the
+watch at once.
+
+To repair a red or conflicting pull request, use the dashboard's **Fix PR** or
+an `--auto-fix` drain under [auto-fix
+authorization](orchestration-auto-fix.md#auto-fix-authorization). Fix PR resumes
+the succeeded leaf at its completion step under the leaf's own `completion`.
+
+An `--auto-fix` drain pass does the same while the pull request still carries
+the leaf's published head, or an Orbit-audited clean refresh of it; a head moved
+any other way is listed as `publication_identity_changed` and left alone.
 
 A watch that
 ended without an entry (task left review, or the pull request merged or closed)

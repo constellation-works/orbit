@@ -49,13 +49,15 @@ agent crew, built-ins included. Human crews are kept apart from agent crews,
 so a `[crews]` table of only human crews still gets the built-in agent crews.
 Names normalize to lowercase letters, digits, `_` and `-`.
 
-**Seeding and adding another.** When the global config has no human crew,
-`orbit init` adds one named after the OS user: offered as the default at a
-terminal, taken as-is without one or with `--non-interactive`;
-`--human-name <NAME>` picks another. A name an agent crew holds is re-asked at
-a terminal and refused otherwise, before init writes anything. A re-run keeps
-an existing human crew and never adds a second. To track another operator's
-work, hand-author a second `[crews.<name>]` table in the global config.
+**Seeding and adding another.** When the global config has no human crew, `orbit
+init` adds one named after the OS user: offered as the default at a terminal,
+taken as-is without one or with `--non-interactive`; `--human-name <NAME>` picks
+another. A name an agent crew holds is re-asked at a terminal and refused
+otherwise, before init writes anything.
+
+A re-run keeps an existing human crew and never adds a second. To track another
+operator's work, hand-author a second `[crews.<name>]` table in the global
+config.
 
 **Never drawn.** `workflow.default_crew`, the complexity, type and purpose
 pools, `purpose_crews.review`, and experiment arm overlays may not name a
@@ -72,16 +74,18 @@ assessment, warning or hold. A task-pilot run naming one still starts: that
 crew is not the run's agent crew, preparation leaves the task out, and the run
 keeps an agent crew. An approve-proposed drain does not select the task.
 
-**Closed by the operator.** The operator's
-`orbit task update <id> --status <status>` or the dashboard status control
-(which offers every status) moves a human-crew task between any statuses, e.g.
-proposed to done, with no plan, review, completion evidence or `--force`; a
-note is optional. Each move is recorded as a `forced` status entry with the
-actor, from and to statuses and a note naming the human crew
-(`human-crew bypass`). Only the operator's CLI and dashboard get this; tool
-and MCP updates keep the normal lifecycle, so a human crew never lets an agent
-skip review. A non-terminal local run owning the task still refuses the move,
-and leaving `done` or `archived` still needs `--force`.
+**Closed by the operator.** The operator's `orbit task update <id> --status
+<status>` or the dashboard status control (which offers every status) moves a
+human-crew task between any statuses, e.g. proposed to done, with no plan,
+review, completion evidence or `--force`; a note is optional.
+
+Each move is recorded as a `forced` status entry with the actor, from and to
+statuses and a note naming the human crew (`human-crew bypass`). Only the
+operator's CLI and dashboard get this; tool and MCP updates keep the normal
+lifecycle, so a human crew never lets an agent skip review.
+
+A non-terminal local run owning the task still refuses the move, and leaving
+`done` or `archived` still needs `--force`.
 
 **Out of agent analytics.** Crew analytics, performance rankings and provider
 usage exclude human crews. The dashboard tags each such task `for <name>`.

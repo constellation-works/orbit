@@ -126,13 +126,15 @@ build discovers automatically, such as a crate-root `tests/*.rs` binary.
 A body-only edit to an existing module adds no declaration selector.
 
 When the plan deletes a code identifier, such as a function, type, constant,
-re-export or CSS class, declare with `file:` each live document that still
-names it. Find candidate mentions with a repository search for the identifier
-text itself (`rg -n -F '<name>' .`), so qualified names and larger code spans
-are found. Check each result against the workspace's live-document rule; include
-only maintained documents that need updating, and skip dated records such as
-decision logs and incident write-ups, which keep history on purpose. Add no
-companion without such a mention.
+re-export or CSS class, declare with `file:` each live document that still names
+it. Find candidate mentions with a repository search for the identifier text
+itself (`rg -n -F '<name>' .`), so qualified names and larger code spans are
+found.
+
+Check each result against the workspace's live-document rule; include only
+maintained documents that need updating, and skip dated records such as decision
+logs and incident write-ups, which keep history on purpose. Add no companion
+without such a mention.
 
 For review-filed tasks, task-pilot keeps selectors the finding names as change
 targets. It may omit a selector it verifies as read-only evidence or an

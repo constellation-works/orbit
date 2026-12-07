@@ -58,12 +58,14 @@ stop being recognised after 2026-12-08. Delete the `[notice]` table.
 ### Attention
 
 The attention feed (work needing a human or operator) has fixed bounds: a
-delta-polling cursor stays valid 24 hours, failed runs are read over 48 hours,
-a run is stuck after 120 minutes of wall clock, the base-branch CI reading is
+delta-polling cursor stays valid 24 hours, failed runs are read over 48 hours, a
+run is stuck after 120 minutes of wall clock, the base-branch CI reading is
 cached 60 seconds, each source read gets 10 seconds, a cross-host call 20
-seconds, each workspace contributes at most 200 candidates, and severity
-steps up at 24 and 72 hours. The `attention.*` keys load with a deprecation
-warning, are ignored, and stop being recognised after 2026-12-08. Delete them.
+seconds, each workspace contributes at most 200 candidates, and severity steps
+up at 24 and 72 hours.
+
+The `attention.*` keys load with a deprecation warning, are ignored, and stop
+being recognised after 2026-12-08. Delete them.
 
 ## Host capability labels
 

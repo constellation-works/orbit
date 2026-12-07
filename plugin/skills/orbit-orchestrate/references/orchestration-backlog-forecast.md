@@ -8,49 +8,60 @@
 
 The Tasks drain card's **Backlog forecast** link shows **Time to drain**,
 **Cost** and **Tokens**, each one p50–p90 range (cost in whole dollars; a
-missing percentile reads **unknown**). Once time to drain has a quantile, a
-cost or tokens total with no quantiles keeps an **Unknown** row with its
-reason in the tooltip and accessible text. It
-resamples delivery history and simulates the drain's admission behavior:
+missing percentile reads **unknown**). Once time to drain has a quantile, a cost
+or tokens total with no quantiles keeps an **Unknown** row with its reason in
+the tooltip and accessible text.
+
+It resamples delivery history and simulates the drain's admission behavior:
 dependencies, file locks, dispatch order, CPU and memory fit, blocked, failed
-and retried runs, review modes, and expected regression rework.
-The link's tooltip gives the cost range to the cent below $100 and to the whole
-dollar from $100, with the backlog and in-progress counts. **Analytics › Forecast**
-uses the same USD precision and adds assumptions and how earlier forecasts
-scored, but its range can differ: the Tasks card uses the default 30-day history
-with no new arrivals, while Analytics reflects its selected **History** and
-**Scenario**.
+and retried runs, review modes, and expected regression rework. The link's
+tooltip gives the cost range to the cent below $100 and to the whole dollar from
+$100, with the backlog and in-progress counts.
+
+**Analytics › Forecast** uses the same USD precision and adds assumptions and
+how earlier forecasts scored, but its range can differ: the Tasks card uses the
+default 30-day history with no new arrivals, while Analytics reflects its
+selected **History** and **Scenario**.
+
 When the adjusted forecast is unavailable the card link reads **Backlog forecast
 unavailable** and shows only the muted fallback rows with a drawable percentile,
 labelled **Pre-regression baseline**, with no **Unknown** rows;
+
 when the whole baseline has no quantile but its schedulable subset does, the
-muted rows are that subset's figures, labelled **Pre-regression baseline, ‹n›
-of ‹N› schedulable tasks**, leaving a subset cost or tokens with no quantile
-out; the reason, freshness and baseline caveat stay in the link tooltip and
+muted rows are that subset's figures, labelled **Pre-regression baseline, ‹n› of
+‹N› schedulable tasks**, leaving a subset cost or tokens with no quantile out;
+
+the reason, freshness and baseline caveat stay in the link tooltip and
 accessible text (with the same subset count in the tooltip and accessible
-caveat), and with no drawable baseline the link shows the unavailable
-state without figures.
+caveat), and with no drawable baseline the link shows the unavailable state
+without figures.
 
 Time to drain excludes tasks whose effective `not_before` is still future and
 tasks admission excludes with `no-drain`. The Forecast task table shows
 scheduled work as **starts YYYY-MM-DD**; **Outside this drain** lists scheduled
 starts and exclusion reasons separately, and the drain card summarizes those
-holds too. Their work hours, tokens and cost stay in spending totals without
-occupying simulated slots or extending time to drain; their regression
-follow-up is outside this drain. Already-running tasks stay in the drain even if
-their tags or scheduled date change. Operator schedule overrides are respected.
-A dependency on held work stays unforecastable until that work becomes
-startable or finishes. Model 19 separates these drain and spending populations;
-calibration keeps earlier model versions apart.
+holds too.
 
-This differs from the [`machine.auto_concurrency` forecast](orchestration-dispatch.md#drain-admission-and-capacity),
-which checks resource fit for the next admission and can affect which work
-proceeds when enforcement is enabled. Backlog Forecast estimates the whole
-drain's time and cost and never decides or changes live admissions. Exploring
-scenarios or switching tabs starts, stops, prioritizes or admits no work:
-dispatch authority stays with the ship and drain commands in
-[Entry points](orchestration-dispatch.md#entry-points), admission with the
-drain's ceiling and [readiness](orchestration-readiness.md).
+Their work hours, tokens and cost stay in spending totals without occupying
+simulated slots or extending time to drain; their regression follow-up is
+outside this drain. Already-running tasks stay in the drain even if their tags
+or scheduled date change. Operator schedule overrides are respected. A
+dependency on held work stays unforecastable until that work becomes startable
+or finishes.
+
+Model 19 separates these drain and spending populations; calibration keeps
+earlier model versions apart.
+
+This differs from the [`machine.auto_concurrency`
+forecast](orchestration-dispatch.md#drain-admission-and-capacity), which checks
+resource fit for the next admission and can affect which work proceeds when
+enforcement is enabled. Backlog Forecast estimates the whole drain's time and
+cost and never decides or changes live admissions.
+
+Exploring scenarios or switching tabs starts, stops, prioritizes or admits no
+work: dispatch authority stays with the ship and drain commands in [Entry
+points](orchestration-dispatch.md#entry-points), admission with the drain's
+ceiling and [readiness](orchestration-readiness.md).
 
 A switch above the panel picks **Backlog forecast** (this section) or
 **Resource forecast** ([resource view](orchestration-resource-forecast.md#resource-forecast-view)).

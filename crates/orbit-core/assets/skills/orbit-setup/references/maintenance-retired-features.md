@@ -5,9 +5,11 @@
 A removed feature can leave configuration keys or an MCP toolset name behind; a
 removed command simply stops existing. Orbit still loads leftover keys and
 toolset names, warns on every load and ignores them. Delete each leftover, then
-verify the load is clean. Renamed or moved keys are translated on load and
-rewritten by `--fix-retired-config-keys`; the deprecated-key
-[tables below](maintenance-deprecated-keys.md#deprecated-keys-translated-ignored-or-fixed)
+verify the load is clean.
+
+Renamed or moved keys are translated on load and rewritten by
+`--fix-retired-config-keys`; the deprecated-key [tables
+below](maintenance-deprecated-keys.md#deprecated-keys-translated-ignored-or-fixed)
 cover renamed, ignored and fixed-bound keys and what each becomes.
 
 | Removed feature | Leftovers to delete | Replacement | Recognized until |
@@ -39,10 +41,13 @@ cover renamed, ignored and fixed-bound keys and what each becomes.
 The workspace-agent corpus runtime is removed. Activity prompts no longer
 receive corpus guidance, corpus entries are no longer appended automatically,
 and `orbit decision consolidate` is gone. Existing `[workflow.agent_corpus]`
-tables still load with a deprecation warning. Only legacy workspace-local
-pilot audits that locate their issue corpus through this mapping still read it;
-there is no replacement for the removed runtime. See [deprecated-key cleanup](maintenance-deprecated-keys.md#deprecated-workflowagent_corpus)
-for removal and verification steps.
+tables still load with a deprecation warning.
+
+Only legacy workspace-local pilot audits that locate their issue corpus through
+this mapping still read it; there is no replacement for the removed runtime. See
+[deprecated-key
+cleanup](maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) for
+removal and verification steps.
 
 ### Retired seeded routines
 

@@ -21,14 +21,15 @@ Set CLI agent activity budgets by exact activity name in the workspace's
 agent_implement = 28800 # 8 hours; shipped default is 21600 seconds (6 hours)
 ```
 
-`workflow.activity_timeouts` maps activity names to integer seconds, from `1` through `43200` (12 hours) inclusive;
-zero, negative, non-integer and larger values fail configuration loading,
-naming the setting. Names are non-empty with no whitespace. Use the activity
-name (e.g. `agent_implement`), not a pipeline step ID or provider name; custom
-CLI agent activities use the same table. Unmapped activities keep their
-declared timeout, including the runner fallback when it is zero. An empty
-table overrides nothing. A workspace table replaces the global one, so copy
-global entries you want to keep.
+`workflow.activity_timeouts` maps activity names to integer seconds, from `1`
+through `43200` (12 hours) inclusive; zero, negative, non-integer and larger
+values fail configuration loading, naming the setting. Names are non-empty with
+no whitespace. Use the activity name (e.g. `agent_implement`), not a pipeline
+step ID or provider name; custom CLI agent activities use the same table.
+
+Unmapped activities keep their declared timeout, including the runner fallback
+when it is zero. An empty table overrides nothing. A workspace table replaces
+the global one, so copy global entries you want to keep.
 
 The override resolves once per activity step: implementation continuations
 and response corrections consume the remaining budget, not a fresh one. An
@@ -39,10 +40,12 @@ The shipped task gate allows 13 hours for child delivery and reserves its
 footprint as long: the maximum 12-hour implementation override plus a bounded
 1-hour delivery/review tail. The auto pipeline allows 15 hours for the gate
 (1-hour admission, 13-hour delivery, 1-hour tail). Child waits and reservation
-TTLs admit up to 86400 seconds (24 hours). Recovery and review activities keep
-their own declared budgets and do not enclose implementation. Custom jobs and
-shorter explicit wait inputs can still cancel a child earlier; keep enclosing
-waits and reservation TTLs consistent with your activity budgets.
+TTLs admit up to 86400 seconds (24 hours).
+
+Recovery and review activities keep their own declared budgets and do not
+enclose implementation. Custom jobs and shorter explicit wait inputs can still
+cancel a child earlier; keep enclosing waits and reservation TTLs consistent
+with your activity budgets.
 
 ```bash
 orbit config get workflow.activity_timeouts
@@ -56,11 +59,13 @@ Agent subprocesses always start from a **cleared** environment plus the
 allowlist; the Orbit process's environment is never inherited (not
 configurable). The seeded baseline covers `HOME`, `PATH`, `TMPDIR`, `USER` and
 the provider home directories. Credentials are opt-in: add `GITHUB_TOKEN` or a
-provider API key explicitly. The shipped default includes none of
-`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` or `CODEX_API_KEY`; choose
-shared `pass` or a global per-crew `env` mapping for the intended route. See
-[Provider credentials](providers.md#provider-credentials) for variable names,
-Codex API-key examples, unset-name warnings and service verification.
+provider API key explicitly.
+
+The shipped default includes none of `CLAUDE_CODE_OAUTH_TOKEN`,
+`ANTHROPIC_API_KEY` or `CODEX_API_KEY`; choose shared `pass` or a global
+per-crew `env` mapping for the intended route. See [Provider
+credentials](providers.md#provider-credentials) for variable names, Codex
+API-key examples, unset-name warnings and service verification.
 
 ```toml
 [execution.env]
@@ -129,20 +134,22 @@ and full `orbit doctor` agrees. Waiting tasks name the mismatch
 Only a pull drain's auth-excluded providers are probed: never at drain start,
 for healthy crews, after the window closes, or for capacity or refusal
 exclusions. The first attempt is due ten minutes after the failed leaf, then
-backs off (twenty, then thirty minutes, capped). A pass re-admits that
-provider account's crews within the window and clears no other exclusion; a
-crew on its own account is excluded, probed and re-admitted alone. Without a
-probe the exclusion lasts the whole window: re-login and start a new drain.
-Only one provider's shipped definition declares one.
+backs off (twenty, then thirty minutes, capped).
+
+A pass re-admits that provider account's crews within the window and clears no
+other exclusion; a crew on its own account is excluded, probed and re-admitted
+alone. Without a probe the exclusion lasts the whole window: re-login and start
+a new drain. Only one provider's shipped definition declares one.
 
 Opt in by adding the declaration to the installed definition and starting a
 drain. The probe reuses the executor's resolved command, replaces the activity
 argv with `args`, and requires exit zero plus a marker line on stdout;
-`timeout_seconds` is 1–120. Verify with `orbit doctor`
-(`provider-auth:<provider>`, or `provider-auth:<provider>/<crew>` for a crew
-account) and `orbit run show <drain>`: both name the account, exclusion time,
-re-login hint and next probe time. Doctor reads the record and calls no
-provider.
+`timeout_seconds` is 1–120.
+
+Verify with `orbit doctor` (`provider-auth:<provider>`, or
+`provider-auth:<provider>/<crew>` for a crew account) and `orbit run show
+<drain>`: both name the account, exclusion time, re-login hint and next probe
+time. Doctor reads the record and calls no provider.
 
 ### `inspection_args`: tools for pinned-source inspection runs
 

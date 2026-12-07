@@ -16,10 +16,11 @@ orbit run logs <run_id> --json
 The authoritative run-show response includes `recovery_attempts`, a bounded
 projection of persisted `step.recovery_attempted` events. Its `state` is
 `unavailable` for legacy runs with no v2 audit trail, `not_attempted` when a
-trail exists but recovery did not run, or `recorded` when `items` hold
-attempts. Each item names the durable run/event and failed-step identifiers,
-the recovery activity, outcome, failure phase, and a redacted bounded
-diagnostic. `limit` and `truncated` say when older attempts were omitted.
+trail exists but recovery did not run, or `recorded` when `items` hold attempts.
+
+Each item names the durable run/event and failed-step identifiers, the recovery
+activity, outcome, failure phase, and a redacted bounded diagnostic. `limit` and
+`truncated` say when older attempts were omitted.
 
 An item's `outcome` says only whether the recovery activity completed. It is
 not the decision-file verdict, the final host admission, or the retry's own
@@ -28,6 +29,7 @@ result; those three records stay separate.
 The decision-file verdict is the file `step_failure_recovery` writes under the
 worktree's `.orbit/tmp/step-recovery/`. Read it from `decision.status` and
 `decision.verdict`, never from the activity response's `recovered` field.
+
 `decision.status` is `verified` (with `verdict` `retry`, `not_recovered` or
 `external_blocker`), `absent` (no file), `invalid` (malformed, stale, for
 another run/step/attempt, or an unsafe path) or `unavailable` (the host could

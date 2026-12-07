@@ -20,7 +20,7 @@ A manifest with a missing or invalid entry is unavailable: jobs naming it
 refuse with an error naming the manifest; other jobs still run. Repair it, or
 delete a retired script's manifest and run `orbit script revoke <name>`. The
 retired ux-rules routine left one: if set up, delete
-`.orbit/resources/scripts/ux_rules_runner.yaml` and run
+`ux_rules_runner.yaml` under `.orbit/resources/scripts/` and run
 `orbit script revoke ux_rules_runner`. `orbit doctor` reports it under
 `retired-scripts`, and a manifest that fails to load under `script-grants`.
 
@@ -91,23 +91,25 @@ files.
 
 To file a task carrying those files, a later step of the same job runs the
 shipped `attach_script_files` activity with `task_id` and `step` (the script
-step's id), optionally `files` (names to attach; default all) and
-`path_prefix` (prepended to each artifact path). Each file is attached as a task
-artifact from bytes still matching the recorded SHA-256. A changed file, a name
-outside the set, a file over the 1 MiB task-artifact limit, or a script step
-that is not a direct, earlier step of the job refuses the step and attaches
-nothing.
+step's id), optionally `files` (names to attach; default all) and `path_prefix`
+(prepended to each artifact path). Each file is attached as a task artifact from
+bytes still matching the recorded SHA-256.
 
-A manifest's `files.inputs` lists `{from, as}` entries. `from` may read the
-step input (`{{ input.<field> }}`) and resolves, following symlinks, to a file
-or directory inside the step's cwd tree or a granted read root (`--read-root`),
-mounted read-only at `in/<as>` (`$ORBIT_SCRIPT_IN/<as>`). An input that is
-missing, resolves elsewhere, or overlaps the workspace's `.orbit/` or a
-credential path refuses the step before it runs with
+A changed file, a name outside the set, a file over the 1 MiB task-artifact
+limit, or a script step that is not a direct, earlier step of the job refuses
+the step and attaches nothing.
+
+A manifest's `files.inputs` lists `{from, as}` entries. `from` may read the step
+input (`{{ input.<field> }}`) and resolves, following symlinks, to a file or
+directory inside the step's cwd tree or a granted read root (`--read-root`),
+mounted read-only at `in/<as>` (`$ORBIT_SCRIPT_IN/<as>`).
+
+An input that is missing, resolves elsewhere, or overlaps the workspace's
+`.orbit/` or a credential path refuses the step before it runs with
 `script_file_input_unavailable`, naming the input. Each attempt records every
 input's name, source path and SHA-256 (for a directory, a digest over its tree)
-as `input_files` in the `--json` output of `orbit run show` and
-`orbit script history`.
+as `input_files` in the `--json` output of `orbit run show` and `orbit script
+history`.
 
 A granted script step runs under `linux-bwrap-script-v1` on Linux and
 `macos-sandbox-script-v1` on macOS; other platforms refuse with
@@ -134,14 +136,16 @@ or another variable than its grant refuses with `grant_insufficient`. If the
 sandbox itself fails, see [Linux sandbox](linux-sandbox.md).
 
 On macOS a script step never has network: a grant with `--network https` or
-`any` refuses the step with `script_sandbox_unavailable`. The macOS profile
-allows the same paths as Linux, but the script sees its scratch directory at
-its host path (use `$ORBIT_SCRIPT_IN`, `$ORBIT_SCRIPT_OUT`, `$HOME` and
-`$TMPDIR`, never `/orbit-script`), and declared inputs are copied into `in/`,
-counting against the scratch size limit. There are no memory or task limits, a
-timed-out descendant calling `setsid` can outlive the step (still confined),
-and file metadata outside the grant stays visible; `orbit doctor` lists these
-gaps in its `script-sandbox` row.
+`any` refuses the step with `script_sandbox_unavailable`.
+
+The macOS profile allows the same paths as Linux, but the script sees its
+scratch directory at its host path (use `$ORBIT_SCRIPT_IN`, `$ORBIT_SCRIPT_OUT`,
+`$HOME` and `$TMPDIR`, never `/orbit-script`), and declared inputs are copied
+into `in/`, counting against the scratch size limit.
+
+There are no memory or task limits, a timed-out descendant calling `setsid` can
+outlive the step (still confined), and file metadata outside the grant stays
+visible; `orbit doctor` lists these gaps in its `script-sandbox` row.
 
 With `machine.worker_containment = "strict"`, every macOS script step is
 refused. macOS privacy permissions (TCC) apply on top of the profile and belong
@@ -166,15 +170,16 @@ Privacy & Security pane to allow it in.
 ### Grant requests
 
 A script step refused with `grant_missing`, `grant_stale` or
-`grant_insufficient` also raises a `script_grant` decision request, named in
-the refusal. It carries the script, the digest it would grant, the refused
-grant's digest, the diff against the last granted bytes, and requested against
-granted capabilities. A refusal at the same digest and capability set reuses
-the open request; after an edit, the next refusal raises a new one superseding
-it. Requests live on a `someday` task per script, titled
-``Script grant requests: `<name>` ``, which agents never pick up. A witness
-failure, missing sandbox or changed interpreter raises none, since a grant
-would not clear it.
+`grant_insufficient` also raises a `script_grant` decision request, named in the
+refusal. It carries the script, the digest it would grant, the refused grant's
+digest, the diff against the last granted bytes, and requested against granted
+capabilities.
+
+A refusal at the same digest and capability set reuses the open request; after
+an edit, the next refusal raises a new one superseding it. Requests live on a
+`someday` task per script, titled ``Script grant requests: `<name>` ``, which
+agents never pick up. A witness failure, missing sandbox or changed interpreter
+raises none, since a grant would not clear it.
 
 ```bash
 orbit decision list --gate script_grant     # open grant requests
@@ -193,10 +198,12 @@ plugin callback can neither answer nor write a grant.
 The dashboard's **Automation › Scripts** view lists every script with its state
 (plus `revoked` for a grant withdrawn after it ran), digests, the commit that
 made it stale, requested against granted capabilities, its open request and the
-diff. An operator session can grant there; the action binds the digest shown,
-so bytes changed after page load are refused. A grant answer binds the catalog
-bytes in the workspace's primary checkout; a step that ran from a worktree with
-different bytes is refused as superseded until those bytes land.
+diff. An operator session can grant there; the action binds the digest shown, so
+bytes changed after page load are refused.
+
+A grant answer binds the catalog bytes in the workspace's primary checkout; a
+step that ran from a worktree with different bytes is refused as superseded
+until those bytes land.
 
 ### Verify a grant
 

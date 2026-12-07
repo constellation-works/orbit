@@ -1020,7 +1020,7 @@ downstream template behavior. The layout fence protects the workspace; the
 marker field itself is not necessarily rejected by older binaries. Before any
 host opens or migrates a shared workspace to version 9, update every host that
 can access it and keep older clients stopped. Follow the coordinated rollout
-in [Workspaces on multiple hosts](../../crates/orbit-core/assets/skills/orbit-setup/references/multi-host.md#upgrading-a-workspace-together).
+in [Workspaces on multiple hosts](../../crates/orbit-core/assets/skills/orbit-setup/references/multi-host-operations.md#upgrading-a-workspace-together).
 
 Two ledgers guard `.orbit/` state and auto-apply on workspace open:
 

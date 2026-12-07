@@ -8,7 +8,7 @@
 
 An operator on the owning host can inspect a published candidate without
 resuming its failed attempt (owner/replica versions:
-[Upgrading a workspace together](../../orbit-setup/references/multi-host.md#upgrading-a-workspace-together)):
+[Upgrading a workspace together](../../orbit-setup/references/multi-host-operations.md#upgrading-a-workspace-together)):
 
 ```bash
 orbit tool run orbit.run --input '{"action":"resume","id":"<source-run>","source_repair":{"action":"inspect","task_id":"<task-id>"}}'
@@ -24,11 +24,12 @@ Order: ensure a valid execution plan when the task's status requires one,
 freshly inspect the exact immutable source binding/policy, then submit the
 returned `binding` unchanged with `action: "submit"`, the same `task_id`, a new
 bounded `request_key`, the required acceptance evidence, and a `diagnosis`
-naming the observed failure and remaining source work. A task comment, with or
-without that call, neither starts nor changes a repair. Where the status needs
-a plan before `in-progress`, submit refuses a missing or placeholder plan before
-reserving; `backlog` and `in-progress` are exempt, as their managed run authors
-the plan at start.
+naming the observed failure and remaining source work.
+
+A task comment, with or without that call, neither starts nor changes a repair.
+Where the status needs a plan before `in-progress`, submit refuses a missing or
+placeholder plan before reserving; `backlog` and `in-progress` are exempt, as
+their managed run authors the plan at start.
 
 When the only correction is an empty or placeholder plan on an existing
 reservation with no admitted run, use `action: "reconcile"` with the original
@@ -83,11 +84,12 @@ recovery escalated:
     inspect with `"adopt_retained_edits": true`. The binding gains a
     `retained_patch` (digest, size, base and paths); the reply carries the exact
     patch as `retained_patch` text, or `retained_patch_base64` for non-UTF-8
-    bytes. Decode it, check its size and SHA-256 against the binding, then submit
-    the binding unchanged; the successor applies those bytes over the same
-    candidate and commits, validates and reviews them on the same PR. Changed,
-    untracked, unmerged, Git-link (submodule) or unreadable edits refuse before
-    any reservation, leaving the original checkout untouched.
+    bytes.
+    - Decode it, check its size and SHA-256 against the binding, then submit the
+      binding unchanged; the successor applies those bytes over the same
+      candidate and commits, validates and reviews them on the same PR. Changed,
+      untracked, unmerged, Git-link (submodule) or unreadable edits refuse
+      before any reservation, leaving the original checkout untouched.
 - **Final recovery resumed the publishing run in place and it failed again.**
   Select that run. Beside the kept-publication receipt, its checkpoints must
   hold the host's applied `resume` receipt for this task and run, with no host

@@ -1,5 +1,14 @@
 # Reviewing a delivered diff
 
+## Contents
+
+- [Load context](#load-context)
+- [Marker-to-type migrations](#marker-to-type-migrations)
+- [Prior completion markers in upgrades](#prior-completion-markers-in-upgrades)
+- [Two stages, in order](#two-stages-in-order)
+- [Record findings](#record-findings)
+- [Meta-review](#meta-review)
+
 Review someone else's delivered diff and surface issues in your review summary. Read-only: **never** use `orbit.task.update` to transition the reviewed task's lifecycle — approval requires the authorized operator or human decision, not the reviewing agent.
 
 A review auto-task tagged `no-diff-expected` follows its own brief. In owner or
@@ -56,11 +65,28 @@ List the task's artifacts with `orbit.task.show` (`field: "artifacts"`), fetch t
 
 When screenshots are attached and the task is tagged `ui`, check that the PR's `## Screenshots` table shows the Before/After shots Orbit published. An empty optional section with `No screenshots attached.` is not a required-section gap and must not itself be treated as missing evidence. Missing task-artifact screenshots where the workspace guide requires them remain a spec-compliance finding, whether or not the task is tagged `ui`.
 
-**Exercise evidence.** For each acceptance criterion, record how it was exercised: the command run, the test name, or the artifact that showed it. A criterion with no such evidence is `not exercised`; report it as a spec-compliance finding. A check that only asserts a phrase is present (a grep, or a test that matches text in a file) shows that the wording exists, not that the behavior runs. An executable behavior criterion needs an executed check: a command, or a test through a public boundary. Phrase presence can corroborate wording, but it never satisfies such a criterion.
+**Exercise evidence.** For each acceptance criterion, record how it was
+exercised: the command run, the test name, or the artifact that showed it. A
+criterion with no such evidence is `not exercised`; report it as a
+spec-compliance finding. A check that only asserts a phrase is present (a grep,
+or a test that matches text in a file) shows that the wording exists, not that
+the behavior runs.
+
+An executable behavior criterion needs an executed check: a command, or a test
+through a public boundary. Phrase presence can corroborate wording, but it never
+satisfies such a criterion.
 
 **Removed test identities.** List every test identity the diff removes: a test function or case name, or a named check in a script. Scan the diff's removed (`-`) lines for them. Include a test that stops running because its attribute was lost (`#[test]` or `#[tokio::test]` removed, or `#[ignore]` added). Match each one to the criterion it covered. A removal no criterion covers needs a decision recorded on the task; otherwise report it as a spec-compliance finding.
 
-**Changed expected results.** List each existing golden or named test whose expected result the diff changes: regenerated golden files, snapshot files, expected values in assertions, and named expected outputs in scripts. Give each one's criterion or the recorded decision that approves the new value; a change with neither is a spec-compliance finding. Check the list against the changed goldens the implementer recorded on the task ([task-execution-steps.md](task-execution-steps.md#step-5--summarize-and-hand-off)). A golden the diff changed but the record omits is also a finding.
+**Changed expected results.** List each existing golden or named test whose
+expected result the diff changes: regenerated golden files, snapshot files,
+expected values in assertions, and named expected outputs in scripts. Give each
+one's criterion or the recorded decision that approves the new value; a change
+with neither is a spec-compliance finding.
+
+Check the list against the changed goldens the implementer recorded on the task
+([task-execution-steps.md](task-execution-steps.md#step-5--summarize-and-hand-off)).
+A golden the diff changed but the record omits is also a finding.
 
 **Stage 2 — quality**, only once stage 1 passes: maintainability, patterns, performance, test-coverage gaps, risks, edge cases, security.
 

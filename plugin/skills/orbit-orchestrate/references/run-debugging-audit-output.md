@@ -85,10 +85,11 @@ With `--follow` in a JSON mode, output is JSONL, one record per line:
 `{"run_id", "provider", "stream", "text"}`, where `stream` is `stdout` or
 `stderr`. The worker-log fallback is `provider: "worker"`, `stream: "stderr"`.
 Live lines come from the retained redacted tracing feed; each completed
-invocation's capture fills what the feed missed. With `--step`, captures are
-emitted as each invocation finishes. Follow stops at any terminal run outcome;
-Ctrl-C stops observing without cancelling the run. Outside JSON mode, stdout
-goes to stdout and stderr to stderr.
+invocation's capture fills what the feed missed.
+
+With `--step`, captures are emitted as each invocation finishes. Follow stops at
+any terminal run outcome; Ctrl-C stops observing without cancelling the run.
+Outside JSON mode, stdout goes to stdout and stderr to stderr.
 
 ### `orbit run events --json`
 

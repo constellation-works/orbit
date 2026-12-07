@@ -76,14 +76,14 @@ pickup. Do not confuse a task description with a design document or a transcript
 - **Timing and performance criteria:** a timing criterion must be stable under
   re-measurement of an unchanged binary: repeated measurement of the same binary
   on the same fixture must not be able to flip it across its bound.
-  - Specify a
-    re-measurement-stable protocol — a fixed fixture (same input, host class and
-    build), warmup and sample counts, the number of independent repetitions and
-    how they are aggregated, and a bound whose margin exceeds the spread shown by
-    repeated measurement of an unchanged binary (a no-change control) — or state
-    an absolute budget a lane can check deterministically (for example, p95 at
-    most a named duration over a named number of paced samples on the fixed
-    fixture).
+  - Specify a re-measurement-stable protocol: a fixed fixture (same input, host
+    class and build), warmup and sample counts, the number of independent
+    repetitions and how they are aggregated, and a bound whose margin exceeds
+    the spread shown by repeated measurement of an unchanged binary (a no-change
+    control);
+  - or state an absolute budget a lane can check deterministically (for example,
+    p95 at most a named duration over a named number of paced samples on the
+    fixed fixture).
   - Never file a single warm p95 ratio at a hard threshold (such as
     candidate/base <= 0.67 from one warm run each) as the sole acceptance gate;
     a ratio may support a stable gate, but cannot be that gate on one measurement.
@@ -92,12 +92,14 @@ pickup. Do not confuse a task description with a design document or a transcript
     a measurement task first that establishes the fixture, spread and margin.
   - Before promotion, put the evidence route for each hard timing criterion in
     the brief.
-  - For an Orbit CLI command or HTTP route, the default route is the
-    checked-in [paired timing protocol](https://github.com/constellation-works/orbit/blob/agent-main/docs/runbooks/RB-13-perf-timing-protocol.md)
-    (`docs/runbooks/RB-13-perf-timing-protocol.md` with `scripts/perf/fixture.py`,
-    `build-pair.sh` and `paired.py` from the linked `agent-main` branch): paste its
-    "Measurement protocol" paragraph and fill its slots (surface, command or
-    path, parity mask, bound, artifact slug).
+  - For an Orbit CLI command or HTTP route, the default route is the checked-in
+    [paired timing
+    protocol](https://github.com/constellation-works/orbit/blob/agent-main/docs/runbooks/RB-13-perf-timing-protocol.md)
+    (`docs/runbooks/RB-13-perf-timing-protocol.md` with
+    `scripts/perf/fixture.py`, `build-pair.sh` and `paired.py` from the linked
+    `agent-main` branch):
+    - paste its "Measurement protocol" paragraph and fill its slots (surface,
+      command or path, parity mask, bound, artifact slug).
   - It supplies everything listed
     below, including the `implement_bundle` build: pass
     `--candidate-worktree <checkout>` to `build-pair.sh`, because HEAD is still

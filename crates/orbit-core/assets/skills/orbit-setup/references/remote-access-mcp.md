@@ -42,7 +42,7 @@ machine's global settings.
 The selection controls which tools MCP advertises and dispatches; it grants no
 authority. Even the `operator` role needs the separate `--operator` choice for
 operator-only capabilities. To see what a remote or federated client actually
-gets, initialize that connection and call `tools/list`;
+gets, initialize that connection and call tools/list;
 `orbit tool list --role <role>` reports the built-in role baseline, not
 remote-specific or extra configured toolsets.
 
@@ -72,20 +72,23 @@ other probe failures (`probe_failed`), missing replica owners, and
 version/protocol differences on other hosts. Doctor probes have a two-second
 session budget per host, so a slow but reachable host can show unreachable
 there; `orbit host list` uses the ordinary, longer budget. SSH configuration
-still applies. `probe failed (probe_failed): write SSH defaults …` means local
-SSH setup failed before Orbit contacted the destination: check the local path
-and error named, and note it says nothing about reachability. `… is unreachable
+still applies.
+
+`probe failed (probe_failed): write SSH defaults …` means local SSH setup failed
+before Orbit contacted the destination: check the local path and error named,
+and note it says nothing about reachability. `… is unreachable
 (unreachable_destination)` reports a failed transport probe.
 
 Invalid or conflicting host files, identity mismatch (`host_identity_mismatch`:
 the remote answered but its machine ID or task prefix differs from the entry)
-and version/protocol skew on a replica's owner are errors. Use
-`orbit host list` for live details, register missing owners, restore SSH
-reachability and deploy matching builds. The local `[machine]` identity must
-exist first (run `orbit init`); without it listing fails even with `--no-probe`
-and a valid registry. After that, `orbit host list` is a report that exits zero
-when the registry loads, even when remote probes fail (shown in the affected
-rows). `orbit doctor` is the health gate.
+and version/protocol skew on a replica's owner are errors. Use `orbit host list`
+for live details, register missing owners, restore SSH reachability and deploy
+matching builds.
+
+The local `[machine]` identity must exist first (run `orbit init`); without it
+listing fails even with `--no-probe` and a valid registry. After that, `orbit
+host list` is a report that exits zero when the registry loads, even when remote
+probes fail (shown in the affected rows). `orbit doctor` is the health gate.
 
 ### Retired destinations file
 

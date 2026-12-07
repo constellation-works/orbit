@@ -58,24 +58,25 @@ it never merges; only `--complete` reaches `done`. Not combinable with
   `--allow-crew`; conflict recovery uses this pool too under `--auto-fix`.
   Task complexity and crew never change; nothing escalates.
 - Each attempt is written to the primary task's history (PR, head, blocker,
-  attempt number, crew, draw source) before any agent runs. One attempt per
-  head and blocker may be live; the pair stays reserved while its run is live
-  or its end unconfirmed. A run confirmed ended without a new head still counts
-  toward the PR's three-attempt budget, but another run may retry the pair
-  while budget remains. A blocker hand-back whose resumed run admits no
-  attempt is not repeated for that head and blocker; hand-backs are also capped
-  at three per PR. With the budget spent, the leaf stops with
-  `auto_fix_budget_exhausted`, listing watcher attempts and counting the
-  source-repair reservations sharing the budget.
+  attempt number, crew, draw source) before any agent runs. One attempt per head
+  and blocker may be live; the pair stays reserved while its run is live or its
+  end unconfirmed. A run confirmed ended without a new head still counts toward
+  the PR's three-attempt budget, but another run may retry the pair while budget
+  remains.
+  - A blocker hand-back whose resumed run admits no attempt is not repeated for
+    that head and blocker; hand-backs are also capped at three per PR. With the
+    budget spent, the leaf stops with `auto_fix_budget_exhausted`, listing
+    watcher attempts and counting the source-repair reservations sharing the
+    budget.
 - Closed or merged PRs and superseded heads get no repair.
 - A blocked Orbit PR no run is delivering any more is repaired out of run. Each
   `--auto-fix` pass hands it back to the task's newest failed, timed-out or
   interrupted leaf, rewound to completion, when the task is in `review` or was
-  blocked or requeued by that leaf's own delivery. A leaf that succeeded
-  without `--complete` qualifies when its PR later conflicts or fails a
-  required check, but only while the PR still carries the head that leaf
-  published or an Orbit-audited clean refresh of it. A head moved otherwise is
-  listed as `publication_identity_changed` and left alone.
+  blocked or requeued by that leaf's own delivery.
+  - A leaf that succeeded without `--complete` qualifies when its PR later
+    conflicts or fails a required check, but only while the PR still carries the
+    head that leaf published or an Orbit-audited clean refresh of it. A head
+    moved otherwise is listed as `publication_identity_changed` and left alone.
 
   - The same ledger bounds it; hand-backs record `pr_auto_fix_out_of_run`, and
     `orbit run readiness` lists live repairs and the latest pass's skips under
@@ -92,15 +93,16 @@ it never merges; only `--complete` reaches `done`. Not combinable with
 
   Operator holds, `no-auto-approve` tasks, PRs Orbit didn't open, and a leaf
   started with `--complete` under a drain without it are left alone.
-- A `review` task whose newest leaf ended `held` with its PR open is handed
-  back the same way when a fresh forge read can clear the hold:
+- A `review` task whose newest leaf ended `held` with its PR open is handed back
+  the same way when a fresh forge read can clear the hold:
   `delivery_check_evidence_inconclusive`, `delivery_completion_budget_expired`,
   `delivery_evidence_stale`, `delivery_requirements_unsatisfied`,
   `delivery_base_checks_pending`, `delivery_forge_observation_unavailable`, or
-  `delivery_check_runs_absent` once the published head, or a head from an
-  Orbit-audited clean base refresh of it, reports a pending or passed required
-  check, or the forge positively confirms the base configures no required
-  status checks (neither classic branch protection nor rulesets).
+  `delivery_check_runs_absent`
+  - once the published head, or a head from an Orbit-audited clean base refresh
+    of it, reports a pending or passed required check, or the forge positively
+    confirms the base configures no required status checks (neither classic
+    branch protection nor rulesets).
 
   - Until then (missing or unreadable policy stays unconfirmed) the pass lists
     `delivery_check_runs_absent` under its code and spends no hand-back.
@@ -120,15 +122,16 @@ it never merges; only `--complete` reaches `done`. Not combinable with
     `auto_fix.skipped` with the hold code as its `reason`.
 
   - A task a `completion.hold` rule keeps in review is skipped as
-    `completion_held`. An admitted check repair whose `step_failure_recovery`
-    failed without publishing (`delivery_repair_dispatched` with
-    `pr_auto_fix_check_repair:`) is observed without held-leaf backoff and
-    retried through the repair ledger while budget remains (or handed back once
-    checks pass on the published head or a head from an Orbit-audited clean
-    base refresh of it, or reported with remaining budget when held or
-    exhausted). Other holds keep their own next step (see the
-    [delivery-refusal table](run-debugging-delivery-holds.md#codes-and-next-steps)),
-    and the source leaf still counts as `held`.
+    `completion_held`.
+    - An admitted check repair whose `step_failure_recovery` failed without
+      publishing (`delivery_repair_dispatched` with `pr_auto_fix_check_repair:`)
+      is observed without held-leaf backoff and retried through the repair
+      ledger while budget remains (or handed back once checks pass on the
+      published head or a head from an Orbit-audited clean base refresh of it,
+      or reported with remaining budget when held or exhausted).
+    - Other holds keep their own next step (see the [delivery-refusal
+      table](run-debugging-delivery-holds.md#codes-and-next-steps)), and the
+      source leaf still counts as `held`.
 - The dashboard's **Fix PR** action on a `review` task starts the same
   hand-back for that task without a drain (operator session, governed as
   `auto_drain.auto_fix`); a refusal is a `409` coded `task_auto_fix_<reason>`.

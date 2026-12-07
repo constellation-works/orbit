@@ -1,0 +1,230 @@
+[R1]
+state = "live"
+cluster = "Layout"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R2]
+state = "live"
+cluster = "Layout"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "local"
+
+[R3]
+state = "live"
+cluster = "Name and description"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 2, date = "2026-11-23" }
+origin = "incident"
+refs = ["ORB-27142", "ORB-27272"]
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R4]
+state = "live"
+cluster = "Name and description"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R5]
+state = "live"
+cluster = "Name and description"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R6]
+state = "live"
+cluster = "SKILL.md"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R7]
+state = "live"
+cluster = "SKILL.md"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 5, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-8", "ORB-30413", "ORB-30414", "ORB-30415", "standard-37"]
+check = "review"
+
+[R8]
+state = "live"
+cluster = "SKILL.md"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R9]
+state = "live"
+cluster = "References"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R10]
+state = "live"
+cluster = "References"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R11]
+state = "live"
+cluster = "Writing"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R12]
+state = "live"
+cluster = "Writing"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R13]
+state = "live"
+cluster = "Writing"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R14]
+state = "live"
+cluster = "Writing"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "review"
+
+[R15]
+state = "live"
+cluster = "Writing"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "review"
+
+[R26]
+state = "live"
+cluster = "Writing"
+added = "unknown"
+origin = "direction"
+refs = ["standard-28", "ORB-29003"]
+check = "review"
+
+[R27]
+state = "live"
+cluster = "Writing"
+added = { version = 5, date = "2026-11-29" }
+changed = { version = 6, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-37", "ORB-30413", "ORB-30414", "ORB-30415", "orbit#12152", "standard-38"]
+check = "review"
+
+[R16]
+state = "live"
+cluster = "Size"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R17]
+state = "live"
+cluster = "Staying true"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R18]
+state = "live"
+cluster = "Staying true"
+added = { version = 1, date = "2026-11-22" }
+changed = { version = 5, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-8"]
+check = "review"
+
+[R19]
+state = "live"
+cluster = "Staying true"
+added = { version = 1, date = "2026-11-22" }
+origin = "unrecorded"
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R28]
+state = "live"
+cluster = "Staying true"
+added = { version = 5, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-37", "ORB-30413", "ORB-30414", "ORB-30415"]
+check = "review"
+
+[R20]
+state = "live"
+cluster = "Instruction files"
+added = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "portable"
+script = "checks/agent-context.sh"
+
+[R21]
+state = "live"
+cluster = "Instruction files"
+added = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "review"
+
+[R22]
+state = "live"
+cluster = "Instruction files"
+added = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "review"
+
+[R23]
+state = "live"
+cluster = "Instruction files"
+added = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "review"
+
+[R24]
+state = "live"
+cluster = "Instruction files"
+added = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "review"
+
+[R25]
+state = "live"
+cluster = "Instruction files"
+added = { version = 3, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-8"]
+check = "portable"
+script = "checks/agent-context.sh"

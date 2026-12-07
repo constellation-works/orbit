@@ -198,8 +198,9 @@ Check in this order; `orbit routine list` shows all three:
    and `orbit routine show <name>` names the error class, last run and next
    trial. The sweep retries once after a backoff (15 minutes, doubling to at
    most 4 hours) and after the host's Orbit build changes; a successful trial
-   closes it. Fix the cause, then `orbit routine breaker reset <name>`, or
-   `orbit routine breaker bypass <name>` to let one fire through.
+   closes it.
+   - Fix the cause, then `orbit routine breaker reset <name>`, or `orbit routine
+     breaker bypass <name>` to let one fire through.
 
 Otherwise look further out: is this checkout registered as owner
 (`orbit workspace list`), is the clock unit running and unpaused
