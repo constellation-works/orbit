@@ -152,8 +152,8 @@ fn block_tasks_for_terminal_run(
     };
     // [ORB-15202] A run held on a red base or an awaited decision couples
     // out exactly as the failure it records, as does a local provider
-    // capacity, usage-limit or unavailability hold. Any other hold names its own
-    // resumption and leaves its tasks alone.
+    // capacity, usage-limit, unavailability or refusal hold. Any other hold
+    // names its own resumption and leaves its tasks alone.
     // [ORB-23967] A run held on owner sign-off is not a failed run: its
     // task is blocked under the held note, which the backstop does not own.
     let owner_signoff_hold = state == JobRunState::Held
