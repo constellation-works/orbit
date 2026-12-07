@@ -2,6 +2,7 @@ use orbit_types::plugin::{ArchiveDigestError, PluginPinError};
 use orbit_types::plugin::{PluginPin, PluginPinFile};
 
 const ARCHIVE_URL: &str = "https://example.com/orbit-graph-0.4.1.tar.gz";
+
 const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";

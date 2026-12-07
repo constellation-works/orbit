@@ -14,10 +14,13 @@ const NOTE: &str = "task fields updated";
 
 /// The task description document.
 pub const DESCRIPTION_DOCUMENT: &str = "description";
+
 /// The acceptance criteria document.
 pub const ACCEPTANCE_CRITERIA_DOCUMENT: &str = "acceptance_criteria";
+
 /// The plan document.
 pub const PLAN_DOCUMENT: &str = "plan";
+
 /// The execution summary document.
 pub const EXECUTION_SUMMARY_DOCUMENT: &str = "execution_summary";
 

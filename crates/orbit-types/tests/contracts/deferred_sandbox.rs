@@ -5,6 +5,7 @@
 // Test assertions unwrap results, following the test-only crate-root exemption.
 
 const GATE: &str = "make ci-test-affected";
+
 const BASE: &str = "e867385d9feda42090fdeb6fd83b8fa0c4d4eb4d";
 
 /// An owner run on Linux, where every deferral but ps-denied is checked.

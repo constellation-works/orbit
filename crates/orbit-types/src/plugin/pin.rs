@@ -7,6 +7,7 @@ use super::build::git_commit_source;
 use super::{ArchiveDigestError, PluginPinError};
 
 pub const PIN_FILE_NAME: &str = "plugins.yaml";
+
 pub const PIN_FILE_SCHEMA_VERSION: u32 = 1;
 
 /// Suffixes Orbit recognises as a plugin archive.

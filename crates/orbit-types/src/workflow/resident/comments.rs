@@ -10,6 +10,7 @@ use crate::workflow::ResidentCommentError;
 
 /// Maximum encoded size of any resident comment.
 pub const RESIDENT_COMMENT_MAX_BYTES: usize = 64 * 1024;
+
 /// Maximum cycle-delta notes on newly written checkpoints.
 pub const RESIDENT_CHECKPOINT_NOTES_MAX_CHARS: usize = 600;
 

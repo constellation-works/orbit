@@ -54,16 +54,27 @@ pub const LIGHT_DELIVERY_APPLIED_EVENT: &str = "light_delivery_applied";
 pub const LIGHT_DELIVERY_IGNORED_EVENT: &str = "light_delivery_ignored";
 
 const APPLIED_INFIX: &str = "` applied to candidate ";
+
 const IGNORED_INFIX: &str = "` ignored for candidate ";
+
 const GUARD_PASSED_NOTE: &str = " and its guard passed";
+
 const UNTAGGED_SUFFIX: &str = " in this delivery do(es) not carry it";
+
 const GUARD_FAILED_PREFIX: &str = "its guard failed: ";
+
 const GUARD_MISSING_PREFIX: &str = "its guard `";
+
 const GUARD_MISSING_SUFFIX: &str = "` is missing at the base revision";
+
 const EMPTY_REASON: &str = "the candidate changes no path";
+
 const LIGHT_PREFIX: &str = "every changed path (";
+
 const LIGHT_INFIX: &str = ") matches `";
+
 const OUTSIDE_ONE_INFIX: &str = "` is outside `";
+
 const OUTSIDE_MANY_INFIX: &str = " other changed path(s) are outside `";
 
 /// One mapped review-skip tag's profile: the paths a candidate carrying

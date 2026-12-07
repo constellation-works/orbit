@@ -59,10 +59,13 @@ pub const KNOWN_RED_MARKER: &str = "[known_red]";
 
 /// Most failure identities a hold displays; the rest are counted and hashed.
 const MAX_BASELINE_RED_FAILURES: usize = 20;
+
 /// Lines of output a hold keeps when the base run names no failure.
 const BASELINE_RED_TAIL_LINES: usize = 5;
+
 /// Longest failure identity or output line a hold keeps, in bytes.
 const MAX_BASELINE_RED_LINE_BYTES: usize = 240;
+
 /// Failures the one-line description names before counting the rest.
 const DESCRIBED_FAILURES: usize = 5;
 

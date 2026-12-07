@@ -12,16 +12,22 @@ use super::super::error::WorkflowError;
 
 /// Default `max_fires_per_hour`.
 pub const DEFAULT_CONDITION_FIRES_PER_HOUR: u32 = 10;
+
 /// Default `max_fires_per_day`.
 pub const DEFAULT_CONDITION_FIRES_PER_DAY: u32 = 50;
+
 /// Default `max_matches`.
 pub const DEFAULT_CONDITION_MAX_MATCHES: u32 = 20;
+
 /// Largest admitted `max_matches`, the retained-subject cap.
 pub const MAX_CONDITION_MATCHES: u32 = 1_000;
+
 /// Longest admitted `for_minutes` hold or `cooldown_minutes`: one week.
 pub const MAX_CONDITION_HOLD_MINUTES: u64 = 7 * 24 * 60;
+
 /// Deepest admitted file-scope `max_depth`.
 pub const MAX_CONDITION_ROOT_DEPTH: u32 = 8;
+
 /// Admitted file-scope settle windows, in seconds.
 pub const CONDITION_SETTLE_SECONDS_RANGE: std::ops::RangeInclusive<u64> = 10..=3_600;
 

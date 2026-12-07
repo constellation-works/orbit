@@ -51,7 +51,9 @@ const ACCOUNT_TOKEN: &str = "account=";
 
 /// The tokens a usage-limit failure carries after its provider.
 const LIMIT_MODEL_TOKEN: &str = "model=";
+
 const LIMIT_WINDOW_TOKEN: &str = "window=";
+
 const LIMIT_RESETS_AT_TOKEN: &str = "resets_at=";
 
 /// Which provider failure ended the run.
