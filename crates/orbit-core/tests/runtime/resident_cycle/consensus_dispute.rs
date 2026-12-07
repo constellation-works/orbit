@@ -7,6 +7,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{
     CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, CONSENSUS_TAG_ADDED_EVENT, ConsensusCallRoute,
     ConsensusCallState, ConsensusList, ConsensusTagAddition, ELECTION_KEPT_PROVENANCE,
+    RESIDENT_MANDATE_ARTIFACT,
 };
 
 use super::consensus_reader::{
@@ -376,6 +377,33 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     });
     let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
     use orbit_core::app::consensus_policy::{self, Command, Outcome};
+
+    // A shift whose deadline has passed still reads active until the expiry
+    // routine records its stop. Naming it is refused before the open
+    // election is touched: the lease and the election both stand, so the
+    // operator can retry once a nameable seat is chosen.
+    select_workspace(&mut fx, peers[0].clone());
+    let mut lapsed =
+        resident::show_resident_mandate(&fx.runtime, &requester).unwrap()["mandate"].clone();
+    lapsed["deadline"] = json!(Utc::now() - Duration::minutes(1));
+    fx.update_task(
+        &requester,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text(
+                RESIDENT_MANDATE_ARTIFACT,
+                lapsed.to_string(),
+            )],
+            ..Default::default()
+        },
+    );
+    select_workspace(&mut fx, home_rt.clone());
+    let refused = consensus_policy::exec(&core, Command::Lead("other".to_string()))
+        .err()
+        .expect("a seat past its deadline cannot be named");
+    assert!(refused.to_string().contains("no active shift"), "{refused}");
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), elected);
+    assert_eq!(request(&home_rt, &open).state, DecisionRequestState::Open);
+
     let Outcome::LeaderNamed(named) =
         consensus_policy::exec(&core, Command::Lead(home_seat.clone())).unwrap()
     else {
