@@ -69,6 +69,7 @@ STREAM_JOIN_TIMEOUT_SECONDS = 2
 MAX_CAPTURED_CHARS = 8 * 1024 * 1024
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
+UNKNOWN_PROCESS_STATE = "?"
 
 
 def _drain_stream(stream, chunks, lock, failures, name):
@@ -215,12 +216,10 @@ def _group_has_members(process):
 
 
 def _process_state(pid):
-    """Return the process state letter, or None once the pid is gone."""
+    """Return a process state, '?' when probing is inconclusive, or None if gone."""
     try:
         with open(f"/proc/{pid}/stat", "rb") as stat:
             raw = stat.read().decode("utf-8", "replace")
-    except FileNotFoundError:
-        return None
     except OSError:
         raw = ""
     if raw:
@@ -232,15 +231,20 @@ def _process_state(pid):
         return None
     except PermissionError:
         pass
-    listed = subprocess.run(
-        ["ps", "-o", "stat=", "-p", str(pid)],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
-    )
-    return listed.stdout.strip()[:1] or None
+    try:
+        listed = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return UNKNOWN_PROCESS_STATE
+    if listed.returncode != 0:
+        return UNKNOWN_PROCESS_STATE
+    return listed.stdout.strip()[:1] or UNKNOWN_PROCESS_STATE
 
 
 def _wait_until_cannot_execute(pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
-    """Wait until pid is gone or an unreaped zombie; return its final state letter or None.
+    """Wait until pid is gone or an unreaped zombie; '?' marks an unknown probe.
 
     A killed process whose adopter has not reaped it stays visible to
     `kill(pid, 0)` yet can never run again, so the zombie state counts as gone.
@@ -261,6 +265,8 @@ class RelativeImportTests(unittest.TestCase):
         self.assertIn(state, (None, "Z", "X"), f"pid {pid} can still execute (state {state!r})")
 
     def test_fixture_process_that_exited_unreaped_cannot_execute(self):
+        if not hasattr(os, "waitid") or not hasattr(os, "WNOWAIT"):
+            self.skipTest("requires os.waitid and os.WNOWAIT")
         # A killed child stays visible to kill(pid, 0) until its parent or
         # adopter reaps it; the helper must accept that zombie, not a live one.
         dead = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL)
@@ -280,6 +286,44 @@ class RelativeImportTests(unittest.TestCase):
                 if child.poll() is None:
                     child.kill()
                     child.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+
+    def test_process_state_fallback_when_proc_entry_is_absent(self):
+        cases = (
+            ("live", subprocess.CompletedProcess([], 0, "S\n", ""), "S", True),
+            ("zombie", subprocess.CompletedProcess([], 0, "Z\n", ""), "Z", False),
+            ("exited", None, None, False),
+            (
+                "ps_failed", subprocess.CompletedProcess([], 1, "Z\n", "ps failed"),
+                UNKNOWN_PROCESS_STATE, True,
+            ),
+            ("ps_missing", FileNotFoundError("ps not found"), UNKNOWN_PROCESS_STATE, True),
+        )
+        for name, ps_probe, expected, can_execute in cases:
+            with self.subTest(process=name):
+                kill_probe = ProcessLookupError() if name == "exited" else None
+                ps_error = ps_probe if isinstance(ps_probe, BaseException) else None
+                with mock.patch("builtins.open", side_effect=FileNotFoundError("/proc is absent")), \
+                        mock.patch.object(os, "kill", side_effect=kill_probe), \
+                        mock.patch.object(
+                            subprocess, "run", side_effect=ps_error, return_value=ps_probe,
+                        ) as ps_run:
+                    self.assertEqual(_process_state(12345), expected)
+                    if can_execute:
+                        with self.assertRaises(AssertionError):
+                            self.assert_cannot_execute(12345, 0)
+                    else:
+                        self.assert_cannot_execute(12345, 0)
+                    if name == "exited":
+                        ps_run.assert_not_called()
+                    else:
+                        ps_run.assert_called()
+
+    def test_unreaped_process_test_skips_without_waitid_or_wnowait(self):
+        for missing in ("waitid", "WNOWAIT"):
+            with self.subTest(missing=missing), mock.patch.dict(os.__dict__):
+                os.__dict__.pop(missing, None)
+                with self.assertRaises(unittest.SkipTest):
+                    RelativeImportTests.test_fixture_process_that_exited_unreaped_cannot_execute(self)
 
     def setUp(self):
         scratch = SCRIPTS.parent / ".orbit/tmp"
