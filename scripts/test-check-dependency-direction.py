@@ -205,7 +205,73 @@ def _group_has_members(process):
     return True
 
 
+def _process_state(pid):
+    """Return the process state letter, or None once the pid is gone."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as stat:
+            raw = stat.read().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raw = ""
+    if raw:
+        # The state follows the parenthesised command name, which may hold ')'.
+        return raw[raw.rindex(")") + 2:][:1]
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass
+    listed = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+    )
+    return listed.stdout.strip()[:1] or None
+
+
+def _wait_until_cannot_execute(pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
+    """Wait until pid is gone or an unreaped zombie; return its final state letter or None.
+
+    A killed process whose adopter has not reaped it stays visible to
+    `kill(pid, 0)` yet can never run again, so the zombie state counts as gone.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        state = _process_state(pid)
+        if state is None or state in ("Z", "X"):
+            return state
+        if time.monotonic() >= deadline:
+            return state
+        time.sleep(0.02)
+
+
 class RelativeImportTests(unittest.TestCase):
+    def assert_cannot_execute(self, pid, timeout_seconds=GROUP_REAP_TIMEOUT_SECONDS):
+        state = _wait_until_cannot_execute(pid, timeout_seconds)
+        self.assertIn(state, (None, "Z", "X"), f"pid {pid} can still execute (state {state!r})")
+
+    def test_fixture_process_that_exited_unreaped_cannot_execute(self):
+        # A killed child stays visible to kill(pid, 0) until its parent or
+        # adopter reaps it; the helper must accept that zombie, not a live one.
+        dead = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL)
+        live = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL)
+        try:
+            dead.kill()
+            info = os.waitid(os.P_PID, dead.pid, os.WEXITED | os.WNOWAIT)
+            self.assertEqual((info.si_code, info.si_status), (os.CLD_KILLED, signal.SIGKILL))
+            os.kill(dead.pid, 0)  # still visible: nothing has reaped it
+            self.assert_cannot_execute(dead.pid)
+            with self.assertRaises(AssertionError):
+                self.assert_cannot_execute(live.pid, 0.1)
+            dead.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+            self.assert_cannot_execute(dead.pid)
+        finally:
+            for child in (dead, live):
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+
     def setUp(self):
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -1493,8 +1559,7 @@ class RelativeImportTests(unittest.TestCase):
                 self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
                                 launches)
                 for pid in map(int, pids_file.read_text().split()):
-                    with self.assertRaises(ProcessLookupError):
-                        os.kill(pid, 0)
+                    self.assert_cannot_execute(pid)
 
     def test_guard_deadline_holds_through_the_cli(self):
         case = "test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing"
@@ -1520,8 +1585,7 @@ class RelativeImportTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("dependency guard timed out after 2s", result.stderr)
         for pid in map(int, pids.read_text().split()):
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            self.assert_cannot_execute(pid)
 
     def test_engine_context_dispatch_contract_direction(self):
         # RuntimeHost owns the contracts below dispatch, including its null
