@@ -99,81 +99,203 @@ cleanup() {
   fi
 
   if ((${#all_pids[@]})); then
-    "$REAL_PYTHON3" - "${all_pids[@]}" <<'PY' 2>/dev/null || true
+    "$REAL_PYTHON3" - "${all_pids[@]}" <<'CLEANUP_PY' 2>/dev/null || true
 import os
 import signal
 import subprocess
 import sys
 import time
 
-roots = []
-for raw in sys.argv[1:]:
+
+def read_process_state(pid):
     try:
-        pid = int(raw.strip())
-    except ValueError:
-        continue
-    if pid > 1:
-        roots.append(pid)
-
-if not roots:
-    raise SystemExit(0)
-
-# Snapshot parent->children before signalling so orphaned grandchildren cannot
-# hide behind PID 1 reparenting after a parent exits.
-children = {}
-try:
-    ps = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, check=False)
-    for line in ps.stdout.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            children.setdefault(int(parts[1]), []).append(int(parts[0]))
-except OSError:
-    pass
-
-targets = []
-seen = set()
-stack = list(roots)
-while stack:
-    pid = stack.pop()
-    if pid in seen or pid <= 1:
-        continue
-    seen.add(pid)
-    targets.append(pid)
-    stack.extend(children.get(pid, ()))
-
-def alive(pid):
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
+        return fields[0], int(fields[1]), f"proc:{fields[19]}"
+    except FileNotFoundError:
+        return None
+    except (OSError, IndexError, ValueError):
+        pass
+    if os.path.isdir("/proc/self"):
+        return None
     try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
+        env = dict(os.environ, LC_ALL="C", TZ="UTC")
+        done = subprocess.run(
+            ["ps", "-o", "stat=,ppid=,lstart=", "-p", str(pid)],
+            capture_output=True, text=True, env=env, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    parts = done.stdout.split()
+    if len(parts) < 7 or not parts[1].isdigit():
+        return None
+    return parts[0], int(parts[1]), f"ps:{' '.join(parts[2:])}"
+
+
+def snapshot_processes():
+    if os.path.isdir("/proc/self"):
+        entries = {}
+        try:
+            names = os.listdir("/proc")
+        except OSError:
+            names = []
+        for name in names:
+            if not name.isdigit():
+                continue
+            pid = int(name)
+            if pid <= 1:
+                continue
+            state = read_process_state(pid)
+            if state is not None:
+                entries[pid] = state
+        return entries
+
+    entries = {}
+    try:
+        env = dict(os.environ, LC_ALL="C", TZ="UTC")
+        ps = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,stat=,lstart="],
+            capture_output=True, text=True, env=env, timeout=5, check=False,
+        )
+        if ps.returncode == 0:
+            for line in ps.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 8 and parts[0].isdigit() and parts[1].isdigit():
+                    pid = int(parts[0])
+                    if pid > 1:
+                        entries[pid] = (parts[2], int(parts[1]), f"ps:{' '.join(parts[3:])}")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return entries
+
+
+def parse_record(raw):
+    text = raw.strip()
+    if not text:
+        return None
+    pid_part, _, ident_part = text.partition(" ")
+    if not pid_part.isdigit():
+        return None
+    pid = int(pid_part)
+    ident = ident_part.strip()
+    if pid <= 1 or not ident:
+        return None
+    return pid, ident
+
+
+def is_owned_alive(pid, expected_ident, state_fn):
+    if pid <= 1 or not expected_ident:
         return False
+    state = state_fn(pid)
+    if state is None:
+        return False
+    stat, _ppid, current_ident = state
+    if stat.startswith("Z"):
+        return False
+    return current_ident == expected_ident
 
-for pid in reversed(targets):
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
-        pass
 
-deadline = time.monotonic() + 2.0
-remaining = [pid for pid in targets if alive(pid)]
-while remaining and time.monotonic() < deadline:
-    time.sleep(0.02)
-    remaining = [pid for pid in remaining if alive(pid)]
+def cleanup_records(
+    raw_records,
+    *,
+    snapshot_fn=snapshot_processes,
+    state_fn=read_process_state,
+    kill_fn=os.kill,
+    sleep_fn=time.sleep,
+    monotonic_fn=time.monotonic,
+    grace_seconds=2.0,
+    poll_interval=0.02,
+):
+    roots = []
+    for raw in raw_records:
+        parsed = parse_record(raw)
+        if parsed is not None:
+            roots.append(parsed)
+    if not roots:
+        return
 
-for pid in reversed(remaining):
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except OSError:
-        pass
+    # Snapshot parent->children and start identities before signalling so orphaned
+    # grandchildren cannot hide behind PID 1 reparenting while reused PIDs stay excluded.
+    snapshot = snapshot_fn()
+    children = {}
+    for pid, (stat, ppid, ident) in snapshot.items():
+        if pid > 1 and ppid > 1:
+            children.setdefault(ppid, []).append((pid, stat, ident))
 
-kill_deadline = time.monotonic() + 2.0
-while remaining and time.monotonic() < kill_deadline:
-    time.sleep(0.02)
-    remaining = [pid for pid in remaining if alive(pid)]
-PY
+    targets = []
+    seen = set()
+    stack = []
+    for pid, expected_ident in roots:
+        live = snapshot.get(pid)
+        if live is None:
+            continue
+        stat, _ppid, live_ident = live
+        if live_ident != expected_ident:
+            continue
+        stack.append((pid, live_ident, stat))
+
+    while stack:
+        pid, ident, stat = stack.pop()
+        if pid in seen or pid <= 1 or not ident:
+            continue
+        seen.add(pid)
+        if not stat.startswith("Z"):
+            targets.append((pid, ident))
+        for child_pid, child_stat, child_ident in children.get(pid, ()):
+            if child_pid not in seen and child_ident:
+                stack.append((child_pid, child_ident, child_stat))
+
+    if not targets:
+        return
+
+    for pid, expected_ident in reversed(targets):
+        if is_owned_alive(pid, expected_ident, state_fn):
+            try:
+                kill_fn(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+    deadline = monotonic_fn() + grace_seconds
+    remaining = [
+        (pid, ident) for pid, ident in targets
+        if is_owned_alive(pid, ident, state_fn)
+    ]
+    while remaining and monotonic_fn() < deadline:
+        sleep_fn(poll_interval)
+        remaining = [
+            (pid, ident) for pid, ident in remaining
+            if is_owned_alive(pid, ident, state_fn)
+        ]
+
+    for pid, expected_ident in reversed(remaining):
+        if is_owned_alive(pid, expected_ident, state_fn):
+            try:
+                kill_fn(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    kill_deadline = monotonic_fn() + grace_seconds
+    remaining = [
+        (pid, ident) for pid, ident in remaining
+        if is_owned_alive(pid, ident, state_fn)
+    ]
+    while remaining and monotonic_fn() < kill_deadline:
+        sleep_fn(poll_interval)
+        remaining = [
+            (pid, ident) for pid, ident in remaining
+            if is_owned_alive(pid, ident, state_fn)
+        ]
+
+
+if __name__ == "__main__":
+    cleanup_records(sys.argv[1:])
+CLEANUP_PY
     if ((${#BACKGROUND_PIDS[@]})); then
-      for pid in "${BACKGROUND_PIDS[@]}"; do
-        wait "$pid" 2>/dev/null || true
+      local entry
+      for entry in "${BACKGROUND_PIDS[@]}"; do
+        wait "${entry%% *}" 2>/dev/null || true
       done
     fi
   fi
@@ -187,15 +309,106 @@ fail() {
   exit 1
 }
 
+process_identity() {
+  local pid="$1"
+  "$REAL_PYTHON3" -c '
+import os, subprocess, sys
+pid = int(sys.argv[1])
+if pid <= 1:
+    raise SystemExit(1)
+try:
+    with open(f"/proc/{pid}/stat", "rb") as handle:
+        fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
+    print(f"proc:{fields[19]}")
+    raise SystemExit(0)
+except (OSError, IndexError):
+    pass
+if os.path.isdir("/proc/self"):
+    raise SystemExit(1)
+env = dict(os.environ, LC_ALL="C", TZ="UTC")
+done = subprocess.run(
+    ["ps", "-o", "lstart=", "-p", str(pid)],
+    capture_output=True, text=True, env=env, timeout=5, check=False,
+)
+started = " ".join(done.stdout.split())
+if done.returncode == 0 and started:
+    print(f"ps:{started}")
+    raise SystemExit(0)
+raise SystemExit(1)
+' "$pid" 2>/dev/null || true
+}
+
+track_pid() {
+  local pid="$1"
+  local identity="${2:-}"
+  if [[ -z "$identity" ]]; then
+    identity="$(process_identity "$pid")"
+  fi
+  if [[ -n "$identity" ]]; then
+    BACKGROUND_PIDS+=("$pid $identity")
+  else
+    BACKGROUND_PIDS+=("$pid")
+  fi
+}
+
+_verify_or_signal_pid() {
+  local pid="$1" identity="$2" sig_name="${3:-}"
+  [[ -n "$pid" && -n "$identity" ]] || return 1
+  "$REAL_PYTHON3" -c '
+import os, signal, subprocess, sys
+pid = int(sys.argv[1])
+expected = sys.argv[2]
+sig_name = sys.argv[3]
+if pid <= 1 or not expected:
+    raise SystemExit(1)
+state = None
+try:
+    with open(f"/proc/{pid}/stat", "rb") as handle:
+        fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
+    state = (fields[0], f"proc:{fields[19]}")
+except FileNotFoundError:
+    raise SystemExit(1)
+except (OSError, IndexError):
+    pass
+if state is None and not os.path.isdir("/proc/self"):
+    env = dict(os.environ, LC_ALL="C", TZ="UTC")
+    done = subprocess.run(
+        ["ps", "-o", "stat=,lstart=", "-p", str(pid)],
+        capture_output=True, text=True, env=env, timeout=5, check=False,
+    )
+    parts = done.stdout.split()
+    if done.returncode == 0 and len(parts) >= 6:
+        started = " ".join(parts[1:])
+        state = (parts[0], f"ps:{started}")
+if state is None or state[0].startswith("Z") or state[1] != expected:
+    raise SystemExit(1)
+if sig_name:
+    try:
+        os.kill(pid, getattr(signal, "SIG" + sig_name))
+    except ProcessLookupError:
+        raise SystemExit(1)
+' "$pid" "$identity" "$sig_name" 2>/dev/null
+}
+
+is_owned_process_alive() {
+  _verify_or_signal_pid "$1" "$2" ""
+}
+
+kill_verified_pid() {
+  _verify_or_signal_pid "$1" "$2" "${3:-TERM}"
+}
+
 forget_pid() {
   local target="$1"
-  local pid
+  local entry
   local remaining=()
-  for pid in "${BACKGROUND_PIDS[@]}"; do
-    if [[ "$pid" != "$target" ]]; then
-      remaining+=("$pid")
-    fi
-  done
+  if ((${#BACKGROUND_PIDS[@]})); then
+    for entry in "${BACKGROUND_PIDS[@]}"; do
+      if [[ "${entry%% *}" != "$target" ]]; then
+        remaining+=("$entry")
+      fi
+    done
+  fi
 
   BACKGROUND_PIDS=()
   # Bash 3.2 treats an empty array expansion as unset under nounset.
@@ -246,8 +459,30 @@ import fcntl
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
 import time
+
+
+def process_identity(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
+        return f"proc:{fields[19]}"
+    except (OSError, IndexError):
+        pass
+    if os.path.isdir("/proc/self"):
+        return None
+    try:
+        env = dict(os.environ, LC_ALL="C", TZ="UTC")
+        done = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True, text=True, env=env, timeout=5, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    started = " ".join(done.stdout.split())
+    return f"ps:{started}" if done.returncode == 0 and started else None
 
 state = Path(sys.argv[1])
 label = sys.argv[2]
@@ -301,9 +536,13 @@ def terminate(_signal, _frame):
     raise SystemExit(143)
 
 
+helper_pid_file = state / f"helper-pid-{label}"
+helper_identity = process_identity(os.getpid())
 pid_tmp = state / f"helper-pid-{label}.tmp"
-pid_tmp.write_text(f"{os.getpid()}\n")
-os.replace(pid_tmp, state / f"helper-pid-{label}")
+pid_tmp.write_text(
+    f"{os.getpid()} {helper_identity}\n" if helper_identity else f"{os.getpid()}\n"
+)
+os.replace(pid_tmp, helper_pid_file)
 
 signal.signal(signal.SIGTERM, terminate)
 update("start")
@@ -335,8 +574,13 @@ try:
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             lock_file.close()
             # Publish atomically: the parent polls for this file and must never read it empty.
+            detached_identity = process_identity(os.getpid())
             pid_tmp = state / "detached-pid.tmp"
-            pid_tmp.write_text(str(os.getpid()))
+            pid_tmp.write_text(
+                f"{os.getpid()} {detached_identity}\n"
+                if detached_identity
+                else f"{os.getpid()}\n"
+            )
             os.replace(pid_tmp, state / "detached-pid")
             deadline = time.monotonic() + 60.0
             while state.exists() and time.monotonic() < deadline:
@@ -344,6 +588,7 @@ try:
             raise SystemExit(0)
         wait_for_release(60.0)
 finally:
+    helper_pid_file.unlink(missing_ok=True)
     update("end")
 PY
 chmod +x "$TMP/helper.py"
@@ -396,7 +641,7 @@ run_agent_environment_case() {
         "$WRAPPER" -- "$TMP/helper.py" "$state" "$label" barrier 60 2>"$state/wait-$label") &
     fi
     pids+=("$!")
-    BACKGROUND_PIDS+=("$!")
+    track_pid "$!"
   done
 
   hold_first_wave "$state" "$expected_slots" 4 || fail "agent contenders failed admission barrier"
@@ -418,7 +663,7 @@ for label in a b c d; do
   : >"$control_state/wait-$label"
   "$TMP/helper.py" "$control_state" "$label" barrier 60 &
   control_pids+=("$!")
-  BACKGROUND_PIDS+=("$!")
+  track_pid "$!"
 done
 if hold_first_wave "$control_state" 2 4; then
   fail "over-admission control was accepted"
@@ -472,7 +717,7 @@ for label in a b c d; do
       "$WRAPPER" -- "$TMP/helper.py" "$TMP/state" "$label" barrier 60 2>"$TMP/state/wait-$label"
   ) &
   pids+=("$!")
-  BACKGROUND_PIDS+=("$!")
+  track_pid "$!"
 done
 hold_first_wave "$TMP/state" 2 4 || fail "cross-worktree contenders failed admission barrier"
 for pid in "${pids[@]}"; do
@@ -499,14 +744,14 @@ run_queue_case() {
   ORBIT_BUILD_BUDGET_DIR="$TMP/locks-$case_name" ORBIT_BUILD_SLOTS=1 \
     "$WRAPPER" -- "$TMP/helper.py" "$case_state" owner "$owner_mode" 0.25 &
   local owner_pid=$!
-  BACKGROUND_PIDS+=("$owner_pid")
+  track_pid "$owner_pid"
   wait_for "$case_state/started-owner"
   ORBIT_BUILD_BUDGET_DIR="$TMP/locks-$case_name" ORBIT_BUILD_SLOTS=1 \
     _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS="$wait_interval" \
     run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$case_state" queued sleep 0.01 \
     2>"$case_state/queued.err" &
   local queued_pid=$!
-  BACKGROUND_PIDS+=("$queued_pid")
+  track_pid "$queued_pid"
   wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
     "$case_state/queued.err"
   [[ ! -e "$case_state/started-queued" ]] || fail "$case_name queue started before the owner released its slot"
@@ -541,16 +786,18 @@ detached_state="$TMP/detached"
 ORBIT_BUILD_BUDGET_DIR="$TMP/locks-detached" ORBIT_BUILD_SLOTS=1 \
   "$WRAPPER" -- "$TMP/helper.py" "$detached_state" owner detached &
 owner_pid=$!
-BACKGROUND_PIDS+=("$owner_pid")
+track_pid "$owner_pid"
 wait_for "$detached_state/detached-pid"
-detached_pid="$(cat "$detached_state/detached-pid")"
-BACKGROUND_PIDS+=("$detached_pid")
+read -r detached_pid detached_identity <"$detached_state/detached-pid"
+[[ -n "$detached_pid" && -n "$detached_identity" ]] \
+  || fail "detached child did not record PID and start identity"
+track_pid "$detached_pid" "$detached_identity"
 ORBIT_BUILD_BUDGET_DIR="$TMP/locks-detached" ORBIT_BUILD_SLOTS=1 \
   _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS=0.05 \
   run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$detached_state" queued sleep 0.01 \
   2>"$TMP/detached-queue.err" &
 queued_pid=$!
-BACKGROUND_PIDS+=("$queued_pid")
+track_pid "$queued_pid"
 # Wait until the queued wrapper reports it is waiting for admission: that
 # proves startup finished, so a missing start marker means it was not admitted.
 wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
@@ -562,8 +809,9 @@ wait "$owner_pid"
 forget_pid "$owner_pid"
 wait "$queued_pid" || fail "a surviving detached child retained the build slot"
 forget_pid "$queued_pid"
-kill -0 "$detached_pid" || fail "detached child exited before the admission assertion"
-kill -TERM "$detached_pid"
+is_owned_process_alive "$detached_pid" "$detached_identity" \
+  || fail "detached child exited before the admission assertion"
+kill_verified_pid "$detached_pid" "$detached_identity" TERM
 forget_pid "$detached_pid"
 
 # Forward cancellation, but keep admission until the command finishes handling it.
@@ -573,10 +821,12 @@ run_termination_delay_case() {
   ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
     "$WRAPPER" -- "$TMP/helper.py" "$termination_state" owner term-delay &
   owner_pid=$!
-  BACKGROUND_PIDS+=("$owner_pid")
+  track_pid "$owner_pid"
   wait_for "$termination_state/started-owner"
-  local helper_pid
-  helper_pid="$(cat "$termination_state/helper-pid-owner")"
+  local helper_pid helper_identity
+  read -r helper_pid helper_identity <"$termination_state/helper-pid-owner"
+  [[ -n "$helper_pid" && -n "$helper_identity" ]] \
+    || fail "termination helper did not record PID and start identity"
   kill -TERM "$owner_pid"
   wait_for "$termination_state/terminating"
   ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
@@ -584,14 +834,18 @@ run_termination_delay_case() {
     run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$termination_state" queued sleep 0.01 \
     2>"$termination_state/queued.err" &
   queued_pid=$!
-  BACKGROUND_PIDS+=("$queued_pid")
+  track_pid "$queued_pid"
   wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
     "$termination_state/queued.err"
   [[ ! -e "$termination_state/started-queued" ]] \
     || fail "cancellation released the slot before the command finished"
   if [[ "$abort_early" == "1" ]]; then
     if [[ -n "${TEST_ABORT_RECORD:-}" ]]; then
-      printf '%s\n%s\n%s\n%s\n' "$owner_pid" "$helper_pid" "$queued_pid" "$TMP" >"$TEST_ABORT_RECORD"
+      printf '%s %s\n%s %s\n%s %s\n%s\n' \
+        "$owner_pid" "$(process_identity "$owner_pid")" \
+        "$helper_pid" "$helper_identity" \
+        "$queued_pid" "$(process_identity "$queued_pid")" \
+        "$TMP" >"$TEST_ABORT_RECORD"
     fi
     fail "simulated assertion failure before release-owner"
   fi
@@ -609,6 +863,19 @@ run_termination_delay_case() {
 if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "cancellation-abort" ]]; then
   run_termination_delay_case "$TMP/termination-abort" "${_TEST_BUILD_BUDGET_LOCKS:?}" 1
   exit 1
+fi
+
+if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "completed-helper-reused-pid" ]]; then
+  mkdir -p "$TMP/reused-state"
+  read -r target_pid target_ident <<<"${_TEST_REUSED_TARGET:?}"
+  # Simulate completed helper, detached, and watch records whose PIDs now match
+  # an unrelated live process (via a different start identity), plus a bare PID.
+  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/helper-pid-completed"
+  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/detached-pid"
+  printf '%s %s\n' "$target_pid" "$target_ident" >"$TMP/reused-state/watch-pid"
+  printf '%s\n' "$target_pid" >"$TMP/reused-state/helper-pid-bare"
+  TEST_COMPLETE=1
+  exit 0
 fi
 
 run_termination_delay_case "$TMP/termination-delay" "$TMP/locks-termination-delay" 0
@@ -631,8 +898,11 @@ while IFS= read -r line; do
   abort_info+=("$line")
 done <"$abort_record"
 [[ "${#abort_info[@]}" -ge 4 ]] || fail "cancellation abort control recorded incomplete metadata"
-for pid in "${abort_info[0]}" "${abort_info[1]}" "${abort_info[2]}"; do
-  if kill -0 "$pid" 2>/dev/null; then
+for entry in "${abort_info[0]}" "${abort_info[1]}" "${abort_info[2]}"; do
+  read -r pid ident <<<"$entry"
+  [[ -n "$pid" && -n "$ident" ]] \
+    || fail "cancellation abort control recorded incomplete identity: '$entry'"
+  if is_owned_process_alive "$pid" "$ident"; then
     fail "surviving cancellation fixture process $pid after early assertion failure"
   fi
 done
@@ -640,6 +910,204 @@ done
 ORBIT_BUILD_BUDGET_DIR="$abort_locks" ORBIT_BUILD_SLOTS=1 \
   run_with_timeout 5 "$WRAPPER" -- true \
   || fail "build slot survived cancellation fixture abort"
+
+# End-to-end check: a completed helper/detached/watch record whose PID matches a
+# live unrelated process with a different start identity must leave that process
+# and its unrelated child completely untouched when cleanup() runs.
+unrelated_pids_file="$TMP/unrelated-pids"
+"$REAL_PYTHON3" -c '
+import os, pathlib, signal, sys
+out = pathlib.Path(sys.argv[1])
+child = os.fork()
+if child == 0:
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.pause()
+    raise SystemExit(0)
+tmp = out.with_suffix(".tmp")
+tmp.write_text(f"{os.getpid()} {child}\n")
+os.replace(tmp, out)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+signal.pause()
+' "$unrelated_pids_file" &
+unrelated_driver_pid=$!
+track_pid "$unrelated_driver_pid"
+wait_for "$unrelated_pids_file"
+read -r unrelated_parent unrelated_child <"$unrelated_pids_file"
+unrelated_parent_ident="$(process_identity "$unrelated_parent")"
+unrelated_child_ident="$(process_identity "$unrelated_child")"
+[[ -n "$unrelated_parent_ident" && -n "$unrelated_child_ident" ]] \
+  || fail "could not read unrelated fixture identities"
+if [[ "$unrelated_parent_ident" == proc:* ]]; then
+  stale_ident="proc:0"
+else
+  stale_ident="ps:Thu Jan 1 00:00:00 1970"
+fi
+_TEST_BUILD_BUDGET_MODE=completed-helper-reused-pid \
+  _TEST_REUSED_TARGET="$unrelated_parent $stale_ident" \
+  run_with_timeout 15 bash "$0" >"$TMP/reused-pid.out" 2>"$TMP/reused-pid.err" \
+  || fail "completed-helper-reused-pid sub-run failed: $(cat "$TMP/reused-pid.err")"
+is_owned_process_alive "$unrelated_parent" "$unrelated_parent_ident" \
+  || fail "cleanup signalled unrelated process $unrelated_parent on reused PID"
+is_owned_process_alive "$unrelated_child" "$unrelated_child_ident" \
+  || fail "cleanup signalled unrelated child $unrelated_child on reused PID"
+kill_verified_pid "$unrelated_child" "$unrelated_child_ident" TERM || true
+kill_verified_pid "$unrelated_parent" "$unrelated_parent_ident" TERM || true
+wait "$unrelated_driver_pid" 2>/dev/null || true
+forget_pid "$unrelated_driver_pid"
+
+# Deterministic probe of the pinned cleanup Python body: verify zero signals for
+# completed records with reused PIDs, bare/unknown identities, and escalation PID
+# reuse, while surviving owned helpers after a wrapper exit are still cleaned up.
+"$REAL_PYTHON3" - "$0" <<'PY' || fail "deterministic cleanup ownership probe failed"
+import pathlib
+import signal
+import sys
+
+source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+cleanup_section = source.split("<<'CLEANUP_PY'", 1)[1].split("\n", 1)[1]
+cleanup_code = cleanup_section.split("\nCLEANUP_PY\n", 1)[0]
+ns = {}
+exec(compile(cleanup_code, sys.argv[1] + ":CLEANUP_PY", "exec"), ns)
+cleanup_records = ns["cleanup_records"]
+
+# 1. Completed helper record with a reused PID and an unrelated child -> 0 signals.
+signals = []
+snap = {
+    4242: ("S", 1, "proc:999"),
+    4243: ("S", 4242, "proc:1000"),
+}
+cleanup_records(
+    ["4242 proc:100"],
+    snapshot_fn=lambda: snap,
+    state_fn=lambda pid: snap.get(pid),
+    kill_fn=lambda pid, sig: signals.append((pid, sig)),
+    sleep_fn=lambda _: None,
+    monotonic_fn=lambda: 0.0,
+)
+assert signals == [], f"reused PID was signalled: {signals}"
+
+# 2. Bare PID, empty identity, or unreadable live state -> 0 signals.
+for bad_record in ("4242", "4242 ", "4242 proc:999"):
+    signals = []
+    state_map = {} if bad_record == "4242 proc:999" else snap
+    cleanup_records(
+        [bad_record],
+        snapshot_fn=lambda: snap,
+        state_fn=lambda pid, m=state_map: m.get(pid),
+        kill_fn=lambda pid, sig: signals.append((pid, sig)),
+        sleep_fn=lambda _: None,
+        monotonic_fn=lambda: 0.0,
+    )
+    assert signals == [], f"unproven identity {bad_record!r} was signalled: {signals}"
+
+# 3. Wrapper exited (reused PID 3000 with unrelated child 3099), while its owned
+#    helper 3001 (reparented to PID 1) and descendant 3002 still hold ownership.
+signals = []
+clock = [0.0]
+snap3 = {
+    3000: ("S", 1, "proc:999"),
+    3099: ("S", 3000, "proc:1000"),
+    3001: ("S", 1, "proc:200"),
+    3002: ("S", 3001, "proc:201"),
+}
+live3 = dict(snap3)
+def kill3(pid, sig):
+    signals.append((pid, sig))
+    if sig == signal.SIGKILL:
+        live3.pop(pid, None)
+def sleep3(dt):
+    clock[0] += dt
+cleanup_records(
+    ["3000 proc:100", "3001 proc:200"],
+    snapshot_fn=lambda: snap3,
+    state_fn=lambda pid: live3.get(pid),
+    kill_fn=kill3,
+    sleep_fn=sleep3,
+    monotonic_fn=lambda: clock[0],
+)
+assert (3000, signal.SIGTERM) not in signals and (3000, signal.SIGKILL) not in signals, signals
+assert (3099, signal.SIGTERM) not in signals and (3099, signal.SIGKILL) not in signals, signals
+assert (3002, signal.SIGTERM) in signals and (3001, signal.SIGTERM) in signals, signals
+assert (3002, signal.SIGKILL) in signals and (3001, signal.SIGKILL) in signals, signals
+
+# 4. Escalation PID reuse and unreadable identity:
+#    - 5000 (owned root) ignores SIGTERM and must be SIGKILLed.
+#    - 5001 (owned child) exits on SIGTERM and its PID is reused by proc:9999 -> NO SIGKILL.
+#    - 6000 (owned root) loses readable identity after SIGTERM -> NO SIGKILL.
+signals = []
+clock = [0.0]
+snap4 = {
+    5000: ("S", 1, "proc:500"),
+    5001: ("S", 5000, "proc:501"),
+    6000: ("S", 1, "proc:600"),
+}
+live4 = dict(snap4)
+def kill4(pid, sig):
+    signals.append((pid, sig))
+    if sig == signal.SIGTERM:
+        if pid == 5001:
+            live4[5001] = ("S", 1, "proc:9999")
+        elif pid == 6000:
+            live4.pop(6000, None)
+    elif sig == signal.SIGKILL:
+        live4.pop(pid, None)
+cleanup_records(
+    ["5000 proc:500", "6000 proc:600"],
+    snapshot_fn=lambda: snap4,
+    state_fn=lambda pid: live4.get(pid),
+    kill_fn=kill4,
+    sleep_fn=sleep3,
+    monotonic_fn=lambda: clock[0],
+)
+assert signals == [
+    (5001, signal.SIGTERM),
+    (5000, signal.SIGTERM),
+    (6000, signal.SIGTERM),
+    (5000, signal.SIGKILL),
+], f"unexpected escalation signals: {signals}"
+
+# 5. Zombie process is treated as already exited (no signals, no grace sleep).
+signals = []
+sleeps = []
+snap5 = {7000: ("Z", 1, "proc:700")}
+cleanup_records(
+    ["7000 proc:700"],
+    snapshot_fn=lambda: snap5,
+    state_fn=lambda pid: snap5.get(pid),
+    kill_fn=lambda pid, sig: signals.append((pid, sig)),
+    sleep_fn=lambda dt: sleeps.append(dt),
+    monotonic_fn=lambda: 0.0,
+)
+assert signals == [] and sleeps == [], (signals, sleeps)
+
+# 6. Escalation race during SIGKILL loop: parent 8000 exits when child 8001 is
+#    SIGKILLed and is immediately reused by proc:8888 -> 8000 receives NO SIGKILL.
+signals = []
+clock = [0.0]
+snap6 = {
+    8000: ("S", 1, "proc:800"),
+    8001: ("S", 8000, "proc:801"),
+}
+live6 = dict(snap6)
+def kill6(pid, sig):
+    signals.append((pid, sig))
+    if sig == signal.SIGKILL and pid == 8001:
+        live6.pop(8001, None)
+        live6[8000] = ("S", 1, "proc:8888")
+cleanup_records(
+    ["8000 proc:800"],
+    snapshot_fn=lambda: snap6,
+    state_fn=lambda pid: live6.get(pid),
+    kill_fn=kill6,
+    sleep_fn=sleep3,
+    monotonic_fn=lambda: clock[0],
+)
+assert signals == [
+    (8001, signal.SIGTERM),
+    (8000, signal.SIGTERM),
+    (8001, signal.SIGKILL),
+], f"unexpected late-escalation signals: {signals}"
+PY
 
 # Check actual signal termination, not just the equivalent shell exit code.
 ORBIT_BUILD_BUDGET_DIR="$TMP/locks-signals" ORBIT_BUILD_SLOTS=1 \
@@ -687,7 +1155,7 @@ mkdir -p "$wait_state"
 ORBIT_BUILD_BUDGET_DIR="$TMP/locks-wait-reporting" ORBIT_BUILD_SLOTS=1 \
   "$WRAPPER" -- "$TMP/helper.py" "$wait_state" owner block 0 &
 owner_pid=$!
-BACKGROUND_PIDS+=("$owner_pid")
+track_pid "$owner_pid"
 wait_for "$wait_state/started-owner"
 wait_interval=0.05
 wait_started="$(python3 -c 'import time; print(time.monotonic())')"
@@ -696,7 +1164,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-wait-reporting" ORBIT_BUILD_SLOTS=1 \
   run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- bash -c 'printf "wrapped stdout\\n"; exit 23' \
   >"$TMP/wait-command.out" 2>"$TMP/wait-command.err" &
 queued_pid=$!
-BACKGROUND_PIDS+=("$queued_pid")
+track_pid "$queued_pid"
 wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
   "$TMP/wait-command.err"
 [[ ! -s "$TMP/wait-command.out" ]] || fail "wait-reporting command ran before the owner released its slot"
@@ -767,7 +1235,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-nested" ORBIT_BUILD_SLOTS=1 ORBIT_CARGO_JOBS=
   CARGO_TARGET_DIR="$TMP/targets/nested" \
   "$WRAPPER" -- "$WRAPPER" -- "$TMP/helper.py" "$TMP/nested" nested block &
 owner_pid=$!
-BACKGROUND_PIDS+=("$owner_pid")
+track_pid "$owner_pid"
 wait_for "$TMP/nested/started-nested"
 grep -Fq 'jobs=5' "$TMP/nested/events" || fail "nested command lost Cargo job limit"
 grep -Fq 'slot=1' "$TMP/nested/events" || fail "nested command lost slot number"
@@ -778,7 +1246,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-nested" ORBIT_BUILD_SLOTS=1 ORBIT_CARGO_JOBS=
   run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$TMP/nested" queued sleep 0.01 \
   2>"$TMP/nested-queued.err" &
 queued_pid=$!
-BACKGROUND_PIDS+=("$queued_pid")
+track_pid "$queued_pid"
 wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
   "$TMP/nested-queued.err"
 [[ ! -e "$TMP/nested/started-queued" ]] || fail "nested command lost its parent's slot"
@@ -1068,7 +1536,31 @@ case "$cmd" in
     ;;
   watch)
     trap 'exit 143' TERM
-    printf '%s\n' "$$" >"${FAKE_WATCH_PID}"
+    "$REAL_PYTHON3" -c '
+import os, subprocess, sys
+pid = int(sys.argv[1])
+path = sys.argv[2]
+identity = None
+try:
+    with open(f"/proc/{pid}/stat", "rb") as handle:
+        fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
+    identity = f"proc:{fields[19]}"
+except (OSError, IndexError):
+    pass
+if identity is None and not os.path.isdir("/proc/self"):
+    env = dict(os.environ, LC_ALL="C", TZ="UTC")
+    done = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)],
+        capture_output=True, text=True, env=env, timeout=5, check=False,
+    )
+    started = " ".join(done.stdout.split())
+    if done.returncode == 0 and started:
+        identity = f"ps:{started}"
+tmp = path + ".tmp"
+with open(tmp, "w") as out:
+    out.write(f"{pid} {identity}\n" if identity else f"{pid}\n")
+os.replace(tmp, path)
+' "$$" "${FAKE_WATCH_PID}"
     commands=()
     while [[ "$#" -gt 0 ]]; do
       if [[ "$1" == "-s" ]]; then
@@ -1143,7 +1635,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-run" ORBIT_BUILD_SLOTS=1 \
   make -s -C "$ROOT" run CARGO="$TMP/fake-make-cargo" BUILD_BUDGET="$WRAPPER" \
   ARGS='alpha beta' >"$TMP/make-run.out" 2>"$TMP/make-run.err" &
 RUN_PID=$!
-BACKGROUND_PIDS+=("$RUN_PID")
+track_pid "$RUN_PID"
 wait_for "$FAKE_RUN_STARTED"
 grep -Eq '^event=invoke cmd=build slot=1 held=1$' "$FAKE_MAKE_LOG" \
   || fail "make run build was not admitted"
@@ -1248,7 +1740,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-watch" ORBIT_BUILD_SLOTS=1 \
   make -s -C "$ROOT" watch CARGO="$TMP/fake-make-cargo" BUILD_BUDGET="$WRAPPER" \
   >"$TMP/make-watch.out" 2>"$TMP/make-watch.err" &
 WATCH_MAKE_PID=$!
-BACKGROUND_PIDS+=("$WATCH_MAKE_PID")
+track_pid "$WATCH_MAKE_PID"
 wait_for "$FAKE_WATCH_DIR/started-check-1"
 # Probe in the background and wait until it reports waiting for admission:
 # that proves startup finished, so still running means the check holds its
@@ -1258,7 +1750,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-watch" ORBIT_BUILD_SLOTS=1 \
   run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- true \
   2>"$TMP/watch-probe.err" &
 probe_pid=$!
-BACKGROUND_PIDS+=("$probe_pid")
+track_pid "$probe_pid"
 wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
   "$TMP/watch-probe.err"
 kill -0 "$probe_pid" 2>/dev/null || fail "watch check iteration did not hold a slot (probe finished while check was running)"
@@ -1281,8 +1773,9 @@ grep -Eq '^event=iteration cmd=check iter=2 slot=1 held=1$' "$FAKE_MAKE_LOG" \
   || fail "second watch check was not admitted"
 grep -Eq '^event=iteration cmd=test iter=2 slot=1 held=1$' "$FAKE_MAKE_LOG" \
   || fail "second watch test was not admitted"
-if [[ -f "$FAKE_WATCH_PID" ]]; then
-  kill "$(cat "$FAKE_WATCH_PID")" 2>/dev/null || true
+if [[ -s "$FAKE_WATCH_PID" ]]; then
+  read -r watch_pid watch_identity <"$FAKE_WATCH_PID"
+  kill_verified_pid "$watch_pid" "$watch_identity" TERM || true
 fi
 kill "$WATCH_MAKE_PID" 2>/dev/null || true
 wait "$WATCH_MAKE_PID" 2>/dev/null || true
@@ -1395,7 +1888,7 @@ ORBIT_BUILD_BUDGET_DIR="$TMP/locks-dev" ORBIT_BUILD_SLOTS=1 \
   make -s -C "$CONSUMER_ROOT" dev CARGO="$TMP/fake-make-cargo" BUILD_BUDGET="$WRAPPER" \
   ARGS='dev-arg1 dev-arg2' >"$TMP/make-dev.out" 2>"$TMP/make-dev.err" &
 DEV_PID=$!
-BACKGROUND_PIDS+=("$DEV_PID")
+track_pid "$DEV_PID"
 wait_for "$FAKE_DEV_STARTED"
 grep -Eq '^event=invoke cmd=build slot=1 held=1$' "$FAKE_MAKE_LOG" \
   || fail "make dev build was not admitted"
