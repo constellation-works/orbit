@@ -673,6 +673,44 @@ class HistorySignalTests(unittest.TestCase):
             self.assertEqual(surface["ratio_total_bytes"], envelope + payload_bytes)
             self.assertEqual(surface["boilerplate_ratio"], round(envelope / (envelope + payload_bytes), 3))
 
+    def test_requires_explicit_canonical_bundle_root_and_measures_it(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        script = ROOT / "scripts/measure-history-signal.py"
+        with tempfile.TemporaryDirectory(dir=scratch) as temp_dir:
+            root = Path(temp_dir)
+            legacy = root / ".orbit/tasks/ORB-00001"
+            legacy.mkdir(parents=True)
+            (legacy / "comments.jsonl").write_text(json.dumps({"body": "legacy", "id": "1"}) + "\n")
+
+            missing = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+            self.assertIn("tasks_root", missing.stderr)
+
+            canonical = root / "home/.orbit/tasks/workspaces/ws_fixture"
+            bundle = canonical / "ORB-00002"
+            bundle.mkdir(parents=True)
+            (bundle / "events.jsonl").write_text(json.dumps({"note": "ok", "type": "created"}) + "\n")
+            (bundle / "comments.jsonl").write_text(json.dumps({"body": "canonical", "id": "2"}) + "\n")
+
+            measured = subprocess.run(
+                [sys.executable, str(script), str(canonical), "--json"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            report = json.loads(measured.stdout)
+            self.assertEqual(report["bundles"], 1)
+            self.assertEqual(report["surfaces"][0]["entries"]["n"], 1)
+            self.assertEqual(report["surfaces"][1]["entries"]["n"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

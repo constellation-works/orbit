@@ -19,9 +19,8 @@ It reports, per surface (`events.jsonl` history rows and `comments.jsonl` rows):
 
 Usage:
 
-    scripts/measure-history-signal.py                     # this repo's .orbit/tasks
-    scripts/measure-history-signal.py path/to/.orbit/tasks
-    scripts/measure-history-signal.py --json              # machine-readable
+    scripts/measure-history-signal.py ~/.orbit/tasks/workspaces/<workspace-id>
+    scripts/measure-history-signal.py ~/.orbit/tasks/workspaces/<workspace-id> --json
 
 Nothing is written and nothing is mutated; it only reads task bundles.
 """
@@ -185,14 +184,11 @@ def render(report: dict, blob_threshold: int) -> str:
 
 
 def main() -> int:
-    repo_root = Path(__file__).resolve().parent.parent
     parser = ArgumentParser(description=__doc__)
     parser.add_argument(
         "tasks_root",
-        nargs="?",
-        default=repo_root / ".orbit" / "tasks",
         type=Path,
-        help="task bundle root (default: this repo's .orbit/tasks)",
+        help="canonical task bundle root (for example ~/.orbit/tasks/workspaces/<workspace-id>)",
     )
     parser.add_argument(
         "--blob-threshold",
@@ -203,7 +199,7 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="emit the raw report as JSON")
     args = parser.parse_args()
 
-    tasks_root: Path = args.tasks_root
+    tasks_root: Path = args.tasks_root.expanduser()
     if not tasks_root.is_dir():
         parser.error(f"no task bundle root at {tasks_root}")
 

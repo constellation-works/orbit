@@ -355,8 +355,8 @@ is not a browser engine or desktop shell.
 | Federated local | Accepting mux adapter | Static resource stays local; data and write tools use the qualified-selector route and existing grants. Native validation remains NOT RUN. |
 | Federated remote | Accepting mux adapter | Destination must advertise the domain contracts; missing ones, stale routes and offline/wrong destinations refuse before dispatch. Real remote/native checks remain NOT RUN. |
 
-Record exact argv separately: `mcp serve`, `mcp serve --mode remote <fixture-host>`
-and `mcp serve --mode federated`. The staged launcher is local only. Prepare other
+Record exact argv separately: `mcp serve --toolset ui,dispatch,routines,pipelines,runs`, `mcp serve --mode remote <fixture-host>`
+and `mcp serve --mode federated`. The staged launcher is local only and uses the same `--toolset ui,dispatch,routines,pipelines,runs` selection without `--operator`. Prepare other
 modes exclusively in separately authorized disposable state. Direct SSH invokes
 `orbit` on the destination PATH; do not replace a production binary for a probe.
 For federation, register hosts only in the fixture's own host file

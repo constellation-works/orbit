@@ -458,14 +458,18 @@ class SourceStyleRules(unittest.TestCase):
 
     def test_fix_without_operands_rewrites_every_tracked_source(self):
         files = {
-            "src/scrambled.rs": SCRAMBLED,
-            "src/nested/scrambled.rs": SCRAMBLED,
+            "src/tracked.rs": SCRAMBLED,
+            "src/nested/untracked.rs": SCRAMBLED,
             "src/notes.txt": SCRAMBLED,
         }
         root = scratch_repo(self, files)
+        run_git(root, "add", "src/tracked.rs")
+        run_git(root, "commit", "-qm", "track one source")
+        self.assertEqual(run_git(root, "ls-files", "--cached", "src/tracked.rs"), "src/tracked.rs")
+        self.assertEqual(run_git(root, "ls-files", "--cached", "src/nested/untracked.rs"), "")
         fix(root)
-        self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
-        self.assertEqual((root / "src/nested/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+        self.assertEqual((root / "src/tracked.rs").read_text(encoding="utf-8"), REGROUPED)
+        self.assertEqual((root / "src/nested/untracked.rs").read_text(encoding="utf-8"), REGROUPED)
         self.assertEqual((root / "src/notes.txt").read_text(encoding="utf-8"), SCRAMBLED)
 
     def test_fix_stops_at_a_missing_path_before_rewriting_anything(self):

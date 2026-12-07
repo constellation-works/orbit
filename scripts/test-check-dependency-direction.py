@@ -3,6 +3,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stderr
+import ast
 import importlib.util
 import io
 import json
@@ -44,9 +45,24 @@ DEFERRED = None
 # or fixture cleanup. The variable lets the deadline regression run a child
 # self-test with a short deadline; leave it unset otherwise.
 RUSTC_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_RUSTC_TIMEOUT_SECONDS"
-RUSTC_COMPILE_TIMEOUT_SECONDS = int(os.environ.get(RUSTC_TIMEOUT_ENV, "60"))
 GUARD_TIMEOUT_ENV = "ORBIT_DEPENDENCY_DIRECTION_GUARD_TIMEOUT_SECONDS"
-GUARD_TIMEOUT_SECONDS = int(os.environ.get(GUARD_TIMEOUT_ENV, "120"))
+
+
+def parse_timeout_seconds(env_name, default):
+    raw = os.environ.get(env_name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise ValueError(f"{env_name} must be a positive integer, got {raw!r}") from error
+    if value <= 0:
+        raise ValueError(f"{env_name} must be a positive integer, got {raw!r}")
+    return value
+
+
+RUSTC_COMPILE_TIMEOUT_SECONDS = parse_timeout_seconds(RUSTC_TIMEOUT_ENV, 60)
+GUARD_TIMEOUT_SECONDS = parse_timeout_seconds(GUARD_TIMEOUT_ENV, 120)
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
 
@@ -298,11 +314,10 @@ class RelativeImportTests(unittest.TestCase):
             "lib.rs": source,
             "stored/mod.rs": "pub use crate::assembly::Binding;\n",
         }):
-            compiled = subprocess.run(
-                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                capture_output=True, text=True,
-            )
+            compiled = self.compile_rustc_fixture([
+                "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs"),
+            ])
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -326,11 +341,10 @@ class RelativeImportTests(unittest.TestCase):
             "use crate::assembly::*;\n"
         )
         with self.fixture_files(runtime, {"lib.rs": source, "stored/mod.rs": turbofish}):
-            compiled = subprocess.run(
-                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                capture_output=True, text=True,
-            )
+            compiled = self.compile_rustc_fixture([
+                "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs"),
+            ])
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
             self.assertEqual(result.stderr, "", result.stderr)
@@ -365,11 +379,10 @@ class RelativeImportTests(unittest.TestCase):
             "lib.rs": source,
             "stored/mod.rs": "pub use crate::build_runtime;\n",
         }):
-            compiled = subprocess.run(
-                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                capture_output=True, text=True,
-            )
+            compiled = self.compile_rustc_fixture([
+                "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs"),
+            ])
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
             self.assertEqual(result.stderr, "", result.stderr)
@@ -392,16 +405,41 @@ class RelativeImportTests(unittest.TestCase):
                             "lib.rs": source,
                             "stored/mod.rs": "pub use crate::foundation::Value;\n",
                         }):
-                            compiled = subprocess.run(
-                                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                                 "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                                capture_output=True, text=True,
-                            )
+                            compiled = self.compile_rustc_fixture([
+                                "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                                "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs"),
+                            ])
                             self.assertEqual(compiled.returncode, 0, compiled.stderr)
                             result = self.run_guard()
                             self.assertEqual(result.returncode, int(module == "builder"), result.stdout + result.stderr)
                             if module == "builder":
                                 self.assertIn("stored/mod.rs:1", result.stdout)
+
+    def compile_rustc_fixture(self, args, label="rustc fixture compile"):
+        """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
+        command = ["rustc", *args]
+        with subprocess.Popen(
+            ["rustc", *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=RUSTC_COMPILE_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    stdout, stderr = process.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    stdout, stderr = process.communicate(timeout=2)
+                self.fail(
+                    f"{label} timed out after "
+                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
+                    f"stdout={stdout!r} stderr={stderr!r}"
+                )
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     def check_runtime_macro_scope(self, source, rejected):
         runtime = self.root / "crates/orbit-runtime/src"
@@ -409,21 +447,10 @@ class RelativeImportTests(unittest.TestCase):
             "lib.rs": source,
             "stored/mod.rs": "pub use crate::foundation::Value;\n",
         }):
-            try:
-                compiled = subprocess.run(
-                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                     "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                    capture_output=True, text=True,
-                    timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
-                )
-            except subprocess.TimeoutExpired as error:
-                # subprocess.run kills and reaps the child before raising, so
-                # the fixture cleanup below still runs.
-                self.fail(
-                    "rustc fixture compile timed out after "
-                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
-                    f"stdout={error.stdout!r} stderr={error.stderr!r}"
-                )
+            compiled = self.compile_rustc_fixture([
+                "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs"),
+            ])
             self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
             self.assertEqual(result.stderr, "", result.stderr)
@@ -911,11 +938,11 @@ class RelativeImportTests(unittest.TestCase):
             "lib.rs": source,
             "stored/mod.rs": "pub use crate::assembly::build;\n",
         }):
-            for flags in ((), ("--test",)):
-                compiled = subprocess.run(
-                    ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+            for mode, flags in (("production", ()), ("test", ("--test",))):
+                compiled = self.compile_rustc_fixture(
+                    ["--edition=2024", "--crate-type=lib", "--emit=metadata",
                      *flags, "-o", str(self.root / "runtime.rmeta"), str(runtime / "lib.rs")],
-                    capture_output=True, text=True,
+                    label=f"rustc fixture compile ({mode})",
                 )
                 self.assertEqual(compiled.returncode, 0, compiled.stderr)
             result = self.run_guard()
@@ -979,20 +1006,11 @@ class RelativeImportTests(unittest.TestCase):
                 (crate / relative).parent.mkdir(parents=True, exist_ok=True)
                 (crate / relative).write_text(source)
             for mode, flags in (("production", ()), ("test", ("--test",))):
-                try:
-                    compiled = subprocess.run(
-                        ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
-                         *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
-                        capture_output=True, text=True, timeout=RUSTC_COMPILE_TIMEOUT_SECONDS,
-                    )
-                except subprocess.TimeoutExpired as error:
-                    # subprocess.run kills and reaps the child before raising, so
-                    # the scratch directory cleanup still runs.
-                    self.fail(
-                        f"runtime fixture compile ({mode}) timed out after "
-                        f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
-                        f"stdout={error.stdout!r} stderr={error.stderr!r}"
-                    )
+                compiled = self.compile_rustc_fixture(
+                    ["--edition=2024", "--crate-type=lib", "--emit=metadata",
+                     *flags, "-o", str(crate / "runtime.rmeta"), str(crate / "lib.rs")],
+                    label=f"runtime fixture compile ({mode})",
+                )
                 self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     def test_runtime_always_active_module_keeps_base_path_beside_builder_alias(self):
@@ -1111,52 +1129,114 @@ class RelativeImportTests(unittest.TestCase):
                 self.check_runtime_macro_scope(source, rejected=True)
 
     def test_runtime_fixture_compile_deadline_holds_through_the_cli(self):
-        # An ordinary fixture case, run through this script's CLI with its default
-        # compiler launch, fails with a mode-specific diagnostic and removes its
-        # scratch directory when that mode's rustc stalls [ORB-33041]. The fault
-        # is a fake `rustc` on the child's PATH and a short child-only deadline,
-        # so it cannot reach cases running concurrently here. Dropping a mode's
-        # deadline lets the fake finish its stall and fail without the diagnostic.
-        case = "test_runtime_always_active_module_keeps_base_path_beside_builder_alias"
-        self.assertTrue(hasattr(RelativeImportTests, case), case)
+        # Every rustc-launching fixture case (both bounded modes and every
+        # direct launch) shares the named compiler deadline, cleans up scratch
+        # directories and process groups on timeout, and rejects a missing or
+        # non-positive deadline through the CLI.
+        script = Path(__file__).resolve()
+        tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
+        direct_rustc_launchers = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef):
+                for call in ast.walk(node):
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute):
+                        if (
+                            isinstance(call.func.value, ast.Name)
+                            and call.func.value.id == "subprocess"
+                            and call.func.attr in {"run", "Popen", "call", "check_call", "check_output"}
+                        ):
+                            for sub in ast.walk(call):
+                                if isinstance(sub, ast.Constant) and sub.value == "rustc":
+                                    direct_rustc_launchers.append(node.name)
+        self.assertEqual(
+            direct_rustc_launchers,
+            ["compile_rustc_fixture"],
+            f"unexpected bare rustc launchers: {direct_rustc_launchers}",
+        )
+
+        for bad_deadline in ("", "0", "-1", "missing"):
+            with self.subTest(bad_deadline=bad_deadline):
+                result = subprocess.run(
+                    [sys.executable, str(script), "RelativeImportTests.test_runtime_item_macro_root_alias"],
+                    env=dict(self.env, **{RUSTC_TIMEOUT_ENV: bad_deadline}),
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"{RUSTC_TIMEOUT_ENV} must be a positive integer", result.stderr)
+
         fake_bin = self.root / "fake-bin"
         fake_bin.mkdir()
         fake = fake_bin / "rustc"
         fake.write_text(
             f"#!{sys.executable}\n"
-            "import os, sys, time\n"
+            "import os, subprocess, sys, time\n"
             "mode = 'test' if '--test' in sys.argv else 'production'\n"
-            "out = sys.argv[sys.argv.index('-o') + 1]\n"
+            "out_flag = '-o' if '-o' in sys.argv else '--out-dir'\n"
+            "out = sys.argv[sys.argv.index(out_flag) + 1]\n"
+            "out_dir = out if out_flag == '--out-dir' else os.path.dirname(out)\n"
             "with open(os.environ['FAKE_RUSTC_LOG'], 'a') as log:\n"
-            "    log.write(f'{mode} {os.path.dirname(out)}\\n')\n"
-            "if mode == os.environ['FAKE_RUSTC_STALL']:\n"
-            "    time.sleep(5)\n"
+            "    log.write(f'{mode} {out_dir}\\n')\n"
+            "if mode == os.environ['FAKE_RUSTC_STALL'] or os.environ['FAKE_RUSTC_STALL'] == 'all':\n"
+            "    sleeper = subprocess.Popen(['sleep', '30'])\n"
+            "    with open(os.environ['FAKE_RUSTC_PIDS'], 'a') as pids:\n"
+            "        pids.write(f'{os.getpid()} {sleeper.pid}\\n')\n"
+            "    sleeper.wait()\n"
             "    sys.exit(1)\n"
         )
         fake.chmod(0o755)
         deadline = 1
-        for stalled, seen in (("production", ["production"]), ("test", ["production", "test"])):
-            with self.subTest(stalled=stalled):
-                log = self.root / f"fake-rustc-{stalled}.log"
-                env = dict(
-                    self.env,
-                    PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
-                    FAKE_RUSTC_LOG=str(log),
-                    FAKE_RUSTC_STALL=stalled,
-                    **{RUSTC_TIMEOUT_ENV: str(deadline)},
-                )
-                result = subprocess.run(
-                    [sys.executable, str(Path(__file__).resolve()), f"RelativeImportTests.{case}"],
-                    env=env, capture_output=True, text=True, timeout=120,
-                )
+        cases = [
+            ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias", "production",
+             ["production"], f"runtime fixture compile (production) timed out after {deadline}s"),
+            ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias", "test",
+             ["production", "test"], f"runtime fixture compile (test) timed out after {deadline}s"),
+            ("test_runtime_cfg_attr_disabled_stringifier_keeps_forwarder", "all",
+             ["production"] * 3, f"rustc fixture compile timed out after {deadline}s"),
+            ("test_runtime_builder_value_alias_does_not_shadow_module_path", "all",
+             ["production"], f"rustc fixture compile timed out after {deadline}s"),
+            ("test_runtime_cfg_disabled_same_named_module_keeps_builder_alias_chain", "all",
+             ["production"], f"rustc fixture compile timed out after {deadline}s"),
+            ("test_runtime_item_macro_root_alias", "all",
+             ["production"] * 8, f"rustc fixture compile timed out after {deadline}s"),
+            ("test_runtime_test_only_same_named_module_keeps_builder_alias", "test",
+             ["production", "test"], f"rustc fixture compile (test) timed out after {deadline}s"),
+            ("test_parent_import_visibility_respects_lexical_scopes", "all",
+             ["production"] * 3, f"rustc fixture compile timed out after {deadline}s"),
+        ]
+
+        def run_cli_case(index, entry):
+            case, stalled, seen, expected_diag = entry
+            self.assertTrue(hasattr(RelativeImportTests, case), case)
+            log = self.root / f"fake-rustc-{index}.log"
+            pids_file = self.root / f"fake-rustc-{index}.pids"
+            env = dict(
+                self.env,
+                PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
+                FAKE_RUSTC_LOG=str(log),
+                FAKE_RUSTC_PIDS=str(pids_file),
+                FAKE_RUSTC_STALL=stalled,
+                **{RUSTC_TIMEOUT_ENV: str(deadline)},
+            )
+            result = subprocess.run(
+                [sys.executable, str(script), f"RelativeImportTests.{case}"],
+                env=env, capture_output=True, text=True, timeout=120,
+            )
+            return case, stalled, seen, expected_diag, log, pids_file, result
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(lambda pair: run_cli_case(*pair), enumerate(cases)))
+
+        for case, stalled, seen, expected_diag, log, pids_file, result in outcomes:
+            with self.subTest(case=case, stalled=stalled):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(
-                    f"runtime fixture compile ({stalled}) timed out after {deadline}s",
-                    result.stderr)
+                self.assertIn(expected_diag, result.stderr)
                 launches = [line.split(" ", 1) for line in log.read_text().splitlines()]
                 self.assertEqual([mode for mode, _ in launches], seen)
                 self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
                                 launches)
+                for pid in map(int, pids_file.read_text().split()):
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(pid, 0)
 
     def test_guard_deadline_holds_through_the_cli(self):
         case = "test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing"
@@ -1922,10 +2002,10 @@ class RelativeImportTests(unittest.TestCase):
             with self.subTest(source=source):
                 fixture = self.root / "fixture.rs"
                 fixture.write_text(prelude + source)
-                compiled = subprocess.run(
-                    ["rustc", "--edition", "2024", "--crate-type", "lib",
-                     "--out-dir", str(self.root), str(fixture)],
-                    capture_output=True, text=True, check=False)
+                compiled = self.compile_rustc_fixture([
+                    "--edition", "2024", "--crate-type", "lib",
+                    "--out-dir", str(self.root), str(fixture),
+                ])
                 self.assertEqual(compiled.returncode, 0, compiled.stderr)
                 self.check_files({"app/review/probe.rs": source},
                                  rejected=False, base=core)

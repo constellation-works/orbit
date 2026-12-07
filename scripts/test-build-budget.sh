@@ -73,6 +73,8 @@ done
 cleanup() {
   local status=$?
   local pid
+  local extra_pids=()
+  local pid_file
 
   # Bash 3.2 can report success after a nounset error inside a function.
   # Cleanup must not turn an incomplete assertion run into a passing gate.
@@ -80,10 +82,100 @@ cleanup() {
     status=1
   fi
 
+  if [[ -d "$TMP" ]]; then
+    while IFS= read -r -d '' pid_file; do
+      if [[ -s "$pid_file" ]]; then
+        extra_pids+=("$(cat "$pid_file" 2>/dev/null || true)")
+      fi
+    done < <(find "$TMP" -maxdepth 3 \( -name 'detached-pid' -o -name 'helper-pid-*' -o -name 'watch-pid' \) -print0 2>/dev/null || true)
+  fi
+
+  local all_pids=()
   if ((${#BACKGROUND_PIDS[@]})); then
-    for pid in "${BACKGROUND_PIDS[@]}"; do
-      kill "$pid" 2>/dev/null || true
-    done
+    all_pids+=("${BACKGROUND_PIDS[@]}")
+  fi
+  if ((${#extra_pids[@]})); then
+    all_pids+=("${extra_pids[@]}")
+  fi
+
+  if ((${#all_pids[@]})); then
+    "$REAL_PYTHON3" - "${all_pids[@]}" <<'PY' 2>/dev/null || true
+import os
+import signal
+import subprocess
+import sys
+import time
+
+roots = []
+for raw in sys.argv[1:]:
+    try:
+        pid = int(raw.strip())
+    except ValueError:
+        continue
+    if pid > 1:
+        roots.append(pid)
+
+if not roots:
+    raise SystemExit(0)
+
+# Snapshot parent->children before signalling so orphaned grandchildren cannot
+# hide behind PID 1 reparenting after a parent exits.
+children = {}
+try:
+    ps = subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True, check=False)
+    for line in ps.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+except OSError:
+    pass
+
+targets = []
+seen = set()
+stack = list(roots)
+while stack:
+    pid = stack.pop()
+    if pid in seen or pid <= 1:
+        continue
+    seen.add(pid)
+    targets.append(pid)
+    stack.extend(children.get(pid, ()))
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+for pid in reversed(targets):
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+
+deadline = time.monotonic() + 2.0
+remaining = [pid for pid in targets if alive(pid)]
+while remaining and time.monotonic() < deadline:
+    time.sleep(0.02)
+    remaining = [pid for pid in remaining if alive(pid)]
+
+for pid in reversed(remaining):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+kill_deadline = time.monotonic() + 2.0
+while remaining and time.monotonic() < kill_deadline:
+    time.sleep(0.02)
+    remaining = [pid for pid in remaining if alive(pid)]
+PY
+    if ((${#BACKGROUND_PIDS[@]})); then
+      for pid in "${BACKGROUND_PIDS[@]}"; do
+        wait "$pid" 2>/dev/null || true
+      done
+    fi
   fi
   rm -rf "$TMP"
   exit "$status"
@@ -191,37 +283,49 @@ def update(event):
         fcntl.flock(lock_file, fcntl.LOCK_UN)
 
 
+def wait_for_release(wait_seconds):
+    deadline = time.monotonic() + wait_seconds
+    while (
+        not (state / "release-owner").exists()
+        and state.exists()
+        and time.monotonic() < deadline
+    ):
+        time.sleep(0.02)
+
+
 def terminate(_signal, _frame):
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
     if mode == "term-delay":
         (state / "terminating").touch()
-        while not (state / "release-owner").exists():
-            time.sleep(0.02)
+        wait_for_release(duration if duration > 0 else 30.0)
     raise SystemExit(143)
 
+
+pid_tmp = state / f"helper-pid-{label}.tmp"
+pid_tmp.write_text(f"{os.getpid()}\n")
+os.replace(pid_tmp, state / f"helper-pid-{label}")
 
 signal.signal(signal.SIGTERM, terminate)
 update("start")
 try:
     if mode == "sleep":
         time.sleep(duration)
-    elif mode in {"block", "term-delay"}:
-        while True:
-            time.sleep(1)
+    elif mode == "block":
+        deadline = time.monotonic() + (duration if duration > 0 else 60.0)
+        while state.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    elif mode == "term-delay":
+        deadline = time.monotonic() + (duration if duration > 0 else 60.0)
+        while state.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
     elif mode in {"release-success", "release-fail"}:
-        while not (state / "release-owner").exists():
-            time.sleep(0.02)
+        wait_for_release(60.0)
         if mode == "release-fail":
             raise SystemExit(23)
     elif mode == "barrier":
         # Hold the slot until the driver releases the wave. A removed state directory
         # means the driver has exited, and the deadline bounds any other abort.
-        deadline = time.monotonic() + duration
-        while (
-            not (state / "release-owner").exists()
-            and state.exists()
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.02)
+        wait_for_release(duration)
     elif mode == "fail":
         time.sleep(duration)
         raise SystemExit(23)
@@ -234,10 +338,11 @@ try:
             pid_tmp = state / "detached-pid.tmp"
             pid_tmp.write_text(str(os.getpid()))
             os.replace(pid_tmp, state / "detached-pid")
-            while True:
-                time.sleep(1)
-        while not (state / "release-owner").exists():
-            time.sleep(0.02)
+            deadline = time.monotonic() + 60.0
+            while state.exists() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            raise SystemExit(0)
+        wait_for_release(60.0)
 finally:
     update("end")
 PY
@@ -291,6 +396,7 @@ run_agent_environment_case() {
         "$WRAPPER" -- "$TMP/helper.py" "$state" "$label" barrier 60 2>"$state/wait-$label") &
     fi
     pids+=("$!")
+    BACKGROUND_PIDS+=("$!")
   done
 
   hold_first_wave "$state" "$expected_slots" 4 || fail "agent contenders failed admission barrier"
@@ -298,6 +404,7 @@ run_agent_environment_case() {
   local pid
   for pid in "${pids[@]}"; do
     wait "$pid"
+    forget_pid "$pid"
   done
   [[ "$(cat "$state/max")" == "$expected_slots" ]] \
     || fail "$case_name agent environment admitted $(cat "$state/max") commands, expected $expected_slots"
@@ -311,11 +418,15 @@ for label in a b c d; do
   : >"$control_state/wait-$label"
   "$TMP/helper.py" "$control_state" "$label" barrier 60 &
   control_pids+=("$!")
+  BACKGROUND_PIDS+=("$!")
 done
 if hold_first_wave "$control_state" 2 4; then
   fail "over-admission control was accepted"
 fi
-for pid in "${control_pids[@]}"; do wait "$pid"; done
+for pid in "${control_pids[@]}"; do
+  wait "$pid"
+  forget_pid "$pid"
+done
 
 run_agent_environment_case agent-default 2
 
@@ -361,10 +472,12 @@ for label in a b c d; do
       "$WRAPPER" -- "$TMP/helper.py" "$TMP/state" "$label" barrier 60 2>"$TMP/state/wait-$label"
   ) &
   pids+=("$!")
+  BACKGROUND_PIDS+=("$!")
 done
 hold_first_wave "$TMP/state" 2 4 || fail "cross-worktree contenders failed admission barrier"
 for pid in "${pids[@]}"; do
   wait "$pid"
+  forget_pid "$pid"
 done
 [[ "$(cat "$TMP/state/max")" == "2" ]] || fail "cross-worktree concurrency was not exactly two"
 [[ "$(grep -c '^start ' "$TMP/state/events")" == "4" ]] || fail "not all cross-worktree commands ran"
@@ -454,33 +567,79 @@ kill -TERM "$detached_pid"
 forget_pid "$detached_pid"
 
 # Forward cancellation, but keep admission until the command finishes handling it.
-termination_state="$TMP/termination-delay"
-ORBIT_BUILD_BUDGET_DIR="$TMP/locks-termination-delay" ORBIT_BUILD_SLOTS=1 \
-  "$WRAPPER" -- "$TMP/helper.py" "$termination_state" owner term-delay &
-owner_pid=$!
-BACKGROUND_PIDS+=("$owner_pid")
-wait_for "$termination_state/started-owner"
-kill -TERM "$owner_pid"
-wait_for "$termination_state/terminating"
-ORBIT_BUILD_BUDGET_DIR="$TMP/locks-termination-delay" ORBIT_BUILD_SLOTS=1 \
-  _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS=0.05 \
-  run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$termination_state" queued sleep 0.01 \
-  2>"$termination_state/queued.err" &
-queued_pid=$!
-BACKGROUND_PIDS+=("$queued_pid")
-wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
-  "$termination_state/queued.err"
-[[ ! -e "$termination_state/started-queued" ]] \
-  || fail "cancellation released the slot before the command finished"
-touch "$termination_state/release-owner"
+run_termination_delay_case() {
+  local termination_state="$1" locks_dir="$2" abort_early="${3:-0}"
+  mkdir -p "$termination_state"
+  ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
+    "$WRAPPER" -- "$TMP/helper.py" "$termination_state" owner term-delay &
+  owner_pid=$!
+  BACKGROUND_PIDS+=("$owner_pid")
+  wait_for "$termination_state/started-owner"
+  local helper_pid
+  helper_pid="$(cat "$termination_state/helper-pid-owner")"
+  kill -TERM "$owner_pid"
+  wait_for "$termination_state/terminating"
+  ORBIT_BUILD_BUDGET_DIR="$locks_dir" ORBIT_BUILD_SLOTS=1 \
+    _ORBIT_BUILD_BUDGET_TEST_WAIT_INTERVAL_SECONDS=0.05 \
+    run_with_timeout "$COMMAND_TIMEOUT" "$WRAPPER" -- "$TMP/helper.py" "$termination_state" queued sleep 0.01 \
+    2>"$termination_state/queued.err" &
+  queued_pid=$!
+  BACKGROUND_PIDS+=("$queued_pid")
+  wait_for_match '^build-budget: still waiting for admission \(elapsed [0-9]+\.[0-9]s\)$' \
+    "$termination_state/queued.err"
+  [[ ! -e "$termination_state/started-queued" ]] \
+    || fail "cancellation released the slot before the command finished"
+  if [[ "$abort_early" == "1" ]]; then
+    if [[ -n "${TEST_ABORT_RECORD:-}" ]]; then
+      printf '%s\n%s\n%s\n%s\n' "$owner_pid" "$helper_pid" "$queued_pid" "$TMP" >"$TEST_ABORT_RECORD"
+    fi
+    fail "simulated assertion failure before release-owner"
+  fi
+  touch "$termination_state/release-owner"
+  set +e
+  wait "$owner_pid"
+  owner_status=$?
+  set -e
+  forget_pid "$owner_pid"
+  [[ "$owner_status" == "143" ]] || fail "cancellation lost the command's exit status"
+  wait "$queued_pid" || fail "cancellation did not release admission after the command exited"
+  forget_pid "$queued_pid"
+}
+
+if [[ "${_TEST_BUILD_BUDGET_MODE:-}" == "cancellation-abort" ]]; then
+  run_termination_delay_case "$TMP/termination-abort" "${_TEST_BUILD_BUDGET_LOCKS:?}" 1
+  exit 1
+fi
+
+run_termination_delay_case "$TMP/termination-delay" "$TMP/locks-termination-delay" 0
+
+# An early assertion failure before release-owner must still reap the simulated
+# owner, helper child, and queued waiter within bounded cleanup and free the slot.
+abort_record="$TMP/termination-abort-record"
+abort_locks="$TMP/locks-termination-abort"
 set +e
-wait "$owner_pid"
-owner_status=$?
+_TEST_BUILD_BUDGET_MODE=cancellation-abort _TEST_BUILD_BUDGET_LOCKS="$abort_locks" \
+  TEST_ABORT_RECORD="$abort_record" \
+  run_with_timeout 15 bash "$0" >"$TMP/termination-abort.out" 2>"$TMP/termination-abort.err"
+abort_status=$?
 set -e
-forget_pid "$owner_pid"
-[[ "$owner_status" == "143" ]] || fail "cancellation lost the command's exit status"
-wait "$queued_pid" || fail "cancellation did not release admission after the command exited"
-forget_pid "$queued_pid"
+[[ "$abort_status" == "1" ]] \
+  || fail "cancellation abort control returned $abort_status instead of 1: $(cat "$TMP/termination-abort.err")"
+[[ -s "$abort_record" ]] || fail "cancellation abort control did not record pids"
+abort_info=()
+while IFS= read -r line; do
+  abort_info+=("$line")
+done <"$abort_record"
+[[ "${#abort_info[@]}" -ge 4 ]] || fail "cancellation abort control recorded incomplete metadata"
+for pid in "${abort_info[0]}" "${abort_info[1]}" "${abort_info[2]}"; do
+  if kill -0 "$pid" 2>/dev/null; then
+    fail "surviving cancellation fixture process $pid after early assertion failure"
+  fi
+done
+[[ ! -e "${abort_info[3]}" ]] || fail "cancellation abort control left scratch directory ${abort_info[3]}"
+ORBIT_BUILD_BUDGET_DIR="$abort_locks" ORBIT_BUILD_SLOTS=1 \
+  run_with_timeout 5 "$WRAPPER" -- true \
+  || fail "build slot survived cancellation fixture abort"
 
 # Check actual signal termination, not just the equivalent shell exit code.
 ORBIT_BUILD_BUDGET_DIR="$TMP/locks-signals" ORBIT_BUILD_SLOTS=1 \

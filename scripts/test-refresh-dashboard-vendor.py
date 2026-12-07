@@ -85,6 +85,18 @@ if os.environ.get('VENDOR_TEST_FAIL_PUBLISH'):
             raise OSError(errno.EIO, 'injected publication failure')
         return _real_replace(self, target)
     _PatchedPath.replace = _failing_replace
+if os.environ.get('VENDOR_TEST_FAIL_RESTORE'):
+    import shutil as _shutil
+    _real_copyfile = _shutil.copyfile
+    _refuse_restore = set(os.environ['VENDOR_TEST_FAIL_RESTORE'].split(','))
+    def _failing_copyfile(src, dst, *, follow_symlinks=True):
+        if _PatchedPath(dst).name in _refuse_restore and _PatchedPath(src).parent.name == 'backups':
+            if os.environ.get('VENDOR_TEST_RESTORE_LOG'):
+                with open(os.environ['VENDOR_TEST_RESTORE_LOG'], 'a') as log:
+                    log.write(_PatchedPath(dst).name + '\\n')
+            raise PermissionError(errno.EACCES, 'injected read-only restore refusal', str(dst))
+        return _real_copyfile(src, dst, follow_symlinks=follow_symlinks)
+    _shutil.copyfile = _failing_copyfile
 original = tarfile.TarFile.extractall
 tarfile.TarFile.extraction_filter = staticmethod(lambda member, destination: member)
 def legacy_extractall(self, path='.', members=None, *, numeric_owner=False):
@@ -174,6 +186,42 @@ exec(compile(sys.stdin.read(), '<refresh-dashboard-vendor>', 'exec'))
                 result = self.refresh(extra_env={"VENDOR_TEST_FAIL_PUBLISH": name,
                                                  "VENDOR_TEST_LOCK": self.refreshed_lock()})
                 self.assert_unchanged(result, "publication failed")
+
+    def test_failed_publication_on_readonly_readable_target_rolls_back_earlier_records(self):
+        # A readable destination (e.g. package-lock.json) whose publication and
+        # restoration both refuse writes must be left alone so earlier blobs
+        # and the manifest still roll back cleanly.
+        self.write_tarball()
+        restore_log = self.root / "restore-attempts.log"
+        result = self.refresh(extra_env={
+            "VENDOR_TEST_FAIL_PUBLISH": CHECKER.LOCKFILE_NAME,
+            "VENDOR_TEST_FAIL_RESTORE": CHECKER.LOCKFILE_NAME,
+            "VENDOR_TEST_RESTORE_LOG": str(restore_log),
+            "VENDOR_TEST_LOCK": self.refreshed_lock(),
+        })
+        self.assert_unchanged(result, "publication failed")
+        self.assertFalse(restore_log.exists(), "unchanged destination should not be overwritten on rollback")
+
+    def test_rollback_continues_past_restore_failure_and_reports_inconsistency(self):
+        # If an earlier replaced destination (vendor-manifest.json) fails to
+        # restore, rollback must still restore every remaining prior blob,
+        # leave the unchanged lockfile untouched, and report inconsistency.
+        self.write_tarball()
+        result = self.refresh(extra_env={
+            "VENDOR_TEST_FAIL_PUBLISH": CHECKER.LOCKFILE_NAME,
+            "VENDOR_TEST_FAIL_RESTORE": CHECKER.MANIFEST_NAME,
+            "VENDOR_TEST_LOCK": self.refreshed_lock(),
+        })
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("rollback left inconsistent state", result.stderr)
+        self.assertIn(CHECKER.MANIFEST_NAME, result.stderr)
+        self.assertNotIn("vendor blobs, manifest and lockfile are unchanged", result.stderr)
+        for asset in self.assets:
+            path = self.vendor / asset["path"]
+            self.assertEqual(path.read_bytes(), self.before[path], f"blob {path} was stranded")
+        lock_path = self.package / CHECKER.LOCKFILE_NAME
+        self.assertEqual(lock_path.read_bytes(), self.before[lock_path])
+        self.assertNotEqual(self.manifest.read_bytes(), self.before[self.manifest])
 
     def test_successful_refresh_publishes_the_generated_lockfile(self):
         self.write_tarball()

@@ -555,7 +555,10 @@ write_or_check() {
     return 1
   fi
 
-  cp "$generated" "$target"
+  if ! cp "$generated" "$target"; then
+    echo "error: failed to update $display" >&2
+    return 1
+  fi
   echo "updated $display"
 }
 
