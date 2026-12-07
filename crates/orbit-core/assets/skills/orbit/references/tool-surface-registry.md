@@ -245,8 +245,9 @@ require operator capability; agent sessions are refused. `show`, `list` and
   freezing its definition. It is refused unless `experiments.enabled` is true,
   while 3 experiments are already running, and unless the definition is
   complete: at least two arms with unique names, exactly one control, positive
-  weights, a primary metric, and config overlays only for keys on
-  `experiments.config_keys`.
+  weights, a primary metric, and config values only for keys on
+  `experiments.config_keys` (validated and stored for compatibility, with no
+  per-run effect).
 - `orbit.experiment.reweight` changes a running or paused experiment's arm
   weights, retires arms, or both; each call opens a new segment recorded in the
   event log with weights before and after so tasks stay distinguishable.
