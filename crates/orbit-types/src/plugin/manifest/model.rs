@@ -8,10 +8,13 @@ use super::super::build::PluginBuildSpec;
 use super::PluginWebSection;
 
 pub const MANIFEST_FILE_NAME: &str = "plugin.yaml";
+
 /// The directory a plugin source keeps its plugin in. It is the plugin root:
 /// it holds [`MANIFEST_FILE_NAME`], and it is the only tree installed.
 pub const PLUGIN_DIR_NAME: &str = ".orbit-plugin";
+
 pub const MANIFEST_SCHEMA_VERSION: u32 = 2;
+
 pub const MANIFEST_KIND: &str = "Plugin";
 
 /// Longest `spec.secrets[].name` a manifest may declare.

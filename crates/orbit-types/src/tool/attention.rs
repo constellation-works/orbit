@@ -1,4 +1,5 @@
 //! Public records of the read-only operator attention feed.
+
 mod empty_as_null {
     use serde::{Deserialize, Deserializer, Serializer};
     pub fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
@@ -71,6 +72,7 @@ pub enum AttentionKind {
     /// it has waited an hour and the limit resets more than an hour later.
     ProviderLimitWait,
 }
+
 impl AttentionKind {
     /// Stable wire names, including kinds implemented by later source slices.
     pub const NAMES: &'static [&'static str] = &[
@@ -131,6 +133,7 @@ impl AttentionKind {
         "held_ready",
         "provider_limit_wait",
     ];
+
     /// Stable wire name.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -157,6 +160,7 @@ impl AttentionKind {
         }
     }
 }
+
 /// Severity in increasing order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -170,6 +174,7 @@ pub enum AttentionSeverity {
     /// A condition stops other work.
     Critical,
 }
+
 /// Identity of an in-scope workspace.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionWorkspace {
@@ -185,6 +190,7 @@ pub struct AttentionWorkspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selector: Option<String>,
 }
+
 impl AttentionWorkspace {
     /// A workspace identity without a federated selector.
     pub fn local(id: impl Into<String>, name: impl Into<String>) -> Self {
@@ -194,11 +200,13 @@ impl AttentionWorkspace {
             selector: None,
         }
     }
+
     /// The `{id: null, name: null}` workspace of a host-level item.
     pub fn none() -> Self {
         Self::local("", "")
     }
 }
+
 /// Reachability of one host in a federated response.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionHostStatus {
@@ -209,6 +217,7 @@ pub struct AttentionHostStatus {
     /// `reachable`, `unreachable_destination` or `tool_not_on_this_host`.
     pub reachability: String,
 }
+
 /// One failing or warning default `orbit doctor` workspace check, the local
 /// `host_unhealthy` source.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -223,6 +232,7 @@ pub struct AttentionHealthCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remediation: Option<String>,
 }
+
 /// Host whose authoritative state produced the item.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionHost {
@@ -231,6 +241,7 @@ pub struct AttentionHost {
     /// Configured display name.
     pub name: String,
 }
+
 /// A suggested action; reading a feed never executes it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionNext {
@@ -251,6 +262,7 @@ pub struct AttentionNext {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<AttentionNext>,
 }
+
 impl AttentionNext {
     /// Name a suggestion whose tool is a family operation by the family tool
     /// a caller invokes, with the operation's `action` in its input, here and
@@ -271,6 +283,7 @@ impl AttentionNext {
         }
     }
 }
+
 /// Subject task metadata used by task-scoped filters.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionTask {
@@ -287,6 +300,7 @@ pub struct AttentionTask {
     /// Task title.
     pub title: String,
 }
+
 /// One currently actionable source condition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionItem {
@@ -322,6 +336,7 @@ pub struct AttentionItem {
     /// Material-state digest, excluding elapsed time.
     pub fingerprint: String,
 }
+
 /// Why a source could not supply complete candidates.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionDegraded {
@@ -338,6 +353,7 @@ pub struct AttentionDegraded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
 }
+
 /// Delta cursor disposition; unusable tokens always restart the full list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -371,6 +387,7 @@ pub struct AttentionCounts {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchanged: Option<usize>,
 }
+
 /// A stateless continuation token and its disposition.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionCursor {
@@ -382,6 +399,7 @@ pub struct AttentionCursor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
 }
+
 /// Public response of the local attention operation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AttentionEnvelope {

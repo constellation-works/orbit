@@ -9,10 +9,14 @@ use super::tool_allowlist::ActivityToolPolicyMode;
 pub const AUDIT_ENVELOPE_SCHEMA_VERSION: u32 = 1;
 
 pub const V2_EVENT_TYPE_FS_CALL_DENIED: &str = "fs.call.denied";
+
 pub const V2_EVENT_TYPE_TOOL_DENIED: &str = "tool.denied";
+
 pub const V2_EVENT_TYPE_STEP_DENIED: &str = "step.denied";
+
 /// Event type of one script step attempt (`script_execution` body).
 pub const V2_EVENT_TYPE_SCRIPT_EXECUTION: &str = "script.execution";
+
 pub const V2_DENIAL_EVENT_TYPES: &[&str] = &[
     V2_EVENT_TYPE_FS_CALL_DENIED,
     V2_EVENT_TYPE_TOOL_DENIED,

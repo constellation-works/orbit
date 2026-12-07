@@ -17,6 +17,7 @@ use crate::workflow::{
 
 /// History event the final-recovery applier records its decision on.
 pub const FINAL_RECOVERY_DECIDED_EVENT: &str = "final_recovery_decided";
+
 /// History event an operator's task-pilot admission decision is recorded on
 /// when no typed hold has its own resolution event.
 pub const PILOT_ADMISSION_DECIDED_EVENT: &str = "pilot_admission_decided";

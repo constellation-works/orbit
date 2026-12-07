@@ -14,6 +14,7 @@ use super::manifest::{PluginManifestError, is_valid_secret_name};
 use super::namespace::is_valid_verb;
 
 pub const TEST_FILE_SCHEMA_VERSION: u32 = 1;
+
 pub const TEST_FILE_KIND: &str = "PluginTest";
 
 /// The `version` every golden-supplied secret is delivered at, so a golden

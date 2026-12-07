@@ -7,6 +7,7 @@ use crate::workflow::AUTO_TASK_TAG_PREFIX;
 /// The work class of a task that reads and reports: it carries
 /// `no-diff-expected`.
 pub const NO_DIFF_WORK_CLASS: &str = "no-diff";
+
 /// The work class of every other task that is not a recurring template.
 pub const CHANGE_WORK_CLASS: &str = "change";
 

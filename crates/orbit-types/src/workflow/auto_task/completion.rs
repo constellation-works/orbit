@@ -18,6 +18,7 @@ use crate::workflow::activity_job::is_valid_script_name;
 
 /// Candidate evidence's and a verdict's `schema_version`.
 pub const AUTO_TASK_EVIDENCE_SCHEMA_VERSION: u32 = 1;
+
 /// The accepted-result history file's `schema_version`.
 pub const AUTO_TASK_ACCEPTED_HISTORY_SCHEMA_VERSION: u32 = 1;
 

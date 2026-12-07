@@ -31,6 +31,7 @@ impl fmt::Display for WorkspaceStatus {
 
 impl FromStr for WorkspaceStatus {
     type Err = String;
+
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "active" => Ok(WorkspaceStatus::Active),

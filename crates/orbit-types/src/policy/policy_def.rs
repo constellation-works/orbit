@@ -8,6 +8,7 @@ use crate::policy::{PolicyError, PolicyTimestamp};
 use crate::resource::validate_resource_name;
 
 pub const DEFAULT_POLICY_NAME: &str = "default";
+
 pub const UNRESTRICTED_FS_PROFILE: &str = "unrestricted";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

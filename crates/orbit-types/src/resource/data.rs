@@ -10,6 +10,7 @@ use crate::workflow::{
 };
 
 pub const EXECUTOR_RESOURCE_SCHEMA_VERSION: u32 = 2;
+
 pub const POLICY_RESOURCE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -35,6 +36,7 @@ impl std::fmt::Display for ResourceKind {
 
 impl std::str::FromStr for ResourceKind {
     type Err = String;
+
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "job" | "jobs" => Ok(ResourceKind::Job),
@@ -217,6 +219,7 @@ impl ExecutorResourceSpec {
 }
 
 pub type PolicyResource = ResourceEnvelope<PolicyResourceSpec>;
+
 pub type ExecutorResource = ResourceEnvelope<ExecutorResourceSpec>;
 
 pub fn validate_resource_name(name: &str) -> Result<(), ResourceError> {

@@ -4,6 +4,7 @@ mod error;
 mod publication;
 mod registry;
 mod worktree;
+
 pub use error::WorkspaceError;
 pub use publication::{
     DEFAULT_PUBLICATION_BRANCH, WorkspacePublicationBinding, canonicalize_publication_branch,

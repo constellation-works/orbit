@@ -13,6 +13,7 @@ use crate::identity::is_valid_friction_id;
 
 /// Task history event recording that resolving one named target is unfinished.
 pub const RESOLVES_SIDE_EFFECT_PENDING_EVENT: &str = "resolves_side_effect_pending";
+
 /// First-line prefix of every resolves side-effect history note.
 pub const RESOLVES_TARGET_NOTE_PREFIX: &str = "target=";
 

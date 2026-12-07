@@ -6,16 +6,19 @@ use super::options::DecisionAnswer;
 
 /// Answer id that writes the grant a script grant request asks for.
 pub const SCRIPT_GRANT_GRANT: &str = "grant";
+
 /// Answer id that refuses a script grant request.
 pub const SCRIPT_GRANT_REJECT: &str = "reject";
 
 /// Answer id that applies a resident grant request.
 pub const RESIDENT_AUTHORITY_GRANT: &str = "grant";
+
 /// Answer id that refuses a resident grant request.
 pub const RESIDENT_AUTHORITY_REJECT: &str = "reject";
 
 /// Answer id that confirms a model answer.
 pub const MODEL_ANSWER_CONFIRM: &str = "confirm";
+
 /// Answer id that vetoes a model answer.
 pub const MODEL_ANSWER_VETO: &str = "veto";
 
