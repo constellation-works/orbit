@@ -128,10 +128,10 @@ fn published_lists_cover_initialized_defaults_and_owner_pinned_routines() {
             "published defaults must match initialization [ORB-17809]: {}",
             references.display()
         );
-        let host_page = references.join("multi-host.md");
+        let host_page = references.join("multi-host-operations.md");
         assert_eq!(
             catalog_names(
-                &std::fs::read_to_string(&host_page).expect("multi-host reference"),
+                &std::fs::read_to_string(&host_page).expect("multi-host operations reference"),
                 "Scheduling and claims"
             ),
             pinned_routines,

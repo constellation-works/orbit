@@ -651,7 +651,7 @@ existing records in the replica's local workspace partition; the owner's
 records are untouched even when IDs collide. New reports, reopening, and actual
 re-homing still require owner authority. No owner connection or store migration
 is needed to close local legacy reports. See
-[friction lifecycle](../../crates/orbit-core/assets/skills/orbit/references/friction.md#closing-legacy-records-on-a-replica)
+[friction lifecycle](../../crates/orbit-core/assets/skills/orbit/references/friction-lifecycle.md#closing-legacy-records-on-a-replica)
 for tool inputs and audit behavior.
 
 ### 3. Transfer remaining tasks from evidence, not by copying the store

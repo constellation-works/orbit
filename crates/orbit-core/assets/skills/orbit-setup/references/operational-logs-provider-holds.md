@@ -41,16 +41,19 @@ refusal hold stay excluded on every machine. A claimed run another host's
 provider refused releases its claim the same way; the owner records the hold
 from its own crews.
 
-Until release, the drain gives the task to a non-excluded crew: its own crew
-or pool, then other enabled members of its purpose or type pool, its
-complexity pool, then the workspace default. Exception: under the default
-`workflow.provider_limit_explicit_crews = wait`, a usage-limit hold on the
-task's explicit crew (`crew_source` `explicit`, or a legacy pin) waits in the
-backlog until release; under `pool` it draws from its complexity pool, then
-the workspace default. The draw source names the hold. With no crew left,
-`orbit run readiness` reports `reason: "provider_backoff"` and the release
-time. A run with an explicit crew input ignores the hold. The hold ends at
-release or any later status change; do not move the task to lift it.
+Until release, the drain gives the task to a non-excluded crew: its own crew or
+pool, then other enabled members of its purpose or type pool, its complexity
+pool, then the workspace default.
+
+Exception: under the default `workflow.provider_limit_explicit_crews = wait`, a
+usage-limit hold on the task's explicit crew (`crew_source` `explicit`, or a
+legacy pin) waits in the backlog until release; under `pool` it draws from its
+complexity pool, then the workspace default. The draw source names the hold.
+
+With no crew left, `orbit run readiness` reports `reason: "provider_backoff"`
+and the release time. A run with an explicit crew input ignores the hold. The
+hold ends at release or any later status change; do not move the task to lift
+it.
 
 A held run commits the candidate on its branch and pushes it to the candidate
 ref on the origin (no branch or pull request); the next run resumes it, so
@@ -69,28 +72,34 @@ and settle orphaned pull claims; `--no-reconcile` reads stored records only.
 
 `orbit run show` names the marker (with `account=<crew>` for a crew account),
 diagnostic code, and `held` or `failed`. `orbit task show` keeps the task in
-`backlog` under a `provider_failure_hold` history event naming class,
-provider, excluded crews, release time and run. `orbit run readiness`
-reports `reason: "provider_backoff"` with that run, class, excluded crews and
-release time; eligibility commands never clear it. Check `orbit run readiness --help`, `orbit run show --help` and
-`orbit task show --help` on the host before scripting the output.
+`backlog` under a `provider_failure_hold` history event naming class, provider,
+excluded crews, release time and run.
+
+`orbit run readiness` reports `reason: "provider_backoff"` with that run, class,
+excluded crews and release time; eligibility commands never clear it. Check
+`orbit run readiness --help`, `orbit run show --help` and `orbit task show
+--help` on the host before scripting the output.
 
 Two lookalikes. An unavailability host outage is recorded for this host only:
 until its backoff lapses the local drain draws no task onto that crew, and
-moving the held task through another status does not lift it. Sign the
-provider in again there; tasks draw the crew once it lapses. A provider
-usage-budget wait reports `reason: "provider_limit"` with a
-`Provider limits:` line naming each gated window, its gate deadline (`until`),
-and skipped crews; `orbit doctor` warns on the provider's `provider-limits` row.
+moving the held task through another status does not lift it. Sign the provider
+in again there; tasks draw the crew once it lapses.
+
+A provider usage-budget wait reports `reason: "provider_limit"` with a `Provider
+limits:` line naming each gated window, its gate deadline (`until`), and skipped
+crews; `orbit doctor` warns on the provider's `provider-limits` row.
+
 Nothing failed: admission retries the crews after the gate deadline (at the
 calculated spend expiry for a ledger budget reading, at the provider reset or
-lifetime for an exhausted reading, or at the earlier of reset/lifetime
-and six hours after observation for a stored non-exhausted reading so a run refreshes
+lifetime for an exhausted reading, or at the earlier of reset/lifetime and six
+hours after observation for a stored non-exhausted reading so a run refreshes
 usage, without claiming the account has already reset). Ledger readings are
-recomputed on each read and are not subject to the six-hour cap. A stored non-exhausted
-reading stays visible (with `gated` false) until its reset or lifetime, and
-stops steering weekly usage pressure at that same six-hour deadline (leaving
-pressure neutral when no other qualifying weekly window applies).
+recomputed on each read and are not subject to the six-hour cap.
+
+A stored non-exhausted reading stays visible (with `gated` false) until its
+reset or lifetime, and stops steering weekly usage pressure at that same
+six-hour deadline (leaving pressure neutral when no other qualifying weekly
+window applies).
 
 Thresholds and budgets: [configuration-settings-workflow.md](configuration-settings-workflow.md#common-settings).
 When the scheduled task pilot withholds dispatch, its reason names the

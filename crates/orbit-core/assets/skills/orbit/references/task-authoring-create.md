@@ -79,13 +79,14 @@ halves of its input:
   - File the smallest bounded investigation that establishes it
     instead of the full repair, or leave the repair unfiled until the sources
     are readable.
-  - This does not apply to a worker-selected batch inside an
-    already declared bounded footprint: when the brief assigns batch selection
-    to the executing worker and the task already carries the bounded template
-    footprint that brief names as the lock, that declared bound is the verified
-    footprint, and an unread predecessor ledger alone is neither an
-    unestablished footprint nor a reason to file an investigation instead; the
-    worker reconciles inside the kept bound at run time.
+  - This does not apply to a worker-selected batch inside an already declared
+    bounded footprint:
+    - when the brief assigns batch selection to the executing worker and the
+      task already carries the bounded template footprint that brief names as
+      the lock, that declared bound is the verified footprint, and an unread
+      predecessor ledger alone is neither an unestablished footprint nor a
+      reason to file an investigation instead;
+    - the worker reconciles inside the kept bound at run time.
 - **Readable evidence references.** Every run, log, commit, ledger, tag or
   predecessor artifact the description or criteria names must be readable
   through the task record or the lane's granted tools. Quote the failing

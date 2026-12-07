@@ -22,7 +22,7 @@ as its own audited reset.
   by another machine) and points at `orbit auto-task reset <name>` to preview.
   `--force` abandons an executing action, as for `reset`.
 - Deleting a shipped default [below](auto-tasks-catalog-reviews.md#the-18-seeded-definitions)
-  records an opt-out in `.orbit/auto_tasks/.orbit-managed-assets.json`.
+  records an opt-out in `.orbit-managed-assets.json` under `.orbit/auto_tasks/`.
   `orbit workspace init --force` and `orbit workspace sync` leave it absent and
   `orbit doctor` does not report it missing. Use this to drop the code sweeps
   from a repository with no code.
@@ -52,14 +52,17 @@ disable the definition, or use `orbit auto-task toggle <name> off`.
 
 Required tools in a template extend an allowlist activity's baseline; in a
 deny-list activity they cannot override `tool_disallow_list`. `agent_implement`
-refuses to start when the list covers one. `final_recovery`,
-`step_failure_recovery`, `pr_conflict_recovery`, `agent_review_repair`,
-`review_reconciliation_review` and `task_pilot` drop that requirement from the
-requested tools and record a note; the tool stays uncallable. Other activities
-keep the refusal. Required tools never replace the list or bypass runtime
-capability, policy, filesystem, subprocess or authentication checks. Invalid,
-inactive, wildcard or non-agent-facing names fail dispatch before the provider
-starts.
+refuses to start when the list covers one.
+
+`final_recovery`, `step_failure_recovery`, `pr_conflict_recovery`,
+`agent_review_repair`, `review_reconciliation_review` and `task_pilot` drop that
+requirement from the requested tools and record a note; the tool stays
+uncallable. Other activities keep the refusal. Required tools never replace the
+list or bypass runtime capability, policy, filesystem, subprocess or
+authentication checks.
+
+Invalid, inactive, wildcard or non-agent-facing names fail dispatch before the
+provider starts.
 
 The shipped `delivery-code-review` and `friction-curation` defaults require
 `orbit.task.update` to persist their report or maintain task relations;
@@ -73,10 +76,10 @@ over either restriction.
 `orbit.task.artifact` action `put` and `orbit.task.show`, and persists the
 execution summary with `orbit.task.update` only on the owner (a claimed worker
 returns it for owner import), so it does not unconditionally require that tool.
-`path-risk-review` does the same for its creation-grant reauthorization: it
-runs the step when `orbit.task.update` is available and otherwise leaves the
-filed task held for the pilot, so it declares no grant and its placement is
-unchanged.
+
+`path-risk-review` does the same for its creation-grant reauthorization: it runs
+the step when `orbit.task.update` is available and otherwise leaves the filed
+task held for the pilot, so it declares no grant and its placement is unchanged.
 
 Worked example: a template declaring exactly `github.auth.status`,
 `github.run.list`, `github.run.view`, `github.run.logs` and `github.pr.list`

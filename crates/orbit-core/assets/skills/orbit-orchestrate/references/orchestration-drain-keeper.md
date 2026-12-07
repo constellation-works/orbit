@@ -76,7 +76,7 @@ differs from the previous decision's.
 ### Attention items
 
 Both appear only while the keeper is enabled; detail is in
-[attention](../../orbit/references/attention-kinds.md#standing-drain-keeper).
+[attention](../../orbit/references/attention-kinds-hosts.md#standing-drain-keeper).
 
 - **`drain_paused`** (medium): the intent has been `paused` over 12 hours
   while `backlog` or `proposed` work waits. Read `drain_intent` (`by`,

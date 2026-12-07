@@ -17,16 +17,19 @@ selectors, then promote. On 2026-10-10 three such tasks in a live four-slot drai
 were admitted together, all edited the then-shared website stylesheet, and two runs
 were cancelled.
 
-A drain or ship with more than one slot treats such a task (no `context_files`, no
-`no-diff-expected` tag, no operator `readiness-waived` tag, and at least one
-enabled preparation routine) as a whole-tree footprint. It waits
-(`awaiting_footprint`) while an enabled task-pilot routine this host owns would
-still prepare it; after that, or once the pilot left it empty, it starts only
-with no other leaf in flight (`awaiting_exclusive_slot`) and admits no other
-editing work while it runs. A single-slot drain and `orbit run ship <id>`
-admit it as before. A `readiness-waived` task — and any selector-free task while
-no preparation routine is enabled — is admitted like ready work, beside other
-editing work, with no file lock or whole-tree reservation.
+A drain or ship with more than one slot treats such a task (no `context_files`,
+no `no-diff-expected` tag, no operator `readiness-waived` tag, and at least one
+enabled preparation routine) as a whole-tree footprint.
+
+It waits (`awaiting_footprint`) while an enabled task-pilot routine this host
+owns would still prepare it; after that, or once the pilot left it empty, it
+starts only with no other leaf in flight (`awaiting_exclusive_slot`) and admits
+no other editing work while it runs. A single-slot drain and `orbit run ship
+<id>` admit it as before.
+
+A `readiness-waived` task — and any selector-free task while no preparation
+routine is enabled — is admitted like ready work, beside other editing work,
+with no file lock or whole-tree reservation.
 
 Do **not** fill selectors inline. `orbit run task-pilot` audits tasks read-only in
 bounded partitions; its apply step persists only validated selectors.
@@ -39,14 +42,17 @@ orbit run task-pilot <id> --json                # machine-readable dispatch outp
 
 The first pilot runs automatically once per eligible task. Creators may add
 `no-pilot` when footprint, complexity, testable criteria and deduplication are
-settled; readiness still applies and an explicit pilot stays available. The routine
-queues a later pilot only when a certified description or acceptance-criteria edit
-stales the applied assessment of a proposed or backlog task that no live execution
-claim or unresolved failed pilot holds. So does a person's or agent session's
-`context_files` edit when the latest assessment holds a warning or admission hold;
-that edit also releases an unresolved failed pilot. Comments, plan and
-execution-summary updates, the pilot's own selector writes and a run's
-`context_files_widened` records queue nothing.
+settled; readiness still applies and an explicit pilot stays available.
+
+The routine queues a later pilot only when a certified description or
+acceptance-criteria edit stales the applied assessment of a proposed or backlog
+task that no live execution claim or unresolved failed pilot holds. So does a
+person's or agent session's `context_files` edit when the latest assessment
+holds a warning or admission hold; that edit also releases an unresolved failed
+pilot.
+
+Comments, plan and execution-summary updates, the pilot's own selector writes
+and a run's `context_files_widened` records queue nothing.
 
 Other material edits (title, plan, other selector edits) and policy edits never
 queue one through the routine; request it with `orbit task repilot <id>`,

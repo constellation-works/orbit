@@ -34,10 +34,11 @@ from `provider_processes.items`; `provider_processes.truncated` is then `true`.
 Every `orbit_run` show surface serves `execution_progress` from those bounded
 windows. `steps_complete` is `false` when the step-lifecycle prefix (512 rows)
 misses a lifecycle row: `active_step` may then be null although a step is open.
-`complete` is `false` when any window overflowed: older provider children,
-their samples, step positions, or the active step may be missing. Read a null
-`active_step` or a missing child as "no open step/child" only when the
-corresponding completeness signal is `true`.
+`complete` is `false` when any window overflowed: older provider children, their
+samples, step positions, or the active step may be missing.
+
+Read a null `active_step` or a missing child as "no open step/child" only when
+the corresponding completeness signal is `true`.
 
 A `running` run whose open step has no `alive` child signals an abandoned
 wrapper only when `execution_progress.complete` is `true` (and
@@ -49,12 +50,14 @@ complete replay of the trail, which does distinguish those cases.
 
 With `view: "bounded"`, progress and the log page come from a fixed audit
 budget, not a full replay: a prefix of step lifecycle rows, the newest provider
-spawn and completion rows, the newest samples since them, the parents that
-place them in a step, and the requested log page. `audit_metadata` gives
-`rows_read` and its `row_budget`. `logs.total` is still a full store count, so
-pagination stays exact. `audit_metadata.complete` `false` means the history
-outgrew a budget: older children, samples, step positions or the active step
-may be missing, and `provider_processes.truncated` is `true`.
+spawn and completion rows, the newest samples since them, the parents that place
+them in a step, and the requested log page. `audit_metadata` gives `rows_read`
+and its `row_budget`.
+
+`logs.total` is still a full store count, so pagination stays exact.
+`audit_metadata.complete` `false` means the history outgrew a budget: older
+children, samples, step positions or the active step may be missing, and
+`provider_processes.truncated` is `true`.
 
 `execution_progress.complete` and `execution_progress.steps_complete` carry the
 same completeness on the bounded and full `orbit_run` show surfaces; omitting

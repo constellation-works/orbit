@@ -14,7 +14,7 @@ optional component.
 From the request and local evidence, establish the machine/OS, repository,
 existing Orbit executable/version and desired use: task tracking, agent-assisted
 work, unattended delivery or remote access. Ask only what cannot be inferred
-(integration branch, provider, which host owns a shared workspace). Preserve the
+(integration branch, provider, shared-workspace owner). Preserve the
 user's installation method and config.
 
 ## Reference files
@@ -39,7 +39,7 @@ Open a file only when its condition holds; each stands alone.
 | PR, commit and branch templates, PR labels and reviewers, the PR screenshot section | [configuration-pull-requests](references/configuration-pull-requests.md) |
 | Per-tag instruction files, review-skip tag mappings, and per-task pilot notes | [configuration-tags](references/configuration-tags.md) |
 | Completion holds; owner completion policy for distributed-drain handoffs (`review` versus automatic owner landing) | [configuration-completion](references/configuration-completion.md) |
-| Standing-drain keeper (`workflow.standing_drain.*`): what it submits, keys and ranges, enabling or disabling, verifying with `orbit doctor --check standing-drain` | [configuration-standing-drain](references/configuration-standing-drain.md) |
+| Standing-drain keeper (`workflow.standing_drain.*`): keys and ranges, enabling or disabling, verifying with `orbit doctor --check standing-drain` | [configuration-standing-drain](references/configuration-standing-drain.md) |
 | Configure or verify mid-run steering, rollout timing and limits | [configuration-mid-run-steering](references/configuration-mid-run-steering.md) |
 | The fixed bounds of fleet notices, the attention feed, the failing-job warning; host capability labels (`machine.labels`, `requires_labels`, placement waits) | [configuration-fleet](references/configuration-fleet.md) |
 | Experiments: `[experiments]` settings, config overlays, lifecycle, shadow/live modes, readouts; crew comparison | [configuration-experiments](references/configuration-experiments.md) |
@@ -47,7 +47,7 @@ Open a file only when its condition holds; each stands alone.
 | Recovery settings: generated-file conflict recovery, prose-only validation, CI infrastructure reruns | [configuration-recovery](references/configuration-recovery.md) |
 | Crews, human crews (`kind = "human"`), crew selection; every `orbit` command fails to load because a crew name contains `:` (repair the file by hand) | [configuration-crews](references/configuration-crews.md) |
 | Automatic per-draw effort (`<crew>@auto` bands, `workflow.auto_effort.*`): which pools accept it, verifying a resolved effort without dispatching | [configuration-auto-effort](references/configuration-auto-effort.md) |
-| Activity wall-clock timeouts, environment passthrough, filesystem profiles, executor definitions (host OS support, auth probes, inspection tools, shared Cargo-cache grants) | [configuration-execution](references/configuration-execution.md) |
+| Activity wall-clock timeouts, environment passthrough, filesystem profiles, executor definitions (host OS support, auth probes, inspection tools, Cargo-cache grants) | [configuration-execution](references/configuration-execution.md) |
 | Landed-delivery line classes (`workflow.test_paths`, `workflow.non_code_paths`); backfilling with `migrate --backfill-diff-stats` | [configuration-diff-classification](references/configuration-diff-classification.md) |
 | Tune workspace policy from evidence, steps 1–5: base branch, required validation, footprint locks, generated files, light delivery | [workspace-tuning-policy](references/workspace-tuning-policy.md) |
 | Tune crew routing (task types, complexity and purpose pools, draw policy), review layers, analytics and regression fix layers | [workspace-tuning-crews](references/workspace-tuning-crews.md) |
@@ -69,7 +69,7 @@ Open a file only when its condition holds; each stands alone.
 | Prompt-size cost estimates, token usage and unknown cost; delivery profiles and admission diagnostics | [operational-logs-cost](references/operational-logs-cost.md) |
 | A task held after a provider failure: which crews, accounts and hosts it excludes and when it clears | [operational-logs-provider-holds](references/operational-logs-provider-holds.md) |
 | Worker resource containment: a run killed or throttled by a worker limit | [operational-logs-containment](references/operational-logs-containment.md) |
-| Install plugins: `orbit <ns>` commands, dashboard panels, the `.orbit/plugins.yaml` pin file, switching one off in a workspace | [plugins-install](references/plugins-install.md) |
+| Install plugins: `orbit <ns>` commands, dashboard panels, the `plugins.yaml` under `.orbit/` pin file, switching one off in a workspace | [plugins-install](references/plugins-install.md) |
 | Certify a plugin for this Orbit; a plugin that is not serving its tools | [plugins-certify](references/plugins-certify.md) |
 | Plugin permissions, grants and secrets | [plugins-permissions](references/plugins-permissions.md) |
 | Decision channels for plugin answer submission | [plugins-decision-channels](references/plugins-decision-channels.md) |
@@ -79,7 +79,8 @@ Open a file only when its condition holds; each stands alone.
 | Remote dashboard over Tailscale Serve (trusted hosts and logins, public URL, identity boundary, restart and verification) | [remote-access-dashboard](references/remote-access-dashboard.md#dashboard-over-tailscale-serve) |
 | Remote dashboard and switching hosts in the dashboard | [remote-access-dashboard](references/remote-access-dashboard.md) |
 | Dashboard theme: choosing Dark, Light or System, the default, the choice saved in the browser, System following the operating system, verifying the applied theme | [dashboard-theme](references/dashboard-theme.md) |
-| Owner/replica roles, multiple machines, a breaking workspace-layout upgrade across hosts, planned host downtime (`orbit host offline` and `orbit host online`, what the mark changes), a Fleet pull start whose outcome is unknown (run history and acknowledgment before starting again) | [multi-host](references/multi-host.md#uncertain-pull-outcomes) |
+| Owner/replica roles, a Fleet pull start whose outcome is unknown (run history and acknowledgment first) | [multi-host](references/multi-host.md#uncertain-pull-outcomes) |
+| Upgrading a workspace across hosts, planned host downtime (`orbit host offline` and `orbit host online`), scheduling and claims, verifying another host | [multi-host-operations](references/multi-host-operations.md) |
 | Task snapshots: bind a workspace, transfer the source repository, HTTPS credentials, the weekly routine | [publication-bind](references/publication-bind.md) |
 | Publish a task snapshot, inspect one, restore deliberately | [publication-snapshots](references/publication-snapshots.md) |
 | `orbit doctor` repairs and task locks | [maintenance-diagnose](references/maintenance-diagnose.md) |
@@ -88,10 +89,10 @@ Open a file only when its condition holds; each stands alone.
 | Deploy a local build pinned to a source commit; reclaim what deploys leave behind | [maintenance-local-deploys](references/maintenance-local-deploys.md) |
 | Workspace removal or teardown, source-remote rebinding, re-pointing this host at a moved checkout (`workspace rebind --path`) | [maintenance-removal-and-rebind](references/maintenance-removal-and-rebind.md) |
 | Installed skill catalog or user-level skill links (`orbit skill list`, `show`, `doctor`, `link`); a client cannot find a skill | [maintenance-skills](references/maintenance-skills.md) |
-| Retired features and their leftover keys, commands or toolset names, or a removed command, MCP tool name or task input: what to delete, what replaces it, the deadline | [maintenance-retired-features](references/maintenance-retired-features.md) |
+| Retired features and their leftover keys, commands, toolset names, MCP tool names or task inputs: what to delete, what replaces it, the deadline | [maintenance-retired-features](references/maintenance-retired-features.md) |
 | Deprecated keys that are translated, ignored or fixed; verify the cleanup with `orbit doctor` | [maintenance-deprecated-keys](references/maintenance-deprecated-keys.md) |
-| Workspace-agent corpus retirement or old `workflow.agent_corpus` config: what legacy pilot audits still use, how to remove it and verify cleanup | [workspace-agent corpus retirement](references/maintenance-retired-features.md#workspace-agent-corpus) and [deprecated-key cleanup](references/maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) |
-| Store retention, admission receipt storage, audit events, logs, search indexes, what is evidence and must not be edited | [maintenance-storage](references/maintenance-storage.md) |
+| Retired `workflow.agent_corpus` config and its legacy pilot audits: remove it and verify cleanup | [corpus retirement](references/maintenance-retired-features.md#workspace-agent-corpus) and [deprecated-key cleanup](references/maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) |
+| Store retention, admission receipts, audit events, logs, search indexes; what is evidence | [maintenance-storage](references/maintenance-storage.md) |
 | GitHub run-log cache: fixed behavior, retention, access boundary, inspection; no settings | [maintenance-storage](references/maintenance-storage.md#github-run-log-cache) |
 | Operator procedure for mid-run steering | [mid-run steering](../orbit-orchestrate/references/mid-run-steering.md) |
 | Single-owner distributed drain setup or claimed-attempt recovery | [distributed drain setup](../orbit/references/setup/distributed-drain-setup.md) |

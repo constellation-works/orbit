@@ -45,10 +45,11 @@ orbit gc audit --older-than-days 30   # one-off window instead of the configured
 store, consider `retention.runs_days = 30` before enabling the sweep. New config
 writes and command overrides below 30 are refused, because Reliability Pipeline
 echo dedupe and forecast-accuracy limiter shares need 30 days of run state.
+
 Older files with a shorter window load as 30 days with a warning; the file is
-left intact. Persist the correction with `orbit config set retention.runs_days 30`
-(`--global` for the global file). Keep audit retention at 60 unless you have a
-reason.
+left intact. Persist the correction with `orbit config set retention.runs_days
+30` (`--global` for the global file). Keep audit retention at 60 unless you have
+a reason.
 
 `gc audit` prunes the host-wide command audit, this workspace's run audit, and
 run audit of unregistered workspace ids, then removes blobs no remaining audit
@@ -68,22 +69,28 @@ The same pass prunes per-minute run and host resource history
 than 30 days, regardless of the run window, except rows kept at any age: each
 workspace, work class and complexity's newest 200 deliveries, the newest 10,000
 forecasts, and host minutes from the oldest kept forecast onward.
+
 Auto-concurrency profiles and forecast accuracy keep working on those rows;
 older raw samples are lost. Durable lock-denial facts and commit outcomes
 preserve Lock contention and succeeded implement_one durations after pruning;
-upgrade backfills existing evidence before GC. Health Events, Incidents,
-Denials, `orbit audit` and the diagnostics friction view lose raw history past
-the audit cutoff, with no rollups. Task-store Codebase rankings and friction stats keep working. See the [state and backup runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-17-state-and-backup.md)
+upgrade backfills existing evidence before GC.
+
+Health Events, Incidents, Denials, `orbit audit` and the diagnostics friction
+view lose raw history past the audit cutoff, with no rollups. Task-store
+Codebase rankings and friction stats keep working. See the [state and backup
+runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-17-state-and-backup.md)
 for each setting's history boundary.
 
 `gc journal` deletes applied task commit journal rows older than 14 days, for
 this workspace and unregistered workspace ids. Recovery replays only prepared
 and committed rows; an applied row is already published to its task and kept
 only to diagnose recent transitions. Prepared, committed and aborted rows stay,
-as does each task's newest applied row. The window is shorter because the
-journal grows fastest: at about 600 rows of about 80 KB a day, 60 days would
-pass 2.5 GiB. Rows are selected by one read with no write lock, then deleted by
-key in batches. The `store-gc` routine does not run it; apply it yourself.
+as does each task's newest applied row.
+
+The window is shorter because the journal grows fastest: at about 600 rows of
+about 80 KB a day, 60 days would pass 2.5 GiB. Rows are selected by one read
+with no write lock, then deleted by key in batches. The `store-gc` routine does
+not run it; apply it yourself.
 
 Deletes run in batches of 1,000 rows, each its own short write transaction, so
 running workers are not starved. Freed pages stay in the database file; each
@@ -95,9 +102,11 @@ sqlite3 ~/.orbit/orbit.db 'VACUUM;'
 ```
 
 `orbit doctor` reports what audit and run retention could reclaim now
-(`store-retention`), not journal rows. It warns when the store file exceeds
-1 GiB with no store-gc routine enabled, and names the enable command. To run the
-audit and run sweeps daily, enable the seeded `store-gc` routine ([automation-scheduler.md](automation-scheduler.md)).
+(`store-retention`), not journal rows. It warns when the store file exceeds 1
+GiB with no store-gc routine enabled, and names the enable command. To run the
+audit and run sweeps daily, enable the seeded `store-gc` routine
+([automation-scheduler.md](automation-scheduler.md)).
+
 On a replica checkout the same cron routine runs against that host's own store
 without calling the owner; enable it there when this machine is the only place
 those rows live. A delivery- or state-triggered copy stays owner-only.
@@ -116,10 +125,12 @@ orbit doctor admission-receipts --json
 Run it on the owning checkout or through the owner's federated selector; a
 replica refuses owner tools and names the owner. The report has three totals,
 each a count and logical payload bytes: full admission receipts, permanent
-tombstones, and claim-mutation receipts. Logical bytes count UTF-8 JSON payload
-lengths only, excluding row keys, indexes, free pages and write-ahead log state;
-they are not filesystem usage. The inspection refuses while a commit is pending
-recovery; recover first, then re-run.
+tombstones, and claim-mutation receipts.
+
+Logical bytes count UTF-8 JSON payload lengths only, excluding row keys,
+indexes, free pages and write-ahead log state; they are not filesystem usage.
+The inspection refuses while a commit is pending recovery; recover first, then
+re-run.
 
 Compaction is explicit, never automatic: admission does not scan receipt
 history, so idle payloads accumulate until an operator runs it. Capture the
@@ -132,12 +143,16 @@ orbit doctor admission-receipts --compact
 Under the exclusive admission boundary it first recovers pending commits, then
 replaces eligible full receipts with permanent tombstones, which keep only the
 originating machine identity, request identity and input digest in the same
-persisted encoding as replay. Eligible: idle receipts with no claim, and
-receipts whose claim settled, except failed or revoked claims that kept a pull
-request (their full receipt authorizes later external-merge settlement).
-Unsettled claims (claimed, running, handed-off, repair-pending) keep full
-receipts, as does a receipt whose claim record is missing. Reservation expiry
-and age never count as settlement; there is no age-based tombstone deletion.
+persisted encoding as replay.
+
+Eligible: idle receipts with no claim, and receipts whose claim settled, except
+failed or revoked claims that kept a pull request (their full receipt authorizes
+later external-merge settlement). Unsettled claims (claimed, running,
+handed-off, repair-pending) keep full receipts, as does a receipt whose claim
+record is missing.
+
+Reservation expiry and age never count as settlement; there is no age-based
+tombstone deletion.
 
 Replay stays refused: an exact replay of a tombstoned request reports expiry, a
 changed-input replay reports a mismatch; neither admits. Repeated runs are
@@ -153,11 +168,12 @@ The global JSONL trace at `~/.orbit/state/logs/orbit.jsonl` rotates from
 long-lived processes (`orbit mcp serve`, `orbit sweep`, `orbit web serve`) and
 when the active file exceeds its budget (one `metadata()` check on first write).
 Short-lived commands, including `orbit --help`, neither open the file nor walk
-the log directory. Budgets are fixed in code, not tunable: seven days of
-archives, 500 MiB total, a 100 MiB active-file threshold. The former
-`runtime.log_retention_days`, `runtime.log_max_total_mb` and
-`runtime.log_max_file_mb` keys are ignored (recognised until 2026-12-08);
-delete them from `config.toml`.
+the log directory.
+
+Budgets are fixed in code, not tunable: seven days of archives, 500 MiB total, a
+100 MiB active-file threshold. The former `runtime.log_retention_days`,
+`runtime.log_max_total_mb` and `runtime.log_max_file_mb` keys are ignored
+(recognised until 2026-12-08); delete them from `config.toml`.
 
 ```bash
 orbit log tail -n 120
@@ -173,12 +189,13 @@ For a host-level incident, see
 in byte or line windows (or by step) downloads it once. Its limits are fixed.
 
 - **Location.** `<Orbit data root>/state/github-run-logs/` (`$ORBIT_ROOT` when
-set, else `~/.orbit`), a `0700` directory of `0600` files named
-`<sha256>.log`. Each entry is written to a staging file and renamed into place,
-so a partial download is never read. A sibling lock file serializes publishes
-and removals; a removal deletes only the file it classified, so a concurrent
-fresh entry under the same name survives. An older unredacted directory is never
-read and is removed when the cache next opens or an agent sandbox is prepared.
+  set, else `~/.orbit`), a `0700` directory of `0600` files named
+  `<sha256>.log`. Each entry is written to a staging file and renamed into
+  place, so a partial download is never read.
+  - A sibling lock file serializes publishes and removals; a removal deletes
+    only the file it classified, so a concurrent fresh entry under the same name
+    survives. An older unredacted directory is never read and is removed when
+    the cache next opens or an agent sandbox is prepared.
 
 - **Redacted before storing.** Before any byte reaches disk, staging files
 included, every span the response redactor would rewrite is overwritten with
@@ -188,19 +205,21 @@ completed log, including the one that fills the cache, renders from the masked
 copy, so cold and warm reads match. Only complete logs are stored.
 
 - **Read rules.** Every read first asks the hosting service for the job's or
-run's status under the caller's current credential and checkout; the cache
-serves only when that succeeds and reports completed. Keys use the host and
-repository from the status answer, never the request's repository text or
-placeholders: a job-scoped read keys on run, job and scope; a run-scoped read on
-run, run attempt and scope, so a rerun never serves an earlier attempt; the
-job-log fallback on run and job, not scope, apart from the run-scoped entry for
-the same job. When a run-scoped read prints nothing, is refused as not yet
-complete, or fails on an invalid-zip log archive, and the tool recovers from a
-completed job's own log, that whole-job log is cached too, so another window of
-the job reuses it. The recovery still reports the job and its `job_api_log`
-source through `source` and `source_jobs`. A refused or failed status request
-falls through to the plain read, returning the provider's own error, never a
-cached log. A cache read or write failure is a miss, never a read error.
+  run's status under the caller's current credential and checkout; the cache
+  serves only when that succeeds and reports completed.
+  - Keys use the host and repository from the status answer, never the request's
+    repository text or placeholders: a job-scoped read keys on run, job and
+    scope; a run-scoped read on run, run attempt and scope, so a rerun never
+    serves an earlier attempt; the job-log fallback on run and job, not scope,
+    apart from the run-scoped entry for the same job.
+  - When a run-scoped read prints nothing, is refused as not yet complete, or
+    fails on an invalid-zip log archive, and the tool recovers from a completed
+    job's own log, that whole-job log is cached too, so another window of the
+    job reuses it. The recovery still reports the job and its `job_api_log`
+    source through `source` and `source_jobs`.
+  - A refused or failed status request falls through to the plain read,
+    returning the provider's own error, never a cached log. A cache read or
+    write failure is a miss, never a read error.
 
 - **Never cached.** A job or run not completed, an empty log, a log over the
 8 MiB source read limit, a log with a secret found only across lines, a read

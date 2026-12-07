@@ -3,6 +3,7 @@
 ## Contents
 
 - [Experiments](#experiments)
+- [Operator MCP lifecycle tools](#operator-mcp-lifecycle-tools)
 
 ## Experiments
 
@@ -101,15 +102,17 @@ log. Every tool takes the `workspace` selector described below.
 
 The other operator verbs use the same pattern (`orbit_experiment_create`,
 `_update`, `_clone`, `_start`, `_reweight`, `_assign`, `_conclude`) and the same
-`workspace` rule; their other inputs follow each tool's `tools/list` schema.
+`workspace` rule; their other inputs follow each tool's tools/list schema.
 
 Inspect the state and ordered event log with `orbit_experiment_show` and input
 `{"workspace":"<selector>","id":"<ID-or-name>"}`. Inspect arm outcomes,
 intervals, differences and verdict with `orbit_experiment_readout` and the same
 input; optional `metric` narrows the report while the verdict still uses the
-primary metric and guardrails. List experiments with `orbit_experiment_list`
-and `{"workspace":"<selector>"}`; optional `status` is one of `draft`,
-`running`, `paused`, `concluded` or `abandoned`.
+primary metric and guardrails.
+
+List experiments with `orbit_experiment_list` and `{"workspace":"<selector>"}`;
+optional `status` is one of `draft`, `running`, `paused`, `concluded` or
+`abandoned`.
 
 **Workspace.** Every MCP experiment tool is workspace-scoped. Whether a call
 needs `workspace` depends on the route and the session's binding:
@@ -118,12 +121,12 @@ needs `workspace` depends on the route and the session's binding:
   `orbit mcp init` writes that argument into the entry it generates for a
   workspace. A client can also announce `_meta.orbit.workspace` in its MCP
   `initialize` request to bind that session. If both are present, the announced
-  selector takes precedence over the launch value. Omit `workspace` on a tool
-  call to use the session binding, or pass a `workspace` selector on that call
-  to override it. For example, an initialize request can announce
-  `{"_meta":{"orbit":{"workspace":"ws_default"}}}`; a later
-  `orbit_experiment_list` call with `{"workspace":"ws_override"}` uses
-  `ws_override`.
+  selector takes precedence over the launch value.
+  - Omit `workspace` on a tool call to use the session binding, or pass a
+    `workspace` selector on that call to override it. For example, an initialize
+    request can announce `{"_meta":{"orbit":{"workspace":"ws_default"}}}`; a
+    later `orbit_experiment_list` call with `{"workspace":"ws_override"}` uses
+    `ws_override`.
 - **Local, unbound:** if neither launch nor initialize supplies a workspace,
   pass `workspace` on each call, including `list`, `show` and `readout`. An
   experiment `id` does not select a workspace, because experiment IDs are
@@ -133,24 +136,23 @@ needs `workspace` depends on the route and the session's binding:
   avoids ambiguity.
 - **Federated:** launch is unbound by default. Call `orbit_workspace_list` and
   copy its returned `selector` exactly into each call's `workspace`. The value
-  is host-qualified, as `hm_…/ws_…`; for example,
-  `{"workspace":"hm_…/ws_…"}`. A federated host can use a host-qualified
-  workspace announced in initialize metadata as a runtime fallback when a raw
-  tool request omits `workspace`. The advertised federated schema still
-  requires the explicit selector, so clients should pass the discovered
-  host-qualified value on each call. A bare name, a bare `ws_*` ID or a local
-  path is refused as `unknown_selector`.
+  is host-qualified, as `hm_…/ws_…`; for example, `{"workspace":"hm_…/ws_…"}`. A
+  federated host can use a host-qualified workspace announced in initialize
+  metadata as a runtime fallback when a raw tool request omits `workspace`.
+  - The advertised federated schema still requires the explicit selector, so
+    clients should pass the discovered host-qualified value on each call. A bare
+    name, a bare `ws_*` ID or a local path is refused as `unknown_selector`.
 
 Arm assignments and exclusions are sticky and enrollment stays historical.
 Concluded and abandoned experiments apply no treatment to a fresh admission.
 Already-admitted owner runs and claim receipts keep their captured treatment for
 supported surfaces (instructions, skills, tools, crew), including on resume.
+
 Allowlisted config values remain stored in the capture for compatibility but
-have no per-run effect. For
-a fresh crew admission, an explicit run choice or a later audited task pin wins;
-a force supersedes an older task pin (and wins an exact timestamp tie). A crew
-override suppresses the whole crew-bearing arm and records the intended digest
-and actual crew without rewriting enrollment.
+have no per-run effect. For a fresh crew admission, an explicit run choice or a
+later audited task pin wins; a force supersedes an older task pin (and wins an
+exact timestamp tie). A crew override suppresses the whole crew-bearing arm and
+records the intended digest and actual crew without rewriting enrollment.
 
 Agent sessions may use only the read-only commands; the rest are
 operator-only:
@@ -164,12 +166,13 @@ arm's instructions, skills, tools, and crew. Allowed config values are
 validated and stored in the capture for compatibility but have no per-run
 effect.
 
-Verify with `orbit experiment list [--status <status>]`,
-`orbit experiment show <id-or-name>` (arms and event log) and
-`orbit experiment readout <id-or-name> [--metric <name>]` (per-arm outcomes
-and intervals throughout, computed from recorded assignments and work records;
-verdict `collecting` until the horizon, `withheld` when a sample-ratio or
-treatment-delivery check fails). The dashboard's **Analytics › Experiments**
-page lists experiments with per-arm enrollment and readouts; a slow or failed
-readout holds only the **Result** and **Trust** tabs (own loading or error
-state with a Retry), while the header and **Setup** tab stay available.
+Verify with `orbit experiment list [--status <status>]`, `orbit experiment show
+<id-or-name>` (arms and event log) and `orbit experiment readout <id-or-name>
+[--metric <name>]` (per-arm outcomes and intervals throughout, computed from
+recorded assignments and work records; verdict `collecting` until the horizon,
+`withheld` when a sample-ratio or treatment-delivery check fails).
+
+The dashboard's **Analytics › Experiments** page lists experiments with per-arm
+enrollment and readouts; a slow or failed readout holds only the **Result** and
+**Trust** tabs (own loading or error state with a Retry), while the header and
+**Setup** tab stay available.

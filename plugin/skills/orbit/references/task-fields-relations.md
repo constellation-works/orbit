@@ -7,12 +7,13 @@ Contents:
 ## Behavior-affecting optional fields
 
 - `context_files: ["file:<path>", "dir:<path>", "symbol:<path>#<name>:<kind>"]`
-  — optional selectors used for context-lock serialization. An empty list
-  holds no context lock. A single-slot run, an explicit ship and owner pull
-  admit such a backlog task on the next pass; a drain or ship with more than
-  one slot waits for the task pilot (`awaiting_footprint`), then runs it only
-  alone (`awaiting_exclusive_slot`), unless an operator has tagged the task
-  `readiness-waived` or no preparation routine is enabled.
+  — optional selectors used for context-lock serialization. An empty list holds
+  no context lock.
+  - A single-slot run, an explicit ship and owner pull admit such a backlog task
+    on the next pass; a drain or ship with more than one slot waits for the task
+    pilot (`awaiting_footprint`), then runs it only alone
+    (`awaiting_exclusive_slot`), unless an operator has tagged the task
+    `readiness-waived` or no preparation routine is enabled.
   - Either waiver admits the task like ready work: it holds no
     file lock, reserves no tree and may run beside other editing work. Only an
     operator adds the tag; an agent's write that adds it is refused, and a new
@@ -43,15 +44,16 @@ Contents:
     the operator CLI path, or an agent runs `orbit tool run
     orbit.friction --input '{"action":"update","id":"<id>","status":"resolved"}'` (same
     resolution metadata); a covering task there also counts.
-  - Other types
-    (`produces`, `blocked_by`, `child_of`,
-    `spawned_from`, `regression_from`, `supersedes`, `related_to`) are tracked
-    but inert. Only `produces`/`resolves` accept non-task artifact IDs; `covered_by`
-    also accepts GitHub PR external keys as described in [`task-fields-placement.md`](task-fields-placement.md). The remaining
-    relation types require a task ID. A `blocked_by` entry is the same
-    prerequisite edge a `dependencies` entry writes; send each prerequisite
-    once (see above). A dangling target (unknown in every
-    workspace this host can see) succeeds but emits a `TaskRelationDangling` audit event.
+  - Other types (`produces`, `blocked_by`, `child_of`, `spawned_from`,
+    `regression_from`, `supersedes`, `related_to`) are tracked but inert. Only
+    `produces`/`resolves` accept non-task artifact IDs; `covered_by` also
+    accepts GitHub PR external keys as described in
+    [`task-fields-placement.md`](task-fields-placement.md). The remaining
+    relation types require a task ID.
+    - A `blocked_by` entry is the same prerequisite edge a `dependencies` entry
+      writes; send each prerequisite once (see above). A dangling target
+      (unknown in every workspace this host can see) succeeds but emits a
+      `TaskRelationDangling` audit event.
 - A `regression_from` relation may carry
   `"regression": {"nature": "<nature>", "escape": "<escape>", "severity": "<severity>", "sites": [...]}`
   (`nature` and `escape` required, and `severity` on a new link;

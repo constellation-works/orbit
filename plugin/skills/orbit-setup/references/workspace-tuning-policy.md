@@ -67,13 +67,15 @@ comparison below is relative to this branch, so settle it first.
 ## 2. Required validation: `workflow.required_validation_commands`
 
 The commands every delivered candidate must pass on the host, in order, after
-base synchronization and before push or merge. The first failure stops the
-list and goes to step recovery; a missing tool blocks the task as
+base synchronization and before push or merge. The first failure stops the list
+and goes to step recovery; a missing tool blocks the task as
 `validation_environment`; a failure the base shares is held, not blamed on the
-candidate. Implementers receive the list as `task.final_validation_commands`
-and leave those commands to the pipeline, except any the workspace guide names
-as a pre-handoff check for a diff (such as `make ci-guards`), which they still
-run before handoff.
+candidate.
+
+Implementers receive the list as `task.final_validation_commands` and leave
+those commands to the pipeline, except any the workspace guide names as a
+pre-handoff check for a diff (such as `make ci-guards`), which they still run
+before handoff.
 
 **Decide whether you need it.** An empty list is valid: hosted required checks
 gate merges and red integration-branch CI is repaired by sweep tasks. Add

@@ -16,13 +16,15 @@ readiness, drain, host and delivery policy; a target grants no promotion, dispat
 merge or release authority. Version 2 rejects auto-task targets and their wait
 fields, even null ones.
 
-Use ordinary sequential lists for ordered prerequisites and an explicit `parallel`
-block with `join: { mode: all }` for independent required branches. A job admits at
-most 32 auto-task steps, none inside loops or fan-out bodies. `self.prev` is the
-previous sibling, absent on a first step or independent branch. `steps['id']` reads
-earlier settled steps visible in this branch or after a parallel join, never a
-forward or live sibling branch. Guard optional facts with `has()` where their
-presence is not established.
+Use ordinary sequential lists for ordered prerequisites and an explicit
+`parallel` block with `join: { mode: all }` for independent required branches. A
+job admits at most 32 auto-task steps, none inside loops or fan-out bodies.
+`self.prev` is the previous sibling, absent on a first step or independent
+branch.
+
+`steps['id']` reads earlier settled steps visible in this branch or after a
+parallel join, never a forward or live sibling branch. Guard optional facts with
+`has()` where their presence is not established.
 
 ### Bounded waits and durable parking
 
@@ -78,12 +80,14 @@ The adapter is a script requiring the owner's grant. Inspect its grant status; n
 grant it automatically as a repair.
 
 Orbit validates durable evidence against task/run identity, definition digest,
-source revision and completion time. The granted adapter answers `passed`, `blocked`
-or `unavailable`; only `passed` is accepted, and missing evidence or a missing/stale
-grant is unavailable. A task marked `done`, a successful agent exit, a final message
-or a merged PR cannot replace this receipt. An accepted audit may have no code diff
-or merge. Unresolved release-blocking findings hold the prerequisite; a busy-board
-or nothing-to-release preparation probe is not accepted preparation.
+source revision and completion time. The granted adapter answers `passed`,
+`blocked` or `unavailable`; only `passed` is accepted, and missing evidence or a
+missing/stale grant is unavailable. A task marked `done`, a successful agent
+exit, a final message or a merged PR cannot replace this receipt.
+
+An accepted audit may have no code diff or merge. Unresolved release-blocking
+findings hold the prerequisite; a busy-board or nothing-to-release preparation
+probe is not accepted preparation.
 
 Requiring `release-readiness/v1` pins the configured integration revision at
 admission as `job.source_revision`. Before each later child is admitted, prior

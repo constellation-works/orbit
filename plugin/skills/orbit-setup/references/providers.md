@@ -175,10 +175,11 @@ Install `npm install -g @github/copilot`; verify `copilot --version`. The retire
 `execution.env.pass`. Preserve `COPILOT_HOME`/`XDG_CACHE_HOME` when customized.
 
 Writes cover `COPILOT_HOME` (else `~/.copilot`) and `$XDG_CACHE_HOME/copilot`
-(else `~/.cache/copilot`); macOS reads
-`~/Library/Keychains`, with no `~/.config/gh` grant. Copilot has a native MCP
-client (`~/.copilot/mcp-config.json`); Orbit init has no Copilot target, so
-configure the client explicitly or use its shell and `orbit tool run`.
+(else `~/.cache/copilot`); macOS reads `~/Library/Keychains`, with no
+`~/.config/gh` grant. Copilot has a native MCP client
+(`~/.copilot/mcp-config.json`); Orbit init has no Copilot target, so configure
+the client explicitly or use its shell and `orbit tool run`.
+
 `Error: Authentication failed` can mean missing Copilot entitlement; a
 `session.warning` with `warningType: "policy"` can mean org-disabled third-party
 MCP. Check login/entitlement or ask the org admin to fix policy.
@@ -195,7 +196,7 @@ reads the keychain.
 Version-dependent alternative key auth needs the CLI's Gemini model-provider
 setting plus allowing `GEMINI_API_KEY`; see its
 [authentication instructions](https://antigravity.google/docs/install?tab=cli).
-Native MCP uses `orbit mcp init --antigravity` (`.agents/mcp_config.json`, or
+Native MCP uses `orbit mcp init --antigravity` (`mcp_config.json` under `.agents/`, or
 `~/.gemini/config/mcp_config.json` at home scope). `authentication required`
 means finish login on that host.
 

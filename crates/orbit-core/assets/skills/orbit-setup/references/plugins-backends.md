@@ -11,7 +11,7 @@
 | `backend.type` | How Orbit runs it |
 |---|---|
 | `exec` | One process per call: `{"schema_version":1,"tool":…,"input":…,"context":{…}}` on stdin, `{"ok":true,"output":…}` or `{"ok":false,"error":{…}}` on stdout. Non-zero exit, non-JSON stdout, or output failing `output_schema` is a tool error, never a partial result. |
-| `mcp` | A shipped stdio MCP server, spawned once per caller context per runtime process (another workspace or allowed-tools intersection gets its own child). Its `tools/list` must match the manifest or startup is refused, naming the tool; each `<ns>.<verb>` is proxied as `tools/call`. A crashed or unresponsive server is a tool error within `backend.timeout_ms`; the next call respawns it. |
+| `mcp` | A shipped stdio MCP server, spawned once per caller context per runtime process (another workspace or allowed-tools intersection gets its own child). Its tools/list must match the manifest or startup is refused, naming the tool; each `<ns>.<verb>` is proxied as tools/call. A crashed or unresponsive server is a tool error within `backend.timeout_ms`; the next call respawns it. |
 
 ## Python backends with dependencies
 

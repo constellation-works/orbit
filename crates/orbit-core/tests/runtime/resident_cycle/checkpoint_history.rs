@@ -1017,9 +1017,9 @@ fn resident_cycle_activity_distinguishes_quota_held_continuation_from_source_rep
 
 #[test]
 fn resident_quota_continuation_guidance_matches_in_shipped_references() {
-    let core = include_str!("../../../assets/skills/orbit/references/resident-cycle-act.md");
+    let core = include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md");
     let plugin =
-        include_str!("../../../../../plugin/skills/orbit/references/resident-cycle-act.md");
+        include_str!("../../../../../plugin/skills/orbit/references/resident-cycle-authority.md");
     let site =
         include_str!("../../../../../website/src/content/docs/reference/resident-mandates.md");
     assert_eq!(core, plugin, "the plugin copy must match the shipped copy");

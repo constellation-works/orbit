@@ -1,4 +1,16 @@
 # CLI command details
+## Contents
+
+- [Lock reservations](#lock-reservations)
+- [Automation explain](#automation-explain)
+- [Agent scorecards](#agent-scorecards)
+- [CI failures](#ci-failures)
+- [Codebase analytics](#codebase-analytics)
+- [Lock contention](#lock-contention)
+- [Run job](#run-job)
+- [Run ship](#run-ship)
+- [Plugins](#plugins)
+
 Details for the corresponding Orbit CLI commands.
 
 ## Lock reservations
@@ -28,13 +40,14 @@ caller trusted to clear it. From a plain shell, set `ORBIT_OPERATOR=1`.
 ## Automation explain
 
 Explain reads the task store, the drain's eligibility view, open runs and the
-condition's stored state, and writes nothing. A task-scope condition is matched against
-an aggregate sample of tasks selected by its status or tag prefilter, capped at 200 per
-explain. `--subject` separately evaluates the requested task's clause tree; that task
-may be outside the aggregate sample or the prefilter. Tracking shows arm states and
-holds, any stall, recent fires with their upstream chain, and `self`.
-job:<name> shows a job's auto-task steps as checked at load, with each named auto-task
-resolved; it evaluates no wait.
+condition's stored state, and writes nothing. A task-scope condition is matched
+against an aggregate sample of tasks selected by its status or tag prefilter,
+capped at 200 per explain. `--subject` separately evaluates the requested task's
+clause tree; that task may be outside the aggregate sample or the prefilter.
+
+Tracking shows arm states and holds, any stall, recent fires with their upstream
+chain, and `self`. job:<name> shows a job's auto-task steps as checked at load,
+with each named auto-task resolved; it evaluates no wait.
 
 Examples:
   orbit automation explain release-prep
@@ -139,7 +152,8 @@ Examples:
 A plugin source keeps its plugin in a `.orbit-plugin/` directory holding
 `plugin.yaml`; that directory is the plugin root and the only tree installed.
 Plugins install once per machine under the Orbit global root. A checkout only
-pins them in `.orbit/plugins.yaml`, per-checkout state that git ignores with the
+pins them in `plugins.yaml` under `.orbit/`, per-checkout state that git ignores with the
 rest of `.orbit/`; a plugin tree is never vendored into a checkout.
+
 Golden input and output strings may use {{workspace}} and {{plugin_root}};
 expect.error.code matches a backend's structured error code.

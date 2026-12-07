@@ -20,6 +20,7 @@ Without `--concurrency`, the ceiling is the live local drain's, including an
 `run_input` while the drain keeps its submitted value). With no live local
 drain, a live pull drain supplies it likewise (`pull_run_control` or
 `pull_run_input`) and text adds a `Leaf ceiling:` line naming the pull run.
+
 Otherwise it is 5 (`default`). An explicit `--concurrency` is `requested` and
 wins over both. `capacity.max_active_leaf_runs` and `capacity.free_slots` use
 that ceiling, so a follower pull drain submitted at 3 is not measured against 5.
@@ -34,23 +35,27 @@ free slots. Without it the live drain's restriction applies
 
 A drain started while others are live is listed as `Queued drain:` with its
 completion, ceiling, crews and window. It waits only when the drain job's
-`max_active_runs` is already filled by earlier pending or running drains; with
-a free slot its launcher starts it (`slot_free`). A reported `blocking_run_id`
-is an earlier drain the scheduler holds it behind: `live_predecessor` when that
-drain's owner is alive, else `unknown_liveness` with the ID still named.
-`stalled_launcher` means its own launcher stopped; `unknown_liveness` with no
-ID means the launcher is unclaimed or the ceiling could not be read. `Unset
-env:` names the `execution.env.pass` variables its start lacked, and any Claude
-crew in its window without a worker credential is named. JSON:
+`max_active_runs` is already filled by earlier pending or running drains; with a
+free slot its launcher starts it (`slot_free`).
+
+A reported `blocking_run_id` is an earlier drain the scheduler holds it behind:
+`live_predecessor` when that drain's owner is alive, else `unknown_liveness`
+with the ID still named. `stalled_launcher` means its own launcher stopped;
+`unknown_liveness` with no ID means the launcher is unclaimed or the ceiling
+could not be read.
+
+`Unset env:` names the `execution.env.pass` variables its start lacked, and any
+Claude crew in its window without a worker credential is named. JSON:
 `capacity.queued_drains`.
 
 A scheduled host shutdown or reboot is named with its mode. Within the fixed
 180-minute hold, tasks report `host_shutdown_scheduled` and new unattended
 admissions hold; running workers are untouched. A later schedule is reported
-while admissions continue. Pull drains show the hold as
-`Pull drain requests held:`. Report the time and configured window, then wait or
-follow an explicit operator instruction; never cancel the schedule or override
-the hold automatically. See
+while admissions continue. Pull drains show the hold as `Pull drain requests
+held:`.
+
+Report the time and configured window, then wait or follow an explicit operator
+instruction; never cancel the schedule or override the hold automatically. See
 [authorization.md](authorization.md#keep-authorized-work-moving).
 
 Under sustained host resource pressure (`[workflow.resource_throttle]`), held
@@ -71,20 +76,27 @@ sustained disk I/O stall (`io full`, from `/proc/pressure/io`) is a held
 resource; hosts without it are not gated.
 
 A `Provider limits:` line names each currently gated provider usage window, its
-gate deadline (`until`), and the crews admission skips until that deadline. For
-an exhausted reading, `until` is the provider reset (or backoff/window lifetime
-without one); for a stored non-exhausted reading, the gate deadline—and its
-effect on weekly usage pressure—is the earlier of that lifetime and six hours
-after `observed_at`, so admission retries a crew after that deadline to refresh
-usage without claiming the provider account has already reset. A ledger budget reading is recomputed on each read and gates until its calculated spend expiry, even when non-exhausted; the six-hour cap does not apply. A task with
-every crew skipped reports `provider_limit` with that gate deadline in `detail`.
+gate deadline (`until`), and the crews admission skips until that deadline.
+
+For an exhausted reading, `until` is the provider reset (or backoff/window
+lifetime without one); for a stored non-exhausted reading, the gate deadline—and
+its effect on weekly usage pressure—is the earlier of that lifetime and six
+hours after `observed_at`, so admission retries a crew after that deadline to
+refresh usage without claiming the provider account has already reset.
+
+A ledger budget reading is recomputed on each read and gates until its
+calculated spend expiry, even when non-exhausted; the six-hour cap does not
+apply. A task with every crew skipped reports `provider_limit` with that gate
+deadline in `detail`.
+
 JSON keeps every live reading in `provider_limits` until its reset or window
 lifetime (`provider`, `account`, `scope`, `window`, `used_percent`, `exhausted`,
 `resets_at`, `source`, `observed_at`, `age_seconds`, `stale`, `gating`,
-`partial`, `threshold`, `gated`, `until` and `crews`): once the six-hour gate
-deadline passes on a stored non-exhausted reading, `gated` becomes `false`, `until`
-reverts to the reading's reset/lifetime while it remains visible, and a stale
-weekly reading with no other qualifying window leaves pressure neutral (`1`).
+`partial`, `threshold`, `gated`, `until` and `crews`):
+- once the six-hour gate deadline passes on a stored non-exhausted reading,
+  `gated` becomes `false`, `until` reverts to the reading's reset/lifetime while
+  it remains visible, and a stale weekly reading with no other qualifying window
+  leaves pressure neutral (`1`).
 
 A task whose frozen delivery batch is within two hours of its deadline sorts
 ahead of same-priority backlog and names the deadline.
@@ -145,9 +157,10 @@ Answers that separate contention from capacity:
   `context_files` and has neither `no-diff-expected` nor an operator
   `readiness-waived` tag, in a run with more than one slot while at least one
   preparation routine is enabled. Holding no file lock, it waits for the task
-  pilot, then for a slot with nothing else in flight; `detail` names the deadline
-  and the fix. With no enabled preparation routine the footprint rule is waived
-  and the task runs beside other editing work.
+  pilot, then for a slot with nothing else in flight; `detail` names the
+  deadline and the fix.
+  - With no enabled preparation routine the footprint rule is waived and the
+    task runs beside other editing work.
 
   - A `conflict_deferred` with `provenance` `unknown_footprint` is blocked by a
     running task with no footprint; `exclusive_reservation`, by such a task

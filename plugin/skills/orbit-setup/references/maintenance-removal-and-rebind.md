@@ -14,40 +14,44 @@ Choose by intent:
   id fixed and leaving every task record, comment, event, artifact, and
   publication binding untouched. The previous name is recorded in
   `retired_names` and continues resolving permanently through CLI and MCP
-  selectors with a forwarding warning. Host routine state (`routine_breakers`,
-  `routine_fires`) and the workspace slug metadata update automatically, and a
-  `workspace.renamed` workspace audit event is recorded.
-- **Stop tracking, keep data:** `orbit workspace remove <workspace>` removes
-  the workspace and checkout records and the local task-publication binding. It
+  selectors with a forwarding warning.
+  - Host routine state (`routine_breakers`, `routine_fires`) and the workspace
+    slug metadata update automatically, and a `workspace.renamed` workspace
+    audit event is recorded.
+- **Stop tracking, keep data:** `orbit workspace remove <workspace>` removes the
+  workspace and checkout records and the local task-publication binding. It
   keeps the checkout's `.orbit/` directory and task-store partition, including
   task bundles; the publication Git repository is unchanged. It has no
   `--confirm` or `--dry-run`. Require the user's explicit authorization first.
-  To delete that data later, run `teardown` before `remove`: after `remove`,
-  teardown refuses the workspace until `orbit workspace init --name <name>`
-  registers the checkout again under its original workspace name.
+  - To delete that data later, run `teardown` before `remove`: after `remove`,
+    teardown refuses the workspace until `orbit workspace init --name <name>`
+    registers the checkout again under its original workspace name.
 - **Delete Orbit data:** `orbit workspace teardown <workspace> --confirm`
   deletes the task-store partitions bound to that checkout, Orbit-owned skill
   links under `.agents/skills/` and `.claude/skills/`, and its `.orbit/`
   directory, then deregisters the workspace. The source checkout and global
-  Orbit data directory stay. Without `--confirm` it prints the resolved deletion
-  plan and refuses; there is no `--dry-run`. Require the user's explicit
-  authorization and a verified backup or task export first.
-- **Repository moved:** save the current identity with
-  `orbit workspace source-remote show --json`, validate with
-  `orbit workspace source-remote rebind --remote <URL> --dry-run --json`,
-  review, then run `orbit workspace source-remote rebind --remote <URL>` without
-  `--dry-run`, and update the checkout's Git `origin` separately. The URL must
-  be portable; credentials, local paths and remote aliases are refused.
-  Rebinding changes the registered source remote and repository identity and
-  reconciles the task-registry source pairing; equivalent SSH and HTTPS URLs
-  compare equal. Repeat it with the registered URL to repair a pairing left
-  stale by an older Orbit, even when the source reports `unchanged`. It refuses
-  to rewrite an existing publication binding or its lineage and snapshots:
-  record and remove that binding before the move, then use
-  `orbit workspace publication rebind` with a new publication ID and an empty
-  publication branch, and verify with `orbit workspace publication show --json`.
-  Read [Publication](publication-bind.md) and [Multi-host](multi-host.md) before
-  moving state between hosts.
+  Orbit data directory stay.
+  - Without `--confirm` it prints the resolved deletion plan and refuses; there
+    is no `--dry-run`. Require the user's explicit authorization and a verified
+    backup or task export first.
+- **Repository moved:** save the current identity with `orbit workspace
+  source-remote show --json`, validate with `orbit workspace source-remote
+  rebind --remote <URL> --dry-run --json`, review, then run `orbit workspace
+  source-remote rebind --remote <URL>` without `--dry-run`, and update the
+  checkout's Git `origin` separately.
+  - The URL must be portable; credentials, local paths and remote aliases are
+    refused. Rebinding changes the registered source remote and repository
+    identity and reconciles the task-registry source pairing; equivalent SSH and
+    HTTPS URLs compare equal. Repeat it with the registered URL to repair a
+    pairing left stale by an older Orbit, even when the source reports
+    `unchanged`.
+  - It refuses to rewrite an existing publication binding or its lineage and
+    snapshots: record and remove that binding before the move, then use `orbit
+    workspace publication rebind` with a new publication ID and an empty
+    publication branch, and verify with `orbit workspace publication show
+    --json`.
+  - Read [Publication](publication-bind.md) and [Multi-host](multi-host.md)
+    before moving state between hosts.
 - **Checkout directory moved, repository unchanged:**
   `orbit workspace rebind --path <DIR>` re-points this host at it, without
   changing the source remote. See [Rebind a moved checkout](#rebind-a-moved-checkout).

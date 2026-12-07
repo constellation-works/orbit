@@ -4,6 +4,7 @@ Contents:
 
 - [Decision requests](#decision-requests)
 - [Raising a decision](#raising-a-decision)
+- [Resident consensus requests](#resident-consensus-requests)
 - [Plugin-raised requests](#plugin-raised-requests)
 
 ## Decision requests
@@ -44,36 +45,41 @@ retryable refusal: retry the same submission unchanged; it consumes nothing.
 **Digest.** `orbit_decision_digest` takes one `channel`. For every proposed task
 without an open `proposed_approval` request, and every review task without an
 open `review_approval` request, it raises one open request per (task, gate,
-binding), with answers `approve` and `reject` and `raised_by` `digest`. A proposed
-or review task with an open plugin request is skipped: the digest raises no
-approval request for it. A plugin the channel is not bound to is refused
-`channel_not_registered`; an unregistered or revoked channel is refused with
-`channel_not_registered` or `channel_revoked`.
+binding), with answers `approve` and `reject` and `raised_by` `digest`.
+
+A proposed or review task with an open plugin request is skipped: the digest
+raises no approval request for it. A plugin the channel is not bound to is
+refused `channel_not_registered`; an unregistered or revoked channel is refused
+with `channel_not_registered` or `channel_revoked`.
 
 - `proposed_approval` binds to the task's description and acceptance criteria
   plus its proposed status.
 - `review_approval` also binds to the candidate under review.
 - Either request reads `superseded` once its binding stops matching.
 
-The result carries `requests` (the digest), `raised` (what this call raised)
-and `expiring` (every still-open request expiring within 24 hours, except legacy
+The result carries `requests` (the digest), `raised` (what this call raised) and
+`expiring` (every still-open request expiring within 24 hours, except legacy
 `model_answer_review` requests and approval requests on a task with an open
 plugin request). Repeated calls reuse requests for unchanged task bindings,
-while newly eligible tasks can add requests. A task with an open plugin request
-is skipped for approval requests.
-With the decision channel disabled in this workspace, the call raises
-nothing, writes nothing and returns no requests or notice list.
+while newly eligible tasks can add requests.
+
+A task with an open plugin request is skipped for approval requests. With the
+decision channel disabled in this workspace, the call raises nothing, writes
+nothing and returns no requests or notice list.
 
 When enabled, the result can also include `notices`, ordered oldest first
 (notice id breaks ties). Each entry has `id`, `title`, `workspace` (the home
 workspace's `id` and `name`), `linked_task` (or `null`), and `age_seconds`
-(whole seconds since opening). Only readable,
-effective-open `warn` notices in this workspace or globally qualify; operator-
-authored notices and resident status-line notices are excluded. A notice must
-have been open for `notice_after` (60 minutes by default). The list includes
-notices that still stand whether or not the transport has already notified the
-human. The field is omitted when none qualify, when `notice_after` is `off`, or
-when the decision channel is disabled.
+(whole seconds since opening).
+
+Only readable, effective-open `warn` notices in this workspace or globally
+qualify; operator- authored notices and resident status-line notices are
+excluded. A notice must have been open for `notice_after` (60 minutes by
+default). The list includes notices that still stand whether or not the
+transport has already notified the human.
+
+The field is omitted when none qualify, when `notice_after` is `off`, or when
+the decision channel is disabled.
 
 `orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
 requests on held work (or all with `include_closed`), filtered by `gate`,
@@ -83,22 +89,25 @@ expiry and derived effective state (`open`, `answered`, `superseded` or
 
 For past answers, pass `state` (repeatable: `open`, `answered`, `superseded`,
 `expired`), repeatable `gate`, `q` (every term must appear, case-insensitively,
-in the question, topic, answer labels and consequences, note, request id or
-task id) and `projection: "summary"` for one compact row per request (its
-chosen `answer`, `answered_by`, `answered_at`, `has_note` and
-`off_recommendation`, without options or binding). A listing that includes a
-closed state is newest first and returns at most `limit` requests (50 by
-default, 200 at most) from `offset`; `total` counts every match and
-`truncated` says more remain. Read one request in full with action `show`. An
-earlier answer is evidence, never a rule.
+in the question, topic, answer labels and consequences, note, request id or task
+id) and `projection: "summary"` for one compact row per request (its chosen
+`answer`, `answered_by`, `answered_at`, `has_note` and `off_recommendation`,
+without options or binding).
 
-Channel administration (`orbit decision channel register|list|revoke|rotate-key`)
-is operator CLI only (refused from agent envelopes and plugin callbacks):
-`register` generates the channel key, mirrors it to the bound plugin's
-`channel_key` secret; a new channel name starts at key epoch 1. An active name
-cannot be registered again; revoke it first (or use `rotate-key` to replace its
-key). Re-registering a revoked name uses the previous epoch + 1. Registration
-also accepts optional `require_dkim_verification`. `revoke` immediately stops
+A listing that includes a closed state is newest first and returns at most
+`limit` requests (50 by default, 200 at most) from `offset`; `total` counts
+every match and `truncated` says more remain. Read one request in full with
+action `show`. An earlier answer is evidence, never a rule.
+
+Channel administration (`orbit decision channel
+register|list|revoke|rotate-key`) is operator CLI only (refused from agent
+envelopes and plugin callbacks): `register` generates the channel key, mirrors
+it to the bound plugin's `channel_key` secret; a new channel name starts at key
+epoch 1. An active name cannot be registered again; revoke it first (or use
+`rotate-key` to replace its key).
+
+Re-registering a revoked name uses the previous epoch + 1. Registration also
+accepts optional `require_dkim_verification`. `revoke` immediately stops
 verifying outstanding tokens (`channel_revoked`); `rotate-key` generates and
 mirrors a fresh key and bumps the key epoch, invalidating tokens minted under
 prior epochs.
@@ -159,13 +168,15 @@ unblocks into the doc, config or code that owns it, in that task's PR.
 
 ## Resident consensus requests
 
-A seated resident can raise a multiple-choice decision from its live cycle
-with `orbit.decision.raise`, `gate: "consensus_decision"` and its own mandate
-as `task_id`. Use the same question and options as above and include any
-configured decision `tags`. Orbit rejects unknown tags and lists the known
-ones. With several tags the strictest list applies. With none, the decision
-requires leader approval. A no-approval decision records the recommended
-option in the cycle's checkpoint and appears in the resident digest.
+A seated resident can raise a multiple-choice decision from its live cycle with
+`orbit.decision.raise`, `gate: "consensus_decision"` and its own mandate as
+`task_id`. Use the same question and options as above and include any configured
+decision `tags`. Orbit rejects unknown tags and lists the known ones. With
+several tags the strictest list applies.
+
+With none, the decision requires leader approval. A no-approval decision records
+the recommended option in the cycle's checkpoint and appears in the resident
+digest.
 
 Use `orbit.decision.answer` on an addressed request with its `id`, an offered
 `answer` id and `checked` records containing `id` and `confirmed`. Include
@@ -176,21 +187,24 @@ verdict or ballot leaves settlement to the operator.
 A reader adds a tag to an ordinary consensus decision with `answer: "add_tag"`
 and `add_tag` set to a configured tag. Elections take no tags: `add_tag` on an
 election is refused with `consensus_tag_refused` because its quorum route is
-fixed. Include the current term on a leader request. Adding a tag can send an
-ordinary decision to a stricter list. The requester can appeal a peer decline
-of a held call with `answer: "appeal"`. The operator can reopen a peer
-settlement with `orbit decision reverse`.
+fixed.
 
-Any seat can dispute a peer settlement with `answer: "dispute"` and the
-reason as `note`. If the call has not run, the request moves up one list
-(no approval to leader, leader to panel, panel to operator) and its
-settlement is withdrawn. If it ran, the dispute is only recorded for the
-operator. To call a leader election, answer a disputed request with
-`answer: "elect"` and a `note`. A seat can call one election every 6 hours,
-and only one can be open. The election's options are the seats, and every
-other seat casts one ballot with `checked`. A seat cannot vote for itself.
-A seat that reaches the quorum leads under a new term until its shift ends.
-A split or a timeout keeps the current leader.
+Include the current term on a leader request. Adding a tag can send an ordinary
+decision to a stricter list. The requester can appeal a peer decline of a held
+call with `answer: "appeal"`. The operator can reopen a peer settlement with
+`orbit decision reverse`.
+
+Any seat can dispute a peer settlement with `answer: "dispute"` and the reason
+as `note`. If the call has not run, the request moves up one list (no approval
+to leader, leader to panel, panel to operator) and its settlement is withdrawn.
+If it ran, the dispute is only recorded for the operator. To call a leader
+election, answer a disputed request with `answer: "elect"` and a `note`.
+
+A seat can call one election every 6 hours, and only one can be open. The
+election's options are the seats, and every other seat casts one ballot with
+`checked`. A seat cannot vote for itself. A seat that reaches the quorum leads
+under a new term until its shift ends. A split or a timeout keeps the current
+leader.
 
 ## Plugin-raised requests
 
@@ -211,13 +225,14 @@ orbit decision apply-tool list [--json]
 ```
 
 `allow` checks that the installed plugin declares the tool in that shape and
-records the plugin's manifest digest, the operator and the time. A raise for
-a tool that is not allowed, including before any tool has been allowed, is
-refused `caller_not_allowed` and writes nothing. When a plugin upgrade changes
-the manifest digest, the entry is suspended: `list` shows it as `suspended`,
-and raises are refused `plugin_unavailable` until the operator allows the tool
-again. `revoke` takes effect immediately. A workspace preset can never declare
-or grant an allowlist entry.
+records the plugin's manifest digest, the operator and the time. A raise for a
+tool that is not allowed, including before any tool has been allowed, is refused
+`caller_not_allowed` and writes nothing.
+
+When a plugin upgrade changes the manifest digest, the entry is suspended:
+`list` shows it as `suspended`, and raises are refused `plugin_unavailable`
+until the operator allows the tool again. `revoke` takes effect immediately. A
+workspace preset can never declare or grant an allowlist entry.
 
 Send `subject`, `summary`, `answers` and `apply`. Each answer has `id`, `label`
 and `consequence`. Supply two to four unique ids matching
@@ -230,13 +245,14 @@ opaque strings of 1–128 printable characters. The input is a JSON object of
 at most 8 KiB with the top-level key `decision` reserved. Keep credentials
 out of the input because the decision record includes it.
 
-Supply `task_id` for an open task in the callback's workspace or omit it for
-the plugin's `someday` holder task. Coordination writes require the owner host.
-A repeat raise for the same task, plugin, subject and revision reuses the open
-request. A new revision supersedes it. A changed installed manifest digest or
-a closed task also supersedes the request. The workspace holds up to 50 open
-plugin requests, with up to 20 per plugin. To withdraw, send `subject` and
-`withdraw: true`, with the same optional `task_id`.
+Supply `task_id` for an open task in the callback's workspace or omit it for the
+plugin's `someday` holder task. Coordination writes require the owner host. A
+repeat raise for the same task, plugin, subject and revision reuses the open
+request. A new revision supersedes it. A changed installed manifest digest or a
+closed task also supersedes the request.
+
+The workspace holds up to 50 open plugin requests, with up to 20 per plugin. To
+withdraw, send `subject` and `withdraw: true`, with the same optional `task_id`.
 
 Read the request and its `plugin_apply` metadata with `orbit.decision` action
 `list` or `show`. `orbit attention` folds a task-form request onto an
@@ -244,27 +260,30 @@ existing task item when one is present. A standalone item starts at low
 severity. An approve-proposed drain holds the task as `decision_pending`
 while its plugin request is open.
 
-Only a human answers a plugin request, from `orbit decision answer`, a
-dashboard operator session or `orbit.decision.submit`. Precedent and
-automation writers are refused. Answering applies in two steps. First the
-answer is recorded with an `apply` block in state `pending`, and it is
-final. If the plugin is no longer installed and enabled, is turned off in
-this workspace, or its apply tool is revoked or suspended, the answer is
-refused `plugin_unavailable` and nothing is written. On a host that does
-not own the task it is refused `host_not_owner`. Then the apply tool runs
-once, with the operator's authority bounded by the plugin's grants. Its
-input is the pinned `input` plus a reserved `decision` object:
-`request_id`, `answer`, `revision`, `answered_by`, `via` and `note`. The
-plugin re-checks `revision` against its live object. Its writes and its
-audit rows keep the plugin's provenance, plus a `decision` field
-`{request_id, answered_by, via}`, and never the human's label.
+Only a human answers a plugin request, from `orbit decision answer`, a dashboard
+operator session or `orbit.decision.submit`. Precedent and automation writers
+are refused. Answering applies in two steps. First the answer is recorded with
+an `apply` block in state `pending`, and it is final.
 
-The answered request reports `apply_state`: `pending`, `applied`, `failed`
-(with the plugin's own error code as `apply_code`) or `unknown`. `unknown`
-means the call timed out (recorded at once), its process exited before recording an outcome,
-or it stayed pending past the plugin call ceiling plus one minute. The
+If the plugin is no longer installed and enabled, is turned off in this
+workspace, or its apply tool is revoked or suspended, the answer is refused
+`plugin_unavailable` and nothing is written. On a host that does not own the
+task it is refused `host_not_owner`. Then the apply tool runs once, with the
+operator's authority bounded by the plugin's grants.
+
+Its input is the pinned `input` plus a reserved `decision` object: `request_id`,
+`answer`, `revision`, `answered_by`, `via` and `note`. The plugin re-checks
+`revision` against its live object. Its writes and its audit rows keep the
+plugin's provenance, plus a `decision` field `{request_id, answered_by, via}`,
+and never the human's label.
+
+The answered request reports `apply_state`: `pending`, `applied`, `failed` (with
+the plugin's own error code as `apply_code`) or `unknown`. `unknown` means the
+call timed out (recorded at once), its process exited before recording an
+outcome, or it stayed pending past the plugin call ceiling plus one minute. The
 plugin's one-line `summary` output, or its error, is `apply_summary`.
-`show`, `list`, the CLI, the dashboard and the `orbit.decision.submit`
-response carry these fields. Nothing retries a `failed` or `unknown` apply:
-inspect it, and the plugin may raise a fresh request. Older Orbit binaries
-do not list plugin requests in mixed-version fleets.
+
+`show`, `list`, the CLI, the dashboard and the `orbit.decision.submit` response
+carry these fields. Nothing retries a `failed` or `unknown` apply: inspect it,
+and the plugin may raise a fresh request. Older Orbit binaries do not list
+plugin requests in mixed-version fleets.
