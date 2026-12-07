@@ -618,3 +618,27 @@ v102 friction_applicability
 v103 consensus_lease
 + ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        )"]
 
+v104 remove_application_consent
+- ["index","sqlite_autoindex_application_consents_1","application_consents",null]
+- ["table","application_consents","application_consents","CREATE TABLE application_consents (\n            consent_id TEXT PRIMARY KEY,\n            workspace_id TEXT NOT NULL,\n            consent_json TEXT NOT NULL,\n            fingerprint TEXT NOT NULL,\n            revoked INTEGER NOT NULL DEFAULT 0\n        )"]
+
+v105 remove_crew_memory
+- ["index","crew_memory_events_key","crew_memory_events","CREATE INDEX crew_memory_events_key\n                ON crew_memory_events (workspace_id, memory_key, seq)"]
+- ["index","crew_memory_proposals_status","crew_memory_proposals","CREATE INDEX crew_memory_proposals_status\n                ON crew_memory_proposals (workspace_id, status)"]
+- ["index","sqlite_autoindex_crew_memory_proposals_1","crew_memory_proposals",null]
+- ["index","sqlite_autoindex_crew_memory_revisions_1","crew_memory_revisions",null]
+- ["table","crew_memory_events","crew_memory_events","CREATE TABLE crew_memory_events (\n                seq INTEGER PRIMARY KEY AUTOINCREMENT,\n                workspace_id TEXT NOT NULL,\n                memory_key TEXT NOT NULL,\n                at TEXT NOT NULL,\n                action TEXT NOT NULL,\n                actor TEXT NOT NULL,\n                revision INTEGER,\n                detail_json TEXT NOT NULL\n            )"]
+- ["table","crew_memory_proposals","crew_memory_proposals","CREATE TABLE crew_memory_proposals (\n                workspace_id TEXT NOT NULL,\n                id TEXT NOT NULL,\n                proposing_key TEXT NOT NULL,\n                proposing_run_id TEXT,\n                text TEXT NOT NULL,\n                evidence_json TEXT NOT NULL,\n                status TEXT NOT NULL,\n                created_at TEXT NOT NULL,\n                decided_by TEXT,\n                decided_at TEXT,\n                decision_reason TEXT,\n                PRIMARY KEY (workspace_id, id)\n            )"]
+- ["table","crew_memory_revisions","crew_memory_revisions","CREATE TABLE crew_memory_revisions (\n                workspace_id TEXT NOT NULL,\n                memory_key TEXT NOT NULL,\n                revision INTEGER NOT NULL,\n                files_json TEXT NOT NULL,\n                content_digest TEXT NOT NULL,\n                evidence_json TEXT NOT NULL,\n                writer_kind TEXT NOT NULL,\n                writer_actor TEXT NOT NULL,\n                writer_run_id TEXT,\n                writer_crew TEXT,\n                reason TEXT,\n                created_at TEXT NOT NULL,\n                PRIMARY KEY (workspace_id, memory_key, revision)\n            )"]
+- ["trigger","crew_memory_events_no_delete","crew_memory_events","CREATE TRIGGER crew_memory_events_no_delete\n                BEFORE DELETE ON crew_memory_events\n                BEGIN SELECT RAISE(ABORT, 'crew_memory_events is append-only'); END"]
+- ["trigger","crew_memory_events_no_update","crew_memory_events","CREATE TRIGGER crew_memory_events_no_update\n                BEFORE UPDATE ON crew_memory_events\n                BEGIN SELECT RAISE(ABORT, 'crew_memory_events is append-only'); END"]
+- ["trigger","crew_memory_revisions_no_delete","crew_memory_revisions","CREATE TRIGGER crew_memory_revisions_no_delete\n                BEFORE DELETE ON crew_memory_revisions\n                BEGIN SELECT RAISE(ABORT, 'crew_memory_revisions is append-only'); END"]
+- ["trigger","crew_memory_revisions_no_update","crew_memory_revisions","CREATE TRIGGER crew_memory_revisions_no_update\n                BEFORE UPDATE ON crew_memory_revisions\n                BEGIN SELECT RAISE(ABORT, 'crew_memory_revisions is append-only'); END"]
+
+v106 remove_evolution
+- ["index","evolution_active_signature","evolution_records","CREATE UNIQUE INDEX evolution_active_signature ON evolution_records(workspace_id, signature) WHERE state <> 'resolved'"]
+- ["index","sqlite_autoindex_evolution_costs_1","evolution_costs",null]
+- ["index","sqlite_autoindex_evolution_records_1","evolution_records",null]
+- ["table","evolution_costs","evolution_costs","CREATE TABLE evolution_costs (\n        workspace_id TEXT NOT NULL, source_key TEXT NOT NULL, record_id TEXT,\n        event_json TEXT NOT NULL, PRIMARY KEY(workspace_id, source_key))"]
+- ["table","evolution_records","evolution_records","CREATE TABLE evolution_records (\n        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, signature TEXT NOT NULL,\n        state TEXT NOT NULL, record_json TEXT NOT NULL)"]
+

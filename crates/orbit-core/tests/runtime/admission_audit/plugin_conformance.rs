@@ -426,13 +426,28 @@ fn nested_seatbelt_defers_conformance_rows_without_pass_credit() {
         stderr.contains(&sanctioned),
         "the rows defer under the table name the host replay filters on:\n{stdout}\n{stderr}"
     );
+    // The table-level notice above is the replay receipt. Each expected row
+    // must also report its own unavailability: one absent row cannot ride on
+    // the others' notices.
+    let notices: Vec<&str> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim_start)
+        .collect();
     for row in [
         "a_config_templated_write_root_outside_scratch_needs_fs_consent",
         "goldens_supply_fixture_secrets_and_the_host_store_is_never_read",
         "a_workspace_exact_file_grant_passes_conformance_on_a_created_file",
     ] {
+        let unavailable = format!("SKIP: {row}: ");
         assert!(
-            !stderr.contains(&format!("qa-scenario-pass: {row}")),
+            notices.iter().any(|line| line.starts_with(&unavailable)),
+            "the {row} row must report itself unavailable:\n{stdout}\n{stderr}"
+        );
+        assert!(
+            !notices
+                .iter()
+                .any(|line| *line == format!("qa-scenario-pass: {row}")),
             "a deferred row takes no pass credit for {row}:\n{stdout}\n{stderr}"
         );
     }

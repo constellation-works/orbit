@@ -11,8 +11,8 @@ use crate::OrbitRuntime;
 use crate::app::resident;
 use crate::application::contracts::ToolInvocationPort;
 use crate::runtime::tool_exec::{
-    CapabilityEnforcement, RegisteredToolAdmission, check_activity_tool_policy,
-    corrupted_drain_identity, populate_filesystem_policy_context, resolve_task_id_from_context,
+    CapabilityEnforcement, check_activity_tool_policy, corrupted_drain_identity,
+    populate_filesystem_policy_context, resolve_task_id_from_context,
 };
 use crate::runtime::{check_worker_host_input, is_coordination_tool};
 
@@ -112,21 +112,6 @@ impl OrbitRuntime {
         capability_enforcement: CapabilityEnforcement,
     ) -> Result<Value, OrbitError> {
         self.bind_worker_session(&mut tool_context.session_context)?;
-        let application = self.admit_application_call(
-            name,
-            &input,
-            &mut tool_context.session_context,
-            capability_enforcement,
-        )?;
-        if application {
-            let session = &tool_context.session_context;
-            if let Some(output) = self.execute_application_builtin(name, &input, session)? {
-                return Ok(output);
-            }
-            if let Some(output) = self.execute_application_read(name, &input, session)? {
-                return Ok(output);
-            }
-        }
         if !self.tool_registry().has(name) {
             self.ensure_tool_agent_facing_with_context(name, &tool_context)?;
         }
@@ -151,16 +136,12 @@ impl OrbitRuntime {
         tool_context: &ToolContext,
         capability_enforcement: CapabilityEnforcement,
     ) -> Result<(), OrbitError> {
-        let resident_drain_status =
-            match self.admit_registered_tool(name, input, tool_context, capability_enforcement)? {
-                RegisteredToolAdmission::Admitted => return Ok(()),
-                RegisteredToolAdmission::Capability {
-                    resident_drain_status_run: Some(run_id),
-                } => resident::resident_cycle_drain_status_allowed(self, &run_id, name, input)?,
-                RegisteredToolAdmission::Capability {
-                    resident_drain_status_run: None,
-                } => false,
-            };
+        let resident_drain_status = match self.admit_registered_tool(name, input, tool_context)? {
+            Some(run_id) => {
+                resident::resident_cycle_drain_status_allowed(self, &run_id, name, input)?
+            }
+            None => false,
+        };
         self.authorize_admitted_tool(
             name,
             input,

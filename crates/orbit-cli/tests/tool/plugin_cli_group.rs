@@ -10,26 +10,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 #[cfg(unix)]
-#[path = "application_authority.rs"]
-mod application_authority;
-
-#[cfg(unix)]
-#[path = "application_consent.rs"]
-mod application_consent;
-
-#[cfg(unix)]
-#[path = "application_admission.rs"]
-mod application_admission;
-
-#[cfg(unix)]
-#[path = "application_callbacks.rs"]
-mod application_callbacks;
-
-#[cfg(unix)]
-#[path = "application_auto_tasks.rs"]
-mod application_auto_tasks;
-
-#[cfg(unix)]
 #[path = "plugin_page_cli.rs"]
 mod plugin_page_cli;
 

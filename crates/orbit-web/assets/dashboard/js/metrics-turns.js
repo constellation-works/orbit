@@ -75,22 +75,69 @@ function percent(rate) {
   return rate == null || !Number.isFinite(Number(rate)) ? "—" : `${Math.round(Number(rate) * 100)}%`;
 }
 
+function coverageCount(coverage, key) {
+  const value = coverage && coverage[key];
+  if (value == null || value === "") return null;
+  const count = Number(value);
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}
+
+function coverageRate(coverage, key, numerator, denominator) {
+  const value = coverage && coverage[key];
+  if (value != null && value !== "" && Number.isFinite(Number(value))) return Number(value);
+  return numerator != null && denominator > 0 ? numerator / denominator : null;
+}
+
 function firstEditCoverageExplanation() {
   return "First-edit measurements exclude empty or unavailable tool traces, incomplete captures, populated traces without a recognized editor, and tasks with no implement invocation.";
 }
 
 function providerCoverageNote(payload) {
-  const providers = payload.available_providers || [];
+  const providers = Array.isArray(payload.available_providers) ? payload.available_providers : [];
   if (!providers.length) return "No provider-linked implement invocations in this window.";
-  if (!providers.every((entry) => entry.coverage)) return "Provider trace coverage is unavailable from this host.";
-  return `Provider coverage (measured / first-invocation tasks; trace rate): ${providers.map((entry) => {
-    const coverage = entry.coverage;
-    const measured = `${coverage.measured}/${coverage.tasks} measured (${percent(coverage.measured_rate)})`;
-    if (coverage.tasks > 0 && coverage.measured === 0 && coverage.empty_trace === coverage.tasks) {
-      return `${entry.provider}: no tool telemetry (${measured}; 0% trace coverage; ${coverage.empty_trace} empty traces)`;
+  const providerNotes = providers.map((entry) => {
+    const coverage = entry.coverage && typeof entry.coverage === "object" ? entry.coverage : null;
+    const tasks = coverageCount(coverage, "tasks") ?? coverageCount(entry, "tasks");
+    if (tasks === 0) {
+      return `${entry.provider}: no sampled tasks (0 total); trace presence and measured first edits unavailable`;
     }
-    return `${entry.provider}: ${measured}; ${percent(coverage.trace_rate)} trace coverage, ${coverage.empty_trace} empty traces and ${coverage.no_detectable_edit} populated without a recognized editor`;
-  }).join(" · ")}.`;
+    if (!coverage) {
+      return `${entry.provider}: ${tasks == null ? "provider task count unavailable" : `${tasks} provider-linked tasks`}; trace presence and measured first-edit counts unavailable`;
+    }
+
+    const measured = coverageCount(coverage, "measured");
+    const empty = coverageCount(coverage, "empty_trace");
+    const incomplete = coverageCount(coverage, "incomplete_trace");
+    const noEditor = coverageCount(coverage, "no_detectable_edit");
+    const noInvocation = coverageCount(coverage, "no_invocation");
+    const measuredRate = coverageRate(coverage, "measured_rate", measured, tasks);
+    const invocations = tasks != null && noInvocation != null ? tasks - noInvocation : null;
+    const presenceRate = coverageRate(
+      coverage,
+      "trace_rate",
+      invocations != null && empty != null ? invocations - empty : null,
+      invocations,
+    );
+    const measurement = measured == null
+      ? "measured first-edit count not reported"
+      : tasks == null
+        ? `${measured} measured first edits; provider task total not reported`
+        : `${measured}/${tasks} measured first edits (${percent(measuredRate)})`;
+    const presence = presenceRate == null
+      ? "tool-trace presence unavailable"
+      : `${percent(presenceRate)} tool-trace presence (includes incomplete captures)`;
+    const categories = [measured, empty, incomplete, noEditor, noInvocation];
+    const categoryTotal = categories.every((count) => count != null)
+      ? categories.reduce((sum, count) => sum + count, 0)
+      : null;
+    const denominator = categoryTotal != null && tasks != null
+      ? categoryTotal === tasks
+        ? `denominator reconciles: ${measured} measured + ${empty} empty + ${incomplete} incomplete + ${noEditor} populated without a recognized editor + ${noInvocation} without an implement invocation = ${tasks} tasks`
+        : `reported categories total ${categoryTotal} across ${tasks} tasks`
+      : `counts: ${empty == null ? "empty not reported" : `${empty} empty`}, ${incomplete == null ? "incomplete not reported" : `${incomplete} incomplete`}, ${noEditor == null ? "no-editor count not reported" : `${noEditor} populated without a recognized editor`}, ${noInvocation == null ? "no-invocation count not reported" : `${noInvocation} without an implement invocation`}`;
+    return `${entry.provider}: ${measurement}; ${presence}; ${denominator}`;
+  });
+  return `Provider first-edit evidence: ${providerNotes.join(" · ")}.`;
 }
 
 /// The filter row: outcome, provider, the tag picker, and the local measure.
@@ -104,9 +151,17 @@ export function turnsTools({ segGroup, windowKey, payload, rerender, onChange })
   const provider = el("select", { class: "mx-select", "aria-label": "Provider" }, [
     option("", "All providers", !filters.provider),
     ...providers.map((entry) => {
-      const summary = entry.coverage
-        ? `${entry.coverage.measured}/${entry.tasks} measured · ${percent(entry.coverage.measured_rate)}`
-        : `${entry.tasks} tasks`;
+      const coverage = entry.coverage && typeof entry.coverage === "object" ? entry.coverage : null;
+      const tasks = coverageCount(coverage, "tasks") ?? coverageCount(entry, "tasks");
+      const measured = coverageCount(coverage, "measured");
+      const measuredRate = coverageRate(coverage, "measured_rate", measured, tasks);
+      const summary = tasks === 0
+        ? "no sample"
+        : measured != null && tasks != null
+          ? `${measured}/${tasks} measured · ${percent(measuredRate)}`
+          : tasks == null
+            ? "coverage unavailable"
+            : `${tasks} tasks · coverage unavailable`;
       return option(entry.provider, `${entry.provider} (${summary})`, entry.provider === filters.provider);
     }),
     filters.provider && !providers.some((entry) => entry.provider === filters.provider) ? option(filters.provider, filters.provider, true) : null,

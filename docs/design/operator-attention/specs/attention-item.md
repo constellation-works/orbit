@@ -371,7 +371,8 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   tab-separated record per item, `SEVERITY KIND [HOST] WORKSPACE REF AGE REASON`, with
   `next.command` as a final field present only when the item has one, and the global `--header`
   adds the labelled header row; `json` and `ndjson` emit the envelope (ndjson emits one
-  item per line, then a final `{"summary": …}` line carrying `counts`, `cursor`, `degraded`).
+  item per line, then a final `{"summary": …}` line carrying `counts`, `cursor`, `degraded`, and
+  optional `acknowledged` and `wait`).
 
 ## Agent Signature
 

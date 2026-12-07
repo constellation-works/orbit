@@ -20,8 +20,12 @@ related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-2
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions
 remain in place so their original reasoning stays legible. See
 [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
-Nothing in this folder is built yet, so every entry below is admitted through Door 2: each is a
-standing rule for resident and manager work that slices and later changes must apply.
+Entries were admitted through Door 2 as standing rules for resident and manager work, many of them
+before the code existed. Slices 1–9 have since landed ([1_overview.md §3](./1_overview.md#3-at-a-glance));
+[2_design.md §5.1](./2_design.md#51-slice-3-as-implemented) and the specs record the shipped
+behavior. Entries keep their original reasoning. Where an entry states a figure such as a default
+cadence floor, a lease length or a same-workspace limit, it is the reasoning at the time: read the
+design and specs for the current value. Slice 10, the pilot, has not run.
 
 ## Coordination only: the resident owns no execution
 
@@ -103,7 +107,9 @@ cadence or adds a trigger source to the clock; it does not add a resident proces
 - A binary upgrade needs no resident restart: the next cycle runs the new binary.
 - Crash recovery is the general recovery of a job run plus the checkpoint contract.
 - Cost: reaction latency is at least one clock tick (60 s by default) and at most the cadence floor
-  (10 min by default) after a change, and a provider conversation is not kept warm between cycles.
+  after a change, and a provider conversation is not kept warm between cycles. The 10 min floor
+  was the original default; the floor now defaults to the mandate's heartbeat and is lower only
+  when the operator sets it ([2_design.md §4.3](./2_design.md#43-cadence-floor), [ORB-25105]).
 
 ## Orchestration loops do not live in chat sessions
 
@@ -180,6 +186,11 @@ This rule applies to every future authority dimension added to residents.
 ### Consequences
 
 - A bad relay or a prompt-injected notice can at worst pause a resident, never unlock a merge.
+- Current applicability: "any actor that can write the mandate" is the original wording. As
+  shipped, a model cycle is refused `orbit.resident.grant`, relay and control
+  ([ORB-21244], [2_design.md §3](./2_design.md#3-authority)), so the human and the manager narrow
+  through those tools; a maintenance notice or a passed deadline still narrows a cycle by itself.
+  Widening is unchanged.
 - The manager is a relay, not a delegate: its words never carry authority.
 - Cost: every widening costs the human one decision, even when the human just said it in the
   manager chat. A mandate that needs a new right mid-flight waits for that answer.

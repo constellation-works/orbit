@@ -93,8 +93,6 @@ impl GuardedModes for orbit_common::governance::codebase::CodebaseVerb {}
 
 impl GuardedModes for orbit_common::governance::drain::DrainVerb {}
 
-impl GuardedModes for orbit_common::governance::evolution::EvolutionVerb {}
-
 impl GuardedModes for orbit_common::governance::experiment::ExperimentVerb {}
 
 impl GuardedModes for orbit_common::governance::workspace_claim::WorkspaceClaimVerb {}

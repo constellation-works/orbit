@@ -8,7 +8,7 @@
 //! settles that row once output rendering finishes and writes the row of an
 //! invocation that never reached an `exec`.
 //! `agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`,
-//! `config`, `consensus_policy`, `doctor`, `drain`, `evolution`,
+//! `config`, `consensus_policy`, `doctor`, `drain`,
 //! `experiment`, `friction`, `gc`, `host`, `inventory`, `lease`, `notice`, `plugin`,
 //! `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`,
 //! `task`, `tool`, `update` and `workspace` are apps; `host`, `inventory` and
@@ -36,8 +36,6 @@ pub mod consensus_policy;
 pub mod doctor;
 
 pub mod drain;
-
-pub mod evolution;
 
 pub(crate) mod exec;
 

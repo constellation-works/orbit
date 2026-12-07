@@ -379,7 +379,6 @@ impl App for FrictionApp {
                         let reference_hub = hub_granted
                             || (session.transport.is_none()
                                 && session.effective_capabilities.is_empty()
-                                && session.application.is_none()
                                 && session.worker_invocation.is_none()
                                 && scope::can_widen(runtime));
                         match verb {

@@ -44,7 +44,6 @@ pub fn register(registry: &mut ToolRegistry) {
     // Resident mandates: the governed authority grant and the mandate reads,
     // in the opt-in `resident` toolset the manager and resident roles serve.
     operation::register_noun(registry, &RESIDENT);
-    operation::register_noun(registry, &orbit_common::governance::evolution::EVOLUTION);
     // Command execution is workspace-scoped; Core retains its domain and claim
     // validation.
     registry.register_mcp(

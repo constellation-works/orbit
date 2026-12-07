@@ -343,10 +343,10 @@ async fn run_owner_action(
             &core,
             review::Command::Dashboard(
                 caller,
-                DashboardAction {
+                Box::new(DashboardAction {
                     write_caller: write_caller.0,
                     write,
-                },
+                }),
             ),
         )
     })

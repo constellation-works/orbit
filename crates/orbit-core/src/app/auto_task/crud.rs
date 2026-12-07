@@ -33,7 +33,6 @@ use orbit_types::workflow::{
     AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate, DedupePolicy,
     is_valid_auto_task_name,
 };
-use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 
 use super::loader::{AutoTaskCollection, auto_tasks_dir, collect_auto_tasks, definition_path};
@@ -43,25 +42,6 @@ use super::scheduler::mint_task;
 use super::state::cursor_state_path;
 use crate::OrbitRuntime;
 use crate::app::task;
-
-thread_local! {
-    /// Write label an application executor records around one ordinary
-    /// auto-task create or edit. Absent, those writes keep the process actor.
-    static RECORDED_WRITE_ACTOR: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-/// Restores the previous recorded write actor when dropped.
-#[must_use]
-pub(crate) struct RecordedWriteActor {
-    previous: Option<String>,
-}
-
-impl Drop for RecordedWriteActor {
-    fn drop(&mut self) {
-        let previous = self.previous.take();
-        RECORDED_WRITE_ACTOR.with(|slot| *slot.borrow_mut() = previous);
-    }
-}
 
 /// Parameters for creating a definition.
 #[derive(Debug, Clone)]
@@ -767,18 +747,7 @@ pub(super) fn write_auto_task(
     })
 }
 
-/// Record `actor` as the auto-task write label on this thread until the
-/// guard drops. Application consent runs the ordinary handlers, which
-/// otherwise stamp the process actor.
-pub(crate) fn record_write_actor(actor: String) -> RecordedWriteActor {
-    let previous = RECORDED_WRITE_ACTOR.with(|slot| slot.borrow_mut().replace(actor));
-    RecordedWriteActor { previous }
-}
-
 fn write_actor(runtime: &OrbitRuntime) -> Result<String, OrbitError> {
-    if let Some(actor) = RECORDED_WRITE_ACTOR.with(|slot| slot.borrow().clone()) {
-        return Ok(actor);
-    }
     runtime.actor().resolve_write_label(None, None)
 }
 

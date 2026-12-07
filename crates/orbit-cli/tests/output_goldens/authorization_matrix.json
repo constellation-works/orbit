@@ -1,45 +1,6 @@
 [
   {
     "surface": "cli_command",
-    "operation": "application consent",
-    "required_any": [
-      "operator"
-    ],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "deny",
-      "remote_agent_session": "deny",
-      "replica": "deny"
-    }
-  },
-  {
-    "surface": "cli_command",
-    "operation": "application revoke",
-    "required_any": [
-      "operator"
-    ],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "deny",
-      "remote_agent_session": "deny",
-      "replica": "deny"
-    }
-  },
-  {
-    "surface": "cli_command",
-    "operation": "application rotate",
-    "required_any": [
-      "operator"
-    ],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "deny",
-      "remote_agent_session": "deny",
-      "replica": "deny"
-    }
-  },
-  {
-    "surface": "cli_command",
     "operation": "audit prune",
     "required_any": [
       "operator"
@@ -1249,52 +1210,6 @@
       "agent",
       "operator"
     ],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
-    }
-  },
-  {
-    "surface": "tool",
-    "operation": "orbit.evolution.add",
-    "required_any": [],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
-    }
-  },
-  {
-    "surface": "tool",
-    "operation": "orbit.evolution.decline",
-    "required_any": [
-      "operator"
-    ],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "deny",
-      "remote_agent_session": "deny",
-      "replica": "deny"
-    }
-  },
-  {
-    "surface": "tool",
-    "operation": "orbit.evolution.list",
-    "required_any": [],
-    "verdicts": {
-      "operator_terminal": "allow",
-      "agent_session": "allow",
-      "remote_agent_session": "allow",
-      "replica": "allow"
-    }
-  },
-  {
-    "surface": "tool",
-    "operation": "orbit.evolution.show",
-    "required_any": [],
     "verdicts": {
       "operator_terminal": "allow",
       "agent_session": "allow",

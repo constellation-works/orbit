@@ -9,30 +9,6 @@ impl Commands {
     /// that keeps new CLI commands from silently inheriting policy defaults.
     pub fn operation(&self, env: &Env) -> CommandOperation {
         match self {
-            Commands::Application(command) => {
-                use super::super::application::ApplicationSubcommand;
-                let (subcommand, id) = match &command.command {
-                    ApplicationSubcommand::Consent(_) => ("consent", None),
-                    ApplicationSubcommand::Rotate(args) => {
-                        ("rotate", Some(args.consent_id.as_str()))
-                    }
-                    ApplicationSubcommand::Revoke(args) => {
-                        ("revoke", Some(args.consent_id.as_str()))
-                    }
-                };
-                CommandOperation::new(
-                    RuntimeNeed::Required,
-                    Some(admin_meta(
-                        "application",
-                        Some(subcommand),
-                        Some("application_consent"),
-                        id,
-                    )),
-                    None,
-                    // The review app's `exec` authorizes `application` commands.
-                    core_dispatch!(Application),
-                )
-            }
             Commands::Consensus(command) => {
                 use crate::command::consensus_policy::ConsensusSubcommand;
                 let (runtime_need, target_type, target) = match &command.command {
@@ -567,9 +543,6 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Notice))
             }
             // Resident mandates are registry-driven like notices.
-            Commands::Evolution(command) => {
-                registry_operation(&command.command, core_dispatch!(Evolution))
-            }
             Commands::Resident(command) => {
                 registry_operation(&command.command, core_dispatch!(Resident))
             }

@@ -2,14 +2,13 @@
 
 ## Contents
 
-- [Fleet notices, attention, evolution ledger and failing jobs](#fleet-notices-attention-evolution-ledger-and-failing-jobs)
+- [Fleet notices, attention and failing jobs](#fleet-notices-attention-and-failing-jobs)
   - [Failing-job warning](#failing-job-warning)
-  - [Resident evolution ledger](#resident-evolution-ledger)
   - [Fleet notices](#fleet-notices)
   - [Attention](#attention)
 - [Host capability labels](#host-capability-labels)
 
-## Fleet notices, attention, evolution ledger and failing jobs
+## Fleet notices, attention and failing jobs
 
 Fleet notice limits are fixed (below). Other settings layer: workspace over
 global over built-in default. Set with `orbit config set <key> <value>`
@@ -25,22 +24,6 @@ The dashboard Jobs catalogue badges a job failing after 5 consecutive failed
 runs. The badge is display only: it never pauses, disables or changes a job.
 `jobs.failure_streak_warn` loads with a deprecation warning, is ignored, and
 stops being recognised after 2026-12-08. Delete it.
-
-### Resident evolution ledger
-
-Resident checkpoints record capability gaps in the evolution ledger, read by
-`orbit evolution` and `orbit resident digest`. Nothing files evolution
-proposal tasks automatically (the weekly evolution pass was removed). A
-declined record reopens early only when its in-window cost doubles. The digest
-reads 14 days of ledger cost by default, a decline measures the same 14 days,
-and a record stays declined for 30 days after its proposal task is rejected.
-
-`resident.evolution.window_days` and `decline_suppress_days` load with a
-deprecation warning, are ignored, and stop being recognised after 2026-12-08.
-`min_occurrences`, `min_distinct_cycles`, `min_distinct_mandates`,
-`min_cost_minutes` and `max_proposals` (from the removed pass) load with a
-deprecation warning, are ignored, and stop being recognised after 2026-12-07.
-Delete them.
 
 ### Fleet notices
 

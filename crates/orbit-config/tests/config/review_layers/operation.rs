@@ -204,29 +204,18 @@ fn retired_record_sites_loads_with_a_warning_and_refuses_edits() {
 }
 
 #[test]
-fn weekly_evolution_pass_warning_distinguishes_baseline_and_decline_override() {
+fn retired_evolution_key_warns_and_is_not_settable() {
     let (_config, logs) = load_workspace("[resident.evolution]\nmin_occurrences = 5\n");
     assert!(
         warned_deprecated(&logs, "resident.evolution.min_occurrences"),
-        "the retired pass key warns: {logs}"
+        "the retired evolution key warns: {logs}"
     );
-    for detail in [
-        "fixed 14-day cost baseline",
-        "30 days by default",
-        "--days overrides the duration for an individual decline",
-    ] {
-        assert!(
-            logs.contains(detail),
-            "the warning distinguishes the cost baseline and decline default: {logs}"
-        );
-    }
-
-    let error = admit_config_key("resident.evolution.min_occurrences")
-        .expect_err("the retired pass key is not settable");
     assert!(
-        error.to_string().contains("--days overrides the duration"),
-        "the config-key diagnostic includes the per-decline override: {error}"
+        logs.contains("evolution ledger and its weekly pass were removed"),
+        "the warning says the ledger is gone: {logs}"
     );
+    admit_config_key("resident.evolution.min_occurrences")
+        .expect_err("the retired evolution key is not settable");
 }
 
 #[test]

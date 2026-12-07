@@ -2701,13 +2701,34 @@ fn native_metadata_denial_releases_claim_as_environment() {
     det_action(&bound, "worktree_setup", &input).expect("writable metadata proceeds");
     let original = std::fs::metadata(&git_dir).unwrap().permissions();
     std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let denied = std::fs::create_dir(git_dir.join("rebase-merge"));
+    let probe = git_dir.join("rebase-merge");
+    let denied = match std::fs::create_dir(&probe) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => error,
+        Ok(()) => {
+            let cleanup = std::fs::remove_dir(&probe);
+            let restore = std::fs::set_permissions(&git_dir, original);
+            cleanup.expect("remove metadata capability probe");
+            restore.expect("restore Git metadata permissions after capability probe");
+            #[allow(
+                clippy::print_stderr,
+                reason = "the CI gate must see when this host skips the denial case"
+            )]
+            {
+                eprintln!(
+                    "SKIP: native Git metadata denial requires no effective DAC override (CAP_DAC_OVERRIDE)"
+                );
+            }
+            return;
+        }
+        Err(error) => {
+            std::fs::set_permissions(&git_dir, original)
+                .expect("restore Git metadata permissions after failed capability probe");
+            panic!("probe native Git metadata write denial: {error}");
+        }
+    };
     let result = orbit_core::app::run::execute_pipeline_run_worker(&bound, &leaf);
     std::fs::set_permissions(&git_dir, original).unwrap();
-    assert_eq!(
-        denied.unwrap_err().kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
+    assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
     result.expect_err("metadata denial stops worker setup");
     let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf).unwrap();
     let step = run.steps.last().unwrap();

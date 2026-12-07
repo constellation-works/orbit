@@ -1,0 +1,112 @@
+[R1]
+state = "live"
+cluster = "Where designs live"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Where designs live"
+added = "unknown"
+origin = "direction"
+refs = ["standard-31", "standard-32"]
+check = "review"
+
+[R3]
+state = "live"
+cluster = "Where designs live"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Frontmatter and stage"
+added = "unknown"
+changed = { version = 2, date = "2026-11-25" }
+origin = "direction"
+refs = ["standard-10"]
+check = "review"
+
+[R5]
+state = "live"
+cluster = "Frontmatter and stage"
+added = "unknown"
+origin = "unrecorded"
+check = "local"
+
+[R6]
+state = "live"
+cluster = "Frontmatter and stage"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+
+[R7]
+state = "live"
+cluster = "Frontmatter and stage"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Frontmatter and stage"
+added = "unknown"
+origin = "incident"
+refs = ["constellation-works/orbit#6242"]
+check = "review"
+
+[R9]
+state = "live"
+cluster = "The board"
+added = "unknown"
+origin = "unrecorded"
+check = "local"
+
+[R10]
+state = "live"
+cluster = "Decisions"
+added = "unknown"
+origin = "incident"
+refs = ["ORB-10726"]
+check = "review"
+
+[R11]
+state = "live"
+cluster = "Decisions"
+added = "unknown"
+origin = "incident"
+refs = ["ORB-10726"]
+check = "review"
+
+[R15]
+state = "live"
+cluster = "Decisions"
+added = "unknown"
+changed = { version = 3, date = "2026-11-27" }
+origin = "direction"
+refs = ["ORB-29058", "standard-29"]
+check = "review"
+
+[R12]
+state = "live"
+cluster = "Tasks and progress"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+
+[R13]
+state = "live"
+cluster = "Tasks and progress"
+added = "unknown"
+origin = "unrecorded"
+check = "review"
+
+[R14]
+state = "live"
+cluster = "Retirement"
+added = "unknown"
+origin = "unrecorded"
+check = "review"

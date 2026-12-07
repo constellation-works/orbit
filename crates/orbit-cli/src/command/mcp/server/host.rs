@@ -750,8 +750,7 @@ impl ServerMcpHost {
         // Resolve only this session's binding before handing it the selector.
         let broker_home = Self::workspace_selector(None, &context)
             .filter(|_| {
-                context.application.is_none()
-                    && context.worker_invocation.is_none()
+                context.worker_invocation.is_none()
                     && route_resident_workspace_write_to_broker(&self.env, &operation)
             })
             .map(|home| serde_json::json!({"workspace": home}));

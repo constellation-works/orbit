@@ -1327,77 +1327,8 @@
     "mcp_toolset": "local"
   },
   {
-    "name": "orbit.evolution.add",
-    "description": "Record an interactive cost event in the bound workspace. Signature events corroborate one non-terminal evolution record; unsigned costs are retained without creating a capability gap. Returns {event, record}. Does not create friction or propose work.",
-    "enabled": true,
-    "active": true,
-    "status": "active",
-    "builtin": true,
-    "parameters": [
-      {
-        "name": "event",
-        "description": "Cost event: kind (workaround, manual_step, retry, wait), what (one line), minutes, retries, slot_minutes (nonnegative integers), wished (required for workaround/manual_step), signature (optional kebab-case key, 3-64 characters).",
-        "param_type": "object",
-        "required": true
-      },
-      {
-        "name": "mandate",
-        "description": "Optional assignment task for this occurrence.",
-        "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "cycle",
-        "description": "Optional cycle identifier; requires mandate.",
-        "param_type": "string",
-        "required": false
-      }
-    ],
-    "mcp_toolset": "resident"
-  },
-  {
-    "name": "orbit.evolution.list",
-    "description": "List evolution signatures in the bound workspace, ranked by summed minutes plus slot_minutes. Fields and eligibility: the orbit skill's tool-surface-evolution.md reference, section `Evolution records`.",
-    "enabled": true,
-    "active": true,
-    "status": "active",
-    "builtin": true,
-    "parameters": [
-      {
-        "name": "state",
-        "description": "Filter open, proposed, declined or resolved; omitted returns all states.",
-        "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "since",
-        "description": "RFC 3339 lower bound for occurrence aggregates. Records without occurrences in the window are omitted.",
-        "param_type": "string",
-        "required": false
-      }
-    ],
-    "mcp_toolset": "resident"
-  },
-  {
-    "name": "orbit.evolution.show",
-    "description": "Show one evolution record in the bound workspace, its occurrences, proposal state, suppression window and all-time aggregates. Friction identifiers are not accepted.",
-    "enabled": true,
-    "active": true,
-    "status": "active",
-    "builtin": true,
-    "parameters": [
-      {
-        "name": "id",
-        "description": "Evolution record identifier.",
-        "param_type": "string",
-        "required": true
-      }
-    ],
-    "mcp_toolset": "resident"
-  },
-  {
     "name": "orbit.experiment.abandon",
-    "description": "Abandon a draft, running or paused experiment. Enrollment ends. Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. Runs and claims keep treatment where supported; historical crew-memory captures stay stored, not delivered. Operators only.",
+    "description": "Abandon a draft, running or paused experiment. Enrollment ends. Fresh admissions get no overlay from this experiment; other running experiments can still apply their overlays. Runs and claims keep treatment where supported. Operators only.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2299,7 +2230,7 @@
       },
       {
         "name": "record",
-        "description": "Complete resident.checkpoint v1 JSON object (kind, schema=1, mandate, cycle, run_id, crew, recovery_of, wake, authority, actions, decisions, requests, costs, notes, next_wake, continuity, outcome, probe). At most 64 KiB, 50 actions, 20 decisions, 20 costs and 600 note characters, where notes describe only this cycle's delta. Action keys are resident:<mandate>:<cycle>:<positive integer>.",
+        "description": "Complete resident.checkpoint v1 JSON object (kind, schema=1, mandate, cycle, run_id, crew, recovery_of, wake, authority, actions, decisions, requests, notes, next_wake, continuity, outcome, probe). At most 64 KiB, 50 actions, 20 decisions and 600 note characters, where notes describe only this cycle's delta. Action keys are resident:<mandate>:<cycle>:<positive integer>.",
         "param_type": "object",
         "required": true
       },
@@ -2369,7 +2300,7 @@
   },
   {
     "name": "orbit.resident.digest",
-    "description": "Read the manager digest in the bound workspace (defaults: 14d, top 5 pains). Read-only. Included sections: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
+    "description": "Read the manager digest in the bound workspace (default window: 14d). Read-only. Included sections: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2377,14 +2308,8 @@
     "parameters": [
       {
         "name": "since",
-        "description": "Window start as a span (7d, 24h, 2w) or RFC 3339 instant; defaults to the configured evolution window.",
+        "description": "Window start as a span (7d, 24h, 2w) or RFC 3339 instant; defaults to 14d.",
         "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "top",
-        "description": "Maximum pains to return, 1-100; default 5.",
-        "param_type": "integer",
         "required": false
       },
       {

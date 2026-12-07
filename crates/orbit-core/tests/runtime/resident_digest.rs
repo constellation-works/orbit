@@ -247,7 +247,7 @@ fn digest_and_list_agree_for_a_single_incomplete_checkpoint_and_long_silence() {
             "run_id": "jrun-incomplete", "crew": "sol", "recovery_of": null,
             "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
             "authority": {"rights": [], "observe_only": true, "narrowed_by": null},
-            "actions": [], "decisions": [], "requests": [], "costs": [], "notes": "",
+            "actions": [], "decisions": [], "requests": [], "notes": "",
             "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
             "continuity": "off", "outcome": "incomplete", "probe": false,
             "error": "the cycle did not finish"
@@ -305,7 +305,7 @@ fn checkpoint_with_one_veto(runtime: &OrbitRuntime, mandate: &str, decision: &st
                 "id": decision, "summary": format!("Take {decision}"), "class": "reversible",
                 "reversible": true, "p_wrong": "low", "rework_units": 1, "precedent": null
             }],
-            "requests": [], "costs": [], "notes": "",
+            "requests": [], "notes": "",
             "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
             "continuity": "off", "outcome": "idle", "probe": false
         }),

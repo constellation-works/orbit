@@ -261,7 +261,7 @@
 /* ---------------------------------------------------------------- Crews */
 .config-crew-cells {
   display: grid;
-  grid-template-columns: minmax(90px, 0.9fr) minmax(90px, 0.8fr) minmax(90px, 1fr) minmax(120px, 1fr) 70px minmax(100px, 0.9fr) 92px minmax(180px, 1.5fr) 60px;
+  grid-template-columns: minmax(120px, 1.2fr) minmax(90px, 1fr) minmax(90px, 1.1fr) minmax(240px, 2fr) 70px minmax(127px, 0.15fr) 92px minmax(60px, 0.1fr) 60px;
   gap: var(--space-10); align-items: baseline; padding: var(--space-10) var(--space-16);
 }
 .config-crew-head { align-items: center; border-bottom: 1px solid var(--hair); }

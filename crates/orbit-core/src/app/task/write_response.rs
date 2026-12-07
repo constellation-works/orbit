@@ -314,20 +314,8 @@ pub fn task_write_response_from_tool_answer(
     Ok((document, task, metadata))
 }
 
-/// One task reduced to the requested show fields. With
-/// `keyed_single`, even a single field answers an object keyed by
-/// field name (the `fields` array shape); without it a single field
-/// answers its bare value (the `field` alias shape).
-pub fn task_fields_response_json_projected(
-    runtime: &OrbitRuntime,
-    task: &Task,
-    fields: &[String],
-    keyed_single: bool,
-) -> Result<Value, OrbitError> {
-    task_fields_response_json_projected_hydrated(runtime, task, None, fields, keyed_single, None)
-}
-
-/// [`task_fields_response_json_projected`] over a caller-hydrated `row` and,
+/// One task reduced to the requested show fields over a caller-hydrated
+/// `row` and,
 /// when supplied, a caller-owned status index (for example a list page's
 /// `status_by_id`). With a status override no per-row status-index query
 /// runs; without one the bounded [`task_reference_status_index`] is computed

@@ -169,7 +169,7 @@ pub(super) fn pending(root: &Path, collect: bool) -> Result<bool, OrbitError> {
             }
             _ => continue,
         }
-        let file = match File::open(&path) {
+        let file = match crate::fs::io::open_read_only_no_follow(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {

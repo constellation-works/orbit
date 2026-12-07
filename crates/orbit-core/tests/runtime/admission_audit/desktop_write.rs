@@ -475,6 +475,24 @@ fn desktop_tool_write_audit_records_target_task() {
     .unwrap();
     assert_eq!(refused["mutation_applied"], false, "{refused}");
     let missing_id = "ZZZZ-99999";
+    let task_mutation_rows = || {
+        orbit_core::app::audit::list_audit_events(
+            &runtime,
+            None,
+            Some("task.mutation".to_string()),
+            None,
+            None,
+            20,
+        )
+        .unwrap()
+    };
+    // Rows are told apart by the order the writes ran in, never by their
+    // message text: everything past this mark belongs to the missing request.
+    let rows_before_missing = task_mutation_rows()
+        .iter()
+        .map(|row| row.id)
+        .max()
+        .expect("earlier guarded writes were audited");
     let missing = call(
         "orbit.task.update",
         json!({"workspace": workspace, "model": "codex", "request_id": "audit-missing",
@@ -494,32 +512,36 @@ fn desktop_tool_write_audit_records_target_task() {
         "{missing:?}"
     );
 
-    let rows = orbit_core::app::audit::list_audit_events(
-        &runtime,
-        None,
-        Some("task.mutation".to_string()),
-        None,
-        None,
-        20,
-    )
-    .unwrap();
+    let rows = task_mutation_rows();
     let desktop: Vec<_> = rows
         .iter()
         .filter(|row| row.subcommand.as_deref() == Some("desktop_write"))
         .collect();
     assert_eq!(desktop.len(), 5, "{rows:?}");
-    for row in &desktop {
-        if row
-            .error_message
-            .as_deref()
-            .is_some_and(|message| message.contains(missing_id))
-        {
-            assert_eq!(row.target_id.as_deref(), Some(missing_id), "{row:?}");
-            assert_eq!(row.status, AuditEventStatus::Failure, "{row:?}");
-            assert_ne!(row.exit_code, 0, "{row:?}");
-        } else {
-            assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
-        }
+    let (after_missing, earlier): (Vec<_>, Vec<_>) = desktop
+        .iter()
+        .copied()
+        .partition(|row| row.id > rows_before_missing);
+    assert_eq!(
+        after_missing.len(),
+        1,
+        "exactly one row is written by the missing-target request: {rows:?}"
+    );
+    let missing_row = after_missing[0];
+    assert_eq!(
+        missing_row.target_id.as_deref(),
+        Some(missing_id),
+        "{missing_row:?}"
+    );
+    assert_eq!(
+        missing_row.status,
+        AuditEventStatus::Failure,
+        "{missing_row:?}"
+    );
+    assert_ne!(missing_row.exit_code, 0, "{missing_row:?}");
+    assert_eq!(earlier.len(), 4, "{rows:?}");
+    for row in earlier {
+        assert_eq!(row.target_id.as_deref(), Some(id.as_str()), "{row:?}");
     }
     let statuses: Vec<_> = desktop.iter().map(|row| row.status).collect();
     assert_eq!(

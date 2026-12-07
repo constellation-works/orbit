@@ -1,7 +1,6 @@
 //! Top-level CLI subcommand argument definitions and dispatch handlers; imports `output`, `parse`, `plugin_cli`, and workspace domain/composition crates.
 
 pub mod agents;
-pub mod application;
 pub mod attention;
 pub mod audit;
 pub mod auto_task;
@@ -16,7 +15,6 @@ pub(crate) mod confirmation;
 pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
-pub mod evolution;
 pub mod experiment;
 pub mod friction;
 pub mod gc;
@@ -137,10 +135,8 @@ pub enum Commands {
     Web(web::WebCommand),
 
     // ── Advanced ──
-    Application(application::ApplicationCommand),
     Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
-    Evolution(evolution::EvolutionCommand),
     Experiment(experiment::ExperimentCommand),
     Resident(resident::ResidentCommand),
 

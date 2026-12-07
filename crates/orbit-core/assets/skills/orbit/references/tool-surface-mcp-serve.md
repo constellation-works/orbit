@@ -98,7 +98,7 @@ Opt-in toolsets include:
 | `analytics` | `orbit_agents_*` | Agent scorecards and CI failure breakdowns. |
 | `decision-channel` | `orbit_decision_submit`, `orbit_decision_digest` | Decision channel callbacks (`orbit_decision` list/show/raise use `decisions`). |
 | `notice` | `orbit_notice_*` | Fleet notices; included in `manager`, `resident` and `agent`. |
-| `resident` | `orbit_resident_*`, `orbit_evolution_*` | Resident mandates and evolution ledger; included in `manager` and `resident`. Widening resident authority from MCP raises a decision request for the human. |
+| `resident` | `orbit_resident_*` | Resident mandates; included in `manager` and `resident`. Widening resident authority from MCP raises a decision request for the human. |
 
 Enable one or more opt-in toolsets per server with `--toolset`, or for the host
 with `machine.mcp.toolsets` (the flag replaces the config for that server):

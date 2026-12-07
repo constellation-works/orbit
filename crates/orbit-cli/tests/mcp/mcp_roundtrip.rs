@@ -1535,6 +1535,41 @@ fn operator_tools_list_stays_within_byte_budget() {
     );
 }
 
+/// Bound the serialized tools/list response for non-default discovery surfaces.
+#[test]
+fn role_tools_list_descriptions_and_byte_budgets() {
+    let workspace = McpWorkspace::init();
+    for (name, args, budget) in [
+        ("agent", &["--role", "agent"][..], 32_000),
+        ("manager", &["--role", "manager"][..], 29_000),
+        (
+            "all operator",
+            &["--toolset", "all", "--operator"][..],
+            80_000,
+        ),
+    ] {
+        let mut client = workspace.serve_with_args(args);
+        let response = client.tools_list();
+        let size = serde_json::to_vec(&response)
+            .expect("serialize response")
+            .len();
+        assert!(size <= budget, "{name}: {size} > {budget}");
+        for tool in response["result"]["tools"].as_array().expect("tools") {
+            if let Some(properties) = tool["inputSchema"]["properties"].as_object() {
+                for (field, property) in properties {
+                    if let Some(description) = property["description"].as_str() {
+                        assert!(
+                            !description.starts_with("See "),
+                            "{name}: {}.{field}: {description}",
+                            tool["name"]
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `orbit_task_add` takes `dependencies` in the creation write and validates
 /// them as `orbit_task_update` does: a blank id is refused, an id this
 /// workspace cannot read is stored with a warning, and a new task has no id

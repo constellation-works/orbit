@@ -193,7 +193,7 @@ const CHECKPOINT_PARAMS: &[ParamSpec] = &[
     required(both(
         "record",
         ParamType::Object,
-        "Complete resident.checkpoint v1 JSON object (kind, schema=1, mandate, cycle, run_id, crew, recovery_of, wake, authority, actions, decisions, requests, costs, notes, next_wake, continuity, outcome, probe). At most 64 KiB, 50 actions, 20 decisions, 20 costs and 600 note characters, where notes describe only this cycle's delta. Action keys are resident:<mandate>:<cycle>:<positive integer>.",
+        "Complete resident.checkpoint v1 JSON object (kind, schema=1, mandate, cycle, run_id, crew, recovery_of, wake, authority, actions, decisions, requests, notes, next_wake, continuity, outcome, probe). At most 64 KiB, 50 actions, 20 decisions and 600 note characters, where notes describe only this cycle's delta. Action keys are resident:<mandate>:<cycle>:<positive integer>.",
         CliArgKind::flag("record"),
         "Complete resident.checkpoint v1 JSON object",
     )),
@@ -259,27 +259,20 @@ const DIGEST: OperationSpec<ResidentVerb> = OperationSpec {
     verb: ResidentVerb::Digest,
     cli_path: &["digest"],
     tool_name: "orbit.resident.digest",
-    tool_description: "Read the manager digest in the bound workspace (defaults: 14d, top 5 pains). Read-only. Included sections: the orbit skill's manager-oversight.md reference, section `Read checkpoints and the digest`.",
-    cli_about: "Show resident state, escalations, vetoes, top pains and open proposals",
+    tool_description: "Read the manager digest in the bound workspace (default window: 14d). \
+        Read-only. Included sections: the orbit skill's manager-oversight.md reference, \
+        section `Read checkpoints and the digest`.",
+    cli_about: "Show resident state, escalations, vetoes and metrics",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
     params: &[
-        &[
-            both(
-                "since",
-                ParamType::String,
-                "Window start as a span (7d, 24h, 2w) or RFC 3339 instant; defaults to the configured evolution window.",
-                CliArgKind::flag("since"),
-                "Window start (default: configured evolution window)",
-            ),
-            both(
-                "top",
-                ParamType::Integer,
-                "Maximum pains to return, 1-100; default 5.",
-                CliArgKind::flag("top"),
-                "Maximum pains, 1-100 (default 5)",
-            ),
-        ],
+        &[both(
+            "since",
+            ParamType::String,
+            "Window start as a span (7d, 24h, 2w) or RFC 3339 instant; defaults to 14d.",
+            CliArgKind::flag("since"),
+            "Window start (default: 14d)",
+        )],
         ATTRIBUTION,
     ],
     at_least_one_of: &[],

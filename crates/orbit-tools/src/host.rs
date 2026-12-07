@@ -132,8 +132,6 @@ pub enum OrbitBuiltinAction {
     Notice(NoticeVerb),
     /// Resident mandates: authority grants and mandate reads.
     Resident(ResidentVerb),
-    /// Capability-gap costs and evolution records.
-    Evolution(orbit_common::governance::evolution::EvolutionVerb),
 }
 
 impl OrbitBuiltinAction {
@@ -156,7 +154,6 @@ impl OrbitBuiltinAction {
             OrbitBuiltinAction::Codebase(verb) => verb.tool_name(),
             OrbitBuiltinAction::Decision(verb) => verb.tool_name(),
             OrbitBuiltinAction::Drain(verb) => verb.tool_name(),
-            OrbitBuiltinAction::Evolution(verb) => verb.tool_name(),
             OrbitBuiltinAction::Experiment(verb) => verb.tool_name(),
             OrbitBuiltinAction::Friction(verb) => verb.tool_name(),
             OrbitBuiltinAction::Search(verb) => verb.tool_name(),
@@ -334,12 +331,6 @@ pub trait OrbitToolHost: Send + Sync {
 impl From<SearchVerb> for OrbitBuiltinAction {
     fn from(verb: SearchVerb) -> Self {
         Self::Search(verb)
-    }
-}
-
-impl From<orbit_common::governance::evolution::EvolutionVerb> for OrbitBuiltinAction {
-    fn from(verb: orbit_common::governance::evolution::EvolutionVerb) -> Self {
-        Self::Evolution(verb)
     }
 }
 

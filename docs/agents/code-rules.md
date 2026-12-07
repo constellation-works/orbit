@@ -83,6 +83,42 @@ MCP-visible change also affects the derived tool-list goldens in
 `crates/orbit-cli/tests/output_goldens/tool_list.plain.txt`. Include both and
 regenerate them with `make goldens UPDATE=1`, never by hand.
 
+## Removed-code guard companions
+
+When a plan deletes a Rust `const`, `static`, `fn`, `struct`, `enum`, `trait` or
+`type`, a crate-public `pub use`, or a CSS class that a live document still
+names, declare each such document with `file:`. Live documents are `docs/`
+(decision records under `docs/design/*/4_decisions.md`, RCAs under
+`docs/agents/records/rca/` and `docs/standards/` excepted), `website/src/content`,
+the shipped skills under `crates/orbit-core/assets/skills/` and their mirror
+`plugin/skills/`, `ARCHITECTURE.md`, and each crate's `AGENTS.md` and `CLAUDE.md`.
+Find candidate mentions by searching for the identifier text itself, without
+requiring it to be the whole code span. Review each result against the live-
+document set above. Use `rg -n -F '<name>' docs website/src/content ARCHITECTURE.md
+crates/orbit-core/assets/skills plugin/skills` and `rg -n -F '<name>'
+crates/*/AGENTS.md crates/*/CLAUDE.md`.
+
+Declare `scripts/removed-code-identifiers-allowlist.json` with `file:` when a
+mention will stay as a legitimate keep. Also declare it when the plan renames or
+moves a document it keys on. Find such entries with
+`rg -n -F '<doc path>' scripts/removed-code-identifiers-allowlist.json`. Declare
+it as well when a diff removes a guarded identifier and removes its last matching
+mention from a document keyed for that identifier, even if the document stays at
+the same path; remove the now-stale allowlist entry. An unrelated existing entry
+may remain and does not need cleanup. Add no companion without one of these
+results.
+`scripts/check-removed-code-identifiers.py` fails an unrecorded stale name and
+accepts only an `(identifier, doc)` entry with a reason.
+
+Declaring the allowlist does not authorize weakening, bypassing or pre-filling
+the guard: add an entry only for a stale name the guard reports in this diff, with
+its reason, and never edit `scripts/check-removed-code-identifiers.py` or its
+fixtures to get past it. Its fixtures run with
+`python3 scripts/test-ci-fast-guards.py RemovedCodeIdentifierTests`.
+
+This rule stays out of the shipped skill reference: its guard and allowlist exist
+only in this checkout, so a consumer workspace has neither file.
+
 ## CodeQL helper selection
 
 Before prescribing helper filenames, check them against exclusions in

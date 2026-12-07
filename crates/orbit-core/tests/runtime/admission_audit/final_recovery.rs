@@ -195,6 +195,16 @@ fn decision_comment(runtime: &OrbitRuntime, task_id: &str) -> String {
     comments[0].message.clone()
 }
 
+/// The persisted task row with its comments and history, read straight from
+/// the store. Two snapshots compare equal only when none of the three changed.
+fn persisted_snapshot(runtime: &OrbitRuntime, task_id: &str) -> Value {
+    json!({
+        "task": task::get_task(runtime, task_id).expect("read task"),
+        "comments": task::get_task_comments(runtime, task_id).expect("read comments"),
+        "history": task::get_task_history(runtime, task_id).expect("read history"),
+    })
+}
+
 fn status(runtime: &OrbitRuntime, task_id: &str) -> TaskStatus {
     task::get_task(runtime, task_id).expect("read task").status
 }
@@ -513,6 +523,7 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
     }
 
     let task = failed_task(&runtime, "Repaired worktree");
+    let before = persisted_snapshot(&runtime, &task.id);
     let outcome = apply(
         &runtime,
         &request(&runtime, &task, root.path(), FinalRecoveryCompletion::Done),
@@ -524,14 +535,12 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
             step_id: "commit".to_string()
         }
     );
+    // The snapshot is taken before the action, so a write the digest filters
+    // out (a comment, a history row) still shows as a difference.
     assert_eq!(
-        task::final_recovery_revision(
-            &runtime,
-            &task::get_task(&runtime, &task.id).expect("read task")
-        )
-        .expect("read revision"),
-        task::final_recovery_revision(&runtime, &task).expect("read revision"),
-        "resume is the engine's to apply; the applier writes nothing"
+        persisted_snapshot(&runtime, &task.id),
+        before,
+        "resume is the engine's to apply; the applier writes no task, comment or history"
     );
 }
 

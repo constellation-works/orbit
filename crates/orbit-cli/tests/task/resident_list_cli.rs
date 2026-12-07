@@ -130,10 +130,9 @@ fn list_of(fixture: &Fixture) -> String {
     String::from_utf8(stdout).unwrap()
 }
 
-/// `orbit resident list` as a terminal `width` columns wide renders it: the table form, never
-/// the piped one.
+/// Run an Orbit command with a terminal `width` columns wide.
 #[cfg(unix)]
-fn list_on_terminal(fixture: &Fixture, width: u16) -> String {
+fn on_terminal(fixture: &Fixture, width: u16, args: &[&str]) -> String {
     use std::io::Read;
     use std::os::fd::FromRawFd;
     use std::process::{Command, Stdio};
@@ -176,7 +175,8 @@ fn list_on_terminal(fixture: &Fixture, width: u16) -> String {
         .env("NO_COLOR", "1")
         .arg("--root")
         .arg(&fixture.root)
-        .args(["resident", "list"])
+        .env("ORBIT_OPERATOR", "1")
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(slave))
         .stderr(Stdio::piped())
@@ -280,7 +280,7 @@ fn resident_list_terminal_keeps_task_seat_and_fill_failure_on_one_row() {
 
     let fixture = fixture_after(Tick::GrantFails);
     for width in [64, 80] {
-        let rendered = list_on_terminal(&fixture, width);
+        let rendered = on_terminal(&fixture, width, &["resident", "list"]);
         let rows: Vec<&str> = rendered
             .lines()
             .filter(|line| line.contains("AQ-"))
@@ -327,4 +327,54 @@ fn resident_list_terminal_keeps_task_seat_and_fill_failure_on_one_row() {
             ),
         "{payload}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn attention_shows_unfilled_resident_seat_reference() {
+    if crate::isolated_test::run_in_child(
+        "resident_list_cli::attention_shows_unfilled_resident_seat_reference",
+    ) {
+        return;
+    }
+
+    let fixture = fixture_after(Tick::RightsUnreadable);
+    let output = fixture
+        .command(&[
+            "attention",
+            "--kind",
+            "resident_stalled",
+            "--format",
+            "plain",
+            "--header",
+        ])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let plain = String::from_utf8(output).unwrap();
+    let lines: Vec<_> = plain.lines().collect();
+    let header = lines
+        .iter()
+        .find(|line| line.starts_with("SEVERITY\t"))
+        .unwrap();
+    let ref_index = header.split('\t').position(|field| field == "REF").unwrap();
+    let row = lines
+        .iter()
+        .find(|line| line.contains("resident_stalled"))
+        .unwrap();
+    assert_eq!(
+        row.split('\t').nth(ref_index),
+        Some("ws_audit-qa"),
+        "{plain}"
+    );
+
+    let terminal = on_terminal(&fixture, 120, &["attention", "--kind", "resident_stalled"]);
+    let heading = terminal
+        .lines()
+        .find(|line| line.contains("resident_stalled"))
+        .unwrap();
+    assert!(heading.contains("(ws_audit-qa)"), "{terminal}");
 }

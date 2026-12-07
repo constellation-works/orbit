@@ -27,33 +27,16 @@ fn enter_fake_git_child(test: &str) -> bool {
 
     let temp = tempfile::tempdir().expect("fake git directory");
     let args_capture = temp.path().join("args");
-    let env_capture = temp.path().join("env");
     let quote =
         |value: &std::path::Path| format!("'{}'", value.to_string_lossy().replace('\'', "'\"'\"'"));
     let script = format!(
-        "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > {args}\nenv | sort > {env}\ncheckout=''\nfor arg in \"$@\"; do checkout=$arg; done\nmkdir -p \"$checkout/.git\" \"$checkout/.orbit-plugin\"\nprintf 'schemaVersion: 2\\nkind: Plugin\\n' > \"$checkout/.orbit-plugin/plugin.yaml\"\nprintf 'url=https://user:secret@example.com/demo.git\\n' > \"$checkout/.git/config\"\n",
+        "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > {args}\ncheckout=''\nfor arg in \"$@\"; do checkout=$arg; done\nmkdir -p \"$checkout/.git\" \"$checkout/.orbit-plugin\"\nprintf 'schemaVersion: 2\\nkind: Plugin\\n' > \"$checkout/.orbit-plugin/plugin.yaml\"\nprintf 'url=https://user:secret@example.com/demo.git\\n' > \"$checkout/.git/config\"\n",
         args = quote(&args_capture),
-        env = quote(&env_capture),
     );
     let git = temp.path().join("git");
     std::fs::write(&git, script).expect("write fake git");
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755))
         .expect("make fake git executable");
-
-    // The fetch shim serves whatever the child test wrote to the body path,
-    // so an HTTPS source can be exercised end to end without a network or a
-    // TLS server, and its argv can be asserted the same way Git's is.
-    let curl_args_capture = temp.path().join("curl-args");
-    let body = temp.path().join("body");
-    let curl_script = format!(
-        "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > {args}\nout=''\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = '--output' ]; then out=$arg; fi\n  prev=$arg\ndone\n[ -n \"$out\" ] || exit 2\n[ -f {body} ] || exit 22\nif [ \"$out\" = '-' ]; then cat {body}; else cat {body} > \"$out\"; fi\n",
-        args = quote(&curl_args_capture),
-        body = quote(&body),
-    );
-    let curl = temp.path().join("curl");
-    std::fs::write(&curl, curl_script).expect("write fake curl");
-    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755))
-        .expect("make fake curl executable");
 
     let mut paths = vec![temp.path().to_path_buf()];
     paths.extend(std::env::split_paths(
@@ -63,9 +46,6 @@ fn enter_fake_git_child(test: &str) -> bool {
         .args(["--exact", &exact_test, "--nocapture"])
         .env("ORBIT_TEST_PLUGIN_GIT_CHILD", &exact_test)
         .env("ORBIT_TEST_PLUGIN_GIT_ARGS", &args_capture)
-        .env("ORBIT_TEST_PLUGIN_GIT_ENV", &env_capture)
-        .env("ORBIT_TEST_PLUGIN_CURL_ARGS", &curl_args_capture)
-        .env("ORBIT_TEST_PLUGIN_CURL_BODY", &body)
         .env("PATH", std::env::join_paths(paths).expect("fake git PATH"))
         .output()
         .expect("run isolated fake-git test");

@@ -78,6 +78,88 @@ fn remote_agent_session_cannot_attach_a_host_secret_outside_the_workspace() {
     assert_eq!(*host.calls.lock().expect("host call"), 0);
 }
 
+#[cfg(unix)]
+#[test]
+fn remote_artifact_put_rejects_outside_symlink_after_cancelled_missing_parent() {
+    let root = tempfile::tempdir().expect("temp root");
+    let workspace = root.path().join("workspace");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    std::fs::create_dir_all(&outside).expect("outside");
+    let secret = outside.join("secret");
+    std::fs::write(&secret, "PRIVATE KEY\n").expect("write outside secret");
+
+    let escape_link = workspace.join("link");
+    std::os::unix::fs::symlink(&outside, &escape_link).expect("outside symlink");
+    let escaped_absolute = workspace.join("nonexistent/../link/secret");
+
+    // Direct remote materialization path (runs without a policy engine and
+    // depends solely on `confine_source_path` -> `resolve_symlinks`).
+    let direct_error = orbit_tools::prepare_remote_task_artifact_put(
+        json!({
+            "id": "ORB-00001",
+            "source_path": escaped_absolute,
+            "path": "secret"
+        }),
+        Some(&workspace),
+        Some(&workspace),
+        Some(McpTransport::SshMcp),
+    )
+    .expect_err("prepare_remote_task_artifact_put must reject symlink after missing/..");
+    assert!(
+        direct_error.to_string().contains("outside workspace_root"),
+        "expected workspace confinement error, got {direct_error}"
+    );
+    assert_invalid_input(direct_error);
+
+    let relative_error = orbit_tools::prepare_remote_task_artifact_put(
+        json!({
+            "id": "ORB-00001",
+            "source_path": "nonexistent/../link/secret",
+            "path": "secret"
+        }),
+        Some(&workspace),
+        Some(&workspace),
+        Some(McpTransport::SshMcp),
+    )
+    .expect_err("relative missing/.. traversal through outside symlink must be rejected");
+    assert!(
+        relative_error
+            .to_string()
+            .contains("outside workspace_root"),
+        "expected workspace confinement error, got {relative_error}"
+    );
+    assert_invalid_input(relative_error);
+
+    let host = RecordingHost::default();
+    let ctx = ToolContext {
+        cwd: Some(workspace.to_string_lossy().into_owned()),
+        workspace_root: Some(workspace.clone()),
+        session_context: ToolSessionContext {
+            transport: Some(McpTransport::SshMcp),
+            effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+            caller_machine_id: Some("hm_caller".to_string()),
+            ..ToolSessionContext::default()
+        },
+        orbit_host: Some(Arc::new(host.clone())),
+        ..ToolContext::default()
+    };
+    let registry_error = registry()
+        .execute(
+            "orbit.task.artifact.put",
+            &ctx,
+            json!({
+                "id": "ORB-00001",
+                "source_path": escaped_absolute,
+                "path": "secret",
+                "model": "codex"
+            }),
+        )
+        .expect_err("artifact.put builtin must reject symlink after missing/..");
+    assert_invalid_input(registry_error);
+    assert_eq!(*host.calls.lock().expect("host call"), 0);
+}
+
 #[test]
 fn a_review_report_is_validated_on_attach_naming_the_mismatched_field() {
     let workspace = tempfile::tempdir().expect("workspace");

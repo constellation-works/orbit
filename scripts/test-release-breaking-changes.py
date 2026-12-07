@@ -32,6 +32,7 @@ def git_environment(source):
     return environment
 
 SCHEMA = "crates/orbit-store/src/driver/sqlite/migration/ledger/registry.rs"
+SCHEMA_STATUS = "crates/orbit-store/src/driver/sqlite/host/ledger/status.rs"
 LAYOUT = "crates/orbit-store/src/workflow/layout/registry.rs"
 GOLDENS = "crates/orbit-cli/tests/help_goldens"
 MCP = "crates/orbit-cli/tests/snapshots/mcp_tools_list.json"
@@ -486,6 +487,21 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
         text = self.survey("--range", "v0.35.0..v0.36.0")
         self.assertIn("Bump: minor → 0.36.0", text)
         self.assertIn("ORB-19214 [detected, untagged]", text)
+
+    def test_schema_version_in_host_ledger_and_move(self):
+        self.repo.remove(SCHEMA)
+        self.repo.write(SCHEMA_STATUS, "pub const SUPPORTED_SCHEMA_VERSION: u32 = 67;\n")
+        self.repo.commit("refactor: move schema version")
+        self.repo.replace(SCHEMA_STATUS, "= 67;", "= 68;")
+        self.repo.commit("feat: migration [ORB-20]")
+        self.repo.replace(SCHEMA_STATUS, "= 68;", "= 69;")
+        self.repo.commit("feat: another migration [ORB-21]")
+        report = self.report()
+        self.assertEqual(self.signals(report), {
+            ("ORB-20", "schema-version", "SUPPORTED_SCHEMA_VERSION 67 → 68"),
+            ("ORB-21", "schema-version", "SUPPORTED_SCHEMA_VERSION 68 → 69"),
+        })
+        self.assertTrue(all(s["file"] == SCHEMA_STATUS for s in report["signals"]))
 
     def test_same_named_types_in_distinct_files_keep_their_fields_separate(self):
         first = "crates/orbit-types/src/task/first.rs"
@@ -2538,6 +2554,24 @@ class ReleaseBreakingChangesTest(unittest.TestCase):
                          ["ORB-40", "ORB-41", "ORB-42", "ORB-43"])
         self.assertEqual(report["tagged_without_signal"],
                          ["ORB-40", "ORB-41", "ORB-42", "ORB-43"])
+
+    def test_squash_body_task_lines_link_tagged_task(self):
+        self.repo.commit("Remove old feature (#10)\n\n"
+                         "* chore: remove feature [ORB-50]\n\n"
+                         "Orbit-Task: ORB-50\n\n"
+                         "* review: follow-up\n\n"
+                         "Orbit-Task: ORB-50\n"
+                         "Orbit-Task: ORB-51 extra text\n\n"
+                         "---------\n\nCo-authored-by: Example <x@example.invalid>")
+        tasks = {"ORB-50": {"title": "Remove old feature", "tags": ["breaking-change"],
+                            "execution_summary": "Breaking: old removed → use new"}}
+        report = self.report(tasks=tasks)
+        self.assertEqual([task["id"] for task in report["breaking"]], ["ORB-50"])
+        self.assertEqual(report["breaking"][0]["commits"],
+                         [self.repo.git("rev-parse", "--short=10", "HEAD").strip()])
+        self.assertEqual(report["tasks_unread"], [])
+        self.assertEqual(report["breaking"][0]["breaking_notes"], ["old removed → use new"])
+        self.assertTrue(report["breaking"][0]["tagged"])
 
     def test_each_mechanical_signal(self):
         # A subcommand's copy of a global option moves to the condensed

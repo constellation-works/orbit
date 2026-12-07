@@ -249,18 +249,10 @@ const ROOT_SERVICES: &[GroupedRow] = &[
 ];
 
 const ROOT_ADVANCED: &[GroupedRow] = &[
-    (
-        "application",
-        "Consent to scoped application calls and manage credentials",
-    ),
     ("consensus", "Inspect resident consensus and name a leader"),
     (
         "decision",
         "List, show and answer human decision requests on held work",
-    ),
-    (
-        "evolution",
-        "Record and inspect capability gaps and their measured costs",
     ),
     (
         "experiment",

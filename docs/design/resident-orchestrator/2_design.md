@@ -8,7 +8,7 @@ status: Draft
 feature: resident-orchestrator
 doc_role: design
 type: design
-summary: "Roles, mandate and authority, resident lifecycle and fires, the bounded cycle, the manager channel, notices, escalation, widening metrics, migration and pilot, and the evolution loop"
+summary: "Roles, mandate and authority, resident lifecycle and fires, the bounded cycle, the manager channel, notices, escalation, widening metrics, migration and pilot, and the manager digest and probes"
 tags: [resident-orchestrator]
 paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**", "crates/orbit-core/assets/activities/**", "crates/orbit-types/src/workflow/automation/members.rs", "crates/orbit-types/src/task/decision/request/**"]
 related_features: [routines, condition-triggers, activity-job, human-decision-channel, operator-attention, fleet-notices, mid-run-steering, decision-assistance, granted-tools]
@@ -21,8 +21,7 @@ This document specifies how a resident orchestrator works and answers the nine d
 of [ORB-21229]. Slices 1–9 ([ORB-21242] to [ORB-21250]) have landed, slice 3 ([ORB-21244], the cycle) as [§5.1](#51-slice-3-as-implemented) describes; slice 10, the pilot ([ORB-21251]), was archived on 2026-11-03 without running and is not done. Exact record shapes and tool contracts are in the specs:
 [mandate-and-authority](./specs/mandate-and-authority.md),
 [checkpoint-contract](./specs/checkpoint-contract.md),
-[manager-channel](./specs/manager-channel.md) and
-[evolution-ledger](./specs/evolution-ledger.md). The question → section map:
+[manager-channel](./specs/manager-channel.md). The question → section map:
 
 | Question in [ORB-21229] | Answered in |
 |---|---|
@@ -34,7 +33,7 @@ of [ORB-21229]. Slices 1–9 ([ORB-21242] to [ORB-21250]) have landed, slice 3 (
 | 6. Metrics before widening | [§9](#9-metrics-that-gate-widening) |
 | 7. Migration from today | [§10](#10-migration-and-pilot) |
 | 8. A pilot | [§10](#10-migration-and-pilot) |
-| 9. The evolution loop | [§11](#11-the-evolution-loop), [evolution-ledger](./specs/evolution-ledger.md) |
+| 9. The manager digest and probes | [§11](#11-the-manager-digest-and-probes) |
 
 ## 1. Roles
 
@@ -42,7 +41,7 @@ of [ORB-21229]. Slices 1–9 ([ORB-21242] to [ORB-21250]) have landed, slice 3 (
 |---|---|---|---|---|
 | Human | Daniel, the operator | — | — | Authority grants, decisions, approvals |
 | Manager | An interactive session of any registered crew; the human's only conversational surface | No | No: everything it knows it reads from Orbit | Mandates, relays, control actions, notices |
-| Resident | One per mandate; Orbit cycles, no process between them | No (the OS clock fires it) | Only in Orbit: mandate, checkpoints, task state | Checkpoints, dispatches and promotions within authority, escalations, cost events |
+| Resident | One per mandate; Orbit cycles, no process between them | No (the OS clock fires it) | Only in Orbit: mandate, checkpoints, task state | Checkpoints, dispatches and promotions within authority, escalations |
 | Leaf executor | The existing drain and leaf pipeline | — | — | Unchanged |
 
 The manager is a role, not a program. Orbit ships it an MCP role (`orbit mcp serve --role manager`)
@@ -51,7 +50,7 @@ and a skill reference
 sessions at once are safe because neither holds state: both read and write the same records. The
 manager does four things for the human: files and scopes mandates; relays grants, decisions and
 directions verbatim; posts fleet notices; and summarises residents on request or on the digest
-cadence ([§11.4](#114-the-manager-digest)).
+cadence ([§11.1](#111-the-manager-digest)).
 
 A resident owns **coordination only**. When the workspace `HEAD` can be checked out, its
 reviewer-profile agent receives a disposable, read-only managed checkout for the live cycle, passed
@@ -95,19 +94,26 @@ not the prompt.
   leaf that may make the needed source changes to a stopped delivery's preserved candidate and
   submits it to the normal PR pipeline with review as the completion target; fresh validation
   and review run where their gates apply, subject to normal light-delivery exemptions; handoff
-  remains at review), and
+  remains at review),
   `promote_held` (move an eligible `no-auto-approve` proposal to `backlog` with a current clean
-  pilot). Task-pilot assessment
+  pilot), `answer_triage` (answer a final-recovery block-triage request with its low-risk,
+  reversible recommended answer), `jobs` (invoke a directly runnable catalog job or cancel a run
+  in a covered workspace), `config` (set one non-floor configuration key in a covered workspace)
+  and `auto_task` (create or update an auto-task definition in a covered workspace). Task-pilot assessment
   is a separate gate: it can assess
   eligible `proposed` or `backlog` tasks. Reading (including `orbit.attention` runtime attention
   for covered workspaces [ORB-25254]), commenting, filing `proposed` tasks, filing
   friction records in the mandate's own workspace, updating friction records in any covered
   workspace (without moving them via `rehome_to`) [ORB-26833], and checkpointing need no right. Anything not
-  listed (releases, tags, publishing, host changes, config edits, secrets) is not grantable to a
-  resident in v1.
+  listed (releases, tags, publishing, host changes, secrets, and any configuration key on the
+  resident config floor) is not grantable to a resident in v1.
 - **Scope.** A list of covered workspaces. A tool call naming a workspace outside the list is
-  refused. Friction updates and delivery recovery may also write in another covered workspace on
-  the same host; every other write stays in the mandate's own workspace.
+  refused. The cross-workspace writes are friction updates, which need no right, and four
+  brokered routes: delivery recovery (`recover`), job invoke and cancel (`jobs`), config set
+  (`config`) and auto-task add and update (`auto_task`). Each brokered call goes through the
+  run's authenticated broker on the mandate's home workspace, where core verifies the live
+  cycle, the right and that the target is covered before the target opens or anything is
+  written. Every other write stays in the mandate's own workspace.
 - **Enforcement.** The cycle's tool grant is computed from the authority at cycle start and frozen
   for the cycle, like a dispatched attempt's [granted tools](../granted-tools/1_overview.md). A right the
   mandate lacks is a tool the cycle cannot call; a workspace outside scope fails the call in core.
@@ -129,9 +135,10 @@ not the prompt.
   `dashboard.operations` audit row all name it. A dashboard served without `--operator` cannot
   widen, narrow or answer a `resident_authority` request (403 `authorization_denied`). Agents and
   MCP sessions are unchanged: they only raise requests.
-- **Who narrows.** Anyone who can write the assignment: the human, the manager, and the resident
-  itself. Removing a right, dropping a workspace, shortening the deadline, pausing and stopping are
-  all narrowing. Widening is gated and narrowing is free
+- **Who narrows.** The human and the manager, through `orbit.resident.grant` and
+  `orbit.resident.control`. A model cycle cannot narrow itself that way: core refuses grant, relay
+  and control calls from a resident cycle. Removing a right, dropping a workspace, shortening the
+  deadline, pausing and stopping are all narrowing. Widening is gated and narrowing is free
   ([4_decisions.md](./4_decisions.md#narrowing-is-free-widening-needs-the-human)).
 - **What always goes to the human.** Product scope, architecture, security, material cost, and
   anything beyond the mandate. [§8](#8-escalation) lists the classes.
@@ -225,8 +232,11 @@ no change starts a model cycle.
 
 A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
 cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
-entry point can record an `unchanged` checkpoint and return without starting a model cycle. Any
-other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
+entry point can record an `unchanged` checkpoint and return without starting a model cycle, but
+only while all of these hold: the deadline has not passed, no maintenance notice is open, the
+previous checkpoint exists and did not end `incomplete` or `handoff`, and no request the resident
+raised on the assignment, or on a task in its baseline, is still open. Otherwise the heartbeat
+runs the model cycle. Any other reason, a sweep included, runs the model cycle, so a heartbeat due in the same check as a sweep
 still starts one. The configured heartbeat is not a maximum interval between model cycles. With
 `sweep_minutes` set, the sweep bounds the gap between model cycles, floor and a live cycle
 permitting; a sweep shorter than the heartbeat runs first, so an idle mandate gets model cycles at
@@ -243,9 +253,12 @@ The wake digest is a hash over the facts that can change what a cycle should do:
 | A new comment on the assignment not written by the resident (a relay, an operator note) | assignment history |
 | The mandate or authority changed | assignment artifacts |
 
-Watched tasks are the mandate's explicit list plus the tasks it dispatched or filed (from its
-checkpoints), capped at 200 per mandate. Above the cap, the observation hashes only status and
-revision.
+The watch set is built in this order and cut at 200 tasks per mandate: the tasks and tag matches
+the mandate's `watch` names (by id, sorted), then the subjects of the last checkpoint's actions,
+then the tasks the previous shift of the same seat acted on, then tasks still open in the previous baseline. Tasks past the
+cap contribute no item at all, not even a status and revision hash, so a change to one wakes
+nothing until it enters the set. The explicit `watch` entries sort first, so a large `watch` can
+crowd out the resident's own acted-on tasks.
 
 Waiting costs one store read per mandate per tick and starts no agent. That is what "waiting is a
 cheap no-op" means here.
@@ -299,7 +312,7 @@ cycle boundary, within at most one agent budget.
 ### 4.5 Handoff to the human
 
 A handoff is the final checkpoint plus the assignment's execution summary: what was done, what is
-open, which decisions are pending, which costs recurred. Core, not the resident, sets `review`: the
+open, which decisions are pending. Core, not the resident, sets `review`: the
 cycle's own run owns the task, so `resident_finalize` settles the `handoff` checkpoint, and
 `resident_observe` settles one whose finalize never ran. Reopening the assignment resumes its cycles.
 While the mandate is active core keeps the assignment `in-progress`, set when the mandate is created
@@ -322,7 +335,7 @@ A cycle is one run of `resident_cycle_pipeline`, a catalog job with three phases
 2. **one `agent_loop`** (the crew from the mandate). The mutually exclusive `cycle` and
    `cycle_fallback` steps select the managed checkout or the registered-checkout fallback.
    The agent does one bounded cycle of work: check, recover, dispatch, promote, merge within
-   the grant; escalate what it must not decide; record costs; and
+   the grant; escalate what it must not decide; and
    write its checkpoint with `orbit.resident.checkpoint`. The loop has a turn and wall-time budget
    (default 30 min); it is coordination, so it should rarely need it.
 3. **`resident_finalize`** (deterministic). If the agent wrote no valid checkpoint, writes a
@@ -359,18 +372,23 @@ the other route: core assigns the key. The cycle's tool guard numbers every writ
 an action ledger, and a recovery cycle's identical retry gets the recorded result
 ([§5.1](#51-slice-3-as-implemented)). No mutating tool takes a caller-supplied resident key.
 
-**Crash recovery.** A killed cycle leaves a held lease that expires (lease TTL = agent budget + 5
-min, 35 min by default from lease acquisition) and no checkpoint. The next cycle cannot start
-before expiry. With the default 10 min cadence floor, the floor has elapsed by then; if a wake digest
-is pending, recovery starts on the next eligible clock tick (60 sec default). Otherwise the next
-heartbeat makes the unchanged mandate due within 2 h of its last checkpoint. The finalize step of the
-killed cycle never ran, so the next observe treats it as described above. Recovery therefore waits
-for the remaining lease TTL and may wait longer for a due heartbeat or eligible clock tick; it is not
-bounded by one floor interval. Recovery cost is measured ([§9](#9-metrics-that-gate-widening)).
+**Crash recovery.** A killed cycle leaves a live-cycle record whose lease expires 40 minutes after
+observe (the agent step's 30 min budget plus margin) and no checkpoint. The record counts as dead,
+and the next due check adds a `recovery:<cycle>` reason, as soon as any of these holds: the lease
+expired, the cycle's run is terminal with a stopped owner, or the run is gone. So takeover can
+happen well before expiry when the run died, and the lease is only the fallback for a run that
+cannot be shown dead. Recovery is still subject to the cadence floor, which counts from the dead
+cycle's start and defaults to the heartbeat, so a mandate with the default floor waits until the
+heartbeat has elapsed since that start, then for the next eligible clock tick (60 sec default). A
+mandate with a lower explicit floor recovers as soon as that floor has elapsed. The finalize step
+of the killed cycle never ran, so the next observe synthesizes its `incomplete` checkpoint as
+described above. Recovery latency is therefore bounded by the later of death detection and the
+floor plus one tick, not by the lease alone. Recovery cost is measured
+([§9](#9-metrics-that-gate-widening)).
 
 **Checkpoint and resume contract.** The checkpoint carries the cycle id, the wake reasons and digest,
 actions with keys and results, decisions taken with their class and reversibility, open requests,
-cost events, delta-only `notes` of at most 600 characters for the next cycle, the next planned wake, and the outcome. The
+delta-only `notes` of at most 600 characters for the next cycle, the next planned wake, and the outcome. The
 `resident.request` and `resident.answer` shapes cover escalated questions and manager relays. An
 expired provider conversation reconstructs from the mandate, the authority, the latest full checkpoint and bounded earlier summaries (the brief's selection, which skips `unchanged` heartbeat records),
 open requests with answers, wake events and notices: the same brief every cycle gets. Continuity, a
@@ -402,7 +420,7 @@ any other size). Each tick it reads every `resident`-tagged task in `proposed`, 
   revision), `assignment` (the assignment's settled decision requests), `watch` (one hash over the
   tasks `watch` names by id or tag: status, review decision, `updated_at` and settled decision
   requests, so any change to them wakes), `task:<id>` for each task the resident acted on,
-  `notice:<id>` for each open incident or maintenance notice in scope, and `comments` (a hash over
+  `notice:<id>` for each open `warn`, incident or maintenance notice in scope, and `comments` (a hash over
   the wake comments). Tasks the resident acted on are the subjects of the last checkpoint's actions
   plus the still-open ones the previous baseline carried; with the `watch` tasks they are capped at
   200. Their state is a class (`active` for proposed, backlog and in-progress; otherwise the
@@ -511,11 +529,17 @@ left `started` is refused as `resident_action_in_doubt` for the agent to check b
   tasks `watch` names), not read from the PR or CI evidence directly: a red check wakes the
   resident when the pipeline blocks the task or files a repair task it watches.
 - Info notices and a notice's edits that keep its status do not wake (§7 says any notice change
-  does); they still reach the brief.
+  does); they still reach the brief. A `notice:<id>` item is keyed only by "open", so editing an
+  open warn leaves it unchanged; opening or clearing one wakes. The resident's own notices (its
+  status line rows and any notice authored by the mandate's cycles) are excluded, because a status
+  line changes every cycle and would wake the mandate at its floor.
 - Cross-workspace writes through another workspace's MCP server are limited to `orbit.friction`
-  action `update` and brokered `orbit.task.recover` action `resume_delivery`. Delivery recovery may
-  target one covered workspace on the same host; every other such write is refused as
-  `resident_scope_refused`. `orbit.friction` action `update` in a covered workspace on the same host
+  action `update` and the brokered writes of rights that name a covered workspace:
+  `orbit.task.recover` action `resume_delivery` (`recover`), `orbit.pipeline.invoke` and
+  `orbit.pipeline.cancel` (`jobs`), `orbit.config.set` (`config`) and `orbit.auto_task.add` and
+  `orbit.auto_task.update` (`auto_task`). The guard verifies the live cycle and that the target is
+  covered before the write; every other such write is refused as `resident_scope_refused`.
+  `orbit.friction` action `update` in a covered workspace on the same host
   records its action ledger row on the mandate's home workspace, while updates carrying `rehome_to`
   or `move` are refused as `resident_tool_refused`.
 - `plugin_upgrade` maps to no builtin tool yet; `orbit.task.update` with `approve` or `force`
@@ -582,7 +606,7 @@ The dashboard runs the tools with its own session envelope (Agent, plus Operator
 `--operator`), never the terminal it was started from. So the tools' own authority rules apply
 unchanged.
 
-The dock lists each configured seat first: the workspace name, a status pill, the crew, and under that either the live shift's state and next wake or the reason the seat is empty. Mandates with no seat stay as one compact card per live resident: its one-line ellipsised goal, status pill, task id, crew, deadline, next wake, last checkpoint time, and its warning line when present. Those ended mandates stay behind the `Ended (N)` disclosure and collapse to one row each (goal, `ended`, task id, and when it stopped). Each card has a `Details` button that opens a wide native modal `<dialog>` (`#resident-detail-dialog`) holding the full mandate state — Status (the full-status grid, status line, open requests and controls), Current authority (effective rights, workspaces, effect, and the widen/narrow form), Latest checkpoint (actions, decisions, costs, requests, and notes), and History (exit criteria and authority history) — with all existing controls and gating unchanged. Opening a filled seat opens that shift's dialog and adds the seat's recent handoff checkpoints (shifts on the seat that are ended, or handed off to `review`, whose latest checkpoint outcome is `handoff`). A handed-off shift on a configured seat appears only in that seat's history, never as a live card or in the `No seat` list. An empty seat opens `#tasks/residents/seat:<workspace>` with the empty reason and those handoffs, and no shift controls. Opening a resident's details sets `#tasks/residents/<task-id>` so reload, Back/Forward and pasted links reopen that dialog; closing via `Esc` or the `esc` close button returns to `#tasks/residents` and restores focus to the card's `Details` button, and following a task link inside the dialog closes it and navigates. Background refreshes keep an open dialog open, preserve each `detailsPanel` disclosure's open state, and keep its scroll position. Both the details dialog and the start flow (`#resident-start-dialog`) fill the viewport at phone widths. Legacy `#operations/residents` links normalize in place to `#tasks/residents`. The tab counts live mandates (non-ended, excluding a handed-off shift on a configured seat), omitting the count at zero.
+The dock lists each configured seat first: the workspace name, a status pill, the crew, and under that either the live shift's state and next wake or the reason the seat is empty. Mandates with no seat stay as one compact card per live resident: its one-line ellipsised goal, status pill, task id, crew, deadline, next wake, last checkpoint time, and its warning line when present. Those ended mandates stay behind the `Ended (N)` disclosure and collapse to one row each (goal, `ended`, task id, and when it stopped). Each card has a `Details` button that opens a wide native modal `<dialog>` (`#resident-detail-dialog`) holding the full mandate state — Status (the full-status grid, status line, open requests and controls), Current authority (effective rights, workspaces, effect, and the widen/narrow form), Latest checkpoint (actions, decisions, requests, and notes), and History (exit criteria and authority history) — with all existing controls and gating unchanged. Opening a filled seat opens that shift's dialog and adds the seat's recent handoff checkpoints (shifts on the seat that are ended, or handed off to `review`, whose latest checkpoint outcome is `handoff`). A handed-off shift on a configured seat appears only in that seat's history, never as a live card or in the `No seat` list. An empty seat opens `#tasks/residents/seat:<workspace>` with the empty reason and those handoffs, and no shift controls. Opening a resident's details sets `#tasks/residents/<task-id>` so reload, Back/Forward and pasted links reopen that dialog; closing via `Esc` or the `esc` close button returns to `#tasks/residents` and restores focus to the card's `Details` button, and following a task link inside the dialog closes it and navigates. Background refreshes keep an open dialog open, preserve each `detailsPanel` disclosure's open state, and keep its scroll position. Both the details dialog and the start flow (`#resident-start-dialog`) fill the viewport at phone widths. Legacy `#operations/residents` links normalize in place to `#tasks/residents`. The tab counts live mandates (non-ended, excluding a handed-off shift on a configured seat), omitting the count at zero.
 
 The start flow offers the assessed complexity tiers `low`, `medium`, `hard` and `xhard`;
 the API validates the submitted tier. Repeating a widening whose rights and workspaces are
@@ -635,7 +659,9 @@ cycle. The resident design adds rules on top; the notice record and poster class
   state-compatibility rules (additive fields, versioned schema).
 - **Notices as wake events.** An incident or maintenance notice opened or cleared in scope wakes the
   resident ([§5.1](#51-slice-3-as-implemented)).
-  An `incident` notice about a watched task's failure is the usual reason for an early cycle.
+  An `incident` notice about a watched task's failure is the usual reason for an early cycle. An
+  open `warn` notice from another author in scope wakes the same way, and the resident's own
+  notices do not.
 
 ## 8. Escalation
 
@@ -789,8 +815,8 @@ for it. The constellation change is the operator's to schedule, after slice 9.
   constellation's skills, which the resident's crew loads as it does today.
 - "Comment every decision" becomes the checkpoint's `decisions[]` plus prose comments for major
   ones. The decision log is the checkpoint stream.
-- "Treat every manual intervention as a defect signal" becomes the cost events and evolution records
-  ([§11](#11-the-evolution-loop)), so the signal is counted, not just written.
+- "Treat every manual intervention as a defect signal" becomes friction records and checkpoint
+  actions ([§11](#11-the-manager-digest-and-probes)), so the signal is recorded, not just written.
 - The scribe keeps indexing: a resident's major decisions get scribe lines citing the assignment, as
   an interactive session's do.
 
@@ -802,7 +828,7 @@ They stay, as an **override** and as a **probe**, not as the default:
   interactively, then `release` it. That covers incidents, delicate releases, and anything the
   resident escalates more than it decides.
 - **Probe.** Deliberate interactive runs keep a baseline and catch what no metric shows
-  ([§11.5](#115-deliberate-interactive-probes)).
+  ([§11.2](#112-deliberate-interactive-probes)).
 - **Default.** New mandates start as residents once the pilot clears the bar. A session that opens an
   orchestration without a resident is not refused; the skill points it at the manager.
 
@@ -822,91 +848,31 @@ The manager's own session is not orchestration: it holds no loop. Closing it los
   in §9 against the [ORB-21178] baseline. Every exercise is recovered as designed.
 - **Owner.** [ORB-21251].
 
-## 11. The evolution loop
+## 11. The manager digest and probes
 
-Daniel (2026-11-02): once orchestrator sessions are abstracted away, "whatever is happening in that
-box stay the way they are. sure, friction reporting fixes issues that arise; but the system itself
-will stay static. no innovation." Friction is shaped for repairs. Improvements came from a human
-feeling pain summed across sessions, and a resident that works around a gap hides it. The loop below
-keeps the pain signal; the record shapes are in [specs/evolution-ledger.md](./specs/evolution-ledger.md).
+Daniel (2026-11-02) worried that once orchestrator sessions are abstracted away, the pain a human
+felt across sessions would no longer reach anyone. A first answer was an evolution loop: cost events
+in every checkpoint, an evolution ledger and a weekly pass that filed proposals. That loop was
+removed ([ORB-22844], then [ORB-33314]): the ledger tables, the orbit evolution command, its tools,
+the checkpoint `costs[]` field and the weekly pass are gone. A resident now records a refusal or a
+capability failure as an ordinary action in its checkpoint, a repeated defect as friction, and a
+missing capability in its notes for the manager to raise. The records archived at removal are not
+read by Orbit.
 
-### 11.1 Cost as data
-
-Every checkpoint carries `costs[]`: one entry per workaround, manual step, retry or wait the cycle
-spent, with what it did, what it cost (minutes, retries, slot minutes) and what it wished existed.
-Each entry carries a normalised **signature**, a short kebab-case key of the gap
-(`manual-pilot-hold-clear`, `drain-relaunch-after-binary-update`), chosen from the open evolution
-records when one fits. A cycle with no costs records an empty list, not nothing. Interactive
-sessions record the same shape through the skill, so probes and residents share one ledger.
-
-### 11.2 Evolution, not repair
-
-An **evolution record** is a record kind of its own, separate from friction: one open record per
-signature per workspace, saying "I keep doing Y by hand; Z would remove it". Cost events with a
-signature corroborate it, so the record carries occurrence count, distinct mandates and residents,
-and summed cost. Friction stays what it is: something broke or an assumption was contradicted, and a
-repair resolves it. A cycle that hits a breakage files friction; a cycle that hits a missing
-capability records cost against an evolution signature. Both can apply to one event
-([4_decisions.md](./4_decisions.md#evolution-records-are-separate-from-friction)).
-
-### 11.3 The evolution pass
-
-Removed in [ORB-22844]: the routine, `evolution_pass_pipeline` and its rank, draft and apply
-activities are gone, and nothing files evolution proposal tasks automatically. The ledger and the
-digest (§11.4) stay. This section records the pass as it was designed.
-
-A seeded, default-disabled weekly routine, `evolution-pass-<workspace>`. It is separate from the
-residents and shaped like the architecture and prompt audits.
-
-1. A deterministic step ranks open evolution records over the window by summed cost and keeps only
-   those over every threshold (§11.6).
-2. One agent step drafts at most `max_proposals` (default 3) design proposals, after a duplicate check
-   against open tasks, friction and earlier proposals. Each proposal is a `proposed` task in the
-   owning workspace with an evidence artifact citing the cycles, occurrences and costs. The record
-   moves to `proposed` and links the task.
-
-   The implementation uses a read-only `evolution_draft` agent followed by `evolution_apply`:
-   only the deterministic applier files and links the bounded proposals and evidence. The rank step
-   persists its window and selection even for an empty pass; replays recover by record tag.
-3. The pass never promotes, approves or builds anything. Its tool grant cannot move a task past
-   `proposed`. The human decides at `proposed → backlog` what the system becomes; that is ownership,
-   and it stays human. A declined proposal moves its record to `declined` with a suppression window.
-
-### 11.4 The manager digest
+### 11.1 The manager digest
 
 `orbit resident digest` is a derived view. It lists residents and their state, one line per seat
-handoff in the window, open escalations,
-reversible decisions awaiting veto, the top pains by summed cost with their evidence counts, and
-open evolution proposals (filed by the pass before its removal). The manager surfaces it to the human weekly, at the start of a
-manager session, or on request. Constellation's session-brief hook can inject it, as it does `orbit
-attention`.
+handoff in the window, open escalations and reversible decisions awaiting veto. The manager
+surfaces it to the human weekly, at the start of a manager session, or on request. Constellation's
+session-brief hook can inject it, as it does `orbit attention`.
 
-### 11.5 Deliberate interactive probes
+### 11.2 Deliberate interactive probes
 
 About one mandate in ten, or one a month (whichever comes first), the human runs a mandate
-interactively from the start through a takeover, as a hands-on review. A probe records cost events in
-the same shape and is tagged `probe` in its checkpoints, so `orbit resident metrics` can set the
-probe's interventions and costs beside residents' on comparable work. The probe also catches what the
-metrics cannot see, such as a resident that is correct but slow, or one that is solving the wrong
-problem well.
-
-### 11.6 Against busywork
-
-A proposal needed a measured cost and recurrence before the pass filed it. Defaults, in
-`[resident.evolution]`. Since [ORB-22844] only `window_days` (the digest window) and
-`decline_suppress_days` applied; the other five load with a deprecation warning and are ignored
-until 2026-12-07. [ORB-22808] then fixed those two at 14 and 30 days; they too are ignored, until
-2026-12-08:
-
-| Key | Default | Meaning |
-|---|---|---|
-| `window_days` | 14 | Window the pass ranks over |
-| `min_occurrences` | 3 | Corroborations of one signature in the window |
-| `min_distinct_cycles` | 3 | From at least this many cycles (one cycle repeating itself does not count) |
-| `min_distinct_mandates` | 1 | Raise to 2 to require the pain in more than one mandate |
-| `min_cost_minutes` | 60 | Summed cost in the window |
-| `max_proposals` | 3 | Proposals per pass |
-| `decline_suppress_days` | 30 | A declined signature is not re-proposed unless its summed cost doubles |
+interactively from the start through a takeover, as a hands-on review. A probe is tagged `probe` in
+its checkpoints, so `orbit resident metrics` can set the probe's interventions beside residents' on
+comparable work. The probe also catches what the metrics cannot see, such as a resident that is
+correct but slow, or one that is solving the wrong problem well.
 
 ## 12. Placement in the code
 
@@ -914,7 +880,7 @@ Proposals that the slices confirm:
 
 | Concern | Proposed home |
 |---|---|
-| Mandate, authority, checkpoint and evolution shapes | `crates/orbit-types/src/workflow/resident/` and `crates/orbit-types/src/record/evolution.rs` |
+| Mandate, authority and checkpoint shapes | `crates/orbit-types/src/workflow/resident/` |
 | `resident_authority` gate | `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
 | `resident_due` kind and observation | `StateTriggerKind` in `crates/orbit-types/src/workflow/automation/members.rs`; observation beside the existing rules in `crates/orbit-core/src/app/automation/members/member_host/observation.rs` |
 | Grants, control, relay, checkpoint, metrics, digest | `crates/orbit-core/src/app/resident/` |
@@ -939,7 +905,7 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
 | 4 | [ORB-21245] | `orbit.resident.control`, `orbit.resident.relay`, `resident` toolset, `resident_stalled` | 1, 2 |
 | 5 | [ORB-21246] | Brief reconstruction, continuity adapter | 3 |
 | 6 | [ORB-21247] | `orbit resident metrics`, baseline mode | 2, 3 |
-| 7 | [ORB-21248] | Cost events, evolution record kind and tools | 2 |
+| 7 | [ORB-21248] | Cost events, evolution record kind and tools (removed in [ORB-33314]) | 2 |
 | 8 | [ORB-21249] | Evolution pass routine, `orbit resident digest` | 6, 7 |
 | 9 | [ORB-21250] | Manager and resident-cycle skill references | 4 |
 | 10 | [ORB-21251] | Pilot on the scribe v2 mandate and the go/no-go | 3, 4, 6 |
@@ -963,17 +929,13 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
   a longer one delays the next due check. Workspaces can add condition-triggered wakes.
 - **The escalation rubric is a heuristic.** Its numbers are guesses until the pilot measures them. The
   fixed classes carry the safety; the rubric only trades question load against rework.
-- **Self-reported costs.** Cost events are what the agent says it spent. The pass ranks by recurrence
-  across distinct cycles as well as by minutes, and probes provide a check, but a resident that never
-  notices its workarounds records none. The intervention metric is the backstop, since a human
-  stepping in is recorded whether or not the resident noticed.
 - **Same-owner restriction.** v1 residents cover only workspaces owned by their own host. Cross-owner
   mandates wait for federated writes.
 - **More automation on the owner host.** Each active resident's heartbeat can produce a due check.
   When heartbeat is the only due reason and the watched baseline is unchanged, the check can write an
   unchanged checkpoint without starting a model cycle. Ten residents with unchanged watched
   baselines at a 2 h heartbeat can write up to 120 such checkpoints a day; qualifying changes may
-  start model cycles subject to the cadence floor. Cycle costs are visible in the metrics.
+  start model cycles subject to the cadence floor. Cycle spend is visible in the metrics.
 - **Checkpoint comments grow the assignment's history.** A long mandate accumulates hundreds of
   checkpoints. The brief includes only the latest full checkpoint and four summaries, but the
   dashboard's comment view gets noisy. A collapsed rendering is a dashboard follow-up.
@@ -999,7 +961,8 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
 - [ORB-21649] — the dashboard Residents view and how a dashboard widening is authorized
 - [ORB-21642] — fixed `orbit resident metrics --baseline` failing on a baseline task in another workspace
 - [ORB-22808] — removed decision assistance and model-answered categories; fixed evolution window and decline-suppression defaults behind deprecation warnings
-- [ORB-22844] — removed the evolution pass routine, job and proposal filing; the ledger and manager digest stay
+- [ORB-22844] — removed the evolution pass routine, job and proposal filing; the ledger and manager digest stayed
+- [ORB-33314] — removed the orbit evolution command, its tools, the evolution ledger tables and checkpoint `costs[]`; the manager digest stays
 - [ORB-25095] — added one live `info` status-line notice per resident and warning notices for operator asks
 - [ORB-25105] — wake only on changes the mandate acts on, honour the planned next wake, default the floor to the heartbeat
 - [ORB-25254] — let live resident cycles read runtime attention for covered workspaces

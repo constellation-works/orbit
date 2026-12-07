@@ -1,10 +1,10 @@
 // Orbit dashboard task detail metadata: the meta block, the lifecycle and
 // delivery-stage strips, the hands chain, the delivery card and the OS readout.
 
-import { el, infoHint } from './common.js';
+import { el, infoHint, isAggregateView } from './common.js';
 import { elapsedLabel } from './task-runtime.js';
 import { buildExecutionProvenance, formatExecutionLocation } from './distributed.js';
-import { absTimeNode, canMutateTask, pullRequestLink, taskRunHref } from './task-shared.js';
+import { absTimeNode, canMutateTask, pullRequestLink, taskRunHref, taskState } from './task-shared.js';
 import { crewReferenceBase, explicitCrewValue, resolvedCrewName } from './task-crew.js';
 import { buildRiskChip } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
@@ -383,18 +383,33 @@ function buildHandsChain(task) {
     index ? [el("span", { class: "task-hand-sep", "aria-hidden": "true" }), hand] : [hand]);
   return el("span", { class: "value task-hands" }, chain);
 }
+
+// The Workspace row names the owning workspace in the All-workspaces view, on
+// the task's own full page only. A cached detail keys on this predicate, so the
+// row appears and leaves with the page.
+export function workspaceRowShown(task) {
+  return isAggregateView() && taskState.taskPageId === task.id && Boolean(task.workspace_name);
+}
+
+export function buildWorkspaceRow(task) {
+  return deliveryRow("workspace", "Workspace", el("span", { class: "value", text: task.workspace_name }));
+}
+
+function deliveryRow(kind, label, value) {
+  return el("div", { class: `property-row fact task-delivery-row ${kind}` }, [el("span", { class: "label", text: label }), value]);
+}
+
 function buildDeliveryCard(task, drain, context, { editor, showsEditor }) {
-  const row = (kind, label, value) =>
-    el("div", { class: `property-row fact task-delivery-row ${kind}` }, [el("span", { class: "label", text: label }), value]);
   const rows = [];
+  if (workspaceRowShown(task)) rows.push(buildWorkspaceRow(task));
   if (task.started_at) {
     const schedule = el("span", { class: "value" });
     if (task.not_before) schedule.append("scheduled ", absTimeNode(task.not_before));
     else schedule.append("not scheduled");
     schedule.append(" · started ", absTimeNode(task.started_at));
-    rows.push(row("schedule", "Scheduled", schedule));
+    rows.push(deliveryRow("schedule", "Scheduled", schedule));
   } else if (showsEditor("not_before")) {
-    rows.push(row("schedule", "Scheduled", editor("not_before")));
+    rows.push(deliveryRow("schedule", "Scheduled", editor("not_before")));
   }
   const pullRequest = pullRequestLink(task);
   if (pullRequest || task.pr_number) {
@@ -409,13 +424,13 @@ function buildDeliveryCard(task, drain, context, { editor, showsEditor }) {
       value.appendChild(el("span", { class: "mono", text: `#${task.pr_number}` }));
     }
     if (task.pr_status) value.appendChild(el("span", { class: "fact-note", text: ` · ${task.pr_status}` }));
-    rows.push(row("pr", "Pull request", value));
+    rows.push(deliveryRow("pr", "Pull request", value));
   }
   if (task.job_run_id != null && task.job_run_id !== "") {
-    rows.push(row("run", "Run", buildRunValue(task)));
+    rows.push(deliveryRow("run", "Run", buildRunValue(task)));
   }
   const hands = buildHandsChain(task);
-  if (hands) rows.push(row("hands", "Handled by", hands));
+  if (hands) rows.push(deliveryRow("hands", "Handled by", hands));
   // One row per relation type; its ids sit inline and each opens its task.
   // A blocked_by target the Readiness card already lists under "Depends on"
   // stays there only, so the same id is never shown twice.
@@ -427,12 +442,12 @@ function buildDeliveryCard(task, drain, context, { editor, showsEditor }) {
     rows.push(buildRelationRow(key, label, visible, context));
   }
   const readiness = taskReadiness.readinessOf(task);
-  if (readiness || drain) rows.push(row("readiness", "Readiness", taskReadiness.buildReadinessBlock(readiness, drain, task.workspace_id, task, context)));
+  if (readiness || drain) rows.push(deliveryRow("readiness", "Readiness", taskReadiness.buildReadinessBlock(readiness, drain, task.workspace_id, task, context)));
   // ORB-00037: in the aggregate ("All workspaces") view each task carries its
   // owning workspace's filesystem location (home-abbreviated to ~ server-side);
   // show it in full here since the row only has room for the short name badge.
   if (task.workspace_root) {
-    rows.push(row("location", "Location", el("span", { class: "value ws-location mono", text: task.workspace_root, title: task.workspace_root })));
+    rows.push(deliveryRow("location", "Location", el("span", { class: "value ws-location mono", text: task.workspace_root, title: task.workspace_root })));
   }
   return rows.length ? el("div", { class: "card card-flush card-raised task-delivery-card" }, rows) : null;
 }

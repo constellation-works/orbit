@@ -1841,12 +1841,11 @@ done
 # a `crate::app::run` path from task is the same upward edge. The task flow
 # loop below checks each of these edges.
 
-# [ORB-28427] `notice`, `search` and `evolution` live in `app/`,
-# above `task`. `task` reaches `notice` and `evolution` only through
-# `TaskNoticePort` and `TaskEvolutionPort`, bound in `app/port.rs`, and must
-# never name any of those three apps directly. Like `resident`, those apps
-# must not import `adapter` or `bootstrap`.
-for moved_app in notice search evolution resident; do
+# [ORB-28427] `notice` and `search` live in `app/`, above `task`. `task`
+# reaches `notice` only through `TaskNoticePort`, bound in `app/port.rs`, and
+# must never name either app directly. Like `resident`, those apps must not
+# import `adapter` or `bootstrap`.
+for moved_app in notice search resident; do
   if [[ ! -d "$core_src/app/$moved_app" ]]; then
     echo "dependency scan path missing: $core_src/app/$moved_app" >&2
     exit 1
@@ -1877,11 +1876,10 @@ done
 
 # Task flows keep the lower-module rules: none names a module above task,
 # whether `tag_instructions`, `app::automation`, `app::run`, `app::agent`,
-# `app::codebase`, `app::resident`, `app::notice`, `app::search`,
-# or `app::evolution`, or calls an inherent method that
+# `app::codebase`, `app::resident`, `app::notice` or `app::search`, or calls an inherent method that
 # `tag_instructions`, `app::automation` or `app::review` defines. The adjacent
 # surface dispatch files may name higher apps.
-task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|crate::app::evolution|app::notice|app::search|app::evolution'
+task_flow_higher='crate::application::tag_instructions|crate::app::automation|crate::app::run|crate::app::agent|crate::app::codebase|crate::app::resident|app::resident|crate::app::notice|crate::app::search|app::notice|app::search'
 for task_flow in "${task_flows[@]}"; do
   if ! super_chains_into "$core_src" "$task_flow" "$task_flow_higher" named-path ||
     ! inherent_calls_into "$core_src" "$task_flow" \
@@ -2866,8 +2864,8 @@ root_modules = set()
 
 
 def strip_raw_identifier(token):
-    # Raw identifiers (`r#any`, `r#cfg`) name the same item as the plain
-    # spelling, so cfg classifiers must compare the stripped form [ORB-33176].
+    # Raw identifiers name the same item as the plain spelling, so cfg and
+    # macro namespace comparisons use one canonical spelling [ORB-33176].
     return token[2:] if token.startswith("r#") else token
 
 
@@ -3090,7 +3088,7 @@ def forwarder_name(cursor):
         ":", "item", ")", "=", ">", "{", "$", variable, "}",
     ] and (tokens[cursor + 16:cursor + 17] == ["}"]
            or tokens[cursor + 16:cursor + 18] == [";", "}"]):
-        return head[2]
+        return strip_raw_identifier(head[2])
     return None
 
 
@@ -3198,14 +3196,13 @@ for position, value in enumerate(tokens):
 # A root `use` of a forwarder binds its name in the path namespace, so a
 # qualified call through that import resolves to the forwarder even without
 # `#[macro_export]`. `use` is order-independent, so rescan until no new
-# imported forwarder appears; each pass rebuilds the bindings from scratch.
-# An imported forwarder is also callable by its bare bound name unless a nearer
-# textual definition of that name shadows it. A raw identifier (`r#invoke`)
-# names the same macro as the plain spelling, so callees compare stripped.
-imported_macros = set()
+# exported forwarder binding appears; each pass rebuilds the bindings from
+# scratch. Macro namespace sets store canonical plain spellings for definitions,
+# imports, lookups and shadowing. Any root path-namespace forwarder (from
+# `#[macro_export]` or a root `use`) is also callable by its bare name unless a
+# nearer textual definition of that name shadows it.
 while True:
     exported_before = len(exported_macros)
-    imported_before = len(imported_macros)
     shadowed_macros = set()
     bindings = []
     root_modules = set()
@@ -3225,16 +3222,17 @@ while True:
                 shadowed_macros.discard(name)
             elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
                     and not any(gated_scopes) and not cfg_gates_module(index)):
-                item_macros.discard(tokens[index + 2])
-                shadowed_macros.add(tokens[index + 2].removeprefix("r#"))
-        callee = value.removeprefix("r#")
+                name = strip_raw_identifier(tokens[index + 2])
+                item_macros.discard(name)
+                shadowed_macros.add(name)
+        callee = strip_raw_identifier(value)
         qualified = (index >= 2 and tokens[index - 1] == "::"
                      and tokens[index - 2] in ("crate", "self")
                      and (index < 3 or tokens[index - 3] != "::"))
         unqualified = index == 0 or tokens[index - 1] != "::"
         if (depth == 0 and index + 2 < len(tokens)
-                and ((unqualified and (value in item_macros
-                                       or (callee in imported_macros
+                and ((unqualified and (callee in item_macros
+                                       or (callee in exported_macros
                                            and callee not in shadowed_macros)))
                      or (qualified and callee in exported_macros))
                 and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
@@ -3246,6 +3244,12 @@ while True:
                 nesting += (tokens[end] == opening) - (tokens[end] == closing)
                 end += 1
             if nesting == 0:
+                # A call whose path carries an always-false cfg never expands, so
+                # its arguments bind nothing and are skipped whole. A `self::` or
+                # `crate::` path starts two tokens back [ORB-33334].
+                if cfg_removes_item(index - 2 if qualified else index):
+                    index = end
+                    continue
                 forwarded_end = end - 1
                 index += 3
                 continue
@@ -3267,12 +3271,13 @@ while True:
                 del bindings[first_binding:]
             else:
                 for relative, bound, qualified in bindings[first_binding:]:
-                    macro_namespace = (
-                        exported_macros if qualified else item_macros | imported_macros
-                    )
+                    # Bare imports prefer textual macros, then the root path
+                    # namespace (including exports from ordinary child modules),
+                    # skipping any name a nearer textual definition shadows.
+                    macro_namespace = (exported_macros if qualified else
+                                       item_macros | (exported_macros - shadowed_macros))
                     if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)
-                        imported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue
         if value in ("{", "(", "["):
@@ -3288,7 +3293,7 @@ while True:
                 visible_scopes.pop()
                 gated_scopes.pop()
         index += 1
-    if len(exported_macros) == exported_before and len(imported_macros) == imported_before:
+    if len(exported_macros) == exported_before:
         break
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.

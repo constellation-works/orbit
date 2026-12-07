@@ -11,7 +11,9 @@ Options:
           Input key=value pairs passed to all job steps (repeatable). Example: --input task_id=T123 --input base=main
 
       --wait
-          Wait for a terminal run state for up to 3600 seconds by default. Exit nonzero on wait expiry or an unsuccessful run; expiry reports wait_timeout=true with the actual run state and leaves the run active
+          Wait for a terminal run state, up to 3600 seconds by default
+          
+          Exit nonzero on wait expiry or an unsuccessful run; expiry reports wait_timeout=true with the actual run state and leaves the run active.
 
       --timeout-seconds <TIMEOUT_SECONDS>
           Wait deadline in seconds (0..=86400); requires --wait

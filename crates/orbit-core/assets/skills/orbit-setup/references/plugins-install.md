@@ -26,11 +26,6 @@ see [What enabling installs](#what-enabling-installs).
 Task tracking and agent execution need no plugin. Add one only when the user
 asks for its capability.
 
-For a login service acting on explicit approvals, use [scoped application
-authority](applications.md): it binds host-issued credentials to an exact
-workspace, tool inputs, manifest digest and completion callbacks without
-granting Operator/Runner or making approval tools agent-callable.
-
 ## Two halves: the machine installs, the checkout pins
 
 A plugin lives once per machine under `~/.orbit/plugins/<ns>/<version>/`.

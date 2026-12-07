@@ -10,7 +10,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 
 | Feature | Next | Lead |
 | --- | --- | --- |
-| [Application Approvals](./application-approvals/1_overview.md) | Orbit slices 1-5 shipped; office profile remains ORB-20363, compatibility retirement ORB-21043 | claude |
+| [Orbit](./0-orbit/1_overview.md) | Owner reviews the vision; ids for the feature designs follow the STD-06 amendment. | claude |
 | [Architecture Restructure](./architecture-restructure/1_overview.md) | Finish pass B narrowing: ORB-28450 to ORB-28454 (backlog) | claude |
 | [Backlog Forecast](./backlog-forecast/1_overview.md) | Residual rules (review phases, shadow resource-fit, follower capacity, richer calibration) are not filed | claude |
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
@@ -98,6 +98,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 
 | Feature |
 | --- |
+| [Application Approvals](./_archived/application-approvals/1_overview.md) |
 | [Corpus Issue Recency](./_archived/corpus-issue-recency/1_overview.md) |
 | [Crew Ladder](./_archived/crew-ladder/1_scope.md) |
 | [Crew Memory](./_archived/crew-memory/1_overview.md) |
