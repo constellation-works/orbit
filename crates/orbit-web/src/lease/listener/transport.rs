@@ -19,6 +19,7 @@ use super::admission::ListenerGate;
 use super::admission::REQUEST_WINDOW;
 
 const OVERLOADED: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 27\r\n\r\n{\"error\":\"max_connections\"}";
+
 /// Most request-head bytes a refused connection reads before its 503.
 const REFUSED_HEAD_LIMIT: usize = 8 * 1024;
 

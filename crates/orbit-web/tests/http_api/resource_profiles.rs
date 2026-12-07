@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::support::{Fixture, isolated, json_ok};
 
 const GIB: i64 = 1024 * 1024 * 1024;
+
 const WINDOW: u32 = orbit_config::AUTO_CONCURRENCY_PROFILE_WINDOW;
 
 #[test]

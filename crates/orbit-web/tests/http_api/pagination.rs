@@ -12,7 +12,9 @@ use std::fs;
 use super::support::{Fixture, Server, isolated, json_ok, sent};
 
 const FILTER: &str = "status=backlog,proposed&tags=page,release&type=bug&q=needle&limit=3";
+
 const WORKSPACE: &str = "ws_http_fixture";
+
 const OTHER: &str = "ws_http_pagination";
 
 /// The dashboard Tasks board's default grouped read.

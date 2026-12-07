@@ -3,36 +3,47 @@
 /// The former `lease.listener.limits.address_per_minute` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_ADDRESS_PER_MINUTE: u32 = 120;
+
 /// The former `lease.listener.limits.ipv6_prefix_len` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_IPV6_PREFIX_LEN: u32 = 64;
+
 /// The former `lease.listener.limits.token_reads_per_minute` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_TOKEN_READS_PER_MINUTE: u32 = 60;
+
 /// The former `lease.listener.limits.token_writes_per_minute` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_TOKEN_WRITES_PER_MINUTE: u32 = 20;
+
 /// The former `lease.listener.limits.max_streams_per_token` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_MAX_STREAMS_PER_TOKEN: u32 = 2;
+
 /// The former `lease.listener.limits.max_in_flight_per_token` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_MAX_IN_FLIGHT_PER_TOKEN: u32 = 8;
+
 /// The former `lease.listener.limits.max_connections` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_MAX_CONNECTIONS: u32 = 64;
+
 /// The former `lease.listener.limits.max_in_flight_requests` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_MAX_IN_FLIGHT_REQUESTS: u32 = 16;
+
 /// The former `lease.listener.limits.max_body_bytes` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_MAX_BODY_BYTES: u32 = 65536;
+
 /// The former `lease.listener.limits.header_timeout_seconds` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_HEADER_TIMEOUT_SECONDS: u32 = 5;
+
 /// The former `lease.listener.limits.request_timeout_seconds` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_REQUEST_TIMEOUT_SECONDS: u32 = 10;
+
 /// The former `lease.listener.limits.max_tracked_keys` default, fixed
 /// when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_MAX_TRACKED_KEYS: u32 = 4096;

@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use crate::host_tunnels::{HostTarget, HostTunnels, TunnelConfig};
 
 const STUB_SSH: &str = include_str!("../../tests/http_api/stub_ssh.py");
+
 const MACHINE_ID: &str = "hm_unit_remote";
 
 /// The stub's directory and log. Dropping it kills every stub it logged, so a

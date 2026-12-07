@@ -12,6 +12,7 @@ use super::{LeaseListenerLimits, tls};
 /// The former `lease.listener.limits.failed_auth` default, fixed when the key
 /// was removed [ORB-22808].
 pub const LEASE_LISTENER_FAILED_AUTH_LIMIT: u32 = 10;
+
 /// The former `lease.listener.limits.failed_auth_window_seconds` default,
 /// fixed when the key was removed [ORB-22808].
 pub const LEASE_LISTENER_FAILED_AUTH_WINDOW_SECONDS: u32 = 300;

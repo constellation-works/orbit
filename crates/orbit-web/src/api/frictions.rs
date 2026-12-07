@@ -25,6 +25,7 @@ use crate::runtime_memo::FRICTION_STATS_TTL;
 use crate::state::{CachedWs, DashboardState, WsCore};
 
 const FRICTIONS_DEFAULT_LIMIT: usize = 100;
+
 const HUMAN_ACTOR_LABEL: &str = "human";
 
 /// A friction tool call under construction.

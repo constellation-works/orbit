@@ -19,12 +19,16 @@ use crate::state::{
 
 /// How long a `tailscale serve status` reading is reused.
 const SERVE_STATUS_TTL: Duration = Duration::from_secs(30);
+
 /// How long a `tailscale whois` reading is reused.
 const WHOIS_TTL: Duration = Duration::from_secs(10 * 60);
+
 /// Deadline for one `tailscale` command.
 const TAILSCALE_DEADLINE: Duration = Duration::from_secs(3);
+
 /// Output kept from one `tailscale` command.
 const TAILSCALE_OUTPUT_LIMIT: usize = 256 * 1024;
+
 /// New `tailscale whois` lookups per request; the rest wait for a later poll.
 const WHOIS_PER_REQUEST: usize = 8;
 

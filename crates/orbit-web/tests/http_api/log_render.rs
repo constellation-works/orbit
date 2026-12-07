@@ -26,6 +26,7 @@ fn visible_text(html: &str) -> String {
         })
         .collect()
 }
+
 #[test]
 fn rendered_agent_relays_put_kind_and_run_in_first_60_characters() {
     isolated(

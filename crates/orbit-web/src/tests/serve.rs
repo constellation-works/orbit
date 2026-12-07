@@ -9,6 +9,7 @@ use crate::serve::{drain_with_grace_period, teardown_runtime};
 
 // Paused time makes the shutdown ordering and lost-wakeup regressions deterministic.
 const GRACE_PERIOD: Duration = Duration::from_secs(10);
+
 const JUST_BEFORE_GRACE: Duration = GRACE_PERIOD.saturating_sub(Duration::from_millis(1));
 
 /// A never-completing "server" future, standing in for `axum::serve(..)`

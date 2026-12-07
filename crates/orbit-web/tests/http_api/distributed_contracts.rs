@@ -9,6 +9,7 @@ use orbit_types::task::ExecutionLocation;
 use serde_json::Value;
 
 use super::support::{Fixture, Server, error_code, isolated};
+
 pub(super) fn owner_state_with_claims(
     runtime: &OrbitRuntime,
     claims: impl IntoIterator<Item = (String, String, ExecutionClaimPhase)>,
@@ -82,6 +83,7 @@ pub(super) fn owner_state_with_claims(
     }
     drop(connection);
 }
+
 #[test]
 fn claim_console_filters_by_task_and_state_and_compacts_settled_rows() {
     isolated(
@@ -286,9 +288,11 @@ fn get(server: &Server, uri: &str) -> reqwest::blocking::Response {
         uri.replace("workspace=default", "workspace=ws_http_fixture")
     ))
 }
+
 fn body_json(response: reqwest::blocking::Response) -> Value {
     response.json().unwrap()
 }
+
 #[test]
 fn a_replica_checkout_reads_empty_and_refuses_every_owner_action() {
     isolated(

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use tracing_subscriber::prelude::*;
 
 const CHILD_TEST: &str = "ORBIT_HTTP_TEST_CHILD";
+
 const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 
 /// No environment mutation in the parent: managed authority is removed only on the child command.

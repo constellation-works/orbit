@@ -61,6 +61,7 @@ const NEAR_TEN: [&str; 10] = [
     "src/near08.rs",
     "src/near09.rs",
 ];
+
 const NEAR_ELEVEN: [&str; 11] = [
     "src/near00.rs",
     "src/near01.rs",
