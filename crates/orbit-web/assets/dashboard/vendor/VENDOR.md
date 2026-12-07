@@ -23,9 +23,28 @@ Do not edit the minified blobs by hand.
    paths, parent traversal, links and special files cause the refresh to fail
    on every supported Python version.
    The blobs, manifest and lockfile are staged, checked together by
-   `check-dashboard-vendor.py`, and only then published. A failure in any
-   step, including lockfile generation, names the step and leaves all three
-   unchanged.
+   `check-dashboard-vendor.py`, and only then published in blob,
+   manifest, lockfile order. The outcome depends on when the refresh
+   fails. A failure before publication — tarball validation, a missing
+   asset, lockfile generation, or the staged guard check — names the
+   step and ends with `vendor blobs, manifest and lockfile are
+   unchanged`, leaving the working tree untouched. A failure during
+   publication rolls back every record already replaced and ends with
+   `publication failed (<cause>) and was rolled back` plus the same
+   unchanged suffix, again leaving the working tree untouched. If a
+   rollback restore itself fails, the refresh instead reports
+   `publication failed (<cause>) and rollback left inconsistent state
+   (<destination>: <restore error>, ...)` with no unchanged suffix:
+   records restored before the failed restore stay rolled back, records
+   never published stay untouched, and the record whose restore failed
+   (named in the message, e.g. `vendor-manifest.json`) stays published.
+   Staging is discarded in every failure path, so re-running the refresh
+   starts from the checked-in tree plus whatever incomplete-rollback
+   change remains. After any publication failure, verify with
+   `git status --short` and `git diff -- <record paths>` which records
+   changed, run `./scripts/check-dashboard-vendor.py` to confirm the
+   mismatch, then either `git checkout -- <changed records>` back to a
+   consistent state or fix the cause and re-run the refresh.
 3. Confirm `./scripts/check-dashboard-vendor.py` exits 0.
 4. Load the dashboard (`orbit web serve`) and check Markdown rendering.
 
