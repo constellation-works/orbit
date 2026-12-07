@@ -103,7 +103,7 @@ pub fn role_for(domain: Domain, value: &str) -> Role {
         (TaskStatus, "archived") => Muted,
         // "review" and "backlog" have no dedicated role; see color.rs's
         // module-level completion notes for the resulting collapses.
-        (Priority, "high") => Error,
+        (Priority, "critical" | "high") => Error,
         (Priority, "medium") => Warn,
         (Priority, "low") => Muted,
 

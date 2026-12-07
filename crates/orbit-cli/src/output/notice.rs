@@ -13,13 +13,19 @@ use crate::output::common::timestamp::{parse_rfc3339, short_utc_str};
 /// The text rendering of one notice tool answer, shared by the local
 /// command and a call host routing delivered to the workspace's owner.
 pub(crate) fn render_notice(verb: NoticeVerb, value: Value) -> Payload {
+    let records = (verb == NoticeVerb::List)
+        .then(|| value["notices"].as_array().cloned().unwrap_or_default());
     let blocks = match verb {
         NoticeVerb::List => vec![list_block(&value, Utc::now())],
         NoticeVerb::Post => vec![post_block(&value)],
         NoticeVerb::Close => vec![close_block(&value)],
         NoticeVerb::Show => vec![show_block(&value)],
     };
-    Payload::blocks(value, blocks)
+    let payload = Payload::blocks(value, blocks);
+    match records {
+        Some(records) => payload.with_records(records),
+        None => payload,
+    }
 }
 
 fn list_block(value: &Value, now: DateTime<Utc>) -> Block {
