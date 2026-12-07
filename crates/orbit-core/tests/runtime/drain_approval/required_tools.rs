@@ -8,7 +8,7 @@ use orbit_engine::{
     V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
 };
 use orbit_types::resource::ExecutorResource;
-use orbit_types::workflow::activity_job::{ActivityV2Spec, V2AuditEventKind};
+use orbit_types::workflow::activity_job::{ActivityV2Spec, MUTATING_TOOLS, V2AuditEventKind};
 use orbit_types::workflow::{ExecutorSandboxKind, tool_allowed, tools_allowed_by_disallow_list};
 use std::os::unix::fs::PermissionsExt;
 
@@ -185,11 +185,23 @@ fn approval_drain_runs_a_pilot_with_a_disallowed_implementer_requirement() {
         })
         .expect("the pilot reached the provider with its admitted tool policy");
     // The event must carry the shipped pilot's own policy, so the positive
-    // control below is checked against the policy that actually ran.
+    // control below is checked against the policy that actually ran. Dispatch
+    // appends each MUTATING_TOOLS entry the pilot list does not already cover
+    // [ORB-24639], so the expected list is the pilot list plus those entries in
+    // table order. Exact equality also rejects an omitted pilot entry and a
+    // tool that is in neither list.
+    let expected_disallow_list = pilot_disallow_list.clone().map(|mut disallow_list| {
+        for tool in MUTATING_TOOLS {
+            if !tool_allowed(tool, &disallow_list) {
+                disallow_list.push((*tool).to_string());
+            }
+        }
+        disallow_list
+    });
     assert_eq!(
         event_disallow_list.as_ref(),
-        pilot_disallow_list.as_ref(),
-        "the pilot event must carry the loaded task_pilot disallow list"
+        expected_disallow_list.as_ref(),
+        "the pilot event must carry the loaded task_pilot disallow list plus the MUTATING_TOOLS entries dispatch appends"
     );
     assert!(!requested.iter().any(|tool| tool == "orbit.task.add"));
     assert!(!effective.iter().any(|tool| tool == "orbit.task.add"));

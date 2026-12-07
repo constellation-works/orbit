@@ -158,12 +158,16 @@ fn readiness_lists_queued_drains_with_their_window_and_credential_gap() {
         "a window with no Claude crew needs no Claude credential: {codex}"
     );
 
+    assert_eq!(claude["wait_reason"], "live_predecessor");
+    assert_eq!(claude["blocking_run_id"], LIVE);
+    assert!(claude["wait_seconds"].as_u64().unwrap() >= 120);
+
     let text = fixture.orbit().args(["run", "readiness"]).output().unwrap();
     assert!(text.status.success(), "{text:?}");
     let text = String::from_utf8(text.stdout).unwrap();
     assert!(
         text.contains(&format!(
-            "Queued drain: {QUEUED_CLAUDE} (completion: done; ceiling: 3; crews: opus; window: 8h 0m 0s); starts when {LIVE} ends (window closes {deadline})."
+            "Queued drain: {QUEUED_CLAUDE} (completion: done; ceiling: 3; crews: opus; window: 8h 0m 0s); waiting behind {LIVE} (window closes {deadline}); wait age:"
         )),
         "{text}"
     );
@@ -203,4 +207,138 @@ fn readiness_lists_queued_drains_with_their_window_and_credential_gap() {
         .collect();
     assert_eq!(remaining, [QUEUED_CODEX], "{after:#}");
     assert_eq!(after["capacity"]["drain_run_id"], LIVE, "{after:#}");
+}
+
+#[test]
+fn readiness_distinguishes_unknown_and_stopped_launchers() {
+    if !isolated_run_observation(
+        "run_observation::queued_drains::readiness_distinguishes_unknown_and_stopped_launchers",
+    ) {
+        return;
+    }
+    let fixture = Fixture::terminal();
+    let runtime =
+        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
+            .unwrap();
+    insert_drain(
+        &fixture,
+        &runtime,
+        QUEUED_CODEX,
+        "pending",
+        &json!({}),
+        chrono::Utc::now(),
+        |_| {},
+    );
+    let unknown = fixture.json(&["run", "readiness", "--json"]);
+    assert_eq!(
+        unknown["capacity"]["queued_drains"][0]["wait_reason"],
+        "unknown_liveness"
+    );
+    assert!(unknown["capacity"]["queued_drains"][0]["blocking_run_id"].is_null());
+    #[cfg(unix)]
+    {
+        fixture
+            .db()
+            .execute(
+                "UPDATE job_runs SET pid = 2147483647 WHERE run_id = ?1",
+                params![QUEUED_CODEX],
+            )
+            .unwrap();
+        let stalled = fixture.json(&["run", "readiness", "--json"]);
+        assert_eq!(
+            stalled["capacity"]["queued_drains"][0]["wait_reason"],
+            "stalled_launcher"
+        );
+    }
+}
+
+#[test]
+fn queued_worker_starts_after_predecessor_exits() {
+    if !isolated_run_observation(
+        "run_observation::queued_drains::queued_worker_starts_after_predecessor_exits",
+    ) {
+        return;
+    }
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let fixture = Fixture::terminal();
+    fixture.write_job(
+        "workspace_auto_pipeline.yaml",
+        concat!(
+            "schemaVersion: 2\nkind: Job\nmetadata:\n  name: workspace_auto_pipeline\n",
+            "spec:\n  state: enabled\n  kind: workflow\n  max_active_runs: 1\n  steps:\n",
+            "    - id: nap\n      default_input:\n        seconds: 0\n      spec:\n",
+            "        type: deterministic\n        action: sleep\n        config: {}\n",
+        ),
+    );
+    let runtime =
+        OrbitRuntime::from_roots(&fixture.home.join(".orbit"), &fixture.work.join(".orbit"))
+            .unwrap();
+    insert_drain(
+        &fixture,
+        &runtime,
+        LIVE,
+        "running",
+        &json!({}),
+        chrono::Utc::now() - chrono::Duration::minutes(1),
+        |_| {},
+    );
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
+    clear_std_authority(&mut cmd);
+    cmd.args(["job", "run", "workspace_auto_pipeline", "--wait", "--json"])
+        .current_dir(&fixture.work)
+        .env("HOME", &fixture.home)
+        .env("USERPROFILE", &fixture.home)
+        .env("PATH", fixture.home.join("empty-bin"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut launcher = crate::child_guard::ChildGuard::spawn(&mut cmd).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let successor = loop {
+        let row: Option<String> = fixture.db().query_row(
+            "SELECT run_id FROM job_runs WHERE job_id = 'workspace_auto_pipeline' AND run_id != ?1 AND state = 'pending'",
+            params![LIVE], |row| row.get(0),
+        ).ok();
+        if let Some(id) = row {
+            break id;
+        }
+        assert!(
+            launcher.try_wait().unwrap().is_none(),
+            "launcher exited before queueing"
+        );
+        assert!(Instant::now() < deadline, "successor was not queued");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let snapshot = fixture.json(&["run", "readiness", "--json"]);
+    let queued = &snapshot["capacity"]["queued_drains"][0];
+    assert_eq!(queued["run_id"], successor);
+    assert_eq!(queued["wait_reason"], "live_predecessor");
+    assert_eq!(queued["blocking_run_id"], LIVE);
+    fixture
+        .db()
+        .execute(
+            "UPDATE job_runs SET state = 'success', finished_at = ?1 WHERE run_id = ?2",
+            params![chrono::Utc::now().to_rfc3339(), LIVE],
+        )
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = launcher.try_wait().unwrap() {
+            assert!(status.success(), "successor launcher failed: {status}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "successor did not finish");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(fixture.run_state(&successor), "success");
+    let snapshot = fixture.json(&["run", "readiness", "--json"]);
+    assert_eq!(
+        snapshot["capacity"]["queued_drains"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 }

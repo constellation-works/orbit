@@ -24,11 +24,11 @@ pub(super) fn pipeline_step<'a>(input: &'a Value, step: &str) -> Result<&'a Valu
         })
 }
 
-pub(super) fn prepared_base_sha(input: &Value) -> Option<String> {
+pub(super) fn checkpoint_base_sha(input: &Value, step: &str) -> Option<String> {
     input
         .get("pipeline")
-        .and_then(|pipeline| pipeline.get("prepare_branch"))
-        .and_then(|prepare| prepare.get("base_sha"))
+        .and_then(|pipeline| pipeline.get(step))
+        .and_then(|checkpoint| checkpoint.get("base_sha"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|sha| !sha.is_empty())

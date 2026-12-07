@@ -56,6 +56,8 @@ pub struct ResidentCheckpoint {
     pub authority: ResidentCheckpointAuthority,
     pub actions: Vec<ResidentCheckpointAction>,
     pub decisions: Vec<ResidentCheckpointDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consensus_decisions: Vec<ResidentCheckpointConsensusDecision>,
     pub requests: Vec<ResidentCheckpointRequest>,
     pub costs: Vec<ResidentCostEvent>,
     pub notes: String,
@@ -106,6 +108,17 @@ pub struct ResidentCheckpointDecision {
     pub p_wrong: String,
     pub rework_units: u64,
     pub precedent: Option<String>,
+}
+
+/// A no-approval decision recorded by core from the cycle's decision requests.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ResidentCheckpointConsensusDecision {
+    pub id: String,
+    pub summary: String,
+    pub tags: Vec<String>,
+    pub answer: String,
+    pub class: crate::task::DecisionRiskTier,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

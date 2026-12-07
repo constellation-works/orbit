@@ -145,12 +145,6 @@ to reverse it with `orbit decision reverse`. Reversal re-opens the request and
 restores the task status. An agent label cannot answer a human request, reverse a settlement, or set
 `auto` (`orbit decision rule-auto` is operator-only).
 
-A seated resident can answer an addressed leader request from its live cycle.
-It sends `term` and `checked` (the record IDs and what it confirmed). A shadow
-verdict leaves the request open for the operator. The requester can appeal a
-peer's live decline with `answer: "appeal"`. The operator can re-open a live
-peer settlement with `orbit decision reverse`.
-
 A non-auto,
 stale, superseded, or ambiguous rule does not answer; neither does a topic
 that is missing, only similar, or just a decision file's name. The answer is
@@ -162,6 +156,28 @@ Only a merged `current` rule whose review
 date has not passed and whose `depends_on` digests still match may be cited.
 An answer that changes lasting behaviour or policy is carried by the task it
 unblocks into the doc, config or code that owns it, in that task's PR.
+
+## Resident consensus requests
+
+A seated resident can raise a multiple-choice decision from its live cycle
+with `orbit.decision.raise`, `gate: "consensus_decision"` and its own mandate
+as `task_id`. Use the same question and options as above and include any
+configured decision `tags`. Orbit rejects unknown tags and lists the known
+ones. With several tags the strictest list applies. With none, the decision
+requires leader approval. A no-approval decision records the recommended
+option in the cycle's checkpoint and appears in the resident digest.
+
+Use `orbit.decision.answer` on an addressed request with its `id`, an offered
+`answer` id and `checked` records containing `id` and `confirmed`. Include
+the current `term` for a leader request. A panel voter casts one ballot.
+Ballots are sealed in resident views until the request closes. A shadow
+verdict or ballot leaves settlement to the operator.
+
+A reader adds a tag with `answer: "add_tag"` and `add_tag` set to a configured
+tag. Include the current term on a leader request. Adding a tag can send
+the decision to a stricter list. The requester can appeal a peer decline
+of a held call with `answer: "appeal"`. The operator can reopen a peer
+settlement with `orbit decision reverse`.
 
 ## Plugin-raised requests
 

@@ -309,10 +309,11 @@ fn pid(answer: &Value) -> i32 {
     i32::try_from(answer["pid"].as_i64().unwrap()).unwrap()
 }
 
+/// True once `pid` can no longer run. An unreaped zombie counts as gone: cleanup
+/// has already killed it, and only its parent or init has not yet collected it.
+/// `kill(pid, 0)` still sees a zombie, so it cannot tell "killed" from "reaped".
 fn process_gone(pid: i32) -> bool {
-    // SAFETY: signal zero observes existence without signaling a process.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    !u32::try_from(pid).is_ok_and(orbit_common::process::identity::process_is_alive)
 }
 
 fn recorded_sessions(dir: &Path) -> Vec<(i32, i32)> {

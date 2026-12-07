@@ -15,12 +15,18 @@ pub fn store_opener() -> StoreOpener {
     StoreOpener::new(open_store, open_store_read_only)
 }
 
-#[allow(clippy::disallowed_methods)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "clippy.toml permits Store::open only at this composition boundary"
+)]
 pub(crate) fn open_store(path: &Path) -> Result<Store, OrbitError> {
     Store::open(path)
 }
 
-#[allow(clippy::disallowed_methods)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "clippy.toml permits Store::open_read_only only at this composition boundary"
+)]
 pub(crate) fn open_store_read_only(path: &Path) -> Result<Store, OrbitError> {
     Store::open_read_only(path)
 }

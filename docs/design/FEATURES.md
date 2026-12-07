@@ -11,7 +11,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Application Approvals](./application-approvals/1_overview.md) | Orbit slices 1-5 shipped; office profile remains ORB-20363, compatibility retirement ORB-21043 | claude |
-| [Architecture Restructure](./architecture-restructure/1_overview.md) | Finish routing surface commands through exec: ORB-28400, then ORB-28401 to ORB-28407 | claude |
+| [Architecture Restructure](./architecture-restructure/1_overview.md) | Finish pass B narrowing: ORB-28450 to ORB-28454 (backlog) | claude |
 | [Backlog Forecast](./backlog-forecast/1_overview.md) | Residual rules (review phases, shadow resource-fit, follower capacity, richer calibration) are not filed | claude |
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
@@ -21,7 +21,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
 | [Process Inventory](./process-inventory/1_overview.md) | Slice 2: the endpoint table, with the dashboard server recording its listeners | claude |
-| [Resident Consensus](./resident-consensus/1_overview.md) | Build the quorum panel and decision tags (ORB-32079). | claude |
+| [Resident Consensus](./resident-consensus/1_overview.md) | Build disputes and elections (ORB-32080). | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
@@ -66,7 +66,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
 | [MCP Session Context](./mcp-session-context/1_overview.md) | — | codex |
 | [Mid-Run Operator Steering](./mid-run-steering/1_overview.md) | — | codex |
-| [Operator Attention](./operator-attention/1_overview.md) | Show a hold on the dashboard and ask for it in the tag control [ORB-29658] | claude |
+| [Operator Attention](./operator-attention/1_overview.md) | — | claude |
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
 | [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |

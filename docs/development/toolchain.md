@@ -74,6 +74,15 @@ less than one millisecond of acquisition wait. The completion audit event
 retains timing even when the leaf fails, and terminal worker summaries copy it
 into stored step rows.
 
+Worktree setup checks that the native delivery process can create and remove a
+private directory in the linked worktree's Git administrative directory before
+starting the implementer. A refusal names the directory and requires restoring
+native pipeline access. A claimed worker reports this as an environment failure;
+the owner retains the claim evidence for operator inspection instead of treating
+it as a failed candidate. The implementer sandbox intentionally denies writes to
+Git metadata; its denial is not evidence that native `sync_base` lacks access.
+The check does not change sandbox permissions or modify candidate and claim data.
+
 A stopped `git_rebase` (the delivery pipeline's `sync_base`) records
 `conflicting_paths` and `conflicting_files` in its checkpoint output before
 recovery, and supplies both to the recovery leaf. Each file carries

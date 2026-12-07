@@ -15,7 +15,7 @@ use std::time::Duration;
 use super::claim_section::Owner;
 use super::commit_replay::leases;
 use crate::TaskHistoryRepository;
-use crate::boundary::coordination::apply_fault::{self, Fault};
+use crate::boundary::apply_fault::{self, Fault};
 use crate::driver::file::task_bundle::{PendingWriteGuard, append_jsonl_rows};
 use crate::task::TaskV2Store;
 
@@ -53,6 +53,7 @@ fn a_settled_history_read_does_not_wait_for_a_partition_section() {
 
     let read_during_hold = owner
         .boundary
+        .commit_boundary()
         .with_admission(|| {
             let task_id = task_id.clone();
             std::thread::spawn(move || {

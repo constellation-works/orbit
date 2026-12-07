@@ -58,6 +58,6 @@ The live experiment ended with no winner. The original v87 migration preserves `
 - [ORB-26501] — removes the external surface and keeps the machinery dormant
 - [ORB-27813] — retires the `crew_memory_dream` routine from the shipped default routines
 
-M5 ran and concluded the memory-on vs memory-off experiment: shadow started by [ORB-23117]; the live run's 2026-11-21 readout found no difference, and Daniel concluded it with no winner. Memory is not adopted; the machinery stays dormant for variant experiments.
+M5 ran and concluded the memory-on vs memory-off experiment: shadow started by [ORB-23117]; the live run's 2026-11-21 readout found no difference, and Daniel concluded it with no winner. From that readout until runtime retirement on 2026-12-06, the machinery remained dormant but available for variant experiments. Retirement removed that activation path, so the current runtime cannot reactivate variant memory experiments. The recorded no-difference outcome and historical storage compatibility remain unchanged.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

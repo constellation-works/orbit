@@ -97,7 +97,7 @@ pub(crate) fn accept_task_handoff_outcome(
 /// back through the claim journal's digest check.
 fn record_handoff_review_certificate(rt: &OrbitRuntime, claim_id: &str) -> Result<(), OrbitError> {
     let Some(certificate) = crate::app::port::JobDrain(rt)
-        .owner_commit_boundary()?
+        .owner_task_coordination()?
         .accepted_review_certificate(claim_id)?
     else {
         return Ok(());

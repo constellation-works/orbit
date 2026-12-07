@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::{DecisionGate, TaskStatus};
-use orbit_types::workflow::ResidentComment;
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusList, ResidentComment};
 use serde_json::{Value, json};
 
 use super::ResidentMandateState;
@@ -193,6 +193,23 @@ pub fn resident_digest(
                     "class": decision.class,
                 }));
             }
+            for decision in checkpoint
+                .consensus_decisions
+                .iter()
+                .filter(|decision| !reversed.contains(&decision.id))
+            {
+                decisions.push(json!({
+                    "mandate": id,
+                    "cycle": checkpoint.cycle,
+                    "at": comment.at,
+                    "decision": decision.id,
+                    "summary": decision.summary,
+                    "class": decision.class,
+                    "list": ConsensusList::NoApproval,
+                    "tags": decision.tags,
+                    "answer": decision.answer,
+                }));
+            }
         }
     }
     escalations.sort_by(|a, b| {
@@ -244,34 +261,63 @@ pub fn resident_digest(
         .map(|task| json!({"task_id": task.id, "title": task.title, "status": task.status}))
         .collect();
     let mut settlements = Vec::new();
-    for request in task::list_decision_requests(rt, Some(DecisionGate::ConsensusCall), None, true)?
-    {
-        if let Some(call) = request.consensus_call
-            && let Some(route) = call.route.reader
+    for request in task::list_decision_requests(rt, None, None, true)? {
+        let Some(route) = request.consensus_route() else {
+            continue;
+        };
+        let Some(reader) = &route.reader else {
+            continue;
+        };
+        let tags = request
+            .consensus_decision
+            .as_ref()
+            .map(|decision| &decision.tags);
+        if let Some(panel) = &route.panel
+            && let Some(resolution) = request.resolution.as_ref()
+            && resolution.answered_by == CONSENSUS_PEER_ACTOR
+            && resolution.provenance.as_deref() == Some("quorum panel")
+            && resolution.answered_at >= start
         {
-            for verdict in call
-                .verdicts
-                .into_iter()
-                .filter(|verdict| !verdict.shadow && verdict.at >= start)
-            {
-                settlements.push((
-                    verdict.at,
-                    json!({
-                        "request_id": verdict.request_id,
-                        "gate": verdict.gate,
-                        "list": call.route.list,
-                        "requester": route.requester,
-                        "reader": verdict.reader,
-                    "reader_family": verdict.reader_family,
-                    "requester_family": route.requester_family,
-                    "same_family": verdict.same_family,
-                        "answer": verdict.answer_id,
-                        "checked": verdict.checked,
-                        "term": verdict.term,
-                        "at": verdict.at,
-                    }),
-                ));
+            settlements.push((
+                resolution.answered_at,
+                json!({
+                    "request_id": request.id,
+                    "gate": request.gate,
+                    "list": route.list,
+                    "tags": tags,
+                    "requester": reader.requester,
+                    "requester_family": reader.requester_family,
+                    "reader": "quorum panel",
+                    "answer": resolution.answer_id,
+                    "ballots": panel.ballots,
+                    "tally": panel.tally,
+                    "at": resolution.answered_at,
+                }),
+            ));
+        }
+        for verdict in request
+            .consensus_verdicts()
+            .iter()
+            .filter(|verdict| !verdict.shadow && verdict.at >= start)
+        {
+            let mut row = json!({
+                "request_id": verdict.request_id,
+                "gate": verdict.gate,
+                "list": ConsensusList::LeaderApproval,
+                "requester": reader.requester,
+                "reader": verdict.reader,
+                "reader_family": verdict.reader_family,
+                "requester_family": reader.requester_family,
+                "same_family": verdict.same_family,
+                "answer": verdict.answer_id,
+                "checked": verdict.checked,
+                "term": verdict.term,
+                "at": verdict.at,
+            });
+            if let Some(tags) = tags {
+                row["tags"] = json!(tags);
             }
+            settlements.push((verdict.at, row));
         }
     }
     settlements.sort_by_key(|(at, _)| std::cmp::Reverse(*at));

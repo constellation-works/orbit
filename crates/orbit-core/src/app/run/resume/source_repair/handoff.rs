@@ -134,7 +134,8 @@ pub(super) fn observe_handoff_publication_with(
     }
     let branch = field(output, "branch")?;
     let head = field(output, "head_sha")?;
-    let base_sha = field(output, "target_base_sha")?;
+    let retained_base_sha = field(output, "target_base_sha")?;
+    let mut base_sha = retained_base_sha;
     let number = field(output, "pr_number")?;
     let base_branch = source
         .input
@@ -266,15 +267,43 @@ pub(super) fn observe_handoff_publication_with(
             let prepared =
                 authenticated_checkpoint(definition, state, "prepare_branch", "pr_prepare")?;
             let sync = authenticated_checkpoint(definition, state, "sync_base", "git_rebase")?;
-            if field(prepared, "head")? != branch
+            let prepared_base = field(prepared, "base_sha")?;
+            let synchronized_base = field(sync, "base_sha")?;
+            let prepared_index = definition
+                .steps
+                .iter()
+                .position(|step| step.id == "prepare_branch");
+            let sync_index = definition
+                .steps
+                .iter()
+                .position(|step| step.id == "sync_base");
+            // Old receipts retained the prepared base; successful ordered host
+            // checkpoints independently identify the synchronized base.
+            if prepared_index >= sync_index
+                || !observation::is_exact_sha(prepared_base)
+                || !observation::is_exact_sha(synchronized_base)
+                || !observation::is_git_ancestor(repo, prepared_base, synchronized_base)?
+                || if output.get("synchronized_base_sha").is_some() {
+                    retained_base_sha != synchronized_base
+                        || output.get("synchronized_base_sha").and_then(Value::as_str)
+                            != Some(synchronized_base)
+                        || output.get("prepared_base_sha").and_then(Value::as_str)
+                            != Some(prepared_base)
+                } else {
+                    retained_base_sha != prepared_base
+                }
+                || field(prepared, "phase")? != "prepare"
+                || field(sync, "phase")? != "rebase"
+                || field(prepared, "base_ref")? != field(sync, "base_ref")?
+                || prepared.get("remote_sha").is_none()
+                || prepared.get("remote_sha") != sync.get("remote_sha_before")
+                || field(prepared, "head")? != branch
                 || field(sync, "head")? != branch
                 || field(prepared, "base")? != base_branch
                 || field(sync, "base")? != base_branch
-                || field(prepared, "base_sha")? != base_sha
-                || field(sync, "base_sha")? != base_sha
                 || field(prepared, "head_sha")? != field(sync, "head_sha_before")?
                 || !observation::is_git_ancestor(repo, committed, field(prepared, "head_sha")?)?
-                || !observation::is_git_ancestor(repo, base_sha, field(sync, "head_sha")?)?
+                || !observation::is_git_ancestor(repo, synchronized_base, field(sync, "head_sha")?)?
                 || sync.get("rewritten").and_then(Value::as_bool)
                     != Some(field(sync, "head_sha_before")? != field(sync, "head_sha")?)
             {
@@ -282,6 +311,7 @@ pub(super) fn observe_handoff_publication_with(
                     "failure-handoff preceding host commit/synchronization disagrees",
                 ));
             }
+            base_sha = synchronized_base;
             let synchronized = field(sync, "head_sha")?;
             allowed.push(synchronized.into());
             // A host validation retry or before-PR reviewer may advance the

@@ -1,5 +1,6 @@
 use clap::Args;
 use orbit_cmd::workspace_removal;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_core::Core;
 use orbit_core::app::workspace::{Command, exec};
 use serde_json::json;
@@ -32,9 +33,13 @@ impl ExecuteCore for WorkspaceRemoveArgs {
         let mut text = format!("workspace '{}' removed from registry", result.workspace);
         let leftover = result.left_task_store;
         if let Some(partition) = leftover.as_ref() {
+            let name = quote_posix_arg_if_needed(&result.workspace);
             text.push_str(&format!(
-                "\nleft task-store partition {} ({} task bundle(s)); \
-                 the task-registry workspace binding is retained as checkout evidence \
+                "\nkept task-store partition {} ({} task bundle(s)); its task ids stay taken. \
+                 To delete this data, run `orbit workspace teardown {} --confirm` before \
+                 removal; after removal, teardown needs the checkout registered again with \
+                 `orbit workspace init --name {}`. \
+                 The task-registry workspace binding is retained as checkout evidence \
                  so `orbit doctor` can classify it. If the checkout is absent \
                  beneath a populated, readable immediate parent with no checkout \
                  entry, `orbit doctor --fix-orphan-task-stores --confirm` can \
@@ -44,7 +49,9 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                  preserves the partition and binding as unreachable; restore \
                  access and run doctor again.",
                 partition.path.display(),
-                partition.task_bundles
+                partition.task_bundles,
+                name,
+                name,
             ));
         }
         Ok(Payload::detail(

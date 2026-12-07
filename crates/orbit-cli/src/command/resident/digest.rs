@@ -42,6 +42,23 @@ fn digest_text(value: &Value) -> String {
         .into_iter()
         .flatten()
     {
+        if let Some(tally) = settlement["tally"].as_object() {
+            let tally = tally
+                .iter()
+                .map(|(answer, count)| format!("{answer}: {count}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(
+                out,
+                "{} {} · {} · {} · {}",
+                text(&settlement["list"]),
+                text(&settlement["request_id"]),
+                text(&settlement["requester"]),
+                text(&settlement["answer"]),
+                tally,
+            );
+            continue;
+        }
         let checked = settlement["checked"]
             .as_array()
             .into_iter()

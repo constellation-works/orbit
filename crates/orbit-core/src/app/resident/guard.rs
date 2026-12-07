@@ -24,7 +24,9 @@ use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    DecisionGate, NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus,
+};
 use orbit_types::workflow::{
     ConsensusList, RESIDENT_ACTION_EVENT, RESIDENT_CYCLE_JOB, ResidentActionConsensus,
     ResidentActionPhase, ResidentActionRow, ResidentCycleGrant, ResidentRight,
@@ -569,6 +571,18 @@ fn check_resident_cycle_grant_for(
     }
     let reader_answer =
         tool == DecisionVerb::Answer.tool_name() && super::reader::is_reader_answer(input);
+    let consensus_raise = tool == DecisionVerb::Raise.tool_name()
+        && optional_csv_or_string_list_alias(input, &["gate"])?.is_some_and(|gates| {
+            gates
+                .iter()
+                .any(|gate| gate == DecisionGate::ConsensusDecision.as_str())
+        });
+    if consensus_raise && (grant.observe_only || cross_workspace) {
+        return Err(refused(
+            "consensus_decision_refused",
+            "a consensus decision is raised through an active home cycle",
+        ));
+    }
     if reader_answer && (grant.observe_only || cross_workspace) {
         return Err(refused(
             "consensus_reader_refused",
@@ -636,7 +650,8 @@ fn check_resident_cycle_grant_for(
     if reader_answer {
         derived.push((
             "gate",
-            orbit_types::task::DecisionGate::ConsensusCall
+            super::ConsensusReader(rt)
+                .request_gate(input["id"].as_str().unwrap_or_default())?
                 .as_str()
                 .to_string(),
         ));

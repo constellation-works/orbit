@@ -260,6 +260,72 @@ fn stderr_of(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Wait for a confined fixture child no longer than `deadline`. A child still
+/// running at the deadline is killed and reaped, and the timeout is returned
+/// as the error, so a stalled child fails the test instead of holding it until
+/// the suite is killed. The pipes drain on threads so a chatty child cannot
+/// block on a full pipe before the deadline.
+#[cfg(target_os = "linux")]
+fn wait_with_output_within(
+    mut child: std::process::Child,
+    deadline: std::time::Duration,
+) -> Result<std::process::Output, String> {
+    fn drain(
+        pipe: Option<impl std::io::Read + Send + 'static>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    }
+
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if start.elapsed() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "confined child still running after {}s; killed and reaped",
+                deadline.as_secs_f32()
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+/// A stalled child fails the bounded wait and is gone afterwards.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bounded_child_wait_kills_and_reaps_a_stalled_child() {
+    let child = std::process::Command::new("sleep")
+        .arg("600")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id() as libc::pid_t;
+    let error = wait_with_output_within(child, std::time::Duration::from_millis(200))
+        .expect_err("a sleeping child must hit the deadline");
+    assert!(error.contains("killed and reaped"), "{error}");
+    // `kill(pid, 0)` fails with ESRCH once the child is reaped.
+    // Safety: signal 0 only checks that the process exists.
+    let alive = unsafe { libc::kill(pid, 0) };
+    assert_eq!(alive, -1, "the stalled child must be reaped");
+}
+
 /// The two reads named in the gap report, refused at the CLI chokepoint.
 #[test]
 fn a_plugin_child_cannot_read_governed_data_through_plain_cli_commands() {
@@ -523,6 +589,10 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
     use orbit_exec::{EnvironmentMode, ExecRequest, LandlockBoundary, StdinMode};
     use std::os::fd::AsRawFd;
 
+    // Landlock children are raw `Child`s with no supervisor, so each wait
+    // below enforces this deadline itself.
+    const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
     let probe = orbit_exec::probe_landlock();
     assert!(
         probe.available,
@@ -578,7 +648,7 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
             input,
         ],
         current_dir: Some(fixture.base.work.to_string_lossy().into_owned()),
-        timeout_ms: Some(30_000),
+        timeout_ms: Some(CHILD_DEADLINE.as_millis() as u64),
         stdin_mode: StdinMode::Null,
         environment_mode: EnvironmentMode::ClearAndSet(environment.into_iter().collect()),
         debug: false,
@@ -617,9 +687,8 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
             target: descriptor,
         }],
     )
-    .unwrap()
-    .wait_with_output()
     .unwrap();
+    let same = wait_with_output_within(same, CHILD_DEADLINE).unwrap();
     let same_stderr = stderr_of(&same);
     let same_error: serde_json::Value = same_stderr
         .lines()
@@ -643,7 +712,7 @@ fn a_confined_callback_to_another_local_workspace_is_refused_before_store_open()
             }],
         )
         .unwrap();
-        let output = child.wait_with_output().unwrap();
+        let output = wait_with_output_within(child, CHILD_DEADLINE).unwrap();
         let stderr = stderr_of(&output);
         assert!(!output.status.success(), "{stderr}");
         assert!(output.stdout.is_empty(), "refused callback emitted data");

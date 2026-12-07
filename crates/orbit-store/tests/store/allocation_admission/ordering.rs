@@ -388,7 +388,7 @@ fn census_rows_land_with_receipts_and_stay_live_while_claiming() {
     }
     let root = TempDir::new().unwrap();
     let owner = Coordinated::open(root.path());
-    let boundary = &owner.backends.commit_boundary;
+    let boundary = &owner.backends.task.coordination;
     let live = |at| {
         boundary
             .live_executor_census(at)

@@ -191,19 +191,16 @@ fn sweep_routine(
                         .and_then(|a| a.action_id.clone())
                 })
         });
+        let report_action = if definition.trigger.state.is_some() {
+            "state"
+        } else {
+            "delivery"
+        };
         return Ok(RoutineSweepReport {
-            routine: name.clone(),
-            source: routine.source_workspace.clone(),
-            origin: routine.origin.as_str(),
-            action: if definition.trigger.state.is_some() {
-                "state"
-            } else {
-                "delivery"
-            },
             reason: Some(diagnostic.reason),
-            slot: None,
             run_id,
             batch: diagnostic.batch,
+            ..action(routine, report_action)
         });
     }
 

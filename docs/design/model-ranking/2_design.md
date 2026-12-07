@@ -2,7 +2,7 @@
 title: Model Ranking — Design
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-30
+updated_date: 2026-12-06
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -384,8 +384,9 @@ change starts a new season (§4.2).
   the R3 shadow recommendation in §4.4; this supersedes R2's 80% rule.
 - **Still unmeasured at HEAD.** CI failures, final recoveries and tool-call errors are not
   scored. [ORB-23304] (R3) changed no ranking code. Tool-call errors stay unmeasured although
-  [ORB-23277] now attributes each tool audit row to a model: the audit query groups by tool and
-  model only, so the §5.3 per-activity expectation needs a task-level feed ([ORB-23914]).
+  [ORB-23277] now attributes each tool audit row to a model: available aggregates group by
+  tool and model and carry no task, run, activity or tier detail, so the §5.3 per-activity
+  expectation needs a task-level feed ([ORB-23914]).
 
 ## 7. Validation and rollout
 

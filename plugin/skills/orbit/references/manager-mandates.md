@@ -46,6 +46,47 @@ as `<SEAT>` in that position. Grant, relay, checkpoint, `stop`, `wake`,
 - **Append a checkpoint:** `orbit resident checkpoint --record '<CHECKPOINT_JSON>' <TASK_ID>`. This appends the live cycle's structured outcome and action record. Verify the latest checkpoint with `orbit resident show <TASK_ID>`; see [Resident cycle](resident-cycle-act.md) for the required record and outcomes.
 - **List mandates:** `orbit resident list [--all]`. This lists mandates and the selected workspace's configured standing seat, if present, even when empty. An empty seat is `between_shifts`, `paused`, `stopped` or `fill_failed`. `--all` includes mandates whose assignments are done, archived or rejected; it does not change workspace scope. Verify a selected mandate or seat with `orbit resident show <TASK_ID>` or `orbit resident show <SEAT>`.
 
+### Who may control
+
+`orbit resident control` admits an identified caller: an MCP session (served by
+`orbit mcp serve`, which grants agent capability by default), an agent
+envelope, a person at a terminal or the audited `ORBIT_OPERATOR=1` override.
+A shell with none of these (a captain's plain `orbit` call from a non-terminal
+tool) resolves as `unknown` or `local-cli` holding `[none]` and is refused
+`capability denied`, whatever the mandate's role. The denial names how the
+caller resolved.
+
+- **Route:** a captain stops through its `orbit.resident.control` MCP tool,
+  passing `by_session` (its session id) and `reason`. When only a shell is
+  available, `ORBIT_OPERATOR=1 orbit resident control …` is the deliberate,
+  audited override for a stop the human ordered. Never set it to get past a
+  refusal the human did not order.
+- **Labels grant nothing.** A role name (`captain`), `orchestrator`,
+  `by_session`, `ORBIT_ACTOR` or a self-reported `model` is attribution only
+  and never adds a capability. An MCP call is judged by its session's grants
+  alone, whatever the server's environment or terminal. A CLI call is judged
+  by the session grants it carries, then `ORBIT_OPERATOR=1`, then an agent or
+  managed-run environment declaration, then a person at an interactive
+  terminal (stdin and stderr both terminals).
+- **Effect of stop:** a stop leaves a live cycle and its worker running
+  (`handoff` is `cycle_live`). They finish on their own and keep their
+  checkout until then. The checkout is removed by the cycle's
+  `resident_finalize` step when the cycle closes, or by a later
+  `resident_observe` of the mandate once the cycle's run has died (lease
+  expired, or run terminal with its owner stopped, or run gone). A removal
+  that is refused, such as Git refusing a locked worktree or a directory this
+  run cannot prove it created, keeps the checkout. The step reports the
+  refusal as `worktree_removal_error` and does not fail. A refused stop
+  leaves the mandate and its live cycle unchanged.
+- **Audit:** the mandate's own history records each accepted control event
+  with its writer (`by`), `by_session` and `reason`. Read it with
+  `orbit resident show <TASK_ID>`, where `control.last` is the latest one.
+  Refused attempts are not in that history. Authorization decisions are audit
+  rows, accepted and refused alike: read the refusals with
+  `orbit audit list --tool orbit.resident.control --status denied`, and the
+  accepted ones with `--status success`. A refused attempt records a denial in
+  the audit log, with no capability, and leaves the mandate unchanged.
+
 An unfilled seat (`resident_stalled`, `detail.kind` `seat_unfilled`) is not a
 stalled mandate. Its actions are `orbit resident show <SEAT>` and, to hold it,
 `orbit resident control <SEAT> pause --reason '<REASON>'`.

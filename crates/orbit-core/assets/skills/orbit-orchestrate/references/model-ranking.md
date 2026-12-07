@@ -95,10 +95,22 @@ Boards with different `weights_measured` score different evidence;
 check before comparing. The measured set changes as recording lands:
 read the board's `measures` list, not the table above.
 
-Failure evidence is charged once, in order: reviewer verdict, CI failure
-on a candidate head, final recovery, crew-caused rework. The ranking
-regroups the implementer scorecard's counts and expectations, never
-re-attributing them.
+Failure evidence in Rank is not yet fully deduplicated. Review verdicts
+and crew-caused rework are both measured, and crew-caused rework excludes
+review verdicts, so a review reject is not also counted as crew rework.
+Two failure terms are unmeasured: implementer CI failures and
+implementer-fault final recoveries. Rank does not subtract their failures
+from crew-caused rework. Tool-call errors are unmeasured as well.
+
+Rank regroups the implementer scorecard's counts and expectations and
+never re-attributes them. A board's `measures` list gives each measure's
+status and reason.
+
+The intended counting order, for when CI and final recoveries are
+integrated, is the order the board reports as `counting_order`: each
+underlying failure is charged once, to the first match of reviewer
+verdict, CI failure on a candidate head, final recovery, then crew-caused
+rework. That order is a target, not deduplication in effect today.
 
 ## Eligibility, sparse evidence and board qualification
 
@@ -174,6 +186,8 @@ orbit agents rank --json
   `no_scale`), `weight`, `scale` and `reason`; then each row's
   `weights_measured`, per-measure `status`, `actual`, `expected`,
   `residual` and `contribution`.
+- `counting_order`: the target order failures are charged in, as described
+  under What each row measures; it does not report deduplication already done.
 - Per row: `eligible`, `single_tier` and `ineligible_reason`, `units`,
   `tasks_by_tier`, `crews`, `score` against `raw_score`, `rank`,
   `rank_label` and `band_size`, `top_band_ineligible_reason` (non-null

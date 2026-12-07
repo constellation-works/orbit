@@ -4,6 +4,7 @@
 //! failed deletion remains retryable with the same selector.
 
 use orbit_common::OrbitError;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 use std::path::{Path, PathBuf};
@@ -93,7 +94,7 @@ pub fn teardown_workspace(
     // another initializer must not register this checkout midway through teardown.
     workspace_registry::with_registry_lock(&registry_path, || {
         let mut registry = workspace_registry::load_registry_from(&registry_path)?;
-        let (workspace, checkout) = resolve_teardown_target(&registry, selector)?;
+        let (workspace, checkout) = resolve_teardown_target(global_root, &registry, selector)?;
         refuse_if_cwd_belongs_to_another_checkout(&registry, &checkout, cwd)?;
 
         let orbit_dir = checkout.orbit_dir.clone();
@@ -188,11 +189,13 @@ pub fn teardown_workspace(
 }
 
 fn resolve_teardown_target(
+    global_root: &Path,
     registry: &WorkspaceRegistry,
     selector: &str,
 ) -> Result<(Workspace, WorkspaceCheckout), OrbitError> {
-    let workspace_id = workspace_id_for_selector(registry, selector)?
-        .ok_or_else(|| unknown_teardown_selector(selector))?;
+    let Some(workspace_id) = workspace_id_for_selector(registry, selector)? else {
+        return Err(unregistered_teardown_selector(global_root, selector)?);
+    };
     let workspace = workspace_registry::find_workspace_by_id(registry, &workspace_id)
         .cloned()
         .ok_or_else(|| unknown_teardown_selector(selector))?;
@@ -211,6 +214,28 @@ fn unknown_teardown_selector(selector: &str) -> OrbitError {
     OrbitError::InvalidInput(format!(
         "unknown workspace selector '{selector}'; pass a registered workspace name, a logical workspace ID, or an absolute local checkout path"
     ))
+}
+
+/// Refusal for a selector no registered workspace matches. When `workspace
+/// remove` kept a task partition under it and its checkout still exists, the
+/// refusal names the route back: re-register the checkout, then tear it down.
+/// A checkout that is gone cannot be re-registered, so it keeps the plain
+/// refusal. Nothing is deleted either way.
+fn unregistered_teardown_selector(
+    global_root: &Path,
+    selector: &str,
+) -> Result<OrbitError, OrbitError> {
+    let Some(retained) = task_store::retained_checkout_for_selector(global_root, selector)?
+        .filter(|retained| retained.repo_root.is_dir())
+    else {
+        return Ok(unknown_teardown_selector(selector));
+    };
+    Ok(OrbitError::InvalidInput(format!(
+        "unknown workspace selector '{selector}'; its task partition was kept by `orbit workspace remove`. Re-register the checkout with `orbit workspace init --name {}` in '{}', then run `orbit workspace teardown {} --confirm`",
+        quote_posix_arg_if_needed(&retained.workspace_name),
+        retained.repo_root.display(),
+        quote_posix_arg_if_needed(selector),
+    )))
 }
 
 fn workspace_id_for_selector(

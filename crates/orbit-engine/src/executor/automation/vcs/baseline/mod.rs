@@ -65,6 +65,7 @@ mod cache;
 mod command;
 mod compare;
 pub(super) mod diagnostic;
+pub(super) mod guard;
 mod hold;
 
 // Preserve the existing module surface even for helpers used only by this split.

@@ -77,6 +77,69 @@ pub(super) fn worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched() 
     assert_eq!(host.admitted().len(), 2);
 }
 
+/// Native delivery must be able to create rebase metadata before an agent
+/// starts. This is independent of the agent's intentionally read-only view.
+#[cfg(unix)]
+pub(super) fn worktree_setup_checks_native_linked_metadata_writes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_fixture, host) = Fixture::hosted();
+    let (first, checkout) = setup_checkout(&host, "T-METADATA", "jrun-metadata");
+    let input = setup_input(&["T-METADATA"], "jrun-metadata");
+    let git_dir =
+        std::path::PathBuf::from(git(&checkout.path, &["rev-parse", "--absolute-git-dir"]));
+    let candidate = checkout.path.join("candidate.txt");
+    std::fs::write(&candidate, "retained candidate\n").unwrap();
+    let head_before = head(&checkout.path);
+    let original = std::fs::metadata(&git_dir).unwrap().permissions();
+    std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let denied = std::fs::create_dir(git_dir.join("rebase-merge"));
+    // A process with effective DAC override (root, or CAP_DAC_OVERRIDE) creates
+    // the directory through the read-only mode, so the fault cannot be exercised.
+    if denied.is_ok() {
+        let probe = git_dir.join("rebase-merge");
+        std::fs::remove_dir(&probe).unwrap();
+        std::fs::set_permissions(&git_dir, original).unwrap();
+        #[allow(
+            clippy::print_stderr,
+            reason = "the test gate must see when this host skips the denial case"
+        )]
+        {
+            eprintln!("SKIP: Git metadata denial check requires no DAC override");
+        }
+        return;
+    }
+    let result = action(&host, "worktree_setup", &input);
+    std::fs::set_permissions(&git_dir, original).unwrap();
+    assert_eq!(
+        denied.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    let error = result
+        .expect_err("native delivery metadata must be writable")
+        .to_string();
+    assert!(
+        error.contains("native delivery cannot write linked-worktree Git metadata"),
+        "{error}"
+    );
+    assert!(
+        error.contains(&git_dir.to_string_lossy().to_string()),
+        "{error}"
+    );
+    assert!(error.contains("Agent sandbox"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(&candidate).unwrap(),
+        "retained candidate\n"
+    );
+    assert_eq!(head(&checkout.path), head_before);
+    let retry = action(&host, "worktree_setup", &input).expect("writable metadata proceeds");
+    assert_eq!(retry["workspace_path"], first["workspace_path"]);
+    assert_eq!(
+        std::fs::read_to_string(candidate).unwrap(),
+        "retained candidate\n"
+    );
+}
+
 /// A `branch.name_template` branch keeps one name across a run's retries,
 /// even once only the orphaned branch remains, and a name the task's values
 /// make unsafe is refused before any ref is created.

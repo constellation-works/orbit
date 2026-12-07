@@ -2,7 +2,7 @@
 title: Model Ranking — Overview
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-30
+updated_date: 2026-12-06
 last_validated: 2026-11-11
 status: Accepted
 stage: building
@@ -75,7 +75,7 @@ final recovery ([ORB-23300], [ORB-23301]). R2 computes the ranking, `orbit agent
 ([ORB-23303]). R3's replay recommended a wider band threshold, adopted at 95%
 ([ORB-23304], [ORB-23839]). CI failures, final recoveries and tool-call errors are not yet
 scored: cause-classified CI failure records exist but Rank does not integrate them
-([ORB-29852]), and no task-level audit feed exists for tool-call errors ([ORB-23914]).
+([ORB-29852]), and the ranking still leaves tool-call errors unmeasured because available audit aggregates lack the task, run, activity and tier detail the measure needs ([ORB-23914]).
 The four-week shadow run (R4) has no open task: [ORB-23305] was rejected on 2026-11-09.
 
 The ranking reads the scorecard's attribution and expectation machinery. It adds two
@@ -97,6 +97,6 @@ whose fault each final recovery was. See [2_design.md](2_design.md) and the reas
 - [ORB-23305] — R4 freeze and snapshot task, rejected 2026-11-09
 - [ORB-23839] — adopts the 95% tie-band threshold
 - [ORB-29852] — states in Rank that CI failure records exist but the CI measure is not integrated
-- [ORB-23914] — records why tool-call errors stay unmeasured: no task-level audit feed exists
+- [ORB-23914] — records why tool-call errors stay unmeasured: available audit aggregates lack the task, run, activity and tier detail the ranking needs
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

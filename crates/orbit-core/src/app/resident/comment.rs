@@ -75,6 +75,12 @@ pub(crate) fn validate_resident_comment_write(
                     "resident_cycle_stale: checkpoint run does not own the live cycle".into(),
                 ));
             }
+            let decisions = super::ConsensusReader(rt).decisions_for_checkpoint(&task.id, cycle)?;
+            if checkpoint.consensus_decisions != decisions {
+                return Err(invalid(
+                    "use orbit.resident.checkpoint to include the cycle's recorded consensus decisions",
+                ));
+            }
             if comments.iter().any(|comment| {
                 matches!(
                     ResidentComment::parse(&comment.message),
@@ -119,8 +125,9 @@ pub(crate) fn append_resident_checkpoint_for_run(
 ) -> Result<Value, OrbitError> {
     let initial_message = serde_json::to_string(&record)
         .map_err(|error| invalid(format!("serialize checkpoint: {error}")))?;
-    let attempt =
-        try_append_resident_checkpoint(rt, task_id, &mut record, &initial_message, agent, model);
+    let attempt = task::with_task_write_locked(rt, task_id, || {
+        try_append_resident_checkpoint(rt, task_id, &mut record, &initial_message, agent, model)
+    });
     match &attempt {
         Ok(_) => {
             clear_resident_checkpoint_refusal_on_accept(rt, task_id, caller_run_id, Some(&record));
@@ -190,6 +197,15 @@ fn try_append_resident_checkpoint(
         {
             object.insert("continuity".into(), json!(continuity));
         }
+    }
+    let decisions =
+        super::ConsensusReader(rt).decisions_for_checkpoint(task_id, &checkpoint.cycle)?;
+    if decisions.is_empty() {
+        if let Some(object) = record.as_object_mut() {
+            object.remove("consensus_decisions");
+        }
+    } else {
+        record["consensus_decisions"] = json!(decisions);
     }
     let message = serde_json::to_string(&record)
         .map_err(|error| invalid(format!("serialize checkpoint: {error}")))?;

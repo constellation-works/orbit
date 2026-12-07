@@ -55,6 +55,7 @@ const GATES: &[EnumValue] = &[
     EnumValue::plain("agent_request"),
     EnumValue::plain("block_triage"),
     EnumValue::plain("consensus_call"),
+    EnumValue::plain("consensus_decision"),
     EnumValue::plain("model_answer_review"),
     EnumValue::plain("pilot_admission"),
     EnumValue::plain("plugin_request"),
@@ -77,14 +78,14 @@ const LIST_FILTER: &[ParamSpec] = &[
     both(
         "state",
         ParamType::EnumList(STATES),
-        "States to include; open by default, all with include_closed.",
+        "Open by default; include_closed selects all.",
         CliArgKind::flag("state"),
         "Only requests in this effective state, repeatable. Default: open, or every state with --all",
     ),
     both(
         "gate",
         ParamType::EnumList(GATES),
-        "Only requests waiting on these gates.",
+        "Filter by gate.",
         CliArgKind::flag("gate"),
         "Only requests waiting on this gate, repeatable",
     ),
@@ -112,28 +113,28 @@ const LIST_FILTER: &[ParamSpec] = &[
     both(
         "q",
         ParamType::String,
-        "Match all whitespace-separated terms in question, topic, answers, note, request or task ID (case-insensitive).",
+        "Match every term, case-insensitively.",
         CliArgKind::flag("q"),
         "Only requests whose question, topic, answers, note, request id or task id hold every term, case-insensitively",
     ),
     both(
         "projection",
         ParamType::Enum(PROJECTIONS),
-        "Full by default; summary returns one answer row, no options, binding or note.",
+        "Full (default), or one answer row.",
         CliArgKind::flag("projection"),
         "full returns whole records; summary returns one row per request with its answer",
     ),
     both(
         "limit",
         ParamType::Integer,
-        "Page size 1-200; default 50 for closed, else all open.",
+        "1-200; closed defaults to 50, open to all.",
         CliArgKind::flag("limit"),
         "Page size, 1 to 200. Default: 50 when closed requests are listed, else every open request",
     ),
     both(
         "offset",
         ParamType::Integer,
-        "Matches to skip before the page.",
+        "Matching rows to skip.",
         CliArgKind::flag("offset"),
         "Matching requests to skip before the page",
     ),
@@ -186,10 +187,20 @@ const SHOW: OperationSpec<DecisionVerb> = OperationSpec {
 };
 
 const RAISE_PARAMS: &[ParamSpec] = &[
+    mcp_only(
+        "gate",
+        ParamType::EnumList(GATES),
+        "Choose one gate. Use consensus_decision to raise from a seated resident cycle.",
+    ),
+    mcp_only(
+        "tags",
+        ParamType::StringList,
+        "Decision tags. An empty list uses leader approval.",
+    ),
     required(both(
         "task_id",
         ParamType::String,
-        "Human-crew task ID.",
+        "Human-crew task or calling mandate ID.",
         CliArgKind::flag("task"),
         "The human-crew task the decision is for",
     )),
@@ -220,7 +231,10 @@ const RAISE: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Raise,
     cli_path: &["raise"],
     tool_name: "orbit.decision.raise",
-    tool_description: "Raise a multiple-choice request on a human-crew task when an operator decision is needed to proceed. Answering and limits: installed Orbit skill `references/tool-surface-decisions.md#raising-a-decision`.",
+    tool_description: "Raise a multiple-choice request on a human-crew task. \
+        Use gate=consensus_decision \
+        with a seated cycle's own task and optional decision tags. \
+        See the installed Orbit skill for limits.",
     cli_about: "Raise a multiple-choice decision request on a human-crew task",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -243,6 +257,11 @@ const ANSWER_PARAMS: &[ParamSpec] = &[
         ParamType::Array,
         "Records opened by a peer reader as {id, confirmed} objects.",
     ),
+    mcp_only(
+        "add_tag",
+        ParamType::String,
+        "Configured tag to add to a consensus_decision with answer=add_tag. Include term for a leader request.",
+    ),
     required(both(
         "answer",
         ParamType::String,
@@ -263,9 +282,8 @@ const ANSWER: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::Answer,
     cli_path: &["answer"],
     tool_name: "orbit.decision.answer",
-    tool_description: "Answer an open decision through the operator CLI or an authenticated \
-        resident cycle. A leader reader supplies term and checked. The requester can appeal a peer \
-        decline with answer=appeal. See the installed Orbit skill for decision requests.",
+    tool_description: "Answer as an operator or authenticated resident. \
+        See the installed Orbit skill for leader, panel, tag and appeal rules.",
     cli_about: "Answer one open decision request as the operator",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,

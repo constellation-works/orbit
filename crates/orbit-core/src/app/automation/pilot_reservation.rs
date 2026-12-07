@@ -67,7 +67,8 @@ pub(crate) fn reserve(
     }
     let mut operation_started = false;
     let result = crate::app::port::JobDrain(runtime)
-        .owner_commit_boundary()?
+        .owner_task_coordination()?
+        .commit_boundary()
         .with_admission(|| {
             operation_started = true;
             let mut held = active_task_pilot_preparations(runtime)?;

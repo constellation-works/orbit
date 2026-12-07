@@ -76,25 +76,49 @@ pub(super) fn has_origin_remote(action: &str, workspace: &Path) -> Result<bool, 
         .any(|name| name == "origin"))
 }
 
-/// Fetch `origin/<branch>` and return the commit origin had, with each
-/// attempt bounded by `deadline`.
+/// Fetch `origin/<branch>` and return the commit origin had. Attempts before a
+/// timeout are bounded by `deadline`; the single timeout retry, and every
+/// attempt after it, are bounded by `retry_deadline`.
 ///
-/// The fetch writes only objects and a ref private to this call
-/// (`refs/orbit/pilot-source/…`, deleted again before returning): no
-/// remote-tracking ref, tag or `FETCH_HEAD`. Nothing it writes is shared with
-/// another Orbit fetch, so it takes no lock and a slow remote never holds up
-/// another workspace fetch; a stalled remote is still killed at the deadline.
-/// A timed-out fetch is retried once more with the same per-attempt deadline;
-/// non-timeout failures still fail immediately without retrying.
+/// The fetch writes only objects and a ref private to each attempt
+/// (`refs/orbit/pilot-source/…`): no remote-tracking ref, tag or `FETCH_HEAD`.
+/// Nothing it writes is shared with another Orbit fetch, so it takes no lock
+/// and a slow remote never holds up another workspace fetch; a stalled remote
+/// is still killed at the deadline.
+///
+/// Two kinds of retry keep separate budgets:
+/// - A timed-out fetch is retried once. A timeout is not charged to the
+///   contention budget below.
+/// - A non-zero Git exit is retried only for local ref-update contention
+///   (`cannot lock ref` or `unable to update local ref`, not an auth or
+///   network failure), with a short pause between attempts.
+///   `GIT_FETCH_CAS_ATTEMPTS` caps contention attempts at three, counting the
+///   first, so there are at most two contention retries. The timeout retry and
+///   those two retries allow four fetches in total, counting the timed-out one.
+///
+/// A second timeout, a non-contention failure or an exhausted contention budget
+/// returns at once.
+///
+/// Removing the private ref is best effort. It runs after every zero Git exit,
+/// even when resolving the commit then fails: that failure is still returned,
+/// and the removal runs without a compare value. A failed removal is logged,
+/// not returned, and a leftover only keeps its commit reachable. A failed or
+/// timed-out fetch subprocess skips removal.
 pub(in crate::app::task::pilot) fn fetch_origin_branch(
     action: &str,
     workspace: &Path,
     branch: &str,
     deadline: Duration,
+    retry_deadline: Duration,
 ) -> Result<String, DispatchError> {
     let mut timeout_retried = false;
     let mut cas_attempts = 0;
     loop {
+        let attempt_deadline = if timeout_retried {
+            retry_deadline
+        } else {
+            deadline
+        };
         let private_ref = private_source_ref();
         let spec = format!("+refs/heads/{branch}:{private_ref}");
         match run_git_within(
@@ -111,7 +135,7 @@ pub(in crate::app::task::pilot) fn fetch_origin_branch(
                 "origin",
                 &spec,
             ],
-            deadline,
+            attempt_deadline,
         ) {
             Ok(output) => {
                 if output.success {

@@ -1007,6 +1007,12 @@ signed release)`.
 
 ## Understand the version ledgers
 
+Workspace layout version 10 adds the resident consensus checkpoint format.
+Older binaries cannot read checkpoints carrying no-approval decisions or
+interpret quorum requests reliably. Upgrade every host that can access a
+shared workspace before opening it with the new binary. The migration
+records the compatibility floor and preserves existing records.
+
 Workspace layout version 9 fences older clients because they cannot preserve
 skipped-step checkpoint markers. Older writers drop the marker, and older
 readers restore a skipped step's null as an output on resume, changing

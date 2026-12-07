@@ -392,7 +392,10 @@ fn run_job_v2_from_yaml_with_run_context(
         | orbit_engine::DispatchError::DeliveryRefused { .. }) => dispatch_error_to_orbit(refusal),
         // Retain the typed host refusals for finalization.
         hold @ (orbit_engine::DispatchError::FootprintUnavailable(_)
-        | orbit_engine::DispatchError::GitObjectLinkEscape(_)) => dispatch_error_to_orbit(hold),
+        | orbit_engine::DispatchError::GitObjectLinkEscape(_)
+        | orbit_engine::DispatchError::WorktreeMetadataUnavailable { .. }) => {
+            dispatch_error_to_orbit(hold)
+        }
         other => OrbitError::Execution(format!("v2 job dispatch: {other}")),
     });
 

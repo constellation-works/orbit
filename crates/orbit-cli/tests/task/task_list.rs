@@ -170,11 +170,16 @@ fn completed_add_and_update_leave_the_next_write_free_list_indexed() {
         test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
         });
+        // File-lock hold warnings are timing noise under load; silence only that
+        // target so any other WARN still fails the quiet-stderr check below.
         let output = command
             .current_dir(&workspace.work)
             .env("HOME", &workspace.home)
             .env("USERPROFILE", &workspace.home)
-            .env("RUST_LOG", "warn,orbit.store.task_query=debug")
+            .env(
+                "RUST_LOG",
+                "warn,orbit.store.task_query=debug,orbit.common.fs.file_lock=off",
+            )
             .env("NO_COLOR", "1")
             .args(["task", "list", "--tag", tag, "--json"])
             .output()

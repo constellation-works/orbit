@@ -23,7 +23,6 @@
 //! `sandbox-exec`. A host that cannot run either defers loudly; a deferred
 //! run is not a pass, and the pull request's CI run is the evidence.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
-#![allow(missing_docs, clippy::expect_used, clippy::unwrap_used)]
 
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::plugin::sandbox_mask::prepare_plugin_mask;

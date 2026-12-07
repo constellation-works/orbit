@@ -16,6 +16,7 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::vcs::candidate_resume::source_repair::published_head_in_run;
 use crate::executor::automation::vcs::freshness::remote_branch_sha;
 use crate::executor::automation::vcs::git::commit_sha;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
@@ -150,16 +151,20 @@ where
             "auto_fix": true,
         })));
     }
-    push_batch_changes(
-        host,
-        &json!({
-            "job_run_id": input.get("job_run_id").cloned().unwrap_or(Value::Null),
-            "completed_task_ids": input.get("completed_task_ids").cloned().unwrap_or(Value::Null),
-            "workspace_path": workspace_path,
-            "branch": head,
-            "expected_remote_sha": authorized,
-        }),
-    )?;
+    let mut push = json!({
+        "job_run_id": input.get("job_run_id").cloned().unwrap_or(Value::Null),
+        "completed_task_ids": input.get("completed_task_ids").cloned().unwrap_or(Value::Null),
+        "workspace_path": workspace_path,
+        "branch": head,
+        "expected_remote_sha": authorized,
+    });
+    // A head this run itself published, or reached through its recorded
+    // repair publications, leases the repair's push. Without it an adopted
+    // source head would stand in for the run's own newer head.
+    if published_head_in_run(host, input, &head, pr_number, authorized)? {
+        push["lease_remote_sha"] = json!(authorized);
+    }
+    push_batch_changes(host, &push)?;
     ledger::record_published_repair(
         host,
         auto_fix,

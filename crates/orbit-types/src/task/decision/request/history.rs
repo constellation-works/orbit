@@ -14,9 +14,11 @@ use super::model::{
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
-    CONSENSUS_CALL_APPROVAL_TTL_HOURS, CONSENSUS_PEER_ACTOR, CONSENSUS_READER_TIMEOUT_HOURS,
-    CONSENSUS_VERDICT_EVENT, ConsensusCallState, ConsensusVerdict, RESIDENT_ACTION_EVENT,
-    ResidentActionPhase, ResidentActionRow, resident_authority_revision, resident_control_ended,
+    CONSENSUS_BALLOT_EVENT, CONSENSUS_CALL_APPROVAL_TTL_HOURS, CONSENSUS_PEER_ACTOR,
+    CONSENSUS_READER_TIMEOUT_HOURS, CONSENSUS_TAG_ADDED_EVENT, CONSENSUS_VERDICT_EVENT,
+    ConsensusBallot, ConsensusCallRoute, ConsensusCallState, ConsensusList, ConsensusTagAddition,
+    ConsensusVerdict, RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow,
+    resident_authority_revision, resident_control_ended,
 };
 
 /// Note body of a [`DECISION_REOPENED_EVENT`].
@@ -59,6 +61,8 @@ pub fn decision_requests_from_history(
     let mut folded: std::collections::BTreeMap<String, (DecisionResolution, bool)> =
         std::collections::BTreeMap::new();
     let mut verdicts: BTreeMap<String, Vec<ConsensusVerdict>> = BTreeMap::new();
+    let mut ballots: BTreeMap<String, Vec<ConsensusBallot>> = BTreeMap::new();
+    let mut tags: BTreeMap<String, Vec<ConsensusTagAddition>> = BTreeMap::new();
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
@@ -76,6 +80,28 @@ pub fn decision_requests_from_history(
                 .entry(verdict.request_id.clone())
                 .or_default()
                 .push(verdict);
+        }
+        if entry.by == CONSENSUS_PEER_ACTOR
+            && let Some(note) = entry.note.as_deref()
+        {
+            match entry.event.as_str() {
+                CONSENSUS_BALLOT_EVENT => {
+                    if let Ok(ballot) = serde_json::from_str::<ConsensusBallot>(note) {
+                        ballots
+                            .entry(ballot.request_id.clone())
+                            .or_default()
+                            .push(ballot);
+                    }
+                }
+                CONSENSUS_TAG_ADDED_EVENT => {
+                    if let Ok(addition) = serde_json::from_str::<ConsensusTagAddition>(note) {
+                        tags.entry(addition.request_id.clone())
+                            .or_default()
+                            .push(addition);
+                    }
+                }
+                _ => {}
+            }
         }
         if entry.to_status.is_some_and(TaskStatus::is_terminal) {
             last_close = Some(entry.at);
@@ -222,6 +248,7 @@ pub fn decision_requests_from_history(
                 // the mandate's end.
                 DecisionBinding::ResidentAuthority { revision } => {
                     *revision == authority_revision
+                        && (request.gate != DecisionGate::ConsensusDecision || !mandate_ended)
                         && !matches!(
                             task.status,
                             TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
@@ -262,6 +289,7 @@ pub fn decision_requests_from_history(
                 | DecisionGate::ScriptGrant
                 | DecisionGate::PluginRequest
                 | DecisionGate::ConsensusCall
+                | DecisionGate::ConsensusDecision
         )
     };
     // A script grant request is superseded by any later script grant request
@@ -296,22 +324,46 @@ pub fn decision_requests_from_history(
         }
     }
     for (index, request) in requests.iter_mut().enumerate() {
+        if let Some(decision) = request.consensus_decision.as_deref_mut() {
+            for addition in tags.remove(&request.id).unwrap_or_default() {
+                if !decision.tags.contains(&addition.tag) {
+                    decision.tags.push(addition.tag);
+                }
+                if let Some(route) = addition.route
+                    && route.list > decision.route.list
+                {
+                    decision.route = route;
+                }
+            }
+            decision.verdicts = verdicts.remove(&request.id).unwrap_or_default();
+            fold_consensus_route(
+                &mut decision.route,
+                &mut ballots,
+                &request.id,
+                request.raised_at,
+                now,
+            );
+        }
         if let Some(call) = request.consensus_call.as_deref_mut() {
             call.verdicts = verdicts.remove(&request.id).unwrap_or_default();
-            if call.route.reader.is_some()
-                && now - request.raised_at
-                    >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
-            {
-                call.route.to_operator = true;
-            }
+            fold_consensus_route(
+                &mut call.route,
+                &mut ballots,
+                &request.id,
+                request.raised_at,
+                now,
+            );
         }
         if let Some((resolution, reopened)) = folded.get(&request.id) {
             if *reopened {
                 request.resolution = None;
-                if resolution.answered_by == CONSENSUS_PEER_ACTOR
-                    && let Some(call) = request.consensus_call.as_deref_mut()
-                {
-                    call.route.to_operator = true;
+                if resolution.answered_by == CONSENSUS_PEER_ACTOR {
+                    if let Some(call) = request.consensus_call.as_deref_mut() {
+                        call.route.to_operator = true;
+                    }
+                    if let Some(decision) = request.consensus_decision.as_deref_mut() {
+                        decision.route.to_operator = true;
+                    }
                 }
             } else {
                 request.state = DecisionRequestState::Answered;
@@ -378,6 +430,29 @@ pub fn decision_requests_from_history(
         );
     }
     requests
+}
+
+fn fold_consensus_route(
+    route: &mut ConsensusCallRoute,
+    ballots: &mut BTreeMap<String, Vec<ConsensusBallot>>,
+    id: &str,
+    raised_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    if let Some(panel) = route.panel.as_mut() {
+        panel.ballots.clear();
+        panel.tally.clear();
+        for ballot in ballots.remove(id).unwrap_or_default() {
+            panel.record(ballot);
+        }
+        route.to_operator |= panel.split() || panel.timed_out(now);
+    }
+    if route.list == ConsensusList::LeaderApproval
+        && route.reader.is_some()
+        && now - raised_at >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
+    {
+        route.to_operator = true;
+    }
 }
 
 /// Derive the consensus-call lifecycle state (`open`, `to_operator`,

@@ -3,7 +3,7 @@ use orbit_store::contract::{
     AdmissionIdentity, AdmissionLookup, AdmissionOrdering, AdmissionRequest, AdmissionTaskGuidance,
     ExecutorCapability, JobRunQuery,
 };
-use orbit_store::{AdmissionCall, TaskCommitBoundary};
+use orbit_store::{AdmissionCall, TaskCoordination};
 use orbit_types::task::{NO_DRAIN_TAG, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::tool::{
     CLAIMED_MODE_DENIED_TOOLS, is_claimed_leaf_reachable_tool, is_claimed_owner_tool,
@@ -32,7 +32,7 @@ pub fn compact_admission_receipts(
     rt: &OrbitRuntime,
 ) -> Result<orbit_store::contract::AdmissionReceiptMaintenance, OrbitError> {
     crate::unit::distributed::contract::ensure_distributed_owner_workspace(rt)?;
-    super::identity::admission_boundary(rt)?.compact_admission_receipts()
+    super::identity::admission_claims(rt)?.compact_admission_receipts()
 }
 
 /// One admission on this owner's commit boundary. Shared by the routed
@@ -40,7 +40,7 @@ pub fn compact_admission_receipts(
 /// transaction with the same owner version and repository roots.
 pub(crate) fn admit_pull_request(
     rt: &OrbitRuntime,
-    boundary: &TaskCommitBoundary,
+    claims: &TaskCoordination,
     identity: &AdmissionIdentity,
     request: &AdmissionRequest,
 ) -> Result<AdmissionLookup, OrbitError> {
@@ -231,7 +231,7 @@ pub(crate) fn admit_pull_request(
         .flatten();
     #[cfg(feature = "test-support")]
     crate::unit::distributed::admission_checkpoint::notify();
-    boundary.admit_task(AdmissionCall {
+    claims.admit_task(AdmissionCall {
         identity,
         request,
         ordering: &AdmissionOrdering {

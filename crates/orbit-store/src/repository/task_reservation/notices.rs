@@ -24,6 +24,29 @@ pub(crate) struct LeaseOverlapNotice<'a> {
     pub(crate) landing: Option<(&'a str, &'a str)>,
 }
 
+pub(crate) struct TaskLeaseNotice {
+    pub(crate) orbit_dir: String,
+    pub(crate) workspace_id: String,
+    pub(crate) task_id: String,
+    pub(crate) paths: Vec<String>,
+    pub(crate) event_key: String,
+}
+
+impl TaskLeaseNotice {
+    pub(crate) fn lease_overlap_event(&self) -> LeaseOverlapNotice<'_> {
+        LeaseOverlapNotice {
+            orbit_dir: &self.orbit_dir,
+            workspace_id: Some(&self.workspace_id),
+            holder: &self.task_id,
+            paths: &self.paths,
+            kind: "overlap",
+            payload: json!({"task_id": self.task_id}),
+            event_key: &self.event_key,
+            landing: None,
+        }
+    }
+}
+
 impl Store {
     /// Idempotently record overlaps a task envelope publication discovered.
     /// Only active leases receive them.

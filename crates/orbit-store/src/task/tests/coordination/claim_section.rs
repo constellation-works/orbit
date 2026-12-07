@@ -22,10 +22,10 @@ use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 
 use crate::Store;
-use crate::boundary::coordination::AdmissionCall;
-use crate::boundary::coordination::TaskCommitBoundary;
-use crate::boundary::coordination::section_probe::{SECTIONS, SectionCost};
-use crate::boundary::coordination::{publish_checkpoint, slow_apply};
+use crate::boundary::TaskCommitBoundary;
+use crate::boundary::section_probe::{SECTIONS, SectionCost};
+use crate::boundary::{publish_checkpoint, slow_apply};
+use crate::claim::AdmissionCall;
 use crate::contract::*;
 use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
 use crate::repository as store_records;
@@ -57,10 +57,51 @@ const HOLD_CLAIMS_PER_WRITER: usize = 2;
 
 const HOLD_ROUNDS: usize = 10;
 
+/// Handles used to inspect the durable rows and files at interrupted commit points.
+pub(super) struct TestPartition {
+    pub(super) partition_dir: PathBuf,
+    pub(super) bundle_store: crate::repository::task_bundle::TaskBundleStoreV2,
+    pub(super) store: Store,
+    claims: crate::TaskCoordination,
+}
+
+impl TestPartition {
+    fn new(boundary: Arc<TaskCommitBoundary>, registry: TaskRegistryStore, store: Store) -> Self {
+        let partition = boundary.workspace_id();
+        Self {
+            partition_dir: registry
+                .workspace_partition_dir(partition)
+                .expect("partition"),
+            bundle_store: crate::repository::task_bundle::TaskBundleStoreV2::new(
+                registry,
+                partition.into(),
+            ),
+            store,
+            claims: crate::TaskCoordination::new(boundary),
+        }
+    }
+
+    pub(super) fn workspace_id(&self) -> &str {
+        self.commit_boundary().workspace_id()
+    }
+
+    pub(super) fn recover_if_pending(&self) -> Result<(), orbit_common::OrbitError> {
+        self.commit_boundary().recover_if_pending()
+    }
+}
+
+impl std::ops::Deref for TestPartition {
+    type Target = crate::TaskCoordination;
+
+    fn deref(&self) -> &Self::Target {
+        &self.claims
+    }
+}
+
 /// One owner partition: its commit boundary and a task store inside it.
 pub(super) struct Owner {
     pub(super) root: TempDir,
-    pub(super) boundary: Arc<TaskCommitBoundary>,
+    pub(super) boundary: Arc<TestPartition>,
     pub(super) tasks: Arc<TaskV2Store>,
     repo: PathBuf,
     orbit_dir: PathBuf,
@@ -98,7 +139,18 @@ impl Owner {
         owner
     }
 
-    fn open_peer(&self, partition: &str) -> (Arc<TaskCommitBoundary>, Arc<TaskV2Store>) {
+    /// A second handle on this partition's boundary under `options`.
+    pub(super) fn boundary_with(&self, options: FileLockOptions) -> TestPartition {
+        let store = Store::open(&self.root.path().join("state.sqlite")).expect("open store");
+        let registry =
+            TaskRegistryStore::open(&task_registry_path(self.root.path())).expect("open registry");
+        let boundary = TaskCommitBoundary::new(store.clone(), registry.clone(), PARTITION.into())
+            .expect("open boundary")
+            .with_lock_options(options);
+        TestPartition::new(Arc::new(boundary), registry, store)
+    }
+
+    fn open_peer(&self, partition: &str) -> (Arc<TestPartition>, Arc<TaskV2Store>) {
         let (boundary, tasks, _, _) = open_workspace_in_root(self.root.path(), partition);
         (boundary, tasks)
     }
@@ -148,17 +200,6 @@ impl Owner {
             .expect("create task");
     }
 
-    /// A second handle on this partition's boundary under `options`.
-    pub(super) fn boundary_with(&self, options: FileLockOptions) -> TaskCommitBoundary {
-        TaskCommitBoundary::new(
-            Store::open(&self.root.path().join("state.sqlite")).expect("open store"),
-            TaskRegistryStore::open(&task_registry_path(self.root.path())).expect("open registry"),
-            PARTITION.into(),
-        )
-        .expect("open boundary")
-        .with_lock_options(options)
-    }
-
     pub(super) fn state_database(&self) -> PathBuf {
         self.root.path().join("state.sqlite")
     }
@@ -204,13 +245,13 @@ impl Admitted {
         )
     }
 
-    pub(super) fn bind(&self, boundary: &TaskCommitBoundary) -> ClaimMutationResult {
+    pub(super) fn bind(&self, boundary: &crate::TaskCoordination) -> ClaimMutationResult {
         self.try_bind(boundary).expect("bind")
     }
 
     pub(super) fn try_bind(
         &self,
-        boundary: &TaskCommitBoundary,
+        boundary: &crate::TaskCoordination,
     ) -> Result<ClaimMutationResult, orbit_common::OrbitError> {
         boundary.mutate_execution_claim(
             Some(&self.unbound()),
@@ -420,10 +461,14 @@ fn a_listing_during_a_commit_apply_waits_for_the_writer_and_does_not_rebuild_the
     let reader_tasks = TaskV2Store::with_commit_boundary(
         TaskRegistryStore::open(&task_registry_path(owner.root.path())).expect("open registry"),
         PARTITION.into(),
-        Arc::new(owner.boundary_with(FileLockOptions {
-            timeout: HANDSHAKE_TIMEOUT,
-            ..FileLockOptions::default()
-        })),
+        Arc::clone(
+            owner
+                .boundary_with(FileLockOptions {
+                    timeout: HANDSHAKE_TIMEOUT,
+                    ..FileLockOptions::default()
+                })
+                .commit_boundary(),
+        ),
     );
     reader_tasks.list_tasks_bare().expect("the index serves");
 
@@ -518,7 +563,7 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
     let reader_tasks = Arc::new(TaskV2Store::with_commit_boundary(
         TaskRegistryStore::open(&task_registry_path(owner.root.path())).expect("open registry"),
         PARTITION.into(),
-        Arc::clone(&other),
+        Arc::clone(other.commit_boundary()),
     ));
     let default_filter = TaskListFilter {
         terminal_last: true,
@@ -565,6 +610,7 @@ fn a_slow_claim_apply_holds_its_bundle_and_not_its_partition() {
     // Release reports can be deferred until the retained bundle lock closes;
     // their emission is no longer a handshake for partition release.
     other
+        .commit_boundary()
         .with_admission(|| Ok(()))
         .expect("an admission passes a held apply");
     let envelopes = reader_tasks
@@ -855,6 +901,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                 .expect("release slow apply");
         });
         writer
+            .commit_boundary()
             .commit_task_transition(&TaskCoordinationCommitParams {
                 task_id: b_id,
                 actor: "codex".into(),
@@ -968,6 +1015,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                 .expect("release archive");
         });
         writer
+            .commit_boundary()
             .commit_task_transition(&TaskCoordinationCommitParams {
                 task_id: b_id,
                 actor: "codex".into(),
@@ -1118,6 +1166,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                     .expect("release publish-window bundle lock");
             });
             writer
+                .commit_boundary()
                 .commit_task_transition(&TaskCoordinationCommitParams {
                     task_id,
                     actor: "codex".into(),
@@ -1360,6 +1409,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
                 .expect("release C slow apply");
         });
         writer
+            .commit_boundary()
             .commit_task_transition(&TaskCoordinationCommitParams {
                 task_id: c_id,
                 actor: "codex".into(),
@@ -1400,7 +1450,7 @@ fn assert_slow_commit_dependency_overlay(owner: &Owner, reader_tasks: &Arc<TaskV
 fn open_workspace_in_root(
     root: &std::path::Path,
     partition: &str,
-) -> (Arc<TaskCommitBoundary>, Arc<TaskV2Store>, PathBuf, PathBuf) {
+) -> (Arc<TestPartition>, Arc<TaskV2Store>, PathBuf, PathBuf) {
     let registry = TaskRegistryStore::open(&task_registry_path(root)).expect("open registry");
     let repo = root.join(partition);
     let orbit_dir = repo.join(".orbit");
@@ -1419,15 +1469,11 @@ fn open_workspace_in_root(
     let backends = crate::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
         registry.clone(),
         partition.into(),
-        store,
+        store.clone(),
     )
     .expect("compose");
-    let task_store = Arc::new(TaskV2Store::with_commit_boundary(
-        registry,
-        partition.into(),
-        Arc::clone(&backends.commit_boundary),
-    ));
-    (backends.commit_boundary, task_store, repo, orbit_dir)
+    let partition = TestPartition::new(backends.commit_boundary, registry, store);
+    (Arc::new(partition), backends.task.task, repo, orbit_dir)
 }
 
 /// ORB-31935: while a document-only write in workspace B holds B's bundle lock
@@ -1448,6 +1494,7 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
         "file:src/completed_archive.rs",
     );
     boundary_b
+        .commit_boundary()
         .commit_task_transition(&TaskCoordinationCommitParams {
             task_id: completed_archive.id.clone(),
             actor: "codex".into(),
@@ -1465,6 +1512,7 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
         "file:src/uncompleted_archive.rs",
     );
     boundary_b
+        .commit_boundary()
         .commit_task_transition(&TaskCoordinationCommitParams {
             task_id: uncompleted_archive.id.clone(),
             actor: "codex".into(),
@@ -1482,6 +1530,7 @@ fn assert_cross_workspace_pending_document_write_completed_archive() {
         "file:src/unreadable_archive.rs",
     );
     boundary_b
+        .commit_boundary()
         .commit_task_transition(&TaskCoordinationCommitParams {
             task_id: unreadable_archive.id.clone(),
             actor: "codex".into(),

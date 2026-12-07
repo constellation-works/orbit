@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 
-use crate::boundary::TaskCommitBoundary;
+use crate::claim::TaskCoordination;
 use crate::contract::{
     LeaseExpandParams, LeaseExpandResult, LeaseInsertParams, LeaseInsertResult, LeaseListResult,
     LeaseMode, LeaseQueueGrantParams, LeaseQueueGrantResult, LeaseRecord, LeaseReleaseParams,
@@ -23,7 +23,7 @@ pub struct TaskReservationRepository {
     /// mutations then share the serialization an admission decision holds, so
     /// a reservation cannot be taken between an admission's readiness read and
     /// its commit (ORB-12528).
-    pub(crate) coordination: std::sync::Arc<TaskCommitBoundary>,
+    pub(crate) coordination: TaskCoordination,
 }
 
 impl TaskReservationRepository {
@@ -306,6 +306,6 @@ impl TaskReservationRepository {
     where
         F: FnOnce() -> Result<T, OrbitError>,
     {
-        self.coordination.enter_ordinary(op)
+        self.coordination.commit_boundary().enter_ordinary(op)
     }
 }

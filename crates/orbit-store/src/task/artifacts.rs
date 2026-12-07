@@ -1,7 +1,5 @@
 use super::*;
-use crate::boundary::coordination::{
-    coverage_witness, reject_reserved_artifact, review_report_history,
-};
+use crate::claim::{coverage_witness, reject_reserved_artifact, review_report_history};
 
 impl TaskV2Store {
     pub(crate) fn get_task_artifacts(

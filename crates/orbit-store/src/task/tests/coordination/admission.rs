@@ -24,10 +24,10 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::Store;
-use crate::boundary::coordination::TaskCommitBoundary;
-use crate::boundary::coordination::after_selection;
-use crate::boundary::coordination::section_probe::{SECTIONS, SectionCost};
-use crate::boundary::coordination::{AdmissionCall, ValidationHold};
+use crate::boundary::TaskCommitBoundary;
+use crate::boundary::section_probe::{SECTIONS, SectionCost};
+use crate::claim::after_selection;
+use crate::claim::{AdmissionCall, ValidationHold};
 use crate::contract::*;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 use crate::task::TaskV2Store;
@@ -55,7 +55,7 @@ struct Owner {
     _root: Option<TempDir>,
     root: PathBuf,
     partition: &'static str,
-    boundary: Arc<TaskCommitBoundary>,
+    boundary: crate::TaskCoordination,
     tasks: Arc<TaskV2Store>,
     repo: PathBuf,
     orbit_dir: PathBuf,
@@ -106,7 +106,7 @@ impl Owner {
             _root: None,
             root: root.to_path_buf(),
             partition,
-            boundary: backends.commit_boundary,
+            boundary: backends.task.coordination,
             tasks,
             repo,
             orbit_dir,
@@ -260,11 +260,8 @@ impl Owner {
     fn wave_candidate(&self, task: &Task) -> OwnerWaveCandidate {
         OwnerWaveCandidate {
             task_id: task.id.clone(),
-            footprint: crate::boundary::coordination::canonical_footprint(
-                &task.context_files,
-                &self.repo,
-            )
-            .expect("canonical footprint"),
+            footprint: crate::claim::canonical_footprint(&task.context_files, &self.repo)
+                .expect("canonical footprint"),
         }
     }
 }
@@ -547,7 +544,7 @@ fn a_grant_never_takes_a_footprint_the_owner_wave_admitted_before_its_section() 
         ..Spec::new("free", TaskStatus::Backlog, "src/free.rs")
     });
 
-    let boundary = Arc::clone(&owner.boundary);
+    let boundary = owner.boundary.clone();
     let wave = vec![owner.wave_candidate(&local)];
     let admitted = Rc::new(std::cell::RefCell::new(None));
     let recorded = Rc::clone(&admitted);

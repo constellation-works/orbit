@@ -168,7 +168,7 @@ fn store_over(owner: &Owner, options: FileLockOptions) -> TaskV2Store {
     TaskV2Store::with_commit_boundary(
         TaskRegistryStore::open(&task_registry_path(owner.root.path())).expect("open registry"),
         PARTITION.into(),
-        Arc::new(owner.boundary_with(options)),
+        Arc::clone(owner.boundary_with(options).commit_boundary()),
     )
 }
 
@@ -228,6 +228,7 @@ fn display_reads_answer_the_settled_snapshot_while_a_writer_holds_the_partition(
     std::thread::scope(|scope| {
         let holder = scope.spawn(move || {
             writer
+                .commit_boundary()
                 .with_admission(|| {
                     held_tx.send(()).expect("signal the held writer");
                     release

@@ -19,7 +19,22 @@ related_artifacts: [ORB-23105, ORB-23113, ORB-23114, ORB-23115, ORB-23116, ORB-2
 
 Archived after the [runtime retirement decision](4_decisions.md#retire-the-crew-memory-runtime).
 
-This doc is the accepted design, now parked. On 2026-11-21 the live experiment ended with no difference, and the external surface (the operator CLI, the `crew_memory.enabled` key, the dashboard view, the web routes and every grantable or listed `orbit.memory.*` tool) was removed. The machinery below is kept dormant for variant experiments and runs only while an experiment has a memory arm ([Keep the machinery dormant after the no-difference readout](./4_decisions.md#keep-the-machinery-dormant-after-the-no-difference-readout)). Sections that describe a removed surface say so. Slices M1–M4 (§10) were built: the store (§3), the write rules (§4), the memory key (§2) and the operator CLI (§9), behind `crew_memory.enabled`; the `memory` overlay surface (§5) with its capture, envelope field and readout strata (§7); and dreaming (§6): the `crew_memory_dream` routine, the evidence pack, the key-scoped agent tools and the readout's dreaming overhead; plus operator review of global-memory proposals (§8). Memory reaches a prompt only in a `live` memory arm. It covers:
+This doc preserves the former accepted design. After the live experiment ended with no difference on
+2026-11-21, the runtime machinery remained dormant for possible variant experiments until its
+retirement on 2026-12-06. That activation path has since been removed: the current runtime cannot run
+a variant memory experiment or deliver a historical capture.
+
+The retained material below describes the former runtime and its behavior. Historical storage remains
+compatible: the original migration and memory rows are preserved, and historical arm overlays,
+captures and conclusion events remain readable. See the [runtime retirement
+decision](4_decisions.md#retire-the-crew-memory-runtime). Sections that describe removed surfaces or
+former behavior are historical.
+
+Slices M1–M4 (§10) were built: the store (§3), the write rules (§4), the memory key (§2) and the
+operator CLI (§9), behind `crew_memory.enabled`; the `memory` overlay surface (§5) with its capture,
+envelope field and readout strata (§7); and dreaming (§6): the `crew_memory_dream` routine, the
+evidence pack, the key-scoped agent tools and the readout's dreaming overhead; plus operator review
+of global-memory proposals (§8). Memory reached a prompt only in a `live` memory arm. It covers:
 - the experimental gate (§1);
 - how memory is keyed (§2) and stored (§3);
 - what a space may hold (§4);
@@ -45,7 +60,7 @@ Crew memory is off by default, and the gate is structural, not just a setting:
   [Experimental until a randomised readout favours it](./4_decisions.md#experimental-until-a-randomised-readout-favours-it).
 - **Dreaming runs only while an experiment is active.** The weekly routine (§6) mints dreaming tasks only while at least one `shadow` or `live` experiment in the workspace has a memory arm.
 - **One switch: a running memory experiment.** There is no policy key (the `[crew_memory] enabled` key was retired on 2026-11-21 and now loads with a deprecation warning). Every write, capture, delivery and dreaming pass checks, from the store each time, that a running `shadow` or `live` experiment has a memory arm, so pausing, concluding or abandoning the last one stops the whole machinery at once. A claimed leaf asks the owner whether that still holds at each dispatch that would deliver a captured block, and delivers nothing when it doesn't or the owner cannot be observed. It does not rewrite the receipt or read its own memory tables or config.
-- **Exit.** The first live experiment (exp-5342a4d6) ended on 2026-11-21 with no difference. Its removal task removed the operator- and agent-facing surface (CLI, config key, dashboard view, web routes, listed and grantable tools, skill and website pages) and kept the machinery dormant: the store and tables, the overlay, capture and delivery, the dreaming routine and the run-bound tools. A variant experiment can run on it without new plumbing. Only a winning readout files a promotion task to make memory default behaviour, and that promotion then needs its own design change here, including whatever operator surface it needs.
+- **Exit.** The first live experiment (exp-5342a4d6) ended on 2026-11-21 with no difference. Its removal task removed the operator- and agent-facing surface (CLI, config key, dashboard view, web routes, listed and grantable tools, skill and website pages) and kept the machinery dormant: the store and tables, the overlay, capture and delivery, the dreaming routine and the run-bound tools. At that time, a variant experiment could run on the dormant machinery without new plumbing. Runtime retirement later removed that path. Only a winning readout would have filed a promotion task to make memory default behaviour, and that promotion would have needed its own design change here, including whatever operator surface it needed.
 
 ## 2. Memory Key
 

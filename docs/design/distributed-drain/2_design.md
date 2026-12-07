@@ -1149,15 +1149,22 @@ and landing branch, execution summary and validation artifact references.
   checkpoint while the owner's copy of the task keeps the tag ([ORB-15764]). A verified clean
   tree, an already-landed proof and every candidate with a diff still carry the owner's list.
 
-**Acceptance** (`app::review`, `TaskCommitBoundary`). `TaskHandoff` binds workspace, task,
-claim, execution machine/run, repository, delivery variant, branches and candidate/base
-commit/tree identities. Owner observations and required validation commands are trusted runtime
-context, never deserialized from worker input. Each validation reference pins the digest of an
-owner task artifact holding the exact identity, command, zero exit code and captured output;
-acceptance, approval and merge-intent publication each re-read it. The summary-only handoff shape
-stays readable but refuses new writes. Handoff, `review` transition, claim closure, reservation
-release, and any grant-backed authorization and pending landing-start record commit together; the
-task's review lock keeps protecting the footprint. A lost response replays the same result.
+**Acceptance** (`app::review`, `TaskCoordination`; journal commits use `TaskCommitBoundary`).
+`TaskHandoff` binds workspace, task, claim, execution machine/run, repository, delivery variant,
+branches and candidate/base commit/tree identities. Owner observations and required validation
+commands are trusted runtime context, never deserialized from worker input. Each validation
+reference pins the digest of an owner task artifact holding the exact identity, command, exit
+status and captured output. A log passes with exit status 0; a nonzero log is accepted only as
+known red when it carries the leaf's known-red report for the handed-off base. For a matching
+or unknown host OS, the comparable owner base evidence must contain every reported failing test
+and may contain additional failures. For a different recorded OS, the owner confirms captured
+base-branch ancestry without rerunning the validation command. Acceptance, approval and
+merge-intent publication each re-read the pinned logs; the later rechecks carry no fresh owner
+observations and recheck what acceptance already judged. The
+summary-only handoff shape stays readable but refuses new writes. Handoff, `review` transition,
+claim closure, reservation release, and any grant-backed authorization and pending landing-start
+record commit together; the task's review lock keeps protecting the footprint. A lost response
+replays the same result.
 
 **Completion authority.** Completion defaults to `review`; pull eligibility or `agent` access
 never authorizes a merge. `completion: done` requires durable, explicitly granted task/workspace

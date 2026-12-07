@@ -334,7 +334,7 @@ public, a repository maintainer may manually dispatch the
 3. Review the public readback step. It verifies the registry name, version,
    npm package, and fixed `mcp serve` package arguments after publishing.
 
-The workflow uses three credentials, each for one purpose:
+The workflow uses four credential instances across three kinds:
 
 - `MCP_REGISTRY_PAT_TOKEN` is the manually provisioned repository Actions
   secret. Keep it dedicated to this purpose: it is used only for the GitHub

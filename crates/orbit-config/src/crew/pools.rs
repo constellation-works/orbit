@@ -473,7 +473,7 @@ fn unpoolable_crew_name_message(name: &str, context: &str) -> String {
 /// Refuse every colon-named crew a config document defines, naming that exact
 /// file.
 ///
-/// The layered loader merges global over workspace before resolving, so the
+/// The layered loader merges workspace over global before resolving, so the
 /// merged document alone cannot say which file a crew came from. Scanning each
 /// layer first keeps the refusal pointed at the file an operator has to edit.
 pub(crate) fn reject_unpoolable_crew_names_in_document(

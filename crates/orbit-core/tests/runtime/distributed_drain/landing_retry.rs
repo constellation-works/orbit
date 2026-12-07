@@ -405,7 +405,7 @@ fn a_redacted_retry_reason_preserves_success_audit_and_replay() {
     let result = retry_tool(runtime, &request, McpCapability::Operator);
 
     // Read the durable outcome even if the tool loses its successful reply.
-    let boundary = orbit_store::TaskCommitBoundary::new(
+    let boundary = orbit_store::TaskCoordination::open(
         runtime.sqlite_store().unwrap(),
         orbit_store::maintenance::task_registry::TaskRegistryStore::open(
             &orbit_store::maintenance::task_registry::task_registry_path(&runtime.global_root()),

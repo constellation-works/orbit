@@ -3,9 +3,10 @@
 use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 
 use super::*;
-use crate::boundary::coordination::active_claim_reason;
+use crate::claim::active_claim_reason;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use crate::driver::file::task_bundle::PendingWriteGuard;
+use crate::repository::task_bundle::history_entry_row;
 
 impl TaskV2Store {
     pub fn read_desktop_task(
@@ -168,20 +169,7 @@ impl TaskV2Store {
                 b.events.push(approval);
             }
             for entry in &p.append_history {
-                let event = TaskEventRowV2 {
-                    schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
-                    event_id: next_event_id(&b.events),
-                    at: entry.at,
-                    by: entry.by.clone(),
-                    event_type: entry.event.clone(),
-                    note: entry.note.clone(),
-                    from_status: entry.from_status,
-                    to_status: entry.to_status,
-                    operation_id: None,
-                    decision: entry.decision.clone(),
-                    surface: entry.surface,
-                    caller: entry.caller.clone(),
-                };
+                let event = history_entry_row(next_event_id(&b.events), entry, &entry.by);
                 pending_events.push(event.clone());
                 b.events.push(event);
             }

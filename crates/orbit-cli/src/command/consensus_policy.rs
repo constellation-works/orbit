@@ -16,9 +16,10 @@ use crate::output::common::table::{Column, Table};
     long_about = "Inspect resident consensus and name a leader.\n\nOrbit checks the mandate's \
                   rights before classifying a write. A write in leader_approval, quorum_approval \
                   or operator_only returns consensus_held and opens a decision request. Leader \
-                  readers record a verdict and the operator decides while shadow is on. no_approval calls and orbit.resident.checkpoint proceed without \
-                  a consensus hold. Use [consensus.tools] in config.toml to override the shipped \
-                  lists.",
+                  readers record a verdict. Quorum seats cast sealed ballots. The operator settles requests \
+                  while shadow is on. no_approval calls and orbit.resident.checkpoint proceed without a consensus \
+                  hold. In config.toml, [consensus.tools] overrides the shipped lists and \
+                  [consensus.decisions] assigns decision tags.",
     subcommand_required = true
 )]
 pub struct ConsensusCommand {
