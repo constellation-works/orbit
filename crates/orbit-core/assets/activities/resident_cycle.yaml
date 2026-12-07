@@ -200,9 +200,8 @@ spec:
     operator-only and are never yours. Do not read drain state through
     operator-only observation routes such as `orbit.workflow.run.show`,
     `orbit.workflow.run.observe`, `orbit.workflow.run.list`, or the `orbit.run`
-    actions `show`, `observe` and `list`. If the status read is refused, record
-    the refusal as a `wait` cost naming the call and its code, and do not retry
-    it another way.
+    actions `show`, `observe` and `list`. If the status read is refused, note
+    the refusal and its code in this cycle's notes, and do not retry it another way.
 
     Consensus requests. Read open_requests entries addressed to your seat.
     Open the records needed to judge the request and use orbit.decision.answer
@@ -351,12 +350,12 @@ spec:
     conversation the next cycle resumes, and omitting it breaks the
     continuity chain so the next cycle rebuilds instead of resuming.
     Keep standing state in `requests[]` and `decisions[]`, carried forward
-    without retelling it in notes. Also carry forward every
-    `open-request-cap` wait cost until that task's raise returns an id:
-    the human task id lives in that cost's `what` when no request id
-    exists, and dropping the cost loses the task. Put operator asks in
-    `requests[]` and a warn notice, never in a "FOR DANIEL" notes paragraph.
-    Cost `kind` is only `workaround`, `manual_step`, `retry` or `wait`.
+    without retelling it in notes. Carry forward every `open-request-cap`
+    entry in `actions[]` until a raise on that same human task returns an id.
+    The task id stays in `subject`; on the next wake, retry the raise on that
+    task even when no request id appears in the brief or `requests[]`.
+    Put operator asks in `requests[]` and a warn notice, never in a
+    "FOR DANIEL" notes paragraph.
     Set `next_wake.not_before` to when you next need to look without a
     new event (a run you started should have finished, a review is due):
     Orbit starts the next cycle then, never before the mandate's cadence
