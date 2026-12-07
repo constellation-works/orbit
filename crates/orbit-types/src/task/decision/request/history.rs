@@ -8,9 +8,9 @@ use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate}
 use super::model::{
     DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
     DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
-    DECISION_WITHDRAWN_EVENT, DecisionApplied, DecisionApplyState, DecisionRequest,
-    DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
-    PRECEDENT_ACTOR, reader_window_start,
+    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionApplied,
+    DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
+    MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, PRECEDENT_ACTOR, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
@@ -447,6 +447,25 @@ pub fn decision_requests_from_history(
         if let Some((resolution, reopened)) = folded.get(&request.id) {
             if *reopened {
                 request.resolution = None;
+                // A disputed settlement gets a fresh lifetime, including time
+                // for the operator to act after the leader's review window.
+                if dispute_withdrawn.contains(&request.id)
+                    && let Some(at) = request
+                        .consensus_disputes()
+                        .iter()
+                        .filter(|dispute| {
+                            dispute
+                                .route
+                                .as_ref()
+                                .is_some_and(|route| route.list == ConsensusList::LeaderApproval)
+                        })
+                        .map(|dispute| dispute.at)
+                        .max()
+                {
+                    request.expires_at = request
+                        .expires_at
+                        .max(at + chrono::Duration::hours(DEFAULT_DECISION_REQUEST_TTL_HOURS));
+                }
                 // A dispute has already set the stricter route; an appeal
                 // or an operator reversal goes to the operator.
                 if resolution.answered_by == CONSENSUS_PEER_ACTOR
