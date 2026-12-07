@@ -591,7 +591,7 @@ fn resident_stale_comment_is_refused_without_writes() {
         "cycle": "rcy-dead", "run_id": "jrun-dead", "crew": "sol", "recovery_of": null,
         "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
         "authority": {"rights": [], "observe_only": true, "narrowed_by": null},
-        "actions": [], "decisions": [], "requests": [], "costs": [], "notes": "",
+        "actions": [], "decisions": [], "requests": [], "notes": "",
         "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
         "continuity": "off", "outcome": "idle", "probe": false});
     // The old public comment boundary accepted this dead cycle verbatim.
@@ -735,10 +735,6 @@ fn resident_stale_comment_is_refused_without_writes() {
     record["decisions"] = json!([{"id": "d1", "summary": "Wait for the schema", "class": "reversible", "reversible": true, "p_wrong": "low", "rework_units": 1, "precedent": null}]);
     record["requests"] =
         json!([{"id": "q1", "decision_request": "DR-example", "task": id, "blocking": false}]);
-    record["costs"] = json!([{"kind": "manual_step", "what": "Checked the schema", "minutes": 1, "retries": 0, "slot_minutes": 0, "wished": "Automatic schema check", "signature": "manual-schema-check"}]);
-    record["costs"].as_array_mut().unwrap().push(
-        json!({"kind":"wait", "what":"Waited on CI", "minutes":2, "retries":0, "slot_minutes":0, "wished":null, "signature":null}),
-    );
     let written = call(
         &runtime,
         "orbit.resident.checkpoint",
@@ -747,32 +743,6 @@ fn resident_stale_comment_is_refused_without_writes() {
     )
     .unwrap();
     assert_eq!(written["checkpoint"], record);
-    let ledger = call(&runtime, "orbit.evolution.list", json!({}), &operator()).unwrap();
-    assert_eq!(
-        ledger["count"], 1,
-        "checkpoint costs must reach the capability-gap ledger"
-    );
-    assert_eq!(ledger["records"][0]["minutes"], 1);
-    assert_eq!(
-        runtime
-            .sqlite_store()
-            .unwrap()
-            .read()
-            .unwrap()
-            .evolution()
-            .list_costs(&runtime.workspace_id().unwrap())
-            .unwrap()
-            .len(),
-        2,
-        "every checkpoint cost, including unsigned costs, is retained"
-    );
-    orbit_core::app::evolution::reconcile_evolution_checkpoint(&runtime, &id).unwrap();
-    let ledger_again = call(&runtime, "orbit.evolution.list", json!({}), &operator()).unwrap();
-    assert_eq!(
-        ledger_again, ledger,
-        "checkpoint projection replay must not duplicate costs"
-    );
-    evolution_corroboration_and_suppression(&runtime, &id, &ledger["records"][0]);
     assert_eq!(show(&runtime, &id)["latest_checkpoint"], record);
     assert_eq!(
         show(&runtime, &id)["authority"]["revision"],
@@ -819,7 +789,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
         "cycle": live.cycle, "run_id": live.run_id, "crew": "sol", "recovery_of": null,
         "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
         "authority": {"rights": [], "observe_only": true, "narrowed_by": null},
-        "actions": [], "decisions": [], "requests": [], "costs": [], "notes": "",
+        "actions": [], "decisions": [], "requests": [], "notes": "",
         "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
         "continuity": "off", "outcome": "idle", "probe": false});
     let snapshot = || {
@@ -1436,121 +1406,3 @@ crate::scenario_table!(
     resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_lists,
     default_rights_enforces_widening_rule_and_grants_mandates,
 );
-
-fn evolution_corroboration_and_suppression(
-    runtime: &OrbitRuntime,
-    mandate_id: &str,
-    original: &Value,
-) {
-    let id = original["id"].as_str().unwrap();
-    let proposal = task::add_task(
-        runtime,
-        TaskAddParams {
-            title: "Automatic schema checking".into(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let add = |minutes: u64, slot: u64, mandate: &str| {
-        call(runtime, "orbit.evolution.add", json!({"event": {"kind":"manual_step", "what":"Checked the schema", "minutes":minutes, "slot_minutes":slot, "retries":1, "wished":"Automatic schema check", "signature":"manual-schema-check"}, "mandate":mandate}), &orchestrator()).unwrap()
-    };
-    let second = add(9, 0, &proposal.id);
-    assert_eq!(second["record"]["id"], id);
-    assert_eq!(second["record"]["occurrence_count"], 2);
-    assert_eq!(second["record"]["mandate_count"], 2);
-    assert_eq!(second["record"]["minutes"], 10);
-    let frictions = runtime.run_tool("orbit.friction.list", json!({})).unwrap();
-    assert!(frictions.as_array().is_some_and(|rows| rows.is_empty()));
-    let resolved = runtime
-        .run_tool("orbit.friction.resolve", json!({"id":id}))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        resolved.contains("friction id must match FYYYY-MM-NNN"),
-        "evolution cannot be resolved as friction: {resolved}"
-    );
-    let relation = call(
-        runtime,
-        "orbit.task.update",
-        json!({"id":proposal.id,"relations":[{"type":"resolves","target":id}]}),
-        &orchestrator(),
-    )
-    .unwrap_err();
-    assert!(
-        relation.contains("must be an ORB-/F-/ADR- id"),
-        "friction resolves relations cannot target evolution: {relation}"
-    );
-    let denied = call(
-        runtime,
-        "orbit.evolution.decline",
-        json!({"id":id}),
-        &orchestrator(),
-    )
-    .unwrap_err();
-    assert!(
-        denied.contains("is inactive on the agent tool surface"),
-        "only the operator may suppress proposals: {denied}"
-    );
-    orbit_core::app::evolution::decline_evolution_record(runtime, id, 30).unwrap();
-    let in_state = |state: &str| {
-        call(
-            runtime,
-            "orbit.evolution.list",
-            json!({ "state": state }),
-            &operator(),
-        )
-        .unwrap()["count"]
-            .clone()
-    };
-    assert_eq!(in_state("declined"), 1);
-    add(9, 0, mandate_id);
-    assert_eq!(
-        in_state("declined"),
-        1,
-        "19 minutes must not double a 10 minute baseline"
-    );
-    add(0, 1, mandate_id);
-    assert_eq!(
-        in_state("open"),
-        1,
-        "minutes plus slot minutes reaching twice the decline baseline reopens the record"
-    );
-    let all = call(
-        runtime,
-        "orbit.evolution.list",
-        json!({"state":"open"}),
-        &operator(),
-    )
-    .unwrap();
-    assert_eq!(all["count"], 1);
-    assert_eq!(all["records"][0]["occurrence_count"], 4);
-    assert_eq!(all["records"][0]["minutes"], 19);
-    assert_eq!(all["records"][0]["slot_minutes"], 1);
-    assert_eq!(
-        call(
-            runtime,
-            "orbit.evolution.list",
-            json!({"since":"2099-01-01T00:00:00Z"}),
-            &operator()
-        )
-        .unwrap()["count"],
-        0
-    );
-    let unsigned = call(runtime, "orbit.evolution.add", json!({"event":{"kind":"wait", "what":"Waited on CI", "minutes":3, "retries":0, "slot_minutes":0}}), &orchestrator()).unwrap();
-    assert!(unsigned["record"].is_null());
-    assert_eq!(
-        call(runtime, "orbit.evolution.list", json!({}), &operator()).unwrap()["count"],
-        1
-    );
-    let invalid = call(
-        runtime,
-        "orbit.evolution.add",
-        json!({"event":{"kind":"manual_step", "what":"Bad event", "minutes":1, "retries":0, "slot_minutes":0, "wished":"Bad event", "signature":"Wrong_Key"}}),
-        &orchestrator(),
-    )
-    .unwrap_err();
-    assert!(
-        invalid.contains("`costs.signature` must be a kebab-case key"),
-        "a malformed signature is refused by name: {invalid}"
-    );
-}

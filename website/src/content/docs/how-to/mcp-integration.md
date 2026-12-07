@@ -197,7 +197,7 @@ reports it as `mcp_toolset`.
 | `analytics` | `orbit.agents.*` |
 | `decision-channel` | `orbit.decision.submit`, `orbit.decision.digest`. Only the bound channel plugin or the operator may call them. |
 | `notice` | `orbit.notice.post`, `close`, `list`, `show`: fleet notices |
-| `resident` | `orbit.resident.*`, and `orbit.evolution.add`, `list`, `show`: resident orchestrator mandates and the evolution ledger |
+| `resident` | `orbit.resident.*`: resident orchestrator mandates |
 | `ui` | `orbit.ui` (`orbit_ui`): `open` and `inspect`, when the session also lists the read-only task read |
 | `leases` | None. Its tools were removed; the name still loads in a selection. |
 | `local` | Tools no MCP server lists, such as `proc.spawn`, `github.*`, and the drain tools. `orbit tool run` and activities reach them. |

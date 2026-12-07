@@ -80,7 +80,6 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/run/pr_repair",
     "crates/orbit-core/src/app/notice",
     "crates/orbit-core/src/app/search",
-    "crates/orbit-core/src/app/evolution",
     "crates/orbit-core/src/app/host",
     "crates/orbit-core/src/app/doctor",
     "crates/orbit-core/src/composition",

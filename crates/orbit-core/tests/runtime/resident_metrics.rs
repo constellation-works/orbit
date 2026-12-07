@@ -151,7 +151,7 @@ fn human_write_undoes_checkpoint_action_once() {
                 "decisions": [{"id": "d1", "summary": "Promote the leaf slice first",
                                "class": "routine", "reversible": true, "p_wrong": "low",
                                "rework_units": 1, "precedent": null}],
-                "requests": [], "costs": [], "notes": "",
+                "requests": [], "notes": "",
                 "next_wake": {"reason": "heartbeat", "not_before": "2030-01-01T00:00:00Z"},
                 "continuity": "off", "outcome": "progress", "probe": false}),
             Some("codex".into()),

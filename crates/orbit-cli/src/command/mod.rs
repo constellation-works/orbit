@@ -15,7 +15,6 @@ pub(crate) mod confirmation;
 pub mod consensus_policy;
 pub mod decision;
 pub mod doctor;
-pub mod evolution;
 pub mod experiment;
 pub mod friction;
 pub mod gc;
@@ -138,7 +137,6 @@ pub enum Commands {
     // ── Advanced ──
     Consensus(consensus_policy::ConsensusCommand),
     Decision(decision::DecisionCommand),
-    Evolution(evolution::EvolutionCommand),
     Experiment(experiment::ExperimentCommand),
     Resident(resident::ResidentCommand),
 

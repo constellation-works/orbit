@@ -58,7 +58,7 @@ Roles are defined in one place, `McpRole::toolsets`:
 
 `agent` follows the managed activity baseline allowlist; activities keep
 their own allowlists, which still decide what a managed run may call. The
-`resident` toolset (every `orbit.resident.*` and `orbit.evolution.*` tool,
+`resident` toolset (every `orbit.resident.*` tool,
 including `orbit.resident.grant`, `show` and `list` from [ORB-21242] and
 `relay` and `control` from [ORB-21245]) is in `manager` and `resident`.
 The `notice` toolset ([ORB-21211]) is in `manager`, `resident` and `agent`.

@@ -195,7 +195,6 @@ pub use repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository}
 pub use repository::condition::ConditionRepository;
 pub use repository::consensus_lease::ConsensusLease;
 pub use repository::drain_intent::DrainIntentRepository;
-pub use repository::evolution::EvolutionRepository;
 pub use repository::executor_def::{ExecutorDefDirStamp, ExecutorDefRepository};
 pub use repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 pub use repository::friction::FrictionRepository;

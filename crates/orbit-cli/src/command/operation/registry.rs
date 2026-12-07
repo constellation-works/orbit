@@ -543,9 +543,6 @@ impl Commands {
                 registry_operation(&command.command, core_dispatch!(Notice))
             }
             // Resident mandates are registry-driven like notices.
-            Commands::Evolution(command) => {
-                registry_operation(&command.command, core_dispatch!(Evolution))
-            }
             Commands::Resident(command) => {
                 registry_operation(&command.command, core_dispatch!(Resident))
             }

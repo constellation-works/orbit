@@ -17,7 +17,6 @@ use crate::repository::backlog_forecast::BacklogForecastRepository;
 use crate::repository::codebase_fact::{AgentFactRepository, CodebaseFactRepository};
 use crate::repository::condition::ConditionRepository;
 use crate::repository::drain_intent::DrainIntentRepository;
-use crate::repository::evolution::EvolutionRepository;
 use crate::repository::experiment::{ExperimentAssignmentRepository, ExperimentRepository};
 use crate::repository::friction::FrictionRepository;
 use crate::repository::incident::IncidentRepository;
@@ -105,11 +104,6 @@ impl Snapshot<'_> {
     /// Read-only access to stored codebase task-fact cache rows in this snapshot.
     pub fn codebase_fact(&self) -> CodebaseFactRepository<'_, Self> {
         CodebaseFactRepository::for_snapshot(self)
-    }
-
-    /// Read-only access to evolution ledger records in this snapshot.
-    pub fn evolution(&self) -> EvolutionRepository<'_, Self> {
-        EvolutionRepository::for_snapshot(self)
     }
 
     /// Read-only access to landed-delivery diff stat records in this snapshot.
@@ -277,11 +271,6 @@ impl Tx<'_> {
     /// transaction.
     pub fn codebase_fact(&self) -> CodebaseFactRepository<'_, Self> {
         CodebaseFactRepository::for_tx(self)
-    }
-
-    /// Read-write access to evolution ledger records inside this transaction.
-    pub fn evolution(&self) -> EvolutionRepository<'_, Self> {
-        EvolutionRepository::for_tx(self)
     }
 
     /// Read-write access to landed-delivery diff stat records inside this

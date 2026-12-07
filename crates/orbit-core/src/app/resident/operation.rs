@@ -90,20 +90,7 @@ pub(super) fn dispatch(
             caller.run_id.as_deref(),
         ),
         ResidentVerb::Digest => {
-            let top = input
-                .as_value()
-                .get("top")
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .and_then(|n| usize::try_from(n).ok())
-                        .ok_or_else(|| {
-                            OrbitError::InvalidInput("top must be an integer from 1 to 100".into())
-                        })
-                })
-                .transpose()?
-                .unwrap_or(5);
-            resident_digest(runtime, input.optional_string("since")?.as_deref(), top)
+            resident_digest(runtime, input.optional_string("since")?.as_deref())
         }
         ResidentVerb::Metrics => resident_metrics(
             runtime,

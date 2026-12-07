@@ -1,10 +1,9 @@
-//! Read-only manager view; task comments and ledger occurrences stay canonical.
+//! Read-only manager view; task comments stay canonical.
 
 use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusList, ResidentComment};
 use serde_json::{Value, json};
 
@@ -13,19 +12,13 @@ use super::due::checkpoints;
 use crate::OrbitRuntime;
 use crate::app::task;
 
-/// Assemble resident state, escalations, vetoable decisions, window costs,
-/// proposed evolution tasks and the metrics headline in this workspace.
-pub fn resident_digest(
-    rt: &OrbitRuntime,
-    since: Option<&str>,
-    top: usize,
-) -> Result<Value, OrbitError> {
-    if !(1..=100).contains(&top) {
-        return Err(OrbitError::InvalidInput(
-            "top must be between 1 and 100".into(),
-        ));
-    }
-    let default_window = format!("{}d", crate::app::evolution::EVOLUTION_WINDOW_DAYS);
+/// Days the digest covers when the caller names no window.
+const DIGEST_WINDOW_DAYS: u32 = 14;
+
+/// Assemble resident state, escalations, vetoable decisions and the metrics
+/// headline in this workspace.
+pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, OrbitError> {
+    let default_window = format!("{DIGEST_WINDOW_DAYS}d");
     let since = since.unwrap_or(&default_window);
     let now = Utc::now();
     let start = super::metric::parse_window_start(Some(since), now)?;
@@ -222,44 +215,6 @@ pub fn resident_digest(
             .cmp(&raised_at(b))
             .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
-    let records = crate::app::evolution::list_evolution_records(rt, None, Some(start))?;
-    let pains: Vec<Value> = records["records"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|record| record["state"] != "resolved")
-        .take(top)
-        .cloned()
-        .map(|mut record| {
-            record["summed_cost_minutes"] = json!(
-                record["minutes"]
-                    .as_u64()
-                    .unwrap_or_default()
-                    .saturating_add(record["slot_minutes"].as_u64().unwrap_or_default())
-            );
-            record
-        })
-        .collect();
-    let all_records = crate::app::evolution::list_evolution_records(rt, None, None)?;
-    let linked: BTreeSet<&str> = all_records["records"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|record| record["state"] == "proposed")
-        .filter_map(|record| record["proposal_task"].as_str())
-        .collect();
-    let proposals: Vec<Value> = task::list_task_metadata(rt)?
-        .into_iter()
-        .filter(|task| {
-            task.status == TaskStatus::Proposed
-                && (linked.contains(task.id.as_str())
-                    || task
-                        .tags
-                        .iter()
-                        .any(|tag| tag.starts_with("evolution-record:")))
-        })
-        .map(|task| json!({"task_id": task.id, "title": task.title, "status": task.status}))
-        .collect();
     let mut settlements = Vec::new();
     for request in task::list_decision_requests(rt, None, None, true)? {
         let Some(route) = request.consensus_route() else {
@@ -333,8 +288,6 @@ pub fn resident_digest(
         "consensus_settlements": settlements,
         "open_escalations": escalations,
         "decisions_awaiting_veto": decisions,
-        "top_pains": pains,
-        "open_proposals": proposals,
         "metrics": metrics["totals"],
     }))
 }

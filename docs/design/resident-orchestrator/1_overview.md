@@ -68,8 +68,8 @@ call the merge tool.
 
 Abstracting orchestration away has a cost the design also has to pay: the pain that drove Orbit's
 recent improvements (`orbit attention`, fleet notices) was felt by a human across sessions. A
-resident that quietly works around a gap hides it. The evolution loop
-([2_design.md §11](./2_design.md#11-the-evolution-loop)) keeps that signal.
+resident that quietly works around a gap hides it. The manager digest and friction
+([2_design.md §11](./2_design.md#11-the-manager-digest-and-probes)) keep that signal.
 
 ## 2. Core Concepts
 
@@ -97,10 +97,6 @@ resident that quietly works around a gap hides it. The evolution loop
   ([specs/checkpoint-contract.md](./specs/checkpoint-contract.md)).
 - **Escalation** — a question the resident must not answer itself, raised to the human through the
   decision channel ([2_design.md §8](./2_design.md#8-escalation)).
-- **Cost event and evolution record** — a structured note of a workaround or manual step, and the
-  per-signature record that counts them across residents; the manager digest reads them
-  ([specs/evolution-ledger.md](./specs/evolution-ledger.md)). The evolution pass that turned
-  records into proposals was removed in [ORB-22844].
 
 Terms are defined in [references/glossary.md](./references/glossary.md).
 
@@ -116,7 +112,7 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 | Fires, the cycle job, authority-scoped tools | [2_design.md §4–§5](./2_design.md#4-lifecycle) | [ORB-21244] |
 | Manager ↔ resident channel, control, `resident` toolset | [specs/manager-channel.md](./specs/manager-channel.md) | [ORB-21245] |
 | Metrics that gate widening | [2_design.md §9](./2_design.md#9-metrics-that-gate-widening) | [ORB-21247] |
-| Cost events, evolution records, digest (evolution pass removed [ORB-22844]) | [specs/evolution-ledger.md](./specs/evolution-ledger.md) | [ORB-21248], [ORB-21249] |
+| Manager digest and probes (cost events, evolution records and the pass removed [ORB-22844], [ORB-33314]) | [2_design.md §11](./2_design.md#11-the-manager-digest-and-probes) | [ORB-21248], [ORB-21249] |
 | Manager and resident skill references | [2_design.md §10](./2_design.md#10-migration-and-pilot) | [ORB-21250] |
 | Pilot against an interactive baseline | [2_design.md §10](./2_design.md#10-migration-and-pilot) | [ORB-21251] |
 | Removed design, rejected alternatives, standing rules | [4_decisions.md](./4_decisions.md) | [ORB-21229] |
@@ -139,6 +135,7 @@ Planned code locations are in [2_design.md §12](./2_design.md#12-placement-in-t
 - [ORB-21249] — slice 8: evolution pass and manager digest
 - [ORB-21250] — slice 9: manager and resident skill references
 - [ORB-21251] — slice 10: the pilot mandate (archived 2026-11-03, not done; re-file once a bounded mandate with an operator authority grant and a manager session is ready)
-- [ORB-22844] — removed the evolution pass routine, job and proposal filing; the ledger and manager digest stay
+- [ORB-22844] — removed the evolution pass routine, job and proposal filing
+- [ORB-33314] — removed the evolution ledger, cost events and the orbit evolution command; the manager digest stays
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

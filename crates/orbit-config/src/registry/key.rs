@@ -222,26 +222,20 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
     // routines were removed on 2026-11-07. Each key loads, warns and is
     // ignored; code-health-sweep deletes these entries after 2026-12-07, when
     // they become ordinary unknown settings.
-    (
-        "resident.evolution.min_occurrences",
-        EVOLUTION_PASS_REMOVED_NOTE,
-    ),
+    ("resident.evolution.min_occurrences", EVOLUTION_REMOVED_NOTE),
     (
         "resident.evolution.min_distinct_cycles",
-        EVOLUTION_PASS_REMOVED_NOTE,
+        EVOLUTION_REMOVED_NOTE,
     ),
     (
         "resident.evolution.min_distinct_mandates",
-        EVOLUTION_PASS_REMOVED_NOTE,
+        EVOLUTION_REMOVED_NOTE,
     ),
     (
         "resident.evolution.min_cost_minutes",
-        EVOLUTION_PASS_REMOVED_NOTE,
+        EVOLUTION_REMOVED_NOTE,
     ),
-    (
-        "resident.evolution.max_proposals",
-        EVOLUTION_PASS_REMOVED_NOTE,
-    ),
+    ("resident.evolution.max_proposals", EVOLUTION_REMOVED_NOTE),
     ("ux_rules.surfaces", UX_RULES_REMOVED_NOTE),
     ("ux_rules.runner", UX_RULES_REMOVED_NOTE),
     ("ux_rules.ui_base_url", UX_RULES_REMOVED_NOTE),
@@ -492,12 +486,9 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
     ),
     (
         "resident.evolution.decline_suppress_days",
-        EVOLUTION_LEDGER_FIXED_NOTE,
+        EVOLUTION_REMOVED_NOTE,
     ),
-    (
-        "resident.evolution.window_days",
-        EVOLUTION_LEDGER_FIXED_NOTE,
-    ),
+    ("resident.evolution.window_days", EVOLUTION_REMOVED_NOTE),
     ("retention.journal_days", RETENTION_FIXED_NOTE),
     ("retention.store_warn_bytes", RETENTION_FIXED_NOTE),
     ("runtime.log_max_file_mb", LOG_ROTATION_FIXED_NOTE),
@@ -606,10 +597,6 @@ const AUTO_CONCURRENCY_FIXED_NOTE: &str = "ignored: forecast admission keeps a f
      min_profile_deliveries and mode stay settable. Delete the key from the global \
      config.toml. This key stops being recognised after 2026-12-08";
 
-const EVOLUTION_LEDGER_FIXED_NOTE: &str = "ignored: the evolution ledger counts a fixed 14 \
-     days of cost, and a declined proposal stays declined 30 days unless the decline names \
-     its own days; delete the key. This key stops being recognised after 2026-12-08";
-
 const RETENTION_FIXED_NOTE: &str = "ignored: an applied task-commit journal row may be deleted \
      after a fixed 14 days, and orbit doctor warns about a store file over 1 GiB; \
      retention.audit_days and retention.runs_days stay settable. Delete the key. This key \
@@ -627,11 +614,9 @@ const PARKED_RECLAIM_FIXED_NOTE: &str = "ignored: worktree GC may remove a somed
      worktree after it has been parked a fixed 336 hours (14 days); delete the key. This key \
      stops being recognised after 2026-12-08";
 
-const EVOLUTION_PASS_REMOVED_NOTE: &str = "ignored: the weekly evolution pass routine was \
-     removed, so nothing files evolution proposal tasks automatically. The evolution ledger \
-     remains, with a fixed 14-day cost baseline; declines suppress proposals for 30 days by \
-     default, and --days overrides the duration for an individual decline. Delete the key. \
-     This key stops being recognised after 2026-12-07";
+const EVOLUTION_REMOVED_NOTE: &str = "ignored: the evolution ledger and its weekly pass were \
+     removed, so nothing records capability-gap costs or files evolution proposals; delete \
+     the key. This key stops being recognised after 2026-12-08";
 
 const UX_RULES_REMOVED_NOTE: &str = "ignored: the ux-rules routine and its findings filer were \
      removed, so nothing runs UI rule checks on a schedule or files tasks from them; delete the \

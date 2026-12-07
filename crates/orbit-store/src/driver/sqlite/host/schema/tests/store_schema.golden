@@ -635,3 +635,10 @@ v105 remove_crew_memory
 - ["trigger","crew_memory_revisions_no_delete","crew_memory_revisions","CREATE TRIGGER crew_memory_revisions_no_delete\n                BEFORE DELETE ON crew_memory_revisions\n                BEGIN SELECT RAISE(ABORT, 'crew_memory_revisions is append-only'); END"]
 - ["trigger","crew_memory_revisions_no_update","crew_memory_revisions","CREATE TRIGGER crew_memory_revisions_no_update\n                BEFORE UPDATE ON crew_memory_revisions\n                BEGIN SELECT RAISE(ABORT, 'crew_memory_revisions is append-only'); END"]
 
+v106 remove_evolution
+- ["index","evolution_active_signature","evolution_records","CREATE UNIQUE INDEX evolution_active_signature ON evolution_records(workspace_id, signature) WHERE state <> 'resolved'"]
+- ["index","sqlite_autoindex_evolution_costs_1","evolution_costs",null]
+- ["index","sqlite_autoindex_evolution_records_1","evolution_records",null]
+- ["table","evolution_costs","evolution_costs","CREATE TABLE evolution_costs (\n        workspace_id TEXT NOT NULL, source_key TEXT NOT NULL, record_id TEXT,\n        event_json TEXT NOT NULL, PRIMARY KEY(workspace_id, source_key))"]
+- ["table","evolution_records","evolution_records","CREATE TABLE evolution_records (\n        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, signature TEXT NOT NULL,\n        state TEXT NOT NULL, record_json TEXT NOT NULL)"]
+

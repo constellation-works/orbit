@@ -37,12 +37,10 @@ Residents report only through Orbit; there is no inbox to check.
   Read-only. This is the status answer; quote the checkpoint, do not
   reconstruct progress from chat.
 - `orbit.resident.digest` — the derived manager view (read-only; defaults to
-  `14d` and the top `5` pains): resident state, latest outcome, open requests
+  `14d`): resident state, latest outcome, open requests
   and stalled flag; `shift_handoffs` with one line per seat handoff in the
   window; open escalations oldest first; reversible decisions in the
-  window still awaiting veto; top recurring evolution pains by minutes plus slot
-  minutes with occurrence, cycle and mandate counts; evolution proposals
-  awaiting human approval; and resident metrics totals. Surface it at the start
+  window still awaiting veto; and resident metrics totals. Surface it at the start
   of a manager session, on a regular cadence the human chooses, and on request.
 - `orbit resident metrics` (`orbit.resident.metrics`) — the widening measures
   behind widening decisions, derived read-only from task history, decision
