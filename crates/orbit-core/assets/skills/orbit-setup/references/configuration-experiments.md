@@ -7,12 +7,13 @@
 ## Experiments
 
 Experiments compare a control arm with treatments that vary instructions,
-skills, tools, crew or an allowlisted config value. `[experiments]` is workspace policy:
+skills, tools or crew. Allowlisted config values may be stored for compatibility
+but have no per-run effect. `[experiments]` is workspace policy:
 
 | Key | Default | Bound or effect |
 |---|---|---|
 | `experiments.enabled` | `false` | Boolean switch that permits experiments to start. |
-| `experiments.config_keys` | `[]` | Advanced list of config keys an experiment may override. Empty allows no config overlays. |
+| `experiments.config_keys` | `[]` | Advanced list of config keys an experiment may store for compatibility; values have no per-run effect. Empty allows no config values. |
 
 Add or merge it in `<workspace>/.orbit/config.toml`:
 
@@ -26,7 +27,7 @@ verdict when any treatment arm's delivered rate is below 0.9.
 `experiments.max_running` and `experiments.min_delivered_rate` load with a
 deprecation warning, are ignored, and stop being recognised after 2026-12-08.
 
-An overlay key needs both the built-in typed allowlist and
+An arm's stored config key needs both the built-in typed allowlist and
 `experiments.config_keys`; any other key, a wrong-typed value, or an
 out-of-bounds number is refused at experiment start. The allowlist holds
 exactly two keys, both without effect today and kept so historical
@@ -37,7 +38,7 @@ experiments load:
 - `visual_review.reviewer`, a boolean, ignored since visual review was
   removed.
 
-List only the keys the arms override. Read it back with
+List only the keys the arms store. Read it back with
 `orbit config get experiments.config_keys`; `orbit config show --all` shows
 effective values with source, `orbit config get <key>` one value.
 

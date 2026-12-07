@@ -2,22 +2,22 @@
 title: Experiments — Overview
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-28
-last_validated: 2026-11-21
+updated_date: 2026-12-06
+last_validated: 2026-12-06
 status: Draft
 stage: building
 next: "The horizon decision-channel step remains unfiled"
 feature: experiments
 doc_role: overview
 type: design
-summary: "Operator-defined experiments whose arms overlay instructions, skills, tools, crews or allowlisted config on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
+summary: "Operator-defined experiments whose arms apply instruction, skill, tool and crew overlays to task runs; allowlisted config values are retained for compatibility with no per-run effect; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
 tags: [experiments, admission, tag-instructions, crew-pools, analytics, decisions]
 ---
 
 # Experiments — Overview
 
-Status: building. Phase 1 (records and shadow assignment) and the instruction and tool surfaces of phase 2 are implemented: a `live` experiment applies them on owner and claimed runs, and every dispatch it changes records an `activity.experiment_overlay_applied` audit row with the digest of what it received. Removal is refused for the tools the agent handoff contract needs (`orbit.task.show`, `orbit.task.update`, `orbit.task.artifact` action `put`); a `false` instruction entry leaves Orbit's shipped default tag instructions out of that role. The per-arm readout (`orbit experiment readout`, `orbit.experiment.readout` and `GET /api/diagnostics/experiments/{id}/readout`) computes outcomes, intervals, the sample-ratio and drift checks and the verdict on read. The Analytics › Experiments dashboard page lists each experiment's per-arm progress toward `min_sample` (`GET /api/diagnostics/experiments`) and opens one (`GET /api/diagnostics/experiments/{id}`, plus the readout with its cumulative primary-metric series) to arm cards, a forest plot, the per-complexity table, crew mix, health warnings and the event timeline. An operator concludes from that page, the CLI or `orbit.experiment.conclude`: the conclusion event stores the readout JSON at that moment, assignment stops, and a chosen arm files one proposed promotion task. Concluding changes no configuration or repository file. An operator also defines, edits and starts experiments from that page: **New experiment** opens a form over the whole definition (population, arms with their crew, instruction, tool, skill and config overlays, primary metric, guardrails, sample rules, mode and reason), a draft card offers Edit and Start, and **Save and start** saves then starts after a confirmation naming the arms, weights and population. The routes `POST /api/diagnostics/experiments`, `PATCH /api/diagnostics/experiments/{id}`, `POST /api/diagnostics/experiments/{id}/start`, `POST /api/diagnostics/experiments/{id}/pause` and `POST /api/diagnostics/experiments/{id}/resume` are operator-only and call the same `create_experiment`, `update_experiment` and `change_experiment` as `orbit.experiment.create`, `update`, `start`, `pause` and `resume`, so core's validation and refusals apply unchanged and each write records its event with actor `dashboard` and the given reason. A running experiment's page offers **Pause** and a paused one **Resume**, each behind a confirmation with an optional reason; no other state offers either, and a session without operator authority sees neither. Reweight, clone and abandon stay on the CLI and tools.
-Skills, crew pools and allowlisted config values are also live. Skill replacement currently supports Claude on Unix through an invocation-local discovery root; other providers refuse the overlay. Bundles are pinned to the run base, carried in claimed captures, and recorded with per-bundle digests (see [configuration](../../config/14-extensions.md#experiments--experiments-over-agent-treatments)).
+Status: building. Phase 1 (records and shadow assignment) and the instruction and tool surfaces of phase 2 are implemented: a `live` experiment applies them on owner and claimed runs, and every dispatch it changes records an `activity.experiment_overlay_applied` audit row with the digest of what it received. Removal is refused for the tools the agent handoff contract needs (`orbit.task.show`, `orbit.task.update`, `orbit.task.artifact` action `put`); a `false` instruction entry leaves Orbit's shipped default tag instructions out of that role. The per-arm readout (`orbit experiment readout`, `orbit.experiment.readout` and `GET /api/diagnostics/experiments/{id}/readout`) computes outcomes, intervals, the sample-ratio and drift checks and the verdict on read. The Analytics › Experiments dashboard page lists each experiment's per-arm progress toward `min_sample` (`GET /api/diagnostics/experiments`) and opens one (`GET /api/diagnostics/experiments/{id}`, plus the readout with its cumulative primary-metric series) to arm cards, a forest plot, the per-complexity table, crew mix, health warnings and the event timeline. An operator concludes from that page, the CLI or `orbit.experiment.conclude`: the conclusion event stores the readout JSON at that moment, assignment stops, and a chosen arm files one proposed promotion task. Concluding changes no configuration or repository file. An operator also defines, edits and starts experiments from that page: **New experiment** opens a form over the whole definition (population, arms with their crew, instruction, tool, skill and allowlisted config values retained for compatibility with no per-run effect, primary metric, guardrails, sample rules, mode and reason), a draft card offers Edit and Start, and **Save and start** saves then starts after a confirmation naming the arms, weights and population. The routes `POST /api/diagnostics/experiments`, `PATCH /api/diagnostics/experiments/{id}`, `POST /api/diagnostics/experiments/{id}/start`, `POST /api/diagnostics/experiments/{id}/pause` and `POST /api/diagnostics/experiments/{id}/resume` are operator-only and call the same `create_experiment`, `update_experiment` and `change_experiment` as `orbit.experiment.create`, `update`, `start`, `pause` and `resume`, so core's validation and refusals apply unchanged and each write records its event with actor `dashboard` and the given reason. A running experiment's page offers **Pause** and a paused one **Resume**, each behind a confirmation with an optional reason; no other state offers either, and a session without operator authority sees neither. Reweight, clone and abandon stay on the CLI and tools.
+Skill replacement and crew pools are live overlays. Allowlisted config values remain stored for compatibility but have no per-run effect. Skill replacement currently supports Claude on Unix through an invocation-local discovery root; other providers refuse the overlay. Bundles are pinned to the run base, carried in claimed captures, and recorded with per-bundle digests (see [configuration](../../config/14-extensions.md#experiments--experiments-over-agent-treatments)).
 
 ## 1. Motivation
 
@@ -76,8 +76,9 @@ weakens the result:
 ### Intended outcome
 
 An operator defines an **experiment**: a population of tasks, two or more **arms** each
-carrying an **overlay** (instructions, skills, tools, crew, allowlisted config), a primary
-metric, guardrails and a minimum sample. Orbit assigns each eligible task to one arm by a
+carrying supported overlays (instructions, skills, tools and crew), a primary metric,
+guardrails and a minimum sample. Allowlisted config values may be stored with an arm for
+compatibility but have no per-run effect. Orbit assigns each eligible task to one arm by a
 reproducible random draw when the task is first admitted, keeps that arm for every later run
 of the task on any host, measures outcomes from records it already keeps, and shows the arms
 side by side with intervals. The operator records the decision; Orbit files the change that
@@ -85,8 +86,9 @@ makes the winning overlay the default. Experiments, arms, assignments and every 
 them are durable rows in the workspace store, so a readout can always say exactly what each
 task received.
 
-With no running experiment, Orbit behaves exactly as today. Tag instructions, crew pools and
-config keep their meaning; an experiment layers on top of them for the tasks it assigns.
+With no running experiment, Orbit behaves exactly as today. Tag instructions and crew pools
+keep their meaning; an experiment layers on top of those surfaces for the tasks it assigns.
+Allowlisted config values remain inert compatibility data.
 
 #### Metric scope
 
@@ -162,7 +164,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 ## 2. Core Concepts
 
 - **Experiment.** A defined population of tasks, two or more arms, a primary metric, guardrails and a minimum sample; durable rows in the workspace store.
-- **Arm and overlay.** An arm is one treatment; its overlay is the instructions, skills, tools, crew and allowlisted config it applies to the runs it receives.
+- **Arm and overlay.** An arm is one treatment; its overlay is the instructions, skills, tools and crew it applies to the runs it receives. Allowlisted config values may be stored on an arm for compatibility but have no per-run effect.
 - **Assignment.** The reproducible random draw that fixes a task's arm when the task is first admitted; every later run of the task, on any host, keeps it. `shadow` mode records the draw without applying the overlay and `live` applies it.
 - **Readout.** The per-arm outcomes, intervals, sample-ratio and drift checks and verdict, computed on read from records Orbit already keeps.
 - **Conclusion.** The operator's decision, stored with the readout at that moment; assignment stops and a chosen arm files one proposed promotion task. It changes no configuration or repository file.
@@ -172,7 +174,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Concern | File | Task |
 |---------|------|------|
 | Experiment, arm and overlay nouns and storage | [2_design.md](./2_design.md#nouns) | — |
-| Instruction, skill, tool, crew and config overlays | [2_design.md](./2_design.md#overlay-surfaces) | [ORB-22804] |
+| Supported instruction, skill, tool and crew overlays; inert config values | [2_design.md](./2_design.md#overlay-surfaces) | [ORB-22804] |
 | Assignment by reproducible draw | [2_design.md](./2_design.md#assignment) | — |
 | Outcomes, metrics and analysis | [2_design.md](./2_design.md#outcomes-and-analysis) | [ORB-20646], [ORB-18364], [ORB-18383] |
 | Conclusion and promotion | [2_design.md](./2_design.md#decision-and-promotion) | — |

@@ -849,11 +849,12 @@ changes no configuration or repository file.
 With an operator session, **New experiment** opens a form:
 
 - **Mode**: `shadow` (the default) or `live`, which applies each arm's
-  overlay.
+  supported overlays.
 - **Population**: an empty filter enrolls every task.
 - **Arms**: one control and one or more treatments, each with a weight and
-  overlays for the crew pool, instructions, tools, skills, and config values.
-  Config values accept only the keys `experiments.config_keys` allows.
+  overlays for the crew pool, instructions, tools, and skills. The config
+  section accepts only keys allowed by `experiments.config_keys`; values are
+  retained for compatibility and have no per-run effect.
 - **Guardrails**: a metric and a threshold such as `-5pt` or `+0.5`.
 
 **Save draft** creates a draft, which has **Edit** and **Start**. **Save and
