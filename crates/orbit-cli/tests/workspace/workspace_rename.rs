@@ -485,6 +485,44 @@ fn workspace_rename_is_operator_only_preserves_every_task_record_and_records_eve
 }
 
 #[test]
+fn workspace_init_refuses_a_different_name_instead_of_renaming_silently() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("boson-repo");
+    fs::create_dir_all(&home).expect("home");
+    init_host_and_workspace(&home, &repo, "boson");
+    let registry_before =
+        fs::read(home.join(".orbit/workspaces.json")).expect("read registry before");
+
+    // `init --name` must not rename a registered workspace: that is governed
+    // `workspace rename`, which keeps the old name forwarding.
+    let refused = run_orbit(
+        &repo,
+        &home,
+        &["workspace", "init", "--name", "limbus", "--force"],
+        &[],
+    );
+    assert!(
+        !refused.status.success(),
+        "init with a different name must be refused"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("registered as 'boson', not 'limbus'"),
+        "refusal must name both the registered and the requested name: {stderr}"
+    );
+    assert_eq!(
+        fs::read(home.join(".orbit/workspaces.json")).expect("read registry after"),
+        registry_before,
+        "refused init must not mutate workspaces.json"
+    );
+    let (shown, _) = orbit_json(&repo, &home, &["workspace", "show", "--json"]);
+    assert_eq!(shown["workspace"]["id"], "ws_boson");
+    assert_eq!(shown["workspace"]["name"], "boson");
+    assert_eq!(shown["workspace"]["retired_names"], json!([]));
+}
+
+#[test]
 fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
     let temp = tempdir().expect("tempdir");
     let home = temp.path().join("home");

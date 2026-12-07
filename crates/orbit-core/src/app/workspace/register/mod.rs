@@ -208,6 +208,17 @@ pub fn register_checkout(
                 .workspaces
                 .iter()
                 .find(|workspace| workspace.id == id);
+            // Registration never renames a registered workspace: that is
+            // `orbit workspace rename`, which keeps the old name forwarding.
+            if let Some(existing) = existing_workspace
+                && let Some(requested) = requested_name.as_deref()
+                && requested != existing.name
+            {
+                return Err(OrbitError::WorkspaceError(format!(
+                    "workspace '{id}' is registered as '{}', not '{requested}'; rename it with `orbit workspace rename {} {requested}` or rerun without --name",
+                    existing.name, existing.name
+                )));
+            }
             let reconciling_existing = existing_workspace.is_some() || existing_checkout.is_some();
             // The delivery defaults are rendered against the base branch
             // this registration will record, so the seeded file and the
