@@ -1284,89 +1284,81 @@ fn notice_list_format_ndjson_streams_records_without_envelope() {
     let exact_doc: Value = serde_json::from_slice(&exact_json.stdout).expect("valid json");
     assert_eq!(exact_doc["total"], 1);
     assert_eq!(exact_doc["truncated"], false);
-
-    // Also verify degraded stderr notice survives in ndjson mode via the notice output boundary.
-    let logs =
-        tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).expect("child logs");
-    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
-    command
-        .args([
-            "--exact",
-            "table_rendering::render_notice_degraded_ndjson_child",
-            "--nocapture",
-        ])
-        .env("ORBIT_NOTICE_DEGRADED_NDJSON_CHILD", "1");
-    let output = orbit_common::test_env::run_child_test(
-        &mut command,
-        "table_rendering::render_notice_degraded_ndjson_child",
-        logs.path(),
-    );
-    orbit_common::test_env::assert_child_test_passed(
-        "table_rendering::render_notice_degraded_ndjson_child",
-        output.status,
-        &output.stdout,
-        &output.stderr,
-    );
-    let child_stdout = String::from_utf8(output.stdout).expect("utf-8 child stdout");
-    let child_stderr = String::from_utf8(output.stderr).expect("utf-8 child stderr");
-    let body = child_stdout
-        .split_once("BEGIN_NOTICE_NDJSON\n")
-        .expect("start marker")
-        .1
-        .split_once("END_NOTICE_NDJSON")
-        .expect("end marker")
-        .0;
-    let child_lines: Vec<Value> = body
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
-        .collect();
-    assert_eq!(child_lines.len(), 1, "{body}");
-    assert_eq!(child_lines[0]["id"], "NTC-1");
-    assert!(
-        child_stderr.contains("not read: hm-offline"),
-        "degraded notice must stay on stderr in ndjson mode: {child_stderr}"
-    );
-    assert!(child_stderr.contains("notices truncated"), "{child_stderr}");
 }
 
+#[cfg(unix)]
 #[test]
-fn render_notice_degraded_ndjson_child() {
-    use crate::output::sink::{FormatArg, OutputSink, SinkEnv};
-    use orbit_common::governance::notice::NoticeVerb;
-    use std::io::Write as _;
+fn notice_list_ndjson_reports_unreadable_federated_owner() {
+    use std::os::unix::fs::PermissionsExt;
 
-    if std::env::var_os("ORBIT_NOTICE_DEGRADED_NDJSON_CHILD").is_none() {
-        return;
-    }
-    let sink = OutputSink::resolve(
-        false,
-        &SinkEnv::default(),
-        None,
-        Some(FormatArg::Ndjson),
-        false,
+    let workspace = workspace();
+    workspace.run(
+        &[
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "notice-test-host",
+            "--task-prefix",
+            "TST",
+        ],
+        "initialize machine identity",
     );
-    let payload = crate::output::notice::render_notice(
-        NoticeVerb::List,
-        serde_json::json!({
-            "notices": [{
-                "id": "NTC-1",
-                "kind": "info",
-                "scope": "workspace",
-                "title": "Degraded check",
-                "status": "open",
-                "author": {"class": "human"},
-                "opened_at": "2026-12-01T00:00:00Z",
-                "expires_at": "2026-12-02T00:00:00Z"
-            }],
-            "degraded": ["hm-offline"],
-            "total": null,
-            "truncated": true
-        }),
+    workspace.run_as_operator(
+        &[
+            "notice",
+            "post",
+            "--kind",
+            "info",
+            "--scope",
+            "workspace",
+            "--title",
+            "Readable owner notice",
+            "--json",
+        ],
+        "post local notice",
     );
-    writeln!(std::io::stdout(), "BEGIN_NOTICE_NDJSON").expect("start marker");
-    crate::output::common::render::emit(payload.into(), &sink).expect("emit");
-    writeln!(std::io::stdout(), "END_NOTICE_NDJSON").expect("end marker");
+    std::fs::write(
+        workspace.home.join(".orbit/hosts.toml"),
+        "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\nssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
+    )
+    .expect("register remote owner");
+    let bin = workspace.home.join("bin");
+    std::fs::create_dir(&bin).expect("create stub directory");
+    let ssh = bin.join("ssh");
+    std::fs::write(&ssh, "#!/bin/sh\nexit 1\n").expect("write failing SSH stub");
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755))
+        .expect("make SSH stub executable");
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .expect("fixture PATH");
+    let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
+    orbit_common::test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    let output = command
+        .current_dir(&workspace.home)
+        .env("HOME", &workspace.home)
+        .env("USERPROFILE", &workspace.home)
+        .env("PATH", path)
+        .args(["notice", "list", "--format", "ndjson"])
+        .output()
+        .expect("run federated notice list");
+    let stdout = String::from_utf8(output.stdout).expect("UTF-8 stdout");
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    let records: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid notice NDJSON record"))
+        .collect();
+    assert_eq!(records.len(), 1, "{stdout}");
+    assert_eq!(records[0]["title"], "Readable owner notice");
+    assert!(records[0]["id"].is_string() && records[0].get("notices").is_none());
+    assert!(
+        stderr.contains("not read: orbit-missing-host (hm_remote)"),
+        "{stderr}"
+    );
 }
 
 #[test]
