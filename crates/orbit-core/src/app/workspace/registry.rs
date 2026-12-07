@@ -320,52 +320,52 @@ pub(super) fn rename(
     let runtime = core.runtime();
     let global_root = runtime.global_root();
     let registry_path = workspace_registry::registry_path_for(&global_root);
+    // Serialize publication and state migration with other workspace renames.
     let outcome = workspace_registry::with_registry_lock(&registry_path, || {
         let mut registry = workspace_registry::load_registry_from(&registry_path)?;
         let outcome = workspace_registry::rename_workspace(&mut registry, workspace, new_name)?;
         if outcome.changed {
             workspace_registry::save_registry_to(&registry, &registry_path)?;
+            // Keep task-registry workspace slug metadata aligned so subsequent
+            // `workspace init --force` and publication exports observe the new
+            // slug; this never touches any task, comment, event, or artifact row.
+            let partition_id = runtime
+                .workspace_runtime_binding()
+                .filter(|binding| binding.logical_workspace_id == outcome.workspace_id)
+                .map(|binding| binding.task_partition_id.clone())
+                .unwrap_or_else(|| outcome.workspace_id.clone());
+            let task_reg_path = task_registry_path(&global_root);
+            if task_reg_path.exists()
+                && let Ok(store) = TaskRegistryStore::open(&task_reg_path)
+                && let Err(error) = store.rename_workspace_slug(&partition_id, &outcome.new_name)
+            {
+                tracing::warn!(
+                    workspace_id = %outcome.workspace_id,
+                    %error,
+                    "failed to update task-registry workspace slug after rename"
+                );
+            }
+
+            // Update host-local routine state (`routine_breakers` and
+            // `routine_fires`) so tripped breakers, fire history, and
+            // `routine_tripped` attention items follow the new workspace name.
+            if let Ok(store) = runtime.sqlite_store()
+                && let Err(error) = store.write(|tx| {
+                    tx.routine()
+                        .rename_source_workspace(&outcome.old_name, &outcome.new_name)
+                })
+            {
+                tracing::warn!(
+                    workspace_id = %outcome.workspace_id,
+                    %error,
+                    "failed to update host routine state after workspace rename"
+                );
+            }
         }
         Ok(outcome)
     })?;
 
     if outcome.changed {
-        // Keep task-registry workspace slug metadata aligned so subsequent
-        // `workspace init --force` and publication exports observe the new
-        // slug; this never touches any task, comment, event, or artifact row.
-        let partition_id = runtime
-            .workspace_runtime_binding()
-            .filter(|binding| binding.logical_workspace_id == outcome.workspace_id)
-            .map(|binding| binding.task_partition_id.clone())
-            .unwrap_or_else(|| outcome.workspace_id.clone());
-        let task_reg_path = task_registry_path(&global_root);
-        if task_reg_path.exists()
-            && let Ok(store) = TaskRegistryStore::open(&task_reg_path)
-            && let Err(error) = store.rename_workspace_slug(&partition_id, &outcome.new_name)
-        {
-            tracing::warn!(
-                workspace_id = %outcome.workspace_id,
-                %error,
-                "failed to update task-registry workspace slug after rename"
-            );
-        }
-
-        // Update host-local routine state (`routine_breakers` and
-        // `routine_fires`) so tripped breakers, fire history, and
-        // `routine_tripped` attention items follow the new workspace name.
-        if let Ok(store) = runtime.sqlite_store()
-            && let Err(error) = store.write(|tx| {
-                tx.routine()
-                    .rename_source_workspace(&outcome.old_name, &outcome.new_name)
-            })
-        {
-            tracing::warn!(
-                workspace_id = %outcome.workspace_id,
-                %error,
-                "failed to update host routine state after workspace rename"
-            );
-        }
-
         // Record the rename as a durable workspace event in the audit log.
         let payload = json!({
             "event": "workspace.renamed",

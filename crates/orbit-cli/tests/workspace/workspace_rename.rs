@@ -719,6 +719,42 @@ fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
         }),
         "expected routine_tripped attention item under limbus: {attention}"
     );
+
+    // A second rename carries both sources and the original breaker history.
+    let _ = orbit_json_with_env(
+        &home,
+        &home,
+        &["workspace", "rename", "limbus", "third", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    let conn = Connection::open(&audit_db).expect("reopen audit db");
+    let breaker: (String, String, i64, String) = conn.query_row(
+        "SELECT source_workspace, state, trips, last_run_id FROM routine_breakers WHERE routine_name = 'custom-boson-check'",
+        [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ).expect("read breaker history");
+    assert_eq!(breaker, ("third".into(), "open".into(), 3, "jrun-1".into()));
+    let fire: (String, String) = conn.query_row(
+        "SELECT source_workspace, run_id FROM routine_fires WHERE routine_name = 'custom-boson-check'",
+        [], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).expect("read fire history");
+    assert_eq!(fire, ("third".into(), "jrun-1".into()));
+    drop(conn);
+    let (attention, _) = orbit_json_with_env(
+        &home,
+        &home,
+        &["--workspace", "third", "attention", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(
+        attention["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| {
+                item["kind"] == "routine_tripped"
+                    && item["workspace"]["id"] == "ws_boson"
+                    && item["workspace"]["name"] == "third"
+            })),
+        "breaker must remain visible after both renames: {attention}"
+    );
 }
 
 #[test]
