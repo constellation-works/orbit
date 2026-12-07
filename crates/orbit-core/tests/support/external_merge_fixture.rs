@@ -1003,6 +1003,7 @@ impl RoutineWorkspaceProvider for TickProvider {
         let workspace = Workspace {
             id: self.runtime.workspace_id()?,
             name: "tick-workspace".into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,

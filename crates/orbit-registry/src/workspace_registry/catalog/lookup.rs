@@ -4,19 +4,48 @@ use orbit_common::OrbitError;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
 use std::path::{Path, PathBuf};
 
+/// Result of resolving a logical workspace selector, carrying whether it
+/// matched a retired display name rather than the workspace's live id or name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolvedLogicalWorkspace<'a> {
+    pub workspace: &'a Workspace,
+    /// When `Some`, the selector matched this retired display name and
+    /// forwarded to `workspace.name`.
+    pub forwarded_from: Option<&'a str>,
+}
+
 enum LogicalWorkspaceMatch<'a> {
-    Found(&'a Workspace),
+    Found(ResolvedLogicalWorkspace<'a>),
     NotFound,
     Ambiguous,
 }
 
-/// Finds a workspace by id or name, rejecting ambiguous selectors.
+/// Standard operator and agent warning emitted when a retired workspace name
+/// forwards to the workspace's current display name.
+pub fn workspace_forward_warning(retired_name: &str, workspace: &Workspace) -> String {
+    format!(
+        "workspace '{}' was renamed to '{}' ({}); forwarding to '{}' — update references to use '{}'",
+        retired_name, workspace.name, workspace.id, workspace.name, workspace.name
+    )
+}
+
+/// Finds a workspace by id, live name, or retired name, rejecting ambiguous selectors.
 pub fn find_workspace<'a>(
     registry: &'a WorkspaceRegistry,
     id_or_name: &str,
 ) -> Result<Option<&'a Workspace>, OrbitError> {
+    find_workspace_with_forward(registry, id_or_name)
+        .map(|resolved| resolved.map(|entry| entry.workspace))
+}
+
+/// Finds a workspace by id, live name, or retired name, reporting whether a
+/// retired name forwarded the selector.
+pub fn find_workspace_with_forward<'a>(
+    registry: &'a WorkspaceRegistry,
+    id_or_name: &str,
+) -> Result<Option<ResolvedLogicalWorkspace<'a>>, OrbitError> {
     match resolve_logical_workspace_match(registry, id_or_name) {
-        LogicalWorkspaceMatch::Found(workspace) => Ok(Some(workspace)),
+        LogicalWorkspaceMatch::Found(resolved) => Ok(Some(resolved)),
         LogicalWorkspaceMatch::NotFound => Ok(None),
         LogicalWorkspaceMatch::Ambiguous => Err(ambiguous_workspace_selector(id_or_name)),
     }
@@ -38,7 +67,8 @@ pub fn find_workspace_by_id<'a>(
         .find(|workspace| workspace.id == workspace_id)
 }
 
-/// Resolve a logical selector (registered name or `ws_*` id) to exactly one workspace.
+/// Resolve a logical selector (registered name, `ws_*` id, or retired name) to
+/// exactly one workspace.
 ///
 /// The same fail-closed name/id grammar is used by the CLI `--workspace` flag
 /// and MCP `resolve_workspace`. First-match is not
@@ -47,8 +77,17 @@ pub fn resolve_logical_workspace<'a>(
     registry: &'a WorkspaceRegistry,
     selector: &str,
 ) -> Result<&'a Workspace, OrbitError> {
+    resolve_logical_workspace_with_forward(registry, selector).map(|resolved| resolved.workspace)
+}
+
+/// Resolve a logical selector to exactly one workspace and report whether a
+/// retired name forwarded it.
+pub fn resolve_logical_workspace_with_forward<'a>(
+    registry: &'a WorkspaceRegistry,
+    selector: &str,
+) -> Result<ResolvedLogicalWorkspace<'a>, OrbitError> {
     match resolve_logical_workspace_match(registry, selector) {
-        LogicalWorkspaceMatch::Found(workspace) => Ok(workspace),
+        LogicalWorkspaceMatch::Found(resolved) => Ok(resolved),
         LogicalWorkspaceMatch::NotFound => Err(unknown_workspace_selector(selector)),
         LogicalWorkspaceMatch::Ambiguous => Err(ambiguous_workspace_selector(selector)),
     }
@@ -58,17 +97,38 @@ fn resolve_logical_workspace_match<'a>(
     registry: &'a WorkspaceRegistry,
     selector: &str,
 ) -> LogicalWorkspaceMatch<'a> {
-    let mut matches = registry
+    let mut live_matches = registry
         .workspaces
         .iter()
         .filter(|workspace| workspace.id == selector || workspace.name == selector);
-    let Some(workspace) = matches.next() else {
+    if let Some(workspace) = live_matches.next() {
+        return if live_matches.next().is_some() {
+            LogicalWorkspaceMatch::Ambiguous
+        } else {
+            LogicalWorkspaceMatch::Found(ResolvedLogicalWorkspace {
+                workspace,
+                forwarded_from: None,
+            })
+        };
+    }
+
+    let mut retired_matches = registry.workspaces.iter().filter_map(|workspace| {
+        workspace
+            .retired_names
+            .iter()
+            .find(|retired| retired.as_str() == selector)
+            .map(|retired| (workspace, retired.as_str()))
+    });
+    let Some((workspace, retired)) = retired_matches.next() else {
         return LogicalWorkspaceMatch::NotFound;
     };
-    if matches.next().is_some() {
+    if retired_matches.next().is_some() {
         LogicalWorkspaceMatch::Ambiguous
     } else {
-        LogicalWorkspaceMatch::Found(workspace)
+        LogicalWorkspaceMatch::Found(ResolvedLogicalWorkspace {
+            workspace,
+            forwarded_from: Some(retired),
+        })
     }
 }
 

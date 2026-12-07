@@ -17,6 +17,7 @@ use super::StateInner;
 /// generation lets publication refuse to overwrite a newer binding with an
 /// older-snapshot build.
 pub(super) struct CachedRuntime {
+    pub(super) workspace_name: String,
     pub(super) binding: WorkspaceRuntimeBinding,
     pub(super) orbit_dir: PathBuf,
     pub(super) generation: u64,
@@ -65,7 +66,7 @@ impl StateInner {
     pub(super) fn snapshot_binding(
         snapshot: &Snapshot,
         id: &str,
-    ) -> Result<(WorkspaceRuntimeBinding, PathBuf), WsRejection> {
+    ) -> Result<(String, WorkspaceRuntimeBinding, PathBuf), WsRejection> {
         let entry = snapshot
             .entries
             .iter()
@@ -78,7 +79,7 @@ impl StateInner {
             .binding
             .clone()
             .ok_or_else(|| WsRejection::missing_binding(id))?;
-        Ok((binding, entry.orbit_dir.clone()))
+        Ok((entry.name.clone(), binding, entry.orbit_dir.clone()))
     }
 
     /// Resolve (and lazily build + cache) the runtime for `id` against a single
@@ -94,7 +95,7 @@ impl StateInner {
         snapshot: &Snapshot,
         id: &str,
     ) -> Result<Arc<Core>, WsRejection> {
-        let (binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
+        let (workspace_name, binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
         let generation = snapshot.generation;
         // Sample before the build, as the registry fingerprint is: an edit
         // during construction then makes the published entry stale on the
@@ -102,7 +103,9 @@ impl StateInner {
         let config_stamp = ConfigLayerStamp::read(&self.global_root, &orbit_dir);
 
         // Fast path: a cached runtime whose binding still matches this snapshot.
-        if let Some(runtime) = self.cached_matching(id, &binding, &orbit_dir, &config_stamp)? {
+        if let Some(runtime) =
+            self.cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)?
+        {
             return Ok(runtime);
         }
 
@@ -127,7 +130,17 @@ impl StateInner {
         #[cfg(test)]
         self.invoke_pre_publish_hook(id);
 
-        Ok(self.publish_runtime(id, binding, orbit_dir, generation, config_stamp, runtime))
+        Ok(self.publish_runtime(
+            id,
+            CachedRuntime {
+                workspace_name,
+                binding,
+                orbit_dir,
+                generation,
+                config_stamp: Some(config_stamp),
+                runtime,
+            },
+        ))
     }
 
     /// The registered binding `snapshot` serves `id` under.
@@ -136,7 +149,7 @@ impl StateInner {
         snapshot: &Snapshot,
         id: &str,
     ) -> Result<WorkspaceRuntimeBinding, WsRejection> {
-        Self::snapshot_binding(snapshot, id).map(|(binding, _)| binding)
+        Self::snapshot_binding(snapshot, id).map(|(_, binding, _)| binding)
     }
 
     /// The runtime an inspection report (the replica readiness report) reads
@@ -149,9 +162,11 @@ impl StateInner {
         snapshot: &Snapshot,
         id: &str,
     ) -> Result<Arc<Core>, WsRejection> {
-        let (binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
+        let (workspace_name, binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
         let config_stamp = ConfigLayerStamp::read(&self.global_root, &orbit_dir);
-        if let Some(runtime) = self.cached_matching(id, &binding, &orbit_dir, &config_stamp)? {
+        if let Some(runtime) =
+            self.cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)?
+        {
             return Ok(runtime);
         }
         RegisteredRuntimeFactory::open_resolved_checkout_observational_core(
@@ -177,10 +192,12 @@ impl StateInner {
         snapshot: &Snapshot,
         id: &str,
     ) -> Result<Arc<Core>, WsRejection> {
-        let (binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
+        let (workspace_name, binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
         let generation = snapshot.generation;
         let config_stamp = ConfigLayerStamp::read(&self.global_root, &orbit_dir);
-        if let Some(runtime) = self.cached_matching(id, &binding, &orbit_dir, &config_stamp)? {
+        if let Some(runtime) =
+            self.cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)?
+        {
             return Ok(runtime);
         }
         match RegisteredRuntimeFactory::open_resolved_checkout_core_for(
@@ -193,7 +210,17 @@ impl StateInner {
                 let runtime = Arc::new(runtime);
                 #[cfg(test)]
                 self.invoke_pre_publish_hook(id);
-                Ok(self.publish_runtime(id, binding, orbit_dir, generation, config_stamp, runtime))
+                Ok(self.publish_runtime(
+                    id,
+                    CachedRuntime {
+                        workspace_name,
+                        binding,
+                        orbit_dir,
+                        generation,
+                        config_stamp: Some(config_stamp),
+                        runtime,
+                    },
+                ))
             }
             Err(error)
                 if matches!(
@@ -219,23 +246,16 @@ impl StateInner {
     /// Publish a freshly-built runtime under the cache lock with binding +
     /// generation discipline, returning the runtime that is authoritative for
     /// the caller's pinned generation.
-    fn publish_runtime(
-        &self,
-        id: &str,
-        binding: WorkspaceRuntimeBinding,
-        orbit_dir: PathBuf,
-        generation: u64,
-        config_stamp: ConfigLayerStamp,
-        runtime: Arc<Core>,
-    ) -> Arc<Core> {
+    fn publish_runtime(&self, id: &str, candidate: CachedRuntime) -> Arc<Core> {
         let mut cache = self.lock_runtimes();
         if let Some(existing) = cache.get(id) {
-            // Same binding and config: a concurrent build already won; it is
-            // idempotent. A different stamp is stale, so it falls through to
-            // replacement under the generation rule below.
-            if existing.binding == binding
-                && existing.orbit_dir == orbit_dir
-                && existing.config_stamp.as_ref() == Some(&config_stamp)
+            // Same binding, name, and config: a concurrent build already won; it is
+            // idempotent. A different stamp or display name is stale, so it falls
+            // through to replacement under the generation rule below.
+            if existing.workspace_name == candidate.workspace_name
+                && existing.binding == candidate.binding
+                && existing.orbit_dir == candidate.orbit_dir
+                && existing.config_stamp == candidate.config_stamp
             {
                 return existing.runtime.clone();
             }
@@ -244,30 +264,23 @@ impl StateInner {
             // must never overwrite it. Return it for this request's pinned old
             // generation only (a differing binding cannot share our generation,
             // since one generation has one binding per id).
-            if generation < existing.generation {
-                return runtime;
+            if candidate.generation < existing.generation {
+                return candidate.runtime;
             }
         }
-        cache.insert(
-            id.to_string(),
-            CachedRuntime {
-                binding,
-                orbit_dir,
-                generation,
-                config_stamp: Some(config_stamp),
-                runtime: runtime.clone(),
-            },
-        );
+        let runtime = candidate.runtime.clone();
+        cache.insert(id.to_string(), candidate);
         runtime
     }
 
-    /// Return the cached runtime for `id` iff its complete runtime binding and
-    /// orbit directory match the pinned entry; a mismatch (including a
-    /// workspace-id or ship-mode-only change) reports absent so the caller
-    /// rebuilds against the pinned snapshot.
+    /// Return the cached runtime for `id` iff its complete runtime binding,
+    /// display name, and orbit directory match the pinned entry; a mismatch
+    /// (including a rename, workspace-id, or ship-mode change) reports absent
+    /// so the caller rebuilds against the pinned snapshot.
     pub(super) fn cached_matching(
         &self,
         id: &str,
+        workspace_name: &str,
         binding: &WorkspaceRuntimeBinding,
         orbit_dir: &Path,
         config_stamp: &ConfigLayerStamp,
@@ -276,16 +289,23 @@ impl StateInner {
             let cache = self.lock_runtimes();
             match cache.get(id) {
                 Some(cached)
-                    if cached.binding == *binding
+                    if cached.workspace_name == workspace_name
+                        && cached.binding == *binding
                         && cached.orbit_dir == orbit_dir
                         && cached.config_stamp.is_none() =>
                 {
                     return Ok(Some(cached.runtime.clone()));
                 }
-                Some(cached) if cached.binding == *binding && cached.orbit_dir == orbit_dir => (
-                    Some(cached.runtime.clone()),
-                    cached.config_stamp.as_ref() == Some(config_stamp),
-                ),
+                Some(cached)
+                    if cached.workspace_name == workspace_name
+                        && cached.binding == *binding
+                        && cached.orbit_dir == orbit_dir =>
+                {
+                    (
+                        Some(cached.runtime.clone()),
+                        cached.config_stamp.as_ref() == Some(config_stamp),
+                    )
+                }
                 _ => (None, false),
             }
         };
@@ -351,7 +371,8 @@ impl StateInner {
             .zip(stamps.iter())
             .filter_map(|(entry, stamp)| {
                 cache.get(&entry.id).and_then(|cached| {
-                    (entry.binding.as_ref() == Some(&cached.binding)
+                    (cached.workspace_name == entry.name
+                        && entry.binding.as_ref() == Some(&cached.binding)
                         && cached.orbit_dir == entry.orbit_dir
                         && cached
                             .config_stamp

@@ -143,6 +143,7 @@ fn workspace(id: &str, owner: Option<&str>) -> Workspace {
     Workspace {
         id: format!("ws_{id}"),
         name: id.to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: owner.map(str::to_string),
         git_remote: None,
         ship_mode: Some("local".to_string()),

@@ -613,6 +613,14 @@ pub const GOVERNED_OPERATIONS: &[GovernedOperation] = &[
         rationale: "removing a workspace deregisters it for every other surface",
     },
     GovernedOperation {
+        id: "workspace rename",
+        surface: OperationSurface::CliCommand,
+        consensus: ConsensusList::NoApproval,
+        allowed: &[McpCapability::Operator],
+        rationale: "renaming a workspace rewrites host-wide workspace routing \
+            and retired-name forwards",
+    },
+    GovernedOperation {
         id: "audit prune",
         surface: OperationSurface::CliCommand,
         consensus: ConsensusList::NoApproval,

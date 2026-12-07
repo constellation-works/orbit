@@ -47,6 +47,7 @@ fn save_workspace_registry(runtime: &OrbitRuntime, id: &str, name: &str) {
         workspaces: vec![Workspace {
             id: id.to_string(),
             name: name.to_string(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,

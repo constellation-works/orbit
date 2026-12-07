@@ -45,6 +45,11 @@ impl FromStr for WorkspaceStatus {
 pub struct Workspace {
     pub id: String,
     pub name: String,
+    /// Retired display names previously held by this workspace. Selectors
+    /// continue to resolve any retired name permanently with a forwarding
+    /// warning, and no other workspace may reuse a retired name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retired_names: Vec<String>,
     /// Stable owner identity. Standalone registries created before machine
     /// identity existed may omit this; hub and spoke registries may not.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -48,6 +48,8 @@ pub(in crate::api) struct RegisterBody {
 struct WorkspaceBody {
     id: String,
     name: String,
+    #[serde(default)]
+    retired_names: Vec<String>,
     base_branch: String,
     ship_mode: String,
     git_remote: String,
@@ -100,6 +102,7 @@ pub(in crate::api) async fn register_workspace(
         workspace: ReplicaWorkspace {
             id: body.workspace.id,
             name: body.workspace.name,
+            retired_names: body.workspace.retired_names,
             base_branch: body.workspace.base_branch,
             ship_mode: body.workspace.ship_mode,
             git_remote: body.workspace.git_remote,

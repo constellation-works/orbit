@@ -85,6 +85,12 @@ impl Commands {
                         }
                     },
                     WorkspaceSubcommand::Remove(_) => ("remove", RuntimeNeed::Required),
+                    WorkspaceSubcommand::Rename(args) => (
+                        "rename",
+                        RuntimeNeed::SelectedWorkspace {
+                            selector: args.workspace.clone(),
+                        },
+                    ),
                     WorkspaceSubcommand::Teardown(_) => ("teardown", RuntimeNeed::Required),
                 };
                 let mut operation = CommandOperation::new(

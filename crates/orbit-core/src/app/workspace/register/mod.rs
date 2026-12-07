@@ -17,7 +17,7 @@ use orbit_common::{Env, OrbitError};
 use orbit_config::ConfigSeed;
 use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
-use orbit_types::identity::validate_machine_id;
+use orbit_types::identity::{validate_machine_id, validate_workspace_id};
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceStatus,
     validate_source_remote_credentials,
@@ -28,9 +28,10 @@ use super::{InitOptions, WorkspacePreset, ensure_orbit_gitignore_entry, init_wor
 use crate::app::routine::RoutineSeedIdentity;
 use identity::{
     canonical_workspace_id, conflicting_checkout_identity, identity_conflict_message,
-    preserve_corrupt_workspace_identity, registry_claims, reject_colliding_routine_names,
-    validate_existing_registration, validate_or_recover_workspace_identity,
-    validate_shared_root_identity, write_workspace_identity,
+    preserve_corrupt_workspace_identity, read_workspace_identity, registry_claims,
+    reject_colliding_routine_names, validate_existing_registration,
+    validate_or_recover_workspace_identity, validate_shared_root_identity,
+    write_workspace_identity,
 };
 
 pub use hub_registry::HubCoordinationExecutor;
@@ -48,8 +49,17 @@ pub struct CheckoutRegistration<'a> {
     pub orbit_dir: &'a Path,
     /// This host's global Orbit root.
     pub global_root: &'a Path,
+    /// Explicit logical workspace id, when joining an existing workspace whose
+    /// id may differ from `canonical_workspace_id(name)` (for example a renamed
+    /// replica). When `None`, `init` reuses an existing valid id from the
+    /// checkout registration or `.orbit/config.yaml` before deriving one from
+    /// the name.
+    pub id: Option<String>,
     /// The workspace name; the checkout directory's name when absent.
     pub name: Option<String>,
+    /// Retired display names already carried by the logical workspace (used
+    /// when registering a replica of a renamed workspace).
+    pub retired_names: Vec<String>,
     /// The base branch; an existing record's, or the checked-out branch.
     pub base_branch: Option<String>,
     /// The ship mode, `pr` or `local`.
@@ -140,23 +150,64 @@ pub fn register_checkout(
         _ => {}
     }
 
-    let name = request.name.unwrap_or_else(|| dir_name_or_fallback(cwd));
-    let id = canonical_workspace_id(&name);
+    if let Some(explicit_id) = request.id.as_deref() {
+        validate_workspace_id(explicit_id).map_err(|error| {
+            OrbitError::InvalidInput(format!("invalid workspace id '{explicit_id}': {error}"))
+        })?;
+    }
+    let requested_name = request.name;
+    let explicit_id = request.id;
+    let retired_names = request.retired_names;
     let git_remote = detect_git_remote(cwd, env)?;
     let default_base_branch = checked_out_branch(cwd, env)?;
     // Every read of the registry below feeds the write at the end; the lock
     // keeps a concurrent sweep or init from saving over this registration.
-    let (reconciling_existing, registered_shared_root, checkout_role, owner_machine_id) =
+    let (id, name, reconciling_existing, registered_shared_root, checkout_role, owner_machine_id) =
         workspace_registry::with_registry_lock(registry_path, || {
             let mut registry = workspace_registry::load_registry_from(registry_path)?;
-            let existing_workspace = registry
-                .workspaces
-                .iter()
-                .find(|workspace| workspace.id == id);
+            let registered_shared_root = global_root == orbit_dir
+                && registry
+                    .checkouts
+                    .iter()
+                    .any(|checkout| checkout.orbit_dir == orbit_dir);
+            if registered_shared_root {
+                validate_shared_root_identity(orbit_dir)?;
+            }
+
             let existing_checkout = registry
                 .checkouts
                 .iter()
                 .find(|checkout| checkout.repo_root == cwd);
+            let existing_by_checkout = existing_checkout.and_then(|checkout| {
+                registry
+                    .workspaces
+                    .iter()
+                    .find(|workspace| workspace.id == checkout.workspace_id)
+            });
+
+            let name = requested_name.clone().unwrap_or_else(|| {
+                existing_by_checkout
+                    .map(|workspace| workspace.name.clone())
+                    .unwrap_or_else(|| dir_name_or_fallback(cwd))
+            });
+            let id = if let Some(explicit_id) = explicit_id.clone() {
+                explicit_id
+            } else if let Some(existing_workspace) = existing_by_checkout {
+                existing_workspace.id.clone()
+            } else if !registered_shared_root
+                && let Ok(Some(stored)) = read_workspace_identity(orbit_dir)
+                && validate_workspace_id(&stored.workspace_id).is_ok()
+                && !registry_claims(&registry, &stored.workspace_id)
+            {
+                stored.workspace_id
+            } else {
+                canonical_workspace_id(&name)
+            };
+
+            let existing_workspace = registry
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id == id);
             let reconciling_existing = existing_workspace.is_some() || existing_checkout.is_some();
             // The delivery defaults are rendered against the base branch
             // this registration will record, so the seeded file and the
@@ -185,14 +236,6 @@ pub fn register_checkout(
                 .as_deref()
                 .map(|machine_id| RoutineSeedIdentity::new(&name, machine_id, &seeded_base_branch))
                 .transpose()?;
-            let registered_shared_root = global_root == orbit_dir
-                && registry
-                    .checkouts
-                    .iter()
-                    .any(|checkout| checkout.orbit_dir == orbit_dir);
-            if registered_shared_root {
-                validate_shared_root_identity(orbit_dir)?;
-            }
 
             if reconciling_existing && !request.force {
                 return Err(OrbitError::WorkspaceError(format!(
@@ -309,6 +352,7 @@ pub fn register_checkout(
                 let ws = Workspace {
                     id: id.clone(),
                     name: name.clone(),
+                    retired_names: retired_names.clone(),
                     // The explicit role assignment below writes owner identity
                     // and checkout role together before this registry is saved.
                     owner_machine_id: None,
@@ -371,6 +415,8 @@ pub fn register_checkout(
                 write_workspace_identity(orbit_dir, &id)?;
             }
             Ok((
+                id,
+                name,
                 reconciling_existing,
                 registered_shared_root,
                 checkout_role,

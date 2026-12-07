@@ -401,6 +401,7 @@ impl RoutineWorkspaceProvider for WaitingOwnerProvider {
                 Workspace {
                     id: self.0.workspace_id()?,
                     name: "waiting-owner".into(),
+                    retired_names: Vec::new(),
                     owner_machine_id: Some(OWNER.into()),
                     git_remote: None,
                     ship_mode: None,

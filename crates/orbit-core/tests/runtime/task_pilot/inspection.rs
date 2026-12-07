@@ -23,6 +23,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
                 WorkspaceRecord {
                     id: self.0.workspace_id()?,
                     name: "inspection-fixture".into(),
+                    retired_names: Vec::new(),
                     owner_machine_id: None,
                     git_remote: None,
                     ship_mode: None,

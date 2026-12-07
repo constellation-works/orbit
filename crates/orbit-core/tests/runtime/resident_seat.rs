@@ -184,6 +184,7 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
             Workspace {
                 id: "ws_alpha".into(),
                 name: "alpha".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some("hm_local000000001".into()),
                 git_remote: None,
                 ship_mode: None,
@@ -195,6 +196,7 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
             Workspace {
                 id: "ws_beta".into(),
                 name: "beta".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some("hm_local000000001".into()),
                 git_remote: None,
                 ship_mode: None,
@@ -206,6 +208,7 @@ fn one_mandate_per_seat_and_hand_opened_mandate_unchanged() {
             Workspace {
                 id: "ws_gamma".into(),
                 name: "gamma".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some("hm_remote00000001".into()),
                 git_remote: None,
                 ship_mode: None,
