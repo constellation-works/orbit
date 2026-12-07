@@ -7,8 +7,11 @@ use orbit_types::record::{FrictionDedupeKey, FrictionRecord, FrictionStatus};
 use super::*;
 
 const RECEIPT: &str = "distributed-claim-mutation-v1";
+
 const FRICTION: &str = "distributed-claim-friction-v1";
+
 const CLAIM: &str = "distributed-execution-claim-v1";
+
 const STATE: &str = "distributed-claim-lifecycle-v1";
 
 /// One admitted claim, the bind that started its leaf, and the leaf's

@@ -2,7 +2,7 @@
 title: Operator Attention — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-05
+updated_date: 2026-12-07
 last_validated: 2026-12-05
 status: Draft
 feature: operator-attention
@@ -189,8 +189,10 @@ References below; all four implementation tasks are done.
 
 No session hook, automation, notification or live configuration change is authorized.
 
-Slice 1 also measures per-source cost on the real workspace so explicit polling guidance in
-[attention-cursor](./specs/attention-cursor.md#cost) rests on data.
+Slice 1 adds debug per-source timing instrumentation. The cost section of
+[attention-cursor](./specs/attention-cursor.md#cost) records public read-boundary observations
+from the real workspace; full per-source candidate derivation timings on the live owner remain
+unmeasured.
 
 ## 7. Concerns & Honest Limitations
 

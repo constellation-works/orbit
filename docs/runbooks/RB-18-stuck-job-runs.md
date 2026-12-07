@@ -2039,10 +2039,21 @@ worktree and branch. See [configuration reference](../config/05-workflow-validat
 `orbit run readiness` reports `provider_limit` when every crew the task may
 run as belongs to a provider this host reads at or above its usage threshold,
 or exhausted. The task's line carries the detail: the provider, window, used
-percent, threshold, reset and the crews skipped. A `Provider limits:` line
-above the tasks names each gated window, and `orbit doctor` warns on the
-provider's `provider-limits:<provider>` row. Nothing failed and nothing needs
-repair: the wait lifts by itself at the next admission pass after the reset.
+percent, threshold, gate deadline (`until`), and the crews skipped. A
+`Provider limits:` line above the tasks names each gated window, its gate
+deadline, and its skipped crews, and `orbit doctor` warns on the provider's
+`provider-limits:<provider>` row.
+
+For an exhausted reading, the gate deadline is the provider reset (or its
+backoff/window lifetime without a reset). For a stored non-exhausted reading
+(below exhaustion, even at or above threshold), the gate deadline—and its
+effect on weekly usage pressure—ends at the earlier of that lifetime and six
+hours after observation, while the reading itself stays visible (with `gated`
+false) until its reset or lifetime; stale readings with no other qualifying
+weekly window leave pressure neutral (`1`). Nothing failed and nothing needs
+repair: the wait lifts by itself at the next admission pass after the gate
+deadline so admission can retry a crew and refresh usage, without waiting for
+a multi-day reset or claiming the provider account has already reset.
 
 To run it sooner, give the pool an unlimited member, set the task's `crew` to
 a crew on another provider, or raise the threshold

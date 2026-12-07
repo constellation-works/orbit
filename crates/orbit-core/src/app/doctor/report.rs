@@ -479,7 +479,7 @@ fn provider_limit_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
 /// crew uses, and [ORB-17288] one `provider-limits:<provider>/<crew>` row
 /// per enabled crew that sets `env` and so is its own account, from the
 /// host's provider-limit view: `warning` while a reading
-/// gates it (window, use, reset and skipped crews), `ok` below its threshold
+/// gates it (window, use, gate deadline and skipped crews), `ok` below its threshold
 /// or when `provider:off` has turned the gate off (the row says gating is
 /// off), and `info` for a provider that reports no usage, whose limits Orbit
 /// learns only from failures. The system and review lanes are not gated, so one
@@ -532,9 +532,11 @@ pub(super) fn provider_limit_findings(
                     WorkspaceDoctorStatus::Warning,
                     gated.join("; "),
                     Some(
-                        "Admission draws these crews again after the reset. To run closer to \
-                         the limit, raise `workflow.provider_limit_overrides` for this provider \
-                         (or crew account), or set it to `off` to record readings without gating.",
+                        "Admission retries these crews after the gate deadline above (at the \
+                         reset for an exhausted reading, or six hours after a non-exhausted \
+                         reading so a run can refresh usage). To run closer to the limit, raise \
+                         `workflow.provider_limit_overrides` for this provider (or crew account), \
+                         or set it to `off` to record readings without gating.",
                     ),
                 )
             } else if provider.threshold.is_off() {
@@ -603,16 +605,16 @@ pub(super) fn provider_limit_findings(
                 format!("provider-limits:{}", lane.setting),
                 WorkspaceDoctorStatus::Warning,
                 format!(
-                    "{} '{}' uses {}, which is at its usage limit until {}; this lane is not \
-                     gated, so its runs may fail until then",
+                    "{} '{}' uses {}, whose delivery gate is active until {}; this lane is not \
+                     gated, so its runs may fail while the limit stands",
                     lane.setting,
                     lane.crew,
                     lane.provider,
                     crate::app::task::short_time(lane.until, now),
                 ),
                 Some(
-                    "Wait for the reset, or point this setting at a crew on another provider \
-                     until then.",
+                    "Wait until the limit clears (the gate expires or the provider resets), or \
+                     point this setting at a crew on another provider meanwhile.",
                 ),
             ),
         )

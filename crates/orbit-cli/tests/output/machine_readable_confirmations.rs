@@ -1035,3 +1035,135 @@ fn plain_search_rows_and_empty_plugin_doctor_have_no_dangling_separators() {
         "no rows means no separator before the summary: {stdout:?}"
     );
 }
+
+#[test]
+fn config_get_and_set_handle_quoted_dotted_crews_while_keeping_existing_behavior() {
+    let fixture = Fixture::new();
+    fixture.init_machine_and_workspace();
+
+    let global_config = fixture.home.join(".orbit/config.toml");
+    let global = fs::read_to_string(&global_config).expect("read global config");
+    let mut global_doc: toml_edit::DocumentMut = global.parse().expect("parse global config");
+    global_doc["workflow"]["default_crew"] = toml_edit::value("gpt-5.2.alt");
+    let global = format!(
+        "{global_doc}\n[crews.\"gpt-5.2\"]\nprovider = \"codex\"\nmodel = \"gpt-5.2\"\n\
+         [crews.\"gpt-5.2.alt\"]\nprovider = \"claude\"\nmodel = \"gpt-5.2.alt\"\n"
+    );
+    fs::write(&global_config, global).expect("write global dotted crews");
+
+    let workspace_config = fixture.work.join(".orbit/config.toml");
+    fs::write(
+        &workspace_config,
+        concat!(
+            "[workflow]\ndefault_crew = \"gpt-5.4\"\n\n",
+            "[crews.\"gpt-5\"]\nprovider = \"codex\"\nmodel = \"gpt-5\"\n\n",
+            "[crews.\"gpt-5.3\"]\nprovider = \"codex\"\nmodel = \"gpt-5.3\"\n\n",
+            "[crews.\"gpt-5.3.beta\"]\nprovider = \"claude\"\nmodel = \"gpt-5.3.beta\"\n\n",
+            "[crews.\"gpt-5.4\"]\nprovider = \"claude\"\nmodel = \"gpt-5.4\"\n\n",
+            "[crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n",
+        ),
+    )
+    .expect("write workspace dotted crews");
+
+    // Read dotted crew fields by effective key (effective and scoped).
+    let got_effective = fixture.json(&["config", "get", "crews.gpt-5.3.model", "--json"]);
+    assert_eq!(got_effective["value"], "gpt-5.3");
+    let got_scoped = fixture.json(&[
+        "config",
+        "get",
+        "crews.gpt-5.3.model",
+        "--scope",
+        "workspace",
+        "--json",
+    ]);
+    assert_eq!(got_scoped["exists"], true);
+    assert_eq!(got_scoped["value"], "gpt-5.3");
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.3.effort", "--json"])["value"],
+        Value::Null
+    );
+
+    // Set fields on quoted dotted crews in both workspace and global scopes.
+    fixture
+        .orbit()
+        .args(["config", "set", "crews.gpt-5.3.model", "gpt-5.3-codex"])
+        .assert()
+        .success();
+    fixture
+        .orbit()
+        .args(["config", "set", "crews.gpt-5.3.effort", "high"])
+        .assert()
+        .success();
+    fixture
+        .orbit()
+        .args([
+            "config",
+            "set",
+            "--global",
+            "crews.gpt-5.2.model",
+            "gpt-5.2-global",
+        ])
+        .assert()
+        .success();
+
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.3.model", "--json"])["value"],
+        "gpt-5.3-codex"
+    );
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.3.effort", "--json"])["value"],
+        "high"
+    );
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.2.model", "--json"])["value"],
+        "gpt-5.2-global"
+    );
+
+    // Same-prefix dotted crews and ordinary crews retain their values; ordinary
+    // crew get/set still behaves identically.
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.model", "--json"])["value"],
+        "gpt-5"
+    );
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.3.beta.model", "--json"])["value"],
+        "gpt-5.3.beta"
+    );
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.gpt-5.2.alt.model", "--json"])["value"],
+        "gpt-5.2.alt"
+    );
+    fixture
+        .orbit()
+        .args(["config", "set", "crews.sol.effort", "low"])
+        .assert()
+        .success();
+    assert_eq!(
+        fixture.json(&["config", "get", "crews.sol.effort", "--json"])["value"],
+        "low"
+    );
+
+    // Invalid fields, missing fields, and global-only env on workspace still
+    // refuse and leave both config files untouched.
+    let ws_before = fs::read(&workspace_config).expect("read workspace config");
+    let global_before = fs::read(&global_config).expect("read global config");
+    for args in [
+        &["config", "get", "crews.gpt-5.3.effrot"][..],
+        &["config", "set", "crews.gpt-5.3.effrot", "high"],
+        &["config", "set", "crews.sol.effrot", "high"],
+        &["config", "get", "crews.sol"],
+        &["config", "set", "crews.gpt-5.3.env", "[\"FOO\"]"],
+    ] {
+        fixture.orbit().args(args).assert().failure();
+        assert_eq!(
+            fs::read(&workspace_config).expect("read workspace config"),
+            ws_before,
+            "refused command {args:?} must leave workspace config unchanged"
+        );
+        assert_eq!(
+            fs::read(&global_config).expect("read global config"),
+            global_before,
+            "refused command {args:?} must leave global config unchanged"
+        );
+    }
+}

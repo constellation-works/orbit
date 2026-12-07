@@ -14,12 +14,14 @@
 //! provider again:
 //! the next admission pass after that simply draws the crew again.
 //!
-//! A reading below exhaustion gates for at most [`THRESHOLD_GATE_LIFETIME`]
-//! after it was taken. A provider is read only after one of its runs, and a
-//! gated crew does not run, so a weekly reading at 94% would otherwise stand
-//! for days after the account had reset or been raised. Past that the crew
-//! is drawn again and its run takes a fresh reading; an exhausted reading
-//! still gates until its reset.
+//! A stored reading below exhaustion gates for at most
+//! [`THRESHOLD_GATE_LIFETIME`] after it was taken. A provider is read only
+//! after one of its runs, and a gated crew does not run, so a weekly reading
+//! at 94% would otherwise stand for days after the account had reset or been
+//! raised. Past that the crew is drawn again and its run takes a fresh
+//! reading. A ledger reading is already fresh on every read, so its gate uses
+//! the spend expiry it computed; an exhausted reading still gates until its
+//! reset.
 //!
 //! [ORB-17288] A crew that sets `env` is its own account: only readings taken
 //! under it, and its own budget, gate it, and a reading of the provider's
@@ -64,7 +66,7 @@ use crate::runtime::run_input::non_empty;
 /// counts.
 const UNKNOWN_WINDOW_LIFETIME: Duration = Duration::minutes(60);
 
-/// How long a reading below exhaustion keeps its crews out of admission.
+/// How long a stored reading below exhaustion keeps its crews out of admission.
 const THRESHOLD_GATE_LIFETIME: Duration = Duration::hours(6);
 
 /// One live reading that keeps its provider's crews out of admission.
@@ -600,12 +602,13 @@ pub(super) fn reading_lifetime(observation: &ProviderLimitObservation) -> DateTi
     }
 }
 
-/// When `observation` stops gating: its [`reading_lifetime`], and for a
-/// reading below exhaustion no later than [`THRESHOLD_GATE_LIFETIME`] after
-/// it was taken, so its crews run again and refresh it.
+/// When `observation` stops gating: its [`reading_lifetime`], except a stored
+/// reading below exhaustion stops no later than [`THRESHOLD_GATE_LIFETIME`]
+/// after it was taken, so its crews run again and refresh it. Ledger readings
+/// are fresh on every read and keep their computed spend expiry.
 pub(super) fn gate_lifetime(observation: &ProviderLimitObservation) -> DateTime<Utc> {
     let lifetime = reading_lifetime(observation);
-    if observation.exhausted {
+    if observation.exhausted || observation.source == ProviderLimitSource::Ledger {
         lifetime
     } else {
         lifetime.min(observation.observed_at + THRESHOLD_GATE_LIFETIME)

@@ -70,12 +70,21 @@ With CPU the only held resource, `no-diff-expected` auto-tasks (marked
 sustained disk I/O stall (`io full`, from `/proc/pressure/io`) is a held
 resource; hosts without it are not gated.
 
-A `Provider limits:` line names each provider usage window at or past its
-`workflow.provider_limit_*` threshold, its reset, and the crews admission skips
-until then. A task with every crew skipped reports `provider_limit` with that
-detail. JSON lists every live reading in `provider_limits`: `provider`, `scope`,
-`window`, `used_percent`, `exhausted`, `resets_at`, `source`, `observed_at`,
-`threshold`, `gated`, `until` and `crews`.
+A `Provider limits:` line names each currently gated provider usage window, its
+gate deadline (`until`), and the crews admission skips until that deadline. For
+an exhausted reading, `until` is the provider reset (or backoff/window lifetime
+without one); for a stored non-exhausted reading, the gate deadline—and its
+effect on weekly usage pressure—is the earlier of that lifetime and six hours
+after `observed_at`, so admission retries a crew after six hours to refresh
+usage without claiming the provider account has already reset. A task with
+every crew skipped reports `provider_limit` with that gate deadline in `detail`.
+JSON keeps every live reading in `provider_limits` until its reset or window
+lifetime (`provider`, `account`, `scope`, `window`, `used_percent`, `exhausted`,
+`resets_at`, `source`, `observed_at`, `age_seconds`, `stale`, `gating`,
+`partial`, `threshold`, `gated`, `until` and `crews`): once the six-hour gate
+deadline passes on a non-exhausted reading, `gated` becomes `false`, `until`
+reverts to the reading's reset/lifetime while it remains visible, and a stale
+weekly reading with no other qualifying window leaves pressure neutral (`1`).
 
 A task whose frozen delivery batch is within two hours of its deadline sorts
 ahead of same-priority backlog and names the deadline.

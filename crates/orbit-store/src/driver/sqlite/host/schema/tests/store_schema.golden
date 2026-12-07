@@ -642,3 +642,7 @@ v106 remove_evolution
 - ["table","evolution_costs","evolution_costs","CREATE TABLE evolution_costs (\n        workspace_id TEXT NOT NULL, source_key TEXT NOT NULL, record_id TEXT,\n        event_json TEXT NOT NULL, PRIMARY KEY(workspace_id, source_key))"]
 - ["table","evolution_records","evolution_records","CREATE TABLE evolution_records (\n        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, signature TEXT NOT NULL,\n        state TEXT NOT NULL, record_json TEXT NOT NULL)"]
 
+v107 consensus_lease_elected_term
+- ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        )"]
++ ["table","consensus_lease","consensus_lease","CREATE TABLE consensus_lease (\n            id INTEGER PRIMARY KEY CHECK (id = 1),\n            seat TEXT NOT NULL,\n            mandate TEXT NOT NULL,\n            term INTEGER NOT NULL CHECK (term > 0),\n            expires_at_ms INTEGER NOT NULL\n        , elected_term INTEGER)"]
+

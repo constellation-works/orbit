@@ -28,9 +28,9 @@ use super::{
 };
 use crate::app::exec::{DashboardOrigin, DashboardRow, GlobalDashboardAudit, Session};
 use crate::app::host::{HostRow, Ports, Probe, ProbedHost, add_host};
-use crate::app::routine::RoutineSeedIdentity;
+use crate::app::routine::{RoutineSeedIdentity, rename_host_routine_source};
 use crate::app::run::ShipMode;
-use crate::app::workspace::orbit_gitignore_entry_needed;
+use crate::app::workspace::{orbit_gitignore_entry_needed, store_opener};
 
 /// The workspace a replica joins, as its owner records it.
 #[derive(Debug, Clone)]
@@ -342,6 +342,9 @@ fn run(
         let registry_path = workspace_registry::registry_path_for(global_root);
         workspace_registry::with_registry_lock(&registry_path, || {
             let mut registry = workspace_registry::load_registry_from(&registry_path)?;
+            let old_name =
+                workspace_registry::find_workspace_by_id(&registry, &request.workspace.id)
+                    .map(|recorded| recorded.name.clone());
             let changed = workspace_registry::sync_replica_workspace_name(
                 &mut registry,
                 &request.workspace.id,
@@ -349,6 +352,18 @@ fn run(
                 &request.workspace.retired_names,
             )?;
             if changed {
+                // Host-local breaker and fire rows are keyed by workspace name;
+                // move them before the registry save so a failure here leaves the
+                // rename pending for a retry rather than hiding open breakers.
+                if let Some(old_name) = old_name.filter(|old| *old != request.workspace.name) {
+                    rename_host_routine_source(
+                        store_opener(),
+                        env,
+                        global_root,
+                        &old_name,
+                        &request.workspace.name,
+                    )?;
+                }
                 workspace_registry::save_registry_to(&registry, &registry_path)?;
             }
             Ok(())

@@ -80,9 +80,15 @@ until its backoff lapses the local drain draws no task onto that crew, and
 moving the held task through another status does not lift it. Sign the
 provider in again there; tasks draw the crew once it lapses. A provider
 usage-budget wait reports `reason: "provider_limit"` with a
-`Provider limits:` line naming each gated window, its reset and skipped
-crews; `orbit doctor` warns on the provider's `provider-limits` row. Nothing
-failed: it lifts after the reset.
+`Provider limits:` line naming each gated window, its gate deadline (`until`),
+and skipped crews; `orbit doctor` warns on the provider's `provider-limits` row.
+Nothing failed: admission retries the crews after the gate deadline (at the
+provider reset for an exhausted reading, or at the earlier of reset/lifetime
+and six hours after observation for a non-exhausted reading so a run refreshes
+usage, without claiming the account has already reset). A stored non-exhausted
+reading stays visible (with `gated` false) until its reset or lifetime, and
+stops steering weekly usage pressure at that same six-hour deadline (leaving
+pressure neutral when no other qualifying weekly window applies).
 
 Thresholds and budgets: [configuration-settings-workflow.md](configuration-settings-workflow.md#common-settings).
 When the scheduled task pilot withholds dispatch, its reason names the

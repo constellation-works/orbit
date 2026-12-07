@@ -6,7 +6,8 @@
 //! when, which crews those are, and how old each reading is. Liveness,
 //! thresholds and crew coverage are admission's own rules (`provider_limit`),
 //! so no surface can disagree with the drain about what is gated. A reading
-//! observed on an earlier UTC date is stale even while its reset keeps it live.
+//! observed on an earlier UTC date, or a non-exhausted reading past its gate
+//! lifetime while its reset keeps it live, is stale.
 //!
 //! [ORB-17288] A crew that sets `env` is its own provider account, so its
 //! readings, and the status of its account, are listed apart from its
@@ -60,8 +61,9 @@ pub struct ProviderLimitReading {
     /// a reading observed in the future reports `0`.
     #[serde(default)]
     pub age_seconds: i64,
-    /// Whether `observed_at` falls on an earlier UTC date than the view.
-    /// A reading from earlier the same UTC date is fresh.
+    /// Whether the reading is old: `observed_at` falls on an earlier UTC date
+    /// than the view, or its gate lifetime has lapsed while its reset keeps
+    /// it visible.
     #[serde(default)]
     pub stale: bool,
     /// Whether reaching this window stops the account's runs; an overage
@@ -305,7 +307,8 @@ impl ProviderLimitsView {
                     source: observation.source,
                     observed_at: observation.observed_at,
                     age_seconds: (now - observation.observed_at).num_seconds().max(0),
-                    stale: observation.observed_at.date_naive() < now.date_naive(),
+                    stale: observation.observed_at.date_naive() < now.date_naive()
+                        || gate_until <= now,
                     gating: observation.gating,
                     partial: observation.partial,
                     threshold,

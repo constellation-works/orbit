@@ -98,6 +98,7 @@ fn blocked_by(target: &str) -> TaskRelation {
         regression: None,
     }
 }
+
 /// Allocate, register, and index one task, returning its id.
 fn register_indexed_task(
     store: &TaskRegistryStore,
@@ -122,6 +123,7 @@ fn register_indexed_task(
         .expect("index task");
     task_id
 }
+
 fn envelope(
     task_id: &str,
     status: TaskStatus,

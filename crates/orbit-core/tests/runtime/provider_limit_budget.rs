@@ -163,6 +163,17 @@ impl Fixture {
         used_percent: Option<f64>,
         resets_at: DateTime<Utc>,
     ) {
+        self.stored_reading_at(source, exhausted, used_percent, resets_at, Utc::now());
+    }
+
+    fn stored_reading_at(
+        &self,
+        source: ProviderLimitSource,
+        exhausted: bool,
+        used_percent: Option<f64>,
+        resets_at: DateTime<Utc>,
+        observed_at: DateTime<Utc>,
+    ) {
         self.runtime
             .record_provider_limit(&ProviderLimitObservation {
                 provider: "grok".into(),
@@ -176,7 +187,7 @@ impl Fixture {
                 window_minutes: None,
                 gating: true,
                 partial: false,
-                observed_at: Utc::now(),
+                observed_at,
                 run_id: None,
                 crew: None,
                 detail: String::new(),
@@ -222,6 +233,108 @@ fn spend_at_the_threshold_gates_until_the_oldest_spend_ages_out() {
             && detail.ends_with("crews groky skipped"),
         "{detail}"
     );
+}
+
+fn a_monthly_ledger_gate_uses_its_spend_expiry_across_snapshots() {
+    let fx = Fixture::new(&config("provider_limit_budgets = [\"grok:30usd/30d\"]"));
+    let task = fx.task();
+    let oldest = fx.grok(27.0, Duration::days(1));
+    let reset = oldest + Duration::days(30);
+    let initial = Utc::now();
+    let intermediate = initial + Duration::hours(7);
+    assert!(
+        reset > intermediate,
+        "reset must be more than six hours away"
+    );
+
+    let [reading] = fx.readings("grok").try_into().unwrap();
+    assert_eq!(reading.source, ProviderLimitSource::Ledger, "{reading:?}");
+    assert!(reading.gated, "{reading:?}");
+    assert_eq!(reading.resets_at, Some(reset));
+    assert_eq!(reading.until, reset, "{reading:?}");
+
+    let entry = fx.readiness(&task);
+    assert_eq!(entry["eligible"], false, "{entry}");
+    assert_eq!(entry["reason"], "provider_limit", "{entry}");
+    assert!(
+        entry["detail"]
+            .as_str()
+            .unwrap()
+            .contains(&reset.to_rfc3339()),
+        "readiness must expose the spend expiry {reset}: {entry}"
+    );
+
+    let view = task::provider_limits_view(&fx.runtime, intermediate);
+    let [reading] = view
+        .provider_readings("grok", None)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(
+        reading.gated,
+        "ledger spend remains at threshold: {reading:?}"
+    );
+    assert_eq!(reading.until, reset, "{reading:?}");
+}
+
+fn stored_readings_keep_the_refresh_cap_and_exhausted_lifetime() {
+    let observed_at = Utc::now() - Duration::hours(1);
+    let reset = observed_at + Duration::days(1);
+    let intermediate = observed_at + Duration::hours(7);
+
+    let stored = Fixture::new(&config(""));
+    stored.stored_reading_at(
+        ProviderLimitSource::Event,
+        false,
+        Some(95.0),
+        reset,
+        observed_at,
+    );
+    let now = Utc::now();
+    let view = task::provider_limits_view(&stored.runtime, now);
+    let [reading] = view
+        .provider_readings("grok", None)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(reading.gated, "{reading:?}");
+    assert_eq!(reading.until, reading.observed_at + Duration::hours(6));
+
+    let later = task::provider_limits_view(&stored.runtime, intermediate);
+    let [reading] = later
+        .provider_readings("grok", None)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(
+        !reading.gated,
+        "stored non-exhausted reading expired: {reading:?}"
+    );
+
+    let exhausted = Fixture::new(&config(""));
+    let exhausted_observed_at = Utc::now() - Duration::hours(1);
+    let exhausted_reset = exhausted_observed_at + Duration::days(1);
+    exhausted.stored_reading_at(
+        ProviderLimitSource::Event,
+        true,
+        None,
+        exhausted_reset,
+        exhausted_observed_at,
+    );
+    let later = task::provider_limits_view(
+        &exhausted.runtime,
+        exhausted_observed_at + Duration::hours(7),
+    );
+    let [reading] = later
+        .provider_readings("grok", None)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(
+        reading.gated,
+        "exhausted readings keep their reset: {reading:?}"
+    );
+    assert_eq!(reading.until, reading.resets_at.unwrap(), "{reading:?}");
 }
 
 fn spend_below_the_threshold_gates_nothing() {
@@ -404,6 +517,8 @@ fn an_off_override_shows_the_budget_reading_without_gating_it() {
 crate::scenario_table!(
     spend_at_the_threshold_gates_until_the_oldest_spend_ages_out_scenarios,
     spend_at_the_threshold_gates_until_the_oldest_spend_ages_out,
+    a_monthly_ledger_gate_uses_its_spend_expiry_across_snapshots,
+    stored_readings_keep_the_refresh_cap_and_exhausted_lifetime,
     spend_below_the_threshold_gates_nothing,
     an_off_override_shows_the_budget_reading_without_gating_it,
     an_empty_budget_window_reports_positive_zero,
