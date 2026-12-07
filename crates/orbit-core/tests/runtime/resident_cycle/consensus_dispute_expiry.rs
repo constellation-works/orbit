@@ -30,6 +30,8 @@ struct Disputed {
     home: String,
     watched: String,
     requester: String,
+    swing: String,
+    swing_run: String,
     leader_started: DateTime<Utc>,
     /// When the dispute was recorded.
     disputed_at: DateTime<Utc>,
@@ -181,6 +183,8 @@ fn dispute_after_expiry(fx: &mut Fixture, dispute_age: Duration) -> Disputed {
         home,
         watched,
         requester,
+        swing,
+        swing_run,
         leader_started,
         disputed_at,
         original_expiry: disputed_at + Duration::minutes(15),
@@ -347,4 +351,139 @@ fn reversing_a_leader_settlement_after_the_original_expiry_stays_open() {
         read(disputed.extended_expiry()).state,
         DecisionRequestState::Expired
     );
+}
+
+#[test]
+fn later_disputes_extend_each_escalation_across_original_expiry() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_dispute_expiry::later_disputes_extend_each_escalation_across_original_expiry",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let fixture = dispute_after_expiry(&mut fx, Duration::minutes(30));
+    for (source, offset) in [
+        (ConsensusList::LeaderApproval, -15),
+        (ConsensusList::LeaderApproval, 15),
+        (ConsensusList::QuorumApproval, -15),
+        (ConsensusList::QuorumApproval, 15),
+    ] {
+        let id = format!("dr-escalation-{source:?}-{offset}");
+        let now = Utc::now();
+        let expiry = now + Duration::minutes(offset);
+        let raised_at = expiry - Duration::hours(72);
+        let previous_at = now - Duration::hours(3);
+        let mut open = serde_json::to_value(&fixture.template).unwrap();
+        open["id"] = json!(id);
+        open["raised_at"] = json!(raised_at);
+        open["expires_at"] = json!(expiry);
+        open["state"] = json!("open");
+        open["resolution"] = Value::Null;
+        let mut settlement =
+            serde_json::to_value(fixture.template.resolution.as_ref().unwrap()).unwrap();
+        settlement["request_id"] = json!(id);
+        settlement["answered_at"] = json!(raised_at);
+        let mut prior = fixture.dispute.clone();
+        prior["request_id"] = json!(id);
+        prior["at"] = json!(previous_at);
+        select_workspace(&mut fx, fixture.peers[0].clone());
+        fx.append_history_at(
+            &fixture.requester,
+            DECISION_REQUESTED_EVENT,
+            open.to_string(),
+            raised_at,
+        );
+        fx.append_history_at(
+            &fixture.requester,
+            DECISION_ANSWERED_EVENT,
+            settlement.to_string(),
+            raised_at,
+        );
+        let append_dispute = |dispute: &Value, at| {
+            fixture.peers[0]
+                .stores()
+                .task_history()
+                .update_task_history(
+                    &fixture.requester,
+                    orbit_store::contract::TaskHistoryUpdateParams {
+                        actor: CONSENSUS_PEER_ACTOR.into(),
+                        append_history: vec![
+                            TaskHistoryEntry::new(
+                                at,
+                                CONSENSUS_PEER_ACTOR,
+                                CONSENSUS_DISPUTE_EVENT,
+                            )
+                            .with_note(Some(dispute.to_string())),
+                        ],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        };
+        append_dispute(&prior, previous_at);
+        settlement["answered_at"] = json!(previous_at + Duration::minutes(1));
+        fx.append_history_at(
+            &fixture.requester,
+            DECISION_ANSWERED_EVENT,
+            settlement.to_string(),
+            previous_at + Duration::minutes(1),
+        );
+        if source == ConsensusList::QuorumApproval {
+            prior["route"]["list"] = json!("quorum_approval");
+            prior["at"] = json!(previous_at + Duration::minutes(2));
+            append_dispute(&prior, previous_at + Duration::minutes(2));
+            settlement["answered_at"] = json!(previous_at + Duration::minutes(3));
+            fx.append_history_at(
+                &fixture.requester,
+                DECISION_ANSWERED_EVENT,
+                settlement.to_string(),
+                previous_at + Duration::minutes(3),
+            );
+        }
+        let before = request(&fixture.peers[0], &id);
+        assert_eq!(before.state, DecisionRequestState::Answered);
+        assert_eq!(before.consensus_route().unwrap().list, source);
+        select_workspace(&mut fx, fixture.peers[1].clone());
+        fx.as_brokered_cycle(&fixture.swing, &fixture.swing_run, || {
+            call(&fx, &id, "dispute", Some("Review the settlement again.")).unwrap();
+        });
+        let reopened = request(&fixture.peers[0], &id);
+        let latest = reopened.consensus_disputes().last().unwrap().at;
+        assert_eq!(reopened.state, DecisionRequestState::Open);
+        assert!(reopened.expires_at >= latest + Duration::hours(72));
+        let route = reopened.consensus_route().unwrap();
+        if source == ConsensusList::LeaderApproval {
+            assert_eq!(route.list, ConsensusList::QuorumApproval);
+            assert_eq!(route.panel.as_ref().unwrap().opened_at, latest);
+            let record = task::get_task(&fixture.peers[0], &fixture.requester).unwrap();
+            let history = task::get_task_history(&fixture.peers[0], &fixture.requester).unwrap();
+            let later = orbit_types::task::decision_requests_from_history(
+                &record,
+                &history,
+                None,
+                latest + Duration::hours(2) - Duration::minutes(1),
+            )
+            .into_iter()
+            .find(|item| item.id == id)
+            .unwrap();
+            assert_eq!(later.state, DecisionRequestState::Open);
+            assert!(!later.consensus_route().unwrap().to_operator);
+        } else {
+            assert_eq!(route.list, ConsensusList::OperatorOnly);
+            assert!(reopened.awaits_operator());
+            select_workspace(&mut fx, fixture.peers[0].clone());
+            let queue = fx.operator_call(
+                "orbit.decision",
+                json!({"action": "list", "gate": "consensus_decision"}),
+            );
+            assert!(
+                queue["requests"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == id),
+                "{queue}"
+            );
+        }
+    }
 }

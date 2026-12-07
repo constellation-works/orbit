@@ -75,7 +75,7 @@ pub fn decision_requests_from_history(
     let mut disputes: BTreeMap<String, Vec<ConsensusDispute>> = BTreeMap::new();
     // Settlements a dispute withdrew, until the request is answered again.
     let mut dispute_withdrawn = BTreeSet::new();
-    // Requests a dispute reopened onto the leader list. Their extended expiry
+    // Requests a dispute reopened with a new route. Their extended expiry
     // outlives any later answer or reversal.
     let mut dispute_extended = BTreeSet::new();
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
@@ -419,19 +419,14 @@ pub fn decision_requests_from_history(
             );
         }
         // A disputed settlement gets a fresh lifetime, including time for the
-        // operator to act after the leader's review window. It holds through
+        // peers or the operator to act after escalation. It holds through
         // a later answer or reversal, so channel tokens and the closed record
         // keep the expiry they were minted against.
         if dispute_extended.contains(&request.id)
             && let Some(at) = request
                 .consensus_disputes()
                 .iter()
-                .filter(|dispute| {
-                    dispute
-                        .route
-                        .as_ref()
-                        .is_some_and(|route| route.list == ConsensusList::LeaderApproval)
-                })
+                .filter(|dispute| dispute.route.is_some())
                 .map(|dispute| dispute.at)
                 .max()
         {
