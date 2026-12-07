@@ -1,0 +1,216 @@
+[R1]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-12582"]
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-12582", "ORB-11021", "ORB-12791", "ORB-12149", "F2026-08-005", "F2026-08-139"]
+check = "local"
+
+[R3]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-12297", "ORB-12539"]
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["F2026-07-179"]
+check = "review"
+
+[R5]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R23]
+state = "live"
+cluster = "Test design"
+added = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R24]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R25]
+state = "live"
+cluster = "Test design"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R6]
+state = "live"
+cluster = "Hermeticity and isolation"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-12123", "F2026-09-107", "ORB-12479", "F2026-07-065"]
+check = "local"
+partial = true
+
+[R7]
+state = "live"
+cluster = "Hermeticity and isolation"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Hermeticity and isolation"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-11390"]
+check = "local"
+
+[R9]
+state = "live"
+cluster = "Hermeticity and isolation"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-12306"]
+check = "local"
+
+[R10]
+state = "live"
+cluster = "Gates and CI"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "local"
+
+[R11]
+state = "live"
+cluster = "Gates and CI"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["ORB-12242", "ORB-12221", "ORB-12589", "F2026-07-185", "ORB-11402"]
+check = "local"
+
+[R12]
+state = "live"
+cluster = "Gates and CI"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R13]
+state = "live"
+cluster = "Docs as contracts"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R14]
+state = "live"
+cluster = "Docs as contracts"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R15]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["F2026-09-077", "F2026-09-127", "ORB-12527", "ORB-12548"]
+check = "local"
+partial = true
+
+[R16]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R17]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R18]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "unrecorded"
+check = "review"
+
+[R19]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["F2026-09-158"]
+check = "review"
+
+[R20]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["F2026-09-158", "ORB-12450", "ORB-12451", "F2026-08-002"]
+check = "review"
+
+[R21]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["F2026-07-142", "F2026-07-160"]
+check = "review"
+
+[R22]
+state = "live"
+cluster = "Verification conduct"
+added = "unknown"
+changed = { version = 2, date = "2026-10-03" }
+origin = "incident"
+refs = ["F2026-07-142", "F2026-07-160"]
+check = "review"

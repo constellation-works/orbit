@@ -1,0 +1,93 @@
+[R1]
+state = "live"
+cluster = "Design"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25099"]
+check = "review"
+
+[R2]
+state = "live"
+cluster = "Design"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25100"]
+check = "review"
+
+[R3]
+state = "live"
+cluster = "Context agents read"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25099"]
+check = "local"
+
+[R4]
+state = "live"
+cluster = "Context agents read"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-19506", "ORB-22868"]
+check = "review"
+
+[R5]
+state = "live"
+cluster = "Context agents read"
+added = { version = 1, date = "2026-11-15" }
+origin = "unrecorded"
+check = "review"
+
+[R12]
+state = "live"
+cluster = "Context agents read"
+added = { version = 3, date = "2026-11-23" }
+origin = "direction"
+refs = ["standard-1"]
+check = "review"
+
+[R6]
+state = "live"
+cluster = "Records agents write"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25099"]
+check = "local"
+
+[R7]
+state = "live"
+cluster = "Records agents write"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25100"]
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Records agents write"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25095"]
+check = "review"
+
+[R9]
+state = "live"
+cluster = "Records agents write"
+added = { version = 1, date = "2026-11-15" }
+origin = "unrecorded"
+check = "review"
+
+[R10]
+state = "live"
+cluster = "Errors, logs and audit"
+added = { version = 1, date = "2026-11-15" }
+origin = "incident"
+refs = ["ORB-25050", "ORB-25101", "ORB-29361"]
+check = "review"
+
+[R11]
+state = "live"
+cluster = "Errors, logs and audit"
+added = { version = 2, date = "2026-11-15" }
+changed = { version = 4, date = "2026-11-26" }
+origin = "unrecorded"
+check = "review"

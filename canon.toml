@@ -1,0 +1,115 @@
+[adopt]
+canon = "https://github.com/constellation-works/constellation.git"
+standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-07", "STD-08", "STD-12"]
+
+[[adopt.deviation]]
+rule = "STD-01@6 §R17"
+decision = "docs/design/terminal-interface/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-01@6 §R31"
+decision = "docs/design/activity-job/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-01@6 §R34"
+decision = "docs/design/terminal-interface/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@4 §R10"
+decision = "docs/design/activity-job/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R2"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R6"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R18"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R39"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R40"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R41"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R42"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R43"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@5 §R44"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@8 §R7"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@8 §R47"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-02@10 §R51"
+decision = "docs/design/orbit-core/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-05@1 §R7"
+decision = "docs/design/plugins/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-05@1 §R16"
+decision = "docs/design/remote-access/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-05@1 §R17"
+decision = "docs/design/remote-access/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R1"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R12"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R13"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R16"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R21"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R22"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@4 §R26"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@6 §R27"
+decision = "docs/design/architecture-restructure/4_decisions.md"
+
+[[adopt.deviation]]
+rule = "STD-12@7 §R1"
+decision = "docs/design/architecture-restructure/4_decisions.md"
