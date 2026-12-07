@@ -75,6 +75,16 @@ async fn descriptions_cover_brackets_and_enum_lists() {
             let Some(description) = property.get("description").and_then(Value::as_str) else {
                 continue;
             };
+            assert_ne!(
+                description, "See `orbit tool show` for details.",
+                "{}.{field}",
+                tool.name
+            );
+            assert_ne!(
+                description, "See the schema for accepted values.",
+                "{}.{field}",
+                tool.name
+            );
             let mut stack = Vec::new();
             for ch in description.chars() {
                 match ch {
@@ -175,6 +185,30 @@ async fn descriptions_cover_brackets_and_enum_lists() {
                 );
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn notice_fields_keep_informative_first_sentences() {
+    let tools = list_advertised_tools(Arc::new(Surface)).await;
+    let tool = tools
+        .iter()
+        .find(|tool| tool.name.as_ref() == "orbit_notice_post")
+        .expect("notice post");
+    let properties = tool.input_schema["properties"]
+        .as_object()
+        .expect("properties");
+    for (field, expected) in [
+        (
+            "close_on_linked_done",
+            "Close when `linked_task` finishes (default true).",
+        ),
+        (
+            "kind",
+            "warn (operator ask), incident, maintenance, or info.",
+        ),
+    ] {
+        assert_eq!(properties[field]["description"].as_str(), Some(expected));
     }
 }
 
