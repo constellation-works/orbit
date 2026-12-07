@@ -23,8 +23,11 @@ use tempfile::TempDir;
 use super::support;
 
 const AUTHORITY: &str = "hm_pub_owner";
+
 const BRANCH_A: &str = "ws/alpha";
+
 const BRANCH_B: &str = "ws/beta";
+
 const BRANCH_FOREIGN: &str = "ws/foreign";
 
 const LINEAGE_A: Lineage = Lineage {
@@ -40,6 +43,7 @@ const LINEAGE_B: Lineage = Lineage {
     fingerprint: "ssh://source.test/beta.git",
     branch: BRANCH_B,
 };
+
 struct Lineage {
     workspace_id: &'static str,
     publication_id: &'static str,

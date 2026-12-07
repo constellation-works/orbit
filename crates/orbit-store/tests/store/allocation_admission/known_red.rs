@@ -9,6 +9,7 @@ use super::*;
 
 /// The command whose log fails known red; the owner also requires `build`.
 const RED: &str = "test";
+
 const FAILURES: [&str; 2] = ["test suite::broken", "test suite::flaky"];
 
 impl Delivery {

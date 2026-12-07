@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 const EXISTING: &str = "file:README.md";
+
 const NEW: &str = "file:src/new.rs";
+
 const OTHER_NEW: &str = "file:src/other.rs";
 
 // Frozen from TaskEnvelopeV2 at 98e987b9eb^; unknown fields are rejected.

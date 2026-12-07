@@ -266,6 +266,7 @@ fn assert_tree_excludes(root: &Path, sentinel: &str) {
         }
     }
 }
+
 fn open_registry(global: &Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(global)).unwrap()
 }
