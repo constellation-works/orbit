@@ -19,7 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::*;
 
 const MAC: &str = "mac";
+
 const DK: &str = "dk-server-1";
+
 const OWNER: &str = "owner";
 
 /// One backlog candidate: title, priority, type, tags and crew.

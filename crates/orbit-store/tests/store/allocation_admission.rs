@@ -12,11 +12,15 @@ macro_rules! allocation_test {
 
 /// How long one isolated test may run before it is killed and fails.
 const CHILD_DEADLINE: Duration = orbit_common::test_env::CHILD_TEST_DEADLINE;
+
 // --------------------------------------------------------------------------- Task id allocation
 // ---------------------------------------------------------------------------
 const PARTITION_ID: &str = "orbit-test-123456";
+
 const OWNER_POLICY: &str = "workspace-config:workflow.distributed_completion";
+
 const REPOSITORY: &str = "owner/repository";
+
 const REVIEW_CREW: &str = "reviewer";
 
 // The store integration binary includes this fragment first. Keep the fixture
@@ -41,6 +45,7 @@ const SHIPPED: [(u32, &str); 3] = [
 const NEWER: u32 = SHIPPED.len() as u32 + 1;
 
 type ClaimResult = Result<ClaimMutationResult, OrbitError>;
+
 /// One owner composition over a root; a second open on the same root is a second process/restart.
 struct Coordinated {
     registry: TaskRegistryStore,
@@ -48,6 +53,7 @@ struct Coordinated {
     orbit_dir: PathBuf,
     _root: Option<TempDir>,
 }
+
 impl Coordinated {
     fn fixture() -> Self {
         let root = TempDir::new().unwrap();
@@ -55,12 +61,15 @@ impl Coordinated {
         owner._root = Some(root);
         owner
     }
+
     fn open(root: &Path) -> Self {
         Self::open_bound(root, PARTITION_ID, None)
     }
+
     fn open_with_fingerprint(root: &Path, partition_id: &str, fingerprint: &str) -> Self {
         Self::open_bound(root, partition_id, Some(fingerprint))
     }
+
     fn open_bound(root: &Path, partition_id: &str, fingerprint: Option<&str>) -> Self {
         let registry = registry_at(root);
         let binding = bind_workspace(&registry, root, partition_id, fingerprint);
@@ -78,34 +87,43 @@ impl Coordinated {
             _root: None,
         }
     }
+
     fn root(&self) -> &Path {
         self.orbit_dir.parent().unwrap().parent().unwrap()
     }
+
     fn reopen(&self) -> Self {
         Self::open(self.root())
     }
+
     fn task_store(&self) -> &Arc<orbit_store::TaskV2Store> {
         &self.backends.task.task
     }
+
     fn artifact_store(&self) -> &orbit_store::TaskArtifactRepository {
         &self.backends.task.artifact
     }
+
     fn task(&self, id: &str) -> orbit_types::task::Task {
         self.task_store().get_task(id).unwrap().unwrap()
     }
+
     fn artifacts(&self, id: &str) -> Vec<TaskArtifact> {
         self.artifact_store()
             .get_task_artifacts(id)
             .unwrap()
             .unwrap()
     }
+
     fn artifact(&self, id: &str, path: &str) -> Option<TaskArtifact> {
         self.artifact_store().get_task_artifact(id, path).unwrap()
     }
+
     fn mutate(&self, auth: &ClaimInvocation, id: &str, mutation: &ClaimMutation) -> ClaimResult {
         let boundary = &self.backends.task.coordination;
         boundary.mutate_execution_claim(Some(auth), id, mutation)
     }
+
     fn put_evidence(
         &self,
         auth: &ClaimInvocation,
@@ -115,6 +133,7 @@ impl Coordinated {
         let mutation = ClaimMutation::Evidence(claim_evidence(arts));
         self.mutate(auth, id, &mutation)
     }
+
     fn bind_claim(
         &self,
         auth: &ClaimInvocation,
@@ -127,12 +146,15 @@ impl Coordinated {
         };
         self.mutate(auth, "bind", &mutation)
     }
+
     fn create_task(&self, title: &str) -> orbit_types::task::Task {
         self.create_task_in(title, &["src/lib.rs"])
     }
+
     fn create_task_in(&self, title: &str, selectors: &[&str]) -> orbit_types::task::Task {
         self.create_task_with_status(title, selectors, TaskStatus::Backlog, None)
     }
+
     fn create_task_with_status(
         &self,
         title: &str,
@@ -147,21 +169,26 @@ impl Coordinated {
         };
         self.task_store().create_task(params).expect("create task")
     }
+
     fn task_status(&self, id: &str) -> TaskStatus {
         self.task(id).status
     }
+
     fn active_reservations(&self) -> Vec<ActiveTaskReservation> {
         self.backends
             .reservation
             .inspect_active_task_reservations(&self.orbit_dir.to_string_lossy(), Some(PARTITION_ID))
             .unwrap()
     }
+
     fn claims(&self) -> Vec<ExecutionClaim> {
         self.backends.task.coordination.execution_claims().unwrap()
     }
+
     fn try_pull(&self, request: &AdmissionRequest) -> Result<AdmissionLookup, OrbitError> {
         self.try_pull_with_ordering(request, &AdmissionOrdering::default())
     }
+
     fn try_pull_with_ordering(
         &self,
         request: &AdmissionRequest,
@@ -169,6 +196,7 @@ impl Coordinated {
     ) -> Result<AdmissionLookup, OrbitError> {
         self.try_pull_as("machine-a", request, ordering)
     }
+
     fn try_pull_as(
         &self,
         machine_id: &str,
@@ -196,23 +224,28 @@ impl Coordinated {
                 guidance_capture: None,
             })
     }
+
     fn pull(&self, request: &AdmissionRequest) -> AdmissionReceipt {
         match self.try_pull(request).expect("pull") {
             AdmissionLookup::Found { receipt, .. } => *receipt,
             other => panic!("expected a receipt: {other:?}"),
         }
     }
+
     fn landing_starts(&self) -> Vec<LandingStartRequest> {
         self.task_store().landing_start_requests().unwrap()
     }
+
     fn stored_task(&self, id: &str) -> Option<orbit_types::task::Task> {
         self.task_store().get_task(id).unwrap()
     }
+
     fn bundle_path(&self, task_id: &str) -> PathBuf {
         self.registry
             .canonical_task_bundle_path(PARTITION_ID, task_id)
             .unwrap()
     }
+
     fn update_evidence(
         &self,
         auth: &ClaimInvocation,
@@ -225,6 +258,7 @@ impl Coordinated {
         });
         self.mutate(auth, id, &mutation)
     }
+
     fn upsert_artifacts(
         &self,
         task_id: &str,
@@ -240,6 +274,7 @@ impl Coordinated {
         };
         self.artifact_store().upsert_task_artifacts(task_id, params)
     }
+
     fn fail_claim(
         &self,
         auth: &ClaimInvocation,
@@ -255,8 +290,10 @@ impl Coordinated {
         self.mutate(auth, id, &mutation)
     }
 }
+
 /// One way a handoff's review evidence is spoiled before acceptance.
 type Tamper = fn(&mut Delivery);
+
 /// An admitted, bound claim with owner-held validation logs and its worker handoff.
 struct Delivery {
     owner: Coordinated,
@@ -267,10 +304,12 @@ struct Delivery {
     /// The owner's own judgement of the handoff's known-red logs.
     known_red: Vec<KnownRedObservation>,
 }
+
 impl Delivery {
     fn admit(ship: AdmissionShipContract) -> Self {
         Self::admit_requiring(ship, &["src/lib.rs"], &["build", "test"])
     }
+
     /// Admit a claim whose owner requires `required`, with one passing log per command.
     fn admit_requiring(ship: AdmissionShipContract, selectors: &[&str], required: &[&str]) -> Self {
         let owner = Coordinated::fixture();
@@ -290,10 +329,12 @@ impl Delivery {
             known_red: Vec::new(),
         }
     }
+
     fn assert_status(&self, status: TaskStatus) {
         let got = self.owner.task_status(&self.claim.task_id);
         assert_eq!(got, status, "{}", self.claim.task_id);
     }
+
     fn observation(&self, policy: Option<&str>) -> HandoffObservation {
         let review = self
             .handoff
@@ -314,9 +355,11 @@ impl Delivery {
             light_delivery: Vec::new(),
         }
     }
+
     fn worker(&self) -> ClaimInvocation {
         claim_worker(&self.claim, true)
     }
+
     fn operator(&self) -> ClaimInvocation {
         ClaimInvocation::trusted_operator(
             self.claim.task_id.clone(),
@@ -324,14 +367,17 @@ impl Delivery {
             "owner-operator".into(),
         )
     }
+
     fn accept(&self, policy: Option<&str>) -> ClaimResult {
         self.accept_observed(self.observation(policy))
     }
+
     fn accept_observed(&self, observation: HandoffObservation) -> ClaimResult {
         let worker = self.worker().with_handoff_observation(observation);
         let mutation = ClaimMutation::AcceptHandoff(self.handoff.clone());
         self.owner.mutate(&worker, "handoff", &mutation)
     }
+
     /// Persist `certificate` as claim evidence and carry it as the handoff's before-PR review.
     fn reviewed(&mut self, certificate: &ReviewCertificate) {
         let content = serde_json::to_vec(certificate).unwrap();
@@ -365,6 +411,7 @@ impl Delivery {
             disposition: HandoffReviewDisposition::BeforePr(Box::new(evidence)),
         };
     }
+
     fn review_evidence(&mut self) -> &mut HandoffReviewEvidence {
         match &mut self.handoff.review.disposition {
             HandoffReviewDisposition::BeforePr(evidence)
@@ -372,6 +419,7 @@ impl Delivery {
             HandoffReviewDisposition::NotRequired => panic!("the handoff carries no review"),
         }
     }
+
     fn approve(&self) -> ClaimResult {
         let boundary = &self.owner.backends.task.coordination;
         let accepted = boundary.accepted_handoff(&self.claim.claim_id)?;
@@ -384,6 +432,7 @@ impl Delivery {
         };
         self.owner.mutate(&operator, "approval", &mutation)
     }
+
     fn merge_intent(&self, policy: Option<&str>) -> ClaimResult {
         let operator = self
             .operator()
@@ -462,9 +511,11 @@ fn reservation_repository(root: &Path, store: Store) -> orbit_store::TaskReserva
     .expect("compose")
     .reservation
 }
+
 fn registry_at(root: &Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(root)).unwrap()
 }
+
 fn export_all(
     registry: &TaskRegistryStore,
     workspace: &str,
@@ -478,6 +529,7 @@ fn export_all(
         Utc.with_ymd_and_hms(2026, 10, 3, 12, 0, 0).unwrap(),
     )
 }
+
 fn json_artifact(path: String, content: Vec<u8>) -> TaskArtifact {
     TaskArtifact {
         path,
@@ -486,12 +538,15 @@ fn json_artifact(path: String, content: Vec<u8>) -> TaskArtifact {
         created_by: None,
     }
 }
+
 fn is_exhausted<T: std::fmt::Debug>(result: Result<T, OrbitError>) -> bool {
     matches!(result, Err(OrbitError::Store(ref message)) if message.contains("exhausted"))
 }
+
 fn bind(registry: &TaskRegistryStore, root: &Path, partition_id: &str) -> WorkspaceCheckoutBinding {
     bind_workspace(registry, root, partition_id, None)
 }
+
 fn bind_with_fingerprint(
     registry: &TaskRegistryStore,
     root: &Path,
@@ -500,6 +555,7 @@ fn bind_with_fingerprint(
 ) -> WorkspaceCheckoutBinding {
     bind_workspace(registry, root, partition_id, Some(fingerprint))
 }
+
 fn bind_workspace(
     registry: &TaskRegistryStore,
     root: &Path,
@@ -520,6 +576,7 @@ fn bind_workspace(
         })
         .expect("bind workspace")
 }
+
 allocation_test!(task_ids_are_monotonic_across_workspaces_and_batches, {
     let root = TempDir::new().unwrap();
     let registry = registry_at(root.path());
@@ -551,6 +608,7 @@ allocation_test!(task_ids_are_monotonic_across_workspaces_and_batches, {
     let got = registry.allocate_task_id(&first.partition_id).unwrap();
     assert_eq!(got, "ORB-00007");
 });
+
 // The last id is minted once; later allocations stay exhausted, never wrap. A batch crossing the ceiling is refused whole.
 allocation_test!(
     task_id_allocation_exhausts_at_the_ceiling_without_wrapping,
@@ -585,6 +643,7 @@ allocation_test!(
         );
     }
 );
+
 // Importing a task holding the maximum id leaves the target allocator exhausted, not wrapped.
 allocation_test!(
     importing_the_maximum_task_id_exhausts_the_target_allocator,
@@ -879,6 +938,7 @@ allocation_test!(
         }
     }
 );
+
 fn admission_request(
     request_id: &str,
     caller_version: &str,
@@ -909,6 +969,7 @@ fn admission_request(
         admissible: None,
     }
 }
+
 fn ship_contract(mode: &str, branch: &str) -> AdmissionShipContract {
     AdmissionShipContract {
         mode: mode.into(),
@@ -921,6 +982,7 @@ fn ship_contract(mode: &str, branch: &str) -> AdmissionShipContract {
         review: None,
     }
 }
+
 // --------------------------------------------------------------------------- Coordinated
 // admission and handoff
 // ---------------------------------------------------------------------------
@@ -964,6 +1026,7 @@ allocation_test!(reserved_key_publishes_a_new_bundle_before_replaying, {
     }
     assert_eq!(owner.task_store().list_tasks().unwrap().len(), 2);
 });
+
 fn task_params(title: &str, selectors: &[&str]) -> TaskCreateParams {
     TaskCreateParams {
         actor: "codex".into(),
@@ -977,6 +1040,7 @@ fn task_params(title: &str, selectors: &[&str]) -> TaskCreateParams {
         ..create_params(title, TaskStatus::Backlog)
     }
 }
+
 fn owner_request(id: &str) -> AdmissionRequest {
     admission_request(
         id,
@@ -987,6 +1051,7 @@ fn owner_request(id: &str) -> AdmissionRequest {
         ship_contract("pr", "agent-main"),
     )
 }
+
 fn race_pulls(
     first: &Coordinated,
     a: AdmissionRequest,
@@ -1006,6 +1071,7 @@ fn race_pulls(
         [a.join().unwrap(), b.join().unwrap()]
     })
 }
+
 // Two compositions replay one request at once: one claim, one reservation, identical receipts.
 allocation_test!(simultaneous_retries_of_one_request_create_one_claim, {
     let owner = Coordinated::fixture();
@@ -1023,6 +1089,7 @@ allocation_test!(simultaneous_retries_of_one_request_create_one_claim, {
     assert_eq!(owner.active_reservations().len(), 1);
     assert_eq!(owner.claims().len(), 1);
 });
+
 // Distinct concurrent requests over overlapping tasks: at most one claims, one reservation exists.
 allocation_test!(
     distinct_concurrent_requests_never_claim_overlapping_tasks,
@@ -1041,6 +1108,7 @@ allocation_test!(
         assert_eq!(owner.claims().len(), 1);
     }
 );
+
 fn claim_worker(claim: &ExecutionClaim, bound: bool) -> ClaimInvocation {
     ClaimInvocation::trusted_worker(
         claim.task_id.clone(),
@@ -1049,24 +1117,28 @@ fn claim_worker(claim: &ExecutionClaim, bound: bool) -> ClaimInvocation {
         bound.then(|| leaf_run(claim)),
     )
 }
+
 fn claim_evidence(artifacts: Vec<TaskArtifact>) -> ClaimEvidence {
     ClaimEvidence {
         artifacts,
         ..Default::default()
     }
 }
+
 fn leaf_run(claim: &ExecutionClaim) -> ClaimRun {
     ClaimRun {
         machine_id: claim.executed_on.machine_id.clone(),
         run_id: "leaf".into(),
     }
 }
+
 fn done_ship() -> AdmissionShipContract {
     let mut ship = owner_request("first").ship;
     ship.completion = "done".into();
     ship.authorization_reference = Some(OWNER_POLICY.into());
     ship
 }
+
 /// The worker's handoff over a pinned candidate, with one validation log per
 /// command in `commands` persisted on the owner as claim evidence.
 fn handoff_with_logs(
@@ -1121,6 +1193,7 @@ fn handoff_with_logs(
         .expect("persist owner logs");
     handoff
 }
+
 // Completion authority is the admission-time owner policy, rechecked at handoff and at landing.
 allocation_test!(
     handoff_authorization_follows_the_owner_policy_at_admission,
@@ -1161,6 +1234,7 @@ allocation_test!(
         assert!(review.owner.landing_starts().is_empty());
     }
 );
+
 // An owner requiring no commands accepts and lands a log-free handoff; candidate integrity and a requiring owner still refuse it.
 allocation_test!(
     an_owner_requiring_no_commands_accepts_and_lands_a_handoff_without_logs,
@@ -1198,6 +1272,7 @@ allocation_test!(
         requiring.assert_status(TaskStatus::InProgress);
     }
 );
+
 // Replaced handoff evidence blocks approval and, once approved, landing.
 allocation_test!(replaced_handoff_evidence_blocks_approval_and_landing, {
     for approved in [false, true] {
@@ -1232,6 +1307,7 @@ allocation_test!(replaced_handoff_evidence_blocks_approval_and_landing, {
         }
     }
 });
+
 // [ORB-13990] Widening accepts any safe tracked path (other crates, docs, new tests); only metadata, environment and non-normal paths are refused.
 allocation_test!(handoff_widening_accepts_any_safe_path_and_replays_once, {
     for (path, allowed) in [
@@ -1307,6 +1383,7 @@ allocation_test!(handoff_widening_accepts_any_safe_path_and_replays_once, {
         }
     }
 });
+
 // Widening must equal the owner's observed diff; competing claims/locks no longer refuse it (scheduling hint, not a gate).
 allocation_test!(
     handoff_widening_accepts_locked_paths_and_refuses_observation_mismatch,
@@ -1387,6 +1464,7 @@ allocation_test!(
         }
     }
 );
+
 // --------------------------------------------------------------------------- Before-PR review
 // contract and evidence [ORB-13895]
 // ---------------------------------------------------------------------------
@@ -1404,12 +1482,14 @@ fn before_pr_ship() -> AdmissionShipContract {
     });
     ship
 }
+
 fn before_landing_ship() -> AdmissionShipContract {
     let mut ship = before_pr_ship();
     ship.before_pr = false;
     ship.before_landing = true;
     ship
 }
+
 /// The certificate a leaf's gate would issue for `handoff` (reviewed, with findings fixed in the last commit).
 fn certificate(handoff: &TaskHandoff, verdict: ReviewVerdict) -> ReviewCertificate {
     let commit = |revision: &SourceRevision, subject: &str| {
@@ -1444,6 +1524,7 @@ fn certificate(handoff: &TaskHandoff, verdict: ReviewVerdict) -> ReviewCertifica
     }))
     .unwrap()
 }
+
 // A before-PR owner pins its review contract on the claim, only to a gate-declaring PR leaf; termless contracts are malformed [ORB-13908].
 allocation_test!(
     a_before_pr_owner_captures_its_review_contract_on_the_claim,
@@ -1483,6 +1564,7 @@ allocation_test!(
         );
     }
 );
+
 // Before-landing review also requires a PR leaf that declares its review gate.
 allocation_test!(a_before_landing_owner_refuses_an_ungated_pull, {
     let owner = Coordinated::fixture();
@@ -1498,6 +1580,7 @@ allocation_test!(a_before_landing_owner_refuses_an_ungated_pull, {
     );
     assert!(owner.claims().is_empty(), "nothing was admitted");
 });
+
 // Review timing never admits a local leaf, even if that leaf declares a gate.
 allocation_test!(a_local_ship_mode_is_refused_with_owner_review_timing, {
     let owner = Coordinated::fixture();
@@ -1520,6 +1603,7 @@ allocation_test!(a_local_ship_mode_is_refused_with_owner_review_timing, {
     }
     assert!(owner.claims().is_empty(), "nothing was admitted");
 });
+
 // Version skew remains an owner-side refusal before a task can be claimed.
 allocation_test!(a_pull_with_a_mismatched_caller_version_is_refused, {
     let owner = Coordinated::fixture();
@@ -1535,6 +1619,7 @@ allocation_test!(a_pull_with_a_mismatched_caller_version_is_refused, {
     );
     assert!(owner.claims().is_empty(), "nothing was admitted");
 });
+
 // Unknown ship routes remain closed at owner admission.
 allocation_test!(a_pull_with_an_unsupported_ship_mode_is_refused, {
     let owner = Coordinated::fixture();
@@ -1550,6 +1635,7 @@ allocation_test!(a_pull_with_an_unsupported_ship_mode_is_refused, {
     );
     assert!(owner.claims().is_empty(), "nothing was admitted");
 });
+
 // Before-PR handoffs need passing evidence for the handed-off head on an owner-held base, by the captured crew/contract, bound by the held certificate; other dispositions are typed refusals.
 allocation_test!(
     before_pr_handoffs_are_accepted_only_with_matching_passing_evidence,
@@ -1662,6 +1748,7 @@ allocation_test!(
         );
     }
 );
+
 fn text_artifact(path: &str, body: &str) -> TaskArtifact {
     TaskArtifact {
         path: path.to_string(),
@@ -1670,6 +1757,7 @@ fn text_artifact(path: &str, body: &str) -> TaskArtifact {
         created_by: None,
     }
 }
+
 #[cfg(unix)]
 allocation_test!(
     validation_artifact_directories_are_private_under_shared_umask,
@@ -1726,12 +1814,14 @@ allocation_test!(
         );
     }
 );
+
 fn invalid_input(error: OrbitError) -> String {
     match error {
         OrbitError::InvalidInput(message) => message,
         other => panic!("expected InvalidInput before commit, got {other}"),
     }
 }
+
 // Claim evidence stores canonical artifact paths; two spellings of one path are refused before commit.
 allocation_test!(claim_evidence_stores_canonical_artifact_paths, {
     let owner = Coordinated::fixture();
@@ -1809,6 +1899,7 @@ allocation_test!(claim_evidence_stores_canonical_artifact_paths, {
     assert_eq!(notes.path, "notes");
     assert_eq!(notes.content, b"final");
 });
+
 fn jsonl_rows<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
     std::fs::read_to_string(path)
         .unwrap()
@@ -1816,6 +1907,7 @@ fn jsonl_rows<T: serde::de::DeserializeOwned>(path: &Path) -> Vec<T> {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
+
 // A leftover `.pending-write.yaml` is rolled back by the next claim Evidence commit before it writes, so no aborted row or ID survives.
 allocation_test!(
     coordinated_commit_rolls_back_a_leftover_pending_write_first,
@@ -1914,9 +2006,11 @@ allocation_test!(
         assert_eq!(comment_ids.len(), comments.len(), "comment IDs are unique");
     }
 );
+
 fn review_report(verdict: &str) -> TaskArtifact {
     review_report_with(verdict, r#"{"command":"make ci-fast","outcome":"passed"}"#)
 }
+
 fn review_report_with(verdict: &str, validation: &str) -> TaskArtifact {
     TaskArtifact {
         path: REVIEW_REPORT_ARTIFACT.to_string(),
@@ -1928,6 +2022,7 @@ fn review_report_with(verdict: &str, validation: &str) -> TaskArtifact {
         created_by: None,
     }
 }
+
 // [ORB-14370] A claimed reviewer's live report put is held to record ids and refusals name the record.
 allocation_test!(a_claimed_reviewers_live_report_put_is_held_to_record_ids, {
     let owner = Coordinated::fixture();
@@ -1991,6 +2086,7 @@ allocation_test!(a_claimed_reviewers_live_report_put_is_held_to_record_ids, {
         "only the accepted revisions are retained"
     );
 });
+
 // Racing report revisions are both retained in history; no writer may supply the history itself [ORB-14370].
 allocation_test!(racing_report_writers_each_retain_their_revision, {
     let owner = Coordinated::fixture();

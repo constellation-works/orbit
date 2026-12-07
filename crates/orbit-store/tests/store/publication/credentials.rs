@@ -18,6 +18,7 @@ use std::process::Command;
 use std::time::Duration;
 
 const TEST: &str = "credentials::publication_askpass_authenticates_without_admitting_global_config";
+
 const SECRET: &str = "fixture-password-never-log";
 
 struct TraceWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -27,10 +28,12 @@ impl std::io::Write for TraceWriter {
         self.0.lock().unwrap().extend_from_slice(bytes);
         Ok(bytes.len())
     }
+
     fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }
+
 #[test]
 fn publication_askpass_authenticates_without_admitting_global_config() {
     if std::env::var("ORBIT_CREDENTIAL_CHILD").as_deref() != Ok(TEST) {
