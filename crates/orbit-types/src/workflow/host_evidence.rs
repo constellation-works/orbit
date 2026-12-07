@@ -21,6 +21,8 @@ const SANDBOX_UNAVAILABLE_MARKERS: &[&str] = &[
     "sandbox-exec cannot apply a profile",
     BUBBLEWRAP_NAMESPACE_REFUSALS[0],
     BUBBLEWRAP_NAMESPACE_REFUSALS[1],
+    BUBBLEWRAP_NAMESPACE_REFUSALS[2],
+    BUBBLEWRAP_NAMESPACE_REFUSALS[3],
 ];
 
 /// What `sandbox-exec` prints when an enclosing Seatbelt sandbox refuses to
@@ -34,15 +36,18 @@ pub const SEATBELT_APPLY_REFUSAL_EXIT: i32 = 71;
 /// What Bubblewrap prints when an enclosing sandbox refuses the nested user
 /// namespace it needs, as inside an agent lane on Linux. The wording differs
 /// by release: 0.11.1 prints `No permissions to create a new namespace`, and
-/// 0.9.0 prints `No permissions to create new namespace`. Match a probe or a
-/// notice with [`is_bubblewrap_namespace_refusal`], never with this constant
-/// alone.
+/// 0.9.0 prints `No permissions to create new namespace`; namespace creation
+/// can also fail with `Operation not permitted` or `Permission denied`.
+/// Match a probe or a notice with [`is_bubblewrap_namespace_refusal`], never
+/// with this constant alone.
 pub const BUBBLEWRAP_NAMESPACE_REFUSAL: &str = "No permissions to create a new namespace";
 
 /// Every known spelling of [`BUBBLEWRAP_NAMESPACE_REFUSAL`].
 pub const BUBBLEWRAP_NAMESPACE_REFUSALS: &[&str] = &[
     BUBBLEWRAP_NAMESPACE_REFUSAL,
     "No permissions to create new namespace",
+    "Creating new namespace failed: Operation not permitted",
+    "Creating new namespace failed: Permission denied",
 ];
 
 /// The line prefix a test prints when it returns without exercising its

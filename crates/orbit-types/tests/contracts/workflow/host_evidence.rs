@@ -273,6 +273,12 @@ fn a_lib_unit_test_target_is_admitted_and_replayed() {
         HostEvidenceReason::SandboxUnavailable
     );
     assert_eq!(
+        reason(
+            "bwrap: Creating new namespace failed: Operation not permitted\ntest result: ok. 1 passed"
+        ),
+        HostEvidenceReason::SandboxUnavailable
+    );
+    assert_eq!(
         reason("SKIP: recovery agent kernel launch\ntest result: ok. 1 passed; 0 failed"),
         HostEvidenceReason::SelfSkipped
     );

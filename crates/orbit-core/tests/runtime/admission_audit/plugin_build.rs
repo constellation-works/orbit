@@ -619,6 +619,22 @@ fn build_profile_defers_only_optional_namespace_refusals() {
     let cases = [
         (
             wrapped(
+                "Bubblewrap capability probe failed: bwrap: Creating new namespace failed: \
+                 Operation not permitted"
+                    .to_string(),
+            ),
+            true,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: Creating new namespace failed: \
+                 Permission denied"
+                    .to_string(),
+            ),
+            true,
+        ),
+        (
+            wrapped(
                 "Bubblewrap capability probe failed: bwrap: No permissions to create a new \
                  namespace, likely because the kernel does not allow non-privileged user \
                  namespaces."
@@ -653,6 +669,14 @@ fn build_profile_defers_only_optional_namespace_refusals() {
             wrapped(
                 "Bubblewrap capability probe could not execute: bwrap: No permissions to create \
                  new namespace"
+                    .to_string(),
+            ),
+            false,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: setting up uid map: Operation not \
+                 permitted"
                     .to_string(),
             ),
             false,
