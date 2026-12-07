@@ -748,6 +748,34 @@ fn literal_and_json_key_writes_preserve_their_input_contracts() {
 }
 
 /// One key's row from a Settings view's sections.
+fn shadow_note_names_the_overridden_global_value_even_when_empty() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let key = "workflow.required_validation_commands";
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[workflow]\nrequired_validation_commands = [\"make ci-guards\"]\n",
+    )
+    .unwrap();
+    let note_for = |global_toml: &str| {
+        std::fs::write(global.join("config.toml"), global_toml).unwrap();
+        let runtime = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
+        let effective = config::effective_view(&runtime).expect("effective view");
+        row(&effective, key)["shadowed_by"][0]["note"].clone()
+    };
+    assert_eq!(
+        note_for("[workflow]\nrequired_validation_commands = []\n"),
+        json!("overrides global: []"),
+    );
+    assert_eq!(
+        note_for("[workflow]\nrequired_validation_commands = [\"make test\"]\n"),
+        json!("overrides global: make test"),
+    );
+}
+
 fn row<'a>(view: &'a Value, key: &str) -> &'a Value {
     view["sections"]
         .as_array()
@@ -780,5 +808,6 @@ crate::scenario_table!(
     settings_fallback_and_equality_use_admitted_global_values,
     settings_global_facts_keep_workspace_admission_context,
     a_plugin_only_workspace_file_leaves_global_security_keys_in_effect,
-    literal_and_json_key_writes_preserve_their_input_contracts
+    literal_and_json_key_writes_preserve_their_input_contracts,
+    shadow_note_names_the_overridden_global_value_even_when_empty
 );
