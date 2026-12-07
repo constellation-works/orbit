@@ -73,7 +73,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | — | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |
 | [Remote Access](./remote-access/1_overview.md) | — | codex |
-| [Resident Consensus](./resident-consensus/1_overview.md) | Measure whether disputes and elections are used; the operator turns shadow off one list at a time. | claude |
+| [Resident Consensus](./resident-consensus/1_overview.md) | Measure whether disputes and elections are used; the operator turns off the one shadow setting (`consensus.shadow`) once the agreement figures satisfy them. | claude |
 | [Review Gate](./review-gate/1_overview.md) | Remove the legacy selective fields after 2026-12-08 | codex |
 | [Routines](./routines/1_overview.md) | — | claude |
 | [Scheduled Tasks](./scheduled-tasks/1_overview.md) | Consumer calendar and Schedule picker in orbit-office | claude |

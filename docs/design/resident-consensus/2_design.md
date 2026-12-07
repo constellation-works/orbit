@@ -245,7 +245,7 @@ As built, the floor includes `orbit.resident.grant` and the dashboard's `residen
 | To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
 | Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
 
-**Shadow.** With `shadow = true`, every held request still goes to the operator, and an available reader verdict is recorded beside it. A request with no recorded family appears in its own agreement bucket. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
+**Shadow.** With `shadow = true`, every held request still goes to the operator, and an available reader verdict is recorded beside it. A request with no recorded family appears in its own agreement bucket. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off. The switch is one setting, `consensus.shadow`, for the leader and quorum lists together.
 
 ## 12. Reach: four new rights
 
@@ -300,7 +300,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075], built), `config` ([ORB-32076], built) | Residents reach the delegated acts |
 | 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer crew, model or provider identity appears in a resident's consensus view |
 | 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
-| 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |
+| 6 | **Live** ([ORB-32078], built). `shadow = false`, which takes the leader and quorum lists live together | Requests that no longer reach the operator |
 | 7 | **Quorum,** shadow then live ([ORB-32079], built). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
 | 8 | **Dispute and election** ([ORB-32080], built) | Whether either is ever used |
 
