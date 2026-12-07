@@ -55,8 +55,7 @@ pub const RETIRED_ROUTINE_JOBS: &[(&str, &str)] = &[
     ),
     (
         "evolution_pass_pipeline",
-        "the weekly evolution pass was removed; resident checkpoints still feed the evolution \
-         ledger, and `orbit.evolution.add` records a proposal by hand",
+        "the weekly evolution pass and the evolution ledger were removed",
     ),
     (
         "ux_rules_pipeline",

@@ -3,7 +3,7 @@
 Contents:
 
 - [4. Escalate by class](#4-escalate-by-class)
-- [5. Record costs](#5-record-costs)
+- [5. Record refusals and capability failures](#5-record-refusals-and-capability-failures)
 - [6. Status line and warns](#6-status-line-and-warns)
 - [7. Checkpoint](#7-checkpoint)
 
@@ -59,12 +59,11 @@ To escalate, in this order:
    cap would refuse a new request. Do not file another human-crew task for
    that question.
 2. If this question has no recorded request id, read the latest checkpoint's
-   `costs[]` for kind `wait` and signature `open-request-cap` whose `what`
-   names a human-crew task id for this question. Retry the raise on that same
-   task. Do this on a wake whose brief and `requests[]` carry no decision
+   `actions[]` for an entry of kind `open-request-cap` whose `subject` names a
+   human-crew task id for this question. Retry the raise on that same task. Do this on a wake whose brief and `requests[]` carry no decision
    request id.
    - Do not file another human-crew task. If the cap still refuses,
-     carry that same cost on this cycle's one checkpoint. One retry of that raise per
+     carry that same entry on this cycle's one checkpoint. One retry of that raise per
      wake. An answer frees a slot. Until then the same question still dedupes,
      and a new question stays refused.
 3. Otherwise file one human-crew task related to the assignment. Discover the
@@ -75,7 +74,7 @@ To escalate, in this order:
    - When none is configured, or more
      than one exists and the mandate names none of them, do not guess, do not
      read a `human_crew` field from task show, and do not assign an agent crew.
-     Record that capability failure as in [Record costs](#5-record-costs) and
+     Record that capability failure as in [Record refusals and capability failures](#5-record-refusals-and-capability-failures) and
      continue the cycle; the one checkpoint still comes at the end. The next wake retries this discovery or records the same
      failure.
 4. Leave the machine-owned repair on its own crew. The human-crew task is a
@@ -107,14 +106,11 @@ To escalate, in this order:
    (5 open agent-raised requests per filer, 20 per workspace; the message
    says nothing was raised), nothing was written and no request id exists.
    Keep the filed task.
-   - Record a `costs[]` entry with kind `wait`, signature
-     `open-request-cap`, and `what` set to
-     `open-request cap refused the raise on <human task id>; no decision request id`,
-     plus `minutes`, `retries` and `slot_minutes` (use `0`, `1` and `0` when
-     this wake did nothing else).
-   - Copy that cost forward, with the same task id
-     in `what`, on every later checkpoint until a raise on that task returns an
-     id. The next wake uses step 2, including when no request id was recorded.
+   - Record an `actions[]` entry with kind `open-request-cap`, result
+     `refused` and `subject` set to the human-crew task id (no decision
+     request id exists).
+   - Copy that entry forward, with the same task id in `subject` and a new key,
+     on every later checkpoint until a raise on that task returns an id. The next wake uses step 2, including when no request id was recorded.
      Do not file a second human-crew task for the same question, and do not fold
      this question into a different open request.
 8. A raise whose message says the target is not assigned to a human crew
@@ -231,31 +227,21 @@ The decision request stays the answer surface. The operator answers it there,
 not in this comment. The comment and the checkpoint entry only index that id,
 so do not raise a second decision for the same question.
 
-## 5. Record costs
+## 5. Record refusals and capability failures
 
-Every workaround, manual step, retry or wait goes in the checkpoint's
-`costs[]`: what you did, what it cost (minutes, retries, slot minutes), what
-you wished existed, and a short kebab-case `signature` naming the gap when
-one fits. `kind` is only `workaround`, `manual_step`, `retry` or `wait`.
-There is no `capability` kind.
-
-A cycle with no costs records an empty list.
-Costs are how repeated pain becomes a proposal; a workaround you do not record is pain the system
-cannot see. Something that broke or contradicted an assumption is also
-friction (`orbit.friction` action `add`); a missing capability is a cost, not
-friction — one event can be both.
-
-Record a capability failure as kind `wait`. `what` is one line naming the
+Record a capability failure as an `actions[]` entry with kind
+`capability-failure` and result `failed`. `subject` is one line naming the
 failure and, for a named refusal, its code and message:
 `capability failure: no human crew configured`,
 `capability failure: ambiguous human crew`, or
 `capability failure: capability_denied; <message>`.
 
-The open-request cap is
-also kind `wait`, with signature `open-request-cap` and the human-crew task
-id in `what`, as in [Escalate by class](#4-escalate-by-class). Carry that
-cost forward until the raise on that task returns an id. Dropping it on a
-later checkpoint leaves the next wake with no request id and no task id.
+The open-request cap is an `actions[]` entry with kind `open-request-cap`,
+result `refused` and the human-crew task id as `subject`, as in
+[Escalate by class](#4-escalate-by-class). Carry that entry forward until the
+raise on that task returns an id. Dropping it on a later checkpoint leaves the
+next wake with no request id and no task id. Something that broke or
+contradicted an assumption is also friction (`orbit.friction` action `add`).
 
 ## 6. Status line and warns
 
@@ -320,7 +306,6 @@ record. Submit the complete checkpoint record:
   ledger key and result of every mutating action,
 - `decisions[]`,
 - `requests[]` still open or raised,
-- `costs[]`,
 - `notes` (at most 600
   characters: only what changed this cycle and what is next),
 - the next planned wake,
@@ -330,11 +315,11 @@ record. Submit the complete checkpoint record:
   - `progress` — work advanced.
   - `idle` — you woke and there was nothing to do.
   - `waiting` — only open requests remain. A refused raise, a warn with no
-    returned id, or an `open-request-cap` cost is not an open request, so none
+    returned id, or an `open-request-cap` entry is not an open request, so none
     of those alone is `waiting`.
   - `handoff` — exit criteria met or deadline passed: stop dispatching, write
     the assignment's execution summary (what was done, what is open, which
-    decisions are pending, which costs recurred), and checkpoint. Do not change
+    decisions are pending), and checkpoint. Do not change
     the assignment's status: your run owns it, so that write is refused. The
     finalize step moves it to `review` and no further cycle runs. An exit
     criterion that names this move is met by the `handoff` checkpoint. Closing a
@@ -343,8 +328,8 @@ record. Submit the complete checkpoint record:
 
 Keep standing state in structured fields such as `requests[]` and `decisions[]`,
 carrying it forward without retelling it in prose. Also carry forward every
-`open-request-cap` wait cost until that human-crew task's raise returns an id:
-the task id is in that cost's `what` when no request id exists.
+`open-request-cap` entry in `actions[]` until that human-crew task's raise
+returns an id: the task id is in its `subject` when no request id exists.
 
 Put operator asks in
 `requests[]` and a warn notice, never a "FOR DANIEL" paragraph in notes. Notes are the cycle's delta, not a recurring status report.
@@ -356,7 +341,7 @@ rights. A malformed record, stale cycle, or a second checkpoint for the same
 cycle is refused without writes. If you cannot checkpoint, the finalize step
 synthesizes an `incomplete` checkpoint from the ledger, so the next cycle
 recovers rather than repeats — but a synthesized checkpoint carries no
-decisions, costs or notes, so write your own whenever you can.
+decisions or notes, so write your own whenever you can.
 
 Exactly one checkpoint can be accepted per cycle. A `resident_record_invalid`
 refusal is a validation failure before any checkpoint write: correct the

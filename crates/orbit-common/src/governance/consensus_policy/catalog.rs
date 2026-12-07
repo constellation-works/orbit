@@ -18,8 +18,8 @@ use crate::governance::authorization::{
 };
 use crate::governance::operation::{Effect, OperationSpec};
 use crate::governance::{
-    agents, attention, auto_task, automation, codebase, decision, drain, evolution, experiment,
-    friction, notice, resident, search, task, workflow, workspace_claim,
+    agents, attention, auto_task, automation, codebase, decision, drain, experiment, friction,
+    notice, resident, search, task, workflow, workspace_claim,
 };
 
 /// Named inputs of builtin tools that have no registry spec.
@@ -116,7 +116,6 @@ fn registry_operations() -> Vec<SpecOperation> {
     from_specs(codebase::CODEBASE_OPERATIONS, &mut specs);
     from_specs(decision::DECISION_OPERATIONS, &mut specs);
     from_specs(drain::DRAIN_OPERATIONS, &mut specs);
-    from_specs(evolution::EVOLUTION_OPERATIONS, &mut specs);
     from_specs(experiment::EXPERIMENT_OPERATIONS, &mut specs);
     from_specs(friction::FRICTION_OPERATIONS, &mut specs);
     from_specs(notice::NOTICE_OPERATIONS, &mut specs);

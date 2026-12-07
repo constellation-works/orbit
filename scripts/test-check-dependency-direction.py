@@ -1623,14 +1623,14 @@ class RelativeImportTests(unittest.TestCase):
         }, rejected=False)
 
     def test_task_reaches_notice_only_through_its_port(self):
-        # [ORB-23017], [ORB-28427] notice, search and evolution
-        # sit in `app/` above `task`. Task reaches notice and evolution only
-        # through `app::port` and its own port traits.
+        # [ORB-23017], [ORB-28427] notice and search sit in `app/` above
+        # `task`. Task reaches notice only through `app::port` and its own
+        # port traits.
         self.check_rows([
             ("../app/task/resolves.rs", "use crate::app::notice::Probe;\n"),
             ("../app/task/probe.rs", "use crate::app::{\n    notice::Probe,\n};\n"),
             ("../app/task/probe_search.rs", "use crate::app::search::Probe;\n"),
-            ("../app/task/probe_evolution.rs", "use crate::app::{ /* note */ evolution::Probe };\n"),
+            ("../app/task/probe_agent.rs", "use crate::app::{ /* note */ agent::Probe };\n"),
             ("../app/task/probe/mod.rs", "use super::super::super::app::notice::Probe;\n"),
             ("../app/task/resolves.rs", "use super::super::super::app::notice::Probe;\n"),
             ("../app/task/alias.rs", "use crate::app as a;\nfn f() { a::notice::close(); }\n"),

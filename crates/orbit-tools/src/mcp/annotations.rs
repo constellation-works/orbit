@@ -40,8 +40,6 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         | "orbit.friction.tags"
         | "orbit.notice.list"
         | "orbit.notice.show"
-        | "orbit.evolution.list"
-        | "orbit.evolution.show"
         | "orbit.resident.digest"
         | "orbit.resident.list"
         | "orbit.resident.show"
@@ -60,7 +58,6 @@ fn builtin_annotations(canonical_name: &str) -> Option<McpToolAnnotations> {
         | "orbit.auto_task.mint"
         | "orbit.decision.raise"
         | "orbit.friction.add"
-        | "orbit.evolution.add"
         | "orbit.task.add" => A::additive(false),
 
         // Edits that set the fields given and touch nothing else.

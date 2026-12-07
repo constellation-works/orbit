@@ -1,11 +1,10 @@
-//! Durable record contracts (`OrbitEvent`, `Audit`, friction, notice, evolution, and crew discovery); imports `identity`, `telemetry`, and `workflow` within `orbit-types` only (I/O-free).
+//! Durable record contracts (`OrbitEvent`, `Audit`, friction, notice, and crew discovery);
+//! imports `identity`, `telemetry`, and `workflow` within `orbit-types` only (I/O-free).
 
 mod audit;
 mod crew_discovery;
 mod error;
 mod event;
-mod evolution;
-pub use evolution::*;
 mod friction;
 mod notice;
 

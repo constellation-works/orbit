@@ -81,7 +81,6 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
 | Read GitHub run logs or auth status, resident or distributed drain tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
 | Serve MCP or choose its toolsets | [`references/tool-surface-mcp-serve.md`](references/tool-surface-mcp-serve.md) |
-| Record and inspect repeated capability costs | [`references/tool-surface-evolution.md`](references/tool-surface-evolution.md) |
 | Read codebase risk analytics or path detail | [`references/tool-surface-codebase.md`](references/tool-surface-codebase.md) |
 | Handle task-pilot dependencies, retries or pilot warnings | [`references/tool-surface-pilot.md`](references/tool-surface-pilot.md) |
 | Raise or read a human decision request | [`references/tool-surface-decisions.md`](references/tool-surface-decisions.md) |

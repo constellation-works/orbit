@@ -74,12 +74,9 @@ const AGENT_TOOLS: [&str; 17] = [
     "orbit_workspace_list",
 ];
 
-const MANAGER_TOOLS: [&str; 24] = [
+const MANAGER_TOOLS: [&str; 21] = [
     "orbit_attention",
     "orbit_decision",
-    "orbit_evolution_add",
-    "orbit_evolution_list",
-    "orbit_evolution_show",
     "orbit_notice_close",
     "orbit_notice_list",
     "orbit_notice_post",
@@ -101,13 +98,10 @@ const MANAGER_TOOLS: [&str; 24] = [
     "orbit_workspace_list",
 ];
 
-const RESIDENT_TOOLS: [&str; 31] = [
+const RESIDENT_TOOLS: [&str; 28] = [
     "orbit_attention",
     "orbit_config_set",
     "orbit_decision",
-    "orbit_evolution_add",
-    "orbit_evolution_list",
-    "orbit_evolution_show",
     "orbit_friction",
     "orbit_notice_close",
     "orbit_notice_list",

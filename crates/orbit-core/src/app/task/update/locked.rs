@@ -25,10 +25,9 @@ use crate::app::task::transition::{
     ensure_status_change_not_run_owned, run_ownership_recovery_for_caller,
 };
 use crate::app::task::{
-    SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskEvolutionPort,
-    TaskRecordUpdateParams, TaskRecords, TaskResidentPort, TaskReviewPort, TaskRow,
-    TaskRunReadPort, TaskUpdateParams, assemble_task_attribution, build_task_comments,
-    describe_optional_field_value,
+    SYSTEM_ACTOR_LABEL, TaskAttributionInput, TaskAutomationPort, TaskRecordUpdateParams,
+    TaskRecords, TaskResidentPort, TaskReviewPort, TaskRow, TaskRunReadPort, TaskUpdateParams,
+    assemble_task_attribution, build_task_comments, describe_optional_field_value,
 };
 
 /// Apply an update, holding the task's write lock across the whole
@@ -734,8 +733,6 @@ pub(super) fn update_task_locked(
     )?;
     let mut updated = row.task.clone();
     let mut row = Some(row);
-
-    crate::app::port::TaskEvolution(rt).project_task_checkpoint_costs(&append_comments)?;
 
     if evidence_attached {
         // Evidence resume can change the task after the write. The

@@ -415,11 +415,6 @@
     "reason": "The archived crew-memory design documents the former memory_strata contract and the decision to retire it."
   },
   {
-    "identifier": "open_proposals",
-    "doc": "docs/design/resident-orchestrator/specs/evolution-ledger.md",
-    "reason": "The evolution ledger has its own open_proposals field."
-  },
-  {
     "identifier": "revisions",
     "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
     "reason": "The performance protocol records the two benchmark revisions in its evidence."
@@ -468,5 +463,55 @@
     "identifier": "net",
     "doc": "website/src/content/docs/how-to/dashboard.md",
     "reason": "Names the unrelated tailnet host `ts.net`, not the removed task flow report method."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "docs/config/15-validation.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "docs/config/README.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "website/src/content/docs/reference/config.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "evolution",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-retired-features.md",
+    "reason": "Names the retired resident.evolution.* config keys and the removed orbit evolution command, which still load and warn."
+  },
+  {
+    "identifier": "decline",
+    "doc": "crates/orbit-core/assets/skills/orbit/references/resident-cycle-act.md",
+    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
+  },
+  {
+    "identifier": "decline",
+    "doc": "plugin/skills/orbit/references/resident-cycle-act.md",
+    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
+  },
+  {
+    "identifier": "decline",
+    "doc": "docs/design/resident-consensus/2_design.md",
+    "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
   }
 ]

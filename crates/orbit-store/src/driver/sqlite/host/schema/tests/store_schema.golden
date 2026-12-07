@@ -622,3 +622,10 @@ v104 remove_application_consent
 - ["index","sqlite_autoindex_application_consents_1","application_consents",null]
 - ["table","application_consents","application_consents","CREATE TABLE application_consents (\n            consent_id TEXT PRIMARY KEY,\n            workspace_id TEXT NOT NULL,\n            consent_json TEXT NOT NULL,\n            fingerprint TEXT NOT NULL,\n            revoked INTEGER NOT NULL DEFAULT 0\n        )"]
 
+v105 remove_evolution
+- ["index","evolution_active_signature","evolution_records","CREATE UNIQUE INDEX evolution_active_signature ON evolution_records(workspace_id, signature) WHERE state <> 'resolved'"]
+- ["index","sqlite_autoindex_evolution_costs_1","evolution_costs",null]
+- ["index","sqlite_autoindex_evolution_records_1","evolution_records",null]
+- ["table","evolution_costs","evolution_costs","CREATE TABLE evolution_costs (\n        workspace_id TEXT NOT NULL, source_key TEXT NOT NULL, record_id TEXT,\n        event_json TEXT NOT NULL, PRIMARY KEY(workspace_id, source_key))"]
+- ["table","evolution_records","evolution_records","CREATE TABLE evolution_records (\n        id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, signature TEXT NOT NULL,\n        state TEXT NOT NULL, record_json TEXT NOT NULL)"]
+

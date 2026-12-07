@@ -35,7 +35,6 @@ pub const MUTATING_TOOLS: &[&str] = &[
     "orbit.drain.claim.bind",
     "orbit.drain.claim.effort",
     "orbit.drain.claim.settle",
-    "orbit.evolution.add",
     "orbit.experiment.abandon",
     "orbit.experiment.assign",
     "orbit.experiment.clone",

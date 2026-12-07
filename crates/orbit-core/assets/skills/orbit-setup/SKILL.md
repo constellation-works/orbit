@@ -41,7 +41,7 @@ Open a file only when its condition holds; each stands alone.
 | Completion holds; owner completion policy for distributed-drain handoffs (`review` versus automatic owner landing) | [configuration-completion](references/configuration-completion.md) |
 | Standing-drain keeper (`workflow.standing_drain.*`): what it submits, keys and ranges, enabling or disabling, verifying with `orbit doctor --check standing-drain` | [configuration-standing-drain](references/configuration-standing-drain.md) |
 | Configure or verify mid-run steering, rollout timing and limits | [configuration-mid-run-steering](references/configuration-mid-run-steering.md) |
-| The fixed bounds of fleet notices, the attention feed, the resident evolution ledger and the failing-job warning; host capability labels (`machine.labels`, `requires_labels`, placement waits) | [configuration-fleet](references/configuration-fleet.md) |
+| The fixed bounds of fleet notices, the attention feed, the failing-job warning; host capability labels (`machine.labels`, `requires_labels`, placement waits) | [configuration-fleet](references/configuration-fleet.md) |
 | Experiments: `[experiments]` settings, config overlays, lifecycle, shadow/live modes, readouts; crew comparison | [configuration-experiments](references/configuration-experiments.md) |
 | Executor image input: `spec.image_input`, `vision = false`, the canary and visual hold, `orbit agents vision-probe` | [configuration-image-input](references/configuration-image-input.md) |
 | Recovery settings: generated-file conflict recovery, prose-only validation, CI infrastructure reruns | [configuration-recovery](references/configuration-recovery.md) |

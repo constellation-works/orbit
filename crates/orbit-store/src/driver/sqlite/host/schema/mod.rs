@@ -962,6 +962,14 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Breaking,
         apply: application_consents::apply_remove_application_consent,
     },
+    // Retires the evolution ledger: the owner exported both tables to a dated
+    // archive first. Older binaries still query them.
+    Migration {
+        version: 105,
+        name: "remove_evolution",
+        compat: MigrationCompatibility::Breaking,
+        apply: evolution_records::apply_remove_evolution,
+    },
 ];
 
 #[cfg(test)]

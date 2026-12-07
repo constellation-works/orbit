@@ -9,7 +9,6 @@ pub(crate) mod codebase_fact;
 pub(crate) mod condition;
 pub(crate) mod consensus_lease;
 pub(crate) mod drain_intent;
-pub(crate) mod evolution;
 #[path = "executor_census.rs"]
 pub(crate) mod executor_census_record;
 pub(crate) mod executor_def;

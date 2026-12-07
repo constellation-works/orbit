@@ -255,10 +255,6 @@ const ROOT_ADVANCED: &[GroupedRow] = &[
         "List, show and answer human decision requests on held work",
     ),
     (
-        "evolution",
-        "Record and inspect capability gaps and their measured costs",
-    ),
-    (
         "experiment",
         "Define, run and conclude experiments over agent treatments",
     ),
