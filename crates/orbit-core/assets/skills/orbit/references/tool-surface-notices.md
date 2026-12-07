@@ -107,9 +107,18 @@ by id and limited once after the merge, with each unreachable owner named in
 `degraded`; `all: true` is the per-owner hop that aggregation issues.
 
 Each listed notice carries its kind, scope, title, body, author class, linked
-task, status, expiry, report count and effective status; the output is
-`{notices, degraded}`, so a shorter list never silently hides an unreachable
-owner, and the tool is read-only.
+task, status, expiry, report count and effective status. The output is
+`{notices, degraded, total, truncated}`:
+
+- `degraded` names each home that could not be read, so a shorter list never
+  silently hides an unreachable owner.
+- `total` counts the matching notices before `limit`. It is `null` while a
+  home is degraded, because the count is then unknown; `null` is not zero.
+- `truncated` is `true` when `limit` (1–200, default 50) left out matching
+  notices that were read. An unread home is reported by `degraded`, not by
+  `truncated`. Raise `limit` or narrow the filters to see the rest.
+
+The tool is read-only.
 
 With a workspace, `orbit.notice.list` returns
 that workspace's notices plus global notices homed elsewhere on its owner.

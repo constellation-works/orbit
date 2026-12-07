@@ -1903,7 +1903,7 @@
   },
   {
     "name": "orbit.notice.list",
-    "description": "List fleet notices, open ones unless status says otherwise. Output is {notices, degraded}; `degraded` names any owner that could not be read. Read-only. Scope and merge rules: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
+    "description": "List fleet notices, open unless status says otherwise. Output is {notices, degraded, total, truncated}: degraded names owners not read; total counts matches before limit, null while degraded, not zero; truncated: limit omitted matches. Read-only. See the orbit skill's tool-surface-notices.md.",
     "enabled": true,
     "active": true,
     "status": "active",
