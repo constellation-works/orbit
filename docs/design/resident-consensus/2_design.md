@@ -244,9 +244,9 @@ As built, the floor includes `orbit.resident.grant` and the dashboard's `residen
 | What waits | The decision queue: `to_operator` requests, each with the verdicts so far and one recommendation |
 | What was settled without them | `orbit resident digest`, one line per settlement: the list, the tags, the requester, each reader with its model family and `checked`, the term. Disputes are listed apart, under `consensus_disputes`, with the seat, the reason, whether the call had run and the list it moved to |
 | To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
-| Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
+| Whether peers judge as the operator would | `orbit consensus stats`: the share of recorded shadow observations that match the operator's answer, grouped by model-family bucket |
 
-**Shadow.** With `shadow = true`, every held request still goes to the operator, and an available reader verdict is recorded beside it. A request with no recorded family appears in its own agreement bucket. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off. The switch is one setting, `consensus.shadow`, for the leader and quorum lists together.
+**Shadow.** With `shadow = true`, every held request still goes to the operator, and available reader verdicts or quorum ballots are recorded beside it. For requests the operator answered, each recorded shadow leader verdict and each ballot on a shadow quorum route is one observation. Each observation is assigned to the same, different or unknown model-family bucket according to its `same_family` value: true, false or absent, respectively. The figures report matched observations over total observations in each bucket; a request with no recorded verdict or ballot contributes none. Nothing a peer says settles anything. The agreement figures are evidence for turning shadow off. The switch is one setting, `consensus.shadow`, for the leader and quorum lists together.
 
 ## 12. Reach: four new rights
 
