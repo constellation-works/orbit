@@ -248,6 +248,7 @@ impl GenerationGuard {
             participant.digest,
             Some((participant.identity, access)),
             Some(participant),
+            None,
         )
     }
 
@@ -262,6 +263,7 @@ impl GenerationGuard {
         bound: Duration,
         reason: &str,
     ) -> Result<Self, OrbitError> {
+        let valid_root = validated_generation_root(root)?;
         let requested_at = Utc::now();
         let deadline = Instant::now() + bound.min(MAX_QUIESCE_TIMEOUT);
         let switch = PendingSwitch {
@@ -299,9 +301,9 @@ impl GenerationGuard {
             };
             if let Some(held) = held {
                 if FileExt::try_lock_exclusive(&generation.file).is_ok() {
-                    let pinned = GenerationUpdate {
+                    return GenerationUpdate {
                         bound,
-                        root: validated_generation_root(root)?,
+                        root: valid_root,
                         generation,
                         admission: held,
                     }
@@ -309,9 +311,8 @@ impl GenerationGuard {
                         participant.digest,
                         Some((participant.identity, Access::Write)),
                         Some(participant),
+                        Some(claim),
                     );
-                    drop(claim);
-                    return pinned;
                 }
                 if Instant::now() >= deadline {
                     let blockers = registry::live_participants(root, None, true);

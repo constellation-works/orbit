@@ -1268,3 +1268,178 @@ fn read_only_participation_on_read_only_authority_directory_succeeds() {
     .expect("read-only participant still joins empty read-only authority");
     drop(reader_after_exit);
 }
+
+#[test]
+fn clock_hold_json_escaped_refusal_stays_within_1024_bytes_and_round_trips() {
+    use orbit_common::fs::generation::{
+        clock_generation_hold, finish_clock_generation_hold, record_clock_generation_hold,
+        record_clock_upgrade_refusal,
+    };
+
+    let temp = tempfile::tempdir().expect("authority");
+    let root = temp.path();
+    let clock_digest = digest(42);
+    let hold_path = root.join(".generation-clock-hold.json");
+
+    let payloads = [
+        "\"".repeat(700),
+        "\\\n\r\t\x00".repeat(200),
+        // Shorter than raw REFUSAL_MAX_BYTES (640) yet 2400 bytes once JSON-escaped.
+        "\x00".repeat(400),
+        "🦀\\\"\x07\n".repeat(150),
+    ];
+
+    for (index, payload) in payloads.iter().enumerate() {
+        let recorded = record_clock_upgrade_refusal(
+            root,
+            &clock_digest,
+            Utc::now(),
+            &OrbitError::Execution(payload.clone()),
+        )
+        .expect("record escaped refusal");
+        let on_disk_len = std::fs::metadata(&hold_path)
+            .expect("clock hold file exists")
+            .len();
+        assert!(
+            on_disk_len <= 1024,
+            "payload {index} serialized to {on_disk_len} bytes (> 1024)"
+        );
+        let decoded = clock_generation_hold(root)
+            .expect("decode clock hold")
+            .expect("clock hold present");
+        assert_eq!(decoded, recorded);
+        assert_eq!(decoded.refused_ticks, (index + 1) as u64);
+        assert!(
+            decoded
+                .refusal
+                .as_deref()
+                .is_some_and(|text| text.ends_with('…')),
+            "expected truncated refusal ending with ellipsis: {:?}",
+            decoded.refusal
+        );
+    }
+
+    record_clock_generation_hold(root, &clock_digest, Utc::now())
+        .expect("subsequent hold tick succeeds");
+    let decoded = clock_generation_hold(root)
+        .expect("decode after hold")
+        .expect("hold present");
+    assert_eq!(decoded.refused_ticks, (payloads.len() + 1) as u64);
+    assert!(decoded.refusal.is_none());
+
+    let summary = finish_clock_generation_hold(root, &clock_digest, Utc::now())
+        .expect("finish clock hold")
+        .expect("summary emitted");
+    assert!(
+        summary.contains(&format!("refused_ticks={}", payloads.len() + 1)),
+        "{summary}"
+    );
+    assert!(
+        clock_generation_hold(root)
+            .expect("decode after finish")
+            .is_none()
+    );
+
+    // An unexpectedly long digest + escaped refusal must still fit within 1024 bytes.
+    let long_digest = "d".repeat(950);
+    let recorded = record_clock_upgrade_refusal(
+        root,
+        &long_digest,
+        Utc::now(),
+        &OrbitError::Execution("\"".repeat(200)),
+    )
+    .expect("record long digest hold");
+    let on_disk_len = std::fs::metadata(&hold_path)
+        .expect("clock hold file exists")
+        .len();
+    assert!(on_disk_len <= 1024, "long digest hold took {on_disk_len} bytes");
+    let decoded = clock_generation_hold(root)
+        .expect("decode long digest hold")
+        .expect("hold present");
+    assert_eq!(decoded, recorded);
+}
+
+#[test]
+fn quiesce_clears_pending_switch_before_admission_reopens() {
+    let root = tempfile::tempdir().expect("authority");
+    let root = root.path().to_path_buf();
+    let old = identity(10, 0);
+    let newer = identity(12, 12);
+    let live = join(
+        &root,
+        &digest(10),
+        &old,
+        ParticipantRole::McpServe,
+        Access::Write,
+    )
+    .expect("v10 writer holds the authority");
+
+    let upgrader = std::thread::spawn({
+        let root = root.clone();
+        let newer = newer.clone();
+        move || {
+            join_within(
+                &root,
+                &digest(12),
+                &newer,
+                Access::Write,
+                Duration::from_secs(30),
+                || Ok(10),
+            )
+            .map_err(|error| error.to_string())
+        }
+    });
+    let waiting = Instant::now();
+    while pending_switch(&root).is_none() {
+        assert!(
+            waiting.elapsed() < Duration::from_secs(10),
+            "the breaking writer records a pending switch"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let target_waiter = std::thread::spawn({
+        let root = root.clone();
+        let newer = newer.clone();
+        move || {
+            join_within(
+                &root,
+                &digest(12),
+                &newer,
+                Access::ReadOnly,
+                Duration::from_secs(30),
+                || Ok(10),
+            )
+            .map_err(|error| error.to_string())
+        }
+    });
+
+    drop(live);
+    let upgraded = upgrader
+        .join()
+        .expect("upgrader thread")
+        .expect("upgrader takes over once live yields");
+    let waited = target_waiter
+        .join()
+        .expect("target waiter thread")
+        .expect("target waiter joins without seeing a stale pending switch");
+    assert!(pending_switch(&root).is_none());
+
+    let nested_digest = digest(12);
+    let nested = GenerationGuard::join(
+        &root,
+        &Participant {
+            digest: &nested_digest,
+            identity: &newer,
+            role: ParticipantRole::Command,
+            access: Access::Write,
+            handover: None,
+            in_activity: true,
+        },
+        Duration::ZERO,
+        || Ok(10),
+    )
+    .expect("in_activity command is admitted immediately after quiesce");
+
+    drop((nested, waited, upgraded));
+}

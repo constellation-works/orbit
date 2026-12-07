@@ -443,12 +443,13 @@ fn temp_path_for(target_path: &Path) -> PathBuf {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("orbit");
+    let pid = std::process::id();
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let counter = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temp_name = format!(".{file_name}.{nanos}.{counter}.tmp");
+    let temp_name = format!(".{file_name}.{pid}.{nanos}.{counter}.tmp");
     target_path.with_file_name(temp_name)
 }
 
