@@ -92,8 +92,10 @@ names, declare each such document with `file:`. Live documents are `docs/`
 `docs/agents/records/rca/` and `docs/standards/` excepted), `website/src/content`,
 the shipped skills under `crates/orbit-core/assets/skills/` and their mirror
 `plugin/skills/`, `ARCHITECTURE.md`, and each crate's `AGENTS.md` and `CLAUDE.md`.
-Find the mentions with `rg -n -F '`<name>`' docs website/src/content ARCHITECTURE.md
-crates/orbit-core/assets/skills plugin/skills` and `rg -n -F '`<name>`'
+Find candidate mentions by searching for the identifier text itself, without
+requiring it to be the whole code span. Review each result against the live-
+document set above. Use `rg -n -F '<name>' docs website/src/content ARCHITECTURE.md
+crates/orbit-core/assets/skills plugin/skills` and `rg -n -F '<name>'
 crates/*/AGENTS.md crates/*/CLAUDE.md`.
 
 Declare `scripts/removed-code-identifiers-allowlist.json` with `file:` when a
