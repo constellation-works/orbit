@@ -631,6 +631,30 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
     }
 }
 
+#[test]
+fn recheck_blocked_help_has_accurate_about_text() {
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    fs::create_dir_all(&home).expect("fixture home");
+    fs::create_dir_all(&work).expect("fixture work");
+
+    let help = read_help_with_flag(&["task", "recheck-blocked"], "--help", &home, &work);
+    let about = help.lines().next().expect("recheck-blocked about text");
+    assert!(
+        about.starts_with("Re-check tasks blocked by a missing provider launcher"),
+        "unexpected about text: {about:?}"
+    );
+    assert!(
+        !help.contains("filed-vs-closed rates"),
+        "help contains stale Flow description: {help}"
+    );
+    assert!(
+        !help.contains("backlog is draining"),
+        "help contains stale Flow description: {help}"
+    );
+}
+
 fn read_help_with_flag(args: &[&str], flag: &str, home: &Path, work: &Path) -> String {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
