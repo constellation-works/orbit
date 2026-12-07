@@ -825,7 +825,11 @@ fn write_outcome(
     let new_value = match keys.first() {
         Some(key) if keys.len() == 1 => effective.value_for(key).unwrap_or(JsonValue::Null),
         Some(key) => {
-            let name = key.split('.').nth(1).unwrap_or_default();
+            let name = key
+                .strip_prefix("crews.")
+                .and_then(|rest| rest.rsplit_once('.'))
+                .map(|(name, _)| name)
+                .unwrap_or_default();
             crew_rows(runtime, values)
                 .into_iter()
                 .find(|crew| crew["name"] == json!(name))

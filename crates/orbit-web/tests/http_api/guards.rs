@@ -1390,3 +1390,149 @@ fn trusted_host_admits_only_a_listed_tailscale_login_and_its_https_origin() {
         },
     );
 }
+
+#[test]
+fn dotted_crews_are_editable_and_deletable_without_affecting_same_prefix_crews() {
+    isolated(
+        "guards::dotted_crews_are_editable_and_deletable_without_affecting_same_prefix_crews",
+        || {
+            let fixture = Fixture::new();
+            let global_path = fixture.global.join("config.toml");
+            let workspace_path = fixture.work.join("config.toml");
+
+            let base_global = std::fs::read_to_string(&global_path).unwrap();
+            std::fs::write(
+                &global_path,
+                format!(
+                    "{base_global}\n\
+                     [workflow]\ndefault_crew = \"gpt-5.2.alt\"\n\
+                     [crews.\"gpt-5.2\"]\nprovider = \"codex\"\nmodel = \"gpt-5.2\"\n\
+                     [crews.\"gpt-5.2.alt\"]\nprovider = \"claude\"\nmodel = \"gpt-5.2.alt\"\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                &workspace_path,
+                concat!(
+                    "[workflow]\ndefault_crew = \"gpt-5.4\"\n\n",
+                    "[crews.\"gpt-5\"]\nprovider = \"codex\"\nmodel = \"gpt-5\"\n\n",
+                    "[crews.\"gpt-5.3\"]\nprovider = \"codex\"\nmodel = \"gpt-5.3\"\n\n",
+                    "[crews.\"gpt-5.3.beta\"]\nprovider = \"claude\"\nmodel = \"gpt-5.3.beta\"\n\n",
+                    "[crews.\"gpt-5.4\"]\nprovider = \"claude\"\nmodel = \"gpt-5.4\"\n",
+                ),
+            )
+            .unwrap();
+            let server = fixture.server(true);
+
+            // Edit an existing quoted dotted crew via PUT /api/config/crews/:name.
+            let edited = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/crews/gpt-5.3?workspace=ws_http_fixture",
+                json!({
+                    "scope": "workspace",
+                    "fields": {
+                        "provider": "codex",
+                        "model": "gpt-5.3-codex",
+                        "effort": "high",
+                        "description": "Updated dotted crew"
+                    }
+                }),
+            ));
+            assert_eq!(edited["key"], "crews.gpt-5.3");
+            assert_eq!(edited["new_value"]["name"], "gpt-5.3");
+            assert_eq!(edited["new_value"]["model"], "gpt-5.3-codex");
+            assert_eq!(edited["new_value"]["effort"], "high");
+
+            // Also edit and unset a single field on the dotted crew via /api/config/keys/:key.
+            let keyed_put = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/keys/crews.gpt-5.3.description?workspace=ws_http_fixture",
+                json!({"value": "Key-edited dotted crew", "scope": "workspace"}),
+            ));
+            assert_eq!(keyed_put["new_value"], "Key-edited dotted crew");
+            let keyed_del = super::support::json_ok(server.send(
+                "DELETE",
+                "/api/config/keys/crews.gpt-5.3.effort?scope=workspace&workspace=ws_http_fixture",
+                json!({}),
+            ));
+            assert_eq!(keyed_del["old_value"], "high");
+            assert_eq!(keyed_del["new_value"], Value::Null);
+
+            let effective = super::support::json_ok(
+                server.get("/api/config/effective?workspace=ws_http_fixture"),
+            );
+            let crews = effective["crews"].as_array().unwrap();
+            let find_crew = |name: &str| {
+                crews
+                    .iter()
+                    .find(|crew| crew["name"] == name)
+                    .unwrap_or_else(|| panic!("missing {name}: {effective}"))
+            };
+            assert_eq!(find_crew("gpt-5.3")["model"], "gpt-5.3-codex");
+            assert_eq!(
+                find_crew("gpt-5.3")["description"],
+                "Key-edited dotted crew"
+            );
+            assert_eq!(find_crew("gpt-5.3")["effort"], Value::Null);
+            assert_eq!(find_crew("gpt-5")["model"], "gpt-5");
+            assert_eq!(find_crew("gpt-5.3.beta")["model"], "gpt-5.3.beta");
+            assert_eq!(find_crew("gpt-5.3.beta")["provider"], "claude");
+            assert_eq!(find_crew("gpt-5.4")["model"], "gpt-5.4");
+
+            // Deleting a referenced dotted crew is refused and preserves it.
+            let refused = server.send(
+                "DELETE",
+                "/api/config/crews/gpt-5.4?scope=workspace&workspace=ws_http_fixture",
+                json!({}),
+            );
+            assert_eq!(refused.status().as_u16(), 400);
+
+            // Deleting an unreferenced dotted crew removes only that crew and leaves
+            // same-prefix crews intact.
+            super::support::json_ok(server.send(
+                "DELETE",
+                "/api/config/crews/gpt-5.3?scope=workspace&workspace=ws_http_fixture",
+                json!({}),
+            ));
+
+            // Global owning layer: edit and delete a global dotted crew while its
+            // same-prefix sibling keeps its original config.
+            let global_edited = super::support::json_ok(server.send(
+                "PUT",
+                "/api/config/crews/gpt-5.2?workspace=ws_http_fixture",
+                json!({
+                    "scope": "global",
+                    "fields": {
+                        "provider": "codex",
+                        "model": "gpt-5.2-updated"
+                    }
+                }),
+            ));
+            assert_eq!(global_edited["new_value"]["model"], "gpt-5.2-updated");
+            super::support::json_ok(server.send(
+                "DELETE",
+                "/api/config/crews/gpt-5.2?scope=global&workspace=ws_http_fixture",
+                json!({}),
+            ));
+
+            let after = super::support::json_ok(
+                server.get("/api/config/effective?workspace=ws_http_fixture"),
+            );
+            let after_crews = after["crews"].as_array().unwrap();
+            assert!(!after_crews.iter().any(|crew| crew["name"] == "gpt-5.3"));
+            assert!(!after_crews.iter().any(|crew| crew["name"] == "gpt-5.2"));
+            let find_after = |name: &str| {
+                after_crews
+                    .iter()
+                    .find(|crew| crew["name"] == name)
+                    .unwrap_or_else(|| panic!("missing {name}: {after}"))
+            };
+            assert_eq!(find_after("gpt-5")["model"], "gpt-5");
+            assert_eq!(find_after("gpt-5.3.beta")["model"], "gpt-5.3.beta");
+            assert_eq!(find_after("gpt-5.3.beta")["provider"], "claude");
+            assert_eq!(find_after("gpt-5.4")["model"], "gpt-5.4");
+            assert_eq!(find_after("gpt-5.2.alt")["model"], "gpt-5.2.alt");
+            assert_eq!(find_after("gpt-5.2.alt")["provider"], "claude");
+        },
+    );
+}

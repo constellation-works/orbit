@@ -16,7 +16,7 @@ impl ConfigStore {
     /// Check if `key` is explicitly defined in this store's TOML document.
     pub fn is_key_set(&self, key: &str) -> bool {
         let mut item: &toml_edit::Item = self.doc.as_item();
-        for segment in key.split('.') {
+        for segment in config_key_segments(key) {
             let Some(table) = item.as_table_like() else {
                 return false;
             };
@@ -40,7 +40,7 @@ impl ConfigStore {
         }
         self.set_value(key, raw_value)?;
         let mut item = self.doc.as_item_mut();
-        for segment in key.split('.') {
+        for segment in config_key_segments(key) {
             item = item.get_mut(segment).ok_or_else(|| {
                 OrbitError::InvalidInput(format!("seeded config key '{key}' is missing"))
             })?;
@@ -160,7 +160,8 @@ impl ConfigStore {
     /// owners use this method so their edits preserve comments and share
     /// [`Self::save`]'s atomic persistence.
     pub fn set_document_value(&mut self, key: &str, raw_value: &str) -> Result<(), OrbitError> {
-        if key.split('.').any(str::is_empty) {
+        let segments = config_key_segments(key);
+        if segments.iter().any(|segment| segment.is_empty()) {
             return Err(OrbitError::InvalidInput(
                 "config key must contain non-empty dot-separated segments".to_string(),
             ));
@@ -179,7 +180,6 @@ impl ConfigStore {
                  echo dedupe and forecast-accuracy per-drain limiter shares require 30 days of run state"
             )));
         }
-        let segments: Vec<&str> = key.split('.').collect();
         // The non-empty segment check above makes `split_last` always `Some`;
         // still handle it as an error rather than `expect()` because this is
         // reachable from user input, not a purely local invariant.
@@ -276,19 +276,14 @@ impl ConfigStore {
                 "crew config keys require a non-empty crew name".to_string(),
             ));
         }
-        if trimmed.contains('.') {
-            return Err(OrbitError::InvalidInput(format!(
-                "crew name '{trimmed}' must not contain '.'"
-            )));
-        }
         crate::crew_pools::reject_unpoolable_crew_name(trimmed, "crew config keys")?;
-        Ok(self.remove_path(&format!("crews.{trimmed}")))
+        Ok(self.remove_segments(&["crews", trimmed]))
     }
 
     /// Drop one dotted path from the document, if every segment along it is a
     /// table and the leaf exists.
     fn remove_path(&mut self, key: &str) -> bool {
-        let segments: Vec<&str> = key.split('.').collect();
+        let segments = config_key_segments(key);
         self.remove_segments(&segments)
     }
 
@@ -305,6 +300,13 @@ impl ConfigStore {
         }
         table.remove(last).is_some()
     }
+}
+
+fn config_key_segments(key: &str) -> Vec<&str> {
+    if let Ok(Some(crew)) = registry::parse_crew_field_key(key) {
+        return vec!["crews", crew.name, crew.field];
+    }
+    key.split('.').collect()
 }
 
 /// Parse `raw` as a TOML literal (bool/int/float/array/inline-table/etc),

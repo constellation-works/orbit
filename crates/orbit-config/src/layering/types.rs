@@ -193,15 +193,13 @@ impl EffectiveConfig {
                 return Some(serde_json::Value::Null);
             }
         }
-        if let Ok(Some(parsed)) = crate::registry::parse_crew_field_key(key) {
-            let prefix = format!("crews.{}.", parsed.name);
-            if self
-                .values
-                .iter()
-                .any(|entry| entry.key.starts_with(&prefix))
-            {
-                return Some(serde_json::Value::Null);
-            }
+        if let Ok(Some(parsed)) = crate::registry::parse_crew_field_key(key)
+            && self.values.iter().any(|entry| {
+                crate::registry::parse_crew_field_key(&entry.key)
+                    .is_ok_and(|entry_crew| entry_crew.is_some_and(|crew| crew.name == parsed.name))
+            })
+        {
+            return Some(serde_json::Value::Null);
         }
         None
     }
