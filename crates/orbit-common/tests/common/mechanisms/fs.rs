@@ -229,6 +229,116 @@ fn missing_tail_parent_dirs_are_applied_not_dropped_when_resolving_physical_path
 
 #[cfg(unix)]
 #[test]
+fn symlinks_after_cancelled_missing_parent_are_resolved_and_bounded() {
+    use orbit_common::OrbitError;
+    use orbit_common::fs::physical::{canonicalize_existing_prefix, resolve_symlinks};
+
+    let temp = TempDir::new().expect("tempdir");
+    let base = temp.path().canonicalize().expect("canonical base");
+    let workspace = base.join("workspace");
+    let outside = base.join("outside");
+    std::fs::create_dir(&workspace).expect("workspace");
+    std::fs::create_dir(&outside).expect("outside");
+    let secret = outside.join("secret");
+    std::fs::write(&secret, b"top-secret").expect("outside secret");
+
+    // Directory symlink reached after cancelling `nonexistent/..`.
+    let dir_link = workspace.join("link");
+    std::os::unix::fs::symlink(&outside, &dir_link).expect("directory symlink");
+    let via_dir_link = workspace.join("nonexistent/../link/secret");
+    assert_eq!(
+        resolve_symlinks(&via_dir_link).expect("resolve through dir symlink"),
+        secret,
+        "resolve_symlinks must resolve a directory symlink after missing/.. cancellation"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_dir_link),
+        secret,
+        "canonicalize_existing_prefix must resolve a directory symlink after missing/.. cancellation"
+    );
+
+    // Dangling symlink reached after cancelling `missing_dir/..`.
+    let dangling_target = outside.join("not_yet_created");
+    let dangling_link = workspace.join("dangling");
+    std::os::unix::fs::symlink(&dangling_target, &dangling_link).expect("dangling symlink");
+    let via_dangling = workspace.join("missing_dir/../dangling/secret");
+    let expected_dangling = dangling_target.join("secret");
+    assert_eq!(
+        resolve_symlinks(&via_dangling).expect("resolve through dangling symlink"),
+        expected_dangling,
+        "resolve_symlinks must resolve a dangling symlink after missing/.. cancellation"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_dangling),
+        expected_dangling,
+        "canonicalize_existing_prefix must resolve a dangling symlink after missing/.. cancellation"
+    );
+
+    // Multi-hop symlink chain with an intermediate cancelled `missing/..`.
+    let hop_two = workspace.join("hop_two");
+    let hop_one = workspace.join("hop_one");
+    std::os::unix::fs::symlink(&outside, &hop_two).expect("hop two symlink");
+    std::os::unix::fs::symlink("missing_inner/../hop_two", &hop_one).expect("hop one symlink");
+    let via_chain = workspace.join("nonexistent/../hop_one/secret");
+    assert_eq!(
+        resolve_symlinks(&via_chain).expect("resolve multi-hop chain"),
+        secret,
+        "resolve_symlinks must follow multi-hop symlink chains after missing/.. cancellation"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_chain),
+        secret,
+        "canonicalize_existing_prefix must follow multi-hop symlink chains after missing/.. cancellation"
+    );
+
+    // Symlink cycle reached after cancelling `nonexistent/..` stays bounded.
+    let loop_one = workspace.join("loop_one");
+    let loop_two = workspace.join("loop_two");
+    std::os::unix::fs::symlink(&loop_two, &loop_one).expect("loop one");
+    std::os::unix::fs::symlink(&loop_one, &loop_two).expect("loop two");
+    let via_cycle = workspace.join("nonexistent/../loop_one/secret");
+    let error = resolve_symlinks(&via_cycle).expect_err("symlink cycle must fail closed");
+    assert!(
+        matches!(
+            error,
+            OrbitError::InvalidInput(ref message)
+                if message.contains("too many levels of symbolic links")
+        ),
+        "expected symlink-depth refusal, got {error:?}"
+    );
+    assert_eq!(
+        canonicalize_existing_prefix(&via_cycle),
+        via_cycle,
+        "canonicalize_existing_prefix must fall back on symlink-depth exhaustion"
+    );
+}
+
+#[test]
+fn resolve_symlinks_anchors_relative_paths_with_missing_first_component() {
+    use orbit_common::fs::physical::resolve_symlinks;
+    use std::path::Path;
+
+    let cwd = std::env::current_dir()
+        .expect("current_dir")
+        .canonicalize()
+        .expect("canonical current_dir");
+    let relative = Path::new("orbit_missing_first_component_probe/file");
+    assert!(
+        !cwd.join("orbit_missing_first_component_probe").exists(),
+        "probe directory must not exist"
+    );
+    assert_eq!(
+        resolve_symlinks(relative).expect("relative missing path resolves against cwd"),
+        cwd.join(relative)
+    );
+    assert!(
+        resolve_symlinks(Path::new("")).is_err(),
+        "empty path must still fail closed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn authority_root_is_stable_across_creating_a_missing_root_under_a_symlinked_ancestor() {
     use orbit_common::fs::generation::authority_root;
 
