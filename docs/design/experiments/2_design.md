@@ -103,8 +103,7 @@ historical explorer uptake fields remain readable for concluded experiments.
    Already admitted owner runs, same-task children and owner-issued follower receipts retain
    their captured treatment for supported surfaces (instructions, skills, tools, crew)
    on resume, even after conclusion. Allowlisted config values remain stored in the
-   capture for compatibility but have no per-run effect. Historical crew-memory captures
-   remain stored but are no longer delivered.
+   capture for compatibility but have no per-run effect.
    [ORB-21202] implemented this admission-authority change.
 4. **One experiment per surface per task.** A task can be in several experiments only when
    their overlays touch disjoint surfaces. A later experiment that conflicts records the task
