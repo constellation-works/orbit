@@ -8,6 +8,7 @@ mod test_support {
 
     thread_local! {
         static WITHDRAWAL_HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        static PREFLIGHT_HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     }
 
     static ELECTION_ARRIVAL_SIGNAL: Mutex<Option<(PathBuf, mpsc::Sender<()>)>> = Mutex::new(None);
@@ -30,9 +31,33 @@ mod test_support {
         operation()
     }
 
-    #[doc(hidden)]
-    pub fn notify_operator_naming_withdrawal() {
+    pub(in crate::app::resident) fn notify_operator_naming_withdrawal() {
         let hook = WITHDRAWAL_HOOK.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// Run `operation` with `hook` invoked once on this thread right after
+    /// operator leader naming resolves the seat's live shift without a lock
+    /// and before it locks that shift and the open elections' tasks.
+    pub fn with_operator_naming_preflight_checkpoint<T>(
+        hook: impl FnOnce() + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                PREFLIGHT_HOOK.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        PREFLIGHT_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let _clear = Clear;
+        operation()
+    }
+
+    pub(in crate::app::resident) fn notify_operator_naming_preflight() {
+        let hook = PREFLIGHT_HOOK.with(|slot| slot.borrow_mut().take());
         if let Some(hook) = hook {
             hook();
         }
@@ -85,7 +110,7 @@ use crate::OrbitRuntime;
 pub(in crate::app::resident) use test_support::notify_election_open_arrival;
 #[cfg(feature = "test-support")]
 pub use test_support::{
-    notify_operator_naming_withdrawal, with_election_open_arrival_signal,
+    with_election_open_arrival_signal, with_operator_naming_preflight_checkpoint,
     with_operator_naming_withdrawal_checkpoint,
 };
 
@@ -160,31 +185,60 @@ impl ConsensusLeader<'_> {
         })
     }
 
-    /// Refuse a seat the operator cannot name, before anything else changes.
-    pub(crate) fn ensure_nameable(&self, seat: &str, now: DateTime<Utc>) -> Result<(), OrbitError> {
-        self.nameable(seat, now).map(drop)
-    }
-
-    pub(crate) fn name(
-        &self,
-        seat: &str,
-        now: DateTime<Utc>,
-    ) -> Result<ConsensusLease, OrbitError> {
+    /// Name `seat` the leader for the operator, ending every open election.
+    ///
+    /// Under the naming fence, so no election opens meanwhile, it resolves
+    /// the seat's live shift and the task owning each open election, then
+    /// write-locks all of those tasks in ascending task-id order (the order
+    /// a ballot takes them in) before the term lock. Under those locks it
+    /// rechecks that the shift is active and can still hold a lease against
+    /// the locked mandate and clock; only then does it withdraw the open
+    /// elections and commit the lease. A shift stopped, paused, taken over
+    /// or past its deadline before the locks refuses with every election
+    /// and the lease as they were.
+    pub(crate) fn name(&self, seat: &str, actor: &str) -> Result<ConsensusLease, OrbitError> {
         self.with_naming(|| {
-            let (rt, seat, live) = self.nameable(seat, now)?;
-            crate::app::task::with_task_write_locked(&rt, &live.task_id, || {
+            let (rt, seat, live) = self.nameable(seat, Utc::now())?;
+            #[cfg(feature = "test-support")]
+            test_support::notify_operator_naming_preflight();
+            let elections = super::ConsensusReader(self.0).open_elections()?;
+            let locks = TaskLocks(
+                elections
+                    .iter()
+                    .map(|election| (&election.owner, election.task_id.as_str()))
+                    .chain([(&rt, live.task_id.as_str())])
+                    .collect(),
+            )
+            .ordered();
+            locks.hold(0, &mut || {
+                let now = Utc::now();
                 let task = crate::app::task::get_task(&rt, &live.task_id)?;
                 let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
-                if super::read::resident_view(&rt, task, &history)?.state().0
-                    != ResidentMandateState::Active
-                {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "seat `{}` has no active shift",
-                        seat.seat
-                    )));
+                let view = super::read::resident_view(&rt, task, &history)?;
+                let mandate = match &view.mandate {
+                    Ok(mandate)
+                        if view.state().0 == ResidentMandateState::Active
+                            && lease_expiry(mandate, now) > now =>
+                    {
+                        mandate
+                    }
+                    _ => {
+                        return Err(OrbitError::InvalidInput(format!(
+                            "seat `{}` has no active shift",
+                            seat.seat
+                        )));
+                    }
+                };
+                // A deciding ballot cannot install a winner after this: the
+                // election is withdrawn and the lease written next carries a
+                // new term.
+                for election in &elections {
+                    election.withdraw(actor)?;
                 }
+                #[cfg(feature = "test-support")]
+                test_support::notify_operator_naming_withdrawal();
                 ConsensusLeader(&rt)
-                    .acquire(&seat.seat, &live.task_id, &live.mandate, now, true)?
+                    .acquire(&seat.seat, &live.task_id, mandate, now, true)?
                     .ok_or_else(|| {
                         OrbitError::InvalidInput(format!(
                             "seat `{}` has no active shift",
@@ -387,6 +441,37 @@ impl ConsensusLeader<'_> {
         };
         commit_lease(&store, before.as_ref(), &after)?;
         Ok(Some(after))
+    }
+}
+
+/// Task write locks taken together: in ascending task-id order, the order a
+/// ballot takes its two task locks in, and before the term lock.
+struct TaskLocks<'a>(Vec<(&'a OrbitRuntime, &'a str)>);
+
+impl TaskLocks<'_> {
+    /// Run `op` holding every lock from index `from` on, outermost first.
+    fn hold<T>(
+        &self,
+        from: usize,
+        op: &mut dyn FnMut() -> Result<T, OrbitError>,
+    ) -> Result<T, OrbitError> {
+        match self.0.get(from) {
+            None => op(),
+            Some((rt, task_id)) => {
+                crate::app::task::with_task_write_locked(rt, task_id, || self.hold(from + 1, op))
+            }
+        }
+    }
+
+    /// Sort the locks into their order, each task once.
+    fn ordered(self) -> Self {
+        let mut locks = self.0;
+        locks.sort_by(|a, b| {
+            a.1.cmp(b.1)
+                .then_with(|| a.0.data_root_path().cmp(b.0.data_root_path()))
+        });
+        locks.dedup_by(|a, b| a.1 == b.1 && a.0.data_root_path() == b.0.data_root_path());
+        Self(locks)
     }
 }
 

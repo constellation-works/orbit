@@ -1306,3 +1306,176 @@ fn operator_naming_fences_elections_opened_during_naming() {
     assert!(elected_lease.elected());
     assert!(elected_lease.term > named_resting.term);
 }
+
+#[test]
+fn operator_naming_keeps_elections_when_the_shift_lapses_before_commit() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_dispute::operator_naming_keeps_elections_when_the_shift_lapses_before_commit",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let home_seat = fx.runtime.workspace_label();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nother = \"sol\"\nswing = \"sol\"\nresting = \"sol\"\n"
+        ),
+    )
+    .unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (peers, _root) =
+        super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
+    let home_rt = fx.runtime.clone();
+    let store = home_rt.sqlite_store().unwrap();
+
+    let (_, home) = seated(&fx, &home_seat, "Leader's work");
+    let started = Utc::now();
+    let home_run = fx.cycle_run(&home, "lapse-leader");
+    let home_brief = fx.begin_cycle(&home_run, started);
+    close_cycle(&fx, &home_brief, &home_run);
+
+    select_workspace(&mut fx, peers[0].clone());
+    let (watched, requester) = seated(&fx, "other", "Requester's work");
+    let requester_run = fx.cycle_run(&requester, "lapse-requester");
+    fx.begin_cycle(&requester_run, Utc::now());
+    let pending_id = held(
+        &fx,
+        &requester_run,
+        &held_call(&watched, "Pending result for lapse test."),
+    );
+
+    select_workspace(&mut fx, home_rt.clone());
+    let home_reads = fx.cycle_run(&home, "lapse-leader-reads");
+    fx.begin_cycle(&home_reads, started + Duration::minutes(11));
+    let term = store.consensus_lease().unwrap().unwrap().term;
+    fx.as_brokered_cycle(&home, &home_reads, || {
+        fx.agent_call(
+            "orbit.decision.answer",
+            json!({
+                "id": pending_id, "term": term, "answer": "approve",
+                "checked": [{"id": watched, "confirmed": "The result is recorded."}]
+            }),
+        )
+        .unwrap();
+    });
+
+    select_workspace(&mut fx, peers[1].clone());
+    let (_, swing) = seated(&fx, "swing", "Swing seat's work");
+    let swing_run = fx.cycle_run(&swing, "lapse-swing");
+    fx.begin_cycle(&swing_run, Utc::now());
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        call(&fx, &pending_id, "dispute", Some("Needs panel review.")).unwrap();
+    });
+
+    select_workspace(&mut fx, peers[2].clone());
+    let (_, resting) = seated(&fx, "resting", "Resting seat's work");
+    let resting_run = fx.cycle_run(&resting, "lapse-resting");
+    fx.begin_cycle(&resting_run, Utc::now());
+
+    let ballot = |id: &str, seat: &str| {
+        json!({
+            "id": id, "answer": seat,
+            "checked": [{"id": pending_id, "confirmed": "The dispute is recorded."}]
+        })
+    };
+    select_workspace(&mut fx, peers[1].clone());
+    let open = fx.as_brokered_cycle(&swing, &swing_run, || {
+        call(
+            &fx,
+            &pending_id,
+            "elect",
+            Some("Election the operator ends."),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    });
+    select_workspace(&mut fx, peers[2].clone());
+    fx.as_brokered_cycle(&resting, &resting_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&open, "swing"))
+            .unwrap();
+    });
+    let before = store.consensus_lease().unwrap().unwrap();
+
+    use orbit_core::app::consensus_policy::{self, Command, Outcome};
+    use orbit_core::test_support::with_operator_naming_preflight_checkpoint;
+    select_workspace(&mut fx, home_rt.clone());
+    let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
+    let refused_lead = |seat: &str, hook: Box<dyn FnOnce()>| {
+        let refused = with_operator_naming_preflight_checkpoint(hook, || {
+            consensus_policy::exec(&core, Command::Lead(seat.to_string()))
+        })
+        .err()
+        .expect("a shift that stops being nameable before the lease commits is refused");
+        assert!(refused.to_string().contains("no active shift"), "{refused}");
+        assert_eq!(store.consensus_lease().unwrap().unwrap(), before);
+        assert_eq!(request(&peers[1], &open).state, DecisionRequestState::Open);
+    };
+    let control = |rt: &OrbitRuntime, task_id: &str, action: &str| {
+        super::call(
+            rt,
+            "orbit.resident.control",
+            json!({"task_id": task_id, "action": action, "reason": "Operator maintenance"}),
+            McpCapability::Operator,
+        )
+        .unwrap();
+    };
+
+    // The seat is nameable at preflight, then its shift is paused, stopped
+    // or taken over before naming locks it: the election and lease stand.
+    for action in ["pause", "takeover", "stop"] {
+        let (rt, task_id, lapse) = (peers[0].clone(), requester.clone(), action.to_string());
+        refused_lead("other", Box::new(move || control(&rt, &task_id, &lapse)));
+        let undo = match action {
+            "pause" => "resume",
+            "takeover" => "release",
+            _ => continue,
+        };
+        control(&peers[0], &requester, undo);
+    }
+
+    // The resting seat's deadline passes between preflight and the lease.
+    let mut lapsed =
+        resident::show_resident_mandate(&peers[2], &resting).unwrap()["mandate"].clone();
+    lapsed["deadline"] = json!(Utc::now() - Duration::seconds(1));
+    let (rt, task_id) = (peers[2].clone(), resting.clone());
+    refused_lead(
+        "resting",
+        Box::new(move || {
+            task::update_task_as_human(
+                &rt,
+                &task_id,
+                TaskUpdateParams {
+                    upsert_artifacts: vec![TaskArtifact::from_text(
+                        RESIDENT_MANDATE_ARTIFACT,
+                        lapsed.to_string(),
+                    )],
+                    ..Default::default()
+                },
+                "human:daniel".into(),
+            )
+            .unwrap();
+        }),
+    );
+
+    // A retry on a nameable seat ends the election and fences its ballots.
+    let Outcome::LeaderNamed(named) =
+        consensus_policy::exec(&core, Command::Lead(home_seat.clone())).unwrap()
+    else {
+        panic!("expected a named leader");
+    };
+    assert_eq!(named.seat, home_seat);
+    assert!(named.term > before.term);
+    assert_eq!(
+        request(&peers[1], &open).state,
+        DecisionRequestState::Superseded
+    );
+    let late = fx.as_brokered_cycle(&home, &home_reads, || {
+        fx.agent_call("orbit.decision.answer", ballot(&open, "swing"))
+            .unwrap_err()
+    });
+    assert!(late.contains("consensus_voter_refused"), "{late}");
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), named);
+}
