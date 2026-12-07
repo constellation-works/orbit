@@ -664,7 +664,7 @@
   },
   {
     "name": "orbit.automation.explain",
-    "description": "Explain a routine or auto-task condition, or `job:<name>` steps, against live workspace state (read-only). Details: installed Orbit skill `references/tool-surface-capability-map.md`, row `Condition explain`.",
+    "description": "Explain a routine or auto-task condition, or `job:<name>` steps, against live workspace state (read-only). Details: installed Orbit skill `references/tool-surface-capability-operations.md`, row `Condition explain`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -803,7 +803,7 @@
   },
   {
     "name": "orbit.command.exec",
-    "description": "Execute a command as an explicit argv array in an explicit working directory within a deadline. Authority and environment: the orbit skill's tool-surface-capability-map.md reference, row `Host commands`.",
+    "description": "Execute a command as an explicit argv array in an explicit working directory within a deadline. Authority and environment: the orbit skill's tool-surface-capability-operations.md reference, row `Host commands`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1125,7 +1125,7 @@
   },
   {
     "name": "orbit.drain.claim.bind",
-    "description": "Bind an executor's local leaf run to its execution claim on the owner, moving it from `claimed` to `running`. Fencing and idempotency: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "Bind an executor's local leaf run to its execution claim on the owner, moving it from `claimed` to `running`. Fencing and idempotency: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1154,7 +1154,7 @@
   },
   {
     "name": "orbit.drain.claim.effort",
-    "description": "Report after the fact the reasoning effort and model a claimed leaf ran at when settlement carried none (attribution only). Rules: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "Report after the fact the reasoning effort and model a claimed leaf ran at when settlement carried none (attribution only). Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1195,7 +1195,7 @@
   },
   {
     "name": "orbit.drain.claim.settle",
-    "description": "Settle an execution claim on the owner (accept handoff to review, record failure to blocked, or release to backlog). Rules and replay: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "Settle an execution claim on the owner (accept handoff to review, record failure to blocked, or release to backlog). Rules and replay: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1254,7 +1254,7 @@
   },
   {
     "name": "orbit.drain.claims",
-    "description": "List this workspace's execution claims read-only for inspection and recovery diagnostics. Fields and recovery rules: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "List this workspace's execution claims read-only for inspection and recovery diagnostics. Fields and recovery rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1264,7 +1264,7 @@
   },
   {
     "name": "orbit.drain.probe",
-    "description": "Read-only preflight for the distributed drain on the workspace owner; creates no receipt or claim. Fields and caller_* inputs: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "Read-only preflight for the distributed drain on the workspace owner; creates no receipt or claim. Fields and caller_* inputs: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1299,7 +1299,7 @@
   },
   {
     "name": "orbit.drain.receipt.lookup",
-    "description": "Read-only reconciliation of one distributed-drain admission request, served by the workspace owner (`found`, `expired` or `not_found`). Rules: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "Read-only reconciliation of one distributed-drain admission request, served by the workspace owner (`found`, `expired` or `not_found`). Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2216,7 +2216,7 @@
   },
   {
     "name": "orbit.resident.checkpoint",
-    "description": "Append one validated resident.checkpoint v1 JSON comment to the mandate's assignment task. Rules, cycle checks and output: the orbit skill's resident-cycle-escalate.md reference, section `Checkpoint`.",
+    "description": "Append one validated resident.checkpoint v1 JSON comment to the mandate's assignment task. Rules, cycle checks and output: the orbit skill's resident-cycle-checkpoint.md reference, section `Checkpoint`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2466,7 +2466,7 @@
   },
   {
     "name": "orbit.resident.relay",
-    "description": "Relay a human's direction or answer verbatim to a resident mandate and wake it. Provenance, refusals and output shape: the orbit skill's manager-mandates.md reference, section `Relay directions verbatim`.",
+    "description": "Relay a human's direction or answer verbatim to a resident mandate and wake it. Provenance, refusals and output shape: the orbit skill's manager-cadence-relays.md reference, section `Relay directions verbatim`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -3320,7 +3320,7 @@
   },
   {
     "name": "orbit.task.pull",
-    "description": "Admit the next ready, conflict-free backlog task for a distributed drain on the owner, or answer `idle`. Admission and receipt rules: the orbit skill's tool-surface-registry.md reference, section `Distributed drain tools`.",
+    "description": "Admit the next ready, conflict-free backlog task for a distributed drain on the owner, or answer `idle`. Admission and receipt rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
