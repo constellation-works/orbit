@@ -12,8 +12,11 @@ use std::path::Path;
 use tempfile::TempDir;
 
 const MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_CHILD";
+
 const TEST: &str = "github_log_cache::a_cached_log_keeps_no_secret_the_redactor_removes";
+
 const RERUN_MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_RERUN_CHILD";
+
 const RERUN_TEST: &str =
     "github_log_cache::a_rerun_between_metadata_and_download_never_crosses_attempt_keys";
 

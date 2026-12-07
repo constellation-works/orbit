@@ -49,6 +49,7 @@ use super::store::{ObservedQuota, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnsw
 
 /// How long one rate-limit endpoint read may take.
 const REFRESH_TIMEOUT_MS: u64 = 15_000;
+
 /// GitHub's quota for a caller without a credential. An answer this small is
 /// the address's quota, not the account's.
 const UNAUTHENTICATED_LIMIT: u64 = 60;

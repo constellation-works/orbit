@@ -9,6 +9,7 @@ const PR_LIST_FIELDS: &str =
     "number,title,state,isDraft,headRefName,headRefOid,baseRefName,url,updatedAt";
 
 const DEFAULT_LIMIT: u64 = 30;
+
 const MAX_LIMIT: u64 = 100;
 
 super::gh_tool! {

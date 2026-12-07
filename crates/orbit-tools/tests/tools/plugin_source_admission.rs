@@ -1,4 +1,5 @@
 //! Unsafe Git sources are refused through the exported resolver.
+
 use orbit_tools::plugin::{PluginSourceRequest, resolve_plugin_source};
 
 const PIN_LABEL: &str = "the `.orbit/plugins.yaml` pin for 'demo'";

@@ -17,6 +17,7 @@ const DEFAULT_MAX_FALLBACK_JOBS: usize = 3;
 
 /// The bytes came from the run-scoped `gh run view --log*` read.
 pub const SOURCE_RUN_LOG: &str = "run_log";
+
 /// The bytes came from one job's log API, because the run-scoped read had the
 /// known empty, readiness or invalid-zip blind spot.
 pub const SOURCE_JOB_API_LOG: &str = "job_api_log";
