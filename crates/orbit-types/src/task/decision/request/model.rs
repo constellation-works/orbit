@@ -9,7 +9,7 @@ use crate::task::{TaskHistoryEntry, TaskStatus};
 use crate::workflow::activity_job::ScriptGrantRequest;
 use crate::workflow::{
     ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusDispute,
-    ConsensusElection, ConsensusVerdict, ResidentGrantRequest,
+    ConsensusElection, ConsensusList, ConsensusVerdict, ResidentGrantRequest,
 };
 
 /// History event that raises a [`DecisionRequest`].
@@ -658,6 +658,12 @@ impl DecisionRequest {
             .map_or(&[], |decision| &decision.disputes)
     }
 
+    /// When the leader's review window opened: the latest dispute that moved
+    /// the request onto the leader list, else when it was raised.
+    pub fn reader_window_start(&self) -> chrono::DateTime<chrono::Utc> {
+        reader_window_start(self.raised_at, self.consensus_disputes())
+    }
+
     /// The election this request holds, if it is one.
     pub fn consensus_election(&self) -> Option<&ConsensusElection> {
         self.consensus_decision.as_ref()?.election.as_ref()
@@ -724,4 +730,23 @@ impl DecisionRequest {
     pub fn allows(&self, answer_id: &str) -> bool {
         self.answers.iter().any(|answer| answer.id == answer_id)
     }
+}
+
+/// The start of a leader review window: the latest dispute that moved a
+/// request onto the leader list, else `raised_at`.
+pub(super) fn reader_window_start(
+    raised_at: chrono::DateTime<chrono::Utc>,
+    disputes: &[ConsensusDispute],
+) -> chrono::DateTime<chrono::Utc> {
+    disputes
+        .iter()
+        .filter(|dispute| {
+            dispute
+                .route
+                .as_ref()
+                .is_some_and(|route| route.list == ConsensusList::LeaderApproval)
+        })
+        .map(|dispute| dispute.at)
+        .max()
+        .map_or(raised_at, |at| at.max(raised_at))
 }

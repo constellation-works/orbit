@@ -10,7 +10,7 @@ use super::model::{
     DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
     DECISION_WITHDRAWN_EVENT, DecisionApplied, DecisionApplyState, DecisionRequest,
     DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
-    PRECEDENT_ACTOR,
+    PRECEDENT_ACTOR, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
@@ -385,7 +385,7 @@ pub fn decision_requests_from_history(
                 &mut decision.route,
                 &mut ballots,
                 &request.id,
-                request.raised_at,
+                reader_window_start(request.raised_at, &decision.disputes),
                 now,
                 election,
             );
@@ -409,7 +409,7 @@ pub fn decision_requests_from_history(
                 &mut call.route,
                 &mut ballots,
                 &request.id,
-                request.raised_at,
+                reader_window_start(request.raised_at, &call.disputes),
                 now,
                 false,
             );
@@ -530,7 +530,7 @@ fn fold_consensus_route(
     route: &mut ConsensusCallRoute,
     ballots: &mut BTreeMap<String, Vec<ConsensusBallot>>,
     id: &str,
-    raised_at: chrono::DateTime<chrono::Utc>,
+    reader_since: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,
     election: bool,
 ) {
@@ -545,7 +545,7 @@ fn fold_consensus_route(
     }
     if route.list == ConsensusList::LeaderApproval
         && route.reader.is_some()
-        && now - raised_at >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
+        && now - reader_since >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
     {
         route.to_operator = true;
     }

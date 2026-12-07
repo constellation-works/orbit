@@ -654,7 +654,7 @@ pub(super) fn can_read(
     request.state == DecisionRequestState::Open
         && route.list == ConsensusList::LeaderApproval
         && request.consensus_verdicts().is_empty()
-        && now - request.raised_at
+        && now - request.reader_window_start()
             < chrono::Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS)
         && reader.requester != seat
         && (lease.seat == seat || lease.seat == reader.requester)
