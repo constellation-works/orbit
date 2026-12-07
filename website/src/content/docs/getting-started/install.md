@@ -149,9 +149,11 @@ Bubblewrap or the bundled binary, replacing a bundled binary older than this
 release (even one that passes), or loading the Ubuntu AppArmor rule. An
 unattended `orbit init` never waits for a password: before such a change it runs
 `sudo -n -v`, which accepts existing sudo credentials or passwordless `sudo` and
-never prompts. Root needs no `sudo`. If preparation fails, `orbit init` prints a
-warning with the cause and sets up the rest. Fix the cause the warning names,
-then run `orbit init --host-prerequisites-only`.
+never prompts. Root needs no `sudo` only when `SUDO_UID` and `SUDO_GID` identify an
+unprivileged account, as `sudo` sets them; a direct root run without them fails
+preparation before any host change, unless host prerequisites are skipped. If
+preparation fails, `orbit init` prints a warning with the cause and sets up the
+rest. Fix the cause the warning names, then run `orbit init --host-prerequisites-only`.
 
 A run that fails with `bwrap: setting up uid map: Permission denied` points to
 this step, not your task. The

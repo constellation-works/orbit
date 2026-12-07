@@ -18,9 +18,13 @@ AppArmor profile and refuses to overwrite a custom profile. Interactive
 onboarding uses the normal administrator authentication prompt, and only when a
 host change needs it. `orbit init --non-interactive` never waits for a password:
 before a host change it runs `sudo -n -v`, which needs existing sudo credentials
-or passwordless `sudo`; root needs neither. A host whose Bubblewrap passes the
-probe needs none of this. A failed preparation warns with the cause and
-`orbit init` continues; `linux-bwrap` dispatch stays blocked until
+or passwordless `sudo`. Root needs neither only when `SUDO_UID` and `SUDO_GID`
+identify an unprivileged account, as `sudo` sets them; a direct root run without
+them fails preparation before any host change, unless host prerequisites are
+skipped. A host whose Bubblewrap passes the probe needs none of this, unless a
+bundled binary older than this release must be replaced. A failed preparation
+warns with the cause and `orbit init` continues; `linux-bwrap` dispatch stays
+blocked until
 `orbit doctor providers` reports the sandbox ready. Fix the cause, then retry
 with `orbit init --host-prerequisites-only` (exits non-zero on failure, seeds no
 root). On Linux, `orbit init --format json` includes `linux_sandbox.status`
