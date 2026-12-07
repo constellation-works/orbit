@@ -557,7 +557,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || (needs.pr-state.outputs.state == 'open' || needs.pr-state.outputs.state == 'unknown')) && needs.scope.outputs.mode != 'docs' && needs.scope.outputs.mode != 'skip' }}
     name: CI guardrails
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A change to a guard script also runs that guard's self-tests; the
+    # dependency-direction suite alone needs over 30 minutes on a runner.
+    timeout-minutes: 45
     env:
       # A failed sccache server compiles locally instead of failing the build.
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
