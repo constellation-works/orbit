@@ -64,10 +64,11 @@ own address; switching tabs never refetches and changes nothing.
   Residual charts, stored forecasts and the method note (which tasks were
   sampled, since when) sit behind it.
 - **Data gaps** (`#analytics/forecast/data-gaps`): one sentence on where the
-  figures stand and why, then only nonzero coverage checks, grouped into
-  **This backlog** and **History** cards with a count and a definition behind
-  each info icon. The tab label carries the open-check count; the header says
-  how many other checks are clear.
+  figures stand and why, then only nonzero coverage checks, in one
+  **Open gaps** card. Its **This backlog** and **History** groups flow across
+  two columns where the width allows, each check with a count and a definition
+  behind its info icon. The tab label carries the open-check count; the header
+  says how many other checks are clear.
 
   - A collapsed **Details** section holds the unavailable-forecast note with
     its evidence, a partial-history note when historical checkpoints could not
