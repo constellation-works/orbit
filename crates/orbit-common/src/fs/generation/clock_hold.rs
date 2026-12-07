@@ -144,7 +144,7 @@ pub fn finish_clock_generation_hold(
 /// changing the record.
 pub fn clock_generation_hold(root: &Path) -> Result<Option<ClockGenerationHold>, OrbitError> {
     let path = validated_generation_record_path(root, CLOCK_HOLD)?;
-    let file = match File::open(&path) {
+    let file = match crate::fs::io::open_read_only_no_follow(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(OrbitError::Io(format!("open clock hold record: {error}"))),
