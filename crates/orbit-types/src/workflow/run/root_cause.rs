@@ -30,8 +30,8 @@ use super::provider_hold::{ProviderFailureClass, ProviderLimitFailure, failed_pr
 use super::state::{
     CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE, FOOTPRINT_UNAVAILABLE_ERROR_CODE,
     OWNER_SIGNOFF_REQUIRED_ERROR_CODE, PROVIDER_CAPACITY_ERROR_CODE, PROVIDER_LIMIT_ERROR_CODE,
-    PROVIDER_UNAVAILABLE_ERROR_CODE, is_footprint_unavailable, is_owner_signoff_required,
-    is_provider_limit,
+    PROVIDER_REFUSAL_ERROR_CODE, PROVIDER_UNAVAILABLE_ERROR_CODE, is_footprint_unavailable,
+    is_owner_signoff_required, is_provider_limit,
 };
 use crate::workflow::review::REVIEW_LANDING_DECISION_PENDING;
 use crate::workflow::{JobRun, JobRunState};
@@ -96,6 +96,8 @@ pub enum HeldFailure {
     /// expired login; the task waits for another crew or for the login to be
     /// renewed, and no step is counted as a work failure.
     ProviderUnavailable,
+    /// An owner-local provider refused the request; the task waits for another provider.
+    ProviderRefusal,
     /// An implementer declared a blocker; the task awaits an operator.
     AgentBlocker,
     /// Recorded owner approval is still missing
@@ -149,7 +151,7 @@ impl HeldFailure {
     }
 
     /// [`Self::of`] for an owner-local run, where capacity, usage limits and
-    /// an unusable provider return the task to admission under its provider
+    /// an unusable provider or refusal return the task to admission under its provider
     /// failure hold.
     #[must_use]
     pub fn of_local(error_code: Option<&str>, message: Option<&str>) -> Option<Self> {
@@ -158,6 +160,7 @@ impl HeldFailure {
                 Some(ProviderFailureClass::Capacity) => Some(Self::ProviderCapacity),
                 Some(ProviderFailureClass::Limit) => Some(Self::ProviderLimit),
                 Some(ProviderFailureClass::Unavailable) => Some(Self::ProviderUnavailable),
+                Some(ProviderFailureClass::Refusal) => Some(Self::ProviderRefusal),
                 _ => None,
             }
         })
@@ -186,6 +189,7 @@ impl HeldFailure {
             Self::ProviderLimit => PROVIDER_LIMIT_ERROR_CODE,
             Self::ProviderCapacity => PROVIDER_CAPACITY_ERROR_CODE,
             Self::ProviderUnavailable => PROVIDER_UNAVAILABLE_ERROR_CODE,
+            Self::ProviderRefusal => PROVIDER_REFUSAL_ERROR_CODE,
             Self::DeliveryRefused(refusal) => refusal.error_code(),
             Self::FootprintUnavailable => FOOTPRINT_UNAVAILABLE_ERROR_CODE,
             Self::GitObjectLinkEscape => GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,

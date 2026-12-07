@@ -21,7 +21,7 @@ the owner-local task hold.
 | --- | --- | --- | --- | --- |
 | `[provider_capacity]` | Selected model at capacity. | `held` (`provider_capacity`) | The run's crew; if the step ran on another provider or account, only the named account's crew (`account=<crew>`); for a default-login failure, the provider's crews without their own credentials. | 15 minutes |
 | `[provider_unavailable]` | Unusable on this host, e.g. failed login. | Owner-local run: `held` (`provider_unavailable`) | As for `[provider_capacity]`. | 30 minutes |
-| `[provider_refusal]` | Content policy refused the task. | `failed`; the task is still held | Every crew of the refusing provider. | 24 hours |
+| `[provider_refusal]` | Content policy refused the task. | `held` (`provider_refusal`) | Every crew of the refusing provider. | 24 hours |
 | `[provider_limit]` | Account hit a usage limit. | `held` (`provider_limit`) | The failing account's crews on that provider; if the failure names a model and some of them run a model containing it (case-insensitive), only those. | Until the reported reset (below) |
 
 Capacity, unavailability and refusal backoffs double per earlier hold on the
