@@ -96,12 +96,17 @@ Find the mentions with `rg -n -F '`<name>`' docs website/src/content ARCHITECTUR
 crates/orbit-core/assets/skills plugin/skills` and `rg -n -F '`<name>`'
 crates/*/AGENTS.md crates/*/CLAUDE.md`.
 
-Declare `scripts/removed-code-identifiers-allowlist.json` with `file:` only when a
-mention will stay as a legitimate keep. `scripts/check-removed-code-identifiers.py`
-fails an unrecorded stale name and accepts only an `(identifier, doc)` entry with
-a reason. Declare the allowlist too when the plan renames or moves a document it
-keys on, which `rg -n -F '<doc path>' scripts/removed-code-identifiers-allowlist.json`
-finds. Add no companion without one of these results.
+Declare `scripts/removed-code-identifiers-allowlist.json` with `file:` when a
+mention will stay as a legitimate keep. Also declare it when the plan renames or
+moves a document it keys on. Find such entries with
+`rg -n -F '<doc path>' scripts/removed-code-identifiers-allowlist.json`. Declare
+it as well when a diff removes a guarded identifier and removes its last matching
+mention from a document keyed for that identifier, even if the document stays at
+the same path; remove the now-stale allowlist entry. An unrelated existing entry
+may remain and does not need cleanup. Add no companion without one of these
+results.
+`scripts/check-removed-code-identifiers.py` fails an unrecorded stale name and
+accepts only an `(identifier, doc)` entry with a reason.
 
 Declaring the allowlist does not authorize weakening, bypassing or pre-filling
 the guard: add an entry only for a stale name the guard reports in this diff, with
