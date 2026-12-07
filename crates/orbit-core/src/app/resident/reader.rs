@@ -16,14 +16,15 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::consensus_hold::ConsensusHold;
+use super::dispute::{DISPUTE_ANSWER, ELECT_ANSWER};
 use super::guard::refused;
 use super::{ConsensusLeader, ResidentMandateState};
 use crate::OrbitRuntime;
 use crate::app::task::{self, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
-struct OwnerWorkspace {
-    reader: OrbitRuntime,
+pub(super) struct OwnerWorkspace {
+    pub(super) reader: OrbitRuntime,
     target: Option<FederatedWorkspaceTarget>,
 }
 
@@ -267,6 +268,23 @@ impl ConsensusReader<'_> {
                     .consensus_call
                     .as_ref()
                     .is_some_and(|call| call.mandate_id == mandate_id);
+            let answer = input["answer"].as_str().map(str::trim);
+            if matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
+                let reason = note.ok_or_else(|| {
+                    refused("consensus_reason_required", "give the reason as `note`")
+                })?;
+                if answer == Some(ELECT_ANSWER) {
+                    return self.call_election(
+                        (mandate_id, cycle),
+                        &seat,
+                        &run_id,
+                        &request,
+                        reason,
+                    );
+                }
+                target.dispute(&request, &seat, reason)?;
+                return target.request_for_settlement(&task_id, id);
+            }
             if let Some(tag) = input["add_tag"].as_str() {
                 if is_requester {
                     return Err(refused(
@@ -334,6 +352,12 @@ impl ConsensusReader<'_> {
                             )
                         })?;
                     target.validate_answer(&request, answer)?;
+                    if request.consensus_election().is_some() && answer == seat {
+                        return Err(refused(
+                            "consensus_self_vote",
+                            "a seat cannot vote for itself",
+                        ));
+                    }
                     let ballot = ConsensusBallot {
                         request_id: id.to_string(),
                         reader: seat,
@@ -344,11 +368,20 @@ impl ConsensusReader<'_> {
                         reader_family: family,
                         at: Utc::now(),
                     };
-                    target.record_reader_history(
-                        &task_id,
-                        ballot_history(panel, ballot, route.shadow),
-                    )?;
-                    return target.request_for_settlement(&task_id, id);
+                    let history = ballot_history(panel, ballot, route.shadow);
+                    if request.consensus_election().is_none() {
+                        target.record_reader_history(&task_id, history)?;
+                        return target.request_for_settlement(&task_id, id);
+                    }
+                    // The ballot that elects a winner installs it under the
+                    // same term lock that fences reader verdicts.
+                    let leader = ConsensusLeader(rt);
+                    return leader.with_term(|| {
+                        target.record_reader_history(&task_id, history)?;
+                        let settled = target.request_for_settlement(&task_id, id)?;
+                        target.install_winner(&settled, Utc::now())?;
+                        Ok(settled)
+                    });
                 }
                 let term = input["term"].as_u64().ok_or_else(|| {
                     refused(
@@ -465,32 +498,7 @@ impl ConsensusReader<'_> {
         self.find_request(id).map(|located| located.gate)
     }
 
-    fn validate_answer(&self, request: &DecisionRequest, answer: &str) -> Result<(), OrbitError> {
-        if request.gate == DecisionGate::ConsensusCall {
-            ConsensusHold(self.0).validate_answer(request, answer)
-        } else if request.answer(answer).is_some() {
-            Ok(())
-        } else {
-            Err(refused(
-                "consensus_answer_invalid",
-                format!("no answer `{answer}` on this request"),
-            ))
-        }
-    }
-
-    fn request_for_settlement(
-        &self,
-        task_id: &str,
-        id: &str,
-    ) -> Result<DecisionRequest, OrbitError> {
-        task::local_task_decision_requests(self.0, task_id)?
-            .requests
-            .into_iter()
-            .find(|request| request.id == id)
-            .ok_or_else(|| refused("consensus_request_not_found", format!("no request `{id}`")))
-    }
-
-    fn owner_workspaces(&self) -> Result<Vec<OwnerWorkspace>, OrbitError> {
+    pub(super) fn owner_workspaces(&self) -> Result<Vec<OwnerWorkspace>, OrbitError> {
         let rt = self.0;
         let mut workspaces = vec![OwnerWorkspace {
             reader: rt.clone(),
@@ -522,7 +530,7 @@ impl ConsensusReader<'_> {
         Ok(workspaces)
     }
 
-    fn locate(&self, id: &str) -> Result<(OrbitRuntime, String), OrbitError> {
+    pub(super) fn locate(&self, id: &str) -> Result<(OrbitRuntime, String), OrbitError> {
         let RequestOwner {
             workspace: OwnerWorkspace { reader, target },
             task_id,
@@ -538,6 +546,31 @@ impl ConsensusReader<'_> {
             None => reader,
         };
         Ok((owner, task_id))
+    }
+
+    fn validate_answer(&self, request: &DecisionRequest, answer: &str) -> Result<(), OrbitError> {
+        if request.gate == DecisionGate::ConsensusCall {
+            ConsensusHold(self.0).validate_answer(request, answer)
+        } else if request.answer(answer).is_some() {
+            Ok(())
+        } else {
+            Err(refused(
+                "consensus_answer_invalid",
+                format!("no answer `{answer}` on this request"),
+            ))
+        }
+    }
+
+    fn request_for_settlement(
+        &self,
+        task_id: &str,
+        id: &str,
+    ) -> Result<DecisionRequest, OrbitError> {
+        task::local_task_decision_requests(self.0, task_id)?
+            .requests
+            .into_iter()
+            .find(|request| request.id == id)
+            .ok_or_else(|| refused("consensus_request_not_found", format!("no request `{id}`")))
     }
 
     fn find_request(&self, id: &str) -> Result<RequestOwner, OrbitError> {
@@ -579,6 +612,8 @@ pub(super) fn is_reader_answer(input: &Value) -> bool {
         || input.get("checked").is_some()
         || input.get("add_tag").is_some()
         || input["answer"] == "appeal"
+        || input["answer"] == DISPUTE_ANSWER
+        || input["answer"] == ELECT_ANSWER
 }
 
 pub(super) fn can_read(

@@ -53,6 +53,8 @@ mod default_right;
 
 mod digest;
 
+mod dispute;
+
 mod due;
 
 mod grant;

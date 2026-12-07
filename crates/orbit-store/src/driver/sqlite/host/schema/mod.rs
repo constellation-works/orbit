@@ -978,6 +978,14 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Breaking,
         apply: evolution_records::apply_remove_evolution,
     },
+    // An elected leader holds the lease to the end of its shift. A nullable
+    // column an older binary neither names nor needs.
+    Migration {
+        version: 107,
+        name: "consensus_lease_elected_term",
+        compat: MigrationCompatibility::Additive,
+        apply: consensus_lease::apply_elected_term,
+    },
 ];
 
 #[cfg(test)]

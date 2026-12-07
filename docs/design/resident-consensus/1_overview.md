@@ -2,10 +2,10 @@
 title: Resident Consensus — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-07
 status: Accepted
-stage: building
-next: "Build disputes and elections (ORB-32080)."
+stage: shipped
+next: "Measure whether disputes and elections are used; the operator turns shadow off one list at a time."
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32074, ORB-32076]
 
 # Resident Consensus — Overview
 
-Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. The guard classifies and holds listed calls as `consensus_call` requests. Leader and quorum readers answer through addressed wakes, and tags route `consensus_decision` requests.
+Resident consensus lets the residents of one owner host check each other. The operator lists which Orbit operations and which kinds of decision need a second reader. A resident that makes a listed call is held, and the held call becomes a decision request that the **leader** seat, or a **quorum** of seats, answers. What only the operator may settle stays with the operator. This is the design deliverable of [ORB-32037]. Its decisions are settled ([§4](#4-decisions)) and the build is filed as tasks. The guard classifies and holds listed calls as `consensus_call` requests. Leader and quorum readers answer through addressed wakes, and tags route `consensus_decision` requests. A seat can dispute a peer settlement and call an election of the leader.
 
 ## 1. Motivation
 
@@ -57,7 +57,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Slice 7 adds the quorum panel, sealed ballots and decision tags. Shadow is on by default.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Slice 7 adds the quorum panel, sealed ballots and decision tags. Slice 8 adds disputes, which move an unrun settlement up one list, and elections, whose winner holds the lease to the end of its shift. Shadow is on by default.
 
 | Concern | Designed in | Task |
 |---|---|---|
@@ -98,7 +98,7 @@ Settled 2026-12-05 [ORB-32037]. The operator delegated these decisions to the de
 - [ORB-32077] — built blind seats for resident cycle reads and consensus text checks
 - [ORB-32078] — built the leader lease and the reader, in shadow
 - [ORB-32079] — built the quorum panel, sealed ballots and decision tags
-- [ORB-32080] — builds dispute and election
+- [ORB-32080] — built dispute and election
 - [ORB-32069] — builds the seats this feature is keyed by (standing residents)
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

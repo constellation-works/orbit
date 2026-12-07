@@ -8,13 +8,13 @@ use orbit_types::workflow::{ConsensusCallState, RESIDENT_MANDATE_ARTIFACT};
 
 use super::*;
 
-fn select_workspace(fx: &mut Fixture, rt: OrbitRuntime) {
+pub(super) fn select_workspace(fx: &mut Fixture, rt: OrbitRuntime) {
     fx.repo = rt.shared_root().parent().unwrap().to_path_buf();
     fx.jobs = JobRuns::shared(rt.sqlite_store().unwrap(), rt.workspace_id().unwrap());
     fx.runtime = rt;
 }
 
-fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
+pub(super) fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
     let (watched, mandate) = fx.watched_mandate(title);
     let mut doc =
         resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["mandate"].clone();
@@ -33,13 +33,13 @@ fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
     (watched, mandate)
 }
 
-fn close_cycle(fx: &Fixture, brief: &Value, run: &str) {
+pub(super) fn close_cycle(fx: &Fixture, brief: &Value, run: &str) {
     fx.checkpoint(brief, run);
     resident::finish_resident_cycle(&fx.runtime, run).unwrap();
     fx.stop_run(run, JobRunState::Success);
 }
 
-fn held(fx: &Fixture, run: &str, input: &Value) -> String {
+pub(super) fn held(fx: &Fixture, run: &str, input: &Value) -> String {
     let error = fx
         .as_cycle_agent(run, || fx.agent_call("orbit.task.update", input.clone()))
         .unwrap_err();
@@ -51,7 +51,7 @@ fn held(fx: &Fixture, run: &str, input: &Value) -> String {
         .collect()
 }
 
-fn held_call(task: &str, comment: &str) -> Value {
+pub(super) fn held_call(task: &str, comment: &str) -> Value {
     json!({
         "id": task,
         "comment": comment,
@@ -66,7 +66,7 @@ fn record_model(fx: &Fixture, run: &str, model: &str) {
     fx.jobs.record_job_run_crew(run, &crew).unwrap();
 }
 
-fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
+pub(super) fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
     let seed = orbit_common::Env::capture();
     let env = orbit_common::Env::from_vars(seed.utf8_vars().chain([("ORBIT_OPERATOR", "1")]));
     orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env).with_actor(
@@ -105,7 +105,7 @@ fn operator_queue_contains(fx: &Fixture, id: &str) -> bool {
         .any(|request| request["id"] == id)
 }
 
-fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
+pub(super) fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
     task::get_decision_request(rt, id).unwrap().unwrap()
 }
 
@@ -835,6 +835,7 @@ fn assert_simultaneous_acquisition_is_exclusive() {
                         mandate: seat.into(),
                         term: 1,
                         expires_at_ms: 100,
+                        elected_term: None,
                     },
                 )
                 .unwrap()

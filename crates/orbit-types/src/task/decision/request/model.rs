@@ -8,8 +8,8 @@ use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
 use crate::task::{TaskHistoryEntry, TaskStatus};
 use crate::workflow::activity_job::ScriptGrantRequest;
 use crate::workflow::{
-    ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusVerdict,
-    ResidentGrantRequest,
+    ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusDispute,
+    ConsensusElection, ConsensusVerdict, ResidentGrantRequest,
 };
 
 /// History event that raises a [`DecisionRequest`].
@@ -639,6 +639,21 @@ impl DecisionRequest {
         self.consensus_decision
             .as_ref()
             .map_or(&[], |decision| &decision.verdicts)
+    }
+
+    /// Disputes of this request's peer settlements, oldest first.
+    pub fn consensus_disputes(&self) -> &[ConsensusDispute] {
+        if let Some(call) = &self.consensus_call {
+            return &call.disputes;
+        }
+        self.consensus_decision
+            .as_ref()
+            .map_or(&[], |decision| &decision.disputes)
+    }
+
+    /// The election this request holds, if it is one.
+    pub fn consensus_election(&self) -> Option<&ConsensusElection> {
+        self.consensus_decision.as_ref()?.election.as_ref()
     }
 
     /// The answer `answer_id` names, if this request allows it.
