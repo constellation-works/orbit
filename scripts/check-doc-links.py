@@ -21,7 +21,7 @@ EXCLUSIONS = (
     "docs/agents/records/rca/*",
     "CHANGELOG.md",
     "crates/*/tests/fixtures/*",
-    # Read-only copies vendored from the constellation canon by sync-standards.sh.
+    # Read-only copies vendored from the constellation canon by canon sync.
     # Their links point into the umbrella, and their exemplar paths name Orbit as
     # of the canon commit; docs/standards/check.sh verifies them byte for byte.
     "docs/standards/*",
