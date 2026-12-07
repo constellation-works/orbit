@@ -5,8 +5,8 @@ use orbit_types::task::{
     DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionRequestState, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
-    CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, ConsensusCallState, ConsensusList,
-    ELECTION_KEPT_PROVENANCE,
+    CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, CONSENSUS_TAG_ADDED_EVENT, ConsensusCallRoute,
+    ConsensusCallState, ConsensusList, ConsensusTagAddition, ELECTION_KEPT_PROVENANCE,
 };
 
 use super::consensus_reader::{
@@ -361,7 +361,7 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
     std::fs::write(
         fx.global.join("config.toml"),
         format!(
-            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nelect = \"sol\"\ndispute = \"sol\"\nappeal = \"sol\"\n"
+            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[consensus.decisions]\noperator_only = [\"operator\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nelect = \"sol\"\ndispute = \"sol\"\nappeal = \"sol\"\n"
         ),
     )
     .unwrap();
@@ -502,6 +502,14 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
     });
     select_workspace(&mut fx, peers[2].clone());
     fx.as_brokered_cycle(&appeal_mandate, &appeal_run, || {
+        // A panel voter cannot retag the election off its quorum route.
+        let retag = fx
+            .agent_call(
+                "orbit.decision.answer",
+                json!({"id": won_id, "answer": "add_tag", "add_tag": "operator"}),
+            )
+            .unwrap_err();
+        assert!(retag.contains("consensus_tag_refused"), "{retag}");
         let own = fx
             .agent_call("orbit.decision.answer", ballot(&won_id, "appeal"))
             .unwrap_err();
@@ -509,6 +517,43 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
         fx.agent_call("orbit.decision.answer", ballot(&won_id, "elect"))
             .unwrap();
     });
+    // A tag row recorded before the fence, from a peer, moves no route on the
+    // election: the panel stays open for the remaining ballot.
+    select_workspace(&mut fx, peers[1].clone());
+    let legacy = ConsensusTagAddition {
+        request_id: won_id.clone(),
+        tag: "operator".into(),
+        reader: "appeal".into(),
+        route: Some(ConsensusCallRoute {
+            list: ConsensusList::OperatorOnly,
+            decided_by: "tag".into(),
+            leader_term: None,
+            to_operator: true,
+            reader: None,
+            panel: None,
+        }),
+    };
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &dispute_mandate,
+            orbit_engine::TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        CONSENSUS_PEER_ACTOR,
+                        CONSENSUS_TAG_ADDED_EVENT,
+                    )
+                    .with_operation_id(Some(won_id.clone()))
+                    .with_note(Some(json!(legacy).to_string())),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        request(&peers[1], &won_id).consensus_route().unwrap().list,
+        ConsensusList::QuorumApproval
+    );
     select_workspace(&mut fx, home_rt.clone());
     fx.as_brokered_cycle(&home, &home_reads, || {
         fx.agent_call("orbit.decision.answer", ballot(&won_id, "elect"))

@@ -366,8 +366,11 @@ pub fn decision_requests_from_history(
                         if !decision.tags.contains(&addition.tag) {
                             decision.tags.push(addition.tag);
                         }
+                        // An election keeps the quorum route it was called on,
+                        // including for tag rows recorded before it was fenced.
                         if let Some(route) = addition.route
                             && route.list > decision.route.list
+                            && decision.election.is_none()
                         {
                             decision.route = route;
                         }
