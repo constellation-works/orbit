@@ -4659,9 +4659,9 @@ class RunnerReportingTests(unittest.TestCase):
                         class WatchedPopen(real_popen):
                             def __init__(self, args, *rest, **kwargs):
                                 self.mine = threading.get_ident() == owner
+                                super().__init__(args, *rest, **kwargs)
                                 if self.mine:
                                     spawned.append(self)
-                                super().__init__(args, *rest, **kwargs)
 
                             def wait(self, timeout=None):
                                 if not (stubborn and self.mine):
@@ -4687,6 +4687,8 @@ class RunnerReportingTests(unittest.TestCase):
                                         launch(case)
                         finally:
                             for child in spawned:
+                                if child.returncode is not None:
+                                    continue
                                 try:
                                     os.killpg(child.pid, signal.SIGKILL)
                                 except (ProcessLookupError, PermissionError):
