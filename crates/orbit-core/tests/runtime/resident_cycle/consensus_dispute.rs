@@ -348,3 +348,176 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
         DecisionRequestState::Superseded
     );
 }
+
+#[test]
+fn action_word_seat_names_are_reachable_on_election_ballots() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_dispute::action_word_seat_names_are_reachable_on_election_ballots",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let home_seat = fx.runtime.workspace_label();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nelect = \"sol\"\ndispute = \"sol\"\nappeal = \"sol\"\n"
+        ),
+    )
+    .unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (peers, _root) =
+        super::drain_status_read::add_host_workspaces(&mut fx, &["elect", "dispute", "appeal"]);
+    let home_rt = fx.runtime.clone();
+    let store = home_rt.sqlite_store().unwrap();
+
+    let (_, home) = seated(&fx, &home_seat, "Leader's work");
+    let started = Utc::now();
+    let home_run = fx.cycle_run(&home, "action-seats-leader");
+    let home_brief = fx.begin_cycle(&home_run, started);
+    close_cycle(&fx, &home_brief, &home_run);
+
+    select_workspace(&mut fx, peers[2].clone());
+    let (watched, appeal_mandate) = seated(&fx, "appeal", "Appeal seat's work");
+    let appeal_run = fx.cycle_run(&appeal_mandate, "action-seats-appeal");
+    fx.begin_cycle(&appeal_run, Utc::now());
+    let pending_id = held(
+        &fx,
+        &appeal_run,
+        &held_call(&watched, "Pending result for dispute and election."),
+    );
+    let declined_id = held(
+        &fx,
+        &appeal_run,
+        &held_call(&watched, "Declined result for appeal."),
+    );
+
+    select_workspace(&mut fx, home_rt.clone());
+    let home_reads = fx.cycle_run(&home, "action-seats-leader-reads");
+    fx.begin_cycle(&home_reads, started + Duration::minutes(11));
+    let term = store.consensus_lease().unwrap().unwrap().term;
+    fx.as_brokered_cycle(&home, &home_reads, || {
+        fx.agent_call(
+            "orbit.decision.answer",
+            json!({
+                "id": pending_id, "term": term, "answer": "approve",
+                "checked": [{"id": watched, "confirmed": "The result is recorded."}]
+            }),
+        )
+        .unwrap();
+        fx.agent_call(
+            "orbit.decision.answer",
+            json!({
+                "id": declined_id, "term": term, "answer": "decline",
+                "checked": [{"id": watched, "confirmed": "The result is incomplete."}]
+            }),
+        )
+        .unwrap();
+    });
+
+    // Appeal and dispute commands still work when seats share their names.
+    select_workspace(&mut fx, peers[2].clone());
+    fx.as_brokered_cycle(&appeal_mandate, &appeal_run, || {
+        call(&fx, &declined_id, "appeal", None).unwrap();
+    });
+    assert!(request(&peers[2], &declined_id).awaits_operator());
+
+    select_workspace(&mut fx, peers[1].clone());
+    let (_, dispute_mandate) = seated(&fx, "dispute", "Dispute seat's work");
+    let dispute_run = fx.cycle_run(&dispute_mandate, "action-seats-dispute");
+    fx.begin_cycle(&dispute_run, Utc::now());
+    fx.as_brokered_cycle(&dispute_mandate, &dispute_run, || {
+        let moved = call(&fx, &pending_id, "dispute", Some("The evidence is stale.")).unwrap();
+        assert_eq!(moved["consensus_call"]["route"]["list"], "quorum_approval");
+    });
+
+    select_workspace(&mut fx, peers[0].clone());
+    let (_, elect_mandate) = seated(&fx, "elect", "Elect seat's work");
+    let elect_run = fx.cycle_run(&elect_mandate, "action-seats-elect");
+    fx.begin_cycle(&elect_run, Utc::now());
+
+    let ballot = |id: &str, candidate: &str| {
+        json!({
+            "id": id, "answer": candidate,
+            "checked": [{"id": pending_id, "confirmed": "The dispute is recorded."}]
+        })
+    };
+
+    // First election called by `appeal`: every action-word candidate (`appeal`,
+    // `dispute`, `elect`) can be selected by a checked ballot, while voting
+    // for one's own seat is refused.
+    select_workspace(&mut fx, peers[2].clone());
+    let split_id = fx.as_brokered_cycle(&appeal_mandate, &appeal_run, || {
+        call(
+            &fx,
+            &pending_id,
+            "elect",
+            Some("The leader approves too fast."),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    });
+    select_workspace(&mut fx, home_rt.clone());
+    fx.as_brokered_cycle(&home, &home_reads, || {
+        fx.agent_call("orbit.decision.answer", ballot(&split_id, "appeal"))
+            .unwrap();
+    });
+    select_workspace(&mut fx, peers[0].clone());
+    fx.as_brokered_cycle(&elect_mandate, &elect_run, || {
+        let own = fx
+            .agent_call("orbit.decision.answer", ballot(&split_id, "elect"))
+            .unwrap_err();
+        assert!(own.contains("consensus_self_vote"), "{own}");
+        fx.agent_call("orbit.decision.answer", ballot(&split_id, "dispute"))
+            .unwrap();
+    });
+    select_workspace(&mut fx, peers[1].clone());
+    fx.as_brokered_cycle(&dispute_mandate, &dispute_run, || {
+        let own = fx
+            .agent_call("orbit.decision.answer", ballot(&split_id, "dispute"))
+            .unwrap_err();
+        assert!(own.contains("consensus_self_vote"), "{own}");
+        let mut with_note = ballot(&split_id, "elect");
+        with_note["note"] = json!("Selecting candidate named elect.");
+        fx.agent_call("orbit.decision.answer", with_note).unwrap();
+    });
+    let split = request(&peers[2], &split_id);
+    assert_eq!(split.state, DecisionRequestState::Answered);
+    assert_eq!(split.resolution.as_ref().unwrap().answer_id, home_seat);
+    assert_eq!(
+        split.resolution.as_ref().unwrap().provenance.as_deref(),
+        Some(ELECTION_KEPT_PROVENANCE)
+    );
+
+    // Second election called by `dispute`: `appeal` cannot vote for itself,
+    // and checked ballots elect `elect` as the new leader.
+    select_workspace(&mut fx, peers[1].clone());
+    let won_id = fx.as_brokered_cycle(&dispute_mandate, &dispute_run, || {
+        call(&fx, &pending_id, "elect", Some("Trying another vote.")).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    });
+    select_workspace(&mut fx, peers[2].clone());
+    fx.as_brokered_cycle(&appeal_mandate, &appeal_run, || {
+        let own = fx
+            .agent_call("orbit.decision.answer", ballot(&won_id, "appeal"))
+            .unwrap_err();
+        assert!(own.contains("consensus_self_vote"), "{own}");
+        fx.agent_call("orbit.decision.answer", ballot(&won_id, "elect"))
+            .unwrap();
+    });
+    select_workspace(&mut fx, home_rt.clone());
+    fx.as_brokered_cycle(&home, &home_reads, || {
+        fx.agent_call("orbit.decision.answer", ballot(&won_id, "elect"))
+            .unwrap();
+    });
+    let won = request(&peers[1], &won_id);
+    assert_eq!(won.state, DecisionRequestState::Answered);
+    assert_eq!(won.resolution.as_ref().unwrap().answer_id, "elect");
+    let lease = store.consensus_lease().unwrap().unwrap();
+    assert_eq!(lease.seat, "elect");
+    assert!(lease.elected());
+}
