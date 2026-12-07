@@ -167,12 +167,13 @@ One row in the owner host's store: the holding seat, a term number and an expiry
 | Event | Rule |
 |---|---|
 | No holder, or the lease expired | The next seat to start a cycle takes it by compare-and-set, and the term goes up by one. Of two that try at once, one wins |
-| A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it. With no `leader` key nobody is preferred |
-| The leader's cycle starts | It renews the lease to its next planned wake plus a five-minute grace period, capped at the shift deadline. Cycle start uses the heartbeat until a checkpoint supplies an earlier wake |
+| A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it, unless the holder's term is elected. An elected holder keeps the lease to the end of its shift against a preferred seat; only the end of the shift or `orbit consensus lead` ends it. With no `leader` key nobody is preferred |
+| The leader's cycle starts | It renews the lease to its next planned wake plus a five-minute grace period, capped at the shift deadline. Cycle start uses the heartbeat until a checkpoint supplies an earlier wake. For an ordinary term the expiry is reset to that value; for an elected term renewal never shortens the lease — the later of the current expiry and the computed expiry wins |
+| The leader's cycle finishes and its checkpoint names an earlier wake | For an ordinary term the expiry moves forward to the planned wake plus the five-minute grace period, capped at the shift deadline. For an elected term the expiry is unchanged |
 | The leader's shift ends | Finalize releases the lease. It does not pass to the next shift in the same seat |
 | A leader comes back after losing the lease | Its write carries the old term and is refused. The request stays open for the new leader |
 | An approval recorded before a handover | Stands. The term is checked when the approval is written, not when it is used |
-| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It ends any election |
+| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It takes the lease even from an elected holder and ends any election |
 
 - **Requests wait on "the leader", not on a seat or a mandate,** so a handover moves nothing.
 - **The lease rotates by itself.** With daily shifts and no `leader` key, the lease is released daily and goes to whichever seat cycles next. No seat leads past its shift.
