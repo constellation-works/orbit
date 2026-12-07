@@ -574,6 +574,16 @@ fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
     .expect("seed routine fire");
     drop(conn);
 
+    // Fail the second SQL update after publication; the transaction must roll
+    // back the breaker update as well, leaving both sources at the old name.
+    let conn = Connection::open(&audit_db).expect("open audit.db");
+    conn.execute_batch(
+        "CREATE TRIGGER fail_routine_fire_rename BEFORE UPDATE OF source_workspace ON routine_fires
+         BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+    )
+    .expect("install failure trigger");
+    drop(conn);
+
     // Rename boson -> limbus.
     let _ = orbit_json_with_env(
         &home,
@@ -581,6 +591,34 @@ fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
         &["workspace", "rename", "boson", "limbus", "--json"],
         &[("ORBIT_OPERATOR", "1")],
     );
+
+    let conn = Connection::open(&audit_db).expect("open audit.db");
+    for table in ["routine_breakers", "routine_fires"] {
+        let source: String = conn
+            .query_row(
+                &format!(
+                    "SELECT source_workspace FROM {table} WHERE routine_name = 'custom-boson-check'"
+                ),
+                [],
+                |row| row.get(0),
+            )
+            .expect("read rolled-back source");
+        assert_eq!(source, "boson", "{table} must roll back");
+    }
+    conn.execute_batch("DROP TRIGGER fail_routine_fire_rename")
+        .expect("remove failure trigger");
+    drop(conn);
+
+    // The published name is already limbus. Repeating the original command
+    // must repair the old rows even though the registry rename is a no-op.
+    let (retry, _) = orbit_json_with_env(
+        &home,
+        &home,
+        &["workspace", "rename", "boson", "limbus", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert_eq!(retry["id"], "ws_boson");
+    assert_eq!(retry["changed"], false);
 
     // `orbit tool run` warns for retired names whether it keeps the current
     // runtime or opens the selected workspace from another checkout.
@@ -829,6 +867,59 @@ fn retired_name_forwards_across_cli_mcp_and_routines_with_warnings() {
                     && item["workspace"]["name"] == "third"
             })),
         "breaker must remain visible after both renames: {attention}"
+    );
+
+    // A later rename also repairs a failed migration without an intervening retry.
+    let conn = Connection::open(&audit_db).expect("open audit.db");
+    conn.execute_batch(
+        "CREATE TRIGGER fail_routine_fire_rename BEFORE UPDATE OF source_workspace ON routine_fires
+         BEGIN SELECT RAISE(ABORT, 'injected migration failure'); END;",
+    )
+    .expect("install failure trigger");
+    drop(conn);
+    let _ = orbit_json_with_env(
+        &home,
+        &home,
+        &["workspace", "rename", "third", "fourth", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    let conn = Connection::open(&audit_db).expect("open audit.db");
+    conn.execute_batch("DROP TRIGGER fail_routine_fire_rename")
+        .expect("remove failure trigger");
+    drop(conn);
+    let _ = orbit_json_with_env(
+        &home,
+        &home,
+        &["workspace", "rename", "fourth", "fifth", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    let conn = Connection::open(&audit_db).expect("open audit.db");
+    let breaker: (String, String, i64, String) = conn.query_row(
+        "SELECT source_workspace, state, trips, last_run_id FROM routine_breakers WHERE routine_name = 'custom-boson-check'",
+        [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ).expect("read recovered breaker");
+    assert_eq!(breaker, ("fifth".into(), "open".into(), 3, "jrun-1".into()));
+    let fire: (String, String) = conn.query_row(
+        "SELECT source_workspace, run_id FROM routine_fires WHERE routine_name = 'custom-boson-check'",
+        [], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).expect("read recovered fire");
+    assert_eq!(fire, ("fifth".into(), "jrun-1".into()));
+    drop(conn);
+    let (attention, _) = orbit_json_with_env(
+        &home,
+        &home,
+        &["--workspace", "fifth", "attention", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(
+        attention["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| {
+                item["kind"] == "routine_tripped"
+                    && item["workspace"]["id"] == "ws_boson"
+                    && item["workspace"]["name"] == "fifth"
+            })),
+        "breaker must remain visible after onward recovery: {attention}"
     );
 }
 
