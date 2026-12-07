@@ -132,7 +132,10 @@
   display: flex; align-items: center; justify-content: space-between; gap: var(--space-8) var(--space-12);
   flex-wrap: wrap; padding: var(--space-2) var(--space-10) var(--space-10);
 }
-.resident-toolbar .operation-button.primary { min-height: 30px; padding: var(--space-4) var(--space-14); }
+.resident-toolbar .operation-button.primary,
+.resident-toolbar .operation-button.resident-toolbar-toggle {
+  min-height: 30px; padding: var(--space-4) var(--space-14); font-size: var(--text-sm);
+}
 .resident-routine { position: relative; display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; min-width: 0; }
 .resident-routine-label { color: var(--fg-dim); font-size: var(--text-sm); }
 .resident-routine .info-hint { margin-left: 0; }
