@@ -2,7 +2,7 @@
 title: Experiments — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-12-06
+updated_date: 2026-12-07
 last_validated: 2026-12-06
 status: Draft
 feature: experiments
@@ -57,8 +57,9 @@ Rules:
 3. **The owner's store is the only source.** Followers hold no experiment tables. A claimed
    run carries its arm and resolved overlay in the admission claim (next section).
 
-Workspace config keeps only policy: whether experiments may run at all, how many may run at
-once, and which config keys arms may override (Configuration).
+Workspace config keeps only policy: whether experiments may run at all
+(`experiments.enabled`), and which allowlisted config keys arms may store for compatibility
+with no per-run effect (`experiments.config_keys`) (Configuration).
 
 ### Overlay surfaces
 
