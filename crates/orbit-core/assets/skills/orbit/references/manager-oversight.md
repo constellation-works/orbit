@@ -75,7 +75,7 @@ unmanaged work; a baseline measure that cannot be derived reports
 `not_derivable`, never zero.
 
 The digest is the operational view for the shift — state, open escalations,
-reversible decisions awaiting veto, top pains, pending proposals, plus
+reversible decisions awaiting veto, shift handoffs, plus
 metrics totals. The metrics report is the evidence behind those totals:
 per-mandate and per-day rates to read before a widening decision.
 
