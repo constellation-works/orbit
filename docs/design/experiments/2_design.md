@@ -101,8 +101,9 @@ historical explorer uptake fields remain readable for concluded experiments.
    Concluded and abandoned experiments apply no overlay to a fresh delivery and enroll no
    new tasks. Paused experiments and retired arms retain their existing-assignment behavior.
    Already admitted owner runs, same-task children and owner-issued follower receipts retain
-   their captured treatment for supported surfaces (instructions, skills, tools, crew,
-   allowlisted config) on resume, even after conclusion. Historical crew-memory captures
+   their captured treatment for supported surfaces (instructions, skills, tools, crew)
+   on resume, even after conclusion. Allowlisted config values remain stored in the
+   capture for compatibility but have no per-run effect. Historical crew-memory captures
    remain stored but are no longer delivered.
    [ORB-21202] implemented this admission-authority change.
 4. **One experiment per surface per task.** A task can be in several experiments only when

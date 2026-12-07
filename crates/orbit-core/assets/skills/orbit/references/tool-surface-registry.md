@@ -262,8 +262,9 @@ require operator capability; agent sessions are refused. `show`, `list` and
   gets no overlay from the concluded experiment, but another running live
   experiment whose population the task matches can still apply its overlay to
   that admission. Already-admitted runs and claims keep their captured
-  treatment for supported surfaces (instructions, skills, tools, crew,
-  allowlisted config), including on resume. Historical crew-memory captures
+  treatment for supported surfaces (instructions, skills, tools, crew),
+  including on resume. Allowlisted config values remain stored in the capture
+  for compatibility but have no per-run effect. Historical crew-memory captures
   remain stored but are no longer delivered. Concluding changes no configuration or repository file.
 - `orbit.experiment.delete` (operator CLI only) deletes a draft, concluded or
   abandoned experiment with its arms, events and assignments. It is refused for
