@@ -135,7 +135,7 @@ orbit plugin enable graph --scope workspace    # back on here
 ```
 
 The host row is the ceiling; the workspace toggle only narrows it. It is
-`[plugin_enablement] graph = false` in this workspace's `.orbit/config.toml`;
+`[plugin_enablement] graph = false` in `<workspace>/.orbit/config.toml`;
 an unset entry inherits the host state. Off, the plugin's tools, job and
 activity catalog entries, seeded routines and auto-tasks, and dashboard
 panels vanish in this workspace, and a call refuses with

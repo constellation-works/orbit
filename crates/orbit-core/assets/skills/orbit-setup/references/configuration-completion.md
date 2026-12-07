@@ -25,7 +25,7 @@ Each rule sets at least one of:
 
 plus an optional `name` label. A rule holds when any field matches; the first
 matching rule in order is recorded. Put rules in the workspace config
-(`.orbit/config.toml`) of the owner that runs `--complete`.
+(`<workspace>/.orbit/config.toml`) of the owner that runs `--complete`.
 
 Example (replace the paths with your repository's):
 

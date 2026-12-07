@@ -157,7 +157,7 @@ and its link. A validation-gate `Warning:` names each of
 differs from the owner's.
 
 Its remedy is in that same icon: copy the owner's values into this replica's
-`.orbit/config.toml`, then start a new pull; `orbit config get` on the owner
+`<workspace>/.orbit/config.toml`, then start a new pull; `orbit config get` on the owner
 prints them. `orbit doctor` on the replica reports the same comparison as its
 `pull-gates` check for the latest drain. An owner on an older build reports no
 gates, and the warning says to upgrade the owner or make the same copy.

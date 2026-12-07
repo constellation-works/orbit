@@ -13,8 +13,8 @@
 
 ## Activity wall-clock timeouts
 
-Set CLI agent activity budgets by exact activity name in the workspace's
-`.orbit/config.toml` (or globally for a host-wide policy):
+Set CLI agent activity budgets by exact activity name in
+`<workspace>/.orbit/config.toml` (or globally for a host-wide policy):
 
 ```toml
 [workflow.activity_timeouts]
