@@ -97,7 +97,11 @@ export function quantilePair(quantiles) {
 export function forecastMetricReason(scenario, quantiles, metric, arrivals) {
   if (quantiles?.p90 != null) return metric === "tokens" ? "Normalized tokens." : null;
   const { source, coverage = {} } = scenario;
-  if (source?.schedulable_subset) return forecastSubsetReason(source, coverage).text;
+  if (source?.schedulable_subset) {
+    const subsetReason = forecastSubsetReason(source, coverage);
+    const metricGap = subsetMetricGapText(source, metric);
+    return [subsetReason.text, metricGap].filter(Boolean).join(" ");
+  }
   const reasons = [];
   if (metric === "tokens" && num(coverage.uncovered_model)) reasons.push("Some tasks have no token history for the model.");
   if (metric === "usd" && num(coverage.uncosted)) reasons.push("Some tasks have no costed history.");
@@ -402,6 +406,44 @@ function joinPhrases(parts) {
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0] || "";
 }
 
+function schedulableSubsetMetricCoverage(forecast, figures, metric) {
+  const tasks = figures?.subset?.tasks;
+  if (!figures || figures.fromBaseline || !Number.isSafeInteger(tasks) || tasks < 1) return null;
+  const sampleField = metric === "usd" ? "cost_samples" : "token_samples";
+  const rows = forecast?.task_predictions;
+  if (!Array.isArray(rows)) return null;
+  const included = rows.filter((row) => row?.unforecastable == null);
+  if (included.length !== tasks || included.some((row) => !Number.isSafeInteger(row?.[sampleField]) || row[sampleField] < 0)) {
+    return null;
+  }
+  return {
+    tasks,
+    supported: included.filter((row) => row[sampleField] > 0).length,
+  };
+}
+
+function subsetMetricGapText(forecast, metric = null) {
+  const labels = { usd: "cost", tokens: "token" };
+  const figures = schedulableSubsetFigures(forecast);
+  const subset = figures?.subset;
+  const missing = (metric ? [metric] : Object.keys(labels))
+    .filter((key) => labels[key] && !quantilePair(subset?.[key]));
+  if (!missing.length) return null;
+  return missing.map((key) => {
+    const label = labels[key];
+    const title = `${label[0].toUpperCase()}${label.slice(1)}`;
+    const scoped = schedulableSubsetMetricCoverage(forecast, figures, key);
+    const coverageText = scoped
+      ? `${scoped.supported} of ${scoped.tasks} tasks have ${label} samples; ${scoped.tasks - scoped.supported} have none.`
+      : `the response reports no subset-specific ${label} coverage.`;
+    const rework = forecast?.regression_rework;
+    const reworkText = rework?.available !== false && rework && !quantilePair(rework[key])
+      ? ` Regression follow-up ${label} quantiles are also unavailable.`
+      : "";
+    return `${title} quantiles for the schedulable subset are unavailable: ${coverageText}${reworkText}`;
+  }).join(" ");
+}
+
 /// One explanation of a schedulable-subset forecast, shared by the totals
 /// tiles, the scope line, Data gaps and the Tasks drain card so they cannot
 /// disagree. `exclusion` names every kind of task left out of the full totals;
@@ -434,10 +476,14 @@ export function forecastSubsetReason(forecast, coverage = {}) {
     else if (hasHorizonCensoringEvidence(forecast, coverage)) missing = "the simulated backlog may not drain within the 90-day horizon";
     else missing = "the forecast did not report why";
   }
-  const figuresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
+  const figuresText = [
+    missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : null,
+    figures ? subsetMetricGapText(forecast) : null,
+  ].filter(Boolean).join(" ");
+  const missingFiguresText = missing ? `No figures for the other ${tasks} of ${of} because ${missing}.` : "";
   return {
     exclusion, missing, figuresText, tailOnly: tail > 0 && dependency === 0 && noReturn === 0,
-    text: [`No full total: ${exclusion}.`, figuresText].filter(Boolean).join(" "),
+    text: [`No full total: ${exclusion}.`, missingFiguresText].filter(Boolean).join(" "),
   };
 }
 
