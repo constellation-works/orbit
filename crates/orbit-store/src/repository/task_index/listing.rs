@@ -169,7 +169,7 @@ impl TaskRegistryStore {
         };
 
         let mut sql = format!(
-            "SELECT task_id, created_at FROM task_bundle_index WHERE {predicate} ORDER BY "
+            "SELECT task_id, created_at, status FROM task_bundle_index WHERE {predicate} ORDER BY "
         );
         if terminal_last {
             sql.push_str("(status IN (");
@@ -192,6 +192,7 @@ impl TaskRegistryStore {
                 Ok(TaskIndexKey {
                     task_id: row.get(0)?,
                     created_at: row.get(1)?,
+                    status: row.get(2)?,
                 })
             })
             .map_err(sqlite_store_error)?;
