@@ -564,6 +564,32 @@ class RelativeImportTests(unittest.TestCase):
                     prelude + f"mod nested {{\n    {forwarder}}}\n" + export + stringifier + alias + call,
                     rejected=False)
 
+    def test_runtime_raw_named_exported_forwarder_accepts_raw_and_plain_paths(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "#[macro_export]\nmacro_rules! r#emit { ($item:item) => { $item }; }\n"
+        calls = ("crate::r#emit!", "crate::emit!", "self::r#emit!", "self::emit!")
+        for call in calls:
+            with self.subTest(call=call):
+                source = (prelude + forwarder + call
+                          + "(pub use crate::builder as foundation;);\npub mod stored;\n")
+                self.check_runtime_macro_scope(source, rejected=True)
+
+    def test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        forwarder = "macro_rules! r#emit { ($item:item) => { $item }; }\n"
+        call = "invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        with self.subTest(case="rename raw-named textual forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\n" + call, rejected=True)
+        with self.subTest(case="same-named raw textual stringifier shadows renamed forwarder"):
+            stringifier = (
+                "macro_rules! r#invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+            )
+            alias = "pub use crate::base as foundation;\n"
+            self.check_runtime_macro_scope(
+                prelude + forwarder + "use emit as invoke;\n" + stringifier + alias + call,
+                rejected=False)
+
     def test_runtime_inert_macro_export_does_not_register_forwarder(self):
         # A `#[macro_export]` forwarder quoted in `stringify!`, or declared
         # behind an always-false cfg, defines no macro, so a qualified call
