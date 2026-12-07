@@ -1,0 +1,202 @@
+[R1]
+state = "live"
+cluster = "Core: names"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R2]
+state = "live"
+cluster = "Core: names"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R3]
+state = "live"
+cluster = "Core: layout"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R4]
+state = "live"
+cluster = "Core: layout"
+added = { version = 1, date = "2026-11-25" }
+changed = { version = 5, date = "2026-11-29" }
+origin = "unrecorded"
+check = "local"
+
+[R5]
+state = "live"
+cluster = "Core: layout"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R6]
+state = "live"
+cluster = "Core: layout"
+added = { version = 1, date = "2026-11-25" }
+changed = { version = 2, date = "2026-11-26" }
+origin = "unrecorded"
+check = "review"
+
+[R7]
+state = "live"
+cluster = "Core: layout"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "review"
+
+[R24]
+state = "live"
+cluster = "Core: layout"
+added = "unknown"
+origin = "direction"
+refs = ["standard-26"]
+check = "review"
+
+[R25]
+state = "live"
+cluster = "Core: layout"
+added = "unknown"
+origin = "direction"
+refs = ["standard-26"]
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Core: shape"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "review"
+
+[R9]
+state = "live"
+cluster = "Core: shape"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "review"
+
+[R10]
+state = "live"
+cluster = "Core: shape"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "review"
+
+[R11]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R12]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+changed = { version = 5, date = "2026-11-29" }
+origin = "unrecorded"
+check = "local"
+
+[R13]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R14]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R15]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R16]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R17]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "review"
+
+[R18]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R19]
+state = "live"
+cluster = "Rust profile"
+added = { version = 1, date = "2026-11-25" }
+origin = "unrecorded"
+check = "local"
+
+[R20]
+state = "live"
+cluster = "Rust profile"
+added = "unknown"
+changed = { version = 6, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-25", "ORB-28385"]
+check = "local"
+
+[R21]
+state = "live"
+cluster = "Rust profile"
+added = "unknown"
+origin = "direction"
+refs = ["standard-26"]
+check = "local"
+
+[R22]
+state = "live"
+cluster = "Rust profile"
+added = "unknown"
+origin = "direction"
+refs = ["standard-26"]
+check = "local"
+
+[R23]
+state = "live"
+cluster = "Rust profile"
+added = "unknown"
+origin = "direction"
+refs = ["standard-26"]
+check = "local"
+
+[R26]
+state = "live"
+cluster = "Rust profile"
+added = "unknown"
+origin = "direction"
+refs = ["standard-27"]
+check = "local"
+
+[R27]
+state = "live"
+cluster = "Rust profile"
+added = { version = 6, date = "2026-11-29" }
+changed = { version = 7, date = "2026-11-29" }
+origin = "direction"
+refs = ["standard-35", "ORB-30673", "ORB-30596", "ORB-30794"]
+check = "local"
