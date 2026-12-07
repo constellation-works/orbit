@@ -34,7 +34,6 @@ mod sync;
 
 mod tasks;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -43,7 +42,6 @@ use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use orbit_config::WorkspaceSeedingPolicies;
 use orbit_registry::workspace_registry::{WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind};
-use orbit_types::task::TaskStatus;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspacePublicationBinding,
 };
@@ -60,7 +58,7 @@ use crate::app::agent::{
     backfill_dispatch_effort,
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
-use crate::app::task::{TaskListFilter, TaskRow};
+use crate::app::task::{TaskCandidateKey, TaskListFilter, TaskRow};
 use crate::application::seeding_policy::SeedingPolicyExclusions;
 use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::{Core, ShipMode};
@@ -75,7 +73,7 @@ pub use crate::composition::{
     Opening, WorkspaceAuthorityAdoption, adopt_workspace_layout_authority, core_for_request,
     store_opener, verify_workspace_layout_authority,
 };
-pub use crate::fan_out::{available_workers, fan_out};
+pub use crate::fan_out::{available_workers, fan_out, fan_out_until};
 pub use crate::unit::workspace_auto::FleetReadinessFacts;
 pub use gitignore::{
     ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_entry_needed,
@@ -296,22 +294,18 @@ pub struct AggregateTaskPage {
     pub candidate_count: usize,
     /// Continuation anchor when more matching candidates remain after this page.
     pub next_cursor: Option<AggregateCursorAnchor>,
-    /// Delivery attention per task id, keyed by workspace index.
-    pub delivery_attention: BTreeMap<usize, BTreeMap<String, Value>>,
-    /// Local run branches per task id, keyed by workspace index.
-    pub run_branches: BTreeMap<usize, BTreeMap<String, String>>,
-    /// Dependency statuses for this section's rows from the shared registry.
-    pub dependency_statuses: BTreeMap<String, TaskStatus>,
     /// Workspaces that could not be opened or read for this section, once each.
     pub unavailable: Vec<UnavailableWorkspace>,
 }
 
-/// One hydrated task row in page order, paired with its workspace index.
+/// One selected task in page order, with its list row when hydration finished.
 pub struct AggregateTaskRow {
     /// Index into [`AggregateTaskRequest::workspaces`].
     pub workspace_index: usize,
-    /// The hydrated task row.
-    pub row: TaskRow,
+    /// Candidate metadata retained when the row could not finish in time.
+    pub candidate: TaskCandidateKey,
+    /// The hydrated task row, absent when the deadline elapsed.
+    pub row: Option<TaskRow>,
 }
 
 /// Where the next aggregate page resumes when more candidates remain.

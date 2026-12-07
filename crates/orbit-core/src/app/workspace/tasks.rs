@@ -5,15 +5,14 @@
 //! entering the task-commit boundary (never queueing behind a drain's
 //! exclusive commit sections and never triggering recovery or index repair).
 //! The `pilot_warnings` selection has no observational form and keeps the
-//! coordinated read. Surviving page rows are then hydrated per workspace in
-//! page order, and the shared coordination registry's dependency statuses are
-//! read once per non-empty section.
+//! coordinated read. The selected rows share one hydration deadline across
+//! sections. Completion order does not affect page order or the cursor.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use orbit_common::OrbitError;
-use serde_json::Value;
 
 use super::{
     AggregateCursorAnchor, AggregateTaskPage, AggregateTaskPages, AggregateTaskRequest,
@@ -21,10 +20,8 @@ use super::{
 };
 use crate::Core;
 use crate::app::task;
-use crate::app::task::{
-    TaskCandidateKey, TaskCandidateKeys, TaskListFilter, TaskListQuery, TaskRow,
-};
-use crate::fan_out::{available_workers, fan_out};
+use crate::app::task::{TaskCandidateKey, TaskCandidateKeys, TaskListFilter, TaskListQuery};
+use crate::fan_out::{available_workers, fan_out, fan_out_until};
 
 /// Upper bound on the scoped threads one aggregate task read fans out to.
 /// Each workspace read is independent (its own runtime and store), so the
@@ -32,6 +29,8 @@ use crate::fan_out::{available_workers, fan_out};
 /// a host with many registered workspaces from spawning a thread per workspace
 /// per poll.
 const MAX_AGGREGATE_FAN_OUT: usize = 8;
+
+const ROW_HYDRATION_BUDGET: Duration = Duration::from_millis(250);
 
 /// Selected candidates and accounting for one section before row hydration.
 struct SelectedSection {
@@ -41,13 +40,6 @@ struct SelectedSection {
     next_cursor: Option<AggregateCursorAnchor>,
     unavailable: Vec<UnavailableWorkspace>,
     unavailable_indices: HashSet<usize>,
-}
-
-/// Hydrated rows and batched per-workspace metadata for one workspace's slice.
-struct WorkspaceRowBatch {
-    rows: Vec<Result<Option<TaskRow>, OrbitError>>,
-    delivery_attention: Result<BTreeMap<String, Value>, OrbitError>,
-    run_branches: BTreeMap<String, String>,
 }
 
 /// Run one aggregate task listing across all requested workspaces and sections.
@@ -61,16 +53,41 @@ pub(super) fn aggregate(
         });
     }
     let selections = select_candidates(bound, request);
-    let sections = request
+    let sections: Vec<_> = request
         .sections
         .iter()
         .zip(selections)
-        .map(|(section, section_selections)| {
-            let selected =
-                select_section_candidates(section_selections, request.resume_index, section.limit);
-            hydrate_section_rows(bound, request, selected)
+        .map(|(section, selections)| {
+            select_section_candidates(selections, request.resume_index, section.limit)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect();
+    let reads = sections
+        .iter()
+        .flat_map(|section| &section.candidates)
+        .map(|(candidate, workspace_index)| (candidate.id.clone(), *workspace_index))
+        .collect::<Vec<_>>();
+    let runtimes: Vec<_> = request
+        .workspaces
+        .iter()
+        .map(|workspace| {
+            workspace_core(bound, &workspace.source)
+                .ok()
+                .map(|core| core.runtime().clone())
+        })
+        .collect();
+    let mut results = fan_out_until(
+        reads,
+        Instant::now() + ROW_HYDRATION_BUDGET,
+        move |(id, workspace_index)| match &runtimes[workspace_index] {
+            Some(runtime) => task::observe_listed_task_row(runtime, &id),
+            None => Ok(None),
+        },
+    )
+    .into_iter();
+    let sections = sections
+        .into_iter()
+        .map(|section| collect_section_rows(request, section, &mut results))
+        .collect();
     Ok(AggregateTaskPages { sections })
 }
 
@@ -247,6 +264,7 @@ fn section_keys(
                 .into_iter()
                 .map(|row| TaskCandidateKey {
                     id: row.task.id,
+                    status: row.task.status,
                     created_at: row.task.created_at,
                 })
                 .collect(),
@@ -272,6 +290,7 @@ fn observed_keys(
             .into_iter()
             .map(|task| TaskCandidateKey {
                 id: task.id,
+                status: task.status,
                 created_at: task.created_at,
             })
             .collect(),
@@ -339,76 +358,27 @@ fn select_section_candidates(
     }
 }
 
-/// Hydrate surviving candidates per workspace in page order, read the shared
-/// dependency status index once, and propagate the first delivery-attention
-/// read error in page order.
-fn hydrate_section_rows(
-    bound: &Core,
+/// Pair each read with its candidate in selection order. A timed-out row
+/// keeps its place, while a missing or unreadable bundle retains normal list
+/// race/error handling.
+fn collect_section_rows(
     request: &AggregateTaskRequest<'_>,
     mut selected: SelectedSection,
-) -> Result<AggregateTaskPage, OrbitError> {
-    let groups = group_candidates_by_workspace(std::mem::take(&mut selected.candidates));
-    let mut rows = Vec::new();
-    let mut attention_by_workspace = Vec::new();
-    let mut run_branches = BTreeMap::new();
-    for (workspace_index, ids) in groups {
-        let workspace = &request.workspaces[workspace_index];
-        let core = workspace_core(bound, &workspace.source)
-            .map_err(|error| OrbitError::Execution(error.to_string()))?;
-        let batch = hydrate_workspace_rows(core, &ids);
-        let read_any = collect_workspace_rows(
-            workspace_index,
-            workspace.id,
-            &ids,
-            batch.rows,
-            &mut rows,
-            &mut selected,
-        );
-        if read_any {
-            attention_by_workspace.push((workspace_index, batch.delivery_attention));
-            run_branches.insert(workspace_index, batch.run_branches);
-        }
-    }
-    let dependency_statuses = read_dependency_statuses(bound, request, &rows)?;
-    let delivery_attention = attention_by_workspace
+    results: &mut impl Iterator<Item = Option<Result<Option<task::TaskRow>, OrbitError>>>,
+) -> AggregateTaskPage {
+    let mut rows = Vec::with_capacity(selected.candidate_count);
+    for ((candidate, workspace_index), result) in std::mem::take(&mut selected.candidates)
         .into_iter()
-        .map(|(workspace_index, attention)| attention.map(|attention| (workspace_index, attention)))
-        .collect::<Result<BTreeMap<usize, BTreeMap<String, Value>>, OrbitError>>()?;
-    Ok(AggregateTaskPage {
-        rows,
-        total: selected.total,
-        candidate_count: selected.candidate_count,
-        next_cursor: selected.next_cursor,
-        delivery_attention,
-        run_branches,
-        dependency_statuses,
-        unavailable: selected.unavailable,
-    })
-}
-
-fn collect_workspace_rows(
-    workspace_index: usize,
-    workspace_id: &str,
-    ids: &[String],
-    read_rows: Vec<Result<Option<TaskRow>, OrbitError>>,
-    rows: &mut Vec<AggregateTaskRow>,
-    selected: &mut SelectedSection,
-) -> bool {
-    let mut read_any = false;
-    for (id, row) in ids.iter().zip(read_rows) {
-        match row {
-            Ok(Some(row)) => {
-                read_any = true;
-                rows.push(AggregateTaskRow {
-                    workspace_index,
-                    row,
-                });
-            }
-            Ok(None) => {}
-            Err(error) => {
+        .zip(results)
+    {
+        let row = match result {
+            Some(Ok(Some(row))) => Some(row),
+            None => None,
+            Some(Ok(None)) => continue,
+            Some(Err(error)) => {
                 tracing::warn!(
-                    workspace = %workspace_id,
-                    task = %id,
+                    workspace = %request.workspaces[workspace_index].id,
+                    task = %candidate.id,
                     %error,
                     "fleet task list skipped an unreadable task row"
                 );
@@ -418,62 +388,21 @@ fn collect_workspace_rows(
                     workspace_index,
                     error.to_string(),
                 );
+                continue;
             }
-        }
+        };
+        rows.push(AggregateTaskRow {
+            workspace_index,
+            candidate,
+            row,
+        });
     }
-    read_any
-}
-
-fn read_dependency_statuses(
-    bound: &Core,
-    request: &AggregateTaskRequest<'_>,
-    rows: &[AggregateTaskRow],
-) -> Result<BTreeMap<String, orbit_types::task::TaskStatus>, OrbitError> {
-    let Some(first_row) = rows.first() else {
-        return Ok(BTreeMap::new());
-    };
-    let core = workspace_core(bound, &request.workspaces[first_row.workspace_index].source)
-        .map_err(|error| OrbitError::Execution(error.to_string()))?;
-    task::dependency_status_index(core.runtime(), rows.iter().map(|entry| &entry.row.task))
-}
-
-fn group_candidates_by_workspace(
-    candidates: Vec<(TaskCandidateKey, usize)>,
-) -> Vec<(usize, Vec<String>)> {
-    let mut groups: Vec<(usize, Vec<String>)> = Vec::new();
-    for (task, workspace_index) in candidates {
-        match groups.last_mut() {
-            Some((last_index, ids)) if *last_index == workspace_index => ids.push(task.id),
-            _ => groups.push((workspace_index, vec![task.id])),
-        }
-    }
-    groups
-}
-
-/// The listed rows of `ids`, in order, and one batched delivery-run read
-/// over the rows that read.
-fn hydrate_workspace_rows(core: &Core, ids: &[String]) -> WorkspaceRowBatch {
-    let runtime = core.runtime();
-    let rows: Vec<_> = ids
-        .iter()
-        .map(|id| task::get_listed_task_row(runtime, id))
-        .collect();
-    let read = || {
-        rows.iter()
-            .filter_map(|row| row.as_ref().ok().and_then(Option::as_ref))
-    };
-    let (delivery_attention, run_branches) = if read().next().is_some() {
-        (
-            crate::app::run::delivery_attention_map(runtime, read()),
-            crate::app::run::local_run_branches(runtime, read()),
-        )
-    } else {
-        (Ok(BTreeMap::new()), BTreeMap::new())
-    };
-    WorkspaceRowBatch {
+    AggregateTaskPage {
         rows,
-        delivery_attention,
-        run_branches,
+        total: selected.total,
+        candidate_count: selected.candidate_count,
+        next_cursor: selected.next_cursor,
+        unavailable: selected.unavailable,
     }
 }
 

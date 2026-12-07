@@ -1308,12 +1308,6 @@ pub struct PageRead {
 pub struct RowsRead {
     /// The rows.
     pub rows: Vec<TaskRow>,
-    /// The status of each dependency of the rows.
-    pub dependency_statuses: BTreeMap<String, TaskStatus>,
-    /// Delivery attention per task id.
-    pub delivery_attention: BTreeMap<String, Value>,
-    /// The local run branch per task id.
-    pub run_branches: BTreeMap<String, String>,
     /// The riskiness model the rows are estimated from.
     pub riskiness: Option<Arc<dyn TaskRiskinessEstimator>>,
 }

@@ -287,7 +287,7 @@ pub fn observe_open_task_metadata(rt: &OrbitRuntime) -> Result<Vec<Task>, OrbitE
 }
 
 /// [`task_candidates`] answered by the generated index alone, for a
-/// filter it fully covers: the selected ids and creation times, with no
+/// filter it fully covers: the selected ids, statuses and creation times, with no
 /// envelope read. `None` sends the caller to [`task_candidates`].
 pub fn task_candidate_keys(
     rt: &OrbitRuntime,
@@ -386,9 +386,8 @@ pub fn get_listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<Option<TaskRow
 }
 
 /// [`get_listed_task_row`] from the settled snapshot: no
-/// commit-boundary section or recovery, so an observational caller never
-/// waits on a held task writer. `None` also when a writer has the
-/// bundle in flight. Never an admission or mutation precondition.
+/// commit-boundary section or recovery. A selected bundle can still wait
+/// on its own writer. Never an admission or mutation precondition.
 pub fn observe_listed_task_row(rt: &OrbitRuntime, id: &str) -> Result<Option<TaskRow>, OrbitError> {
     if !rt.stored().task().reads_visible() {
         return Ok(None);

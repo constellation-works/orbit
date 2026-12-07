@@ -300,7 +300,6 @@ fn board_reads(f: &Fixture, remote: &RemoteCalls, task_id: &str) -> BoardReads {
     .into_row()
     .unwrap();
     let row = read.row.clone();
-    let statuses = read.dependency_statuses.as_ref().unwrap().clone();
     let detail = exec(
         f,
         Read::Detail {
@@ -318,9 +317,6 @@ fn board_reads(f: &Fixture, remote: &RemoteCalls, task_id: &str) -> BoardReads {
         f,
         Read::Rows(Box::new(RowsRead {
             rows: vec![row],
-            dependency_statuses: statuses,
-            delivery_attention: Default::default(),
-            run_branches: Default::default(),
             riskiness: None,
         })),
     )

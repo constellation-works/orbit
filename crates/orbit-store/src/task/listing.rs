@@ -533,9 +533,9 @@ impl TaskV2Store {
     }
 
     /// The page a fully indexed filter selects, answered by the generated
-    /// index alone: ids and creation times, with no envelope read. `None` when
-    /// the filter needs envelope predicates or the index cannot serve, and the
-    /// caller selects through [`Self::task_candidates`] instead.
+    /// index alone: ids, statuses and creation times without an envelope read.
+    /// `None` when the filter needs envelope predicates or the index cannot
+    /// serve, and the caller selects through [`Self::task_candidates`] instead.
     pub(crate) fn task_candidate_keys_bare(
         &self,
         filter: &TaskListFilter,
@@ -640,8 +640,15 @@ impl TaskV2Store {
                         ))
                     })?
                     .with_timezone(&Utc);
+                let status = row.status.parse().map_err(|error| {
+                    OrbitError::Store(format!(
+                        "invalid indexed status '{}' for task '{}': {error}",
+                        row.status, row.task_id
+                    ))
+                })?;
                 Ok(TaskCandidateKey {
                     id: row.task_id,
+                    status,
                     created_at,
                 })
             })

@@ -263,10 +263,11 @@ pub struct TaskCandidateKeys {
     pub total_without_cursor: usize,
 }
 
-/// One selected task with the creation time the listing orders by.
+/// One selected task with its status and the time the listing orders by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCandidateKey {
     pub id: String,
+    pub status: TaskStatus,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
