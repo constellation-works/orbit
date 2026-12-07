@@ -54,6 +54,11 @@ the decisions we made.
 | [L06. Audits and metrics pay off at unexpected moments](./design/0-orbit/references/lessons/L06-audits-and-metrics-pay-off-at-unexpected-moments.md) | Audits and metrics look like work you will not need, then save you at moments you did not plan for; keep them for the what-ifs and as the material improvements are made from. |
 | [L07. The codebase is living documentation](./design/0-orbit/references/lessons/L07-the-codebase-is-living-documentation.md) | Humans consolidate knowledge in the mind and agents consolidate it in written artifacts, so maintained documentation is what agents stand on to decide well. |
 | [L08. You do not need a detailed blueprint](./design/0-orbit/references/lessons/L08-you-do-not-need-a-detailed-blueprint.md) | A project needs neither a detailed blueprint nor a finish line; explore, adjust, shed and repeat until it takes the right shape. |
+| [L09. A rule that keeps being broken needs a gate](./design/0-orbit/references/lessons/L09-a-rule-that-keeps-being-broken-needs-a-gate.md) | A rule that is broken again and again needs a check a machine runs, not a second rule that says the same thing. |
+| [L10. An agent's report is a claim, not evidence](./design/0-orbit/references/lessons/L10-an-agents-report-is-a-claim-not-evidence.md) | What an agent says it did is a claim; look at the artifact, the diff or the check's own output before relying on it. |
+| [L11. Agents fix the case, not the class](./design/0-orbit/references/lessons/L11-agents-fix-the-case-not-the-class.md) | An agent fixes the input it was shown and misses the near variant and the sibling path; ask for the class and test both sides of the edge. |
+| [L12. Measure what seems obviously helpful](./design/0-orbit/references/lessons/L12-measure-what-seems-obviously-helpful.md) | Giving agents their own past lessons looked certain to help and a randomised experiment found no benefit at higher cost; measure an addition before keeping it. |
+| [L13. The operator's attention is the scarce resource](./design/0-orbit/references/lessons/L13-the-operators-attention-is-the-scarce-resource.md) | Agents can write faster than a person can decide, so design for what calls the operator back and spend as little of their attention as the work allows. |
 
 ### Architecture
 
