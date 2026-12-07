@@ -535,8 +535,8 @@ pub(super) fn provider_limit_findings(
                         "Admission retries these crews after the gate deadline above (at the \
                          calculated spend expiry for a ledger budget reading, the reset or \
                          lifetime for an exhausted reading, or the earlier of reset/lifetime \
-                         and six hours after observation for a stored non-exhausted reading \
-                         so a run can refresh usage). To run closer to the limit, raise \
+                         and six hours after a non-exhausted reading is observed (for a stored \
+                         reading, so a run can refresh usage). To run closer to the limit, raise \
                          `workflow.provider_limit_overrides` for this provider (or crew account), \
                          or set it to `off` to record readings without gating.",
                     ),
