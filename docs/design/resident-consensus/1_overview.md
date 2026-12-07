@@ -5,7 +5,7 @@ created_date: 2026-12-05
 updated_date: 2026-12-07
 status: Accepted
 stage: shipped
-next: "Measure whether disputes and elections are used; the operator turns shadow off one list at a time."
+next: "Measure whether disputes and elections are used; the operator turns off the one shadow setting (`consensus.shadow`) once the agreement figures satisfy them."
 feature: resident-consensus
 doc_role: overview
 type: design
@@ -57,7 +57,7 @@ An earlier draft of this idea placed the gate outside Orbit, as a wrapper around
 
 ## 3. At a Glance
 
-Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Slice 7 adds the quorum panel, sealed ballots and decision tags. Slice 8 adds disputes, which move an unrun settlement up one list, and elections, whose winner holds the lease to the end of its shift. Shadow is on by default.
+Slices 1 and 2 (lists, classification, and held calls to the operator) are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. A right does not override the cycle activity's tool policy: that policy must admit `auto_task` calls before they reach the broker. Slice 4 has delivered blind seat views for resident cycles. Slices 5 and 6 add the leader lease, addressed wakes and peer settlements. Slice 7 adds the quorum panel, sealed ballots and decision tags. Slice 8 adds disputes, which move an unrun settlement up one list, and elections, whose winner holds the lease to the end of its shift. Shadow is on by default. It is one setting, `consensus.shadow`, for the leader and quorum lists together; elections are never shadowed.
 
 | Concern | Designed in | Task |
 |---|---|---|
