@@ -2,7 +2,7 @@
 title: Condition Triggers — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-29
+updated_date: 2026-12-07
 last_validated: 2026-11-03
 status: Draft
 feature: condition-triggers
@@ -816,14 +816,15 @@ trigger:            # routine; an auto-task uses `schedule:` instead
       message: "<text with {{subject.*}} placeholders>"
 ```
 
-| Key | Default | Meaning |
+| Proposed setting name | Proposed default | Meaning |
 |---|---|---|
-| `automation.watch_roots` (host config) | `[]` | Absolute roots outside any workspace that file conditions on this host may watch. Only an operator edits host config. A plugin-seeded definition may also watch inside its plugin's granted `permissions.fs.read` (use case D). |
-| `automation.condition_fired_retention_days` (workspace config) | `30` | How long fired-subject tombstones are kept, within the 1,000-record cap |
-| `automation.condition_pass_subjects` (workspace config) | `200` | Subjects evaluated per condition per pass |
+| `automation.watch_roots` (host config; file-scope phase) | `[]` | Absolute roots outside any workspace that file conditions on this host may watch. Only an operator edits host config. A plugin-seeded definition may also watch inside its plugin's granted `permissions.fs.read` (use case D). |
+| `automation.condition_fired_retention_days` (workspace config; not implemented) | `30` | How long fired-subject tombstones are kept, within the 1,000-record cap |
+| `automation.condition_pass_subjects` (workspace config; not implemented) | `200` | Subjects evaluated per condition per pass |
 
-Phase 2 ships the two workspace keys as fixed values (30 days, 200 subjects); they become
-settable when a workspace needs a different value.
+Phase 2 uses fixed constants for the 30-day retention and 200-subject pass cap. The two
+workspace config names above are proposals, not accepted config keys; a later change could
+make these values configurable if a workspace needs different limits.
 
 File roots inside the owner checkout are allowed, except `.git/` and `.orbit/`,
 which are refused because watching them causes loops and exposes secrets. A root
