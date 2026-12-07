@@ -38,6 +38,7 @@ const SNAPSHOT_KEYS: &[&str] = &[
     "field",
     "limit",
 ];
+
 const BOUNDED_SHOW_KEYS: &[&str] = &[
     "workspace",
     "view",
@@ -49,6 +50,7 @@ const BOUNDED_SHOW_KEYS: &[&str] = &[
     "artifacts_offset",
     "model",
 ];
+
 const BOUNDED_LIST_KEYS: &[&str] = &[
     "workspace",
     "view",

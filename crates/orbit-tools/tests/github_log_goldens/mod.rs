@@ -182,9 +182,11 @@ impl CachedLogRead {
 fn directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/github_log_goldens")
 }
+
 fn read(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(directory().join(name)).unwrap()).unwrap()
 }
+
 fn source(parts: &Value) -> String {
     parts
         .as_array()
@@ -202,6 +204,7 @@ fn source(parts: &Value) -> String {
         })
         .collect()
 }
+
 fn progress(message: std::fmt::Arguments<'_>) {
     writeln!(std::io::stderr().lock(), "{message}").unwrap();
 }
@@ -262,6 +265,7 @@ fn golden(name: &str, cases: &Value, mut render: impl FnMut(&Value) -> Value) {
         );
     }
 }
+
 fn streamed(log: gh::StreamedLog) -> Value {
     json!({"log": log.text, "truncated": log.truncated, "total_bytes": log.total_bytes,
         "returned_bytes": log.returned_bytes, "source_complete": log.source_complete,

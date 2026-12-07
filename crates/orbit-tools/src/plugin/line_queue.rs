@@ -12,9 +12,11 @@ use std::time::Duration;
 
 /// Lines the reader may queue ahead of the consumer before it blocks.
 const LINE_QUEUE: usize = 64;
+
 /// Longest single line accepted from the server; every MCP message is one
 /// JSON line, and anything past this is not one.
 pub(super) const MAX_LINE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Bytes the reader may queue ahead of the consumer. One maximal line always
 /// fits, because a line is admitted whenever the queue is empty.
 const MAX_QUEUED_BYTES: usize = MAX_LINE_BYTES as usize;

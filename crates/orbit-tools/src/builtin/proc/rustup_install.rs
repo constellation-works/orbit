@@ -18,7 +18,9 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const DENY_MODIFY_RULE: &str = "**/*.env.*";
+
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";
+
 const SYMLINK_LIMIT: usize = 40;
 
 /// Rustup proxy basenames. A match counts only when the binary is rustup

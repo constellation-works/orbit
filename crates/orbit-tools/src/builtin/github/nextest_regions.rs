@@ -10,8 +10,11 @@ use super::diagnostic::{
 };
 
 const MAX_LINE_BYTES: usize = 16_384;
+
 const MAX_BLOCK_BYTES: usize = 16_384;
+
 const MAX_BLOCKS: usize = 128;
+
 const MAX_TEXT_BYTES: usize = 65_536;
 
 #[derive(Default)]

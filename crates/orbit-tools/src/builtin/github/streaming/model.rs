@@ -10,13 +10,18 @@ pub(super) const CHECKOUT_MARKERS: &[&str] = &[
 ];
 
 pub(super) const MIN_SHA_LEN: usize = 7;
+
 pub(super) const MAX_SHA_LEN: usize = 40;
+
 /// The most source bytes checkout extraction will inspect from one log. The
 /// rest is still drained so `gh` can exit, but identity is marked incomplete.
 pub const MAX_CHECKOUT_LOG_SCAN_BYTES: usize = 8 * 1024 * 1024;
+
 pub(super) const MAX_CHECKOUT_EVIDENCE_LINE_BYTES: usize = 16 * 1024;
+
 /// Bound and amortize work across small transport reads.
 pub(super) const STREAM_BATCH_BYTES: usize = 4096;
+
 /// Original line-prefix/token context for selection cuts. Context beyond
 /// this bound is conservatively omitted rather than retaining a credential.
 pub(super) const WINDOW_TOKEN_CONTEXT_BYTES: usize = 16 * 1024;

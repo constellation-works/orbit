@@ -1,4 +1,5 @@
 //! Domain mutation modes must retain the managed-run dispatch denial.
+
 use orbit_common::OrbitError;
 use orbit_tools::{
     OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, ReservationOwnerContext, ToolContext,
@@ -10,6 +11,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
+
 struct ManagedHost(AtomicUsize);
 
 impl OrbitToolHost for ManagedHost {

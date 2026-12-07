@@ -17,10 +17,15 @@ use serde_json::{Value, json};
 use super::MAX_CHECKOUT_LOG_SCAN_BYTES;
 
 const MAX_UNIT_BYTES: usize = 262_144;
+
 const MAX_LINE_BYTES: usize = 16_384;
+
 const MAX_REGION_BYTES: usize = 65_536;
+
 const ASSERTION_PREFIX_BYTES: usize = 512;
+
 const CONTEXT_LINES: usize = 12;
+
 /// Room for the cut marker plus the status, summary, and process-exit lines
 /// that must still be retained after a failure block stops early.
 const BLOCK_TAIL_RESERVE: usize = 1024;

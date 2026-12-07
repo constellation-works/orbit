@@ -442,8 +442,10 @@ const DECISION_CALLBACK_TOOLS: [&str; 3] = [
 /// Largest request frame the host reads. A submission's raw message is
 /// bounded at 256 KiB before JSON escaping.
 const MAX_REQUEST_BYTES: u32 = 4 * 1024 * 1024;
+
 /// Largest response frame a caller reads: a digest lists every open request.
 const MAX_RESPONSE_BYTES: u32 = 64 * 1024 * 1024;
+
 const SCHEMA_VERSION: u64 = 1;
 
 /// The message a refusal carries when the frame names none a caller can read.

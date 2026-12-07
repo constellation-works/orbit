@@ -23,7 +23,9 @@ pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK_FD as ORBIT_PLUGIN_CALLBAC
 pub const PLUGIN_CALLBACK_FD: i32 = 3;
 
 pub(super) const SESSION_DIR: &str = "state/plugin-callbacks";
+
 pub(super) const TOKEN_BYTES: usize = 32;
+
 pub(super) const TOKEN_HEX_LEN: usize = TOKEN_BYTES * 2;
 
 /// Most a session record may occupy. Records are a few hundred bytes of JSON;
