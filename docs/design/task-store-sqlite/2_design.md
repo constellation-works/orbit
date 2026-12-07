@@ -2,7 +2,7 @@
 title: "SQLite task store — Migration design"
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-05
+updated_date: 2026-12-07
 status: Accepted
 feature: task-store-sqlite
 doc_role: design
@@ -94,13 +94,17 @@ Keep the portable bundle format for [publication and restore](../task-publicatio
 | Fault or fixture | Required observation |
 |---|---|
 | Equal timestamps, out-of-order clocks, mixed authors, empty logs and multiline comments | Stable IDs, order and content round-trip. Local and claimed runs keep their watermarks and the same verified pending guidance. |
-| Unverifiable legacy guidance, owner confirmation and retry | Imported rows remain in history and withheld rows are recorded for review. Authenticated confirmation appends a new comment at a new log position; ordinary steering delivers that comment at most once. The original withheld row stays in history and out of the pending set, and existing watermarks are not moved backward. A retry preserves the confirmation record. |
+| Unverifiable legacy guidance, owner confirmation and retry | Imported rows remain in history and withheld rows are recorded for review. Authenticated confirmation appends a new comment at a new log position; ordinary steering delivers that comment at most once. The original withheld row stays in history and out of the pending set, and existing watermarks are not moved backward. A retry preserves the confirmation record ([ORB-32398]). |
 | Concurrent append, duplicate mutation, failure inside SQL, crash before/after SQL commit and after file rename | One logical append per accepted operation, consistent index and envelope, deterministic retry. |
 | Interrupted copy or activation, missing DB, failed integrity check, insufficient disk | One identifiable authority, diagnostic with recovery action, no implicit reset. Recovery resumes twice without changing counts. |
 | Old live MCP and cold CLI, followers and managed sandboxed agents | Authorized work succeeds on supported clients. Incompatible clients stop before filesystem or DB writes. A stale claim or unrelated task cannot gain access. |
 | Host restore and portable round trip | Digests, IDs, allocator and steering marks survive the applicable restore. Backup recovery and portable task import are tested separately. |
 
-Use focused storage, compatibility, authorization and steering tests plus the usual required PR checks. The owner accepted this scope in [ORB-31621]. Implementation in [ORB-28173] awaits operator promotion, and host activation is a later operator decision.
+Use focused storage, compatibility, authorization and steering tests plus the usual
+required PR checks. The owner accepted this scope in [ORB-31621]. [ORB-28173] is approved
+but blocked; its record lists owner-scoped access, guidance confirmation, managed-access
+verification and coordinated host restore as remaining. Host activation is a later
+operator decision.
 
 ## 8. Concerns & honest limitations
 
@@ -109,7 +113,8 @@ The host database concentrates failure across workspaces and makes restore disci
 ## Task References
 
 - [ORB-28160] supplied the read investigation and writer inventory.
-- [ORB-28173] proposes the event and comment storage migration and its cutover phases.
+- [ORB-28173] is the approved, currently blocked migration implementation task.
 - [ORB-31621] recorded the owner's acceptance of this migration scope.
+- [ORB-32398] corrected the authenticated guidance-confirmation contract.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
