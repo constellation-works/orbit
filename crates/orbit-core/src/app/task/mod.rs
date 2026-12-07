@@ -13,7 +13,7 @@
 //!   so `orbit task add`, `orbit.task.add` and `POST /api/tasks` end in the
 //!   same arm.
 //! - A task command that has no registry verb and stays hand-written on the
-//!   command line: archive, flow, locks contention, recheck-blocked,
+//!   command line: archive, locks contention, recheck-blocked,
 //!   settle-merged, export, import, reindex and publication.
 //! - A read model or a record the dashboard takes: [`Command::Read`] and
 //!   [`Command::Record`].
@@ -77,7 +77,6 @@ mod evolution_port;
 mod executor_host_os_limit;
 mod experiment_port;
 mod finding_verification;
-mod flow;
 mod grant;
 mod handoff_claim;
 mod helpers;
@@ -122,16 +121,13 @@ mod upgrade_readmission;
 mod validation_tool;
 mod workspace_auto_port;
 
-use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_store::TaskCompletionByComplexity;
 use orbit_tools::{ActivityBinding, ReservationOwnerContext};
 use orbit_types::identity::HumanCrew;
-use orbit_types::task::{
-    DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskStatus, TaskType,
-};
+use orbit_types::task::{DecisionRequest, PilotAdmissionOperatorRecord, Task, TaskStatus};
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::JobRun;
 use orbit_types::workspace::WorkspacePublicationBinding;
@@ -273,7 +269,6 @@ pub(crate) use finding_verification::{
 #[cfg(not(feature = "test-support"))]
 pub(crate) use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use finding_verification::{draw_finding_verifier, reject_invalid_finding};
-pub use flow::{Bucket, FlowReport};
 pub(crate) use grant::{refuse_run_bound_tool_names, validate_granted_tools};
 pub(crate) use handoff_claim::landing_claim;
 pub(crate) use helpers::{
@@ -783,19 +778,6 @@ pub enum Command<'a> {
     Decision(DecisionVerb, Input<'a>),
     /// Archive a task in any status.
     Archive(Archive),
-    /// The inflow-versus-outflow report over the tasks carrying the tags.
-    Flow {
-        /// Tags a task must carry; none selects every task.
-        tags: Vec<String>,
-        /// Only tasks of this type.
-        task_type: Option<TaskType>,
-        /// End of the newest bucket.
-        now: DateTime<Utc>,
-        /// Width of each bucket.
-        width: Duration,
-        /// Number of buckets, oldest first.
-        buckets: usize,
-    },
     /// The lock contention across the backlog: `orbit task locks contention`.
     Contention,
     /// The infra-blocked tasks, requeueing the cleared ones on `confirm`.
@@ -1203,8 +1185,6 @@ pub enum Outcome {
     Reservation(Value),
     /// A task's full record, with what the command line shows beside it.
     Shown(Box<Shown>),
-    /// The task flow report.
-    Flow(FlowReport),
     /// The backlog's lock contention report.
     Contention(LockContentionReport),
     /// The infra-blocked tasks and the ones requeued.
@@ -1353,8 +1333,6 @@ outcome_accessors! {
     into_reservation => Reservation(Value),
     /// The task record the command line shows.
     into_shown => Shown(Box<Shown>),
-    /// The task flow report.
-    into_flow => Flow(FlowReport),
     /// The lock contention report.
     into_contention => Contention(LockContentionReport),
     /// The rechecked infra-blocked tasks.
@@ -1447,13 +1425,6 @@ impl<'a> App for TaskApp<'a> {
                 Request::Dashboard(write) => web::write(runtime, *write),
             },
             Command::Archive(archive) => surface::archive(runtime, archive),
-            Command::Flow {
-                tags,
-                task_type,
-                now,
-                width,
-                buckets,
-            } => surface::flow(runtime, &tags, task_type, now, width, buckets),
             Command::Contention => {
                 task_lock_contention(runtime, &[TaskStatus::Backlog]).map(Outcome::Contention)
             }

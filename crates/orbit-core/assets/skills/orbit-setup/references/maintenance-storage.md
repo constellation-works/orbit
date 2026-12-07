@@ -73,8 +73,7 @@ older raw samples are lost. Durable lock-denial facts and commit outcomes
 preserve Lock contention and succeeded implement_one durations after pruning;
 upgrade backfills existing evidence before GC. Health Events, Incidents,
 Denials, `orbit audit` and the diagnostics friction view lose raw history past
-the audit cutoff, with no rollups. Task-store Codebase rankings, `orbit task flow`
-and friction stats keep working. See the [state and backup runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-17-state-and-backup.md)
+the audit cutoff, with no rollups. Task-store Codebase rankings and friction stats keep working. See the [state and backup runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-17-state-and-backup.md)
 for each setting's history boundary.
 
 `gc journal` deletes applied task commit journal rows older than 14 days, for

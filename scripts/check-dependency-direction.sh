@@ -3199,8 +3199,14 @@ for position, value in enumerate(tokens):
 # qualified call through that import resolves to the forwarder even without
 # `#[macro_export]`. `use` is order-independent, so rescan until no new
 # imported forwarder appears; each pass rebuilds the bindings from scratch.
+# An imported forwarder is also callable by its bare bound name unless a nearer
+# textual definition of that name shadows it. A raw identifier (`r#invoke`)
+# names the same macro as the plain spelling, so callees compare stripped.
+imported_macros = set()
 while True:
     exported_before = len(exported_macros)
+    imported_before = len(imported_macros)
+    shadowed_macros = set()
     bindings = []
     root_modules = set()
     item_macros = set()
@@ -3216,16 +3222,21 @@ while True:
             name = forwarder_name(index)
             if name is not None:
                 item_macros.add(name)
+                shadowed_macros.discard(name)
             elif (index + 2 < len(tokens) and tokens[index + 1] == "!"
                     and not any(gated_scopes) and not cfg_gates_module(index)):
                 item_macros.discard(tokens[index + 2])
+                shadowed_macros.add(tokens[index + 2].removeprefix("r#"))
+        callee = value.removeprefix("r#")
         qualified = (index >= 2 and tokens[index - 1] == "::"
                      and tokens[index - 2] in ("crate", "self")
                      and (index < 3 or tokens[index - 3] != "::"))
         unqualified = index == 0 or tokens[index - 1] != "::"
         if (depth == 0 and index + 2 < len(tokens)
-                and ((unqualified and value in item_macros)
-                     or (qualified and value in exported_macros))
+                and ((unqualified and (value in item_macros
+                                       or (callee in imported_macros
+                                           and callee not in shadowed_macros)))
+                     or (qualified and callee in exported_macros))
                 and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
             opening = tokens[index + 2]
             closing = {"(": ")", "[": "]", "{": "}"}[opening]
@@ -3256,9 +3267,12 @@ while True:
                 del bindings[first_binding:]
             else:
                 for relative, bound, qualified in bindings[first_binding:]:
-                    macro_namespace = exported_macros if qualified else item_macros
+                    macro_namespace = (
+                        exported_macros if qualified else item_macros | imported_macros
+                    )
                     if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)
+                        imported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue
         if value in ("{", "(", "["):
@@ -3274,7 +3288,7 @@ while True:
                 visible_scopes.pop()
                 gated_scopes.pop()
         index += 1
-    if len(exported_macros) == exported_before:
+    if len(exported_macros) == exported_before and len(imported_macros) == imported_before:
         break
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.

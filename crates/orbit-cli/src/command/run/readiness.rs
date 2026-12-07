@@ -593,7 +593,11 @@ fn queued_drain_lines(drain: &Value, capacity: &Value) -> Vec<String> {
             }
         }
         Some("stalled_launcher") => "launcher stopped before starting".to_string(),
-        _ => "pending; liveness unknown".to_string(),
+        Some("slot_free") => "job slot free; its launcher is starting it".to_string(),
+        _ => match drain["blocking_run_id"].as_str() {
+            Some(blocker) => format!("queued behind {blocker}; liveness unknown"),
+            None => "pending; liveness unknown".to_string(),
+        },
     };
     let mut lines = vec![format!(
         "Queued drain: {run_id} (completion: {completion}; ceiling: {ceiling}; crews: {crews}; window: {window}); {starts}; wait age: {age}."

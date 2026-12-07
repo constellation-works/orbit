@@ -604,7 +604,6 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
             "Health",
             &[
                 "lint",
-                "flow",
                 "locks",
                 "review-reset",
                 "reconcile-review",

@@ -103,7 +103,7 @@ refused.
 
 With a v1-owned generation record, a read-only command whose compiled store
 schema equals the live schema may join that pin without rewriting
-`.generation.lock` (`task show`/`list`/`flow`, `run history`/`show`, `search`,
+`.generation.lock` (`task show`/`list`, `run history`/`show`, `search`,
 `workspace list`/`show`, `tool list`, `friction list`). That v1 joiner still
 holds the shared flock, so `orbit update` stays refused until it exits. Writers,
 MCP/web serve, `migrate --confirm`, and a differing schema are refused; equality

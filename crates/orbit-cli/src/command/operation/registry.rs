@@ -452,7 +452,6 @@ impl Commands {
                     TaskSubcommand::Operation(TaskInvocation::Contention(_)) => {
                         ("locks-contention", None, None)
                     }
-                    TaskSubcommand::Flow(_) => ("flow", None, None),
                     TaskSubcommand::Archive(args) => {
                         ("archive", Some("task"), Some(args.id.as_str()))
                     }
@@ -485,7 +484,6 @@ impl Commands {
                     TaskSubcommand::Reindex(_) => ("reindex", None, None),
                 };
                 let runtime_need = match &command.command {
-                    TaskSubcommand::Flow(_) => RuntimeNeed::ReadOnly,
                     TaskSubcommand::RecheckBlocked(args) if !args.confirm => RuntimeNeed::ReadOnly,
                     // Every other task verb keeps cwd (or `--workspace`) as its
                     // binding: only a read addressed by a globally unique ID can

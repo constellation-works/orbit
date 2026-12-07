@@ -69,7 +69,6 @@ with `--host <host>` when it is on another host. An unknown prefix fails with
 | Command | Purpose |
 |---|---|
 | `orbit task lint [id]` | Flag context declarations that need repair and vague acceptance criteria. Without an ID it sweeps active tasks. |
-| `orbit task flow` | Show filed-versus-closed rates over time, to tell whether the backlog is draining. |
 | `orbit task locks list\|contention\|reserve` \| `release <reservation_id>` | Inspect, reserve and release the file locks that gate parallel dispatch. |
 | `orbit task requeue <id> --reason <text>` | Return a blocked task to the queue onto its published candidate. `--discard-candidate` reruns it from scratch. |
 | `orbit task recheck-blocked` | List tasks blocked by a missing provider launcher or transient infrastructure. `--confirm` returns the cleared ones to `backlog`. |

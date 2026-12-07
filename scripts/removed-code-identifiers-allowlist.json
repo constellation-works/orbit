@@ -433,5 +433,40 @@
     "identifier": "consent",
     "doc": "docs/design/resident-consensus/2_design.md",
     "reason": "Names the unrelated word consent in the resident-consensus consent-time floor, not the removed application consent test helper."
+  },
+  {
+    "identifier": "flow",
+    "doc": "docs/design-patterns/test_strategy.md",
+    "reason": "Names the unrelated update flow module and its tests, not the removed task flow function."
+  },
+  {
+    "identifier": "flow",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "Names the unrelated remote_command flow.rs module, not the removed task flow function."
+  },
+  {
+    "identifier": "flow",
+    "doc": "docs/design/plugins/specs/install-time-build.md",
+    "reason": "Names the unrelated plugin install flow.rs module, not the removed task flow function."
+  },
+  {
+    "identifier": "flow",
+    "doc": "docs/agents/records/reviews/cli-lifecycle-test-budget-2026-10-13.md",
+    "reason": "Historical review record naming the unrelated update flow test module."
+  },
+  {
+    "identifier": "net",
+    "doc": "docs/design/auditability/2_design.md",
+    "reason": "Names the crew series `net` stat (code added minus deleted), not the removed task flow report method."
+  },
+  {
+    "identifier": "net",
+    "doc": "docs/design/process-inventory/2_design.md",
+    "reason": "Names the Linux /proc/net path, not the removed task flow report method."
+  },
+  {
+    "identifier": "net",
+    "doc": "website/src/content/docs/how-to/dashboard.md",
+    "reason": "Names the unrelated tailnet host `ts.net`, not the removed task flow report method."
   }
 ]

@@ -115,10 +115,6 @@ const TASK_HEALTH: &[GroupedRow] = &[
         "Lint tasks for context-file and acceptance-criteria problems",
     ),
     (
-        "flow",
-        "Show filed-vs-closed rates over time — is the backlog draining?",
-    ),
-    (
         "locks",
         "Inspect, reserve, and release the file locks that gate dispatch",
     ),
