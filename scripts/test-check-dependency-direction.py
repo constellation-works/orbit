@@ -162,8 +162,10 @@ def _fixture_process(command, env=None):
     thread = threading.Thread(target=read_status, daemon=True)
     process._fixture_status = (thread, status)
     thread.start()
-    with process:
-        yield process
+    try:
+        with process:
+            yield process
+    finally:
         thread.join(timeout=STREAM_JOIN_TIMEOUT_SECONDS)
 
 
@@ -175,8 +177,8 @@ def _leader_exited_without_reaping(process):
             return info is not None
         except ChildProcessError:
             return True
-    thread, status = process._fixture_status
-    return not thread.is_alive() and bool(status[0])
+    thread, _ = process._fixture_status
+    return not thread.is_alive()
 
 
 def _signal_owned_group(process, signum):
@@ -4345,6 +4347,21 @@ class RunnerReportingTests(unittest.TestCase):
             if not fallback and not (hasattr(os, "waitid") and hasattr(os, "WNOWAIT")):
                 continue
             signals = []
+            reader_threads = []
+            joined_reader_threads = []
+            thread_class = threading.Thread
+            thread_join = thread_class.join
+
+            def make_thread(*args, **kwargs):
+                thread = thread_class(*args, **kwargs)
+                if getattr(kwargs.get("target"), "__name__", None) == "read_status":
+                    reader_threads.append(thread)
+                return thread
+
+            def track_join(thread, *args, **kwargs):
+                if thread in reader_threads:
+                    joined_reader_threads.append(thread)
+                return thread_join(thread, *args, **kwargs)
 
             def observe(process, signum):
                 self.assertIsNone(process.returncode)
@@ -4354,12 +4371,67 @@ class RunnerReportingTests(unittest.TestCase):
             with self.subTest(fallback=fallback), mock.patch.dict(os.__dict__):
                 if fallback:
                     os.__dict__.pop("waitid", None)
-                with mock.patch(__name__ + ".GUARD_TIMEOUT_SECONDS", 0.15), mock.patch(
-                    __name__ + ".TERMINATION_GRACE_SECONDS", 0.05
-                ), mock.patch(__name__ + "._signal_owned_group", side_effect=observe):
+                with (
+                    mock.patch.object(threading, "Thread", side_effect=make_thread),
+                    mock.patch.object(thread_class, "join", new=track_join),
+                    mock.patch(__name__ + ".GUARD_TIMEOUT_SECONDS", 0.15),
+                    mock.patch(__name__ + ".TERMINATION_GRACE_SECONDS", 0.05),
+                    mock.patch(__name__ + "._signal_owned_group", side_effect=observe),
+                ):
                     with self.assertRaisesRegex(AssertionError, "timed out"):
                         case.run_guard()
             self.assertEqual(signals, [signal.SIGTERM, signal.SIGKILL])
+            if fallback:
+                self.assertEqual(len(reader_threads), 1)
+                self.assertEqual(joined_reader_threads, reader_threads)
+
+    def test_fallback_exit_without_status_is_swept_and_reaped(self):
+        case = RelativeImportTests("test_deferred_batches_report_as_expected")
+        scenarios = (
+            (
+                "killed leader",
+                [sys.executable, "-c", (
+                    "import os, signal, time; os.close(1); os.close(2); "
+                    "os.kill(os.getppid(), signal.SIGKILL); time.sleep(10)"
+                )],
+                dict(os.environ),
+                -signal.SIGKILL,
+            ),
+            (
+                "startup failure",
+                ["true"],
+                dict(os.environ, PYTHONHOME="/nonexistent-orbit-probe"),
+                None,
+            ),
+        )
+        with mock.patch.dict(os.__dict__):
+            os.__dict__.pop("waitid", None)
+            os.__dict__.pop("WNOWAIT", None)
+            with mock.patch(__name__ + ".TERMINATION_GRACE_SECONDS", 0.03):
+                for label, command, env, expected_returncode in scenarios:
+                    with self.subTest(scenario=label):
+                        with _fixture_process(command, env=env) as process:
+                            result = case._supervise_group(
+                                process,
+                                command,
+                                timeout_seconds=1.5,
+                                timeout_message="fallback leader timed out",
+                            )
+                        if expected_returncode is None:
+                            self.assertNotEqual(result.returncode, 0)
+                        else:
+                            self.assertEqual(result.returncode, expected_returncode)
+
+    def test_fallback_exit_observes_finished_status_reader(self):
+        thread = mock.Mock()
+        thread.is_alive.return_value = False
+        with mock.patch.dict(os.__dict__):
+            os.__dict__.pop("waitid", None)
+            os.__dict__.pop("WNOWAIT", None)
+            for status in ([], [""], ["0"]):
+                with self.subTest(status=status):
+                    process = mock.Mock(_fixture_status=(thread, status))
+                    self.assertTrue(_leader_exited_without_reaping(process))
 
     def test_supervisor_sweeps_group_before_reap_on_eof_and_clean_exit(self):
         for scenario in ("eof_after_term", "unknown_probe", "clean_exit"):
