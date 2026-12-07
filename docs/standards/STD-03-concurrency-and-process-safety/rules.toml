@@ -1,0 +1,269 @@
+[R1]
+state = "live"
+cluster = "Async and in-memory shared state"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R2]
+state = "live"
+cluster = "Async and in-memory shared state"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R3]
+state = "live"
+cluster = "Async and in-memory shared state"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R4]
+state = "live"
+cluster = "Cleanup guards"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R5]
+state = "live"
+cluster = "Durable on-disk state"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12165", "F2026-07-097"]
+check = "local"
+partial = true
+
+[R6]
+state = "live"
+cluster = "Durable on-disk state"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12532"]
+check = "review"
+
+[R7]
+state = "live"
+cluster = "Durable on-disk state"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12532"]
+check = "review"
+
+[R8]
+state = "live"
+cluster = "Durable on-disk state"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R9]
+state = "live"
+cluster = "Durable on-disk state"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R10]
+state = "live"
+cluster = "Version skew and state evolution"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12434"]
+check = "local"
+partial = true
+
+[R23]
+state = "live"
+cluster = "Version skew and state evolution"
+added = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-07-106"]
+check = "local"
+
+[R24]
+state = "live"
+cluster = "Version skew and state evolution"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12619", "ORB-12625"]
+check = "review"
+
+[R25]
+state = "live"
+cluster = "Version skew and state evolution"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-11745", "ORB-10684"]
+check = "local"
+partial = true
+
+[R26]
+state = "live"
+cluster = "Version skew and state evolution"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-07-011", "F2026-07-183", "ORB-13013"]
+check = "review"
+
+[R11]
+state = "live"
+cluster = "Subprocesses"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R12]
+state = "live"
+cluster = "Subprocesses"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R13]
+state = "live"
+cluster = "Subprocesses"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-07-167"]
+check = "local"
+partial = true
+
+[R14]
+state = "live"
+cluster = "Subprocesses"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R15]
+state = "live"
+cluster = "Subprocesses"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12467"]
+check = "review"
+
+[R16]
+state = "live"
+cluster = "Subprocesses"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R17]
+state = "live"
+cluster = "Tests and fixtures"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R18]
+state = "live"
+cluster = "Tests and fixtures"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R19]
+state = "live"
+cluster = "Tests and fixtures"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-08-075"]
+check = "local"
+
+[R20]
+state = "live"
+cluster = "Tests and fixtures"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R21]
+state = "live"
+cluster = "Containment and resource bounds"
+added = { version = 1, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+
+[R22]
+state = "live"
+cluster = "Containment and resource bounds"
+added = { version = 1, date = "2026-09-26" }
+changed = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "local"
+partial = true
+
+[R27]
+state = "live"
+cluster = "Moving inputs and integrity guards"
+added = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-07-113", "ORB-12655", "F2026-07-184"]
+check = "local"
+
+[R28]
+state = "live"
+cluster = "Moving inputs and integrity guards"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-07-101", "F2026-07-139", "F2026-07-166", "F2026-07-160"]
+check = "local"
+
+[R29]
+state = "live"
+cluster = "Destructive operations and recovery"
+added = { version = 2, date = "2026-09-26" }
+origin = "unrecorded"
+check = "review"
+
+[R30]
+state = "live"
+cluster = "Destructive operations and recovery"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-07-096"]
+check = "review"
+
+[R31]
+state = "live"
+cluster = "Distributed and remote effects"
+added = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["F2026-08-030"]
+check = "local"
+partial = true
+
+[R32]
+state = "live"
+cluster = "Distributed and remote effects"
+added = "unknown"
+changed = { version = 2, date = "2026-09-26" }
+origin = "incident"
+refs = ["ORB-12631", "ORB-11110", "ORB-11525"]
+check = "local"
+partial = true

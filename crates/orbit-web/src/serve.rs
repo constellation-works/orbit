@@ -67,26 +67,28 @@ pub struct ServeArgs {
     pub no_open: bool,
 
     // ORB-10029: source provenance for the global-only dashboard mode.
-    /// Deprecated, no-op: `orbit web serve` always serves every registered
-    /// workspace now (global mode is the only mode). Kept for existing scripts
-    /// and `orbit web connect --global`, which forwards it when spawning a
-    /// remote dashboard for compatibility with older binaries.
+    /// Deprecated no-op: the dashboard always serves every registered workspace
+    ///
+    /// Global mode is the only mode now. Kept for existing scripts and
+    /// `orbit web connect --global`, which forwards it when spawning a remote
+    /// dashboard for compatibility with older binaries.
     #[arg(long)]
     pub global: bool,
 
-    /// Set the browser's workspace hint by registered name, logical ID
-    /// (`ws_*`), or local checkout path. An unmatched selector clears the
-    /// hint. Omit to derive the hint from the current directory. A valid
-    /// dashboard link or remembered choice takes precedence when the host
-    /// owns multiple workspaces.
+    /// Set the browser's workspace hint by name, `ws_*` ID or checkout path
+    ///
+    /// An unmatched selector clears the hint. Omit to derive the hint from the
+    /// current directory. A valid dashboard link or remembered choice takes
+    /// precedence when the host owns multiple workspaces.
     #[arg(long, value_name = "SELECTOR")]
     pub workspace: Option<String>,
 
-    /// Grant operator capability for the dashboard's governed controls —
-    /// Operations, and the owner's handoff approve/revoke/recover actions.
-    /// This flag is the dashboard's only operator grant: the server's terminal
-    /// and ORBIT_OPERATOR are ignored. `orbit web connect` passes it by
-    /// default.
+    /// Grant operator capability for the dashboard's governed controls
+    ///
+    /// Covers Operations, and the owner's handoff approve/revoke/recover
+    /// actions. This flag is the dashboard's only operator grant: the server's
+    /// terminal and ORBIT_OPERATOR are ignored. `orbit web connect` passes it
+    /// by default.
     #[arg(long)]
     pub operator: bool,
 }

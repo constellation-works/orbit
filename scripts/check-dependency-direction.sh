@@ -3196,14 +3196,13 @@ for position, value in enumerate(tokens):
 # A root `use` of a forwarder binds its name in the path namespace, so a
 # qualified call through that import resolves to the forwarder even without
 # `#[macro_export]`. `use` is order-independent, so rescan until no new
-# imported forwarder appears; each pass rebuilds the bindings from scratch.
-# Macro namespace sets store canonical plain spellings for definitions,
-# imports, lookups and shadowing. An imported forwarder is also callable by its
-# bare bound name unless a nearer textual definition of that name shadows it.
-imported_macros = set()
+# exported forwarder binding appears; each pass rebuilds the bindings from
+# scratch. Macro namespace sets store canonical plain spellings for definitions,
+# imports, lookups and shadowing. Any root path-namespace forwarder (from
+# `#[macro_export]` or a root `use`) is also callable by its bare name unless a
+# nearer textual definition of that name shadows it.
 while True:
     exported_before = len(exported_macros)
-    imported_before = len(imported_macros)
     shadowed_macros = set()
     bindings = []
     root_modules = set()
@@ -3233,7 +3232,7 @@ while True:
         unqualified = index == 0 or tokens[index - 1] != "::"
         if (depth == 0 and index + 2 < len(tokens)
                 and ((unqualified and (callee in item_macros
-                                       or (callee in imported_macros
+                                       or (callee in exported_macros
                                            and callee not in shadowed_macros)))
                      or (qualified and callee in exported_macros))
                 and tokens[index + 1] == "!" and tokens[index + 2] in ("(", "[", "{")):
@@ -3279,7 +3278,6 @@ while True:
                                        item_macros | (exported_macros - shadowed_macros))
                     if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)
-                        imported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue
         if value in ("{", "(", "["):
@@ -3295,7 +3293,7 @@ while True:
                 visible_scopes.pop()
                 gated_scopes.pop()
         index += 1
-    if len(exported_macros) == exported_before and len(imported_macros) == imported_before:
+    if len(exported_macros) == exported_before:
         break
 # Resolve all root bindings to a fixed point: a later binding can provide an
 # alias used by an earlier one, and any number of aliases can form a chain.

@@ -36,6 +36,7 @@ from release_mcp_schema import McpSnapshotError, compare_mcp_catalogs, mcp_tools
 
 BREAKING_TAG = "breaking-change"
 
+SCHEMA_VERSION = "crates/orbit-store/src/driver/sqlite/host/ledger/status.rs"
 SCHEMA_REGISTRY = "crates/orbit-store/src/driver/sqlite/host/schema/mod.rs"
 LEGACY_SCHEMA_REGISTRY = "crates/orbit-store/src/driver/sqlite/migration/ledger/registry.rs"
 LAYOUT_REGISTRY = "crates/orbit-store/src/migrate/layout/registry.rs"
@@ -55,6 +56,7 @@ PERSISTED_TYPE_ROOTS = ("crates/orbit-types/src/", "crates/orbit-store/src/")
 # comma-separated `[ORB-1, ORB-2]`.
 BRACKETED_IDS = re.compile(r"\[([A-Z][A-Z0-9]*-\d+(?:,\s*[A-Z][A-Z0-9]*-\d+)*)\]")
 TASK_ID_VALUE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+TASK_BODY_LINE = re.compile(r"^Orbit-Task:[ \t]*([A-Z][A-Z0-9]*-\d+)[ \t]*$", re.MULTILINE)
 VERSION_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 BREAKING_LINE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?Breaking:(?:\*\*)?\s*(.+?)\s*$")
 
@@ -139,7 +141,7 @@ def const_value(text, name):
 def detect_version_bumps(git, parent, commit, changed):
     found = []
     for paths, name, kind in (
-        ((SCHEMA_REGISTRY, LEGACY_SCHEMA_REGISTRY), "SUPPORTED_SCHEMA_VERSION", "schema-version"),
+        ((SCHEMA_VERSION, SCHEMA_REGISTRY, LEGACY_SCHEMA_REGISTRY), "SUPPORTED_SCHEMA_VERSION", "schema-version"),
         ((LAYOUT_REGISTRY, LEGACY_LAYOUT_REGISTRY), "SUPPORTED_LAYOUT_VERSION", "layout-version"),
     ):
         if changed.isdisjoint(paths):
@@ -695,15 +697,14 @@ def next_versions(base):
             {"minor": f"{major}.{minor + 1}.0", "patch": f"{major}.{minor}.{patch + 1}"})
 
 
-def commit_task_ids(subject, trailer_ids):
+def commit_task_ids(subject, body):
     """Every task id a commit names, in first-seen order: the subject's
     bracketed ids (each `[ID]`, or an older `[ID, ID]` list), then its
-    `Orbit-Task` trailer values, which carry the ids a bundle subject had no
-    room for."""
+    `Orbit-Task` lines anywhere in the body, including squash commit messages."""
     ids = []
     candidates = [part.strip() for group in BRACKETED_IDS.findall(subject)
                   for part in group.split(",")]
-    candidates += [value.strip() for value in trailer_ids.split(",")]
+    candidates += TASK_BODY_LINE.findall(body)
     for candidate in candidates:
         if TASK_ID_VALUE.match(candidate) and candidate not in ids:
             ids.append(candidate)
@@ -721,7 +722,7 @@ def survey(repo, revision_range, orbit, offline):
     base, head = revision_range.split("..", 1)
     head = head or "HEAD"
     log = git.run("log", "--no-merges", "--reverse",
-                  "--pretty=%H%x1f%s%x1f%(trailers:key=Orbit-Task,valueonly,separator=%x2C)%x1e",
+                  "--pretty=%H%x1f%s%x1f%b%x1e",
                   f"{base}..{head}").stdout
     commits, tasks, signals = [], {}, []
     for record in log.split("\x1e"):
@@ -729,8 +730,8 @@ def survey(repo, revision_range, orbit, offline):
         if not record:
             continue
         sha, _, rest = record.partition("\x1f")
-        subject, _, trailer_ids = rest.partition("\x1f")
-        ids = commit_task_ids(subject, trailer_ids)
+        subject, _, body = rest.partition("\x1f")
+        ids = commit_task_ids(subject, body)
         task_id = ids[-1] if ids else None
         commits.append({"commit": sha[:10], "subject": subject, "task": task_id,
                         "tasks": ids})

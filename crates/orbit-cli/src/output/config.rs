@@ -702,7 +702,7 @@ fn effective_text(
 
     // The effective view always composes the subprocess environment from the
     // allowlist; the invariant is surfaced here rather than as a settable key.
-    let (identity, rows) = effective_rows(values, false, all);
+    let (identity, rows) = effective_rows(values, false, all, roots.workspace_sets_policy);
     write_sections(&mut out, &rows, values, all, &identity);
     // Paths restates the roots already named in the layers banner. `--all`
     // keeps the block; the default view does not.
@@ -898,12 +898,10 @@ fn effective_rows(
     values: &[EffectiveConfigValue],
     env_inherit: bool,
     all: bool,
+    workspace_sets_policy: bool,
 ) -> (Vec<Row>, Vec<SectionRows>) {
     let mut identity = Vec::new();
     let mut sections = Vec::new();
-    let workspace_present = values
-        .iter()
-        .any(|entry| entry.source.kind() == ConfigValueSourceKind::Workspace);
     for section in ConfigSection::ORDER {
         let mut rows = Vec::new();
         let mut hidden_advanced = 0;
@@ -952,7 +950,7 @@ fn effective_rows(
         sections.push(SectionRows {
             section: *section,
             rows,
-            heading_suffix: if *section == ConfigSection::Execution && workspace_present {
+            heading_suffix: if *section == ConfigSection::Execution && workspace_sets_policy {
                 "          ⚠ workspace file present: global execution values are ignored"
                     .to_string()
             } else {
@@ -1145,7 +1143,7 @@ fn crew_table(values: &[EffectiveConfigValue]) -> Vec<CrewRow> {
         let Some(rest) = entry.key.strip_prefix("crews.") else {
             continue;
         };
-        let Some((name, field)) = rest.split_once('.') else {
+        let Some((name, field)) = rest.rsplit_once('.') else {
             continue;
         };
         fields.entry(name.to_string()).or_default().insert(

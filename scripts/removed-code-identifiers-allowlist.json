@@ -513,5 +513,130 @@
     "identifier": "decline",
     "doc": "docs/design/resident-consensus/2_design.md",
     "reason": "Names the consensus answer `decline`, a decision answer unrelated to the removed evolution decline verb."
+  },
+  {
+    "identifier": "APPLICATION_EXACT_TASK_STATUSES",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "APPLICATION_OPERATION_CEILINGS",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "APPLICATION_OPERATION_CEILINGS",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationConsent",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationConstraint",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationInvocation",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationOperation",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationOperationCeiling",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationRateLimit",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "ApplicationScope",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "admit_application_call",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "admit_application_call",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_callback_tool",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_consent",
+    "doc": "docs/design/_archived/application-approvals/1_overview.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_consent",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "application_operator_floored",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "artifact_json",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "bind_application",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "consent",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "consent_application",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "execute_application_builtin",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "execute_application_read",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "pin_routed_application_task",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "update_task_as_application",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
+  },
+  {
+    "identifier": "validate_application_operation",
+    "doc": "docs/design/_archived/application-approvals/2_design.md",
+    "reason": "Archived application-approvals design kept for history after ORB-33317 removed the feature; it names the removed code on purpose."
   }
 ]

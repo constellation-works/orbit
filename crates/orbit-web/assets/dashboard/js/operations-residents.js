@@ -322,7 +322,7 @@ function routineStatus(payload) {
   const state = el("span", { class: "pill", text: routine.enabled ? "on" : "off" });
   state.dataset.status = routine.enabled ? "done" : "todo";
   const verb = routine.enabled ? "Disable" : "Enable";
-  const toggle = button(routine.enabled ? "Turn off" : "Turn on", `${verb} the resident cycle routine`, "resident-small");
+  const toggle = button(routine.enabled ? "Turn off" : "Turn on", `${verb} the resident cycle routine`, "resident-toolbar-toggle");
   toggle.addEventListener("click", () => write(
     "/api/routines/toggle",
     routineToggleBody(routine, !routine.enabled),

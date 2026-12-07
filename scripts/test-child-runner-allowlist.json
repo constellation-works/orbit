@@ -396,7 +396,7 @@
     "function": "enter_fake_git_child",
     "call": ".output()",
     "ordinal": 0,
-    "reason": "Fake git and curl on PATH, then the isolated child is waited with .output() and assert_child_test_passed."
+    "reason": "Fake git on PATH, then the isolated child is waited with .output() and assert_child_test_passed."
   },
   {
     "path": "crates/orbit-web/src/api/tests/test_support.rs",

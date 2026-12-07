@@ -478,9 +478,33 @@ function baselineFigureText(figures) {
   return parts.length ? `${parts.join(" · ")}.` : "";
 }
 
-function baselineText(figures) {
+function baselineText(figures, label) {
   const text = baselineFigureText(figures);
-  return text ? `Pre-regression baseline (excludes unsupported regression follow-up work): ${text}` : "";
+  return text ? `${label} (excludes unsupported regression follow-up work): ${text}` : "";
+}
+
+// The muted baseline's visible label, and the lowercase phrase its spoken caveat reads.
+const PRE_REGRESSION_LABEL = "Pre-regression baseline";
+const PRE_REGRESSION_CAVEAT = "pre-regression baseline";
+
+// The muted pre-regression baseline of an unavailable forecast [ORB-33553]: the
+// whole baseline's figures when it has any; otherwise its schedulable subset's,
+// labelled with the subset's count so a partial estimate never reads as a whole
+// one. Adjusted figures are never drawn here, and a metric with no quantile
+// stays absent rather than borrowing another scope's figure.
+function unavailableBaseline(baseline) {
+  const subset = forecastBaselineFigures(baseline) ? null : baseline?.schedulable_subset;
+  const source = subsetHasQuantile(subset) ? subset : baseline;
+  const figures = forecastBaselineFigures(source);
+  if (!figures) return { baseline: null, baselineText: "", baselineBars: null };
+  const scope = subset ? `, ${forecastCount(subset.tasks)} of ${forecastCount(subset.of)} schedulable tasks` : "";
+  return {
+    baseline: figures,
+    baselineText: baselineText(figures, `${PRE_REGRESSION_LABEL}${scope}`),
+    baselineBars: backlogBarQuantiles(source),
+    baselineLabel: `${PRE_REGRESSION_LABEL}${scope}`,
+    baselineCaveat: `${PRE_REGRESSION_CAVEAT}${scope}`,
+  };
 }
 
 export function backlogForecastFailureSummary() {
@@ -518,8 +542,7 @@ export function backlogForecastSummary(payload) {
   const freshness = backlogForecastFreshness(payload);
   const info = forecastUnavailableInfo(forecast, payload);
   if (info) {
-    const figures = forecastBaselineFigures(forecast.pre_regression_baseline);
-    return { unavailable: true, reasonKind: info.kind, reason: info.label, detail: info.detail, reasons: info.reasons, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, tokens: null };
+    return { unavailable: true, reasonKind: info.kind, reason: info.label, detail: info.detail, reasons: info.reasons, ...unavailableBaseline(forecast.pre_regression_baseline), scope, counts, freshness, drain: null, cost: null, tokens: null };
   }
   if (num(forecast.tasks) === 0) {
     return { unavailable: true, reasonKind: "empty", reason: "No backlog to forecast", detail: "No backlog or in-progress tasks in this workspace.", baseline: null, baselineText: "", scope, counts, freshness, drain: null, cost: null, tokens: null };
@@ -562,8 +585,7 @@ export function backlogForecastSummary(payload) {
     detail = "Recorded return waits run out before 90 days, so return time cannot be estimated for a blocked task.";
   }
   else if (tasks != null && tasks > 0 && hasHorizonCensoringEvidence(forecast, coverage)) { reasonKind = "horizon"; reason = "Beyond the 90-day horizon"; detail = "The simulated backlog did not drain within the 90-day horizon."; }
-  const figures = forecastBaselineFigures(forecast.pre_regression_baseline);
-  return { unavailable: true, reasonKind, reason, detail, baseline: figures, baselineText: baselineText(figures), baselineBars: figures ? backlogBarQuantiles(forecast.pre_regression_baseline) : null, scope, counts, freshness, drain: null, cost: null, tokens: null };
+  return { unavailable: true, reasonKind, reason, detail, ...unavailableBaseline(forecast.pre_regression_baseline), scope, counts, freshness, drain: null, cost: null, tokens: null };
 }
 
 // The compact forecast's rule: once time to drain is known, a Cost or Tokens
@@ -728,13 +750,13 @@ export function drainBacklogForecastLink(summary) {
     const detail = [reason, summary?.detail, freshness, summary?.baselineText, summary?.counts, ...(summary?.scope?.lines || [])].filter(Boolean).join(" ");
     link.title = `${detail}\nAnalytics › Forecast`;
     if (summary) link.dataset.forecastReason = summary.reasonKind || "unknown";
-    const bars = backlogBarList(summary?.baselineBars, null, "pre-regression baseline");
+    const bars = backlogBarList(summary?.baselineBars, null, summary?.baselineCaveat);
     link.append(el("span", { class: "drain-section-label", text: "Backlog forecast unavailable" }));
     link.append(el("span", { class: "drain-backlog-forecast-reason", text: `· ${drainBacklogUnavailableReason(summary)}` }));
     link.append(el("span", { class: "drain-backlog-forecast-go", text: "›", "aria-hidden": "true" }));
     if (bars) {
       bars.classList.add("baseline");
-      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: "Pre-regression baseline" }));
+      link.append(el("span", { class: "drain-backlog-forecast-baseline-label", text: summary.baselineLabel }));
       link.append(bars);
     }
     link.append(el("span", { class: "visually-hidden", text: ` ${detail}` }));

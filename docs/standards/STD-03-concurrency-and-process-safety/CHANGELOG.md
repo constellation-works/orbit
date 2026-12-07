@@ -2,6 +2,7 @@
 
 Version history of [STD-03](STD-03.md). Adopting repos pin the `version:` in its frontmatter as `STD-03@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-06, version unchanged):** R3, R8 and R9 exemplars point to `boundary/section.rs` and `boundary/commit.rs`, where Orbit's task commit boundary moved from the retired `boundary/coordination/` (ORB-33086).
 - **Editorial (2026-12-06, version unchanged):** R25 points to the managed-asset retirement helper’s definition. (ORB-33005).
 - **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure (including the R-line citations in `why.md`). No rule changed (ORB-29404).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.

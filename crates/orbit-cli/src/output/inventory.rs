@@ -53,5 +53,6 @@ pub(crate) fn payload(list: &ProcessList) -> Result<Payload, OrbitError> {
             list.reasons.join("; ")
         )));
     }
-    Ok(Payload::blocks(doc, blocks))
+    let records = doc["processes"].as_array().cloned().unwrap_or_default();
+    Ok(Payload::blocks(doc, blocks).with_records(records))
 }

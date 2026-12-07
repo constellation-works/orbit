@@ -7,7 +7,7 @@ import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
 import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
 import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
-import { buildHostPill, sizeCrewSelect } from './task-lifecycle.js';
+import { buildHostPill, buildWorkspaceRow, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl } from './task-status-controls.js';
 import { fixPrSignature, fixPrState, pilotSignature, recoverySignature, refreshFixPrControls, taskPullRequestNumber, triageSignature } from './task-agent-actions.js';
@@ -24,6 +24,7 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   retireClosedDecisionCards(wrap, readinessTask);
   refreshDraftHostPill(wrap, task);
   refreshDraftRiskPill(wrap, task);
+  refreshDraftWorkspaceRow(wrap, readinessTask);
   refreshDraftCrewControl(wrap, task, context);
   refreshDraftComplexityControl(wrap, readinessTask, context);
   refreshFixPrControls(wrap, task, context);
@@ -92,6 +93,19 @@ function refreshDraftRiskPill(wrap, task) {
   if (current && updated) controls.replaceChild(updated, current);
   else if (current) current.remove();
   else if (updated) controls.insertBefore(updated, controls.querySelector(".task-levers-help"));
+}
+
+// A retained draft keeps its delivery card, so the Workspace row follows the
+// page state in place: it leads the card on the full page and leaves the pane.
+function refreshDraftWorkspaceRow(wrap, task) {
+  const card = wrap.querySelector ? wrap.querySelector(".task-delivery-card") : null;
+  if (!card) return;
+  const current = card.querySelector(":scope > .task-delivery-row.workspace");
+  if (!workspaceRowShown(task)) {
+    if (current) current.remove();
+  } else if (!current) {
+    card.insertBefore(buildWorkspaceRow(task), card.firstChild);
+  }
 }
 
 // The drain read lands after the detail is shown, so the Blocked by row is
@@ -185,7 +199,7 @@ function buildPinnedTask(ptask, context) {
   // Read the pinned task's Fix PR readiness like a list detail does, so its
   // pending flag and answer reach the hash below.
   if (ptask.status === "review" && taskPullRequestNumber(ptask)) fixPrState(ptask, context);
-  row.dataset.hash = `${outside}-${ptask.id}-${ptask.title}-${ptask.status}-${ptask.crew || ""}-${ptask.resolved_crew || ""}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskShared.taskDispatchIdentity(ptask))}`;
+  row.dataset.hash = `${outside}-${workspaceRowShown(ptask)}-${ptask.id}-${ptask.title}-${ptask.status}-${ptask.crew || ""}-${ptask.resolved_crew || ""}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskShared.taskDispatchIdentity(ptask))}`;
 
   const drain = taskDrainState(ptask, context);
   const detail = buildTaskDetail(ptask, context, drain);
@@ -298,7 +312,7 @@ function buildListTaskDetail(t, drafts, existing, context) {
   // its read state instead; a detail rendered from the cached projection must
   // not be rebuilt just because a refresh has a read in flight.
   const readState = state.task ? "" : `${state.pending}-${state.error || ""}`;
-  const baseHash = `${JSON.stringify(state.task || t)}-${readState}-${crewOptionsSignature()}-${detailFeedbackSignature(t)}-${taskState.shipInFlightTaskIds.has(taskShared.taskDispatchIdentity(t))}-${taskActionSignature(t)}-${taskReadiness.operatorRecordSignature(t)}-${decisionAnswerSignature(state.task || t)}-${fixPrSignature(t)}-${hostWriteRefusal()}`;
+  const baseHash = `${JSON.stringify(state.task || t)}-${workspaceRowShown(state.task || t)}-${readState}-${crewOptionsSignature()}-${detailFeedbackSignature(t)}-${taskState.shipInFlightTaskIds.has(taskShared.taskDispatchIdentity(t))}-${taskActionSignature(t)}-${taskReadiness.operatorRecordSignature(t)}-${decisionAnswerSignature(state.task || t)}-${fixPrSignature(t)}-${hostWriteRefusal()}`;
   const detailHash = `${baseHash}-${taskDrainSignature(drain)}`;
   const existingDetail = existing.get(key);
   if (existingDetail && existingDetail.dataset.hash === detailHash) return existingDetail;

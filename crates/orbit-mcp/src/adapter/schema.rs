@@ -28,7 +28,7 @@ const HAND_AUTHORED_PROPERTY_TOOLS: &[&str] = &[
 ];
 const HAND_AUTHORED_PROPERTY_CAP: usize = 200;
 /// Other property descriptions stay short so `tools/list` cannot regrow.
-const ADVERTISED_PROPERTY_CAP: usize = 48;
+const ADVERTISED_PROPERTY_CAP: usize = 100;
 /// Tool descriptions that tests and the skill link require whole.
 const PRESERVED_TOOL_DESCRIPTIONS: &[&str] = &[
     "orbit.task.add",
@@ -347,6 +347,8 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
             "Period or count ending at until (default: 30d).".to_string()
         } else if tool_name == "orbit.notice.post" && name == "evidence" {
             "Up to 8 {type, value} evidence references.".to_string()
+        } else if tool_name == "orbit.codebase" && name == "window" {
+            "Time period; defaults depend on the action.".to_string()
         } else if tool_name.starts_with("orbit.agents.") && name == "min_support" {
             "Minimum ranked support (default: 10).".to_string()
         } else if hand_authored || family {
@@ -359,7 +361,7 @@ pub(super) fn slim_advertised_property_descriptions(schema: &mut JsonObject, too
                 && name == "window")
                 && partial_enum(&slim, object))
         {
-            "See the schema for accepted values.".to_string()
+            first_sentence(description).to_string()
         } else {
             slim
         };
@@ -392,11 +394,7 @@ pub(super) fn advertised_tool_description(tool_name: &str, description: &str) ->
 
 fn advertised_other_property_description(description: &str) -> String {
     let sentence = first_sentence(description);
-    if sentence.chars().count() <= ADVERTISED_PROPERTY_CAP && balanced_brackets(sentence) {
-        sentence.to_string()
-    } else {
-        "See `orbit tool show` for details.".to_string()
-    }
+    cap_description(sentence, ADVERTISED_PROPERTY_CAP)
 }
 
 fn balanced_brackets(text: &str) -> bool {

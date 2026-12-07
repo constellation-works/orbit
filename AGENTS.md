@@ -53,11 +53,11 @@ Reserve `main` for release merges and hotfixes. Target every task PR at the dev 
 
 Required only for CodeQL fixes, tasks tagged `security` or `security-review`, or edits to `.github/codeql/**` or `scripts/codeql-rust-local.sh`. Only Linux extracts every module. Elsewhere the script exits 3. Record the required Linux run as `codeql` external evidence. See [gate rules, Local Rust CodeQL](docs/agents/gate-rules.md#local-rust-codeql).
 
-<!-- constellation-standards:begin -->
-<!-- Managed by the constellation's operations/scripts/sync-standards.sh; edits inside this block are overwritten. -->
-## Constellation standards
+<!-- canon:begin -->
+<!-- Managed by canon sync; edits inside this block are overwritten. -->
+## Standards from the constellation canon
 
-This repository adopts these constellation standards, vendored read-only in `docs/standards/` (each a directory: `STD-nn.md` holds the rules, `why.md` and `checks.md` the reasons and gates):
+This repository adopts these standards from the `constellation` canon, vendored read-only in `docs/standards/` (each a directory: `STD-nn.md` holds the rules, `why.md` and `checks.md` the reasons and gates):
 
 - `STD-01@6` — [docs/standards/STD-01-cli-surface/STD-01.md](docs/standards/STD-01-cli-surface/STD-01.md): CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
 - `STD-02@11` — [docs/standards/STD-02-rust-architecture-and-errors/STD-02.md](docs/standards/STD-02-rust-architecture-and-errors/STD-02.md): Rust architecture and errors — layering, visibility, typed errors, failure semantics, idiom and naming, logging, and…
@@ -69,6 +69,6 @@ This repository adopts these constellation standards, vendored read-only in `doc
 - `STD-08@4` — [docs/standards/STD-08-economy/STD-08.md](docs/standards/STD-08-economy/STD-08.md): Economy — bounded agent context, delta-only records, one channel per ask, bookkeeping off the page, one-line errors…
 - `STD-12@7` — [docs/standards/STD-12-source-style/STD-12.md](docs/standards/STD-12-source-style/STD-12.md): Source style — names, vertical spacing, line width and the formatter gate, as a language-neutral core with one profile…
 
-Follow them; they are normative. To deviate from a rule, record a decision in `docs/design/<feature>/4_decisions.md` citing `STD-nn@<version> §Rn`; never edit `docs/standards/` (`sh docs/standards/check.sh` enforces this).
+Follow them; they are normative. To deviate from a rule, record a decision in this repository's design docs citing `STD-nn@<version> §Rn` and list it under `[[adopt.deviation]]` in `canon.toml`; never edit `docs/standards/` (`sh docs/standards/check.sh` enforces this).
 Reviewers check every change against the adopted standards and report violations as `STD-nn §Rn` with file:line evidence.
-<!-- constellation-standards:end -->
+<!-- canon:end -->
