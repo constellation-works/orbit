@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 
 use super::support::{Fixture, isolated};
+
 fn chore_params(name: &str) -> AutoTaskAddParams {
     AutoTaskAddParams {
         name: name.to_string(),
@@ -31,6 +32,7 @@ fn chore_params(name: &str) -> AutoTaskAddParams {
         dedupe: DedupePolicy::SkipIfOpen,
     }
 }
+
 #[test]
 fn toggle_denies_a_caller_without_operator_capability() {
     isolated(

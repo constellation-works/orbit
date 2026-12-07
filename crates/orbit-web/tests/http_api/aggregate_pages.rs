@@ -11,6 +11,7 @@ use orbit_types::workspace::{
 use std::path::{Path, PathBuf};
 
 use super::support::{isolated, json_ok, spawn_server};
+
 fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, PathBuf) {
     let repo_root = base.join(name);
     let orbit_dir = repo_root.join(".orbit");
@@ -54,6 +55,7 @@ fn write_registry(global_root: &Path, workspaces: &[(&str, &Path)]) {
         .collect();
     write_registry_with_ship_modes(global_root, &workspaces);
 }
+
 fn write_registry_with_ship_modes(global_root: &Path, workspaces: &[(&str, &Path, Option<&str>)]) {
     let now = Utc::now();
     let mut registry = WorkspaceRegistry::default();
@@ -86,6 +88,7 @@ fn write_registry_with_ship_modes(global_root: &Path, workspaces: &[(&str, &Path
     )
     .expect("save registry");
 }
+
 fn find_envelope(dir: &Path, task_id: &str) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
@@ -949,6 +952,7 @@ fn aggregate_task_page_opens_only_the_returned_bundles() {
         },
     );
 }
+
 /// Human-crew identity is stamped from each task's own workspace: the same crew
 /// name is a human crew in `alpha` and an agent crew in `bravo`, and every read
 /// and write the dashboard consumes (aggregate list, detail, write response)
@@ -1082,6 +1086,7 @@ fn seed_run(runtime: &OrbitRuntime, run_id: &str, job_id: &str, state: JobRunSta
     write_seeded_run(runtime, &run);
     run
 }
+
 fn write_seeded_run(runtime: &OrbitRuntime, run: &JobRun) {
     let workspace_id = runtime.workspace_id().expect("workspace id");
     runtime

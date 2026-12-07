@@ -64,6 +64,7 @@ struct LeaseNoticeFrames {
 
 impl Stream for LeaseNoticeFrames {
     type Item = Result<String, Infallible>;
+
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if let Some(page) = self.first.take() {
             return Poll::Ready(Some(Ok(notice_page_frames(&page))));

@@ -35,6 +35,7 @@ macro_rules! assert_fields {
         $(assert_eq!(row[$key], $val, "field `{}` in {row}", $key);)+
     }};
 }
+
 /// Every projections scenario gets its own authority-scrubbed child; derive
 /// the exact libtest name here so selectors cannot drift from isolation.
 macro_rules! projections_test {
@@ -55,6 +56,7 @@ macro_rules! check_eq {
         assert_eq!($actual, $expected, $($msg)*)
     };
 }
+
 macro_rules! check {
     ($cond:expr; $($msg:tt)*) => {
         assert!($cond, $($msg)*)
@@ -97,12 +99,14 @@ struct InvocationFixture<'a> {
 fn get_ok(server: &Server, path: &str) -> Value {
     json_ok(server.get(path))
 }
+
 fn task_detail(server: &Server, id: &str) -> Value {
     get_ok(
         server,
         &format!("/api/tasks/{id}?workspace=ws_http_fixture"),
     )
 }
+
 fn task_page(server: &Server) -> Value {
     get_ok(server, "/api/tasks?workspace=ws_http_fixture")
 }
@@ -280,6 +284,7 @@ projections_test!(
         check_eq!(written["active_triage"] => Value::Null; "write response: {written}");
     }
 );
+
 projections_test!(
     unreadable_run_worktree_is_distinct_from_an_unrecorded_one,
     fixture,
@@ -349,31 +354,39 @@ fn rows_of(page: &Value) -> &Vec<Value> {
         .or_else(|| page.as_array())
         .unwrap()
 }
+
 fn row_of<'a>(page: &'a Value, id: &str) -> &'a Value {
     rows_of(page).iter().find(|row| row["id"] == id).unwrap()
 }
+
 fn show_task(fixture: &Fixture, id: &str) -> Value {
     let rt = &fixture.runtime;
     rt.run_tool("orbit.task.show", json!({"id": id})).unwrap()
 }
+
 fn listed_tasks(fixture: &Fixture) -> Value {
     let rt = &fixture.runtime;
     rt.run_tool("orbit.task.list", json!({})).unwrap()
 }
+
 fn tool_row<'a>(listed: &'a Value, id: &str) -> &'a Value {
     find_row(listed["tasks"].as_array().unwrap(), "id", id)
 }
+
 fn status_of(server: &Server, path: &str) -> u16 {
     server.get(path).status().as_u16()
 }
+
 fn parse_ts(value: &Value) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(value.as_str().unwrap())
         .unwrap()
         .with_timezone(&Utc)
 }
+
 fn assert_next(row: &Value, state: &str, hypothetical: bool) {
     assert_fields!(row["next_evaluation"], "state": json!(state), "hypothetical": json!(hypothetical));
 }
+
 /// Template text: (title, add description, template description, criteria).
 fn seed_auto_task(
     fixture: &Fixture,
@@ -407,6 +420,7 @@ fn seed_auto_task(
     )
     .unwrap();
 }
+
 fn seed_schedule_task(fixture: &Fixture, name: &str, schedule: AutoTaskSchedule) {
     let text = (
         format!("Projection {name}"),
@@ -416,6 +430,7 @@ fn seed_schedule_task(fixture: &Fixture, name: &str, schedule: AutoTaskSchedule)
     );
     seed_auto_task(fixture, name, schedule, text);
 }
+
 fn record_pilot_receipt(
     fixture: &Fixture,
     id: &str,
@@ -459,6 +474,7 @@ fn record_pilot_receipt(
     let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
     writeln!(file, "{}", serde_json::to_string(&event).unwrap()).unwrap();
 }
+
 fn assert_pilot_warnings(fixture: &Fixture, server: &Server, id: &str, expected: &Value) {
     check_eq!(&task_detail(server, id)["pilot_warnings"] => expected; "detail pilot_warnings for {id}");
     check_eq!(&row_of(&task_page(server), id)["pilot_warnings"] => expected; "list pilot_warnings for {id}");
@@ -477,32 +493,40 @@ fn assert_pilot_warnings(fixture: &Fixture, server: &Server, id: &str, expected:
 fn find_row<'a>(rows: &'a [Value], key: &str, name: &str) -> &'a Value {
     rows.iter().find(|row| row[key] == name).unwrap()
 }
+
 fn no_keys(value: &Value, keys: &[&str], context: &str) {
     for key in keys {
         assert!(value.get(key).is_none(), "{context} omits `{key}`: {value}");
     }
 }
+
 fn strip(value: &mut Value, keys: &[&str]) {
     let object = value.as_object_mut().unwrap();
     for key in keys {
         assert!(object.remove(*key).is_some(), "dashboard extra `{key}`");
     }
 }
+
 fn len_eq(rows: &[Value], expected: usize, context: &str) {
     assert_eq!(rows.len(), expected, "{context}: {rows:?}");
 }
+
 fn assert_no_activity(rows: &[Value], activity: &str, context: &str) {
     check!(rows.iter().all(|row| row["activity_id"] != activity); "{context} leaked into rows: {rows:?}");
 }
+
 fn assert_avg(row: &Value, key: &str, expected: f64) {
     check!((row[key].as_f64().unwrap() - expected).abs() < 1e-9; "avg {key} preserves selected population: {row}");
 }
+
 fn count_eq(c: &std::collections::BTreeMap<String, i64>, k: &str, n: i64, why: &str) {
     assert_eq!(c[k], n, "{why}");
 }
+
 fn assert_contains(value: &Value, key: &str, needle: &str) {
     check!(value[key].as_str().is_some_and(|text| text.contains(needle)); "{key} must name {needle}: {value}");
 }
+
 fn seed_null_scope(
     rt: &orbit_core::runtime::OrbitRuntime,
     fixture: &Fixture,
@@ -527,6 +551,7 @@ fn seed_null_scope(
     );
     null_scope_workspace(fixture, run);
 }
+
 fn add_titled_task(fixture: &Fixture, title: &str, criteria: &str) -> String {
     add_task(
         fixture,
@@ -538,6 +563,7 @@ fn add_titled_task(fixture: &Fixture, title: &str, criteria: &str) -> String {
     )
     .id
 }
+
 fn add_status_task(fixture: &Fixture, title: &str, status: TaskStatus) -> orbit_types::task::Task {
     add_task(
         fixture,
@@ -548,9 +574,11 @@ fn add_status_task(fixture: &Fixture, title: &str, status: TaskStatus) -> orbit_
         },
     )
 }
+
 fn add_task(fixture: &Fixture, params: TaskAddParams) -> orbit_types::task::Task {
     task::add_task(&fixture.runtime, params).unwrap()
 }
+
 fn send_ok(server: &Server, method: &str, path: &str, body: Value) -> Value {
     json_ok(server.send(method, path, body))
 }

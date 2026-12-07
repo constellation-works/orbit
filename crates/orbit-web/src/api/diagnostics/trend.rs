@@ -20,19 +20,25 @@ use crate::state::run_read;
 /// Complexities a request may name; `unassessed` is an alias of the unset
 /// bucket.
 const COMPLEXITIES: [&str; 5] = ["low", "medium", "hard", "xhard", UNSET_BUCKET];
+
 /// Series drawn even when the window holds none of their tasks.
 const STANDING_SERIES: [&str; 4] = ["low", "medium", "hard", "xhard"];
+
 /// A point averaging fewer tasks than this is marked thin.
 pub(super) const MIN_TASKS: usize = 3;
+
 /// Tags one request may split on.
 const MAX_TAGS: usize = 8;
+
 /// Tags listed for the picker, most used first.
 const AVAILABLE_TAGS: usize = 200;
+
 /// How far before the oldest task's filing the invocation read starts.
 const READ_SLACK: Duration = Duration::days(1);
 
 /// Bucket widths a series may use, narrowest first: 5m, 1h, 6h, 1d, 7d.
 const BUCKET_LADDER_SECS: [i64; 5] = [300, 3_600, 21_600, 86_400, 604_800];
+
 /// A window takes the narrowest width that splits it into fewer buckets.
 /// The floored first bucket can add one partial bucket, so an accepted
 /// response carries at most `MAX_BUCKETS + 1` buckets. This ceiling is
@@ -40,10 +46,13 @@ const BUCKET_LADDER_SECS: [i64; 5] = [300, 3_600, 21_600, 86_400, 604_800];
 /// window no ladder width can split this finely is refused, and an
 /// `all` window widens whole weeks past the ladder until it fits.
 const MAX_BUCKETS: i64 = 60;
+
 /// Weekly buckets start on Mondays: 1970-01-05 is four days after the epoch.
 const WEEK_OFFSET_SECS: i64 = 4 * 86_400;
+
 /// Widest ladder width, used to widen `all` windows in whole weeks.
 const WEEK_SECS: i64 = 604_800;
+
 /// Length of the trailing sum a "per day" view draws at each bucket.
 const DAY_SECS: i64 = 86_400;
 

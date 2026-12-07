@@ -64,15 +64,20 @@ use crate::state::{DashboardState, Ws};
 
 /// A bucket whose denominator is below this many done tasks is sparse.
 const MIN_DONE: u64 = 3;
+
 /// The most crews one request may name.
 const MAX_CREWS: usize = 16;
+
 /// Audit rows read per page.
 const AUDIT_PAGE: usize = 2_000;
+
 /// The task history event of an auto-fix a drain or the dashboard started
 /// outside the run; it carries the head and blocker it repairs.
 const AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";
+
 /// The tag the CI-failure sweep files its repair tasks under.
 const CI_FAILURE_SWEEP_TAG: &str = "ci-failure-sweep";
+
 /// The step recovery activity that resolves rebase conflicts.
 const CONFLICT_RECOVERY_ACTIVITY: &str = "pr_conflict_recovery";
 

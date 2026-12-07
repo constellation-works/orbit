@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::support::{Fixture, isolated, json_ok};
 
 const WS: &str = "workspace=ws_http_fixture";
+
 const MINUTE_MS: u64 = 60_000;
 
 #[test]

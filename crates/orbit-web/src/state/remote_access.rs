@@ -26,13 +26,17 @@ use super::TrustedHosts;
 
 /// Devices kept in the connections table; the least recently seen goes first.
 const MAX_DEVICES: usize = 64;
+
 /// Distinct (reason, attempted login) refusal keys kept; further unlisted
 /// logins are counted without the login.
 pub(crate) const MAX_REFUSAL_KEYS: usize = 64;
+
 /// How long a device stays listed after its last request.
 const DEVICE_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// The "active" window: requests per device and active devices.
 pub(crate) const ACTIVE_WINDOW_MINUTES: i64 = 15;
+
 /// The refusal window.
 pub(crate) const REFUSAL_WINDOW_HOURS: i64 = 24;
 
@@ -41,13 +45,16 @@ const REQUEST_WINDOW: Window = Window {
     bucket_secs: 1,
     span_secs: ACTIVE_WINDOW_MINUTES * 60,
 };
+
 /// Refusal counts: one bucket per minute, at most 1,441 per refusal key.
 const REFUSAL_WINDOW: Window = Window {
     bucket_secs: 60,
     span_secs: REFUSAL_WINDOW_HOURS * 3600,
 };
+
 /// Longest attempted login kept with an unlisted-login refusal.
 const MAX_LOGIN_CHARS: usize = 128;
+
 /// `tailscale whois` probes the server runs at once, across every request.
 /// A device past the limit waits for a later poll.
 const WHOIS_PROBES: usize = 8;

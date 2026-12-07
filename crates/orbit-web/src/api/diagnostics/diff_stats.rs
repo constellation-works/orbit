@@ -24,9 +24,11 @@ use crate::state::{DashboardState, Ws};
 
 /// A point summarizing fewer deliveries than this is marked thin.
 const MIN_DELIVERIES: usize = 3;
+
 /// Individual series, including a slot for unassigned work when present.
 /// Remaining named crews share a folded series.
 const MAX_CREWS: usize = 7;
+
 /// The per-delivery measures every cell summarizes. `net` is code and tests
 /// added minus deleted; other lines (docs, config, assets) stay out of it.
 const MEASURES: [&str; 7] = [
