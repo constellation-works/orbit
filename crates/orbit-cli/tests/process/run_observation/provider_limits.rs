@@ -337,6 +337,11 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
             && remediation.contains("six hours after a non-exhausted reading"),
         "doctor remediation must not claim admission waits until the provider reset: {gated}"
     );
+    assert_eq!(
+        remediation.matches('(').count(),
+        remediation.matches(')').count(),
+        "doctor remediation must balance its parentheses: {gated}"
+    );
     let below = doctor_row(&rows, "provider-limits:codex");
     assert_eq!(below["status"], "ok", "{below}");
     assert!(
