@@ -44,6 +44,54 @@ fn latest_cycle_note(fx: &Fixture, mandate: &str) -> String {
 }
 
 #[test]
+fn legacy_checkpoint_costs_are_accepted_but_not_serialized() {
+    let legacy = json!({
+        "kind": "resident.checkpoint",
+        "schema": 1,
+        "mandate": "ORB-12345",
+        "cycle": "cycle-1",
+        "run_id": "run-1",
+        "crew": "sol",
+        "recovery_of": null,
+        "wake": {
+            "reasons": ["heartbeat"],
+            "digest": format!("sha256:{}", "0".repeat(64))
+        },
+        "authority": {
+            "rights": [],
+            "observe_only": true,
+            "narrowed_by": null
+        },
+        "actions": [],
+        "decisions": [],
+        "requests": [],
+        "costs": [{
+            "kind": "manual_step",
+            "what": "Checked the checkpoint schema",
+            "minutes": 1
+        }],
+        "notes": "",
+        "next_wake": {
+            "reason": "heartbeat",
+            "not_before": "2030-01-01T00:00:00Z"
+        },
+        "continuity": "off",
+        "outcome": "idle",
+        "probe": false
+    });
+
+    let parsed = ResidentComment::parse(&legacy.to_string()).unwrap();
+    let checkpoint = match &parsed {
+        ResidentComment::Checkpoint(checkpoint) => checkpoint,
+        _ => panic!("legacy checkpoint parsed as another comment kind"),
+    };
+    assert_eq!(checkpoint.costs.len(), 1);
+
+    let serialized = serde_json::to_value(parsed).unwrap();
+    assert!(serialized.get("costs").is_none());
+}
+
+#[test]
 fn live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::checkpoint_history::live_cycle_history_keeps_its_encoding_and_reads_fail_closed_or_tolerant",
