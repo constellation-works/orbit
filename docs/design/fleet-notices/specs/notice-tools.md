@@ -117,9 +117,10 @@ the answering server reaches, [notice-federation](./notice-federation.md#reads))
 | `limit` | 1–200 | 50 | |
 
 Order: `warn`, `incident`, `maintenance`, `info`; then `updated_at` descending. Output:
-`{notices: [...], degraded: [...]}`; `degraded` names any home that could not be read
+`{notices: [...], degraded: [...], total: N | null, truncated: boolean}`; `degraded` names any home that could not be read
 (unreachable owner, a replica with no route), so an empty list never claims "no notices" when a
-home was not read.
+home was not read. `total` counts matching notices before the limit and is null when coverage is
+incomplete. `truncated` reports that the limit omitted notices from the readable results.
 
 ## `orbit.notice.show`
 
@@ -134,7 +135,8 @@ Flags mirror the inputs (`--kind`, `--scope`, `--title`, `--body` or
 `--body-file`, `--dedupe-key`, `--link <task>`, `--keep-after-done`, `--evidence type=value`,
 `--host`, `--expires-in <hours>`, `--expires-at`). `orbit notice list` renders a table with kind,
 scope, title, author class, age and time to expiry; `--json` gives the tool output. Help text
-stands alone: no source paths and no internal task ids.
+stands alone: no source paths and no internal task ids. When the limit omits notices, the CLI
+reports truncation on stderr, including in NDJSON mode.
 
 ## Errors and audit
 

@@ -1252,6 +1252,38 @@ fn notice_list_format_ndjson_streams_records_without_envelope() {
     let doc: Value = serde_json::from_slice(&json.stdout).expect("valid notice json");
     assert_eq!(doc["notices"].as_array().map(Vec::len), Some(2), "{doc}");
     assert!(doc["degraded"].is_array(), "{doc}");
+    let limited = workspace.run(
+        &["notice", "list", "--limit", "1", "--format", "ndjson"],
+        "limited notice list ndjson",
+    );
+    let limited_records: Vec<Value> = String::from_utf8_lossy(&limited.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid ndjson"))
+        .collect();
+    assert_eq!(limited_records, records[..1]);
+    assert!(String::from_utf8_lossy(&limited.stderr).contains("notices truncated"));
+    let limited_json = workspace.run(
+        &["notice", "list", "--limit", "1", "--json"],
+        "limited notice list json",
+    );
+    let limited_doc: Value = serde_json::from_slice(&limited_json.stdout).expect("valid json");
+    assert_eq!(limited_doc["total"], 2);
+    assert_eq!(limited_doc["truncated"], true);
+    let exact = workspace.run(
+        &[
+            "notice", "list", "--kind", "info", "--limit", "1", "--format", "ndjson",
+        ],
+        "exact notice list ndjson",
+    );
+    assert_eq!(String::from_utf8_lossy(&exact.stdout).lines().count(), 1);
+    assert!(!String::from_utf8_lossy(&exact.stderr).contains("truncated"));
+    let exact_json = workspace.run(
+        &["notice", "list", "--kind", "info", "--limit", "1", "--json"],
+        "exact notice list json",
+    );
+    let exact_doc: Value = serde_json::from_slice(&exact_json.stdout).expect("valid json");
+    assert_eq!(exact_doc["total"], 1);
+    assert_eq!(exact_doc["truncated"], false);
 
     // Also verify degraded stderr notice survives in ndjson mode via the notice output boundary.
     let logs =
@@ -1295,6 +1327,7 @@ fn notice_list_format_ndjson_streams_records_without_envelope() {
         child_stderr.contains("not read: hm-offline"),
         "degraded notice must stay on stderr in ndjson mode: {child_stderr}"
     );
+    assert!(child_stderr.contains("notices truncated"), "{child_stderr}");
 }
 
 #[test]
@@ -1326,7 +1359,9 @@ fn render_notice_degraded_ndjson_child() {
                 "opened_at": "2026-12-01T00:00:00Z",
                 "expires_at": "2026-12-02T00:00:00Z"
             }],
-            "degraded": ["hm-offline"]
+            "degraded": ["hm-offline"],
+            "total": null,
+            "truncated": true
         }),
     );
     writeln!(std::io::stdout(), "BEGIN_NOTICE_NDJSON").expect("start marker");

@@ -70,6 +70,9 @@ fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
         let homes: Vec<String> = degraded.iter().map(text).collect();
         table = table.trailing_notice(format!("not read: {}", homes.join(", ")));
     }
+    if value["truncated"].as_bool() == Some(true) {
+        table = table.trailing_notice("notices truncated; raise --limit to see more");
+    }
     table
 }
 
