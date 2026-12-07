@@ -86,6 +86,7 @@ macro_rules! fact_repository {
 }
 
 const CODEBASE_TABLE: &str = "codebase_task_facts";
+
 const AGENT_TABLE: &str = "agent_task_facts";
 
 #[derive(Clone, Copy)]

@@ -125,19 +125,23 @@ impl Snapshot<'_> {
     pub fn notice(&self) -> NoticeRepository<'_, Self> {
         NoticeRepository::for_snapshot(self)
     }
+
     /// Read-only access to job runs, their steps, pipeline states, task bindings
     /// and automation action keys in this snapshot.
     pub fn job_run(&self) -> JobRunRepository<'_, Self> {
         JobRunRepository::for_snapshot(self)
     }
+
     /// Read-only access to local pull admissions in this snapshot.
     pub fn local_pull(&self) -> LocalPullRepository<'_, Self> {
         LocalPullRepository::for_snapshot(self)
     }
+
     /// Read-only access to workspace drain intents in this snapshot.
     pub fn drain_intent(&self) -> DrainIntentRepository<'_, Self> {
         DrainIntentRepository::for_snapshot(self)
     }
+
     /// Read-only access to lease notices in this snapshot.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_snapshot(self)
@@ -293,19 +297,23 @@ impl Tx<'_> {
     pub fn notice(&self) -> NoticeRepository<'_, Self> {
         NoticeRepository::for_tx(self)
     }
+
     /// Read-write access to job runs, their steps, pipeline states, task bindings
     /// and automation action keys inside this transaction.
     pub fn job_run(&self) -> JobRunRepository<'_, Self> {
         JobRunRepository::for_tx(self)
     }
+
     /// Read-write access to local pull admissions inside this transaction.
     pub fn local_pull(&self) -> LocalPullRepository<'_, Self> {
         LocalPullRepository::for_tx(self)
     }
+
     /// Read-write access to workspace drain intents inside this transaction.
     pub fn drain_intent(&self) -> DrainIntentRepository<'_, Self> {
         DrainIntentRepository::for_tx(self)
     }
+
     /// Read-write access to lease notices inside this transaction.
     pub fn lease_notice(&self) -> LeaseNoticeRepository<'_, Self> {
         LeaseNoticeRepository::for_tx(self)

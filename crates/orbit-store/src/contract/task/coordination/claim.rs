@@ -38,6 +38,7 @@ impl ExecutionClaimPhase {
             Self::Claimed | Self::Running | Self::HandedOff | Self::RepairPending
         )
     }
+
     pub fn is_unsettled(self) -> bool {
         matches!(
             self,

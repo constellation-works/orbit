@@ -24,6 +24,7 @@ use crate::contract::{
 };
 
 const FEATURE_IDENTIFIER_MAX_BYTES: usize = 128;
+
 const MIGRATION_NAME_MAX_BYTES: usize = 128;
 
 /// `schema_meta` key prefix of each feature's forward-compatibility record,

@@ -5,6 +5,7 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, params};
 
 use super::TaskRegistryStore;
+
 impl TaskRegistryStore {
     pub(crate) fn task_action_id(
         &self,
@@ -46,6 +47,7 @@ impl TaskRegistryStore {
         self.task_action(workspace, key, digest)?
             .ok_or_else(|| OrbitError::Store("task action reservation disappeared".into()))
     }
+
     pub(crate) fn task_action(
         &self,
         workspace: &str,

@@ -12,6 +12,7 @@ use crate::contract::*;
 use crate::repository::task_coordination::CLAIM_ROWS_FOR_TASK_SQL;
 
 const SETTLED_CLAIMS: usize = 1_000;
+
 const CLAIM_BY_TASK_INDEX: &str = "idx_task_coordination_claims_by_task";
 
 /// One `with_task_lock` and one `guard_ordinary_footprint` each decode at most

@@ -22,6 +22,7 @@ pub struct AutomationRepository<'a, Access> {
     conn: &'a Connection,
     _access: PhantomData<&'a Access>,
 }
+
 impl<'a, 's> AutomationRepository<'a, Snapshot<'s>> {
     pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
         Self {
@@ -30,6 +31,7 @@ impl<'a, 's> AutomationRepository<'a, Snapshot<'s>> {
         }
     }
 }
+
 impl<'a, 't> AutomationRepository<'a, Tx<'t>> {
     pub(crate) fn for_tx(tx: &'a Tx<'t>) -> Self {
         Self {
@@ -238,6 +240,7 @@ impl<Access> AutomationRepository<'_, Access> {
         raw.as_deref().map(decode).transpose()
     }
 }
+
 impl AutomationRepository<'_, Tx<'_>> {
     pub fn insert_state(&self, state: &AutomationState) -> Result<bool, OrbitError> {
         self.conn
@@ -352,6 +355,7 @@ impl AutomationRepository<'_, Tx<'_>> {
         Ok(())
     }
 }
+
 fn record_id(delivery: &Delivery) -> String {
     format!("{}:{}", delivery.key, delivery.after.commit)
 }

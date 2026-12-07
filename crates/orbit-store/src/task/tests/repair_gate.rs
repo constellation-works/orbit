@@ -16,8 +16,11 @@ use crate::repository::task_bundle::LISTING_BUNDLE_READS;
 use crate::repository::task_bundle::RepairGate;
 
 const WORKSPACE: &str = "orbit-test-123456";
+
 const RETIRED_WORKSPACE: &str = "orbit-test-654321";
+
 const FOREIGN_TARGET: &str = "ZZZ-00001";
+
 const HEALTHY_TASKS: usize = 5;
 
 struct Fixture {

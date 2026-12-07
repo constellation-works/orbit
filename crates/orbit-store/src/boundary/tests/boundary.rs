@@ -17,6 +17,7 @@ use crate::Store;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 
 const FIRST: &str = "orbit-first-111111";
+
 const SECOND: &str = "orbit-second-222222";
 
 /// Long enough that only a deadlock, never ordinary scheduling, reaches it.

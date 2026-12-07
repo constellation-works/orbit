@@ -8,6 +8,7 @@ use crate::contract::WorkspaceConfig;
 use crate::driver::file::yaml::{parse_yaml_with, write_yaml_atomic_with};
 
 const CONFIG_SCHEMA_VERSION: u32 = 1;
+
 const CONFIG_FILE_NAME: &str = "config.yaml";
 
 #[derive(Debug, Serialize, Deserialize)]

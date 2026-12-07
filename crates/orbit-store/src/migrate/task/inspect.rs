@@ -45,7 +45,9 @@ const MAX_PUBLICATION_SNAPSHOT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Git file-type bits (`S_IFMT` / `S_IFLNK` / `S_IFREG`), matched against
 /// `ls-tree` modes parsed as octal.
 const GIT_MODE_TYPE_MASK: u32 = 0o170000;
+
 const GIT_MODE_SYMLINK: u32 = 0o120000;
+
 const GIT_MODE_REGULAR: u32 = 0o100000;
 
 /// Serializes every mutation of one publication's shared Git cache.
