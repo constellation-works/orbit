@@ -13,7 +13,11 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactPut,
     cli_path: &["artifact", "put"],
     tool_name: "orbit.task.artifact.put",
-    tool_description: "Store a workspace-confined file (up to 1 MiB) as a task artifact. Reserved paths and rules: the orbit skill's tool-surface-registry.md reference, section `Artifact and recovery tools`.",
+    tool_description: concat!(
+        "Store a workspace-confined file (up to 1 MiB) as a task artifact. Reserved paths ",
+        "and rules: the orbit skill's tool-surface-registry-drain.md reference, section ",
+        "`Artifact and recovery tools`.",
+    ),
     cli_about: "Store a source file under a task's artifacts directory",
     cli_help: CliHelp {
         long_about: None,
@@ -75,7 +79,11 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactGet,
     cli_path: &["artifact", "get"],
     tool_name: "orbit.task.artifact.get",
-    tool_description: "Read one stored task artifact by owning task ID and path (list first via `orbit.task.show`). Output, image and size rules: the orbit skill's tool-surface-registry.md reference, section `Artifact and recovery tools`.",
+    tool_description: concat!(
+        "Read one stored task artifact by owning task ID and path (list first via ",
+        "`orbit.task.show`). Output, image and size rules: the orbit skill's ",
+        "tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
+    ),
     cli_about: "Read one stored artifact back out of a task",
     cli_help: CliHelp {
         long_about: None,

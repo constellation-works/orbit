@@ -292,7 +292,11 @@ const UPDATE: FrictionOperation = FrictionOperation {
     verb: FrictionVerb::Update,
     cli_path: &["update"],
     tool_name: "orbit.friction.update",
-    tool_description: "Update triage metadata for a friction record or re-home it with `rehome_to`. Re-homing rules: the orbit skill's friction.md reference, section `Re-homing a friction to its owning workspace`.",
+    tool_description: concat!(
+        "Update triage metadata for a friction record or re-home it with `rehome_to`. ",
+        "Re-homing rules: the orbit skill's friction-lifecycle.md reference, section ",
+        "`Re-homing a friction to its owning workspace`.",
+    ),
     cli_about: "Update triage metadata for a friction record",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
