@@ -15,7 +15,12 @@ use super::consensus_reader::{
 };
 use super::*;
 
-fn call(fx: &Fixture, id: &str, answer: &str, note: Option<&str>) -> Result<Value, String> {
+pub(super) fn call(
+    fx: &Fixture,
+    id: &str,
+    answer: &str,
+    note: Option<&str>,
+) -> Result<Value, String> {
     let mut input = json!({"id": id, "answer": answer});
     if let Some(note) = note {
         input["note"] = json!(note);
