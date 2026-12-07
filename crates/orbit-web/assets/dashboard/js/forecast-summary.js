@@ -448,7 +448,9 @@ function subsetMetricGapText(forecast, metric = null) {
 /// tiles, the scope line, Data gaps and the Tasks drain card so they cannot
 /// disagree. `exclusion` names every kind of task left out of the full totals;
 /// `missing` says why the other tasks have no figures, or is null when they do.
-/// `text` is the whole sentence pair; `figuresText` is its second sentence.
+/// `text` is the whole sentence pair; `figuresText` is its second sentence plus
+/// each missing subset cost or token gap; `fullText` joins the exclusion to
+/// `figuresText`, for surfaces that show the whole reason at once.
 export function forecastSubsetReason(forecast, coverage = {}) {
   const figures = schedulableSubsetFigures(forecast);
   const of = forecastCount(figures?.subset?.of);
@@ -484,6 +486,7 @@ export function forecastSubsetReason(forecast, coverage = {}) {
   return {
     exclusion, missing, figuresText, tailOnly: tail > 0 && dependency === 0 && noReturn === 0,
     text: [`No full total: ${exclusion}.`, missingFiguresText].filter(Boolean).join(" "),
+    fullText: [`No full total: ${exclusion}.`, figuresText].filter(Boolean).join(" "),
   };
 }
 
@@ -623,7 +626,7 @@ export function backlogForecastSummary(payload) {
     const why = forecastSubsetReason(forecast, coverage);
     reasonKind = why.tailOnly ? "return_tail_unsupported" : "subset";
     reason = why.tailOnly ? "Unsupported return tail" : "Not every task can be scheduled";
-    detail = why.text;
+    detail = why.fullText;
   }
   else if (tasks != null && tasks > 0 && unsupportedTail) {
     reasonKind = "return_tail_unsupported";
