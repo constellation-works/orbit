@@ -21,6 +21,7 @@ fn logical_workspace(id: &str, owner_machine_id: Option<&str>) -> Workspace {
     Workspace {
         id: id.to_string(),
         name: id.trim_start_matches("ws_").to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: owner_machine_id.map(str::to_string),
         git_remote: Some("git@example.test:orbit/repo.git".to_string()),
         ship_mode: Some("pr".to_string()),
@@ -249,4 +250,173 @@ fn registry_io_rejects_a_symlinked_registry_file() {
         error.to_string().contains("must not be a symlink"),
         "unexpected: {error}"
     );
+}
+
+#[test]
+fn workspace_rename_forwards_retired_names_and_enforces_uniqueness() {
+    use orbit_registry::workspace_registry::{
+        WorkspaceRegistryMachineContext, find_workspace_with_forward, register_workspace,
+        rename_workspace, resolve_logical_workspace_with_forward, sync_replica_workspace_name,
+        validate_workspace_registry, workspace_forward_warning,
+    };
+
+    let mut registry = WorkspaceRegistry::default();
+    let now = Utc::now();
+    register_workspace(
+        &mut registry,
+        Workspace {
+            id: "ws_boson".into(),
+            name: "boson".into(),
+            retired_names: Vec::new(),
+            owner_machine_id: None,
+            git_remote: None,
+            ship_mode: None,
+            base_branch: "main".into(),
+            status: WorkspaceStatus::Active,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .expect("register boson");
+    register_workspace(
+        &mut registry,
+        Workspace {
+            id: "ws_canon".into(),
+            name: "canon".into(),
+            retired_names: Vec::new(),
+            owner_machine_id: None,
+            git_remote: None,
+            ship_mode: None,
+            base_branch: "main".into(),
+            status: WorkspaceStatus::Active,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .expect("register canon");
+
+    // Rename boson -> limbus: id stays ws_boson, old name moves into retired_names.
+    let renamed = rename_workspace(&mut registry, "boson", "limbus").expect("rename boson");
+    assert!(renamed.changed);
+    assert_eq!(renamed.workspace_id, "ws_boson");
+    assert_eq!(renamed.old_name, "boson");
+    assert_eq!(renamed.new_name, "limbus");
+    assert_eq!(renamed.retired_names, vec!["boson"]);
+    assert_eq!(renamed.forwarded_from, None);
+    validate_workspace_registry(&mut registry, &WorkspaceRegistryMachineContext::default())
+        .expect("registry stays valid");
+
+    // Live name and id resolve with no forward; retired name resolves with forward + warning.
+    let by_new = resolve_logical_workspace_with_forward(&registry, "limbus").expect("new name");
+    assert_eq!(by_new.workspace.id, "ws_boson");
+    assert_eq!(by_new.forwarded_from, None);
+
+    let by_id = resolve_logical_workspace_with_forward(&registry, "ws_boson").expect("id");
+    assert_eq!(by_id.workspace.name, "limbus");
+    assert_eq!(by_id.forwarded_from, None);
+
+    let by_old = resolve_logical_workspace_with_forward(&registry, "boson").expect("retired name");
+    assert_eq!(by_old.workspace.id, "ws_boson");
+    assert_eq!(by_old.workspace.name, "limbus");
+    assert_eq!(by_old.forwarded_from, Some("boson"));
+    let warning = workspace_forward_warning("boson", by_old.workspace);
+    assert!(
+        warning.contains("boson") && warning.contains("limbus") && warning.contains("ws_boson")
+    );
+
+    // Chained rename through retired name: limbus -> nexus; both boson and limbus forward.
+    let chained = rename_workspace(&mut registry, "boson", "nexus").expect("chained rename");
+    assert!(chained.changed);
+    assert_eq!(chained.old_name, "limbus");
+    assert_eq!(chained.new_name, "nexus");
+    assert_eq!(chained.forwarded_from.as_deref(), Some("boson"));
+    assert_eq!(chained.retired_names, vec!["boson", "limbus"]);
+    assert_eq!(
+        find_workspace_with_forward(&registry, "boson")
+            .expect("boson")
+            .expect("found")
+            .workspace
+            .name,
+        "nexus"
+    );
+    assert_eq!(
+        find_workspace_with_forward(&registry, "limbus")
+            .expect("limbus")
+            .expect("found")
+            .forwarded_from,
+        Some("limbus")
+    );
+
+    // No-op rename to current name reports changed=false.
+    let noop = rename_workspace(&mut registry, "nexus", "nexus").expect("noop");
+    assert!(!noop.changed);
+
+    // Reclaiming own retired name moves it live and retires the previous live name.
+    let reclaimed = rename_workspace(&mut registry, "nexus", "boson").expect("reclaim own retired");
+    assert!(reclaimed.changed);
+    assert_eq!(reclaimed.new_name, "boson");
+    assert_eq!(reclaimed.retired_names, vec!["limbus", "nexus"]);
+    validate_workspace_registry(&mut registry, &WorkspaceRegistryMachineContext::default())
+        .expect("reclaimed registry stays valid");
+
+    // Collisions are refused: live name, live id, and another workspace's retired name.
+    assert!(rename_workspace(&mut registry, "boson", "canon").is_err());
+    assert!(rename_workspace(&mut registry, "boson", "ws_canon").is_err());
+    assert!(rename_workspace(&mut registry, "boson", "ws_boson").is_err());
+    assert!(rename_workspace(&mut registry, "canon", "limbus").is_err());
+    assert!(rename_workspace(&mut registry, "boson", "bad/name").is_err());
+    assert!(rename_workspace(&mut registry, "boson", "   ").is_err());
+
+    // Registering a new workspace with a retired name is refused.
+    assert!(
+        register_workspace(
+            &mut registry,
+            Workspace {
+                id: "ws_other".into(),
+                name: "limbus".into(),
+                retired_names: Vec::new(),
+                owner_machine_id: None,
+                git_remote: None,
+                ship_mode: None,
+                base_branch: "main".into(),
+                status: WorkspaceStatus::Active,
+                created_at: now,
+                updated_at: now,
+            },
+        )
+        .is_err()
+    );
+
+    // Validation rejects hand-edited retired-name collisions with live names or ids.
+    let mut bad = registry.clone();
+    bad.workspaces[1].retired_names.push("ws_boson".into());
+    assert!(
+        validate_workspace_registry(&mut bad, &WorkspaceRegistryMachineContext::default()).is_err()
+    );
+
+    // Replica sync updates name and merges retired forwards without touching workspace_id.
+    let mut replica = WorkspaceRegistry::default();
+    register_workspace(
+        &mut replica,
+        Workspace {
+            id: "ws_boson".into(),
+            name: "boson".into(),
+            retired_names: Vec::new(),
+            owner_machine_id: None,
+            git_remote: None,
+            ship_mode: None,
+            base_branch: "main".into(),
+            status: WorkspaceStatus::Active,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .expect("register replica");
+    let synced =
+        sync_replica_workspace_name(&mut replica, "ws_boson", "limbus", &["boson".to_string()])
+            .expect("sync replica name");
+    assert!(synced);
+    assert_eq!(replica.workspaces[0].id, "ws_boson");
+    assert_eq!(replica.workspaces[0].name, "limbus");
+    assert_eq!(replica.workspaces[0].retired_names, vec!["boson"]);
 }

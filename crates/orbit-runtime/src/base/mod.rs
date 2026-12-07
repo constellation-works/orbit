@@ -72,6 +72,9 @@ pub struct Base {
     /// open. The outer `None` means the open carried no registry; the inner
     /// `None` is a recorded miss (an unregistered checkout).
     pub(crate) opened_registered_workspace: Option<Option<(String, String)>>,
+    /// Warning text when this runtime was opened via a retired workspace name
+    /// that forwarded to the workspace's current name.
+    pub(crate) workspace_forward_warning: Option<String>,
     /// Data the registry-owning composition layer already loaded while opening
     /// this runtime. Opaque here: the runtime does not inspect it and does not
     /// load config to refill it. Composition downcasts its own snapshot.
@@ -109,6 +112,7 @@ impl Base {
             role,
             workspace_explicitly_selected: false,
             opened_registered_workspace: None,
+            workspace_forward_warning: None,
             composition_snapshot: None,
             ci_failure_time: None,
             _temp_dir: temp_dir,

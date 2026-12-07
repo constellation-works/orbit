@@ -720,6 +720,7 @@ impl RoutineWorkspaceProvider for ReplicaOnly {
         let workspace = Workspace {
             id: self.0.workspace_id()?,
             name: "replica".into(),
+            retired_names: Vec::new(),
             owner_machine_id: Some(OWNER.into()),
             git_remote: None,
             ship_mode: None,

@@ -23,6 +23,7 @@ impl RoutineWorkspaceProvider for SelectedCheckout<'_> {
         let workspace = Workspace {
             id: runtime.workspace_id()?,
             name: runtime.workspace_label(),
+            retired_names: Vec::new(),
             owner_machine_id: runtime
                 .workspace_runtime_binding()
                 .and_then(|binding| binding.owner_machine_id.clone()),

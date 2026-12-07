@@ -240,6 +240,7 @@ impl Fixture {
             workspaces: vec![Workspace {
                 id: id.clone(),
                 name: "fixture".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some(owner_machine_id),
                 git_remote: None,
                 ship_mode: None,

@@ -126,6 +126,7 @@ fn workspace_record(owner_machine_id: Option<&str>) -> Workspace {
     Workspace {
         id: "ws_orbit".to_string(),
         name: "orbit".to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: owner_machine_id.map(str::to_string),
         git_remote: None,
         ship_mode: None,

@@ -2,8 +2,8 @@
 title: Orbit — Decisions
 owner: claude
 created_date: 2026-12-06
-updated_date: 2026-12-06
-last_validated: 2026-12-06
+updated_date: 2026-12-07
+last_validated: 2026-12-07
 status: Draft
 feature: 0-orbit
 doc_role: decisions

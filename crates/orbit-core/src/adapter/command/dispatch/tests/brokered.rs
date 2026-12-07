@@ -424,6 +424,7 @@ fn bound_runtime(fixture: &Fixture) -> (OrbitRuntime, String) {
     let workspace = |id: &str, name: &str| Workspace {
         id: id.to_string(),
         name: name.to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: None,
         git_remote: None,
         ship_mode: None,

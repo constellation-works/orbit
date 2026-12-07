@@ -2,10 +2,10 @@
 title: "SQLite task store — Overview"
 owner: codex
 created_date: 2026-12-03
-updated_date: 2026-12-03
+updated_date: 2026-12-07
 status: Accepted
-stage: designing
-next: "Operator promotes ORB-28173 to implementation; its scope is accepted in ORB-31621."
+stage: building
+next: "ORB-28173: resolve access, confirmation and restore gaps; verify managed access"
 feature: task-store-sqlite
 doc_role: overview
 type: design
@@ -31,7 +31,7 @@ An event can explain the status shown on a board. A comment can steer a running 
 
 | Question | Reference | Task |
 |---|---|---|
-| Where do the rows go and what commits together? | [Migration design](./2_design.md) | ORB-28173; scope accepted in ORB-31621 |
+| Where do the rows go and what commits together? | [Migration design](./2_design.md) | ORB-28173 (blocked); scope accepted in ORB-31621 |
 | What evidence supports the placement? | [Capacity evidence](./2_design.md#4-capacity-and-contention) | ORB-28160, ORB-28173 |
 | What is on disk today? | [Task Bundle V2](../task-artifacts/specs/task-bundle-v2.md) | ORB-28173 |
 | What stays portable? | [Task publication](../task-publication/2_design.md) | ORB-28173 |
@@ -40,7 +40,8 @@ Later phases may move the envelope, prose and artifact manifest, in that order. 
 
 ## Task References
 
-- ORB-28173 proposes the first migration; implementation awaits operator promotion.
+- ORB-28173 is the approved implementation task for the first migration; it is blocked
+  on remaining access, confirmation and restore work.
 - ORB-28160 recorded the partial read-path investigation.
 - ORB-31621 recorded the owner's acceptance of the migration scope.
 

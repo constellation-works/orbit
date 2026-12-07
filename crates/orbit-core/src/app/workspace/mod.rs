@@ -41,7 +41,9 @@ use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use orbit_config::WorkspaceSeedingPolicies;
-use orbit_registry::workspace_registry::{WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind};
+use orbit_registry::workspace_registry::{
+    WorkspaceRename, WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind,
+};
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspacePublicationBinding,
 };
@@ -166,6 +168,14 @@ pub enum Command<'a> {
     PublicationRemove,
     /// Remove a workspace from the registry with the caller's flow.
     Remove(HostFlow<'a>),
+    /// Rename a workspace's display name while keeping its stable id fixed and
+    /// permanently forwarding its previous name.
+    Rename {
+        /// The workspace's current name, retired name, or `ws_*` id.
+        workspace: String,
+        /// The new display name.
+        new_name: String,
+    },
     /// Remove a workspace's Orbit artifacts with the caller's flow. Only a
     /// confirmed teardown is governed: without `--confirm` it only reports.
     Teardown {
@@ -366,6 +376,8 @@ pub enum Outcome {
     },
     /// The removed publication binding.
     PublicationRemoved(Box<WorkspacePublicationBinding>),
+    /// A workspace rename.
+    Renamed(WorkspaceRename),
     /// The caller's flow ran.
     Done,
     /// Hydrated sections of an aggregate task listing.
@@ -423,6 +435,17 @@ impl<'a> App for WorkspaceApp<'a> {
             Command::PublicationShow => "publication-show",
             Command::PublicationRemove => "publication-remove",
             Command::Remove(_) => "remove",
+            Command::Rename {
+                workspace,
+                new_name,
+            } => {
+                return Operation::command("workspace", "rename")
+                    .target(Some("workspace"), Some(workspace.clone()))
+                    .arguments(&serde_json::json!({
+                        "workspace": workspace,
+                        "new_name": new_name,
+                    }));
+            }
             Command::Teardown { confirmed, .. } => {
                 let operation =
                     Operation::command("workspace", "teardown").target(Some("workspace"), None);
@@ -511,6 +534,10 @@ impl<'a> App for WorkspaceApp<'a> {
                 flow(&runtime.global_root())?;
                 Outcome::Done
             }
+            Command::Rename {
+                workspace,
+                new_name,
+            } => Outcome::Renamed(registry::rename(core, &workspace, &new_name)?),
             Command::AggregateTasks(request) => {
                 Outcome::AggregateTasks(tasks::aggregate(core, &request)?)
             }
@@ -557,6 +584,12 @@ pub fn enable_preset_definitions(
     preset: &WorkspacePreset,
 ) -> Result<Vec<String>, OrbitError> {
     preset::enable_preset_definitions(core.runtime(), preset)
+}
+
+/// The retired-name forwarding warning carried by the workspace `core` opened,
+/// when an explicit selector resolved through a retired name.
+pub fn workspace_forward_warning(core: &Core) -> Option<&str> {
+    core.runtime().workspace_forward_warning()
 }
 
 /// Authorize, audit and run one workspace command.

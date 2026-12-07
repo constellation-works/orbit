@@ -10,7 +10,21 @@ use orbit_types::workspace::{
     git_remotes_equivalent, redact_git_remote, validate_source_repository_fingerprint,
 };
 
-use super::find_workspace;
+use super::{find_workspace, find_workspace_with_forward};
+
+/// The result of renaming one logical workspace in place while keeping its
+/// stable `workspace_id` fixed and forwarding its previous name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceRename {
+    pub workspace_id: String,
+    pub old_name: String,
+    pub new_name: String,
+    pub retired_names: Vec<String>,
+    /// Set when the rename command's own `<old>` selector matched a retired
+    /// name rather than the current live name or id.
+    pub forwarded_from: Option<String>,
+    pub changed: bool,
+}
 
 /// The inspected result of explicitly rebinding one workspace's source remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +53,8 @@ pub struct WorkspaceShipModeRebind {
     pub changed: bool,
 }
 
-/// Registers a new workspace. Errors if a workspace with the same id or name already exists.
+/// Registers a new workspace. Errors if a workspace with the same id, name, or
+/// retired name already exists.
 pub fn register_workspace(
     registry: &mut WorkspaceRegistry,
     ws: Workspace,
@@ -56,8 +71,199 @@ pub fn register_workspace(
             ws.name
         )));
     }
+    if let Some(existing) = registry
+        .workspaces
+        .iter()
+        .find(|w| w.retired_names.iter().any(|r| r == &ws.name || r == &ws.id))
+    {
+        return Err(OrbitError::WorkspaceError(format!(
+            "workspace name '{}' is a retired forward for '{}' ({}); choose another name",
+            ws.name, existing.name, existing.id
+        )));
+    }
+    for retired in &ws.retired_names {
+        if registry.workspaces.iter().any(|w| {
+            w.id == *retired || w.name == *retired || w.retired_names.iter().any(|r| r == retired)
+        }) {
+            return Err(OrbitError::WorkspaceError(format!(
+                "retired workspace name '{retired}' collides with an existing workspace"
+            )));
+        }
+    }
     registry.workspaces.push(ws);
     Ok(())
+}
+
+/// Validate a workspace display name accepted by `orbit workspace rename`.
+pub fn validate_workspace_name(raw: &str) -> Result<String, OrbitError> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(OrbitError::InvalidInput(
+            "workspace name cannot be empty".to_string(),
+        ));
+    }
+    if name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+        return Err(OrbitError::InvalidInput(format!(
+            "workspace name '{name}' cannot look like a filesystem path"
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(OrbitError::InvalidInput(format!(
+            "workspace name '{name}' cannot contain control characters"
+        )));
+    }
+    if !name.chars().any(|ch| ch.is_ascii_alphanumeric()) {
+        return Err(OrbitError::InvalidInput(format!(
+            "workspace name '{name}' must contain at least one letter or digit"
+        )));
+    }
+    Ok(name.to_string())
+}
+
+/// Rename one logical workspace in place while keeping its stable `id` fixed.
+///
+/// The previous display name is recorded in `retired_names` so existing
+/// selectors keep resolving permanently with a forwarding warning. Validation
+/// refuses any collision with a live workspace id, another workspace's live
+/// name, or another workspace's retired names before mutating the registry.
+pub fn rename_workspace(
+    registry: &mut WorkspaceRegistry,
+    selector: &str,
+    new_name: &str,
+) -> Result<WorkspaceRename, OrbitError> {
+    let new_name = validate_workspace_name(new_name)?;
+    let resolved = find_workspace_with_forward(registry, selector)?
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, selector.to_string()))?;
+    let workspace_id = resolved.workspace.id.clone();
+    let old_name = resolved.workspace.name.clone();
+    let forwarded_from = resolved.forwarded_from.map(str::to_string);
+
+    if old_name == new_name {
+        return Ok(WorkspaceRename {
+            workspace_id,
+            old_name,
+            new_name,
+            retired_names: resolved.workspace.retired_names.clone(),
+            forwarded_from,
+            changed: false,
+        });
+    }
+
+    if let Some(conflict) = registry.workspaces.iter().find(|w| w.id == new_name) {
+        return Err(OrbitError::WorkspaceError(format!(
+            "cannot rename workspace '{old_name}' to '{new_name}': '{new_name}' is already the id of workspace '{}'",
+            conflict.name
+        )));
+    }
+    if let Some(conflict) = registry
+        .workspaces
+        .iter()
+        .find(|w| w.id != workspace_id && w.name == new_name)
+    {
+        return Err(OrbitError::WorkspaceError(format!(
+            "cannot rename workspace '{old_name}' to '{new_name}': workspace '{}' ({}) already uses that name",
+            conflict.name, conflict.id
+        )));
+    }
+    if let Some(conflict) = registry
+        .workspaces
+        .iter()
+        .find(|w| w.id != workspace_id && w.retired_names.iter().any(|r| r == &new_name))
+    {
+        return Err(OrbitError::WorkspaceError(format!(
+            "cannot rename workspace '{old_name}' to '{new_name}': '{new_name}' is already a retired forward for '{}' ({})",
+            conflict.name, conflict.id
+        )));
+    }
+
+    let workspace = registry
+        .workspaces
+        .iter_mut()
+        .find(|w| w.id == workspace_id)
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.clone()))?;
+    workspace
+        .retired_names
+        .retain(|retired| retired != &new_name);
+    if old_name != workspace.id && !workspace.retired_names.contains(&old_name) {
+        workspace.retired_names.push(old_name.clone());
+    }
+    workspace.name = new_name.clone();
+    workspace.updated_at = Utc::now();
+    let retired_names = workspace.retired_names.clone();
+
+    Ok(WorkspaceRename {
+        workspace_id,
+        old_name,
+        new_name,
+        retired_names,
+        forwarded_from,
+        changed: true,
+    })
+}
+
+/// Reconcile a local replica's workspace name and retired forwards with its
+/// owner's logical workspace record, keeping `workspace_id` unchanged.
+pub fn sync_replica_workspace_name(
+    registry: &mut WorkspaceRegistry,
+    workspace_id: &str,
+    new_name: &str,
+    owner_retired_names: &[String],
+) -> Result<bool, OrbitError> {
+    let new_name = validate_workspace_name(new_name)?;
+    let existing = super::find_workspace_by_id(registry, workspace_id)
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.to_string()))?;
+    let old_name = existing.name.clone();
+    let mut merged_retired = existing.retired_names.clone();
+    if old_name != new_name && old_name != workspace_id && !merged_retired.contains(&old_name) {
+        merged_retired.push(old_name.clone());
+    }
+    for retired in owner_retired_names {
+        let trimmed = retired.trim();
+        if trimmed.is_empty() || trimmed == new_name || trimmed == workspace_id {
+            continue;
+        }
+        if !merged_retired.iter().any(|existing| existing == trimmed) {
+            merged_retired.push(trimmed.to_string());
+        }
+    }
+    merged_retired.retain(|retired| retired != &new_name && retired != workspace_id);
+
+    if let Some(conflict) = registry
+        .workspaces
+        .iter()
+        .find(|w| w.id != workspace_id && (w.id == new_name || w.name == new_name))
+    {
+        return Err(OrbitError::WorkspaceError(format!(
+            "cannot sync renamed workspace '{workspace_id}' to '{new_name}': conflicts with workspace '{}' ({})",
+            conflict.name, conflict.id
+        )));
+    }
+    for retired in &merged_retired {
+        if let Some(conflict) = registry.workspaces.iter().find(|w| {
+            w.id != workspace_id
+                && (w.id == *retired
+                    || w.name == *retired
+                    || w.retired_names.iter().any(|r| r == retired))
+        }) {
+            return Err(OrbitError::WorkspaceError(format!(
+                "cannot sync retired name '{retired}' for workspace '{workspace_id}': conflicts with workspace '{}' ({})",
+                conflict.name, conflict.id
+            )));
+        }
+    }
+
+    let workspace = registry
+        .workspaces
+        .iter_mut()
+        .find(|w| w.id == workspace_id)
+        .ok_or_else(|| OrbitError::not_found(NotFoundKind::Workspace, workspace_id.to_string()))?;
+    let changed = workspace.name != new_name || workspace.retired_names != merged_retired;
+    if changed {
+        workspace.name = new_name;
+        workspace.retired_names = merged_retired;
+        workspace.updated_at = Utc::now();
+    }
+    Ok(changed)
 }
 
 /// Registers a machine-local checkout for an existing logical workspace.

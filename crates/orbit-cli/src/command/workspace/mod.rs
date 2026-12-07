@@ -5,6 +5,7 @@ mod publication;
 mod readiness_report;
 mod rebind;
 mod remove;
+mod rename;
 mod role;
 mod ship_mode;
 mod show;

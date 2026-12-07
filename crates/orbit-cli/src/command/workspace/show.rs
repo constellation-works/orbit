@@ -91,6 +91,7 @@ fn workspace_show_json(
         "workspace": {
             "id": workspace.id,
             "name": workspace.name,
+            "retired_names": workspace.retired_names,
             "base_branch": workspace.base_branch,
             "ship_mode": orbit_core::app::run::resolved_ship_mode(workspace).as_input_value(),
             "status": workspace.status.to_string(),
@@ -130,6 +131,12 @@ fn format_workspace_show(
         orbit_core::app::run::resolved_ship_mode(workspace).as_input_value(),
         workspace.status,
     );
+    if !workspace.retired_names.is_empty() {
+        output.push_str(&format!(
+            "retired:     {}\n",
+            workspace.retired_names.join(", ")
+        ));
+    }
     output.push_str(&format!(
         "owner:       {}\nrole:        {}\n",
         workspace.owner_machine_id.as_deref().unwrap_or("-"),

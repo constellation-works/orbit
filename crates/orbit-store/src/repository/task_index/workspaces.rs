@@ -269,6 +269,29 @@ impl TaskRegistryStore {
         })
     }
 
+    /// Update only the workspace's display slug metadata on `workspace_bindings`
+    /// after a workspace rename. Leaves every task, comment, event, artifact,
+    /// and partition directory untouched.
+    pub fn rename_workspace_slug(
+        &self,
+        partition_id: &str,
+        new_slug: &str,
+    ) -> Result<bool, OrbitError> {
+        let partition_id = validate_partition_id(partition_id)?;
+        let slug = sanitize_slug(new_slug);
+        self.db.write(|tx| {
+            let updated = tx
+                .execute(
+                    "UPDATE workspace_bindings
+                     SET slug = ?2, updated_at = ?3
+                     WHERE workspace_id = ?1 AND slug != ?2",
+                    params![partition_id, slug, now_string()],
+                )
+                .map_err(sqlite_store_error)?;
+            Ok(updated > 0)
+        })
+    }
+
     /// Record the portable source-repository identity when an existing
     /// workspace first enables a workflow that requires it.
     ///

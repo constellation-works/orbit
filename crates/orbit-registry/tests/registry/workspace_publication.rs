@@ -14,6 +14,7 @@ fn logical_workspace(id: &str, owner: &str, git_remote: &str) -> Workspace {
     Workspace {
         id: id.to_string(),
         name: id.trim_start_matches("ws_").to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: Some(owner.to_string()),
         git_remote: Some(git_remote.to_string()),
         ship_mode: Some("pr".to_string()),

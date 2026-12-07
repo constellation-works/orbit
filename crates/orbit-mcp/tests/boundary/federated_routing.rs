@@ -696,6 +696,39 @@ mod task_route {
     }
 
     #[test]
+    fn host_workspace_selector_forwards_retired_workspace_names() {
+        let mut renamed = workspace("ws_boson", Some(OWNER_MACHINE));
+        renamed.name = "limbus".to_string();
+        renamed.retired_names = vec!["boson".to_string()];
+        let probe = Arc::new(ScriptedProbe::new().answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                crews: Default::default(),
+                machine_id: OWNER_MACHINE.to_string(),
+                workspaces: vec![renamed],
+                host: Default::default(),
+            },
+        ));
+        let host = FederatedMcpHost::new(vec![destination("owner", OWNER_MACHINE)], probe);
+
+        assert_eq!(
+            host.host_workspace_selector(OWNER_MACHINE, "boson")
+                .expect("retired name forwards"),
+            format!("{OWNER_MACHINE}/ws_boson")
+        );
+        assert_eq!(
+            host.host_workspace_selector(OWNER_MACHINE, "limbus")
+                .expect("new live name resolves"),
+            format!("{OWNER_MACHINE}/ws_boson")
+        );
+        assert_eq!(
+            host.host_workspace_selector(OWNER_MACHINE, "ws_boson")
+                .expect("stable id resolves"),
+            format!("{OWNER_MACHINE}/ws_boson")
+        );
+    }
+
+    #[test]
     fn task_id_alias_canonicalizes_to_id_and_refuses_conflict() {
         let (host, log) = routed(None);
 

@@ -137,6 +137,7 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
             workspace: orbit_types::workspace::Workspace {
                 id: owner.workspace_id().unwrap(),
                 name: "repo".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some("hm_owner".into()),
                 git_remote: None,
                 ship_mode: None,
@@ -219,6 +220,7 @@ fn replica_notice_candidates_merge_with_owner_as_all_clear() {
             workspace: orbit_types::workspace::Workspace {
                 id: owner.workspace_id().unwrap(),
                 name: "repo".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some("hm_owner".into()),
                 git_remote: None,
                 ship_mode: None,
@@ -370,6 +372,7 @@ fn replica_delivery_stale_base_stays_silent_on_candidate_read() {
             workspace: orbit_types::workspace::Workspace {
                 id: owner.workspace_id().unwrap(),
                 name: "repo".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some("hm_owner".into()),
                 git_remote: None,
                 ship_mode: None,

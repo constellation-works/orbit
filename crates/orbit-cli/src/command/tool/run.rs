@@ -234,11 +234,18 @@ impl ToolRunArgs {
             )?
         };
         let (core, binding) = match bound.as_ref() {
-            Some(bound_core) => (
-                bound_core,
-                tool::exec(bound_core, Command::CliWorkspaceBinding)?
-                    .into_cli_workspace_binding()?,
-            ),
+            Some(bound_core) => {
+                if let Some(warning) =
+                    orbit_core::app::workspace::workspace_forward_warning(bound_core)
+                {
+                    eprintln!("warning: {warning}");
+                }
+                (
+                    bound_core,
+                    tool::exec(bound_core, Command::CliWorkspaceBinding)?
+                        .into_cli_workspace_binding()?,
+                )
+            }
             None => (core, initial_binding),
         };
 
