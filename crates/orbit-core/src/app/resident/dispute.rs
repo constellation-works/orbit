@@ -17,6 +17,7 @@ use serde_json::json;
 use super::ConsensusLeader;
 use super::guard::refused;
 use super::reader::ConsensusReader;
+use crate::OrbitRuntime;
 use crate::app::task::{self, TaskRecordUpdateParams, TaskRecords};
 
 /// The answer a seat gives to dispute a peer settlement.
@@ -210,44 +211,23 @@ impl ConsensusReader<'_> {
         })
     }
 
-    /// End every open election, as the operator naming a leader does.
-    pub(crate) fn end_elections(&self, actor: &str) -> Result<Vec<String>, OrbitError> {
-        let mut ended = Vec::new();
+    /// Every open election with the workspace and task that own it, read
+    /// without a lock. Operator naming locks each owning task before it
+    /// withdraws any of them.
+    pub(super) fn open_elections(&self) -> Result<Vec<OpenElection>, OrbitError> {
+        let mut open = Vec::new();
         for election in self.elections()? {
             if election.state != DecisionRequestState::Open {
                 continue;
             }
             let (owner, task_id) = self.locate(&election.id)?;
-            let withdrawn = task::with_task_write_locked(&owner, &task_id, || {
-                // A ballot that settled it while we waited for the lock
-                // already ended it; leave that outcome as it is.
-                let open = task::local_task_decision_requests(&owner, &task_id)?
-                    .requests
-                    .iter()
-                    .any(|request| {
-                        request.id == election.id && request.state == DecisionRequestState::Open
-                    });
-                if !open {
-                    return Ok(false);
-                }
-                owner.stores().task_records().update(
-                    &task_id,
-                    TaskRecordUpdateParams {
-                        actor: actor.to_string(),
-                        append_history: vec![
-                            TaskHistoryEntry::new(Utc::now(), actor, DECISION_WITHDRAWN_EVENT)
-                                .with_note(Some(election.id.clone())),
-                        ],
-                        ..Default::default()
-                    },
-                )?;
-                Ok(true)
-            })?;
-            if withdrawn {
-                ended.push(election.id);
-            }
+            open.push(OpenElection {
+                id: election.id,
+                owner,
+                task_id,
+            });
         }
-        Ok(ended)
+        Ok(open)
     }
 
     /// Give the lease to the winner a settling ballot named, once: only
@@ -318,5 +298,39 @@ impl ConsensusReader<'_> {
             );
         }
         Ok(elections)
+    }
+}
+
+/// An open election and the workspace and task that own it.
+pub(super) struct OpenElection {
+    pub(super) id: String,
+    pub(super) owner: OrbitRuntime,
+    pub(super) task_id: String,
+}
+
+impl OpenElection {
+    /// Withdraw the election, as the operator naming a leader does. The
+    /// caller holds the owning task's write lock. A ballot that settled it
+    /// before that lock was taken already ended it; that outcome stands.
+    pub(super) fn withdraw(&self, actor: &str) -> Result<bool, OrbitError> {
+        let open = task::local_task_decision_requests(&self.owner, &self.task_id)?
+            .requests
+            .iter()
+            .any(|request| request.id == self.id && request.state == DecisionRequestState::Open);
+        if !open {
+            return Ok(false);
+        }
+        self.owner.stores().task_records().update(
+            &self.task_id,
+            TaskRecordUpdateParams {
+                actor: actor.to_string(),
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), actor, DECISION_WITHDRAWN_EVENT)
+                        .with_note(Some(self.id.clone())),
+                ],
+                ..Default::default()
+            },
+        )?;
+        Ok(true)
     }
 }

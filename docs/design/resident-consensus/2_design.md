@@ -173,7 +173,7 @@ One row in the owner host's store: the holding seat, a term number and an expiry
 | The leader's shift ends | Finalize releases the lease. It does not pass to the next shift in the same seat |
 | A leader comes back after losing the lease | Its write carries the old term and is refused. The request stays open for the new leader |
 | An approval recorded before a handover | Stands. The term is checked when the approval is written, not when it is used |
-| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It takes the lease even from an elected holder and ends any election |
+| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It takes the lease even from an elected holder and ends any election. It checks the shift under the lock of the shift's task and every open election's task, taken in task-id order, before it withdraws anything; a shift that is no longer active or is past its deadline refuses the naming and leaves the elections and lease as they were |
 
 - **Requests wait on "the leader", not on a seat or a mandate,** so a handover moves nothing.
 - **The lease rotates by itself.** With daily shifts and no `leader` key, the lease is released daily and goes to whichever seat cycles next. No seat leads past its shift.
