@@ -83,8 +83,9 @@ impl App for ConsensusApp {
             Command::Lead(seat) => {
                 let rt = core.runtime();
                 let leader = super::resident::ConsensusLeader(rt);
-                // Refuse an unnameable seat before any election is touched.
-                leader.ensure_nameable(&seat)?;
+                // Refuse an unnameable seat, including a shift past its
+                // deadline, before any election is touched.
+                leader.ensure_nameable(&seat, chrono::Utc::now())?;
                 // The operator's choice ends any open election first, so a
                 // deciding ballot cannot install a winner after the lease is
                 // named; a ballot that lands first is overridden by the

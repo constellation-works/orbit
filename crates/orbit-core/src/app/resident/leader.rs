@@ -68,8 +68,8 @@ impl ConsensusLeader<'_> {
     }
 
     /// Refuse a seat the operator cannot name, before anything else changes.
-    pub(crate) fn ensure_nameable(&self, seat: &str) -> Result<(), OrbitError> {
-        self.nameable(seat).map(drop)
+    pub(crate) fn ensure_nameable(&self, seat: &str, now: DateTime<Utc>) -> Result<(), OrbitError> {
+        self.nameable(seat, now).map(drop)
     }
 
     pub(crate) fn name(
@@ -77,7 +77,7 @@ impl ConsensusLeader<'_> {
         seat: &str,
         now: DateTime<Utc>,
     ) -> Result<ConsensusLease, OrbitError> {
-        let (rt, seat, live) = self.nameable(seat)?;
+        let (rt, seat, live) = self.nameable(seat, now)?;
         crate::app::task::with_task_write_locked(&rt, &live.task_id, || {
             let task = crate::app::task::get_task(&rt, &live.task_id)?;
             let history = crate::app::task::get_task_history(&rt, &live.task_id)?;
@@ -169,6 +169,7 @@ impl ConsensusLeader<'_> {
     fn nameable(
         &self,
         seat: &str,
+        now: DateTime<Utc>,
     ) -> Result<(OrbitRuntime, ConfiguredSeat, SeatMandateEntry), OrbitError> {
         self.0.ensure_coordination_task_write_permitted()?;
         let (rt, seat, _) = ResidentSeats(self.0)
@@ -180,7 +181,12 @@ impl ConsensusLeader<'_> {
         let live = ResidentSeats(&rt)
             .scan_seat_mandates(&seat.seat, None)?
             .live
-            .filter(|shift| shift.state == ResidentMandateState::Active)
+            // A shift past its deadline still reads active until the expiry
+            // routine records its stop, but it can no longer hold a lease.
+            .filter(|shift| {
+                shift.state == ResidentMandateState::Active
+                    && lease_expiry(&shift.mandate, now) > now
+            })
             .ok_or_else(|| {
                 OrbitError::InvalidInput(format!("seat `{}` has no active shift", seat.seat))
             })?;
@@ -197,11 +203,7 @@ impl ConsensusLeader<'_> {
     ) -> Result<Option<ConsensusLease>, OrbitError> {
         // At cycle entry, the next scheduled wake is its heartbeat. The
         // checkpoint may bring that wake forward during the cycle.
-        let expiry = now
-            + Duration::minutes(i64::from(mandate.cadence.heartbeat_minutes) + LEASE_GRACE_MINUTES);
-        let expiry = mandate
-            .deadline
-            .map_or(expiry, |deadline| deadline.min(expiry));
+        let expiry = lease_expiry(mandate, now);
         if expiry <= now {
             return Ok(None);
         }
@@ -292,6 +294,16 @@ impl ConsensusLeader<'_> {
 fn next_term(term: u64) -> Result<u64, OrbitError> {
     term.checked_add(1)
         .ok_or_else(|| OrbitError::Execution("consensus term exhausted".into()))
+}
+
+/// When a lease taken at `now` for this shift would expire: one heartbeat
+/// and the grace on, never past the shift's deadline.
+fn lease_expiry(mandate: &ResidentMandate, now: DateTime<Utc>) -> DateTime<Utc> {
+    let expiry =
+        now + Duration::minutes(i64::from(mandate.cadence.heartbeat_minutes) + LEASE_GRACE_MINUTES);
+    mandate
+        .deadline
+        .map_or(expiry, |deadline| deadline.min(expiry))
 }
 
 fn commit_lease(
