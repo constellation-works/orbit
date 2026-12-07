@@ -449,18 +449,29 @@ impl ConsensusReader<'_> {
             }
             target.request_for_settlement(&task_id, id)
         };
-        // Order both task locks globally. The caller must still be live
-        // when the answer commits in the requesting workspace.
-        if mandate_id == task_id {
-            task::with_task_write_locked(rt, mandate_id, write)
-        } else if mandate_id < task_id.as_str() {
-            task::with_task_write_locked(rt, mandate_id, || {
-                task::with_task_write_locked(&owner, &task_id, write)
-            })
-        } else {
-            task::with_task_write_locked(&owner, &task_id, || {
+        let lock_and_write = || {
+            // Order both task locks globally. The caller must still be live
+            // when the answer commits in the requesting workspace.
+            if mandate_id == task_id {
                 task::with_task_write_locked(rt, mandate_id, write)
-            })
+            } else if mandate_id < task_id.as_str() {
+                task::with_task_write_locked(rt, mandate_id, || {
+                    task::with_task_write_locked(&owner, &task_id, write)
+                })
+            } else {
+                task::with_task_write_locked(&owner, &task_id, || {
+                    task::with_task_write_locked(rt, mandate_id, write)
+                })
+            }
+        };
+        let calling_election = input["checked"].is_null()
+            && input["answer"].as_str().map(str::trim) == Some(ELECT_ANSWER);
+        if calling_election {
+            #[cfg(feature = "test-support")]
+            super::leader::notify_election_open_arrival(&rt.global_root());
+            ConsensusLeader(rt).with_naming(lock_and_write)
+        } else {
+            lock_and_write()
         }
     }
 

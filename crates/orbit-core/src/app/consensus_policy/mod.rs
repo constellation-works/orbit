@@ -89,10 +89,16 @@ impl App for ConsensusApp {
                 // The operator's choice ends any open election first, so a
                 // deciding ballot cannot install a winner after the lease is
                 // named; a ballot that lands first is overridden by the
-                // lease written next.
+                // lease written next. Hold the naming fence across both so a
+                // new election cannot observe the pre-naming incumbent after
+                // the withdrawal scan.
                 let actor = rt.actor().resolve_write_label(None, None)?;
-                super::resident::ConsensusReader(rt).end_elections(&actor)?;
-                let lease = leader.name(&seat, chrono::Utc::now())?;
+                let lease = leader.with_naming(|| {
+                    super::resident::ConsensusReader(rt).end_elections(&actor)?;
+                    #[cfg(feature = "test-support")]
+                    super::resident::notify_operator_naming_withdrawal();
+                    leader.name(&seat, chrono::Utc::now())
+                })?;
                 Outcome::LeaderNamed(lease)
             }
             Command::Stats => {

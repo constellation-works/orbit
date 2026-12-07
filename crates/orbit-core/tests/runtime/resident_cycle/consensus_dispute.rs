@@ -784,3 +784,285 @@ fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
     let past = read(disputed_at + window);
     assert!(past.consensus_route().unwrap().to_operator);
 }
+
+#[test]
+fn operator_naming_fences_elections_opened_during_naming() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_dispute::operator_naming_fences_elections_opened_during_naming",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let home_seat = fx.runtime.workspace_label();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nother = \"sol\"\nswing = \"sol\"\nresting = \"sol\"\n"
+        ),
+    )
+    .unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (peers, _root) =
+        super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
+    let home_rt = fx.runtime.clone();
+    let store = home_rt.sqlite_store().unwrap();
+
+    let (_, home) = seated(&fx, &home_seat, "Leader's work");
+    let started = Utc::now();
+    let home_run = fx.cycle_run(&home, "naming-fence-leader");
+    let home_brief = fx.begin_cycle(&home_run, started);
+    close_cycle(&fx, &home_brief, &home_run);
+
+    select_workspace(&mut fx, peers[0].clone());
+    let (watched, requester) = seated(&fx, "other", "Requester's work");
+    let requester_run = fx.cycle_run(&requester, "naming-fence-requester");
+    fx.begin_cycle(&requester_run, Utc::now());
+    let pending_id = held(
+        &fx,
+        &requester_run,
+        &held_call(&watched, "Pending result for naming fence test."),
+    );
+
+    select_workspace(&mut fx, home_rt.clone());
+    let home_reads = fx.cycle_run(&home, "naming-fence-leader-reads");
+    fx.begin_cycle(&home_reads, started + Duration::minutes(11));
+    let term = store.consensus_lease().unwrap().unwrap().term;
+    fx.as_brokered_cycle(&home, &home_reads, || {
+        fx.agent_call(
+            "orbit.decision.answer",
+            json!({
+                "id": pending_id, "term": term, "answer": "approve",
+                "checked": [{"id": watched, "confirmed": "The result is recorded."}]
+            }),
+        )
+        .unwrap();
+    });
+
+    select_workspace(&mut fx, peers[1].clone());
+    let (_, swing) = seated(&fx, "swing", "Swing seat's work");
+    let swing_run = fx.cycle_run(&swing, "naming-fence-swing");
+    fx.begin_cycle(&swing_run, Utc::now());
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        call(&fx, &pending_id, "dispute", Some("Needs panel review.")).unwrap();
+    });
+
+    select_workspace(&mut fx, peers[2].clone());
+    let (_, resting) = seated(&fx, "resting", "Resting seat's work");
+    let resting_run = fx.cycle_run(&resting, "naming-fence-resting");
+    fx.begin_cycle(&resting_run, Utc::now());
+
+    let ballot = |id: &str, seat: &str| {
+        json!({
+            "id": id, "answer": seat,
+            "checked": [{"id": pending_id, "confirmed": "The dispute is recorded."}]
+        })
+    };
+
+    // 1. An election opened before naming observes the pre-naming incumbent, is
+    // withdrawn by operator naming, and its deciding ballot cannot replace it.
+    select_workspace(&mut fx, peers[1].clone());
+    let pre_naming = fx.as_brokered_cycle(&swing, &swing_run, || {
+        let opened = call(
+            &fx,
+            &pending_id,
+            "elect",
+            Some("Pre-naming election against home seat."),
+        )
+        .unwrap();
+        assert_eq!(
+            opened["consensus_decision"]["election"]["incumbent"],
+            home_seat
+        );
+        opened["id"].as_str().unwrap().to_string()
+    });
+    select_workspace(&mut fx, peers[2].clone());
+    fx.as_brokered_cycle(&resting, &resting_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&pre_naming, "swing"))
+            .unwrap();
+    });
+
+    use orbit_core::app::consensus_policy::{self, Command, Outcome};
+    select_workspace(&mut fx, home_rt.clone());
+    let core = orbit_core::composition::core_for_command(fixture_operator(&fx));
+    let Outcome::LeaderNamed(named_other) =
+        consensus_policy::exec(&core, Command::Lead("other".to_string())).unwrap()
+    else {
+        panic!("expected a named leader");
+    };
+    assert_eq!(named_other.seat, "other");
+    assert_eq!(
+        request(&peers[1], &pre_naming).state,
+        DecisionRequestState::Superseded
+    );
+    select_workspace(&mut fx, peers[0].clone());
+    let late = fx.as_brokered_cycle(&requester, &requester_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&pre_naming, "swing"))
+            .unwrap_err()
+    });
+    assert!(late.contains("consensus_voter_refused"), "{late}");
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), named_other);
+
+    // 2. An interrupted settling ballot recorded at the pre-naming term
+    // cannot replace an operator naming even when the operator re-names the
+    // same seat that already held the lease.
+    select_workspace(&mut fx, peers[2].clone());
+    let interrupted = fx.as_brokered_cycle(&resting, &resting_run, || {
+        let opened = call(
+            &fx,
+            &pending_id,
+            "elect",
+            Some("Pre-naming election with interrupted settlement."),
+        )
+        .unwrap();
+        assert_eq!(
+            opened["consensus_decision"]["election"]["incumbent"],
+            "other"
+        );
+        opened["id"].as_str().unwrap().to_string()
+    });
+    select_workspace(&mut fx, peers[1].clone());
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&interrupted, &home_seat))
+            .unwrap();
+    });
+    select_workspace(&mut fx, peers[2].clone());
+    let at = Utc::now();
+    let settled = |event: &str, note: Value| {
+        TaskHistoryEntry::new(at, CONSENSUS_PEER_ACTOR, event)
+            .with_operation_id(Some(interrupted.clone()))
+            .with_note(Some(note.to_string()))
+    };
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &resting,
+            orbit_engine::TaskAutomationUpdate {
+                append_history: vec![
+                    settled(
+                        CONSENSUS_BALLOT_EVENT,
+                        json!({
+                            "request_id": interrupted, "reader": "other",
+                            "answer_id": home_seat,
+                            "checked": [{
+                                "id": pending_id,
+                                "confirmed": "The dispute is recorded."
+                            }],
+                            "lease_term": named_other.term, "at": at,
+                        }),
+                    ),
+                    settled(
+                        DECISION_ANSWERED_EVENT,
+                        json!({
+                            "request_id": interrupted, "answer_id": home_seat,
+                            "answered_by": CONSENSUS_PEER_ACTOR,
+                            "provenance": "quorum panel", "answered_at": at,
+                        }),
+                    ),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    select_workspace(&mut fx, home_rt.clone());
+    let Outcome::LeaderNamed(renamed_other) =
+        consensus_policy::exec(&core, Command::Lead("other".to_string())).unwrap()
+    else {
+        panic!("expected a named leader");
+    };
+    assert_eq!(renamed_other.seat, "other");
+    assert!(renamed_other.term > named_other.term);
+    select_workspace(&mut fx, peers[0].clone());
+    let retry = fx.as_brokered_cycle(&requester, &requester_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&interrupted, &home_seat))
+            .unwrap()
+    });
+    assert_eq!(retry["state"], "answered");
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), renamed_other);
+
+    // 3. Deterministic ordering fixture: a resident tries to open an election
+    // between the operator's withdrawal scan and lease write. The naming fence
+    // holds it until the lease write completes, so the surviving election
+    // observes the newly named incumbent (`resting`) and can settle normally.
+    use orbit_core::test_support::{
+        with_election_open_arrival_signal, with_operator_naming_withdrawal_checkpoint,
+    };
+    use std::sync::{Arc, Mutex, mpsc};
+    select_workspace(&mut fx, home_rt.clone());
+    let (start_tx, start_rx) = mpsc::channel();
+    let (arrived_tx, arrived_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let done_rx = Arc::new(Mutex::new(done_rx));
+    let (named_resting, surviving) = fx.as_brokered_cycle(&home, &home_reads, || {
+        std::thread::scope(|scope| {
+            let caller_rt = home_rt.clone();
+            let cited = pending_id.clone();
+            let resident_handle = scope.spawn(move || {
+                start_rx.recv().unwrap();
+                let res = super::call(
+                    &caller_rt,
+                    "orbit.decision.answer",
+                    json!({
+                        "id": cited,
+                        "answer": "elect",
+                        "note": "Concurrent election across naming."
+                    }),
+                    McpCapability::Agent,
+                );
+                let _ = done_tx.send(());
+                res
+            });
+            with_election_open_arrival_signal(&home_rt.global_root(), arrived_tx, || {
+                let hook_done_rx = Arc::clone(&done_rx);
+                let Outcome::LeaderNamed(named) = with_operator_naming_withdrawal_checkpoint(
+                    move || {
+                        start_tx.send(()).unwrap();
+                        arrived_rx
+                            .recv_timeout(std::time::Duration::from_secs(30))
+                            .expect("resident reaches the naming fence");
+                        assert!(
+                            hook_done_rx
+                                .lock()
+                                .unwrap()
+                                .recv_timeout(std::time::Duration::from_millis(150))
+                                .is_err(),
+                            "election must wait on the naming fence until the lease write commits"
+                        );
+                    },
+                    || consensus_policy::exec(&core, Command::Lead("resting".to_string())).unwrap(),
+                ) else {
+                    panic!("expected a named leader");
+                };
+                let surviving = resident_handle
+                    .join()
+                    .expect("resident thread joins cleanly")
+                    .expect("resident opens election after naming releases");
+                (named, surviving)
+            })
+        })
+    });
+    assert_eq!(named_resting.seat, "resting");
+    assert!(named_resting.term > renamed_other.term);
+    assert_eq!(surviving["state"], "open", "{surviving}");
+    assert_eq!(
+        surviving["consensus_decision"]["election"]["incumbent"], "resting",
+        "{surviving}"
+    );
+    assert_eq!(store.consensus_lease().unwrap().unwrap(), named_resting);
+
+    let surviving_id = surviving["id"].as_str().unwrap().to_string();
+    select_workspace(&mut fx, peers[0].clone());
+    fx.as_brokered_cycle(&requester, &requester_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&surviving_id, &home_seat))
+            .unwrap();
+    });
+    select_workspace(&mut fx, peers[1].clone());
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        fx.agent_call("orbit.decision.answer", ballot(&surviving_id, &home_seat))
+            .unwrap();
+    });
+    let settled_surviving = request(&home_rt, &surviving_id);
+    assert_eq!(settled_surviving.state, DecisionRequestState::Answered);
+    let elected_lease = store.consensus_lease().unwrap().unwrap();
+    assert_eq!(elected_lease.seat, home_seat);
+    assert!(elected_lease.elected());
+    assert!(elected_lease.term > named_resting.term);
+}
