@@ -75,6 +75,9 @@ pub fn decision_requests_from_history(
     let mut disputes: BTreeMap<String, Vec<ConsensusDispute>> = BTreeMap::new();
     // Settlements a dispute withdrew, until the request is answered again.
     let mut dispute_withdrawn = BTreeSet::new();
+    // Requests a dispute reopened onto the leader list. Their extended expiry
+    // outlives any later answer or reversal.
+    let mut dispute_extended = BTreeSet::new();
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
@@ -118,6 +121,7 @@ pub fn decision_requests_from_history(
                         if let Some(route) = dispute.route.clone() {
                             if let Some(state) = folded.get_mut(&dispute.request_id) {
                                 state.1 = true;
+                                dispute_extended.insert(dispute.request_id.clone());
                             }
                             dispute_withdrawn.insert(dispute.request_id.clone());
                             route_changes
@@ -414,6 +418,27 @@ pub fn decision_requests_from_history(
                 false,
             );
         }
+        // A disputed settlement gets a fresh lifetime, including time for the
+        // operator to act after the leader's review window. It holds through
+        // a later answer or reversal, so channel tokens and the closed record
+        // keep the expiry they were minted against.
+        if dispute_extended.contains(&request.id)
+            && let Some(at) = request
+                .consensus_disputes()
+                .iter()
+                .filter(|dispute| {
+                    dispute
+                        .route
+                        .as_ref()
+                        .is_some_and(|route| route.list == ConsensusList::LeaderApproval)
+                })
+                .map(|dispute| dispute.at)
+                .max()
+        {
+            request.expires_at = request
+                .expires_at
+                .max(at + chrono::Duration::hours(DEFAULT_DECISION_REQUEST_TTL_HOURS));
+        }
         // An election that closes short of a quorum keeps the incumbent.
         // The operator naming a leader withdraws it first.
         if let Some(closed_at) = election_closed
@@ -447,25 +472,6 @@ pub fn decision_requests_from_history(
         if let Some((resolution, reopened)) = folded.get(&request.id) {
             if *reopened {
                 request.resolution = None;
-                // A disputed settlement gets a fresh lifetime, including time
-                // for the operator to act after the leader's review window.
-                if dispute_withdrawn.contains(&request.id)
-                    && let Some(at) = request
-                        .consensus_disputes()
-                        .iter()
-                        .filter(|dispute| {
-                            dispute
-                                .route
-                                .as_ref()
-                                .is_some_and(|route| route.list == ConsensusList::LeaderApproval)
-                        })
-                        .map(|dispute| dispute.at)
-                        .max()
-                {
-                    request.expires_at = request
-                        .expires_at
-                        .max(at + chrono::Duration::hours(DEFAULT_DECISION_REQUEST_TTL_HOURS));
-                }
                 // A dispute has already set the stricter route; an appeal
                 // or an operator reversal goes to the operator.
                 if resolution.answered_by == CONSENSUS_PEER_ACTOR
