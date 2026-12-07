@@ -663,3 +663,135 @@ fn non_operator_roles_and_run_bound_surfaces_are_unchanged() {
         );
     }
 }
+
+#[test]
+fn attention_wait_format_ndjson_preserves_wait_metadata_in_summary() {
+    use serde_json::Value;
+
+    let workspace = McpWorkspace::init();
+    let mut client = workspace.serve_with_args(&["--role", "agent"]);
+    let minted = client.call_tool_ok("orbit_attention", json!({"wait_grant": true}));
+    let token = minted["wait_grant"]["token"].as_str().expect("wait token");
+    let cursor = minted["cursor"]["next"].as_str().expect("cursor.next");
+
+    let run_wait = |extra: &[&str]| {
+        let mut cmd = McpWorkspace::orbit_command(&workspace.work, &workspace.home);
+        cmd.env("ORBIT_ATTENTION_WAIT_TOKEN", token);
+        cmd.args(["attention", "wait", "--since", cursor]);
+        cmd.args(extra);
+        cmd.output().expect("run orbit attention wait")
+    };
+
+    // 1. Degraded timeout (operator kinds unavailable to agent grant): exit 3,
+    //    `all_sources_readable == false` in `summary.wait`, matching `--json`.
+    let degraded_ndjson = run_wait(&["--timeout", "1s", "--format", "ndjson"]);
+    assert_eq!(
+        degraded_ndjson.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&degraded_ndjson.stderr)
+    );
+    let degraded_lines: Vec<Value> = String::from_utf8_lossy(&degraded_ndjson.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+        .collect();
+    let summary = degraded_lines
+        .last()
+        .and_then(|line| line.get("summary"))
+        .unwrap_or_else(|| panic!("missing summary record: {degraded_lines:?}"));
+    assert_eq!(summary["wait"]["status"], "timeout", "{summary}");
+    assert_eq!(summary["wait"]["exit_code"], 3, "{summary}");
+    assert_eq!(summary["wait"]["all_sources_readable"], false, "{summary}");
+    assert!(summary["wait"]["waited_seconds"].is_number(), "{summary}");
+
+    // 2. All-sources-readable timeout when scoped to `notice_open`: exit 3,
+    //    `all_sources_readable == true`, matching `--json`.
+    let readable_ndjson = run_wait(&[
+        "--kind",
+        "notice_open",
+        "--timeout",
+        "1s",
+        "--format",
+        "ndjson",
+    ]);
+    assert_eq!(readable_ndjson.status.code(), Some(3));
+    let readable_lines: Vec<Value> = String::from_utf8_lossy(&readable_ndjson.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+        .collect();
+    let readable_summary = readable_lines
+        .last()
+        .and_then(|line| line.get("summary"))
+        .unwrap_or_else(|| panic!("missing summary record: {readable_lines:?}"));
+    assert_eq!(readable_summary["wait"]["status"], "timeout");
+    assert_eq!(readable_summary["wait"]["exit_code"], 3);
+    assert_eq!(readable_summary["wait"]["all_sources_readable"], true);
+
+    let readable_json = run_wait(&["--kind", "notice_open", "--timeout", "1s", "--json"]);
+    assert_eq!(readable_json.status.code(), Some(3));
+    let json_doc: Value = serde_json::from_slice(&readable_json.stdout).expect("wait json");
+    assert_eq!(
+        json_doc["wait"]["status"],
+        readable_summary["wait"]["status"]
+    );
+    assert_eq!(
+        json_doc["wait"]["exit_code"],
+        readable_summary["wait"]["exit_code"]
+    );
+    assert_eq!(
+        json_doc["wait"]["all_sources_readable"],
+        readable_summary["wait"]["all_sources_readable"]
+    );
+
+    // 3. Changed outcome (post a notice): exit 0, emits item + summary.wait.
+    let notice = McpWorkspace::orbit_command(&workspace.work, &workspace.home)
+        .env("ORBIT_OPERATOR", "1")
+        .args([
+            "notice",
+            "post",
+            "--kind",
+            "info",
+            "--scope",
+            "workspace",
+            "--title",
+            "Wait ndjson delta",
+            "--json",
+        ])
+        .output()
+        .expect("post notice");
+    assert!(notice.status.success());
+
+    let changed_ndjson = run_wait(&[
+        "--kind",
+        "notice_open",
+        "--timeout",
+        "5s",
+        "--format",
+        "ndjson",
+    ]);
+    assert_eq!(
+        changed_ndjson.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&changed_ndjson.stderr)
+    );
+    let changed_lines: Vec<Value> = String::from_utf8_lossy(&changed_ndjson.stdout)
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid ndjson line"))
+        .collect();
+    assert_eq!(
+        changed_lines.len(),
+        2,
+        "1 item + 1 summary: {changed_lines:?}"
+    );
+    assert_eq!(changed_lines[0]["kind"], "notice_open");
+    assert_eq!(changed_lines[1]["summary"]["wait"]["status"], "changed");
+    assert_eq!(changed_lines[1]["summary"]["wait"]["exit_code"], 0);
+    assert_eq!(
+        changed_lines[1]["summary"]["wait"]["all_sources_readable"],
+        true
+    );
+}

@@ -531,7 +531,7 @@ pub(super) fn crew_rows(runtime: &OrbitRuntime, values: &[EffectiveConfigValue])
         let Some(rest) = entry.key.strip_prefix("crews.") else {
             continue;
         };
-        let Some((name, field)) = rest.split_once('.') else {
+        let Some((name, field)) = rest.rsplit_once('.') else {
             continue;
         };
         crews.entry(name.to_string()).or_default().insert(
