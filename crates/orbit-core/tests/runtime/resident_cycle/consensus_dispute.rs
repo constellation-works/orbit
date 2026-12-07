@@ -271,6 +271,25 @@ fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     assert_eq!(silent.state, DecisionRequestState::Answered);
     assert_eq!(silent.resolution.unwrap().answer_id, home_seat);
 
+    // The operator cannot reverse an incumbent-kept election, split or
+    // timed out: there is no stored answer to re-open, so the call is
+    // refused and writes no reversal history [ORB-33606].
+    let operator = fixture_operator(&fx);
+    for id in [election.as_str(), "dr-silent-election-fixture"] {
+        let task_id = request(&peers[1], id).task_id;
+        let history_before = task::get_task_history(&peers[1], &task_id).unwrap().len();
+        let refused = task::reverse_decision_answer(&operator, id, "human:fixture")
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("nothing was changed"), "{refused}");
+        assert!(refused.contains("incumbent"), "{refused}");
+        let history_after = task::get_task_history(&peers[1], &task_id).unwrap().len();
+        assert_eq!(history_after, history_before);
+        let after = request(&peers[1], id);
+        assert_eq!(after.state, DecisionRequestState::Answered);
+        assert_eq!(after.resolution.unwrap().answer_id, home_seat);
+    }
+
     fx.as_brokered_cycle(&swing, &swing_run, || {
         let soon = call(&fx, &pending_id, "elect", Some("Still too fast.")).unwrap_err();
         assert!(soon.contains("consensus_election_cooldown"), "{soon}");

@@ -149,7 +149,9 @@ pub(crate) fn auto_answer_from_precedent(
 /// Re-open an automation answer (a `precedent` rule answer or a `model`
 /// answer) and restore the task status it recorded. Only an operator
 /// label may call this. Automation, `precedent` and `model` are refused,
-/// and a human answer is not reversible here.
+/// and a human answer is not reversible here. An election that kept its
+/// incumbent when it split or timed out is refused too: nothing was
+/// answered, so nothing is written.
 pub fn reverse_decision_answer(
     rt: &OrbitRuntime,
     request_id: &str,
@@ -211,6 +213,16 @@ pub(super) fn reopen_automation_answer(
     else {
         return Err(refuse("is not an openable automation answer"));
     };
+    // An election that closed short of a quorum keeps the incumbent by
+    // derivation, with no stored answer to re-open: a `decision_reopened`
+    // event would change nothing and the next read would answer it again.
+    // The operator replaces the leader by naming one [ORB-33606].
+    if resolution.provenance.as_deref() == Some(orbit_types::workflow::ELECTION_KEPT_PROVENANCE) {
+        return Err(refuse(
+            "kept the incumbent leader when its election closed without a winner, which is not \
+             an answer to re-open",
+        ));
+    }
     let peer = resolution.answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR
         && request
             .consensus_route()
