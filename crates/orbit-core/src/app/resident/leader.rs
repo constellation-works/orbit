@@ -129,8 +129,11 @@ impl ConsensusLeader<'_> {
                 .map_or(expiry, |deadline| deadline.min(expiry));
             self.with_term(|| {
                 let store = rt.sqlite_store()?;
+                // An elected leader keeps its lease to the end of its shift.
                 if let Some(before) = store.consensus_lease()?.filter(|lease| {
-                    lease.mandate == task_id && lease.expires_at_ms > expiry.timestamp_millis()
+                    lease.mandate == task_id
+                        && !lease.elected()
+                        && lease.expires_at_ms > expiry.timestamp_millis()
                 }) {
                     let after = ConsensusLease {
                         expires_at_ms: expiry.timestamp_millis(),
@@ -192,28 +195,79 @@ impl ConsensusLeader<'_> {
                     .position(|name| name == seat)
                     .unwrap_or(usize::MAX)
             };
+            // An elected holder is not displaced by a preferred seat, only
+            // by the operator or the end of its shift.
             if active.is_some_and(|lease| {
-                !renew && !operator && (lease.seat == seat || rank(seat) >= rank(&lease.seat))
+                !renew
+                    && !operator
+                    && (lease.elected() || lease.seat == seat || rank(seat) >= rank(&lease.seat))
             }) {
                 return Ok(None);
             }
+            let elected = active.filter(|lease| renew && lease.elected());
             let term = before.as_ref().map_or(0, |lease| lease.term);
-            let term = if renew {
-                term
-            } else {
-                term.checked_add(1)
-                    .ok_or_else(|| OrbitError::Execution("consensus term exhausted".into()))?
-            };
+            let term = if renew { term } else { next_term(term)? };
             let after = ConsensusLease {
                 seat: seat.to_string(),
                 mandate: task_id.to_string(),
                 term,
-                expires_at_ms: expiry.timestamp_millis(),
+                // A renewal never shortens an elected lease.
+                expires_at_ms: elected.map_or(expiry.timestamp_millis(), |lease| {
+                    lease.expires_at_ms.max(expiry.timestamp_millis())
+                }),
+                elected_term: elected.and(Some(term)),
             };
             commit_lease(&store, before.as_ref(), &after)?;
             Ok(Some(after))
         })
     }
+}
+
+impl ConsensusLeader<'_> {
+    /// Give an election's winner the lease under a new term, held to the end
+    /// of its current shift. Without an active shift the winner cannot hold
+    /// it, and the lease stays as it is. The caller holds the term lock.
+    pub(super) fn install_elected(
+        &self,
+        seat: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<ConsensusLease>, OrbitError> {
+        let Some((rt, seat, _)) = ResidentSeats(self.0).resolve_seat_target(seat)? else {
+            return Ok(None);
+        };
+        let Some(live) = ResidentSeats(&rt)
+            .scan_seat_mandates(&seat.seat, None)?
+            .live
+            .filter(|shift| shift.state == ResidentMandateState::Active)
+        else {
+            return Ok(None);
+        };
+        let expiry = live.mandate.deadline.unwrap_or_else(|| {
+            now + Duration::minutes(
+                i64::from(live.mandate.cadence.heartbeat_minutes) + LEASE_GRACE_MINUTES,
+            )
+        });
+        if expiry <= now {
+            return Ok(None);
+        }
+        let store = self.0.sqlite_store()?;
+        let before = store.consensus_lease()?;
+        let term = next_term(before.as_ref().map_or(0, |lease| lease.term))?;
+        let after = ConsensusLease {
+            seat: seat.seat.clone(),
+            mandate: live.task_id.clone(),
+            term,
+            expires_at_ms: expiry.timestamp_millis(),
+            elected_term: Some(term),
+        };
+        commit_lease(&store, before.as_ref(), &after)?;
+        Ok(Some(after))
+    }
+}
+
+fn next_term(term: u64) -> Result<u64, OrbitError> {
+    term.checked_add(1)
+        .ok_or_else(|| OrbitError::Execution("consensus term exhausted".into()))
 }
 
 fn commit_lease(

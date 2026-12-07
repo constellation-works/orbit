@@ -2,16 +2,22 @@ use orbit_store::migrate::task::reindex_workspace;
 use orbit_types::task::{TaskRelation, TaskRelationType};
 
 use super::*;
+
 const WORKSPACE: &str = "orbit-test-123456";
+
 const RETIRED_WORKSPACE: &str = "orbit-test-654321";
+
 const FOREIGN_TARGET: &str = "ZZZ-00001";
+
 const HEALTHY_TASKS: usize = 5;
+
 struct Fixture {
     _temp: TempDir,
     registry: TaskRegistryStore,
     source: String,
     target: String,
 }
+
 impl Fixture {
     fn sql(&self, statement: &str) {
         rusqlite::Connection::open(task_registry_path(&std::env::current_dir().unwrap()))
@@ -20,6 +26,7 @@ impl Fixture {
             .unwrap();
     }
 }
+
 pub(super) fn bound_store(
     registry: &TaskRegistryStore,
     temp: &TempDir,

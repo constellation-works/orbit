@@ -274,6 +274,7 @@ fn import_refuses_archive_over_entry_bound() {
 fn open_registry(root: &std::path::Path) -> TaskRegistryStore {
     TaskRegistryStore::open(&task_registry_path(root)).unwrap()
 }
+
 fn bind(
     registry: &TaskRegistryStore,
     root: &std::path::Path,

@@ -79,6 +79,20 @@ fn digest_text(value: &Value) -> String {
             text(&settlement["answer"]),
         );
     }
+    for dispute in value["consensus_disputes"].as_array().into_iter().flatten() {
+        let outcome = match dispute["moved_to"].as_str() {
+            Some(list) => format!("moved to {list}"),
+            None => "ran; marked".to_string(),
+        };
+        let _ = writeln!(
+            out,
+            "Dispute {} by {} · {} · {}",
+            text(&dispute["request_id"]),
+            text(&dispute["seat"]),
+            outcome,
+            text(&dispute["reason"]),
+        );
+    }
     for (field, label) in [
         ("open_escalations", "Open escalations"),
         ("decisions_awaiting_veto", "Decisions awaiting veto"),

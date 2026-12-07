@@ -272,6 +272,7 @@ impl ConsensusHold<'_> {
                 },
                 route,
                 verdicts: Vec::new(),
+                disputes: Vec::new(),
                 mandate_id: task_id.to_string(),
                 cycle: grant.cycle.clone(),
                 state: if to_operator {

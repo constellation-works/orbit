@@ -2,12 +2,12 @@
 title: Resident Consensus — Design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-07
 status: Accepted
 feature: resident-consensus
 doc_role: design
 type: design
-summary: "Consensus lists (slice 1, built), held calls to the operator (slice 2, built), the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
+summary: "Consensus lists, held calls to the operator, the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order, all built"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
 related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
 
 # Resident Consensus — Design
 
-This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. The `auto_task` right covers definition add/update calls, subject to the cycle activity's tool policy; a right alone does not make a denied tool callable. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. The `auto_task` right covers definition add/update calls, subject to the cycle activity's tool policy; a right alone does not make a denied tool callable. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. Slice 7 adds the quorum panel and slice 8 disputes and elections, so every slice is built. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
 
 ## 1. Three layers
 
@@ -192,6 +192,10 @@ A lease with a term is enough because the group shares one store on one host. No
 
 The election exists for the case the rotation does not cover: a seat named in `leader` takes the lease back every day, and an election is what removes it for cause.
 
+**As built (slice 8).** A seat disputes through `orbit.decision.answer` with `answer = "dispute"` and the reason as `note`. Only a peer settlement can be disputed. A dispute is recorded as a `consensus_dispute` history entry on the request (`crates/orbit-core/src/app/resident/dispute.rs`). If the call has not run (an approved or declined call, or a decision), the entry carries the next list's route: no approval to leader, leader to panel, panel to operator. The fold then withdraws the settlement, so an approved call reads `open` again and a repeated call is held. A panel needs three seats as in §6, so a smaller group's dispute goes to the operator. If the call ran (`executed` or `in_doubt`), the entry is only a mark. Every dispute is listed under `consensus_disputes` in `orbit resident digest`.
+
+A seat calls an election with `answer = "elect"` and a `note` on a request that has been disputed. That request is the citation. The election is a `consensus_decision` request on the caller's mandate, tagged `election`, which no configured list may use. Its options are the configured seats. Its panel is every other seat, and it is never shadowed, because the lease it decides is live. It needs three seats. Only one election is open on a host at a time, and a seat calls at most one in 6 hours. A ballot for the voter's own seat is refused with `consensus_self_vote`. An option that reaches `quorum` wins. A split or the two-hour deadline settles the election on the incumbent with provenance `election: incumbent kept`, and the lease does not change. A winner without an active shift leaves the lease unchanged. The winning ballot installs the winner under a new term, to its shift's deadline, and records that term as `elected_term` on the lease row (store migration v107). While the term is elected, a renewal never shortens it and a seat named in `leader` does not displace it. Release at the end of the shift and `orbit consensus lead`, which also withdraws an open election, end it.
+
 ## 10. Blind seats
 
 **A seat is known to the other seats by its seat name, and by nothing about the model behind it.**
@@ -237,7 +241,7 @@ As built, the floor includes `orbit.resident.grant` and the dashboard's `residen
 | The operator wants | The operator reads |
 |---|---|
 | What waits | The decision queue: `to_operator` requests, each with the verdicts so far and one recommendation |
-| What was settled without them | `orbit resident digest`, one line per settlement: the list, the tags, the requester, each reader with its model family and `checked`, the term, any dispute |
+| What was settled without them | `orbit resident digest`, one line per settlement: the list, the tags, the requester, each reader with its model family and `checked`, the term. Disputes are listed apart, under `consensus_disputes`, with the seat, the reason, whether the call had run and the list it moved to |
 | To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
 | Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
 
@@ -298,7 +302,7 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
 | 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |
 | 7 | **Quorum,** shadow then live ([ORB-32079], built). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
-| 8 | **Dispute and election** ([ORB-32080]) | Whether either is ever used |
+| 8 | **Dispute and election** ([ORB-32080], built) | Whether either is ever used |
 
 | Result | Check |
 |---|---|
@@ -343,6 +347,6 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 - [ORB-32077] — built blind seats
 - [ORB-32078] — builds the leader and reader
 - [ORB-32079] — built quorum and decision tags
-- [ORB-32080] — builds dispute and election
+- [ORB-32080] — built dispute and election
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

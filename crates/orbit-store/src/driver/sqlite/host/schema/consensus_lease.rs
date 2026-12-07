@@ -14,3 +14,11 @@ pub(super) fn apply(conn: &Connection) -> Result<(), OrbitError> {
     )
     .map_err(sqlite_store_error)
 }
+
+/// v107 `consensus_lease_elected_term`: the term an election granted. The
+/// lease counts as elected only while this equals its term, so a holder an
+/// older binary installs (always under a new term) is never read as elected.
+pub(super) fn apply_elected_term(conn: &Connection) -> Result<(), OrbitError> {
+    conn.execute_batch("ALTER TABLE consensus_lease ADD COLUMN elected_term INTEGER;")
+        .map_err(sqlite_store_error)
+}

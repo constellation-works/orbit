@@ -210,7 +210,10 @@ spec:
     and confirmed. A leader request also needs its current term from the
     brief. A quorum request takes one sealed ballot per seat. In shadow the
     operator still decides. If your own held call was declined by a peer,
-    answer=appeal sends it to the operator.
+    answer=appeal sends it to the operator. To dispute a peer settlement, use
+    answer=dispute with the reason as note. To call a leader election, use
+    answer=elect with a note on a disputed request. An election's options are
+    seats, and you never vote for your own.
 
     For a decision under consensus policy, call orbit.decision.raise with
     gate=consensus_decision, your own task_id, the question, options, and any

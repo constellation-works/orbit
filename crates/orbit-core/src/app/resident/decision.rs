@@ -8,8 +8,8 @@ use orbit_types::task::{
     DecisionResolution, TaskHistoryEntry, agent_decision_answers, normalize_agent_decision_topic,
 };
 use orbit_types::workflow::{
-    CONSENSUS_PEER_ACTOR, CONSENSUS_TAG_ADDED_EVENT, ConsensusDecision, ConsensusList,
-    ConsensusTagAddition, ResidentAuthority, ResidentCheckpointConsensusDecision,
+    CONSENSUS_ELECTION_TAG, CONSENSUS_PEER_ACTOR, CONSENSUS_TAG_ADDED_EVENT, ConsensusDecision,
+    ConsensusList, ConsensusTagAddition, ResidentAuthority, ResidentCheckpointConsensusDecision,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -145,6 +145,8 @@ impl ConsensusReader<'_> {
                 cycle: cycle.to_string(),
                 route,
                 verdicts: Vec::new(),
+                disputes: Vec::new(),
+                election: None,
             }));
             let mut entries = vec![request.history_entry(&seat)];
             if list == ConsensusList::NoApproval {
@@ -307,6 +309,12 @@ fn classify_tags(
         .into_iter()
         .map(|tag| tag.trim().to_ascii_lowercase())
         .collect();
+    if tags.contains(CONSENSUS_ELECTION_TAG) {
+        return Err(refused(
+            "consensus_tag_unknown",
+            "the election tag is built in: call an election with answer=elect on a disputed request",
+        ));
+    }
     let mut strictest = None;
     for tag in &tags {
         let list = configured.get(tag).copied().ok_or_else(|| {
