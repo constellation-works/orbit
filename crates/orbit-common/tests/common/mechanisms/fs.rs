@@ -440,3 +440,169 @@ fn with_shared_file_lock_skips_missing_or_file_parent_and_coordinates_under_syml
     .expect("re-entrant shared lock across symlinked parent");
     assert_eq!(nested, 2);
 }
+
+#[test]
+fn bounded_reader_handles_empty_buffers_and_rejects_limit_plus_one_immediately() {
+    use orbit_common::fs::archive::BoundedReader;
+    use std::io::{Cursor, Read};
+
+    let msg = "archive exceeds byte limit".to_string();
+
+    // Exact-limit stream allows zero-length reads and hits EOF cleanly.
+    let mut exact = BoundedReader::new(Cursor::new(b"12345".to_vec()), 5, msg.clone());
+    assert_eq!(exact.read(&mut []).expect("empty read before data"), 0);
+    let mut buf = [0u8; 10];
+    assert_eq!(exact.read(&mut buf).expect("exact limit read"), 5);
+    assert_eq!(&buf[..5], b"12345");
+    assert_eq!(exact.read(&mut []).expect("empty read at exact limit"), 0);
+    assert_eq!(exact.read(&mut buf).expect("eof at exact limit"), 0);
+
+    // A single read reaching byte `limit + 1` must fail immediately instead of
+    // returning `Ok(limit + 1)`.
+    let mut single_over = BoundedReader::new(Cursor::new(b"123456".to_vec()), 5, msg.clone());
+    assert_eq!(
+        single_over
+            .read(&mut [])
+            .expect("empty read while remaining > 0"),
+        0
+    );
+    let err = single_over
+        .read(&mut buf)
+        .expect_err("single read reaching limit + 1 must fail");
+    assert_eq!(err.kind(), io::ErrorKind::Other);
+    assert_eq!(err.to_string(), msg);
+    let empty_after_err = single_over
+        .read(&mut [])
+        .expect_err("empty read after exceeding limit must still fail");
+    assert_eq!(empty_after_err.to_string(), msg);
+
+    // `read_exact` for `limit + 1` bytes must fail rather than succeeding with the extra byte.
+    let mut exact_over = BoundedReader::new(Cursor::new(b"123456".to_vec()), 5, msg.clone());
+    let mut exact_buf = [0u8; 6];
+    let err = exact_over
+        .read_exact(&mut exact_buf)
+        .expect_err("read_exact at limit + 1 must fail");
+    assert_eq!(err.to_string(), msg);
+
+    // `io::copy` must fail before writing the `(limit + 1)`-th byte to the sink.
+    let mut copy_over = BoundedReader::new(Cursor::new(b"123456".to_vec()), 5, msg.clone());
+    let mut copied = Vec::new();
+    let err = io::copy(&mut copy_over, &mut copied).expect_err("io::copy over limit must fail");
+    assert_eq!(err.to_string(), msg);
+    assert!(
+        copied.len() <= 5,
+        "sink must never receive more than limit bytes, got {}",
+        copied.len()
+    );
+
+    // Chunked reads stop before writing the `(limit + 1)`-th byte too.
+    struct TwoChunkReader<'a>(&'a [u8], usize);
+    impl Read for TwoChunkReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let chunk = match self.1 {
+                0 => self.0.len().saturating_sub(1),
+                _ => self.0.len(),
+            };
+            self.1 += 1;
+            let n = chunk.min(buf.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+    let mut chunked_over = BoundedReader::new(TwoChunkReader(b"123456", 0), 5, msg.clone());
+    let mut chunked_out = Vec::new();
+    let err = io::copy(&mut chunked_over, &mut chunked_out)
+        .expect_err("chunked io::copy reaching limit + 1 must fail");
+    assert_eq!(err.to_string(), msg);
+    assert_eq!(chunked_out, b"12345");
+
+    // Zero limit allows empty streams and empty reads, and rejects 1 byte immediately.
+    let mut zero_empty = BoundedReader::new(Cursor::new(Vec::<u8>::new()), 0, msg.clone());
+    assert_eq!(zero_empty.read(&mut []).expect("zero limit empty buf"), 0);
+    assert_eq!(
+        zero_empty.read(&mut buf).expect("zero limit empty stream"),
+        0
+    );
+
+    let mut zero_over = BoundedReader::new(Cursor::new(b"x".to_vec()), 0, msg.clone());
+    assert_eq!(
+        zero_over
+            .read(&mut [])
+            .expect("zero limit empty buf before read"),
+        0
+    );
+    let err = zero_over
+        .read(&mut buf)
+        .expect_err("zero limit with 1 byte must fail immediately");
+    assert_eq!(err.to_string(), msg);
+}
+
+#[test]
+fn staged_atomic_temp_path_includes_process_pid_and_unique_counter() {
+    use orbit_common::fs::io::StagedTextFile;
+
+    let temp = TempDir::new().expect("tempdir");
+    let target = temp.path().join("record.json");
+    let mut staged_a = StagedTextFile::new(&target, "first").expect("stage first");
+    let staged_b = StagedTextFile::new(&target, "second").expect("stage second");
+
+    let mut staged_names: Vec<String> = std::fs::read_dir(temp.path())
+        .expect("read tempdir")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    staged_names.sort();
+    assert_eq!(staged_names.len(), 2, "{staged_names:?}");
+    assert_ne!(staged_names[0], staged_names[1]);
+
+    let expected_pid = std::process::id().to_string();
+    let mut counters = Vec::new();
+    for name in &staged_names {
+        let middle = name
+            .strip_prefix(".record.json.")
+            .and_then(|rest| rest.strip_suffix(".tmp"))
+            .unwrap_or_else(|| panic!("unexpected staging filename: {name}"));
+        let parts: Vec<&str> = middle.split('.').collect();
+        assert_eq!(
+            parts.len(),
+            3,
+            "expected .<pid>.<nanos>.<counter>.tmp, got {name}"
+        );
+        assert_eq!(parts[0], expected_pid, "staging name missing PID: {name}");
+        assert!(
+            parts[1].parse::<u128>().is_ok(),
+            "expected nanos component in {name}"
+        );
+        counters.push(
+            parts[2]
+                .parse::<u64>()
+                .unwrap_or_else(|_| panic!("expected counter component in {name}")),
+        );
+    }
+    assert_ne!(counters[0], counters[1]);
+
+    staged_a.commit().expect("commit first");
+    drop(staged_b);
+
+    assert_eq!(
+        std::fs::read_to_string(&target).expect("read committed target"),
+        "first"
+    );
+    let remaining: Vec<String> = std::fs::read_dir(temp.path())
+        .expect("read tempdir after commit")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(remaining, vec!["record.json".to_string()]);
+}
