@@ -680,12 +680,13 @@ class RelativeImportTests(unittest.TestCase):
                             if module == "builder":
                                 self.assertIn("stored/mod.rs:1", result.stdout)
 
-    def compile_rustc_fixture(self, args, label="rustc fixture compile"):
+    def compile_rustc_fixture(self, args, label="rustc fixture compile", env=None):
         """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
         command = ["rustc", *args]
         deadline = self.rustc_deadline_seconds or RUSTC_COMPILE_TIMEOUT_SECONDS
         with _fixture_process(
             command,
+            env=env,
             native_launcher=lambda options: subprocess.Popen(["rustc", *args], **options),
         ) as process:
             return self._supervise_group(
@@ -4639,59 +4640,68 @@ class RunnerReportingTests(unittest.TestCase):
         fake.chmod(0o755)
         owner = threading.get_ident()
         real_popen = subprocess.Popen
+        supervisors = [("native", False), ("fallback", True)]
+        if not (hasattr(os, "waitid") and hasattr(os, "WNOWAIT")):
+            supervisors = [("fallback", True)]
         launchers = {
-            "compile_rustc_fixture": lambda case: case.compile_rustc_fixture(["--version"], label="fixture"),
+            "compile_rustc_fixture": lambda case: case.compile_rustc_fixture(
+                ["--version"], label="fixture", env=case.env,
+            ),
             "run_guard": lambda case: case.run_guard(shell="sleep"),
         }
-        for stubborn in (True, False):
-            for name, launch in launchers.items():
-                with self.subTest(launcher=name, stubborn=stubborn):
-                    waits = []
-                    spawned = []
+        for supervisor, fallback in supervisors:
+            for stubborn in (True, False):
+                for name, launch in launchers.items():
+                    with self.subTest(supervisor=supervisor, launcher=name, stubborn=stubborn):
+                        waits = []
+                        spawned = []
 
-                    class WatchedPopen(real_popen):
-                        def __init__(self, args, *rest, **kwargs):
-                            self.mine = threading.get_ident() == owner
-                            if self.mine:
-                                if args[0] == "rustc":
-                                    args = [str(fake), *args[1:]]
-                                spawned.append(self)
-                            super().__init__(args, *rest, **kwargs)
+                        class WatchedPopen(real_popen):
+                            def __init__(self, args, *rest, **kwargs):
+                                self.mine = threading.get_ident() == owner
+                                if self.mine:
+                                    spawned.append(self)
+                                super().__init__(args, *rest, **kwargs)
 
-                        def wait(self, timeout=None):
-                            if not (stubborn and self.mine):
-                                return super().wait(timeout=timeout)
-                            waits.append(timeout)
-                            if timeout is None:
-                                raise AssertionError("unbounded wait on an unreapable child")
-                            raise subprocess.TimeoutExpired(self.args, timeout)
+                            def wait(self, timeout=None):
+                                if not (stubborn and self.mine):
+                                    return super().wait(timeout=timeout)
+                                waits.append(timeout)
+                                if timeout is None:
+                                    raise AssertionError("unbounded wait on an unreapable child")
+                                raise subprocess.TimeoutExpired(self.args, timeout)
 
-                    case = RelativeImportTests(name)
-                    case.guard = "30"
-                    case.env = dict(os.environ)
-                    case.rustc_deadline_seconds = 1
-                    case.guard_deadline_seconds = 1
-                    try:
-                        with mock.patch.object(subprocess, "Popen", WatchedPopen):
-                            with self.assertRaises(AssertionError) as raised:
-                                launch(case)
-                    finally:
-                        for child in spawned:
-                            try:
-                                os.killpg(child.pid, signal.SIGKILL)
-                            except (ProcessLookupError, PermissionError):
-                                pass
-                            real_popen.wait(child, timeout=10)
-                    message = str(raised.exception)
-                    self.assertIn("timed out after 1s", message)
-                    self.assertEqual(len(spawned), 1)
-                    if stubborn:
-                        self.assertEqual(waits, [GROUP_REAP_TIMEOUT_SECONDS] * 2)
-                        self.assertIn("was not reaped", message)
-                        self.assertIn(f"pid {spawned[0].pid}", message)
-                    else:
-                        self.assertNotIn("was not reaped", message)
-                        self.assertEqual(spawned[0].returncode, -signal.SIGTERM)
+                        case = RelativeImportTests(name)
+                        case.guard = "30"
+                        path = os.pathsep.join((temporary.name, os.environ.get("PATH", "")))
+                        case.env = dict(os.environ, PATH=path)
+                        case.rustc_deadline_seconds = 1
+                        case.guard_deadline_seconds = 1
+                        try:
+                            with mock.patch.dict(os.__dict__):
+                                if fallback:
+                                    os.__dict__.pop("waitid", None)
+                                    os.__dict__.pop("WNOWAIT", None)
+                                with mock.patch.object(subprocess, "Popen", WatchedPopen):
+                                    with self.assertRaises(AssertionError) as raised:
+                                        launch(case)
+                        finally:
+                            for child in spawned:
+                                try:
+                                    os.killpg(child.pid, signal.SIGKILL)
+                                except (ProcessLookupError, PermissionError):
+                                    pass
+                                real_popen.wait(child, timeout=10)
+                        message = str(raised.exception)
+                        self.assertIn("timed out after 1s", message)
+                        self.assertEqual(len(spawned), 1)
+                        if stubborn:
+                            self.assertEqual(waits, [GROUP_REAP_TIMEOUT_SECONDS] * 2)
+                            self.assertIn("was not reaped", message)
+                            self.assertIn(f"pid {spawned[0].pid}", message)
+                        else:
+                            self.assertNotIn("was not reaped", message)
+                            self.assertEqual(spawned[0].returncode, -signal.SIGTERM)
 
 # Each case builds its own fixture tree and spends most of its time in the
 # guard's Python and ripgrep subprocesses, so independent cases run concurrently.
