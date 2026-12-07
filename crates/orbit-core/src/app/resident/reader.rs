@@ -343,6 +343,18 @@ impl ConsensusReader<'_> {
                     .consensus_route()
                     .is_some_and(|route| route.list == ConsensusList::QuorumApproval)
                 {
+                    if request.consensus_election().is_some()
+                        && request.state == DecisionRequestState::Answered
+                        && route_ballot_cast(&request, &seat)
+                    {
+                        // A retry after the settling ballot committed but
+                        // the lease did not: finish installing the winner.
+                        return ConsensusLeader(rt).with_term(|| {
+                            let settled = target.request_for_settlement(&task_id, id)?;
+                            target.install_winner(&settled, Utc::now())?;
+                            Ok(settled)
+                        });
+                    }
                     let panel = voting_panel(&request, Utc::now())
                         .filter(|panel| panel.can_vote(&seat))
                         .ok_or_else(|| {
@@ -366,17 +378,24 @@ impl ConsensusReader<'_> {
                         note: note.map(str::to_string),
                         same_family,
                         reader_family: family,
+                        lease_term: None,
                         at: Utc::now(),
                     };
-                    let history = ballot_history(panel, ballot, route.shadow);
                     if request.consensus_election().is_none() {
+                        let history = ballot_history(panel, ballot, route.shadow);
                         target.record_reader_history(&task_id, history)?;
                         return target.request_for_settlement(&task_id, id);
                     }
                     // The ballot that elects a winner installs it under the
-                    // same term lock that fences reader verdicts.
+                    // same term lock that fences reader verdicts, from the
+                    // term it records.
                     let leader = ConsensusLeader(rt);
                     return leader.with_term(|| {
+                        let ballot = ConsensusBallot {
+                            lease_term: Some(leader.term()?),
+                            ..ballot
+                        };
+                        let history = ballot_history(panel, ballot, route.shadow);
                         target.record_reader_history(&task_id, history)?;
                         let settled = target.request_for_settlement(&task_id, id)?;
                         target.install_winner(&settled, Utc::now())?;
@@ -684,6 +703,14 @@ fn verdict_history(verdict: ConsensusVerdict) -> Vec<TaskHistoryEntry> {
         entries.push(entry(DECISION_ANSWERED_EVENT, json!(resolution)));
     }
     entries
+}
+
+/// Whether `seat` has a ballot on the request's panel.
+fn route_ballot_cast(request: &DecisionRequest, seat: &str) -> bool {
+    request
+        .consensus_route()
+        .and_then(|route| route.panel.as_ref())
+        .is_some_and(|panel| panel.ballots.iter().any(|ballot| ballot.reader == seat))
 }
 
 pub(super) fn voting_panel(
