@@ -63,8 +63,82 @@ def parse_timeout_seconds(env_name, default):
 
 RUSTC_COMPILE_TIMEOUT_SECONDS = parse_timeout_seconds(RUSTC_TIMEOUT_ENV, 60)
 GUARD_TIMEOUT_SECONDS = parse_timeout_seconds(GUARD_TIMEOUT_ENV, 120)
+TERMINATION_GRACE_SECONDS = 1.0
+GROUP_REAP_TIMEOUT_SECONDS = 5
+STREAM_JOIN_TIMEOUT_SECONDS = 2
+MAX_CAPTURED_CHARS = 8 * 1024 * 1024
 DEFERRED_LOCK = threading.Lock()
 DEFERRED_CASE = "test_deferred_batches_report_as_expected"
+
+
+def _drain_stream(stream, chunks, lock):
+    """Read a child pipe to EOF within MAX_CAPTURED_CHARS so waits never deadlock."""
+    captured = 0
+    truncated = False
+    try:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            if captured < MAX_CAPTURED_CHARS:
+                remaining = MAX_CAPTURED_CHARS - captured
+                if len(chunk) > remaining:
+                    chunk = chunk[:remaining]
+                    truncated = True
+                with lock:
+                    chunks.append(chunk)
+                captured += len(chunk)
+            else:
+                truncated = True
+        if truncated:
+            with lock:
+                chunks.append("\n...[truncated]")
+    finally:
+        stream.close()
+
+
+def _leader_exited_without_reaping(process):
+    """Return True once the group leader exits, keeping its zombie unreaped (STD-03 §R14)."""
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        try:
+            info = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            return info is not None
+        except ChildProcessError:
+            return True
+    return process.returncode is not None
+
+
+def _signal_owned_group(process, signum):
+    """Signal the live-owned process group, falling back only to the unreaped leader."""
+    if process.returncode is not None:
+        return
+    try:
+        os.killpg(process.pid, signum)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # On Darwin, killpg raises EPERM for a zombie-only group; fall back to
+        # the unreaped child handle while its ownership is still held.
+        try:
+            if signum == signal.SIGTERM:
+                process.terminate()
+            elif signum == signal.SIGKILL:
+                process.kill()
+        except ProcessLookupError:
+            pass
+
+
+def _group_has_members(process):
+    """Probe the owned process group itself; unknown counts as survival (STD-03 §R12)."""
+    if process.returncode is not None:
+        return False
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 class RelativeImportTests(unittest.TestCase):
@@ -420,25 +494,84 @@ class RelativeImportTests(unittest.TestCase):
         command = ["rustc", *args]
         with subprocess.Popen(
             ["rustc", *args],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=True,
         ) as process:
-            try:
-                stdout, stderr = process.communicate(timeout=RUSTC_COMPILE_TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    stdout, stderr = process.communicate(timeout=2)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    stdout, stderr = process.communicate(timeout=2)
-                self.fail(
+            return self._supervise_group(
+                process,
+                command,
+                timeout_seconds=RUSTC_COMPILE_TIMEOUT_SECONDS,
+                timeout_message=(
                     f"{label} timed out after "
-                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22); "
-                    f"stdout={stdout!r} stderr={stderr!r}"
-                )
+                    f"{RUSTC_COMPILE_TIMEOUT_SECONDS}s (STD-03 §R17/R22)"
+                ),
+            )
+
+    def _supervise_group(self, process, command, *, timeout_seconds, timeout_message):
+        """Drain output and supervise an owned process-group leader under a bounded deadline."""
+        stdout_chunks = []
+        stderr_chunks = []
+        lock = threading.Lock()
+        stdout_thread = threading.Thread(
+            target=_drain_stream, args=(process.stdout, stdout_chunks, lock), daemon=True,
+        )
+        stderr_thread = threading.Thread(
+            target=_drain_stream, args=(process.stderr, stderr_chunks, lock), daemon=True,
+        )
+        timed_out = False
+        completed = False
+        try:
+            stdout_thread.start()
+            stderr_thread.start()
+            deadline = time.monotonic() + timeout_seconds
+            while True:
+                remaining = deadline - time.monotonic()
+                if stdout_thread.is_alive():
+                    stdout_thread.join(timeout=max(0.0, remaining))
+                elif stderr_thread.is_alive():
+                    stderr_thread.join(timeout=max(0.0, remaining))
+                elif _leader_exited_without_reaping(process):
+                    break
+                else:
+                    time.sleep(min(0.01, max(0.0, remaining)))
+                if time.monotonic() >= deadline:
+                    if (
+                        _leader_exited_without_reaping(process)
+                        and not stdout_thread.is_alive()
+                        and not stderr_thread.is_alive()
+                    ):
+                        break
+                    timed_out = True
+                    break
+            completed = not timed_out
+        finally:
+            if not completed:
+                _signal_owned_group(process, signal.SIGTERM)
+                grace_deadline = time.monotonic() + TERMINATION_GRACE_SECONDS
+                while _group_has_members(process) and time.monotonic() < grace_deadline:
+                    time.sleep(min(0.02, max(0.0, grace_deadline - time.monotonic())))
+            if _group_has_members(process):
+                _signal_owned_group(process, signal.SIGKILL)
+            if process.returncode is None:
+                try:
+                    process.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=GROUP_REAP_TIMEOUT_SECONDS)
+            for thread in (stdout_thread, stderr_thread):
+                if thread.ident is not None:
+                    thread.join(timeout=STREAM_JOIN_TIMEOUT_SECONDS)
+        with lock:
+            stdout = "".join(stdout_chunks)
+            stderr = "".join(stderr_chunks)
+        if timed_out:
+            self.fail(f"{timeout_message}; stdout={stdout!r} stderr={stderr!r}")
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     def check_runtime_macro_scope(self, source, rejected):
@@ -1167,9 +1300,19 @@ class RelativeImportTests(unittest.TestCase):
         fake_bin = self.root / "fake-bin"
         fake_bin.mkdir()
         fake = fake_bin / "rustc"
+        fake_descendant = (
+            "import os, signal, time\n"
+            "flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND\n"
+            "log_fd = os.open(os.environ['SURVIVOR_LOG'], flags, 0o644)\n"
+            "signal.signal(signal.SIGTERM, lambda *_args: os.write(log_fd, b'term-survived\\n'))\n"
+            "ready_fd = int(os.environ['READY_FD'])\n"
+            "os.write(ready_fd, b'1')\n"
+            "os.close(ready_fd)\n"
+            "time.sleep(30)\n"
+        )
         fake.write_text(
             f"#!{sys.executable}\n"
-            "import os, subprocess, sys, time\n"
+            "import os, signal, subprocess, sys, time\n"
             "mode = 'test' if '--test' in sys.argv else 'production'\n"
             "out_flag = '-o' if '-o' in sys.argv else '--out-dir'\n"
             "out = sys.argv[sys.argv.index(out_flag) + 1]\n"
@@ -1177,6 +1320,29 @@ class RelativeImportTests(unittest.TestCase):
             "with open(os.environ['FAKE_RUSTC_LOG'], 'a') as log:\n"
             "    log.write(f'{mode} {out_dir}\\n')\n"
             "if mode == os.environ['FAKE_RUSTC_STALL'] or os.environ['FAKE_RUSTC_STALL'] == 'all':\n"
+            "    if os.environ.get('FAKE_RUSTC_SCENARIO') == 'redirected_term_survivor':\n"
+            "        ready_read, ready_write = os.pipe()\n"
+            "        descendant_env = dict(os.environ, READY_FD=str(ready_write))\n"
+            "        descendant = subprocess.Popen(\n"
+            "            [sys.executable, '-c', os.environ['FAKE_DESCENDANT_CODE']],\n"
+            "            env=descendant_env,\n"
+            "            stdin=subprocess.DEVNULL,\n"
+            "            stdout=subprocess.DEVNULL,\n"
+            "            stderr=subprocess.DEVNULL,\n"
+            "            pass_fds=(ready_write,),\n"
+            "        )\n"
+            "        os.close(ready_write)\n"
+            "        os.read(ready_read, 1)\n"
+            "        os.close(ready_read)\n"
+            "        def on_term(*_args):\n"
+            "            sys.stderr.write('leader-exited-on-term\\n')\n"
+            "            sys.stderr.flush()\n"
+            "            sys.exit(0)\n"
+            "        signal.signal(signal.SIGTERM, on_term)\n"
+            "        with open(os.environ['FAKE_RUSTC_PIDS'], 'a') as pids:\n"
+            "            pids.write(f'{os.getpid()} {descendant.pid}\\n')\n"
+            "        time.sleep(30)\n"
+            "        sys.exit(1)\n"
             "    sleeper = subprocess.Popen(['sleep', '30'])\n"
             "    with open(os.environ['FAKE_RUSTC_PIDS'], 'a') as pids:\n"
             "        pids.write(f'{os.getpid()} {sleeper.pid}\\n')\n"
@@ -1187,49 +1353,71 @@ class RelativeImportTests(unittest.TestCase):
         deadline = 1
         cases = [
             ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias", "production",
-             ["production"], f"runtime fixture compile (production) timed out after {deadline}s"),
+             "pipe_sleeper", ["production"],
+             f"runtime fixture compile (production) timed out after {deadline}s"),
+            ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias", "production",
+             "redirected_term_survivor", ["production"],
+             f"runtime fixture compile (production) timed out after {deadline}s (STD-03 §R17/R22)"),
             ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias", "test",
-             ["production", "test"], f"runtime fixture compile (test) timed out after {deadline}s"),
+             "pipe_sleeper", ["production", "test"],
+             f"runtime fixture compile (test) timed out after {deadline}s"),
             ("test_runtime_cfg_attr_disabled_stringifier_keeps_forwarder", "all",
-             ["production"] * 3, f"rustc fixture compile timed out after {deadline}s"),
+             "pipe_sleeper", ["production"] * 3,
+             f"rustc fixture compile timed out after {deadline}s"),
             ("test_runtime_builder_value_alias_does_not_shadow_module_path", "all",
-             ["production"], f"rustc fixture compile timed out after {deadline}s"),
+             "pipe_sleeper", ["production"],
+             f"rustc fixture compile timed out after {deadline}s"),
             ("test_runtime_cfg_disabled_same_named_module_keeps_builder_alias_chain", "all",
-             ["production"], f"rustc fixture compile timed out after {deadline}s"),
+             "pipe_sleeper", ["production"],
+             f"rustc fixture compile timed out after {deadline}s"),
             ("test_runtime_item_macro_root_alias", "all",
-             ["production"] * 8, f"rustc fixture compile timed out after {deadline}s"),
+             "pipe_sleeper", ["production"] * 8,
+             f"rustc fixture compile timed out after {deadline}s"),
             ("test_runtime_test_only_same_named_module_keeps_builder_alias", "test",
-             ["production", "test"], f"rustc fixture compile (test) timed out after {deadline}s"),
+             "pipe_sleeper", ["production", "test"],
+             f"rustc fixture compile (test) timed out after {deadline}s"),
             ("test_parent_import_visibility_respects_lexical_scopes", "all",
-             ["production"] * 3, f"rustc fixture compile timed out after {deadline}s"),
+             "pipe_sleeper", ["production"] * 3,
+             f"rustc fixture compile timed out after {deadline}s"),
         ]
 
         def run_cli_case(index, entry):
-            case, stalled, seen, expected_diag = entry
+            case, stalled, scenario, seen, expected_diag = entry
             self.assertTrue(hasattr(RelativeImportTests, case), case)
             log = self.root / f"fake-rustc-{index}.log"
             pids_file = self.root / f"fake-rustc-{index}.pids"
+            survivor_log = self.root / f"fake-rustc-{index}.survivor.log"
             env = dict(
                 self.env,
                 PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
                 FAKE_RUSTC_LOG=str(log),
                 FAKE_RUSTC_PIDS=str(pids_file),
                 FAKE_RUSTC_STALL=stalled,
+                FAKE_RUSTC_SCENARIO=scenario,
+                FAKE_DESCENDANT_CODE=fake_descendant,
+                SURVIVOR_LOG=str(survivor_log),
                 **{RUSTC_TIMEOUT_ENV: str(deadline)},
             )
             result = subprocess.run(
                 [sys.executable, str(script), f"RelativeImportTests.{case}"],
                 env=env, capture_output=True, text=True, timeout=120,
             )
-            return case, stalled, seen, expected_diag, log, pids_file, result
+            return (
+                case, stalled, scenario, seen, expected_diag, log, pids_file, survivor_log, result,
+            )
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             outcomes = list(pool.map(lambda pair: run_cli_case(*pair), enumerate(cases)))
 
-        for case, stalled, seen, expected_diag, log, pids_file, result in outcomes:
-            with self.subTest(case=case, stalled=stalled):
+        for (
+            case, stalled, scenario, seen, expected_diag, log, pids_file, survivor_log, result,
+        ) in outcomes:
+            with self.subTest(case=case, stalled=stalled, scenario=scenario):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(expected_diag, result.stderr)
+                if scenario == "redirected_term_survivor":
+                    self.assertIn("leader-exited-on-term", result.stderr)
+                    self.assertEqual(survivor_log.read_text().splitlines(), ["term-survived"])
                 launches = [line.split(" ", 1) for line in log.read_text().splitlines()]
                 self.assertEqual([mode for mode, _ in launches], seen)
                 self.assertTrue(all(not Path(directory).exists() for _, directory in launches),
@@ -1512,20 +1700,21 @@ class RelativeImportTests(unittest.TestCase):
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
         command = [shell, str(self.guard)]
-        with subprocess.Popen(command, env=env or self.env, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, start_new_session=True) as process:
-            try:
-                stdout, stderr = process.communicate(timeout=GUARD_TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGTERM)
-                try:
-                    stdout, stderr = process.communicate(timeout=2)
-                except subprocess.TimeoutExpired:
-                    os.killpg(process.pid, signal.SIGKILL)
-                    stdout, stderr = process.communicate(timeout=2)
-                self.fail(f"dependency guard timed out after {GUARD_TIMEOUT_SECONDS}s; "
-                          f"stdout={stdout!r} stderr={stderr!r}")
-        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        with subprocess.Popen(
+            command,
+            env=env or self.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process:
+            return self._supervise_group(
+                process,
+                command,
+                timeout_seconds=GUARD_TIMEOUT_SECONDS,
+                timeout_message=f"dependency guard timed out after {GUARD_TIMEOUT_SECONDS}s",
+            )
 
     def defer_batch(self, kind, *details):
         """Hand a batch to the deferred run instead of running the guard now.
@@ -3973,6 +4162,90 @@ class RunnerReportingTests(unittest.TestCase):
                     path.write_text(f"#[cfg({condition})]\nuse crate::edge::Probe;\n")
                     sources = module.rust_sources(root)
                     self.assertEqual("crate::edge::Probe" in sources[0].masked, visible)
+
+    def test_supervisor_sweeps_group_before_reap_on_eof_and_clean_exit(self):
+        for scenario in ("eof_after_term", "unknown_probe", "clean_exit"):
+            with self.subTest(scenario=scenario):
+                events = []
+                state = {"leader_exited": scenario == "clean_exit", "reaped": False}
+                case = RelativeImportTests("compile_rustc_fixture")
+
+                class FakeProcess:
+                    pid = 987654
+                    returncode = None
+                    stdout = io.StringIO("ok\n" if scenario == "clean_exit" else "")
+                    stderr = io.StringIO("" if scenario == "clean_exit" else "leader-term\n")
+
+                    def wait(self, timeout=None):
+                        events.append("wait")
+                        state["reaped"] = True
+                        self.returncode = 0
+                        return 0
+
+                    def terminate(self):
+                        events.append("terminate")
+
+                    def kill(self):
+                        events.append("kill")
+
+                def fake_killpg(pgid, sig):
+                    self.assertFalse(state["reaped"], f"signal {sig} after reap: {events}")
+                    self.assertEqual(pgid, FakeProcess.pid)
+                    events.append(("killpg", int(sig)))
+                    if sig == signal.SIGTERM:
+                        state["leader_exited"] = True
+                    elif sig == 0 and scenario == "unknown_probe":
+                        raise PermissionError("probe denied")
+
+                def fake_waitid(idtype, idval, options):
+                    self.assertFalse(state["reaped"], f"waitid after reap: {events}")
+                    return mock.Mock(si_pid=FakeProcess.pid) if state["leader_exited"] else None
+
+                clock = {"now": 0.0}
+
+                def fake_sleep(seconds):
+                    clock["now"] += seconds
+
+                def fake_monotonic():
+                    if scenario != "clean_exit" and ("killpg", int(signal.SIGTERM)) not in events:
+                        clock["now"] += 0.05
+                    return clock["now"]
+
+                with (
+                    mock.patch("os.killpg", side_effect=fake_killpg),
+                    mock.patch("os.waitid", side_effect=fake_waitid, create=True),
+                    mock.patch("os.P_PID", 1, create=True),
+                    mock.patch("os.WNOWAIT", 0x1000000, create=True),
+                    mock.patch("time.sleep", side_effect=fake_sleep),
+                    mock.patch("time.monotonic", side_effect=fake_monotonic),
+                ):
+                    if scenario == "clean_exit":
+                        result = case._supervise_group(
+                            FakeProcess(),
+                            ["rustc"],
+                            timeout_seconds=5,
+                            timeout_message="timed out",
+                        )
+                        self.assertEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, "ok\n")
+                        self.assertEqual(
+                            events,
+                            [("killpg", 0), ("killpg", int(signal.SIGKILL)), "wait"],
+                        )
+                    else:
+                        with self.assertRaises(AssertionError) as raised:
+                            case._supervise_group(
+                                FakeProcess(),
+                                ["rustc"],
+                                timeout_seconds=0.05,
+                                timeout_message="rustc timed out",
+                            )
+                        self.assertIn("rustc timed out", str(raised.exception))
+                        self.assertIn("leader-term", str(raised.exception))
+                        wait_index = events.index("wait")
+                        self.assertIn(("killpg", int(signal.SIGTERM)), events[:wait_index])
+                        self.assertIn(("killpg", int(signal.SIGKILL)), events[:wait_index])
+                        self.assertEqual(events[wait_index:], ["wait"])
 
 
 # Each case builds its own fixture tree and spends most of its time in the
