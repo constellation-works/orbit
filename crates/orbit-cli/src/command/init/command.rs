@@ -38,9 +38,10 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                        orbit-setup skill `references/linux-sandbox.md`."
 )]
 pub struct InitCommand {
-    /// Reset the global Orbit root (~/.orbit/) to shipped defaults before
-    /// initialization, including executor sandbox settings and the machine
-    /// identity. Non-interactive resets require --machine-name and --task-prefix
+    /// Reset the global Orbit root (~/.orbit/) to shipped defaults first
+    ///
+    /// The reset includes executor sandbox settings and the machine identity.
+    /// Non-interactive resets require --machine-name and --task-prefix.
     #[arg(long)]
     pub force: bool,
 
@@ -48,10 +49,10 @@ pub struct InitCommand {
     #[arg(long)]
     pub host_prerequisites_only: bool,
 
-    /// On Linux, leave Bubblewrap packages and AppArmor profiles to the host's
-    /// administrator. Orbit still seeds `linux-bwrap` executors, and dispatch
-    /// stays fail-closed until `orbit doctor providers` reports the sandbox
-    /// ready
+    /// On Linux, leave Bubblewrap and AppArmor setup to the host's administrator
+    ///
+    /// Orbit still seeds `linux-bwrap` executors, and dispatch stays
+    /// fail-closed until `orbit doctor providers` reports the sandbox ready.
     #[arg(
         long,
         env = env_vars::ORBIT_SKIP_HOST_PREREQUISITES,
@@ -65,9 +66,11 @@ pub struct InitCommand {
     #[arg(long)]
     pub non_interactive: bool,
 
-    /// Operator-chosen display name for this machine. Used only when no
-    /// identity exists yet or --force resets it. Required with --non-interactive
-    /// on a fresh machine or reset; interactively, the OS hostname is the default.
+    /// Display name for this machine
+    ///
+    /// Used only when no identity exists yet or --force resets it. Required
+    /// with --non-interactive on a fresh machine or reset; interactively, the
+    /// OS hostname is the default.
     #[arg(long)]
     pub machine_name: Option<String>,
 
@@ -77,10 +80,11 @@ pub struct InitCommand {
     #[arg(long, value_name = "PREFIX")]
     pub task_prefix: Option<String>,
 
-    /// Name of your human crew, the crew for operator work that no drain or
-    /// task pilot picks up. Used only when no human crew exists yet;
-    /// otherwise the OS user is the default (offered at an interactive
-    /// prompt, taken as-is without a terminal or with --non-interactive)
+    /// Name of your human crew, for operator work no drain or pilot picks up
+    ///
+    /// Used only when no human crew exists yet; otherwise the OS user is the
+    /// default (offered at an interactive prompt, taken as-is without a
+    /// terminal or with --non-interactive).
     #[arg(long, value_name = "NAME")]
     pub human_name: Option<String>,
 }

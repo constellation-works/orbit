@@ -29,9 +29,11 @@ impl ExecuteCore for GcCommand {
 /// or execution contract.
 #[derive(Subcommand)]
 pub enum GcTarget {
-    /// Reap job-run worktrees whose associated task has settled to rejected, archived, or done,
-    /// or whose claim this follower has settled with its owner. Also reap terminal-run worktrees
-    /// for tasks parked in someday for a fixed 336 hours (14 days).
+    /// Reap job-run worktrees of tasks that settled to rejected, archived or done
+    ///
+    /// Also reaps worktrees whose claim this follower has settled with its
+    /// owner, and terminal-run worktrees for tasks parked in someday for a
+    /// fixed 336 hours (14 days).
     Worktrees(WorktreeGcArgs),
     /// Reclaim this workspace checkout's scratch contents when no job runs are active
     Tmp(TmpGcArgs),
