@@ -586,8 +586,16 @@ fn queued_drain_lines(drain: &Value, capacity: &Value) -> Vec<String> {
         .unwrap_or_else(|| "unknown".to_string());
     let starts = match drain["wait_reason"].as_str() {
         Some("live_predecessor") => {
-            let live = drain["blocking_run_id"].as_str().unwrap_or("unknown");
-            match capacity["ends_at"].as_str() {
+            let blocker = drain["blocking_run_id"].as_str();
+            let live = blocker.unwrap_or("unknown");
+            // `ends_at` is the local live drain's window, or the most recent
+            // finished drain's when none is live. Name it only when the blocker
+            // is that drain, never a pending run or an unrelated drain.
+            let deadline = capacity["drain_run_id"]
+                .as_str()
+                .filter(|live_drain| Some(*live_drain) == blocker)
+                .and_then(|_| capacity["ends_at"].as_str());
+            match deadline {
                 Some(ends_at) => format!("waiting behind {live} (window closes {ends_at})"),
                 None => format!("waiting behind {live}"),
             }

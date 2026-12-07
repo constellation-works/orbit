@@ -2,13 +2,13 @@
 title: Experiments — Design
 owner: claude
 created_date: 2026-10-25
-updated_date: 2026-11-28
-last_validated: 2026-11-21
+updated_date: 2026-12-07
+last_validated: 2026-12-06
 status: Draft
 feature: experiments
 doc_role: design
 type: design
-summary: "Design: operator-defined experiments whose arms overlay instructions, skills, tools, crews or allowlisted config on a task's runs; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
+summary: "Design: operator-defined experiments whose arms apply instruction, skill, tool and crew overlays to task runs; allowlisted config values are retained for compatibility with no per-run effect; sticky random assignment at admission, durable SQLite records, per-arm outcome analysis with intervals, and an operator decision that files the promotion"
 tags: [experiments, admission, tag-instructions, crew-pools, analytics, decisions]
 ---
 
@@ -57,8 +57,9 @@ Rules:
 3. **The owner's store is the only source.** Followers hold no experiment tables. A claimed
    run carries its arm and resolved overlay in the admission claim (next section).
 
-Workspace config keeps only policy: whether experiments may run at all, how many may run at
-once, and which config keys arms may override (Configuration).
+Workspace config keeps only policy: whether experiments may run at all
+(`experiments.enabled`), and which allowlisted config keys arms may store for compatibility
+with no per-run effect (`experiments.config_keys`) (Configuration).
 
 ### Overlay surfaces
 
@@ -103,8 +104,7 @@ historical explorer uptake fields remain readable for concluded experiments.
    Already admitted owner runs, same-task children and owner-issued follower receipts retain
    their captured treatment for supported surfaces (instructions, skills, tools, crew)
    on resume, even after conclusion. Allowlisted config values remain stored in the
-   capture for compatibility but have no per-run effect. Historical crew-memory captures
-   remain stored but are no longer delivered.
+   capture for compatibility but have no per-run effect.
    [ORB-21202] implemented this admission-authority change.
 4. **One experiment per surface per task.** A task can be in several experiments only when
    their overlays touch disjoint surfaces. A later experiment that conflicts records the task
@@ -228,12 +228,14 @@ segment:
   treatment reached it, so a treatment whose overlaid step fails on every run would be judged
   on control's work ([ORB-20597]: every explorer call in exp-2b6d910d's treatment arm failed,
   yet its primary interval excluded zero). Each treatment arm's overlay names its dispatch
-  roles: the roles of its instructions, skills and tools. Crew and config surfaces act at
-  admission or through settings. A crew overlay additionally requires positive evidence from
+  roles: the roles of its instructions, skills and tools. A crew overlay acts at admission;
+  allowlisted config values are retained for compatibility and have no per-run effect. A crew
+  overlay additionally requires positive evidence from
   the latest delivery's frozen admission selection: the experiment source and overlay digest,
   with no crew deviation or suppression. Choosing the same crew explicitly is not treatment.
   Legacy or remote crew delivery without that evidence is unconfirmed, not counted as delivered.
-  Config-only and empty overlays have no delivery check (`delivery: null`). A task's treatment
+  Config-only and empty overlays have no delivery check (`delivery: null`); config values are
+  compatibility data, not live treatment. A task's treatment
   is **delivered** when,
   for every dispatch role, a run of the task has an `experiment_overlay_applied` audit row for
   this experiment's arm in that role whose step's last `step_finished` outcome in the same run
@@ -294,7 +296,7 @@ Policy only. Experiment definitions are store records.
 | Key | Default | Meaning |
 |---|---|---|
 | `experiments.enabled` | `false` | Off: no new assignments; running experiments keep their rows and in-flight tasks keep their arms |
-| `experiments.config_keys` | `[]` | Allowlisted config keys arms may override in this workspace; each must also be on the code list |
+| `experiments.config_keys` | `[]` | Allowlisted config keys arms may store for compatibility; values are validated but have no per-run effect, and each key must also be on the code list |
 
 At most 3 experiments run at once in a workspace. `experiments.max_running` and
 `experiments.min_delivered_rate` set this limit and the 0.9 delivered rate until [ORB-22808]

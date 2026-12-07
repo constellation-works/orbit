@@ -962,10 +962,18 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Breaking,
         apply: application_consents::apply_remove_application_consent,
     },
+    // Crew memory was retired: its revision, proposal and event tables go.
+    // Breaking: an older binary that still carries crew memory reads them.
+    Migration {
+        version: 105,
+        name: "remove_crew_memory",
+        compat: MigrationCompatibility::Breaking,
+        apply: crew_memory_revisions::apply_remove_crew_memory,
+    },
     // Retires the evolution ledger: the owner exported both tables to a dated
     // archive first. Older binaries still query them.
     Migration {
-        version: 105,
+        version: 106,
         name: "remove_evolution",
         compat: MigrationCompatibility::Breaking,
         apply: evolution_records::apply_remove_evolution,

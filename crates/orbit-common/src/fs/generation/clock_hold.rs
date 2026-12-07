@@ -113,6 +113,9 @@ fn record(
                 });
             }
         }
+        if let Some(active) = hold.as_mut() {
+            fit_clock_hold(active)?;
+        }
         hold.clone()
             .ok_or_else(|| OrbitError::Execution("clock hold record was not kept".into()))
     })
@@ -164,6 +167,92 @@ fn bounded(mut reason: String) -> String {
     reason
 }
 
+fn encode_hold(hold: &ClockGenerationHold) -> Result<Vec<u8>, OrbitError> {
+    serde_json::to_vec(hold)
+        .map_err(|error| OrbitError::Execution(format!("encode clock hold record: {error}")))
+}
+
+fn truncate_to_fit(
+    text: &str,
+    max_raw_bytes: usize,
+    suffix: &str,
+    mut fits: impl FnMut(&str) -> Result<bool, OrbitError>,
+) -> Result<Option<String>, OrbitError> {
+    let initial_end = floor_char_boundary(text, text.len().min(max_raw_bytes));
+    let was_raw_truncated = initial_end < text.len();
+    if !was_raw_truncated && fits(text)? {
+        return Ok(Some(text.to_string()));
+    }
+    if !fits(suffix)? {
+        if suffix.is_empty() || !fits("")? {
+            return Ok(None);
+        }
+        return Ok(Some(String::new()));
+    }
+    let mut lo = 0usize;
+    let mut hi = initial_end;
+    let mut best = 0usize;
+    while lo <= hi {
+        let mid = floor_char_boundary(text, lo + (hi - lo) / 2);
+        let mut candidate = String::with_capacity(mid + suffix.len());
+        candidate.push_str(&text[..mid]);
+        candidate.push_str(suffix);
+        if fits(&candidate)? {
+            best = mid;
+            if mid == hi {
+                break;
+            }
+            let next = text[mid..]
+                .chars()
+                .next()
+                .map_or(hi + 1, |ch| mid + ch.len_utf8());
+            lo = next;
+        } else {
+            if mid == 0 {
+                break;
+            }
+            hi = mid - 1;
+        }
+    }
+    let mut truncated = String::with_capacity(best + suffix.len());
+    truncated.push_str(&text[..best]);
+    truncated.push_str(suffix);
+    Ok(Some(truncated))
+}
+
+/// Ensure the serialized JSON for `hold` never exceeds [`CLOCK_HOLD_MAX_BYTES`],
+/// trimming `refusal` (and `digest` as a fallback) on UTF-8 character
+/// boundaries when JSON escaping expands past the cap.
+fn fit_clock_hold(hold: &mut ClockGenerationHold) -> Result<Vec<u8>, OrbitError> {
+    let max_bytes = CLOCK_HOLD_MAX_BYTES as usize;
+    if let Some(refusal) = hold.refusal.take() {
+        hold.refusal = truncate_to_fit(&refusal, REFUSAL_MAX_BYTES, "…", |candidate| {
+            hold.refusal = Some(candidate.to_string());
+            let ok = encode_hold(hold)?.len() <= max_bytes;
+            hold.refusal = None;
+            Ok(ok)
+        })?;
+    }
+    let encoded = encode_hold(hold)?;
+    if encoded.len() <= max_bytes {
+        return Ok(encoded);
+    }
+    let digest = std::mem::take(&mut hold.digest);
+    if let Some(fitted) = truncate_to_fit(&digest, digest.len(), "…", |candidate| {
+        hold.digest = candidate.to_string();
+        Ok(encode_hold(hold)?.len() <= max_bytes)
+    })? {
+        hold.digest = fitted;
+    }
+    let encoded = encode_hold(hold)?;
+    if encoded.len() > max_bytes {
+        return Err(OrbitError::Execution(format!(
+            "clock hold record exceeds {CLOCK_HOLD_MAX_BYTES} bytes"
+        )));
+    }
+    Ok(encoded)
+}
+
 fn decode(mut file: &File) -> Result<Option<ClockGenerationHold>, OrbitError> {
     if file
         .metadata()
@@ -202,8 +291,7 @@ fn with_clock_hold<T>(
     file.seek(SeekFrom::Start(0))
         .map_err(|error| OrbitError::Io(error.to_string()))?;
     let encoded = match hold {
-        Some(hold) => serde_json::to_vec(&hold)
-            .map_err(|error| OrbitError::Execution(format!("encode clock hold record: {error}")))?,
+        Some(mut hold) => fit_clock_hold(&mut hold)?,
         None => Vec::new(),
     };
     file.write_all(&encoded)

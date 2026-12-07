@@ -1,10 +1,10 @@
 // Orbit dashboard task detail metadata: the meta block, the lifecycle and
 // delivery-stage strips, the hands chain, the delivery card and the OS readout.
 
-import { el, infoHint } from './common.js';
+import { el, infoHint, isAggregateView } from './common.js';
 import { elapsedLabel } from './task-runtime.js';
 import { buildExecutionProvenance, formatExecutionLocation } from './distributed.js';
-import { absTimeNode, canMutateTask, pullRequestLink, taskRunHref } from './task-shared.js';
+import { absTimeNode, canMutateTask, pullRequestLink, taskRunHref, taskState } from './task-shared.js';
 import { crewReferenceBase, explicitCrewValue, resolvedCrewName } from './task-crew.js';
 import { buildRiskChip } from './task-riskiness.js';
 import { buildCrewUpdateControl, buildStatusUpdateControl } from './task-status-controls.js';
@@ -387,6 +387,9 @@ function buildDeliveryCard(task, drain, context, { editor, showsEditor }) {
   const row = (kind, label, value) =>
     el("div", { class: `property-row fact task-delivery-row ${kind}` }, [el("span", { class: "label", text: label }), value]);
   const rows = [];
+  if (isAggregateView() && taskState.taskPageId === task.id && task.workspace_name) {
+    rows.push(row("workspace", "Workspace", el("span", { class: "value", text: task.workspace_name })));
+  }
   if (task.started_at) {
     const schedule = el("span", { class: "value" });
     if (task.not_before) schedule.append("scheduled ", absTimeNode(task.not_before));

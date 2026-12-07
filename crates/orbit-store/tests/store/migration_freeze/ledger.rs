@@ -851,6 +851,10 @@ fn legacy_db_adopts_versioned_ledger() {
             ),
             (
                 "migration.v0105".to_string(),
+                "remove_crew_memory".to_string()
+            ),
+            (
+                "migration.v0106".to_string(),
                 "remove_evolution".to_string()
             ),
         ]

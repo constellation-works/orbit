@@ -25,14 +25,20 @@ impl<R: Read> BoundedReader<R> {
 
 impl<R: Read> Read for BoundedReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 {
+            return Err(io::Error::other(self.message.clone()));
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
         let capacity = usize::try_from(self.remaining)
             .unwrap_or(usize::MAX)
             .min(buf.len());
-        if capacity == 0 {
-            return Err(io::Error::other(self.message.clone()));
-        }
         let read = self.inner.read(&mut buf[..capacity])?;
         self.remaining -= read as u64;
+        if self.remaining == 0 {
+            return Err(io::Error::other(self.message.clone()));
+        }
         Ok(read)
     }
 }

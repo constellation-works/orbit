@@ -13,7 +13,7 @@ pub(super) fn apply_evolution(conn: &Connection) -> Result<(), OrbitError> {
         .map_err(sqlite_store_error)
 }
 
-/// v105 `remove_evolution`: retire the capability-gap ledger. The tables'
+/// v106 `remove_evolution`: retire the capability-gap ledger. The tables'
 /// rows were exported to a dated archive before this migration shipped.
 pub(super) fn apply_remove_evolution(conn: &Connection) -> Result<(), OrbitError> {
     conn.execute_batch(
