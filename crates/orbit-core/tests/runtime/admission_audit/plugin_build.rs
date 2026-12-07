@@ -444,8 +444,8 @@ fn a_consented_build_installs_its_output_with_a_record() {
         return;
     }
     // A host that cannot apply the build profile refuses every build; the
-    // refusal is the probe's own concern, not this test's.
-    if !build_profile_available() {
+    // probe reports the missing capability and the test runs nothing.
+    if !build_profile_available("a_consented_build_installs_its_output_with_a_record") {
         return;
     }
     let fixture = PluginFixture::new();
@@ -520,7 +520,7 @@ fn a_consented_build_with_a_different_pinned_digest_is_not_installed() {
     let test = "a_consented_build_with_a_different_pinned_digest_is_not_installed";
     if !super::plugin_fixture::enter_isolated_child(module_path!(), test)
         || !enter_fake_git_commit_child(test, BUILD_MANIFEST, &[])
-        || !build_profile_available()
+        || !build_profile_available(test)
     {
         return;
     }
@@ -546,19 +546,24 @@ fn a_consented_build_with_a_different_pinned_digest_is_not_installed() {
     assert_nothing_installed(&fixture);
 }
 
+/// Whether this host can apply the build profile. On Linux a probe denial
+/// reports the missing capability as a `DEFERRED:` notice, which the launcher
+/// forwards and a capable gate rejects; with
+/// `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` it fails the test instead.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn build_profile_available() -> bool {
+fn build_profile_available(test: &str) -> bool {
     match orbit_exec::probe_build_sandbox(false) {
         Ok(_) => true,
         Err(reason) => {
             #[cfg(target_os = "macos")]
-            panic!("Seatbelt apply succeeded but the build profile failed: {reason}");
+            panic!("Seatbelt apply succeeded but the build profile failed ({test}): {reason}");
             #[cfg(not(target_os = "macos"))]
             {
                 assert!(
                     std::env::var("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX").as_deref() != Ok("1"),
-                    "required live plugin build sandbox is unavailable: {reason}"
+                    "required live plugin build sandbox is unavailable ({test}): {reason}"
                 );
+                orbit_exec::report_bwrap_deferral(test, &reason);
                 false
             }
         }

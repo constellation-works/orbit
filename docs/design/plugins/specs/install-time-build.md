@@ -440,8 +440,12 @@ Where the implementation makes a decision above more precise:
   runtime, including credential locations configured beneath `/usr`.
 
 - **Live build validation.** The install-boundary fixtures run on Linux and macOS when
-  the build sandbox is available. Set `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` during those
-  tests to require live sandbox execution instead of permitting a nested-runner skip.
+  the build sandbox is available. On Linux a denied probe makes each test return after
+  printing `DEFERRED: agent lane sandbox cannot nest Bubblewrap: <test>: <reason>`, which
+  the isolated-child launcher repeats past output capture. Set
+  `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` to fail on that denial instead; the hosted
+  `Linux plugin build sandbox gate` in `ci.yml` sets it and also rejects any `SKIP:` or
+  `DEFERRED:` line.
 
 - **The source fetch** is `git init`, then `git fetch --depth 1 --no-tags -- <url> <commit>`,
   then a detached checkout of `FETCH_HEAD`, rather than `git clone`, because a clone cannot
