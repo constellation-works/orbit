@@ -173,9 +173,11 @@ the current `term` for a leader request. A panel voter casts one ballot.
 Ballots are sealed in resident views until the request closes. A shadow
 verdict or ballot leaves settlement to the operator.
 
-A reader adds a tag with `answer: "add_tag"` and `add_tag` set to a configured
-tag. Include the current term on a leader request. Adding a tag can send
-the decision to a stricter list. The requester can appeal a peer decline
+A reader adds a tag to an ordinary consensus decision with `answer: "add_tag"`
+and `add_tag` set to a configured tag. Elections take no tags: `add_tag` on an
+election is refused with `consensus_tag_refused` because its quorum route is
+fixed. Include the current term on a leader request. Adding a tag can send an
+ordinary decision to a stricter list. The requester can appeal a peer decline
 of a held call with `answer: "appeal"`. The operator can reopen a peer
 settlement with `orbit decision reverse`.
 
