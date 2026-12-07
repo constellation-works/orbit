@@ -269,11 +269,8 @@ impl ConsensusReader<'_> {
                     .as_ref()
                     .is_some_and(|call| call.mandate_id == mandate_id);
             let answer = input["answer"].as_str().map(str::trim);
-            // Checked evidence marks a ballot or verdict, so configured seat
-            // names like `dispute`, `elect`, and `appeal` stay selectable on
-            // elections instead of routing into command handling.
-            let has_checked = !input["checked"].is_null();
-            if !has_checked && matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
+            let ballot = checked_ballot(&request, input);
+            if !ballot && matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
                 let reason = note.ok_or_else(|| {
                     refused("consensus_reason_required", "give the reason as `note`")
                 })?;
@@ -300,7 +297,7 @@ impl ConsensusReader<'_> {
                 return target.request_for_settlement(&task_id, id);
             }
             let answer = required(input, "answer")?;
-            if !has_checked && answer == "appeal" {
+            if !ballot && answer == "appeal" {
                 if route.requester != seat
                     || !request
                         .consensus_call
@@ -464,8 +461,8 @@ impl ConsensusReader<'_> {
                 })
             }
         };
-        let calling_election = input["checked"].is_null()
-            && input["answer"].as_str().map(str::trim) == Some(ELECT_ANSWER);
+        let calling_election = input["answer"].as_str().map(str::trim) == Some(ELECT_ANSWER)
+            && !checked_ballot(&target.request_for_settlement(&task_id, id)?, input);
         if calling_election {
             #[cfg(feature = "test-support")]
             super::leader::notify_election_open_arrival(&rt.global_root());
@@ -669,6 +666,14 @@ pub(super) fn can_read(
             < chrono::Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS)
         && reader.requester != seat
         && (lease.seat == seat || lease.seat == reader.requester)
+}
+
+/// Whether `checked` makes an action-word answer (`appeal`, `dispute`,
+/// `elect`) a ballot. Only an election reads `checked` as a ballot, so a
+/// configured seat with one of those names stays selectable there. A held
+/// call keeps those answers as commands with or without `checked`.
+fn checked_ballot(request: &DecisionRequest, input: &Value) -> bool {
+    !input["checked"].is_null() && request.consensus_election().is_some()
 }
 
 fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {

@@ -23,6 +23,24 @@ fn call(fx: &Fixture, id: &str, answer: &str, note: Option<&str>) -> Result<Valu
     fx.agent_call("orbit.decision.answer", input)
 }
 
+fn call_checked(
+    fx: &Fixture,
+    id: &str,
+    answer: &str,
+    note: Option<&str>,
+    watched: &str,
+) -> Result<Value, String> {
+    let mut input = json!({
+        "id": id,
+        "answer": answer,
+        "checked": [{"id": watched, "confirmed": "The record is checked."}],
+    });
+    if let Some(note) = note {
+        input["note"] = json!(note);
+    }
+    fx.agent_call("orbit.decision.answer", input)
+}
+
 #[test]
 fn disputes_move_settlements_up_and_elections_replace_the_leader() {
     if !crate::dispatch_admission::isolated(
@@ -671,6 +689,134 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
 }
 
 #[test]
+fn checked_evidence_keeps_held_call_commands() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_dispute::checked_evidence_keeps_held_call_commands",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let home_seat = fx.runtime.workspace_label();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.tools]\nleader_approval = [\"orbit.task.update\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nother = \"sol\"\nswing = \"sol\"\nresting = \"sol\"\n"
+        ),
+    )
+    .unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (peers, _root) =
+        super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing", "resting"]);
+    let home_rt = fx.runtime.clone();
+    let store = home_rt.sqlite_store().unwrap();
+
+    let (_, home) = seated(&fx, &home_seat, "Leader's work");
+    let started = Utc::now();
+    let home_run = fx.cycle_run(&home, "checked-held-leader");
+    let home_brief = fx.begin_cycle(&home_run, started);
+    close_cycle(&fx, &home_brief, &home_run);
+
+    select_workspace(&mut fx, peers[0].clone());
+    let (watched, requester) = seated(&fx, "other", "Requester's work");
+    let requester_run = fx.cycle_run(&requester, "checked-held-requester");
+    fx.begin_cycle(&requester_run, Utc::now());
+    record_model(&fx, &requester_run, "gpt-5.4");
+    let declined_id = held(
+        &fx,
+        &requester_run,
+        &held_call(&watched, "Declined result for appeal."),
+    );
+    let approved_id = held(
+        &fx,
+        &requester_run,
+        &held_call(&watched, "Approved result for dispute."),
+    );
+    let undisputed_id = held(
+        &fx,
+        &requester_run,
+        &held_call(&watched, "Approved result never disputed."),
+    );
+
+    select_workspace(&mut fx, home_rt.clone());
+    let home_reads = fx.cycle_run(&home, "checked-held-leader-reads");
+    fx.begin_cycle(&home_reads, started + Duration::minutes(11));
+    let term = store.consensus_lease().unwrap().unwrap().term;
+    fx.as_brokered_cycle(&home, &home_reads, || {
+        for (id, answer) in [
+            (&declined_id, "decline"),
+            (&approved_id, "approve"),
+            (&undisputed_id, "approve"),
+        ] {
+            fx.agent_call(
+                "orbit.decision.answer",
+                json!({
+                    "id": id, "term": term, "answer": answer,
+                    "checked": [{"id": watched, "confirmed": "The result is recorded."}]
+                }),
+            )
+            .unwrap();
+        }
+    });
+
+    // A seat that did not request the held call cannot appeal it, even with
+    // checked evidence. It can dispute the approved call, and an election on
+    // an undisputed citation is refused while a disputed one opens.
+    select_workspace(&mut fx, peers[1].clone());
+    let (_, swing) = seated(&fx, "swing", "Swing seat's work");
+    let swing_run = fx.cycle_run(&swing, "checked-held-swing");
+    fx.begin_cycle(&swing_run, Utc::now());
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        let refused = call_checked(&fx, &declined_id, "appeal", None, &watched).unwrap_err();
+        assert!(refused.contains("consensus_appeal_refused"), "{refused}");
+        let undisputed = call_checked(
+            &fx,
+            &undisputed_id,
+            "elect",
+            Some("The leader approves too fast."),
+            &watched,
+        )
+        .unwrap_err();
+        assert!(
+            undisputed.contains("consensus_election_refused"),
+            "{undisputed}"
+        );
+        let moved = call_checked(
+            &fx,
+            &approved_id,
+            "dispute",
+            Some("The evidence is a day old."),
+            &watched,
+        )
+        .unwrap();
+        assert_eq!(moved["consensus_call"]["route"]["list"], "quorum_approval");
+    });
+
+    // The requester's checked appeal returns its declined call to the operator.
+    select_workspace(&mut fx, peers[0].clone());
+    fx.as_brokered_cycle(&requester, &requester_run, || {
+        call_checked(&fx, &declined_id, "appeal", None, &watched).unwrap();
+    });
+    assert!(request(&peers[0], &declined_id).awaits_operator());
+
+    // The disputed call's checked election opens as a command, not a ballot.
+    select_workspace(&mut fx, peers[1].clone());
+    let elected = fx.as_brokered_cycle(&swing, &swing_run, || {
+        call_checked(
+            &fx,
+            &approved_id,
+            "elect",
+            Some("Call an election on the disputed result."),
+            &watched,
+        )
+        .unwrap()
+    });
+    let election = elected["id"].as_str().unwrap().to_string();
+    let opened = request(&peers[1], &election);
+    assert!(opened.consensus_election().is_some());
+    assert_eq!(opened.state, DecisionRequestState::Open);
+}
+
+#[test]
 fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::consensus_dispute::disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window",
@@ -1014,6 +1160,9 @@ fn operator_naming_fences_elections_opened_during_naming() {
         std::thread::scope(|scope| {
             let caller_rt = home_rt.clone();
             let cited = pending_id.clone();
+            // Checked evidence on a held call is still an election call, so
+            // it must wait on the naming fence like an unchecked one.
+            let evidence = watched.clone();
             let resident_handle = scope.spawn(move || {
                 start_rx.recv().unwrap();
                 let res = super::call(
@@ -1022,7 +1171,8 @@ fn operator_naming_fences_elections_opened_during_naming() {
                     json!({
                         "id": cited,
                         "answer": "elect",
-                        "note": "Concurrent election across naming."
+                        "note": "Concurrent election across naming.",
+                        "checked": [{"id": evidence, "confirmed": "The result is recorded."}]
                     }),
                     McpCapability::Agent,
                 );

@@ -206,6 +206,12 @@ election's options are the seats, and every other seat casts one ballot with
 under a new term until its shift ends. A split or a timeout keeps the current
 leader.
 
+`checked` separates a ballot from a command only on an election. There, a
+candidate seat named `appeal`, `dispute` or `elect` is voted for with
+`checked`, and the same answer without `checked` is a command. On a held
+call those words are always commands, so `checked` does not change them: the
+requester's appeal, a dispute and an election work with or without it.
+
 ## Plugin-raised requests
 
 An installed and enabled plugin can call `orbit.decision.plugin_raise` from an
