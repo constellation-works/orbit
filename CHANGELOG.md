@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.59.0 — 2026-12-07
+
+### Security
+
+This release fixes [GHSA-g4g8-vcc6-gx4w](https://github.com/constellation-works/orbit/security/advisories/GHSA-g4g8-vcc6-gx4w). Upgrade every host to 0.59.0.
+
+### Breaking Changes
+
+- **`orbit task flow` removed**: the task filing-rate view is gone. ([ORB-33316])
+  `orbit task flow` removed → use `orbit task list --json` and count tasks filed and closed per period
+- **Application consents removed**: `orbit application consent|rotate|revoke` and `ORBIT_APPLICATION_CREDENTIAL_FD` are gone, and store migration v104 drops their table. ([ORB-33317])
+  no replacement; archive any consent rows before upgrading
+- **Crew-memory storage removed**: store migration v105 drops the crew-memory revision, proposal and event tables. ([ORB-33315])
+  older binaries must not open a v105 store; archive the rows first
+- **NDJSON lists print one row per line**: `orbit notice list` and `orbit ps` with `--format ndjson` no longer print a single envelope line, and an empty list prints nothing. ([ORB-33481])
+  read one row object per line, or use `--json` for the envelope
+- **`orbit evolution` removed**: the `orbit evolution` command and its MCP tools are gone, residents no longer ingest checkpoint costs, and `orbit resident digest` drops `top_pains`, `open_proposals` and `--top`. Store migration v106 drops the evolution tables. ([ORB-33314])
+  no replacement; archive any evolution rows before upgrading
+- **Resident checkpoints and layout v10**: decision quorums add a field to resident checkpoints and move the workspace layout to version 10, so older binaries refuse an upgraded workspace. ([ORB-32079])
+  layout 9 clients cannot open layout 10 → upgrade Orbit on every host before opening a shared workspace
+
+### Highlights
+
+- **Decision quorums**: residents can put a decision to a quorum with sealed ballots, and decisions carry tags. ([ORB-32079])
+- **Workspace on task detail**: a task opened from the all-workspaces dashboard view names its workspace. ([ORB-33410])
+- **Queued drain readiness**: the dashboard's auto-drain queue shows why each queued task is waiting, attributed to the right window. ([ORB-33277])
+- **Clearer CLI and MCP help**: every long CLI flag has a one-line description, and MCP fields without their own description fall back to a short one. ([ORB-33472])
+
 ## 0.58.0 — 2026-12-06
 
 ### Breaking Changes
