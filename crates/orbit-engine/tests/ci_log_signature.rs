@@ -130,6 +130,30 @@ fn ci_await_timeout_keeps_identity_through_api_bookkeeping_and_runner_trailer() 
 }
 
 #[test]
+fn ci_await_success_reports_are_not_failure_signatures() {
+    let successes = "ci-await: Test failure recovery succeeded started=2026-01-01\n\
+                     ci-await: Test partition 11 succeeded started=2026-01-01\n\
+                     ci-await: Test build step 'Upload' succeeded started=2026-01-01\n\
+                     ci-await: all 2 awaited jobs succeeded\n";
+    let trailer = "ci-await-api: listings=1 not_modified=0 paginated=false\n\
+                   ##[error]Process completed with exit code 1.";
+    let signature = error_signature(&format!("{successes}{trailer}"), "Wait for tests");
+    assert_eq!(signature.text, "wait for tests");
+    assert!(signature.step_fallback);
+
+    let failure = "ci-await: Test partition 6 concluded failure: https://example.invalid/job";
+    let signature = error_signature(
+        &format!("{successes}{failure}\n{trailer}"),
+        "Wait for tests",
+    );
+    assert_eq!(
+        signature.text,
+        orbit_engine::ci_log_signature::normalize_signature(&failure.to_ascii_lowercase())
+    );
+    assert!(!signature.step_fallback);
+}
+
+#[test]
 fn tap_success_output_with_marker_words_is_not_selected_as_diagnostic() {
     let subtest = "# Subtest: failed rename leaves the final path absent and removes the temp file";
     let passing_result =
