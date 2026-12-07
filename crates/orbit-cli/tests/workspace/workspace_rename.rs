@@ -938,6 +938,33 @@ fn two_host_replica_publication_binding_and_dashboard_survive_rename() {
         String::from_utf8_lossy(&pub2.stderr)
     );
 
+    // Seed host-local routine state on the replica host under the pre-rename name, as a tripped
+    // breaker and its fire history would sit there.
+    let replica_db = fleet.local.home.join(".orbit/orbit.db");
+    if !replica_db.exists() {
+        let _ = orbit_json(
+            &fleet.local.home,
+            &fleet.local.home,
+            &["routine", "list", "--json"],
+        );
+    }
+    let conn = Connection::open(&replica_db).expect("open replica orbit.db");
+    conn.execute(
+        "INSERT OR REPLACE INTO routine_breakers \
+         (routine_name, source_workspace, state, error_class, last_run_id, tripped_at, trips, updated_at) \
+         VALUES ('boson-check', 'boson', 'open', 'failed', 'jrun-1', '2026-12-06T00:00:00Z', 3, '2026-12-06T00:00:00Z')",
+        [],
+    )
+    .expect("seed replica routine breaker");
+    conn.execute(
+        "INSERT OR REPLACE INTO routine_fires \
+         (routine_name, slot, attempt, state, run_id, source_workspace, created_at, updated_at) \
+         VALUES ('boson-check', '2026-12-06T00:00:00Z', 1, 'failed', 'jrun-1', 'boson', '2026-12-06T00:00:00Z', '2026-12-06T00:00:00Z')",
+        [],
+    )
+    .expect("seed replica routine fire");
+    drop(conn);
+
     // Reconcile the existing replica on the second host with the owner's renamed workspace record
     // (proving `id != canonical_workspace_id(name)` is accepted and updates name + retired_names).
     let reg_synced = ok(replica_dashboard.send(
@@ -979,6 +1006,36 @@ fn two_host_replica_publication_binding_and_dashboard_survive_rename() {
     assert!(
         replica_stderr.contains("boson") && replica_stderr.contains("limbus"),
         "replica CLI forwarding warning expected: {replica_stderr}"
+    );
+
+    // Host-local routine state followed the rename, so the open breaker stays in attention.
+    let conn = Connection::open(&replica_db).expect("reopen replica orbit.db");
+    for table in ["routine_breakers", "routine_fires"] {
+        let source: String = conn
+            .query_row(
+                &format!("SELECT source_workspace FROM {table} WHERE routine_name = 'boson-check'"),
+                [],
+                |row| row.get(0),
+            )
+            .expect("read replica routine source_workspace");
+        assert_eq!(source, "limbus", "{table} must follow the replica rename");
+    }
+    drop(conn);
+    let (attention, _) = orbit_json_with_env(
+        &fleet.local.home,
+        &fleet.local.home,
+        &["--workspace", "limbus", "attention", "--json"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(
+        attention["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| {
+                item["kind"] == "routine_tripped"
+                    && item["workspace"]["id"] == "ws_boson"
+                    && item["workspace"]["name"] == "limbus"
+            })),
+        "open breaker must stay visible in replica attention after rename: {attention}"
     );
 
     // Also verify the replica dashboard reflects `limbus`.
