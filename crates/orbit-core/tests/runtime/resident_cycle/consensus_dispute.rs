@@ -566,3 +566,137 @@ fn action_word_seat_names_are_reachable_on_election_ballots() {
     assert_eq!(lease.seat, "elect");
     assert!(lease.elected());
 }
+
+#[test]
+fn disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::consensus_dispute::disputing_an_old_no_approval_settlement_opens_a_fresh_leader_window",
+    ) {
+        return;
+    }
+    let mut fx = fixture();
+    let home_seat = fx.runtime.workspace_label();
+    std::fs::write(
+        fx.global.join("config.toml"),
+        format!(
+            "[consensus]\nshadow = false\nleader = [{home_seat:?}]\n[consensus.decisions]\nno_approval = [\"routine\"]\n[resident.seats]\n{home_seat:?} = \"sol\"\nother = \"sol\"\nswing = \"sol\"\n"
+        ),
+    )
+    .unwrap();
+    fx.runtime = OrbitRuntime::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
+    let (peers, _root) =
+        super::drain_status_read::add_host_workspaces(&mut fx, &["other", "swing"]);
+    let home_rt = fx.runtime.clone();
+
+    let (_, home) = seated(&fx, &home_seat, "Leader's work");
+    let started = Utc::now();
+    let run = fx.cycle_run(&home, "window-leader-first");
+    let brief = fx.begin_cycle(&run, started);
+    close_cycle(&fx, &brief, &run);
+
+    // The requester settles a no-approval decision, which the fixture then
+    // ages past the leader review window before anyone disputes it.
+    select_workspace(&mut fx, peers[0].clone());
+    let (_, requester) = seated(&fx, "other", "Requester's work");
+    let requester_run = fx.cycle_run(&requester, "window-requester");
+    fx.begin_cycle(&requester_run, Utc::now());
+    let raised = fx.as_brokered_cycle(&requester, &requester_run, || {
+        fx.agent_call(
+            "orbit.decision.raise",
+            json!({
+                "task_id": requester,
+                "gate": "consensus_decision",
+                "question": "When should the notes be filed?",
+                "tags": ["routine"],
+                "options": [
+                    {
+                        "label": "Start now",
+                        "consequence": "Use today's window.",
+                        "recommended": true
+                    },
+                    {"label": "Wait a day", "consequence": "Use tomorrow's window."}
+                ]
+            }),
+        )
+        .unwrap()
+    });
+    let template = request(&peers[0], raised["id"].as_str().unwrap());
+    assert_eq!(template.state, DecisionRequestState::Answered);
+    let aged_id = "dr-aged-no-approval-fixture";
+    let aged_at = Utc::now() - Duration::hours(3);
+    let mut aged = serde_json::to_value(&template).unwrap();
+    aged["id"] = json!(aged_id);
+    aged["raised_at"] = json!(aged_at);
+    aged["state"] = json!("open");
+    aged["resolution"] = Value::Null;
+    let mut settlement = serde_json::to_value(template.resolution.as_ref().unwrap()).unwrap();
+    settlement["request_id"] = json!(aged_id);
+    settlement["answered_at"] = json!(aged_at);
+    fx.append_history_at(
+        &requester,
+        DECISION_REQUESTED_EVENT,
+        aged.to_string(),
+        aged_at,
+    );
+    fx.append_history_at(
+        &requester,
+        DECISION_ANSWERED_EVENT,
+        settlement.to_string(),
+        aged_at,
+    );
+    let old = request(&peers[0], aged_id);
+    assert_eq!(old.state, DecisionRequestState::Answered);
+    assert_eq!(
+        old.consensus_route().unwrap().list,
+        ConsensusList::NoApproval
+    );
+
+    select_workspace(&mut fx, peers[1].clone());
+    let (_, swing) = seated(&fx, "swing", "Swing seat's work");
+    let swing_run = fx.cycle_run(&swing, "window-swing");
+    fx.begin_cycle(&swing_run, Utc::now());
+    fx.as_brokered_cycle(&swing, &swing_run, || {
+        call(
+            &fx,
+            aged_id,
+            "dispute",
+            Some("The filing date was a guess."),
+        )
+        .unwrap();
+    });
+
+    // The dispute moved the decision onto the leader list and the leader is
+    // woken for it although the settlement itself is hours old.
+    let disputed = request(&peers[0], aged_id);
+    assert_eq!(disputed.state, DecisionRequestState::Open);
+    let route = disputed.consensus_route().unwrap();
+    assert_eq!(route.list, ConsensusList::LeaderApproval);
+    assert!(!route.to_operator, "{route:?}");
+    select_workspace(&mut fx, home_rt.clone());
+    let home_run = fx.cycle_run(&home, "window-leader-reads");
+    let home_brief = fx.begin_cycle(&home_run, started + Duration::minutes(11));
+    let wake = home_brief["open_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == aged_id)
+        .unwrap_or_else(|| panic!("the leader was not woken for the dispute: {home_brief}"));
+    assert_eq!(wake["addressed_seat"], home_seat);
+
+    // The operator only gets it once a full leader interval has run from the
+    // dispute, not from the original raise.
+    let task = task::get_task(&peers[0], &requester).unwrap();
+    let history = task::get_task_history(&peers[0], &requester).unwrap();
+    let disputed_at = disputed.consensus_disputes()[0].at;
+    let window = Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS);
+    let read = |at| {
+        orbit_types::task::decision_requests_from_history(&task, &history, None, at)
+            .into_iter()
+            .find(|request| request.id == aged_id)
+            .unwrap()
+    };
+    let inside = read(disputed_at + window - Duration::minutes(1));
+    assert!(!inside.consensus_route().unwrap().to_operator);
+    let past = read(disputed_at + window);
+    assert!(past.consensus_route().unwrap().to_operator);
+}
