@@ -228,15 +228,24 @@ pub(crate) fn list_notices(
         notices.push(notice);
     }
     notices.sort_by(Notice::cmp_list_order);
+    let total = degraded.is_empty().then_some(notices.len());
+    let mut truncated = false;
     if let Some(limit) = filter.limit {
-        notices.truncate(limit.clamp(1, NOTICE_LIST_MAX_LIMIT));
+        let limit = limit.clamp(1, NOTICE_LIST_MAX_LIMIT);
+        truncated = notices.len() > limit;
+        notices.truncate(limit);
     }
     // Linked status is display data: resolve it only for rows that
     // survive every filter and the limit, once per distinct task.
     for notice in &mut notices {
         fill_linked_status(rt, notice, &mut linked_cache);
     }
-    Ok(NoticeListing { notices, degraded })
+    Ok(NoticeListing {
+        notices,
+        degraded,
+        total,
+        truncated,
+    })
 }
 
 /// One notice in any effective state; the history is included for the

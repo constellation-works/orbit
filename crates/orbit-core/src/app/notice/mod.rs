@@ -174,6 +174,8 @@ impl Default for NoticeListFilter {
 pub struct NoticeListing {
     pub notices: Vec<Notice>,
     pub degraded: Vec<String>,
+    pub total: Option<usize>,
+    pub truncated: bool,
 }
 
 /// One history entry of a notice, shown to the operator.
