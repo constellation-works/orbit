@@ -3274,10 +3274,11 @@ while True:
                 del bindings[first_binding:]
             else:
                 for relative, bound, qualified in bindings[first_binding:]:
-                    macro_namespace = (
-                        exported_macros if qualified
-                        else item_macros | (imported_macros - shadowed_macros)
-                    )
+                    # Bare imports prefer textual macros, then the root path
+                    # namespace (including exports from ordinary child modules),
+                    # skipping any name a nearer textual definition shadows.
+                    macro_namespace = (exported_macros if qualified else
+                                       item_macros | (exported_macros - shadowed_macros))
                     if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
                         exported_macros.add(bound)
                         imported_macros.add(bound)

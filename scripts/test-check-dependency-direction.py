@@ -732,6 +732,20 @@ class RelativeImportTests(unittest.TestCase):
                 rejected=True,
             )
 
+    def test_runtime_bare_import_of_child_exported_forwarder(self):
+        prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
+        export = "mod private { #[macro_export] macro_rules! emit { ($item:item) => { $item }; } }\n"
+        call = "self::invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
+        for source in ("emit", "crate::emit"):
+            with self.subTest(import_source=source):
+                self.check_runtime_macro_scope(
+                    prelude + export + f"use {source} as invoke;\n" + call, rejected=True)
+        stringifier = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
+        with self.subTest(case="textual stringifier shadows exported forwarder"):
+            self.check_runtime_macro_scope(
+                prelude + export + stringifier + "use emit as invoke;\n"
+                + "pub use crate::base as foundation;\n" + call, rejected=False)
+
     def test_runtime_qualified_macro_import_uses_path_namespace(self):
         prelude = "pub mod base { pub struct Value; }\npub mod builder { pub struct Value; }\n"
         forwarder = "macro_rules! emit { ($item:item) => { $item }; }\n"
