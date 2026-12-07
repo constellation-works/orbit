@@ -1262,6 +1262,8 @@ fn notice_list_format_ndjson_streams_records_without_envelope() {
         .collect();
     assert_eq!(limited_records, records[..1]);
     assert!(String::from_utf8_lossy(&limited.stderr).contains("notices truncated"));
+    assert!(String::from_utf8_lossy(&limited.stderr).contains("showing 1 of 2"));
+    assert!(String::from_utf8_lossy(&limited.stderr).contains("--limit"));
     let limited_json = workspace.run(
         &["notice", "list", "--limit", "1", "--json"],
         "limited notice list json",
@@ -1359,6 +1361,267 @@ fn notice_list_ndjson_reports_unreadable_federated_owner() {
         stderr.contains("not read: orbit-missing-host (hm_remote)"),
         "{stderr}"
     );
+}
+
+#[test]
+fn notice_list_truncation_at_max_limit_guides_filtering() {
+    if crate::isolated_test::run_in_child(
+        "table_rendering::notice_list_truncation_at_max_limit_guides_filtering",
+    ) {
+        return;
+    }
+
+    use orbit_common::governance::notice::NOTICE_LIST_MAX_LIMIT;
+    use orbit_core::app::notice::{
+        NoticeCaller, NoticePostRequest, NoticeSelector, close_notice, post_notice,
+    };
+    use orbit_core::runtime::OrbitRuntime;
+    use orbit_core::runtime::context::ActorIdentity;
+    use orbit_types::record::NoticeKind;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let workspace = workspace();
+    workspace.run(
+        &[
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "notice-max-limit-host",
+            "--task-prefix",
+            "TST",
+        ],
+        "initialize machine identity",
+    );
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = OrbitRuntime::from_roots(
+            &workspace.home.join(".orbit"),
+            &workspace.work.join(".orbit"),
+        )
+        .expect("open notice fixture runtime")
+        .with_actor(ActorIdentity::human("notice-fixture"));
+        let caller = NoticeCaller {
+            session: ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for index in 0..NOTICE_LIST_MAX_LIMIT {
+            let posted = post_notice(
+                &runtime,
+                &caller,
+                NoticePostRequest {
+                    kind: NoticeKind::Info,
+                    title: format!("Closed notice {index:03}"),
+                    body: None,
+                    scope: None,
+                    dedupe_key: Some(format!("max-limit-closed-{index:03}")),
+                    linked_task: None,
+                    close_on_linked_done: Some(false),
+                    evidence: Vec::new(),
+                    hosts: Vec::new(),
+                    expires_in_hours: None,
+                    expires_at: None,
+                },
+            )
+            .expect("seed closed notice");
+            close_notice(
+                &runtime,
+                &caller,
+                NoticeSelector::Id(posted.notice.id),
+                "resolved in fixture",
+            )
+            .expect("close seeded notice");
+        }
+        post_notice(
+            &runtime,
+            &caller,
+            NoticePostRequest {
+                kind: NoticeKind::Warn,
+                title: "Open warn notice".into(),
+                body: None,
+                scope: None,
+                dedupe_key: Some("max-limit-open-warn".into()),
+                linked_task: None,
+                close_on_linked_done: Some(false),
+                evidence: Vec::new(),
+                hosts: Vec::new(),
+                expires_in_hours: None,
+                expires_at: None,
+            },
+        )
+        .expect("seed open warn notice");
+    }
+
+    let limit = NOTICE_LIST_MAX_LIMIT.to_string();
+    let total_expected = NOTICE_LIST_MAX_LIMIT + 1;
+    let assert_max_limit_stderr = |stderr: &str, mode: &str| {
+        assert!(
+            stderr.contains("notices truncated")
+                && stderr.contains(&format!(
+                    "showing {NOTICE_LIST_MAX_LIMIT} of {total_expected}"
+                )),
+            "{mode} must report truncation and count on stderr: {stderr}"
+        );
+        assert!(
+            !stderr.contains("--limit"),
+            "{mode} at max limit must not suggest raising --limit: {stderr}"
+        );
+        for flag in [
+            "--status",
+            "--kind",
+            "--scope",
+            "--link",
+            "--author-class",
+            "--host",
+        ] {
+            assert!(
+                stderr.contains(flag),
+                "{mode} stderr must suggest usable filter {flag}: {stderr}"
+            );
+        }
+    };
+
+    let table = workspace.run(
+        &[
+            "notice", "list", "--status", "all", "--limit", &limit, "--format", "table",
+        ],
+        "max-limit notice list table",
+    );
+    let table_stdout = String::from_utf8_lossy(&table.stdout);
+    assert_eq!(
+        table_stdout.lines().count(),
+        NOTICE_LIST_MAX_LIMIT + 1,
+        "table must render header plus {NOTICE_LIST_MAX_LIMIT} rows"
+    );
+    assert_max_limit_stderr(&String::from_utf8_lossy(&table.stderr), "table");
+
+    let plain = workspace.run(
+        &[
+            "notice", "list", "--status", "all", "--limit", &limit, "--format", "plain",
+        ],
+        "max-limit notice list plain",
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&plain.stdout).lines().count(),
+        NOTICE_LIST_MAX_LIMIT
+    );
+    assert_max_limit_stderr(&String::from_utf8_lossy(&plain.stderr), "plain");
+
+    let ndjson = workspace.run(
+        &[
+            "notice", "list", "--status", "all", "--limit", &limit, "--format", "ndjson",
+        ],
+        "max-limit notice list ndjson",
+    );
+    let ndjson_records: Vec<Value> = String::from_utf8_lossy(&ndjson.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid ndjson record"))
+        .collect();
+    assert_eq!(ndjson_records.len(), NOTICE_LIST_MAX_LIMIT);
+    assert_max_limit_stderr(&String::from_utf8_lossy(&ndjson.stderr), "ndjson");
+
+    let json = workspace.run(
+        &[
+            "notice", "list", "--status", "all", "--limit", &limit, "--json",
+        ],
+        "max-limit notice list json",
+    );
+    let doc: Value = serde_json::from_slice(&json.stdout).expect("valid json");
+    assert_eq!(
+        doc["notices"].as_array().map(Vec::len),
+        Some(NOTICE_LIST_MAX_LIMIT)
+    );
+    assert_eq!(doc["total"], total_expected);
+    assert_eq!(doc["truncated"], true);
+    assert_max_limit_stderr(&String::from_utf8_lossy(&json.stderr), "json");
+
+    let over_limit = workspace.run_raw(&[
+        "notice",
+        "list",
+        "--status",
+        "all",
+        "--limit",
+        &(NOTICE_LIST_MAX_LIMIT + 1).to_string(),
+        "--json",
+    ]);
+    assert!(!over_limit.status.success(), "limit above max must fail");
+    assert!(
+        String::from_utf8_lossy(&over_limit.stderr)
+            .contains(&format!("between 1 and {NOTICE_LIST_MAX_LIMIT}"))
+    );
+
+    let filtered = workspace.run(
+        &[
+            "notice", "list", "--status", "all", "--kind", "warn", "--limit", &limit, "--json",
+        ],
+        "filtered follow-up notice list",
+    );
+    let filtered_doc: Value =
+        serde_json::from_slice(&filtered.stdout).expect("valid filtered json");
+    assert_eq!(filtered_doc["total"], 1);
+    assert_eq!(filtered_doc["truncated"], false);
+    assert_eq!(filtered_doc["notices"][0]["title"], "Open warn notice");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::write(
+            workspace.home.join(".orbit/hosts.toml"),
+            "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\n\
+             ssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
+        )
+        .expect("register remote owner");
+        let bin = workspace.home.join("bin");
+        std::fs::create_dir(&bin).expect("create stub directory");
+        let ssh = bin.join("ssh");
+        std::fs::write(&ssh, "#!/bin/sh\nexit 1\n").expect("write failing SSH stub");
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755))
+            .expect("make SSH stub executable");
+        let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+            &std::env::var_os("PATH").unwrap_or_default(),
+        )))
+        .expect("fixture PATH");
+        let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
+        orbit_common::test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        let federated = command
+            .current_dir(&workspace.home)
+            .env("HOME", &workspace.home)
+            .env("USERPROFILE", &workspace.home)
+            .env("PATH", path)
+            .args([
+                "notice", "list", "--status", "all", "--limit", &limit, "--format", "ndjson",
+            ])
+            .output()
+            .expect("run federated max-limit notice list");
+        let fed_stdout = String::from_utf8(federated.stdout).expect("UTF-8 stdout");
+        let fed_stderr = String::from_utf8(federated.stderr).expect("UTF-8 stderr");
+        assert!(federated.status.success(), "{fed_stdout}\n{fed_stderr}");
+        assert_eq!(fed_stdout.lines().count(), NOTICE_LIST_MAX_LIMIT);
+        assert!(
+            fed_stderr.contains("not read: orbit-missing-host (hm_remote)"),
+            "{fed_stderr}"
+        );
+        assert!(
+            fed_stderr.contains(&format!(
+                "notices truncated (showing {NOTICE_LIST_MAX_LIMIT}, max {NOTICE_LIST_MAX_LIMIT})"
+            )),
+            "degraded federated max-limit must report truncation without total: {fed_stderr}"
+        );
+        assert!(
+            !fed_stderr.contains("--limit"),
+            "degraded federated max-limit must not suggest --limit: {fed_stderr}"
+        );
+    }
 }
 
 #[test]
