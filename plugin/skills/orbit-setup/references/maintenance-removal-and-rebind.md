@@ -9,6 +9,14 @@
 
 Choose by intent:
 
+- **Rename a workspace:** `orbit workspace rename <old> <new>` (operator-only)
+  updates the workspace's display name in place while keeping its stable `ws_*`
+  id fixed and leaving every task record, comment, event, artifact, and
+  publication binding untouched. The previous name is recorded in
+  `retired_names` and continues resolving permanently through CLI and MCP
+  selectors with a forwarding warning. Host routine state (`routine_breakers`,
+  `routine_fires`) and the workspace slug metadata update automatically, and a
+  `workspace.renamed` workspace audit event is recorded.
 - **Stop tracking, keep data:** `orbit workspace remove <workspace>` removes
   the workspace and checkout records and the local task-publication binding. It
   keeps the checkout's `.orbit/` directory and task-store partition, including

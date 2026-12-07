@@ -25,6 +25,7 @@ pub(super) enum CliWorkspaceTarget<'a> {
         checkout: &'a WorkspaceCheckout,
         rewrite_to_repo_root: bool,
         local_root: PathBuf,
+        forwarded_from: Option<&'a str>,
     },
 }
 
@@ -219,12 +220,13 @@ pub(super) fn resolve_cli_workspace_target<'a>(
     if selector_looks_like_path(selector) {
         return resolve_cli_workspace_path(registry, Some(repo_root), selector);
     }
-    let (workspace, checkout) = resolve_named_cli_checkout(registry, selector)?;
+    let (workspace, checkout, forwarded_from) = resolve_named_cli_checkout(registry, selector)?;
     Ok(CliWorkspaceTarget::Checkout {
         workspace,
         checkout,
         rewrite_to_repo_root: true,
         local_root: checkout.orbit_dir.clone(),
+        forwarded_from,
     })
 }
 
@@ -232,25 +234,35 @@ pub(super) fn resolve_cli_workspace_binding<'a>(
     registry: &'a WorkspaceRegistry,
     selector: &str,
     local_machine_id: Option<&str>,
-) -> Result<(&'a Workspace, &'a WorkspaceCheckout, PathBuf), OrbitError> {
+) -> Result<
+    (
+        &'a Workspace,
+        &'a WorkspaceCheckout,
+        PathBuf,
+        Option<&'a str>,
+    ),
+    OrbitError,
+> {
     let selector = local_workspace_selector(selector, local_machine_id)?;
     match if selector_looks_like_path(selector) {
         resolve_cli_workspace_path(registry, None, selector)?
     } else {
-        let (workspace, checkout) = resolve_named_cli_checkout(registry, selector)?;
+        let (workspace, checkout, forwarded_from) = resolve_named_cli_checkout(registry, selector)?;
         CliWorkspaceTarget::Checkout {
             workspace,
             checkout,
             local_root: checkout.orbit_dir.clone(),
             rewrite_to_repo_root: true,
+            forwarded_from,
         }
     } {
         CliWorkspaceTarget::Checkout {
             workspace,
             checkout,
             local_root,
+            forwarded_from,
             ..
-        } => Ok((workspace, checkout, local_root)),
+        } => Ok((workspace, checkout, local_root, forwarded_from)),
         CliWorkspaceTarget::CurrentRuntime => Err(unsupported_cli_workspace(selector)),
     }
 }
@@ -284,14 +296,15 @@ fn local_workspace_selector<'a>(
 pub(super) fn resolve_named_cli_checkout<'a>(
     registry: &'a WorkspaceRegistry,
     selector: &str,
-) -> Result<(&'a Workspace, &'a WorkspaceCheckout), OrbitError> {
-    let workspace = workspace_registry::resolve_logical_workspace(registry, selector)?;
+) -> Result<(&'a Workspace, &'a WorkspaceCheckout, Option<&'a str>), OrbitError> {
+    let resolved = workspace_registry::resolve_logical_workspace_with_forward(registry, selector)?;
+    let workspace = resolved.workspace;
     let checkout = registry
         .checkouts
         .iter()
         .find(|checkout| checkout.workspace_id == workspace.id)
         .ok_or_else(|| unsupported_cli_workspace(selector))?;
-    Ok((workspace, checkout))
+    Ok((workspace, checkout, resolved.forwarded_from))
 }
 
 pub(super) fn resolve_cli_workspace_path<'a>(
@@ -321,6 +334,7 @@ pub(super) fn resolve_cli_workspace_path<'a>(
                 checkout,
                 rewrite_to_repo_root: false,
                 local_root: local_root_for_selected_path(checkout, &canonical),
+                forwarded_from: None,
             });
         }
         if let Some(repo_root) = repo_root
@@ -337,6 +351,7 @@ pub(super) fn resolve_cli_workspace_path<'a>(
             checkout,
             rewrite_to_repo_root: false,
             local_root: checkout.orbit_dir.clone(),
+            forwarded_from: None,
         });
     }
     Err(unsupported_cli_workspace(selector))
@@ -661,6 +676,7 @@ pub(crate) fn select_workspace_for_cwd_and_roots(
             workspace: workspace.clone(),
             checkout: checkout.clone(),
             local_root: roots.local_root.clone(),
+            forwarded_from: None,
         }));
     }
 
@@ -677,6 +693,7 @@ pub(crate) fn select_workspace_for_cwd_and_roots(
                 workspace: workspace.clone(),
                 checkout: checkout.clone(),
                 local_root: roots.local_root.clone(),
+                forwarded_from: None,
             }
         }),
     )

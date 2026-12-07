@@ -189,6 +189,36 @@ pub fn validate_workspace_registry(
         }
     }
 
+    let mut retired_names: HashMap<&str, &str> = HashMap::new();
+    for workspace in &registry.workspaces {
+        for retired in &workspace.retired_names {
+            if retired.is_empty() || retired.trim() != retired {
+                return Err(invalid_registry(format!(
+                    "workspace '{}' has invalid retired name '{retired}'",
+                    workspace.id
+                )));
+            }
+            if workspace_ids.contains(retired) {
+                return Err(invalid_registry(format!(
+                    "workspace '{}' retired name '{retired}' collides with a live workspace id",
+                    workspace.id
+                )));
+            }
+            if workspace_names.contains(retired) {
+                return Err(invalid_registry(format!(
+                    "workspace '{}' retired name '{retired}' collides with a live workspace name",
+                    workspace.id
+                )));
+            }
+            if let Some(other) = retired_names.insert(retired.as_str(), workspace.id.as_str()) {
+                return Err(invalid_registry(format!(
+                    "retired workspace name '{retired}' is claimed by both '{other}' and '{}'",
+                    workspace.id
+                )));
+            }
+        }
+    }
+
     let mut checkout_ids = HashSet::new();
     for checkout in &mut registry.checkouts {
         let workspace = registry

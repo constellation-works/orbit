@@ -12,6 +12,31 @@ impl RuntimeKernel {
         self
     }
 
+    /// Attach data composition already loaded for this open.
+    ///
+    /// The kernel stores the snapshot and never reads it. Callers downcast to
+    /// the concrete type they put in.
+    pub fn with_composition_snapshot(mut self, snapshot: Arc<dyn Any + Send + Sync>) -> Self {
+        self.base_mut().composition_snapshot = Some(snapshot);
+        self
+    }
+
+    /// Record the registry identity of this runtime's checkout as the open
+    /// resolved it, `None` being a recorded miss. Supplied by the
+    /// registry-owning composition layer; Core never loads the registry to
+    /// refill it.
+    pub fn with_opened_registered_workspace(mut self, identity: Option<(String, String)>) -> Self {
+        self.base_mut().opened_registered_workspace = Some(identity);
+        self
+    }
+
+    /// Record the forwarding warning when this runtime was opened from a
+    /// retired workspace name.
+    pub fn with_workspace_forward_warning(mut self, warning: Option<String>) -> Self {
+        self.base_mut().workspace_forward_warning = warning;
+        self
+    }
+
     /// Registered owner of the bound workspace, when composition supplied a
     /// binding that names one. Delivery automation resolves its default owner
     /// from this rather than from cwd or the running executor.
@@ -22,15 +47,6 @@ impl RuntimeKernel {
             .and_then(|binding| binding.owner_machine_id.as_deref())
     }
 
-    /// Attach data composition already loaded for this open.
-    ///
-    /// The kernel stores the snapshot and never reads it. Callers downcast to
-    /// the concrete type they put in.
-    pub fn with_composition_snapshot(mut self, snapshot: Arc<dyn Any + Send + Sync>) -> Self {
-        self.base_mut().composition_snapshot = Some(snapshot);
-        self
-    }
-
     /// The snapshot [`Self::with_composition_snapshot`] stored, if any.
     pub fn composition_snapshot(&self) -> Option<&(dyn Any + Send + Sync)> {
         self.base().composition_snapshot.as_deref()
@@ -39,15 +55,6 @@ impl RuntimeKernel {
     /// The shared snapshot [`Self::with_composition_snapshot`] stored, if any.
     pub fn composition_snapshot_arc(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         self.base().composition_snapshot.clone()
-    }
-
-    /// Record the registry identity of this runtime's checkout as the open
-    /// resolved it, `None` being a recorded miss. Supplied by the
-    /// registry-owning composition layer; Core never loads the registry to
-    /// refill it.
-    pub fn with_opened_registered_workspace(mut self, identity: Option<(String, String)>) -> Self {
-        self.base_mut().opened_registered_workspace = Some(identity);
-        self
     }
 
     /// The `(id, name)` [`Self::with_opened_registered_workspace`] recorded.
@@ -62,5 +69,11 @@ impl RuntimeKernel {
                     .as_ref()
                     .map(|(id, name)| (id.as_str(), name.as_str()))
             })
+    }
+
+    /// The forwarding warning when this runtime was opened from a retired
+    /// workspace name, if any.
+    pub fn workspace_forward_warning(&self) -> Option<&str> {
+        self.base().workspace_forward_warning.as_deref()
     }
 }

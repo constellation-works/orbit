@@ -124,6 +124,38 @@ impl RoutineRepository<'_, Tx<'_>> {
         .map_err(sqlite_store_error)?;
         Ok(())
     }
+
+    /// Update host-local routine state (`routine_breakers` and `routine_fires`)
+    /// when a workspace is renamed so circuit breakers, fire history, and
+    /// `routine_tripped` attention items stay aligned with the new display name.
+    pub fn rename_source_workspace(
+        &self,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<usize, OrbitError> {
+        let now = crate::now_string();
+        let breakers = self
+            .access
+            .connection()
+            .execute(
+                "UPDATE routine_breakers
+                 SET source_workspace = ?2, updated_at = ?3
+                 WHERE source_workspace = ?1",
+                params![old_name, new_name, now],
+            )
+            .map_err(sqlite_store_error)?;
+        let fires = self
+            .access
+            .connection()
+            .execute(
+                "UPDATE routine_fires
+                 SET source_workspace = ?2, updated_at = ?3
+                 WHERE source_workspace = ?1",
+                params![old_name, new_name, now],
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(breakers + fires)
+    }
 }
 
 fn breaker_from_row(row: &Row<'_>) -> rusqlite::Result<Result<RoutineBreakerRecord, OrbitError>> {

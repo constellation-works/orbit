@@ -156,6 +156,15 @@ pub(crate) fn run(env: orbit_common::Env) {
         task_owner_id.as_deref(),
         actor,
     ) else {
+        if let Some(selector) = workspace_selector.as_deref()
+            && let Ok(global_root) =
+                orbit_cmd::registry_runtime::global_root_for(root_override.as_deref())
+            && let Ok(selected) =
+                RegisteredRuntimeFactory::resolve_workspace_selector(&global_root, selector)
+            && let Some(warning) = selected.forward_warning()
+        {
+            eprintln!("warning: {warning}");
+        }
         let result = dispatch(
             cli.command,
             DispatchContext::without_runtime(
@@ -189,6 +198,9 @@ pub(crate) fn run(env: orbit_common::Env) {
             orbit_common::observability::logging::exit(1);
         }
     };
+    if let Some(warning) = orbit_core::app::workspace::workspace_forward_warning(&core) {
+        eprintln!("warning: {warning}");
+    }
     let context = DispatchContext::with_core(
         &core,
         root_override.as_deref(),

@@ -41,7 +41,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | Operator promotes ORB-28173 to implementation; its scope is accepted in ORB-31621. | codex |
 
-### Shipped (40)
+### Shipped (41)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -85,6 +85,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Terminal Interface](./terminal-interface/1_overview.md) | — | claude |
 | [Usage Pressure](./usage-pressure/1_overview.md) | — | claude |
 | [User Interface](./user-interface/1_overview.md) | Build compact viewports phase 1, the small shell [ORB-29233] | gemini |
+| [Workspace Rename](./workspace-rename/1_overview.md) | — | daniel |
 
 ### Parked (3)
 

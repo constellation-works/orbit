@@ -172,6 +172,7 @@ impl DashboardState {
         runtimes.insert(
             SINGLE_WORKSPACE_ID.to_string(),
             CachedRuntime {
+                workspace_name: entry.name.clone(),
                 binding: WorkspaceRuntimeBinding {
                     logical_workspace_id: SINGLE_WORKSPACE_ID.to_string(),
                     task_partition_id: SINGLE_WORKSPACE_ID.to_string(),
@@ -618,14 +619,15 @@ impl DashboardState {
                 None => return Some(Err(WsRejection::no_default())),
             },
         };
-        let (binding, orbit_dir) = match StateInner::snapshot_binding(&snapshot, id) {
+        let (workspace_name, binding, orbit_dir) = match StateInner::snapshot_binding(&snapshot, id)
+        {
             Ok(binding) => binding,
             Err(rejection) => return Some(Err(rejection)),
         };
         let config_stamp = ConfigLayerStamp::read(&self.inner.global_root, &orbit_dir);
         match self
             .inner
-            .cached_matching(id, &binding, &orbit_dir, &config_stamp)
+            .cached_matching(id, &workspace_name, &binding, &orbit_dir, &config_stamp)
         {
             Ok(Some(runtime)) => Some(Ok(runtime)),
             Ok(None) => None,

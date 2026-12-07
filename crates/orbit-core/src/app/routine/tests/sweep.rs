@@ -41,6 +41,7 @@ impl RoutineWorkspaceProvider for OneWorkspace {
         let workspace = Workspace {
             id: self.0.workspace_id().expect("workspace id"),
             name: "horizon".into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,
@@ -74,6 +75,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
         let workspace = Workspace {
             id: runtime.workspace_id().unwrap(),
             name: name.into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,

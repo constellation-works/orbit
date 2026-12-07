@@ -65,6 +65,7 @@ fn write_registry_with_ship_modes(global_root: &Path, workspaces: &[(&str, &Path
             } else {
                 (*id).to_string()
             },
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: ship_mode.map(str::to_string),
@@ -1277,6 +1278,7 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     Workspace {
                         id: "alpha".to_string(),
                         name: "alpha".to_string(),
+                        retired_names: Vec::new(),
                         owner_machine_id: Some(local_machine_id.clone()),
                         git_remote: None,
                         ship_mode: None,
@@ -1288,6 +1290,7 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
                     Workspace {
                         id: "bravo".to_string(),
                         name: "bravo".to_string(),
+                        retired_names: Vec::new(),
                         owner_machine_id: Some(local_machine_id.clone()),
                         git_remote: None,
                         ship_mode: None,

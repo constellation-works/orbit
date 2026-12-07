@@ -59,6 +59,7 @@ fn write_registry_with_ship_modes(global_root: &Path, workspaces: &[(&str, &Path
         registry.workspaces.push(Workspace {
             id: (*id).to_string(),
             name: (*id).to_string(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: ship_mode.map(str::to_string),

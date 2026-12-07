@@ -83,6 +83,8 @@ mod workspace_preset;
 mod workspace_rebind;
 #[cfg(unix)]
 mod workspace_register_dashboard;
+#[cfg(unix)]
+mod workspace_rename;
 mod workspace_selector;
 mod workspace_ship_mode;
 mod workspace_source_remote;
