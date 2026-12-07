@@ -580,7 +580,12 @@ pub(super) fn crew_rows(runtime: &OrbitRuntime, values: &[EffectiveConfigValue])
 }
 
 fn shadow_note(layer: ConfigValueSourceKind, value: &JsonValue, reason: ShadowReason) -> String {
-    let rendered = render_value(value);
+    // An empty value keeps its literal (`""`, `[]`) so the note never ends in a bare colon.
+    let rendered = match value {
+        JsonValue::String(text) if text.is_empty() => "\"\"".to_string(),
+        JsonValue::Array(items) if items.is_empty() => "[]".to_string(),
+        other => render_value(other),
+    };
     let layer = layer.label();
     match reason {
         ShadowReason::Overridden => format!("overrides {layer}: {rendered}"),
