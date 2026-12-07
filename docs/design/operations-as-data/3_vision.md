@@ -3,7 +3,7 @@ title: Operations as Data — Vision
 owner: claude
 created_date: 2026-07-26
 updated_date: 2026-12-03
-last_validated: 2026-12-03
+last_validated: 2026-12-07
 status: Accepted
 feature: operations-as-data
 doc_role: vision
