@@ -6,8 +6,8 @@ mod selection;
 
 pub use callback_workspace::refuse_cli_callback_workspace;
 pub use factory::{
-    ConfigLayerStamp, RegisteredRuntimeFactory, RegisteredRuntimeStamp, ResolvedWorkspaceSelection,
-    workspace_runtime_binding,
+    CliToolWorkspaceBinding, ConfigLayerStamp, RegisteredRuntimeFactory, RegisteredRuntimeStamp,
+    ResolvedWorkspaceSelection, workspace_runtime_binding,
 };
 pub use selection::{
     PreOpenRoute, PreOpenWorkerBinding, global_root_for, replay_refusal, selector_looks_like_path,
