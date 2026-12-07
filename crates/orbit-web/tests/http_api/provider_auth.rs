@@ -204,8 +204,13 @@ fn host_resources_carry_the_hosts_provider_readings_for_the_top_bar() {
                 .iter()
                 .find(|item| item["provider"] == "codex")
                 .unwrap();
-            assert!((codex_pressure["pressure"].as_f64().unwrap() - 0.14).abs() < 0.001);
-            assert_eq!(codex_pressure["pressure_window"]["window"], "seven_day");
+            // The codex reading is 3 days old and below exhaustion, so it
+            // stopped steering weekly pressure 6 hours after it was taken.
+            assert_eq!(
+                codex_pressure["pressure"], 1.0,
+                "a stale reading below exhaustion is neutral"
+            );
+            assert!(codex_pressure["pressure_window"].is_null());
             assert!(sample["crew_pressures"].is_array());
             assert!(claude["threshold"].is_number() || claude["threshold"] == "off");
         },

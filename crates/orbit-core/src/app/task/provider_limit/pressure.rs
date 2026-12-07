@@ -9,7 +9,7 @@ use orbit_types::identity::Crew;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use serde::{Deserialize, Serialize};
 
-use super::gate::{reading_covers, reading_lifetime};
+use super::gate::{gate_lifetime, reading_covers};
 use super::ledger::provider_limit_observations;
 use super::view::short_time;
 use crate::OrbitRuntime;
@@ -62,7 +62,7 @@ impl UsagePressure {
                         reading.source,
                         ProviderLimitSource::Error | ProviderLimitSource::Ledger
                     )
-                    || reading_lifetime(reading) <= now
+                    || gate_lifetime(reading) <= now
                 {
                     return None;
                 }
