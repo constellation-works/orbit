@@ -117,7 +117,7 @@ fn attention(rt: &OrbitRuntime, id: &str) -> Value {
     .value
 }
 
-fn assert_wait(rt: &OrbitRuntime, task: &Task, after: &str) {
+fn assert_wait(rt: &OrbitRuntime, task: &Task, after: &str) -> Value {
     assert_eq!(status(rt, &task.id), TaskStatus::Backlog);
     assert!(
         task::get_task_decision_requests(rt, &task.id)
@@ -136,6 +136,7 @@ fn assert_wait(rt: &OrbitRuntime, task: &Task, after: &str) {
             .contains_key("decision_id")
     );
     assert!(admission(rt, &task.id).is_err());
+    items[0].clone()
 }
 
 pub(super) fn dependency_wait_releases_when_the_blocking_task_is_done() {
@@ -217,7 +218,11 @@ pub(super) fn provider_wait_reuses_the_named_provider_hold() {
         requeue_after(&rt, &current, "provider: codex"),
         FinalRecoveryOutcome::Requeued
     );
-    assert_wait(&rt, &task, "provider: codex");
+    let item = assert_wait(&rt, &task, "provider: codex");
+    assert_eq!(
+        item["reason"],
+        "Final recovery waits for the codex provider hold or live usage limit to clear. The failure is outside this candidate."
+    );
     // The provider reported a reset that is already past.
     record_hold(Utc::now() - Duration::seconds(1));
     assert_eq!(
@@ -267,7 +272,16 @@ pub(super) fn provider_wait_holds_on_a_live_host_usage_limit_until_it_clears() {
         requeue_after(&rt, &current, "provider: codex"),
         FinalRecoveryOutcome::Requeued
     );
-    assert_wait(&rt, &task, "provider: codex");
+    let item = assert_wait(&rt, &task, "provider: codex");
+    assert_eq!(
+        item["reason"],
+        "Final recovery waits for the codex provider hold or live usage limit to clear. The failure is outside this candidate."
+    );
+    let err = admission(&rt, &task.id).unwrap_err().to_string();
+    assert!(
+        err.contains("codex provider hold or live usage limit to clear"),
+        "unexpected admission refusal: {err}"
+    );
 
     // A limit on another provider does not hold the wait; this one is still live.
     reading(
@@ -277,7 +291,11 @@ pub(super) fn provider_wait_holds_on_a_live_host_usage_limit_until_it_clears() {
         Utc::now() + Duration::hours(2),
         Utc::now(),
     );
-    assert_wait(&rt, &task, "provider: codex");
+    let item = assert_wait(&rt, &task, "provider: codex");
+    assert_eq!(
+        item["reason"],
+        "Final recovery waits for the codex provider hold or live usage limit to clear. The failure is outside this candidate."
+    );
 
     // A fresh reading below the limit clears the hold.
     reading(
@@ -329,7 +347,11 @@ pub(super) fn provider_wait_releases_once_the_usage_limit_reset_has_passed() {
         requeue_after(&rt, &current, "provider: codex"),
         FinalRecoveryOutcome::Requeued
     );
-    assert_wait(&rt, &task, "provider: codex");
+    let item = assert_wait(&rt, &task, "provider: codex");
+    assert_eq!(
+        item["reason"],
+        "Final recovery waits for the codex provider hold or live usage limit to clear. The failure is outside this candidate."
+    );
 
     // The provider now reports a reset that is already past.
     reading(Utc::now() - Duration::seconds(1), Utc::now());

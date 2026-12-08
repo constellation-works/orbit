@@ -160,5 +160,7 @@ Host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds
 `final_recovery_wait` reports a backlog task held after final recovery. Its
 detail names the condition, why the task waits and when the wait expires.
 Admission resumes once the dependency is done, the base's required checks
-pass or the named provider hold expires. A standing wait contributes no
-decision request.
+pass, or for a `provider: <name>` wait, both any provider hold or outage has
+ended and no live gating usage limit holds that provider (a limit clears when
+its reset passes or a below-limit reading replaces it). A standing wait
+contributes no decision request.
