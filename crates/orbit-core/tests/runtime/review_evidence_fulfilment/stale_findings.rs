@@ -157,6 +157,7 @@ fn apply_findings_change(
                 orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![TaskHistoryEntry {
+                        actor: None,
                         at: Utc::now(),
                         by: "system".into(),
                         event: "review_replaced".into(),

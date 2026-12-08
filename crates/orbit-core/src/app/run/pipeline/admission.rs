@@ -136,8 +136,12 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         action_key,
         retry_key,
         reconciliation,
-        trigger,
+        mut trigger,
     } = submission;
+    rt.ensure_registered_record_workspace()?;
+    if admission.is_none() {
+        crate::app::run::stamp_run_starter(&mut trigger, || rt.local_record_actor());
+    }
     // The removed trusted-host admission key must never authorize a new
     // process. Refusing it here — on the single path every submission
     // surface funnels through — is what stops `orbit run job`, a resume,
@@ -255,6 +259,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 reuse_admission || replay_source_run_id.is_some(),
             );
             let submitted_at = Utc::now();
+            let jobs = rt.stores().jobs().with_submission_trigger(trigger.clone());
             let mut existing_automation_run = false;
             let mut seed_after_insert = false;
             let run = if let Some(admission) = admission {
@@ -279,11 +284,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                     }
                 }
             } else if let Some(key) = action_key {
-                match rt
-                    .stores()
-                    .jobs()
-                    .insert_automation_job_run(job_name, input.clone(), key)?
-                {
+                match jobs.insert_automation_job_run(job_name, input.clone(), key)? {
                     KeyedJobRunAdmission::Admitted(run) => *run,
                     KeyedJobRunAdmission::Existing(run) => {
                         existing_automation_run = true;
@@ -295,16 +296,13 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 // transaction, so concurrent submitters of one key — in any
                 // process — admit one run. A resolved retry spawns nothing: the
                 // original admission already delivered its worker.
-                match rt
-                    .stores()
-                    .jobs()
-                    .insert_keyed_job_run(&KeyedJobRunParams {
-                        job_id: job_name.to_string(),
-                        retry_key_field: retry_key.field.to_string(),
-                        scan_limit: retry_key.scan_limit,
-                        scheduled_at: submitted_at,
-                        input: input.clone(),
-                    })? {
+                match jobs.insert_keyed_job_run(&KeyedJobRunParams {
+                    job_id: job_name.to_string(),
+                    retry_key_field: retry_key.field.to_string(),
+                    scan_limit: retry_key.scan_limit,
+                    scheduled_at: submitted_at,
+                    input: input.clone(),
+                })? {
                     KeyedJobRunAdmission::Admitted(run) => {
                         seed_after_insert = true;
                         *run
@@ -336,14 +334,14 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 // `ResumeRunInFlight` in the same transaction that would have
                 // inserted, so concurrent resumes from any surface yield one run.
                 let run = match resume {
-                    Some(plan) => rt.stores().jobs().insert_resume_job_run(
+                    Some(plan) => jobs.insert_resume_job_run(
                         job_name,
                         plan.attempt,
                         submitted_at,
                         Some(input.clone()),
                         &plan.source.run_id,
                     )?,
-                    None => rt.stores().jobs().insert_job_run(
+                    None => jobs.insert_job_run(
                         job_name,
                         1,
                         submitted_at,
@@ -662,7 +660,9 @@ pub(crate) fn record_run_trigger(
     rt.stores()
         .jobs()
         .update_run_state(run_id, &mut |_, state| {
-            state.trigger = Some(trigger.clone());
+            if state.trigger.is_none() {
+                state.trigger = Some(trigger.clone());
+            }
             Ok(())
         })?;
     Ok(())

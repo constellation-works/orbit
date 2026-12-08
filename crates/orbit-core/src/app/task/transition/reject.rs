@@ -156,7 +156,7 @@ fn reject_task_recording(
                 rt.actor().kind,
                 canonical_agent.as_deref(),
                 canonical_model.as_deref(),
-                effective_label.as_str(),
+                actor.label.as_str(),
             );
             ensure_status_change_not_run_owned(rt, id, recovery)?;
         }

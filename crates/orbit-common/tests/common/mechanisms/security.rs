@@ -342,6 +342,8 @@ fn env_redaction_preserves_session_metadata_and_small_counters() {
         "XDG_SESSION_TYPE",
         "XDG_SESSION_CLASS",
         "DBUS_SESSION_BUS_ADDRESS",
+        "CLAUDE_CODE_SESSION_ID",
+        "ORBIT_SESSION_ID",
         "SESSION_MANAGER",
         "TERM_SESSION_ID",
     ] {

@@ -64,6 +64,7 @@ The 34 fields `RuntimeKernel` had before the carve. `context` was one field hold
 | `workspace_binding` | `Base` | the workspace binding |
 | `workspace_explicitly_selected` | `Base` | how the bound workspace was chosen |
 | `opened_registered_workspace` | `Base` | the bound workspace's registry identity |
+| `native_record_session` | `Base` | native CLI record attribution resolved by composition |
 | `composition_snapshot` | `Base` | data composition loaded at open; needs no store |
 | `_temp_dir` | `Base` | keeps an in-memory runtime's paths alive |
 | `write_free` | `Stored` | how the stores were opened |

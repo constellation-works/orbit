@@ -467,6 +467,7 @@ pub(super) fn preserve_completion_failure<H: RunLifecycle + ?Sized>(
         &task.id,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message: note,
@@ -567,6 +568,7 @@ pub(super) fn refuse_foreign_rebase<H: RunLifecycle + RuntimeHostProcessEnvironm
             status_event: Some(FOREIGN_REBASE_EVENT.to_string()),
             status_note: Some(note),
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message,

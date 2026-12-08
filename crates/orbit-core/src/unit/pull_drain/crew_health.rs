@@ -156,6 +156,7 @@ pub(crate) fn record_pool_crew_health(
                 &open_pool_crew_filter(&crew),
                 &|row| exclusion_reason_from_body(&row.record.body, &crew).as_deref() == Some(streak.reason.as_str()),
                 FrictionAddParams {
+                actor: Some(Box::new(runtime.automated_record_actor(Some(run_id)))),
                 model: "system".into(),
                 title: Some(format!("Pool crew `{crew}` excluded on every admission pass")),
                 body: format!("{}\nInspect `orbit run show {run_id}` and the managed launcher's environment; after repairing an env source, restart the service and start a new drain.\ndedupe-key: {key}\n", streak.describe(&crew)),

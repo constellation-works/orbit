@@ -137,6 +137,7 @@ fn try_keep_interrupted_review(
             task_id,
             TaskAutomationUpdate {
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".to_string(),
                     message: format!(

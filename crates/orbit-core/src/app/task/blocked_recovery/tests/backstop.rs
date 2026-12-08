@@ -382,6 +382,7 @@ fn activity_by_a_human_after_the_block_suppresses_recovery() {
         &automated,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "claude".to_string(),
                 message: "agent note".to_string(),

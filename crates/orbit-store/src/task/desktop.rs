@@ -141,6 +141,10 @@ impl TaskV2Store {
             let mut pending_comments: Vec<TaskCommentRowV2> = Vec::new();
             if let Some(v) = &p.comment {
                 pending_comments.push(TaskCommentRowV2 {
+                    actor: p
+                        .write_provenance
+                        .as_ref()
+                        .and_then(|write| write.actor.clone()),
                     schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                     comment_id: format!("C-{:04}", next_sequence(&b.comments, "C-")),
                     at: now,
@@ -153,6 +157,7 @@ impl TaskV2Store {
                 old_status == TaskStatus::Proposed && b.envelope.status == TaskStatus::Backlog;
             if approval {
                 let approval = TaskEventRowV2 {
+                    actor: None,
                     schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                     event_id: next_event_id(&b.events),
                     at: now,
@@ -175,6 +180,7 @@ impl TaskV2Store {
                 b.events.push(event);
             }
             let event = TaskEventRowV2 {
+                actor: None,
                 schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                 event_id: next_event_id(&b.events),
                 at: now,

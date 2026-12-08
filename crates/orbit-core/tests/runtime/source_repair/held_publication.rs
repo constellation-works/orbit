@@ -324,6 +324,7 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     let mut exhausted_history = history.clone();
     for i in 0..(PR_AUTO_FIX_BUDGET - 1) {
         exhausted_history.push(orbit_types::task::TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: orbit_types::workflow::PR_AUTO_FIX_ADMITTED_EVENT.into(),
@@ -490,6 +491,7 @@ fn held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_hea
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![orbit_types::task::TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: PR_AUTO_FIX_PUSHED_EVENT.into(),
@@ -663,6 +665,7 @@ fn spend_pr_auto_fix_budget(f: &Fixture) {
     use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET};
     let entries = (0..PR_AUTO_FIX_BUDGET)
         .map(|i| orbit_types::task::TaskHistoryEntry {
+            actor: None,
             at: Utc::now(),
             by: "system".into(),
             event: PR_AUTO_FIX_ADMITTED_EVENT.into(),

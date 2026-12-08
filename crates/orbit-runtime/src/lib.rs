@@ -94,6 +94,7 @@ pub use orbit_runtime::{
 };
 pub use run::Run;
 pub use run::engine;
+pub use run::record_actor;
 pub use run::recovery_decision;
 pub use run::run_input;
 pub use run::transport::{

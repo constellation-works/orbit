@@ -234,6 +234,8 @@ pub enum ConsensusResolutionSource {
 /// What an applied answer recorded on a [`DecisionRequest`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionResolution {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     /// Request the answer applies to. Redundant inside the request's own
     /// `resolution`, but a `decision_answered` entry carries only this
     /// record, so it names its request here: appended history entries do
@@ -441,6 +443,8 @@ pub struct PluginApply {
 /// expiry are derived on read, so they need no write.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Box<crate::identity::RecordActor>>,
     /// Opaque request id (`dr-<random>`); the token binds to it.
     pub id: String,
     /// The held task.
@@ -580,6 +584,7 @@ impl DecisionRequest {
                 .unwrap_or_default()
         };
         Self {
+            actor: None,
             id,
             task_id,
             gate,
@@ -762,7 +767,8 @@ impl DecisionRequest {
             return None;
         }
         let note = entry.note.as_deref()?;
-        let request: Self = serde_json::from_str(note).ok()?;
+        let mut request: Self = serde_json::from_str(note).ok()?;
+        request.actor.clone_from(&entry.actor);
         if let Some(operation_id) = entry.operation_id.as_deref()
             && operation_id != request.id
         {

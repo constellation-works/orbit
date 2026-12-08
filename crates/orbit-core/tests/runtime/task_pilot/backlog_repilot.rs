@@ -598,6 +598,7 @@ fn recorded_context_files_edit_reselects_only_the_receipt_it_names() {
             &workspace,
             &task,
             orbit_types::task::TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "human:fixture".into(),
                 event: event.into(),

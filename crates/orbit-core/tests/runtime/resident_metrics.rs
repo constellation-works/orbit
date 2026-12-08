@@ -754,6 +754,7 @@ fn append_comment(
             task_id,
             TaskAutomationUpdate {
                 append_comments: vec![TaskComment {
+                    actor: None,
                     at,
                     by: by.into(),
                     message: message.into(),
@@ -781,6 +782,7 @@ fn seed_cycle_grant(runtime: &OrbitRuntime, mandate_id: &str, at: DateTime<Utc>,
         runtime,
         mandate_id,
         vec![TaskHistoryEntry {
+            actor: None,
             at,
             by: "system".into(),
             event: "resident_cycle_granted".into(),
@@ -806,6 +808,7 @@ fn seed_stop(runtime: &OrbitRuntime, mandate_id: &str, at: DateTime<Utc>) {
         runtime,
         mandate_id,
         vec![TaskHistoryEntry {
+            actor: None,
             at,
             by: "human:daniel".into(),
             event: "resident_control".into(),
@@ -969,6 +972,7 @@ fn ended_mandate_bounds_active_days_by_its_end() {
             TaskAutomationUpdate {
                 status: Some(TaskStatus::Review),
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: now - Duration::days(6),
                     by: "system".into(),
                     event: "updated".into(),
@@ -1231,6 +1235,7 @@ fn seed_clock_stop(runtime: &OrbitRuntime, mandate_id: &str, at: DateTime<Utc>) 
         runtime,
         mandate_id,
         vec![TaskHistoryEntry {
+            actor: None,
             at,
             by: "system".into(),
             event: "resident_control".into(),

@@ -449,6 +449,7 @@ impl_test_host! {
                 .lock()
                 .expect("history")
                 .push(orbit_types::task::TaskHistoryEntry {
+                    actor: None,
                     at: chrono::Utc::now(),
                     by: "system".to_string(),
                     event: "status_changed".to_string(),
@@ -1082,6 +1083,7 @@ fn shipped_local_completion_hold_survives_mark_review() {
     // stale again: it must not resurface in the new review stint.
     let mut stale = history.clone();
     let transition = |from, to| orbit_types::task::TaskHistoryEntry {
+        actor: None,
         at: chrono::Utc::now(),
         by: "system".to_string(),
         event: "status_changed".to_string(),

@@ -431,6 +431,7 @@ fn maintained_document_edits_rebind_creation_intent_to_the_new_revision() {
             TaskHistoryUpdateParams {
                 actor: "operator".to_string(),
                 append_comments: vec![orbit_types::task::TaskComment {
+                    actor: None,
                     at: Utc::now(),
                     by: "operator".to_string(),
                     message: "Unrelated comment.".to_string(),
@@ -757,6 +758,7 @@ fn a_history_append_cannot_forge_a_grant() {
         TaskHistoryUpdateParams {
             actor: "agent".to_string(),
             append_history: vec![TaskHistoryEntry {
+                actor: None,
                 at: Utc::now(),
                 by: "agent".to_string(),
                 event: CONTEXT_CREATION_AUTHORIZED_EVENT.to_string(),

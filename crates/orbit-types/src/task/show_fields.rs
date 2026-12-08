@@ -55,6 +55,7 @@ define_task_show_projection_fields!(
     "context_files",
     "created_by",
     "created_by_model",
+    "actor",
     "planned_by",
     "implemented_by",
     "status",
@@ -413,14 +414,18 @@ pub fn task_artifact_manifest_json(files: &[ArtifactManifestFileV2]) -> Value {
         files
             .iter()
             .map(|file| {
-                json!({
+                let mut value = json!({
                     "path": file.path,
                     "media_type": file.media_type,
                     "size_bytes": file.size_bytes,
                     "sha256": file.sha256,
                     "created_by": file.created_by,
                     "created_at": file.created_at.to_rfc3339(),
-                })
+                });
+                if let Some(actor) = &file.actor {
+                    value["actor"] = json!(actor);
+                }
+                value
             })
             .collect(),
     )

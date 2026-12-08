@@ -178,10 +178,15 @@ pub(super) fn persist_pilot_audit(
         created_by: None,
     };
     artifact.validate_inline_size(task_id)?;
+    rt.ensure_registered_record_workspace()?;
+    let mut provenance = crate::app::task::current_task_write_provenance().unwrap_or_default();
+    if provenance.actor.is_none() {
+        provenance.actor = Some(Box::new(rt.automated_record_actor(None)));
+    }
     rt.stores().task_artifacts().upsert_task_artifacts(
         task_id,
         TaskArtifactUpdateParams {
-            write_provenance: None,
+            write_provenance: Some(provenance),
             origin: None,
             actor: super::PILOT_ACTOR.into(),
             owner_run_id: None,

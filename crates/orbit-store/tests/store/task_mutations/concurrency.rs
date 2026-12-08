@@ -48,6 +48,7 @@ fn parallel_updates_to_one_task_keep_every_appended_comment() {
                             TaskHistoryUpdateParams {
                                 actor: "codex:gpt-5.5".to_string(),
                                 append_comments: vec![TaskComment {
+                                    actor: None,
                                     at: Utc::now(),
                                     by: format!("writer-{writer}"),
                                     message: format!("writer {writer} comment {round}"),

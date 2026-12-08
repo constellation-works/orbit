@@ -279,6 +279,7 @@ impl AdmittedHandoffLanding<'_> {
                     )),
                     append_history: history,
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: resolution.answered_at,
                         by: actor.clone(),
                         message: comment,

@@ -117,18 +117,30 @@ impl OrbitToolHost for CoreOrbitToolHost {
         // The route carries the operation; a family operation is dispatched
         // as its family call, the only name the dispatcher accepts for it.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        crate::app::tool::exec(
-            &self.core,
-            crate::app::tool::Command::Run {
-                name: tool,
-                input,
-                agent: None,
-                model: None,
-                entry_point: crate::adapter::command::ToolEntryPoint::Cli,
-                session,
-            },
-        )?
-        .into_value()
+        let provenance = orbit_types::task::TaskWriteProvenance {
+            actor: Some(Box::new(self.core.runtime().session_record_actor(
+                &self.session_context,
+                self.task_scope.run_id.as_deref(),
+                self.task_scope.task_id.as_deref(),
+                None,
+                None,
+            ))),
+            ..Default::default()
+        };
+        crate::app::task::with_task_write_provenance(provenance, || {
+            crate::app::tool::exec(
+                &self.core,
+                crate::app::tool::Command::Run {
+                    name: tool,
+                    input,
+                    agent: None,
+                    model: None,
+                    entry_point: crate::adapter::command::ToolEntryPoint::Cli,
+                    session,
+                },
+            )?
+            .into_value()
+        })
     }
 
     fn record_unknown_input_fields(

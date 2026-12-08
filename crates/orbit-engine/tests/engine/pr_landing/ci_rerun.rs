@@ -149,6 +149,7 @@ impl_test_host! {
                 .entry(TASK_ID.into())
                 .or_default()
                 .push(TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: event.into(),

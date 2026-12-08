@@ -67,6 +67,28 @@ pub(crate) struct OpenedSelectorInputs {
     pub(crate) registry: WorkspaceRegistry,
 }
 
+/// Use one captured process environment for a workspace selector's Git lookups.
+struct CheckoutGit(Env);
+
+impl CheckoutGit {
+    fn for_selection() -> Self {
+        Self(orbit_core::app::host::composition_env())
+    }
+
+    /// The canonical Git common dir of `path`, or `None` when Git cannot say. A
+    /// Git that timed out is logged and, like any `None`, matches no checkout.
+    fn common_dir(&self, path: &Path) -> Option<PathBuf> {
+        let common = orbit_common::fs::git::git_common_dir(&self.0, path)
+            .inspect_err(|error| {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    tracing::warn!("cannot resolve the Git common dir: {error}");
+                }
+            })
+            .ok()?;
+        Some(canonical_path(&common))
+    }
+}
+
 type WorkerCell = OnceCell<Result<Option<WorkerInvocation>, OrbitError>>;
 
 /// The process's worker binding, read before any workspace opens, so the
@@ -312,6 +334,7 @@ pub(super) fn resolve_cli_workspace_path<'a>(
     repo_root: Option<&Path>,
     selector: &str,
 ) -> Result<CliWorkspaceTarget<'a>, OrbitError> {
+    let git = CheckoutGit::for_selection();
     let raw = Path::new(selector);
     let candidate = if raw.is_absolute() {
         raw.to_path_buf()
@@ -324,7 +347,7 @@ pub(super) fn resolve_cli_workspace_path<'a>(
         && canonical.is_dir()
     {
         if let Some(checkout) = find_checkout_for_canonical_path(registry, &canonical)
-            .or_else(|| find_checkout_for_git_common_dir(registry, &canonical))
+            .or_else(|| find_checkout_for_git_common_dir(registry, &canonical, &git))
         {
             let workspace =
                 workspace_registry::find_workspace_by_id(registry, &checkout.workspace_id)
@@ -354,6 +377,12 @@ pub(super) fn resolve_cli_workspace_path<'a>(
             forwarded_from: None,
         });
     }
+    if let Some(owner) = unregistered_record_owner(&git.0, registry, &candidate) {
+        return Err(OrbitError::WorkspaceError(format!(
+            "workspace path '{}' is unregistered; {owner}",
+            candidate.display()
+        )));
+    }
     Err(unsupported_cli_workspace(selector))
 }
 
@@ -380,11 +409,12 @@ pub(super) fn find_checkout_for_raw_path<'a>(
         .or_else(|| workspace_registry::find_checkout_by_path(registry, &normalized))
 }
 
-pub(super) fn find_checkout_for_git_common_dir<'a>(
+fn find_checkout_for_git_common_dir<'a>(
     registry: &'a WorkspaceRegistry,
     selected: &Path,
+    git: &CheckoutGit,
 ) -> Option<&'a WorkspaceCheckout> {
-    let selected_common = canonical_git_common_dir(selected)?;
+    let selected_common = git.common_dir(selected)?;
     let mut recorded = registry.checkouts.iter().filter(|checkout| {
         recorded_git_common_dir(checkout).is_some_and(|common| common == selected_common)
     });
@@ -394,7 +424,7 @@ pub(super) fn find_checkout_for_git_common_dir<'a>(
     // Recorded `.git` missed every checkout (for example a gitfile worktree
     // registered as the catalog checkout). Spawn only on that zero-hit path.
     let mut spawned = registry.checkouts.iter().filter(|checkout| {
-        canonical_git_common_dir(&checkout.repo_root)
+        git.common_dir(&checkout.repo_root)
             .is_some_and(|common| common == selected_common)
     });
     let first = spawned.next()?;
@@ -407,20 +437,6 @@ pub(super) fn find_checkout_for_git_common_dir<'a>(
 pub(super) fn recorded_git_common_dir(checkout: &WorkspaceCheckout) -> Option<PathBuf> {
     let git_dir = checkout.orbit_dir.parent()?.join(".git");
     git_dir.is_dir().then(|| canonical_path(&git_dir))
-}
-
-/// The canonical Git common dir of `path`, or `None` when Git cannot say. A
-/// Git that timed out is logged and, like any `None`, matches no checkout.
-pub(super) fn canonical_git_common_dir(path: &Path) -> Option<PathBuf> {
-    let common =
-        orbit_common::fs::git::git_common_dir(&orbit_core::app::host::composition_env(), path)
-            .inspect_err(|error| {
-                if matches!(error, OrbitError::ProcessTimeout { .. }) {
-                    tracing::warn!("cannot resolve the Git common dir: {error}");
-                }
-            })
-            .ok()?;
-    Some(canonical_path(&common))
 }
 
 /// Keep registered/shared state on the catalog checkout while choosing the
@@ -474,9 +490,10 @@ pub(super) fn linked_worktree_local_root(
     if canonical_path(&worktree) == canonical_path(&checkout.repo_root) {
         return None;
     }
-    let worktree_common = canonical_git_common_dir(&worktree)?;
-    let registered_common = recorded_git_common_dir(checkout)
-        .or_else(|| canonical_git_common_dir(&checkout.repo_root))?;
+    let git = CheckoutGit::for_selection();
+    let worktree_common = git.common_dir(&worktree)?;
+    let registered_common =
+        recorded_git_common_dir(checkout).or_else(|| git.common_dir(&checkout.repo_root))?;
     (worktree_common == registered_common).then(|| worktree.join(".orbit"))
 }
 
@@ -710,6 +727,37 @@ pub(super) fn registered_checkout_for_shared_root<'a>(
         .find(|(_, checkout)| canonical_path(&checkout.orbit_dir) == shared)
 }
 
+fn unregistered_record_owner(
+    env: &Env,
+    registry: &WorkspaceRegistry,
+    checkout: &Path,
+) -> Option<String> {
+    if registry.workspaces.is_empty() {
+        return None;
+    }
+    let origin =
+        orbit_common::fs::git::run_git(env, checkout, &["remote", "get-url", "origin"]).ok()?;
+    if !origin.success {
+        return None;
+    }
+    let origin = origin.stdout.trim();
+    let mut matches = registry
+        .workspaces
+        .iter()
+        .filter(|workspace| workspace.git_remote.as_deref() == Some(origin));
+    let owner = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(match &owner.owner_machine_id {
+        Some(machine) => format!(
+            "use registered owner workspace '{}' on '{machine}'",
+            owner.name
+        ),
+        None => format!("use registered owner workspace '{}'", owner.name),
+    })
+}
+
 /// Assemble registry-derived facts at the existing runtime composition
 /// boundary, from the machine-identity classification the caller already read.
 ///
@@ -733,6 +781,10 @@ pub(super) fn attach_registry_context(
         // not read `workspaces.json` again after the binding is settled.
         let opened = workspace_registry::find_workspace_by_path(registry, runtime.repo_root())
             .map(|workspace| (workspace.id.clone(), workspace.name.clone()));
+        if opened.is_none() {
+            let owner = unregistered_record_owner(runtime.env(), registry, runtime.repo_root());
+            runtime = runtime.with_unregistered_write_owner(owner);
+        }
         runtime = runtime.with_opened_registered_workspace(opened);
         runtime = runtime.with_composition_snapshot(Arc::new(OpenedSelectorInputs {
             identity: identity.clone(),

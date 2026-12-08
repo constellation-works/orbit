@@ -49,12 +49,13 @@ pub(crate) fn seed_v2_pipeline_run(
     run: &JobRun,
     input: &Value,
     resume: Option<&ResumePlan>,
-    trigger: JobRunTrigger,
+    mut trigger: JobRunTrigger,
 ) -> Result<(), OrbitError> {
     let mut initial_state = match resume.and_then(|plan| plan.resume_state.as_ref()) {
         Some(source_state) => super::seeded_resume_state(source_state, run),
         None => PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone()),
     };
+    crate::app::run::stamp_run_starter(&mut trigger, || rt.local_record_actor());
     initial_state.trigger = Some(trigger);
     // [ORB-11283] A queued drain can carry an operator stop (or worker
     // ceiling, or window extension) written before the worker seeded this

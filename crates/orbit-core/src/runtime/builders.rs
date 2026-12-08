@@ -112,6 +112,14 @@ impl OrbitRuntime {
         Self::from_kernel(self.kernel.with_actor(actor))
     }
 
+    pub(crate) fn with_native_record_session(
+        self,
+        session_id: String,
+        metadata: orbit_types::tool::AgentSessionMetadata,
+    ) -> Self {
+        Self::from_kernel(self.kernel.with_native_record_session(session_id, metadata))
+    }
+
     pub fn with_automation_machine_identity(self, machine_id: Option<String>) -> Self {
         Self::from_kernel(self.kernel.with_automation_machine_identity(machine_id))
     }
@@ -144,6 +152,10 @@ impl OrbitRuntime {
 
     pub fn with_opened_registered_workspace(self, identity: Option<(String, String)>) -> Self {
         Self::from_kernel(self.kernel.with_opened_registered_workspace(identity))
+    }
+
+    pub(crate) fn with_unregistered_write_owner(self, owner: Option<String>) -> Self {
+        Self::from_kernel(self.kernel.with_unregistered_write_owner(owner))
     }
 
     pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {

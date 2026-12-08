@@ -291,6 +291,7 @@ impl ResidentRead<'_> {
                     if let Some(by) = fields.get_mut("by") {
                         *by = json!(HIDDEN);
                     }
+                    fields.remove("actor");
                 }
                 fields
                     .values_mut()
@@ -325,6 +326,9 @@ impl ResidentRead<'_> {
             shown["content"] = json!(content);
         } else {
             shown["content_base64"] = json!(STANDARD.encode(content));
+        }
+        if let Some(fields) = shown.as_object_mut() {
+            fields.remove("actor");
         }
         if let Some(created_by) = shown.get_mut("created_by") {
             *created_by = json!(HIDDEN);
@@ -430,7 +434,8 @@ fn parse_json_text(value: &Value) -> Option<Value> {
 fn identity_field(field: &str) -> bool {
     matches!(
         field,
-        "crew"
+        "actor"
+            | "crew"
             | "model"
             | "provider"
             | "effort"

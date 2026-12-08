@@ -1,5 +1,6 @@
 // Orbit dashboard task history timeline.
 
+import { recordActorDetails, recordActorName } from './record-actor.js';
 import { el, statusPill, isHttpUrl, copyWithFeedback, formatClock, formatDate, formatDateTime, formatDayHeading, makeDisclosure, onClockZoneChange } from './common.js';
 import * as taskShared from './task-shared.js';
 
@@ -206,6 +207,8 @@ function describeHistoryEntry(entry, parsed, data) {
 }
 
 function historyProvenanceText(entry) {
+  const actor = recordActorDetails(entry.actor);
+  if (actor) return actor;
   const surface = typeof entry.surface === "string" ? entry.surface.trim() : "";
   const caller = typeof entry.caller === "string" ? entry.caller.trim() : "";
   if (surface && caller) return `${surface} · ${caller}`;
@@ -220,6 +223,7 @@ function groupHistoryEntries(entries) {
     const group = groups[groups.length - 1];
     const last = group && group.items[group.items.length - 1];
     const same = last
+      && !last.entry.actor && !item.entry.actor
       && last.entry.event === item.entry.event
       && last.entry.from_status === item.entry.from_status
       && last.entry.to_status === item.entry.to_status
@@ -287,7 +291,7 @@ function buildHistoryRow(task, group, expandedKeys) {
   const category = HISTORY_CATEGORIES.find((candidate) => candidate.key === group.category);
 
   const sentence = el("span", { class: "history-sentence" }, [
-    el("span", { class: "actor", text: entry.by || "?" }),
+    el("span", { class: "actor", text: recordActorName(entry.actor, entry.by || "?") }),
     historyText(described.fallback ? ": " : " "),
   ]);
   for (const part of described.parts) sentence.appendChild(typeof part === "string" ? historyText(part) : part);
@@ -304,7 +308,7 @@ function buildHistoryRow(task, group, expandedKeys) {
   const provenance = historyProvenanceText(entry);
   if (provenance) {
     body.appendChild(el("span", {
-      class: "badge mono history-provenance",
+      class: entry.actor ? "history-provenance" : "badge mono history-provenance",
       "data-tone": "muted",
       text: provenance,
     }));

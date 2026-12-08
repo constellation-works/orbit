@@ -285,6 +285,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
         .add_or_reuse_with_key(
             &key_a,
             FrictionAddParams {
+                actor: None,
                 model: "system".to_string(),
                 title: Some("Duplicate".to_string()),
                 body: "Different body with no marker".to_string(),
@@ -321,6 +322,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
         .add_or_reuse_with_key(
             &key_a,
             FrictionAddParams {
+                actor: None,
                 model: "system".to_string(),
                 title: Some("Other workspace".to_string()),
                 body: "Independent workspace record".to_string(),
@@ -415,6 +417,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
             .add_or_reuse_with_key(
                 &key_a,
                 FrictionAddParams {
+                    actor: None,
                     model: "system".to_string(),
                     title: Some("Retry in target".to_string()),
                     body: "Should reuse re-homed copy".to_string(),
@@ -441,6 +444,7 @@ fn retries_and_sibling_consumers_reuse_one_divergence_record() {
             .add_or_reuse(
                 invalid,
                 FrictionAddParams {
+                    actor: None,
                     model: "system".to_string(),
                     title: Some("Invalid".to_string()),
                     body: "Should never be persisted".to_string(),

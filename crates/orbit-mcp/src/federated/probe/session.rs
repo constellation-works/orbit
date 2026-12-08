@@ -81,6 +81,7 @@ pub(super) struct HandshakeProvenance<'a> {
     pub(super) origin_session_id: Option<&'a str>,
     pub(super) origin_client_name: Option<&'a str>,
     pub(super) self_reported_actor: Option<&'a str>,
+    pub(super) agent_session: Option<&'a orbit_types::tool::AgentSessionMetadata>,
     pub(super) write_surface: Option<orbit_types::task::TaskWriteSurface>,
     pub(super) write_caller: Option<&'a str>,
 }
@@ -485,6 +486,18 @@ impl DestinationSession {
             .filter(|value| !value.is_empty())
         {
             orbit_meta.insert("actor".to_string(), json!(actor));
+        }
+        if let Some(agent) = provenance.agent_session {
+            for (key, value) in [
+                ("formation_room", &agent.formation_room),
+                ("seat", &agent.seat),
+                ("provider", &agent.provider),
+                ("model", &agent.model),
+            ] {
+                if let Some(value) = value {
+                    orbit_meta.insert(key.into(), json!(value));
+                }
+            }
         }
         if let Some(surface) = provenance.write_surface {
             orbit_meta.insert("write_surface".to_string(), json!(surface));

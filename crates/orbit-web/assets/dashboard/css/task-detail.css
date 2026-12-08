@@ -883,6 +883,10 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.artifact-row > .value {
+  display: block;
+  color: var(--fg-soft);
+}
 .artifacts-list { display: grid; align-content: start; gap: 0; min-width: 0; }
 .artifacts-toolbar {
   display: flex;
@@ -1639,6 +1643,15 @@ input.field-editor-input {
 }
 .comment-by { color: var(--fg); font-size: var(--text-sm); font-weight: 600; }
 .comment-by.agent { color: var(--accent-hover); }
+.comment-attribution,
+.record-actor-detail,
+.history-provenance:not(.badge) {
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.record-actor-detail { display: block; }
+.comment-attribution { flex-basis: 100%; }
 .comment-at,
 .comment-age,
 .comment-size {

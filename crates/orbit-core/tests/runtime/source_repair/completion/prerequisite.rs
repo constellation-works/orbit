@@ -245,6 +245,7 @@ pub(crate) fn prerequisite_read_after_mutation_provenance_never_resumes() {
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: orbit_types::workflow::PR_COMPLETION_MUTATION_STARTED_EVENT.into(),

@@ -446,6 +446,7 @@ fn record_pr_auto_fix_attempt(f: &Fixture) {
             &f.task,
             TaskAutomationUpdate {
                 append_history: vec![TaskHistoryEntry {
+                    actor: None,
                     at: Utc::now(),
                     by: "system".into(),
                     event: PR_AUTO_FIX_ADMITTED_EVENT.into(),

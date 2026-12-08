@@ -1,5 +1,6 @@
 //! Actor, workspace ownership, and composition identity on [`RuntimeKernel`].
 
+use orbit_types::tool::AgentSessionMetadata;
 use std::any::Any;
 use std::sync::Arc;
 
@@ -12,12 +13,28 @@ impl RuntimeKernel {
         self
     }
 
+    /// Attach the native CLI's session identifier and record attribution.
+    pub fn with_native_record_session(
+        mut self,
+        session_id: String,
+        metadata: AgentSessionMetadata,
+    ) -> Self {
+        self.base_mut().native_record_session = Some(Arc::new((session_id, metadata)));
+        self
+    }
+
     /// Attach data composition already loaded for this open.
     ///
     /// The kernel stores the snapshot and never reads it. Callers downcast to
     /// the concrete type they put in.
     pub fn with_composition_snapshot(mut self, snapshot: Arc<dyn Any + Send + Sync>) -> Self {
         self.base_mut().composition_snapshot = Some(snapshot);
+        self
+    }
+
+    /// Capture the registry's owner hint for a checkout that has no binding.
+    pub fn with_unregistered_write_owner(mut self, owner: Option<String>) -> Self {
+        self.base_mut().unregistered_write_owner = owner;
         self
     }
 
@@ -69,6 +86,23 @@ impl RuntimeKernel {
                     .as_ref()
                     .map(|(id, name)| (id.as_str(), name.as_str()))
             })
+    }
+
+    /// Ensure a record write in a registry-aware process uses a bound workspace.
+    pub fn ensure_registered_record_workspace(&self) -> Result<(), orbit_common::OrbitError> {
+        if self.workspace_runtime_binding().is_some()
+            || self.opened_registered_workspace() != Some(None)
+        {
+            return Ok(());
+        }
+
+        let route = self.base().unregistered_write_owner.as_deref().unwrap_or(
+            "select its registered owner with --workspace, or register the owning checkout first",
+        );
+        Err(orbit_common::OrbitError::WorkspaceError(format!(
+            "record writes require a registered workspace; {} is unregistered; {route}",
+            self.paths().repo_root.display()
+        )))
     }
 
     /// The forwarding warning when this runtime was opened from a retired

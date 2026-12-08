@@ -172,9 +172,10 @@ pub fn decision_requests_from_history(
             let Some(note) = entry.note.as_deref() else {
                 continue;
             };
-            let Ok(resolution) = serde_json::from_str::<DecisionResolution>(note) else {
+            let Ok(mut resolution) = serde_json::from_str::<DecisionResolution>(note) else {
                 continue;
             };
+            resolution.actor.clone_from(&entry.actor);
             let request_id = if resolution.request_id.is_empty() {
                 let Some(operation_id) = entry.operation_id.clone() else {
                     continue;
@@ -448,6 +449,7 @@ pub fn decision_requests_from_history(
                 Some(incumbent) => {
                     request.state = DecisionRequestState::Answered;
                     request.resolution = Some(DecisionResolution {
+                        actor: None,
                         request_id: request.id.clone(),
                         answer_id: incumbent,
                         answered_by: CONSENSUS_PEER_ACTOR.to_string(),

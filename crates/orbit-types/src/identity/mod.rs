@@ -11,6 +11,7 @@ mod error;
 mod human_crew;
 mod id;
 mod machine;
+mod provenance;
 mod workspace;
 
 pub use actor::{
@@ -41,6 +42,7 @@ pub use machine::{
     REGISTRY_IDENTIFIER_MAX_BYTES, validate_machine_id, validate_machine_name,
     validate_new_task_prefix, validate_registry_identifier, validate_stored_task_prefix,
 };
+pub use provenance::{RecordActor, RecordActorKind};
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,
     validate_workspace_partition_id,

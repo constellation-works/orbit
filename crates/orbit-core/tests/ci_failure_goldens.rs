@@ -2119,6 +2119,7 @@ fn commit_chain(repo: &Path, count: usize) -> Vec<String> {
 fn record_owner_landing(rt: &OrbitRuntime, task_id: &str, landed: &str) {
     let note = json!({ "delivery": {"pr_number": 7392, "merged_at": "2026-11-01T01:20:00Z", "head_sha": sha('a'), "merge_commit": landed}, "pull_request": 7392, "candidate": sha('b') }).to_string();
     let entry = TaskHistoryEntry {
+        actor: None,
         at: chrono::Utc::now(),
         by: "owner-landing".into(),
         event: "landing_completed".into(),

@@ -4,6 +4,7 @@
 // tags; the metadata card and the body use the task detail's classes; Resolve
 // sits in the sticky action footer.
 
+import { recordActorValue } from './record-actor.js';
 import {
   captureWorkspaceVisit, el, formatDateTime, makeCopyButton, patchJson, postJson, syncNodes, workspaceDisplayName,
 } from './common.js';
@@ -190,7 +191,8 @@ function buildMetaCard(friction, ctx) {
   if (friction.canonical_id && friction.id && friction.id !== friction.canonical_id) {
     rows.push(row("legacy-id", "Legacy ID", el("span", { class: "value mono", text: friction.id })));
   }
-  if (friction.model) rows.push(row("model", "Model", textValue(friction.model)));
+  if (friction.actor) rows.push(row("reporter", "Reported by", recordActorValue(friction.actor)));
+  else if (friction.model) rows.push(row("model", "Model", textValue(friction.model)));
   rows.push(row("reported", "Reported", textValue(formatDateTime(friction.created_at))));
   if (friction.resolved_at) rows.push(row("resolved", "Resolved", textValue(formatDateTime(friction.resolved_at))));
   if (friction.during_task) {

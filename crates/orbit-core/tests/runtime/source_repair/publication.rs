@@ -1102,6 +1102,7 @@ fn publication_history_refuses_unreadable_reservations_without_note_fallback() {
                 &p.f.task,
                 orbit_engine::TaskAutomationUpdate {
                     append_history: vec![TaskHistoryEntry {
+                        actor: None,
                         at: chrono::Utc::now(),
                         by: "system".into(),
                         event: "source_repair_publication_observed".into(),

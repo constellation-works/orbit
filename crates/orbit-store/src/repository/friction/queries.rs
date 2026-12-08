@@ -23,7 +23,7 @@ use crate::driver::sqlite::host::connection::{UNICODE_LOWER_SQL, unicode_lower};
 /// Columns every record read selects, in decode order.
 const RECORD_COLUMNS: &str = "r.friction_id, r.title, r.model, r.status, \
      r.created_at, r.resolved_at, r.during_task, r.resolved_by_task, r.tags_json, \
-     r.body, r.legacy_path, r.rehome_to, r.applicable_workspace_ids";
+     r.body, r.legacy_path, r.rehome_to, r.applicable_workspace_ids, r.actor_json";
 
 pub(super) const IDENTITY_JOIN: &str = "LEFT JOIN friction_identity i \
     ON i.workspace_id = r.workspace_id AND i.friction_id = r.friction_id";
@@ -211,8 +211,8 @@ fn list_page(
     let mut statement = conn.prepare_cached(&sql).map_err(sqlite_store_error)?;
     let rows = statement
         .query_map(rusqlite::params_from_iter(params.iter()), |row| {
-            let workspace_id = row.get(13)?;
-            let canonical_id = row.get(14)?;
+            let workspace_id = row.get(14)?;
+            let canonical_id = row.get(15)?;
             Ok(decode_record(row).map(|stored| IdentifiedFriction {
                 stored,
                 workspace_id,
@@ -367,8 +367,13 @@ fn decode_record(row: &Row<'_>) -> Result<StoredFrictionRecord, OrbitError> {
     let applicable_workspace_ids = serde_json::from_str(&get_text(12)?).map_err(|error| {
         OrbitError::Store(format!("friction record {id} applicability: {error}"))
     })?;
+    let actor = get_optional(13)?
+        .map(|value| serde_json::from_str(&value))
+        .transpose()
+        .map_err(|error| OrbitError::Store(format!("friction record {id} actor: {error}")))?;
     Ok(StoredFrictionRecord {
         record: FrictionRecord {
+            actor,
             id,
             title: get_optional(1)?,
             model: get_text(2)?,

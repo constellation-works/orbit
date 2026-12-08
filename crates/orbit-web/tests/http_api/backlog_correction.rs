@@ -121,6 +121,7 @@ fn failed_attempt(fixture: &Fixture, at: DateTime<Utc>) {
     let mut from = TaskStatus::Backlog;
     for (index, (when, to)) in steps.iter().enumerate() {
         rows.push(TaskEventRowV2 {
+            actor: None,
             event_id: format!("{}-{index}", created.event_id),
             at: *when,
             event_type: "status_changed".into(),

@@ -104,6 +104,7 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
         orbit_store::contract::TaskHistoryUpdateParams {
             actor: "task-pilot".into(),
             append_comments: vec![orbit_types::task::TaskComment {
+                actor: None,
                 at,
                 by: "task-pilot".into(),
                 message: "operation_id=fixture-pilot\n{\"assessment\":{}}".into(),

@@ -76,6 +76,7 @@ fn comment_at(fixture: &Fixture, task_id: &str, at: DateTime<Utc>, message: &str
         .lines()
         .count();
     let row = TaskCommentRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         comment_id: format!("CM-{:04}", rows + 1),
         at,
@@ -232,6 +233,7 @@ fn filed_finding(fixture: &Fixture, filer: &str, verdict: &str, severity: Option
     let events = bundle_dir(fixture, &id).join(orbit_types::task::TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&events).unwrap().lines().count();
     let row = orbit_types::task::TaskEventRowV2 {
+        actor: None,
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
         event_id: format!("EV-{:04}", rows + 1),
         at: now,

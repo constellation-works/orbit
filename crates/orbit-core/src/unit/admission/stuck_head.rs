@@ -128,6 +128,7 @@ fn file(
     let stored = frictions.add_or_reuse_with_key(
         &key,
         FrictionAddParams {
+            actor: Some(Box::new(runtime.automated_record_actor(Some(run_id)))),
             model: "system".to_string(),
             title: Some(format!(
                 "Gap-fit queue head {named} is stuck: {} {:.0}% at +{}m has not improved",

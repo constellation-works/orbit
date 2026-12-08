@@ -45,6 +45,7 @@ fn add_open_friction(runtime: &OrbitRuntime) -> String {
     let store = orbit_core::runtime::stored::friction::store_for(runtime).unwrap();
     store
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Open friction".into()),
             body: "Open friction body".into(),
@@ -545,6 +546,7 @@ fn friction_untriaged_lists_only_open() {
     use orbit_store::contract::FrictionAddParams;
     let open = store
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Open friction".into()),
             body: "Open friction body".into(),
@@ -557,6 +559,7 @@ fn friction_untriaged_lists_only_open() {
         .unwrap();
     store
         .add(FrictionAddParams {
+            actor: None,
             model: "test".into(),
             title: Some("Triaged friction".into()),
             body: "Triaged body".into(),

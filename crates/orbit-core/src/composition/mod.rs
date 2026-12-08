@@ -3,6 +3,7 @@
 mod core;
 
 mod opening;
+mod record_session;
 mod runtime;
 mod services;
 mod store;
@@ -11,6 +12,7 @@ pub use self::core::{
     Core, core_for_command, core_for_request, core_for_service, core_for_session,
 };
 pub use self::opening::Opening;
+pub use self::record_session::stamp_native_record_session;
 pub use self::runtime::{pin_executable_generation, pin_executable_generation_as};
 pub use self::services::host_resource_monitor;
 pub use self::store::store_opener;

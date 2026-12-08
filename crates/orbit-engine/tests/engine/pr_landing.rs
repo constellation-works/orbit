@@ -5477,6 +5477,7 @@ fn a_failed_review_revalidation_rejects_and_preserves_both_commits(sandbox: &Pat
         "the typed event and its escalation comment count once"
     );
     let legacy = TaskComment {
+        actor: None,
         at: comment.at,
         by: "system".to_string(),
         message: concat!(

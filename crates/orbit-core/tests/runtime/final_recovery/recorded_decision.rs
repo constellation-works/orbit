@@ -77,6 +77,7 @@ fn system_comment(fixture: &Fixture, task: &str, message: String) {
         task,
         TaskAutomationUpdate {
             append_comments: vec![TaskComment {
+                actor: None,
                 at: Utc::now(),
                 by: "system".to_string(),
                 message,
@@ -133,6 +134,7 @@ fn untrusted_legacy_outcomes_do_not_suppress_a_fresh_decision() {
                 &task,
                 TaskAutomationUpdate {
                     append_comments: vec![TaskComment {
+                        actor: None,
                         at: Utc::now(),
                         by: author.to_string(),
                         message: format!(

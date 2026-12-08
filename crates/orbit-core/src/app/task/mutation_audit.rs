@@ -58,12 +58,9 @@ pub fn resolve_task_mutation_audit_role(
     let (canonical_agent, canonical_model) = rt
         .try_canonical_agent_model_identity(agent, model)
         .unwrap_or((None, None));
-    crate::app::task::effective_actor_label(
-        &rt.actor().label,
-        canonical_agent.as_deref(),
-        canonical_model.as_deref(),
-    )
-    .unwrap_or_else(|_| rt.actor().audit_role().to_string())
+    rt.actor()
+        .resolve_write_label(canonical_agent.as_deref(), canonical_model.as_deref())
+        .unwrap_or_else(|_| rt.actor().audit_role().to_string())
 }
 
 /// Persist one owner-side `task.mutation` audit row. An audit-store failure
@@ -175,14 +172,19 @@ pub fn record_task_mutation_audit(rt: &OrbitRuntime, event: TaskMutationAudit<'_
     }
 }
 
-/// Run `operation` with `provenance` active on the current thread so every
-/// human-attributed task history event persisted inside `operation` stamps
-/// `surface` and `caller`.
+/// Scope attribution to this synchronous operation and any writes it makes.
+/// A nested surface may supply its own caller label while keeping the actor
+/// attested by the outer dispatch.
 pub fn with_task_write_provenance<T>(
-    provenance: TaskWriteProvenance,
+    mut provenance: TaskWriteProvenance,
     operation: impl FnOnce() -> T,
 ) -> T {
-    let previous = CURRENT_TASK_WRITE_PROVENANCE.with(|slot| slot.replace(Some(provenance)));
+    let previous = CURRENT_TASK_WRITE_PROVENANCE.with(|slot| {
+        if provenance.actor.is_none() {
+            provenance.actor = slot.borrow().as_ref().and_then(|outer| outer.actor.clone());
+        }
+        slot.replace(Some(provenance))
+    });
     let _guard = TaskWriteProvenanceGuard { previous };
     operation()
 }

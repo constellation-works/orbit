@@ -154,6 +154,47 @@ Orbit currently carries identity through related fields rather than one universa
 - Task records carry `created_by`, `planned_by`, `implemented_by`, `agent`, and `model`.
 - Invocation metrics record agent family and configured runtime model beside job run and activity ids.
 
+### Record authors and run starters
+
+New task creation and update events, comments, decision requests and answers,
+friction reports, and artifact manifests carry a structured `actor` when Orbit
+records the write. The task detail projects its creation actor from the
+creation event. Decision details project the raise and answer from their
+respective history entries. A top-level run records its starter on
+`trigger.actor` in the admission transaction. A routine starter names the
+routine. A human starter names the process actor. A session or job starter
+carries the same attribution used on record writes.
+
+An agent write can carry `session_id`, `formation_room`, `seat`, `crew`,
+`provider` and the exact `model` when available. A managed activity uses its
+bound `job_run_id` and the `task_id` it is executing. The task a write targets can
+differ from the task the activity serves. Managed activity metadata and the
+run's persisted crew identify the executor. The metadata has no authorization
+effect.
+
+Composition recognizes native Claude Code, Codex and Antigravity conversation
+IDs. At native CLI startup or MCP stdio session setup, composition reads the
+local Formation session's room pointer and checks its seat in the room once.
+It supplies the result as metadata for the lifetime of that invocation or
+connection. If the lookup is unavailable, the room and seat stay unset.
+An MCP client can send `formation_room`, `seat`, `provider` and `model` in
+`initialize.params._meta.orbit`. Orbit forwards the session's attribution
+metadata and originating session ID to the accepting workspace. A CLI command
+routed over SSH also resolves its metadata on the launching host. When the transport
+provides only a known client name, Orbit can record its provider and session
+ID while omitting the unavailable model and seat. An unidentified MCP client
+has an unknown actor with its session ID. Authentication continues to govern
+permissions separately from attribution.
+
+Workspace writes require a registered checkout or a resolved owner route.
+When an unregistered path has the same Git origin as a unique registered
+workspace, the refusal names that workspace and its owner machine if known.
+
+Older records retain their stored labels and omit `actor` when they have no
+structured attribution. Task, decision, friction and run details show the
+recorded identity in JSON and in the dashboard. The human-readable CLI
+outputs include the same attribution.
+
 Task attribution remains automatic by default: non-empty plan writes stamp `planned_by`, and transitions into `review` or `done` stamp `implemented_by`. After [T20260427-47], `orbit.task.update` and direct `orbit task update` can explicitly set or clear those fields; explicit values win within the same update.
 
 `orbit.task.update` also accepts `note` on every legal status change. The note is stored on that transition's history entry as its `status_note`; it is not a general discussion field. A write with `note` but no actual status change is rejected and directs the caller to `comment`, which remains the append-only free-form discussion surface. Guarded approval and pickup transitions retain their specialized behavior while sharing the same history annotation contract.

@@ -137,6 +137,12 @@ fn task_record_json_with_pilot(
         status_by_id,
         crate::app::port::TaskAutomation(rt).task_pilot_state(),
     );
+    if let Some(actor) = creation_actor(&row.history) {
+        object.insert(
+            "actor".into(),
+            serde_json::to_value(actor).map_err(serialize_error("actor"))?,
+        );
+    }
     if let Some(at) = orbit_types::task::task_started_at(&row.history) {
         object.insert("started_at".into(), serde_json::json!(at));
     }
@@ -296,6 +302,17 @@ pub(crate) fn task_show_field_json_with_row(
     status_by_id: Option<&BTreeMap<String, TaskStatus>>,
 ) -> Result<Value, OrbitError> {
     match field {
+        "actor" => {
+            let history;
+            let events = match row {
+                Some(row) => &row.history,
+                None => {
+                    history = task::get_task_history(runtime, &task.id)?;
+                    &history
+                }
+            };
+            serde_json::to_value(creation_actor(events)).map_err(serialize_error("actor"))
+        }
         "readiness" => Ok(orbit_types::task::task_readiness_json(
             task,
             crate::app::port::TaskAutomation(runtime).task_pilot_state(),
@@ -536,4 +553,14 @@ fn task_is_done(
         .and_then(|index| index.get(id).copied())
         .map(|status| status == TaskStatus::Done)
         .unwrap_or_else(|| task::warning_prerequisite_is_done(runtime, id))
+}
+
+fn creation_actor(
+    history: &[orbit_types::task::TaskHistoryEntry],
+) -> Option<&orbit_types::identity::RecordActor> {
+    history
+        .iter()
+        .find(|event| event.event == "created")?
+        .actor
+        .as_deref()
 }

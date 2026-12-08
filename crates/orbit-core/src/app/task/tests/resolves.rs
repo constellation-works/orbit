@@ -38,6 +38,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     let add = |status| {
         frictions
             .add(FrictionAddParams {
+                actor: None,
                 model: "codex".to_string(),
                 title: None,
                 body: "Original report".to_string(),

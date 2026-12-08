@@ -101,6 +101,7 @@ pub(crate) fn auto_answer_from_precedent(
     )?;
     let now = chrono::Utc::now();
     let resolution = DecisionResolution {
+        actor: None,
         request_id: request.id.clone(),
         answer_id: rule.answer.clone(),
         answered_by: PRECEDENT_ACTOR.to_string(),
