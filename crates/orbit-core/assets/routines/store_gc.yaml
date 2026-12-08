@@ -7,7 +7,9 @@ name: __ORBIT_ROUTINE_NAME__
 description: >
   Daily retention of this workspace's audit rows, unregistered workspace ids'
   audit rows and run state, unreferenced audit blobs and old terminal runs'
-  pipeline state, under retention.audit_days and retention.runs_days.
+  pipeline state, under retention.audit_days and retention.runs_days, and of
+  stored backlog forecasts older than 90 days (each workspace keeps its
+  newest 60), whatever retention.runs_days says.
 enabled: false
 trigger:
   cron: "17 4 * * *"

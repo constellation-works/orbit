@@ -123,7 +123,11 @@ keeping their run and step rows, and prunes the per-minute run and host resource
 against it (`admission_forecasts`) older than 30 days, except rows kept at any age by
 count: the newest 200 deliveries per
 workspace, work class and complexity, the newest 10,000 forecasts, and host minutes
-from the oldest kept forecast onward. `orbit gc journal --confirm` deletes
+from the oldest kept forecast onward. The same pass prunes stored backlog forecasts
+(`backlog_forecasts`, not `admission_forecasts`) older than a fixed 90 days, whatever
+`retention.runs_days` is, except each workspace's newest 60 rows, kept at any age; it
+covers this workspace and unregistered ids, so the `store_gc` routine deletes them too.
+`orbit gc journal --confirm` deletes
 applied rows of the task commit journal (`task_commit_journal`) older than
 14 days, for this workspace and unregistered ids. Recovery
 replays only prepared and committed rows, so those, aborted rows and each task's newest
