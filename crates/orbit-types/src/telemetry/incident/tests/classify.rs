@@ -47,6 +47,83 @@ fn auto_fix_stops_are_expected_but_genuine_pr_complete_failures_stay_unexpected(
 }
 
 #[test]
+fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_unexpected() {
+    // [ORB-33592] An admitted check repair that ran recovery without repairing
+    // the head holds the run (`delivery_repair_dispatched`); the audit row
+    // keeps the refusal text, not the typed code.
+    let check_repair_hold = "execution failed: deterministic action pr_complete refused: \
+                             admitted check repair ran step_failure_recovery and it did not \
+                             repair the head; the run holds. The admission remains recorded \
+                             and spends one repair attempt. Inspect the recovery attempt.";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(check_repair_hold),
+        ),
+        FailureClass::Expected,
+        "an unrepaired admitted check repair is a documented hold even when its audit row has failure status"
+    );
+
+    // [ORB-33592] A resumed published delivery whose context locks stayed held
+    // past its wait holds the run (`footprint_unavailable`) for a later
+    // admission; the audit row keeps the message prefix, not the typed code.
+    let footprint_hold = "execution failed: footprint_unavailable: `task_pr_pipeline` may \
+                          edit the resumed published delivery only once its context locks \
+                          are free, and after 3600s they are still held: foo held by ORB-1";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(footprint_hold),
+        ),
+        FailureClass::Expected,
+        "a footprint wait that expired while locks were held is a documented hold even when its audit row has failure status"
+    );
+
+    // Forge-read gaps stay unexpected by ORB-30063, even as a `pr_complete`
+    // refusal on the same surface.
+    let forge_gap = "execution failed: deterministic action pr_complete refused: \
+                     delivery_forge_observation_unavailable: pull request #42 has no \
+                     workflow run and no run of any required check: TLS handshake timeout";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(forge_gap),
+        ),
+        FailureClass::Unexpected,
+        "a forge-observation gap is not a documented hold"
+    );
+
+    let unrelated_pr_complete = "execution failed: deterministic action pr_complete failed: \
+                                 database unavailable";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(unrelated_pr_complete),
+        ),
+        FailureClass::Unexpected,
+        "a pr_complete failure without a hold shape must remain unexpected"
+    );
+
+    // A failure that merely quotes the footprint prefix inside another
+    // failure's text is not the hold.
+    let quoted = "execution failed: plugin tool 'locks.refresh' exited with 1: retry after \
+                  footprint_unavailable: refresh worker failed";
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(quoted)
+        ),
+        FailureClass::Unexpected,
+        "a quoted footprint prefix inside another failure stays unexpected"
+    );
+}
+
+#[test]
 fn doctor_findings_are_expected_but_a_doctor_crash_stays_unexpected() {
     let findings = format!("{DOCTOR_FINDINGS_MESSAGE_PREFIX}1 failure (review), 3 warnings");
     assert_eq!(

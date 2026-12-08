@@ -108,6 +108,9 @@ pub fn classify_failure(
     if is_delivery_outcome(&message) {
         return FailureClass::Expected;
     }
+    if is_footprint_unavailable_hold(&message) {
+        return FailureClass::Expected;
+    }
     if EXPECTED_FAILURE_MARKERS
         .iter()
         .any(|marker| message.contains(marker))
@@ -152,6 +155,15 @@ fn is_delivery_outcome(message: &str) -> bool {
     let Some(reason) = refusal(message, "pr_complete") else {
         return false;
     };
+    // [ORB-33592] An admitted check repair ran recovery without repairing the
+    // head, so the run holds (`delivery_repair_dispatched`). The audit row
+    // keeps this refusal text, not the typed code.
+    if reason.contains(
+        "admitted check repair ran step_failure_recovery and it did not repair the head; \
+         the run holds",
+    ) {
+        return true;
+    }
     if reason.starts_with("delivery_evidence_stale:") {
         // This code also covers forge-read gaps and contradictory merge
         // states. Only a reported head that moved away from this run's
@@ -171,6 +183,22 @@ fn is_delivery_outcome(message: &str) -> bool {
             && (reason.contains("no authorized conflict repair is admitted")
                 || reason.contains("was closed without being merged")
                 || reason.contains("has no workflow run and no run of any required check")))
+}
+
+/// True when the message is the deferred-footprint hold: a resumed published
+/// delivery whose context locks stayed held past its wait, so the run holds
+/// (`footprint_unavailable`) for a later admission instead of failing.
+/// [ORB-33592] The audit row keeps the message, not the typed code, so match
+/// the `footprint_unavailable:` prefix anchored at the start of the failure
+/// (past the generic `execution failed: ` wrapper): a mid-text quote inside
+/// another failure's text is not the hold.
+fn is_footprint_unavailable_hold(message: &str) -> bool {
+    let message = message.trim_start();
+    let message = message
+        .strip_prefix("execution failed: ")
+        .unwrap_or(message)
+        .trim_start();
+    message.starts_with("footprint_unavailable:")
 }
 
 fn is_conformance_failure_summary(message: &str) -> bool {
