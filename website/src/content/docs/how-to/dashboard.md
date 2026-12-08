@@ -1306,7 +1306,8 @@ read-only. Writes need an
    object. The drawer previews the matching `orbit config set` command.
 4. Click **Save**. A refused value leaves the drawer open with the error.
 
-If the workspace has no config policy file yet, a workspace write offers
+If the workspace has no config policy layer yet (a file containing only
+`[plugin_enablement]` toggles does not count), a workspace write offers
 **Seed from global** (`--seed-from-global`) and **Start empty** (`--fresh`)
 in place of **Save**. Creating the file changes execution inheritance: **Seed
 from global** copies the global policy, and **Start empty** uses built-in
@@ -1389,7 +1390,7 @@ MCP is separate: `orbit mcp serve --operator` is its only operator path.
 | Automation buttons disabled | Select one active workspace. If the reason mentions operator authority, see [Authorization](#authorization). |
 | Ship returns `409` `ship_run_in_flight` | The task already has an unfinished ship run. Open the named `run_id`. |
 | `409` `workspace_claim_held` | Another operator holds the workspace claim. Wait for it to expire or inspect the holder; do not retry in a loop. |
-| Settings save says "no workspace config exists yet" | Expected on the first write. Choose to copy the global policy or start empty. See [Edit a value](#edit-a-value). |
+| Settings save says the workspace config is not a policy layer yet | Expected on the first policy write, including when the file contains only `[plugin_enablement]` toggles. Choose to copy the global policy or start empty. See [Edit a value](#edit-a-value). |
 | New workspace missing after `orbit workspace init` | Reload the page. The server reloads `workspaces.json` when it changes, and keeps the last good list if the file is malformed. |
 | **connecting…** stays in the status line after startup | The first API request probably failed. Reload the page, or probe `/healthz` to tell a dead process from a slow workspace. |
 

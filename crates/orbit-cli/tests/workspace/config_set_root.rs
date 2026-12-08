@@ -329,6 +329,8 @@ fn config_set_preserves_bytes_and_confirmations_in_each_mode() {
     let global = format!("{identity}{policy}");
     for (mode, flags) in [
         ("existing", vec![]),
+        ("existing-seed", vec!["--seed-from-global"]),
+        ("existing-fresh", vec!["--fresh"]),
         ("seed", vec!["--seed-from-global"]),
         ("fresh", vec!["--fresh"]),
         ("global", vec!["--global"]),
@@ -338,7 +340,7 @@ fn config_set_preserves_bytes_and_confirmations_in_each_mode() {
             if workspace.exists() {
                 fs::remove_file(&workspace).unwrap();
             }
-            if mode == "existing" {
+            if mode == "existing" || mode.starts_with("existing-") {
                 fs::write(&workspace, policy).unwrap();
             }
             let mut args = vec!["--format", format, "config", "set"];
@@ -410,6 +412,39 @@ fn config_set_preserves_bytes_and_confirmations_in_each_mode() {
             toml::Value::String("B".into())
         ]
     );
+}
+
+#[test]
+fn config_set_seed_and_fresh_preserve_plugin_toggles_on_a_policy_first_write() {
+    let fixture = Fixture::layered();
+    let workspace = fixture.repo.join(".orbit/config.toml");
+
+    for (mode, flag) in [("seed", "--seed-from-global"), ("fresh", "--fresh")] {
+        fs::write(&workspace, "[plugin_enablement]\ngraph = false\n")
+            .expect("write plugin-only workspace config");
+        fixture
+            .orbit(&[
+                "config",
+                "set",
+                flag,
+                "workflow.base_branch",
+                "plugin-toggle-check",
+            ])
+            .success();
+
+        let written = fs::read_to_string(&workspace).expect("read initialized workspace config");
+        let document: toml::Value = toml::from_str(&written).expect("parse initialized config");
+        assert_eq!(
+            document["plugin_enablement"]["graph"].as_bool(),
+            Some(false),
+            "{mode} keeps the pre-existing plugin toggle: {written}"
+        );
+        assert_eq!(
+            document["workflow"]["base_branch"].as_str(),
+            Some("plugin-toggle-check"),
+            "{mode} applies the requested key: {written}"
+        );
+    }
 }
 
 #[test]
@@ -509,13 +544,43 @@ fn config_set_refusals_match_shared_admission_without_writes() {
         !workspace.exists(),
         "unknown-key refusal precedes init admission"
     );
-    fixture
+    let missing_refusal = fixture
         .orbit(&["config", "set", "workflow.base_branch", "main"])
         .failure();
+    let missing_message = String::from_utf8_lossy(&missing_refusal.get_output().stderr);
+    assert!(
+        missing_message.contains("no workspace config exists yet"),
+        "a missing file keeps the existing explanation: {missing_message}"
+    );
     assert!(
         !workspace.exists(),
         "require-existing never creates a policy layer"
     );
+    let toggles_only = "[plugin_enablement]\ngraph = false\n";
+    fs::write(&workspace, toggles_only).expect("write plugin toggles");
+    let refused = fixture
+        .orbit(&["config", "set", "workflow.base_branch", "main"])
+        .failure();
+    let toggles_message = String::from_utf8_lossy(&refused.get_output().stderr);
+    for expected in [
+        "workspace config exists",
+        "contains only plugin enablement toggles",
+        "not a policy layer yet",
+        "--seed-from-global",
+        "--fresh",
+        "security-sensitive sandbox, approval, and environment settings",
+    ] {
+        assert!(
+            toggles_message.contains(expected),
+            "plugin-only refusal must include {expected:?}: {toggles_message}"
+        );
+    }
+    assert!(
+        !toggles_message.contains("no workspace config exists yet"),
+        "an existing plugin-only file must not be described as missing: {toggles_message}"
+    );
+    assert_eq!(fs::read_to_string(&workspace).unwrap(), toggles_only);
+    fs::remove_file(&workspace).expect("remove plugin-only config before policy test");
     let mut global = fs::read_to_string(fixture.global_config())
         .unwrap()
         .parse::<toml_edit::DocumentMut>()
