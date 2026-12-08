@@ -101,8 +101,8 @@ pub fn not_visible(what: &str) -> OrbitError {
     ))
 }
 
-/// Create every masked tree (`0700`) and the sentinel directory with its
-/// file, then return their physical paths.
+/// On Unix, create every masked tree with mode `0700` and the sentinel
+/// directory with its file, then return their physical paths.
 ///
 /// Bubblewrap can only mount over a path that already exists, so the host
 /// creates what is missing before the agent starts. Every directory on the way

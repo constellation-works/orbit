@@ -1,8 +1,8 @@
 //! Host-owned plugin secrets: the values behind a manifest's `spec.secrets`
 //! (design `docs/design/plugins/2_design.md` §3, "Plugin secrets").
 //!
-//! One file per plugin, `<global_root>/state/plugin-secrets/<ns>.json`, mode
-//! `0600` in a `0700` directory. The tree is on the plugin sandbox's
+//! On Unix, one file per plugin, `<global_root>/state/plugin-secrets/<ns>.json`,
+//! has mode `0600` in a `0700` directory. The tree is on the plugin sandbox's
 //! unreadable list ([`orbit_tools::plugin::PLUGIN_SECRET_STORE_DIR`]) with
 //! nothing granted back, so no plugin child reads it — the host reads a value
 //! and hands it over. There is no OS keychain backend: one file store keeps the
@@ -397,9 +397,9 @@ impl PluginSecretStore {
         create_private_dir_all(&self.dir)
             .map_err(|error| OrbitError::Io(format!("create {}: {error}", self.dir.display())))?;
         restrict_dir(&self.dir)?;
-        // Stages a `0600` file beside the old one and renames it over: a reader
-        // sees the previous file or this one, and the value is never on disk
-        // under a broader mode.
+        // Stages a file with Unix mode `0600` beside the old one and renames it
+        // over: a reader sees the previous file or this one, and the value is
+        // never on disk under a broader mode.
         atomic_write_private_text(&path, &body)
             .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
         // The durable atomic write already synced the store directory after
@@ -490,8 +490,8 @@ fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
 
 /// On Unix, refuse an existing store directory that another user owns or
 /// that other users can reach. Only an existing directory is checked: an
-/// absent one reads as empty and is created `0700` on write. The diagnostic
-/// names the directory, never a secret value.
+/// absent one reads as empty and is created with mode `0700` on write. The
+/// diagnostic names the directory, never a secret value.
 #[cfg(unix)]
 fn validate_secret_store_dir(dir: &Path, metadata: &std::fs::Metadata) -> Result<(), OrbitError> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -510,7 +510,7 @@ fn validate_secret_store_dir(dir: &Path, metadata: &std::fs::Metadata) -> Result
     if mode & 0o077 != 0 {
         return Err(OrbitError::PolicyDenied(format!(
             "refusing the plugin secret store at {}: it has mode {mode:03o}, which other users \
-             can access; it must be 0700",
+             can access; on Unix it must be 0700",
             dir.display()
         )));
     }
@@ -548,15 +548,15 @@ fn validate_opened_secret_file(path: &Path, handle: &std::fs::File) -> Result<()
     if mode & 0o077 != 0 {
         return Err(OrbitError::PolicyDenied(format!(
             "refusing the plugin secret store file at {}: it has mode {mode:03o}, which other \
-             users can access; it must be 0600",
+             users can access; on Unix it must be 0600",
             path.display()
         )));
     }
     Ok(())
 }
 
-/// Keep the store directory `0700` even when something created it with a
-/// broader mode.
+/// On Unix, keep the store directory at mode `0700` even when something
+/// created it with a broader mode.
 fn restrict_dir(dir: &Path) -> Result<(), OrbitError> {
     #[cfg(unix)]
     {
