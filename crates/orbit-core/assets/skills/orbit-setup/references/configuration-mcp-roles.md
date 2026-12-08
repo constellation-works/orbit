@@ -17,11 +17,17 @@ workspace discovery, is always present. Roles are presets:
 
 The `operator` role grants no operator authority.
 
-Six rarely used tools are opt-in for the operator profile via `--toolset` or
-`machine.mcp.toolsets`: `automation` for `orbit_auto_task` and
-`orbit_automation_explain`, `codebase` for `orbit_codebase`, `pipelines` for
-`orbit_pipeline_invoke`, `task-triage` for `orbit_task_block_triage`, and `ui`
-for `orbit_ui`. `orbit_workflow` (`dispatch`), `orbit_run`
+Ten toolsets are opt-in for the operator profile, via `--toolset` or
+`machine.mcp.toolsets`. Five of them hold eight rarely used tools:
+
+- `automation` for `orbit_auto_task` and `orbit_automation_explain`
+- `codebase` for `orbit_codebase`
+- `pipelines` for `orbit_pipeline_invoke`, `orbit_pipeline_cancel` and `orbit_config_set`
+- `task-triage` for `orbit_task_block_triage`
+- `ui` for `orbit_ui`
+
+The other five are `experiments`, `analytics`, `decision-channel`, `notice` and
+`resident`. `orbit_workflow` (`dispatch`), `orbit_run`
 (`runs`/`dispatch`), `orbit_routine_control` (`routines`) and
 `orbit_task_recover` (`task-repair`) stay in the default.
 

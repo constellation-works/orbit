@@ -148,7 +148,7 @@ operation:
 | `orbit.workflow` | `ship`, `land`, `auto`, `refresh` (`auto`'s sub-command goes in `mode`) |
 | `orbit.task.recover` | `requeue`, `resume_delivery`, `review_reset`, `retry_handoff`, `revoke_handoff`, `recover_claim`, `repilot`, `reconcile_review` (its sub-command goes in `mode`) |
 | `orbit.task.artifact` | `get`, `put` |
-| `orbit.friction` | `add`, `update` |
+| `orbit.friction` | `add`, `update`, `stats` |
 | `orbit.decision` | `list`, `show`, `raise` |
 | `orbit.auto_task` | `list`, `add`, `update`, `mint` |
 | `orbit.codebase` | `show`, `related`, `analytics` |
@@ -234,8 +234,8 @@ orbit config set --global machine.mcp.toolsets '["experiments"]'
 `--mode remote` asks the destination for the same role and toolsets, and
 `--mode federated` applies them to every destination.
 
-The `operator` role leaves eight tools out by default. Add the five toolsets
-below to enable all eight:
+The `operator` role leaves ten opt-in toolsets out by default, 38 tools in all.
+The five toolsets below hold eight of them. Add them to enable those eight:
 
 | Toolset | Tools |
 |---|---|
@@ -245,7 +245,11 @@ below to enable all eight:
 | `task-triage` | `orbit.task.block_triage` |
 | `ui` | `orbit.ui` (`orbit_ui`) |
 
-For one server, add them to the operator profile:
+The other five omitted toolsets, `experiments` (13 tools), `analytics` (3),
+`decision-channel` (2), `notice` (4) and `resident` (8), hold the remaining 30.
+Name them with `--toolset` the same way.
+
+For one server, add the five toolsets to the operator profile:
 
 ```bash
 orbit mcp serve --operator \
