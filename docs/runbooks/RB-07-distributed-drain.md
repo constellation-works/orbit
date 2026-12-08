@@ -1692,7 +1692,8 @@ attempt only after an authorized rebind.
 A claim is one delivery attempt, and its review ledger is keyed by the claim.
 Claimed before-landing and before-PR review ledgers stay on the follower until
 settlement copies them to the owner. When final recovery escalates an
-exhausted lineage, its `human_action` names one owner command:
+exhausted lineage, the open decision request's `human_action` names one owner
+command; read it with `orbit task show <task> --json` under `open_decisions[]`:
 
 ```bash
 ORBIT_OPERATOR=1 orbit --root <owner-global> --workspace <owner-workspace> task requeue <task-id> --reason '<decision>'
@@ -1703,7 +1704,8 @@ registered workspace. Both are required: `--root` alone does not select a
 checkout, so the command is written to work from any directory. Run it on the
 owner; a replica refuses it. The requeue returns the task to the backlog. Its
 next claim is a new owner admission with its own leaf run, worker binding and
-review budget, and it continues the candidate the failed claim kept. See
+review budget, and it continues the candidate the failed claim kept, or
+implements the task afresh when that claim kept none. See
 [the review gate](./RB-16-review-gate.md).
 
 The same requeue applies to any claimed leaf that failed or escalated with a
