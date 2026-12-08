@@ -1357,8 +1357,10 @@ fn ci_operator_pr_cover_reports_open_landed_closed_and_unavailable_states() {
         return;
     }
     use std::os::unix::fs::PermissionsExt;
-    let (root, rt, c) = operator_fixture("");
-    let bin = root.path().join("bin");
+    // The runtime captures `PATH` when it opens and gives `gh` only that, so the
+    // fake `gh` goes on `PATH` first.
+    let bin_root = tempfile::tempdir().unwrap();
+    let bin = bin_root.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let (resp, gh) = (bin.join("response.json"), bin.join("gh"));
     std::fs::write(&gh, format!("#!/bin/sh\ncat '{}'\n", resp.display())).unwrap();
@@ -1370,6 +1372,7 @@ fn ci_operator_pr_cover_reports_open_landed_closed_and_unavailable_states() {
     unsafe {
         std::env::set_var("PATH", new_path);
     }
+    let (_root, rt, c) = operator_fixture("");
     let log = "error: store GC invariant broken";
     let owner = filed_id(&file_one(&rt, log, 0, &c[0]), 0).to_string();
     let cover = "github-pr:https://github.com/acme/orbit/pull/3854";

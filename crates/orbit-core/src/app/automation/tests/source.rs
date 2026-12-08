@@ -1426,3 +1426,38 @@ fn slow_quota_probe_consuming_source_deadline_prevents_spawning_gh() {
         );
     }
 }
+
+/// Lane L5: an auto-task source's `gh` child is spawned with the cleared `gh`
+/// environment, not this process's; provider keys never reach it.
+#[cfg(unix)]
+#[test]
+fn source_gh_children_get_only_the_gh_environment() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let gh = orbit_tools::github_quota::FixtureGh::create(root.path(), false).expect("fake gh");
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", root.path().display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+        ("GH_TOKEN".to_string(), "operator-token".to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), "provider-key".to_string()),
+        ("ORBIT_TASK_ID".to_string(), "ORB-1".to_string()),
+    ]);
+    let source = Source::new(root.path(), &env);
+    source.ci_cover_pull_request("#1").expect("fake gh answers");
+    assert_eq!(
+        gh.calls(),
+        ["pr view #1 --json state,mergeCommit,url"],
+        "the source ran gh"
+    );
+    assert!(
+        gh.last_environment_names()
+            .iter()
+            .any(|name| name == "GH_TOKEN")
+    );
+    assert_eq!(
+        gh.last_environment_outside_gh_allowlist(),
+        Vec::<String>::new()
+    );
+}

@@ -192,7 +192,7 @@ fn required_checks_retries_unprefixed_graphql_failure_and_keeps_deadline_failure
                     .private_vcs_failure()
                     .expect("permanent provider error remains typed")
                     .class,
-                orbit_common::PrivateVcsFailureClass::Other
+                orbit_common::PrivateVcsFailureClass::Credential
             );
             assert_eq!(read_count(&count_file), 1, "auth failure is not retried");
 

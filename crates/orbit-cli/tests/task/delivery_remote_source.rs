@@ -74,6 +74,11 @@ fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
         .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
+    // A source's `gh` child runs under the environment the runtime captured
+    // at open, never this process's live one, so the substitute `gh`
+    // directory has to be on `PATH` when the runtime opens.
+    let path = gh_path(fixture);
+    let _gh = orbit_common::test_env::scoped([("PATH", Some(path.as_str()))]);
     orbit_cmd::test_support::open_resolved_roots(roots)
         .map(orbit_core::composition::Opening::into_runtime)
         .unwrap()

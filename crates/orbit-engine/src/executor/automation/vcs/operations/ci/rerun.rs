@@ -1,6 +1,7 @@
 //! Authenticate the complete set affected by a workflow-wide failed-jobs retry.
 
 use orbit_common::OrbitError;
+use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use orbit_types::workflow::{CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunPlan, CiRerunRoot};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
@@ -572,12 +573,31 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
     if input.get("prerequisite").is_some()
         && !result.success
         && !result.timed_out
-        && ["(HTTP 401)", "(HTTP 403)"]
-            .iter()
-            .any(|status| result.stderr.trim_end().ends_with(status))
+        && let Some(refusal) = rerun_refusal(&result.stderr)
     {
-        return Ok(json!({"refusal":"credential_or_permission","diagnostic":result.stderr}));
+        let refusal = match refusal {
+            GithubRefusal::Credential => "credential",
+            GithubRefusal::Permission => "permission",
+        };
+        return Ok(json!({"refusal":refusal,"diagnostic":result.stderr}));
     }
     let result = super::super::process::succeeded(result, "workflow rerun")?;
     Ok(json!({ "stdout": result.stdout, "stderr": result.stderr }))
+}
+
+/// The typed refusal a failed rerun's diagnostic reports. GitHub's own
+/// credential or permission text decides first; a rerun GitHub answered with a
+/// bare `(HTTP 401)` or `(HTTP 403)` is a credential or permission refusal too,
+/// and is never retried.
+fn rerun_refusal(stderr: &str) -> Option<GithubRefusal> {
+    classify_github_refusal(stderr).or_else(|| {
+        let stderr = stderr.trim_end();
+        if stderr.ends_with("(HTTP 401)") {
+            Some(GithubRefusal::Credential)
+        } else if stderr.ends_with("(HTTP 403)") {
+            Some(GithubRefusal::Permission)
+        } else {
+            None
+        }
+    })
 }

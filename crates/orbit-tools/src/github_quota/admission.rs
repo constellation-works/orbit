@@ -90,6 +90,7 @@ pub fn admit_gh_request(
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<(), OrbitError> {
+    let request = &crate::github_auth::bind_gh_environment(env, request);
     let deadline = gh_request_deadline(request, store::monotonic_now());
     admit_by_deadline(env, caller, request, deadline).map_err(|decided| {
         if deadline.is_some_and(store::budget_spent) {
@@ -104,16 +105,17 @@ pub fn admit_gh_request(
 }
 
 /// [`admit_gh_request`] for a caller that spawns the child itself: returns
-/// `request` with only the timeout budget left after admission (lock waits and
-/// the rate-limit probe included), so the child cannot outlive the original
-/// budget. A finite budget exhausted before the child could start is the typed
-/// [`OrbitError::ProcessTimeout`], and the caller must not spawn. A request
-/// without a finite budget comes back unchanged.
+/// `request`, bound to the `gh` environment, with only the timeout budget left
+/// after admission (lock waits and the rate-limit probe included), so the
+/// child cannot outlive the original budget. A finite budget exhausted before
+/// the child could start is the typed [`OrbitError::ProcessTimeout`], and the
+/// caller must not spawn. A request without a finite budget keeps its timeout.
 pub fn admit_gh_request_within_budget(
     env: &orbit_common::Env,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<ExecRequest, OrbitError> {
+    let request = &crate::github_auth::bind_gh_environment(env, request);
     let exhausted = || OrbitError::ProcessTimeout {
         timeout_ms: request.timeout_ms.unwrap_or_default(),
         detail: "the request's timeout budget ran out before the process could start".to_string(),
@@ -259,6 +261,7 @@ pub fn run_gh_request(
     if request.timeout_ms == Some(0) {
         return Ok(timed_out_before_start(0));
     }
+    let request = &crate::github_auth::bind_gh_environment(env, request);
     let started = store::monotonic_now();
     let deadline = gh_request_deadline(request, started);
     let admitted = admit_by_deadline(env, caller, request, deadline);

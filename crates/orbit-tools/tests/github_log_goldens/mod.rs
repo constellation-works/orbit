@@ -26,10 +26,7 @@ impl CachedLogRead {
     fn new(tag: &str, job: Option<&'static str>) -> (Self, orbit_common::test_env::ScopedEnv) {
         let _ = std::fs::remove_dir_all(Self::cache_dir());
         let root = TempDir::new().unwrap();
-        let env = orbit_common::test_env::scoped([(
-            "GH_GOLDEN_CASE",
-            Some(root.path().to_str().unwrap()),
-        )]);
+        let env = golden_case(root.path().to_str().unwrap());
         let mut registry = ToolRegistry::new();
         registry.register_builtins();
         let read = Self {
@@ -177,6 +174,17 @@ impl CachedLogRead {
             .filter(|call| call.contains("actions/jobs/9/logs"))
             .count()
     }
+}
+
+/// Point the substitute `gh` at `case`. A `gh` child gets only the cleared
+/// `gh` environment, so the case directory travels through a file in `HOME`,
+/// which that environment keeps. The returned guard keeps the case's
+/// variable set, and other scoped variables out, for the case's lifetime.
+#[cfg(unix)]
+fn golden_case(case: &str) -> orbit_common::test_env::ScopedEnv {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    std::fs::write(home.join("golden-case"), case).unwrap();
+    orbit_common::test_env::scoped([("GH_GOLDEN_CASE", Some(case))])
 }
 
 fn directory() -> PathBuf {
@@ -676,7 +684,7 @@ fn isolated(test: &str) -> bool {
     std::fs::write(
         &program,
         r#"#!/bin/sh
-fixture_dir=${GH_GOLDEN_CASE:?}
+fixture_dir=$(/bin/cat "$HOME/golden-case")
 printf '%s\n' "$*" >> "$fixture_dir/calls"
 pwd -P >> "$fixture_dir/cwds"
 [ -f "$fixture_dir/denied" ] && { echo 'HTTP 404: Not Found' >&2; exit 1; }
@@ -747,7 +755,7 @@ fn fallback_fixture_goldens() {
         let workspace = root.path().join("workspace");
         std::fs::create_dir(&workspace).unwrap();
         let case_path = root.path().to_str().unwrap();
-        let _env = orbit_common::test_env::scoped([("GH_GOLDEN_CASE", Some(case_path))]);
+        let _env = golden_case(case_path);
         std::fs::write(root.path().join("view.json"), case["view"].to_string()).unwrap();
         std::fs::write(
             root.path().join("run_log"),

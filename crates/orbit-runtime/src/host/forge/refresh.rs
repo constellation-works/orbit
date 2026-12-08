@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::{
-    FORGE_QUOTA_CALLER, PullRequestRefreshOutcome, forge_refused_request, view_pull_request,
+    FORGE_QUOTA_CALLER, PullRequestRefreshOutcome, forge_refusal_reason, view_pull_request,
 };
 
 const GIT_TIMEOUT_MS: u64 = 30_000;
@@ -255,8 +255,10 @@ pub(super) fn update_pull_request_branch_with_gh(
     let result = orbit_tools::github_quota::run_gh_request(env, FORGE_QUOTA_CALLER, &request)?;
     if !result.success {
         let stderr = orbit_common::security::redaction::redact_all_and_home(result.stderr.trim());
-        if !result.timed_out && forge_refused_request(&stderr) {
-            return Ok(PullRequestRefreshOutcome::Refused { reason: stderr });
+        if !result.timed_out
+            && let Some(reason) = forge_refusal_reason(&stderr)
+        {
+            return Ok(PullRequestRefreshOutcome::Refused { reason });
         }
         return Err(OrbitError::Execution(format!(
             "gh api update-branch of pull request #{number} failed: {stderr}"

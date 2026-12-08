@@ -5,8 +5,8 @@ created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
 status: Accepted
-stage: designing
-next: "Build slice 1, one request builder and a doctor check [ORB-33794]"
+stage: building
+next: "Build slice 2, the GitHub App token: config keys, minting, the token store and refresh"
 feature: github-app-auth
 doc_role: overview
 type: design
@@ -27,7 +27,7 @@ mechanisms are in [2_design.md](./2_design.md), the decisions in
 [references/call-sites.md](./references/call-sites.md).
 
 **Status.** The operator asked for this design and approved it on 2026-12-07 ([ORB-33794]).
-Nothing is built. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
+Slice 1 (one request builder, typed failures, the `doctor` row) is built. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
 GitHub facts were read from docs.github.com on the same day.
 
 ## 1. Motivation

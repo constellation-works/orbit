@@ -283,8 +283,23 @@ impl<'a> Source<'a> {
         for arg in args {
             command.arg(arg);
         }
-        for (key, value) in env {
-            command.env(key, value);
+        match quota_request
+            .as_ref()
+            .map(|request| &request.environment_mode)
+        {
+            // A `gh` child gets only its bound environment, never this
+            // process's.
+            Some(orbit_exec::EnvironmentMode::ClearAndSet(pairs)) => {
+                command.env_clear();
+                for (key, value) in pairs {
+                    command.env(key, value);
+                }
+            }
+            _ => {
+                for (key, value) in env {
+                    command.env(key, value);
+                }
+            }
         }
 
         #[cfg(unix)]
@@ -477,9 +492,11 @@ impl<'a> Source<'a> {
     }
 }
 
-/// The request the host's GitHub quota guard reads for a `gh` command: the
-/// child inherits this process's environment plus `env`, in `root`. `None`
-/// for any other program.
+/// The request a `gh` command runs as: built by the one `gh` request builder
+/// and bound to the cleared `gh` environment (the baseline, the `gh`
+/// allowlist and the credential provider's variables), plus `env`, in `root`.
+/// The quota guard reads it and the child is spawned from its environment, so
+/// nothing else of this process reaches `gh`. `None` for any other program.
 fn gh_quota_request(
     process_env: &Env,
     program: &str,
@@ -490,30 +507,22 @@ fn gh_quota_request(
     if program != "gh" {
         return None;
     }
-    let environment_mode = if env.is_empty() {
-        orbit_exec::EnvironmentMode::Inherit
-    } else {
-        let mut merged = process_env
-            .vars()
-            .filter_map(|(name, value)| {
-                Some((name.to_str()?.to_owned(), value.to_str()?.to_owned()))
-            })
-            .collect::<Vec<_>>();
+    let mut request = orbit_tools::github_auth::bind_gh_environment(
+        process_env,
+        &orbit_tools::github_cli::gh_exec_request(
+            args.iter().map(|arg| (*arg).to_string()).collect(),
+            Some(root.to_string_lossy().into_owned()),
+            0,
+        ),
+    );
+    request.timeout_ms = None;
+    if let orbit_exec::EnvironmentMode::ClearAndSet(pairs) = &mut request.environment_mode {
         for (key, value) in env {
-            merged.retain(|(name, _)| name != key);
-            merged.push(((*key).to_string(), (*value).to_string()));
+            pairs.retain(|(name, _)| name != key);
+            pairs.push(((*key).to_string(), (*value).to_string()));
         }
-        orbit_exec::EnvironmentMode::ClearAndSet(merged)
-    };
-    Some(orbit_exec::ExecRequest {
-        program: program.to_string(),
-        args: args.iter().map(|arg| (*arg).to_string()).collect(),
-        current_dir: Some(root.to_string_lossy().into_owned()),
-        timeout_ms: None,
-        stdin_mode: orbit_exec::StdinMode::Null,
-        environment_mode,
-        debug: false,
-    })
+    }
+    Some(request)
 }
 
 fn command_line(program: &str, args: &[&str]) -> String {

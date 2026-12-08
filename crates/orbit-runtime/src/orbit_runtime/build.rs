@@ -238,7 +238,8 @@ impl RuntimeKernel {
         }
     }
 
-    /// Inject a caller's environment snapshot into a test fixture.
+    /// Inject a caller's environment snapshot into a test fixture, rebinding
+    /// the real `gh` forge to it; an injected substitute forge is kept.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_test_env(mut self, env: orbit_common::Env) -> Self {
         let base = self.base_mut();
@@ -247,7 +248,10 @@ impl RuntimeKernel {
             .execution_env_policy
             .clone()
             .with_parent_env(&env);
-        self
+        match self.task_pr_forge().with_env(&env) {
+            Some(forge) => self.with_task_pr_forge(forge),
+            None => self,
+        }
     }
 
     /// Set the observation clock for deterministic CI-failure filing.

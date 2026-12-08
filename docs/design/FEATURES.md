@@ -6,7 +6,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (16)
+### Building (17)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
 | [Friction](./friction/1_overview.md) | Finish ORB-31589 (canonical references), then approve ORB-31590 (shared listing and rates). | codex |
+| [GitHub App Auth](./github-app-auth/1_overview.md) | Build slice 2, the GitHub App token: config keys, minting, the token store and refresh | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Audit friction warnings, then refuse unknown fields: ORB-31428 | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
@@ -27,14 +28,13 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Standing Residents](./standing-residents/1_overview.md) | Measure would-wake data, set cadence, then build condition wakes (ORB-32066) | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Designing (9)
+### Designing (8)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
 | [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] measurement whether to file 2_design.md §13 tasks 1–5 in ws_orbit-graph | claude |
 | [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
-| [GitHub App Auth](./github-app-auth/1_overview.md) | Build slice 1, one request builder and a doctor check [ORB-33794] | claude |
 | [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
 | [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |

@@ -23,25 +23,6 @@ pub(crate) const BINARY_PATCH_DIFF_ARGS: &[&str] = &[
     "--no-textconv",
 ];
 
-/// The names `gh` reads to find the host's GitHub credential: a token, the
-/// host, the config location holding a stored login, and the session bus and
-/// runtime directory a Linux login keyring answers on. The governed `github.*`
-/// readers inherit the whole environment and so reach all of them; a guarded
-/// read that omitted the keyring pair saw no login for the same configured
-/// account [ORB-28025]. None names a secret that is not already `gh`'s own
-/// credential route.
-const GH_CREDENTIAL_ENV: &[&str] = &[
-    env_vars::GH_TOKEN,
-    env_vars::GITHUB_TOKEN,
-    env_vars::GH_ENTERPRISE_TOKEN,
-    env_vars::GITHUB_ENTERPRISE_TOKEN,
-    env_vars::GH_HOST,
-    env_vars::GH_CONFIG_DIR,
-    env_vars::XDG_CONFIG_HOME,
-    env_vars::XDG_RUNTIME_DIR,
-    env_vars::DBUS_SESSION_BUS_ADDRESS,
-];
-
 /// Captured Git child result, including timeout vs ordinary failure.
 #[derive(Debug, Clone)]
 pub(crate) struct GitOutcome {
@@ -263,7 +244,7 @@ pub(crate) fn git_run_bytes_with_env(
 
 /// Compose host VCS environments by name. Git needs the SSH agent socket for
 /// authenticated remotes, but never the provider's credentials or ORBIT_* envelope.
-/// GitHub CLI callers take [`gh_environment`], which adds its authentication names.
+/// GitHub CLI callers take `orbit_tools::github_auth::gh_environment`.
 fn vcs_environment(process_env: &orbit_common::Env, extras: &[&str]) -> Vec<(String, String)> {
     AGENT_SUBPROCESS_BASELINE_VARS
         .iter()
@@ -276,15 +257,6 @@ fn vcs_environment(process_env: &orbit_common::Env, extras: &[&str]) -> Vec<(Str
                 .map(|value| (name.to_owned(), value.to_owned()))
         })
         .collect()
-}
-
-/// The one environment every host-side `gh` child runs under: the baseline
-/// plus GitHub's authentication, host and config names, never the provider's
-/// credentials or the ORBIT_* envelope.
-pub(in crate::executor::automation) fn gh_environment(
-    process_env: &orbit_common::Env,
-) -> Vec<(String, String)> {
-    vcs_environment(process_env, GH_CREDENTIAL_ENV)
 }
 
 fn git_environment(process_env: &orbit_common::Env) -> Vec<(String, String)> {

@@ -258,15 +258,21 @@ pub struct DoctorProbe {
     /// Walks a large tree or reads every task, so a parallel runner should
     /// start it first: the report cannot finish before its slowest probe.
     slow: bool,
+    /// The operator's `orbit doctor` runs it, so its check may make GitHub
+    /// requests.
+    operator_run: bool,
 }
 
 /// What one probe reads: the workspace runtime, the caller's environment,
-/// whether to scan every database page, and the host reads above this crate.
+/// whether to scan every database page, the host reads above this crate, and
+/// whether the operator ran `orbit doctor`, the only run whose checks may make
+/// GitHub requests.
 pub(crate) struct Probe<'a> {
     pub(crate) runtime: &'a OrbitRuntime,
     pub(crate) env: &'a orbit_common::Env,
     pub(crate) deep: bool,
     pub(crate) host: &'a dyn Host,
+    pub(crate) operator_run: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -284,6 +290,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::One(check),
             slow: false,
+            operator_run: false,
         }
     }
 
@@ -295,6 +302,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::Many(check),
             slow: false,
+            operator_run: false,
         }
     }
 
@@ -309,8 +317,18 @@ impl DoctorProbe {
         self.slow
     }
 
+    /// This probe as the operator's `orbit doctor` runs it, the only run
+    /// whose checks may make GitHub requests.
+    pub(crate) const fn for_operator(self) -> Self {
+        Self {
+            operator_run: true,
+            ..self
+        }
+    }
+
     /// Run the check and time it. `deep` scans every database page; only the
-    /// database probe reads it.
+    /// database probe reads it. No check makes a GitHub request unless the
+    /// probe runs for the operator.
     pub fn run(
         &self,
         runtime: &OrbitRuntime,
@@ -323,6 +341,7 @@ impl DoctorProbe {
             env,
             deep,
             host,
+            operator_run: self.operator_run,
         };
         match self.check {
             ProbeCheck::One(check) => vec![WorkspaceDoctorResult::timed(|| check(&probe))],
