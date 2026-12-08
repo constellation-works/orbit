@@ -27,13 +27,14 @@ docs/
 ├── DEVELOPMENT.md        map of old headings to docs/development/   [ORB-29291]
 ├── principles/           new
 │   ├── CONVENTIONS.md        admission test and page shape
-│   ├── positioning.md        moved from the root positioning page
-│   ├── optimistic-merging.md moved from the root optimistic-merging page
-│   ├── data-handling.md      moved from the root data-handling page
-│   ├── declared-footprints.md    new
-│   ├── operator-admission.md     new
-│   ├── pilot-before-promote.md   new
-│   └── refuse-not-degrade.md     new
+│   ├── 01-positioning.md        moved from the root positioning page
+│   ├── 02-data-handling.md      moved from the root data-handling page
+│   ├── 03-optimistic-merging.md moved from the root optimistic-merging page
+│   ├── 04-declared-footprints.md    new
+│   ├── 05-operator-admission.md     new
+│   ├── 06-pilot-before-promote.md   new
+│   ├── 07-refuse-not-degrade.md     new
+│   └── 08-orbit-design-rules.md     added after this design
 ├── development/          [ORB-29291]
 │   ├── README.md
 │   ├── operating-model.md    new
@@ -61,13 +62,13 @@ Rules:
 1. The root of `docs/` holds `INDEX.md`, `CONFIG.md` and `DEVELOPMENT.md` and nothing else.
    `scripts/generate-doc-indexes.sh` fails on any other Markdown file there, so a page with no
    home is raised as a layout question instead of being parked.
-2. Files inside a folder use lowercase, hyphenated names, as `runbooks/` and `architecture/` do.
+2. Files inside a folder use lowercase, hyphenated names, as `runbooks/` and `architecture/` do. A `principles/` page also takes a two-digit number prefix (see [principles/CONVENTIONS.md](../../principles/CONVENTIONS.md)).
 3. The index gains a Principles table built from `docs/principles/*.md`, and its Guides table
    lists the two maps.
 4. The three pages move with `git mv` and no rewording. Their inbound links are updated in the
    same change: `README.md`, three design docs and the pages' links to each other.
 
-`data-handling.md` is an inventory of what is stored and what leaves the machine, which makes
+`02-data-handling.md` is an inventory of what is stored and what leaves the machine, which makes
 it longer than the others. It belongs with the principles because it is the rule a contributor
 must hold when a feature would send something new off the machine, and its first section states
 that rule.
@@ -119,23 +120,23 @@ is not rewritten to match.
 
 | Page | Rule | Stated today in |
 |---|---|---|
-| `declared-footprints.md` | A task declares the files it will touch. Orbit runs tasks in parallel only when their declared footprints do not overlap, and holds the reservation until the change lands. | The optimistic-merging page, the path-leases, conflict-budget and distributed-drain designs, the scheduling concept page, the bundled skills |
-| `operator-admission.md` | Agents propose and the operator admits. A filed task starts in `proposed`. Promotion, forced transitions, review settings, tool grants and crew pools are the operator's, and an agent cannot grant them to itself. | The positioning page, the auto-tasks and granted-tools designs, the agent rule files, the bundled skills |
-| `pilot-before-promote.md` | A task is checked against the current code before it enters the backlog. The pilot settles its footprint, complexity and crew, and holds it when the brief contradicts the tree. Skipping the pilot is the operator's choice. | The automation-triggers, routines and resident-orchestrator designs, the bundled skills, the website |
-| `refuse-not-degrade.md` | When Orbit cannot verify something a step depends on (the sandbox, a credential, ownership, delivery evidence, the provider a crew names), it refuses with a remediation hint. It does not substitute a weaker path. The code rule is STD-02 §R31, which the page cites. | STD-02, the policy-sandbox and activity-job designs, the runbooks |
+| `04-declared-footprints.md` | A task declares the files it will touch. Orbit runs tasks in parallel only when their declared footprints do not overlap, and holds the reservation until the change lands. | The optimistic-merging page, the path-leases, conflict-budget and distributed-drain designs, the scheduling concept page, the bundled skills |
+| `05-operator-admission.md` | Agents propose and the operator admits. A filed task starts in `proposed`. Promotion, forced transitions, review settings, tool grants and crew pools are the operator's, and an agent cannot grant them to itself. | The positioning page, the auto-tasks and granted-tools designs, the agent rule files, the bundled skills |
+| `06-pilot-before-promote.md` | A task is checked against the current code before it enters the backlog. The pilot settles its footprint, complexity and crew, and holds it when the brief contradicts the tree. Skipping the pilot is the operator's choice. | The automation-triggers, routines and resident-orchestrator designs, the bundled skills, the website |
+| `07-refuse-not-degrade.md` | When Orbit cannot verify something a step depends on (the sandbox, a credential, ownership, delivery evidence, the provider a crew names), it refuses with a remediation hint. It does not substitute a weaker path. The code rule is STD-02 §R31, which the page cites. | STD-02, the policy-sandbox and activity-job designs, the runbooks |
 
 Candidates that do not get a page:
 
 | Candidate | Why not | Where it goes |
 |---|---|---|
 | Already-landed checks | No real alternative: nobody would choose to deliver the same change twice. It is a mechanism. | The activity-job design keeps it; the optimistic-merging page links to it. |
-| No silent provider fallback | Three files state it, and it is one case of refusing instead of degrading. | A paragraph in `refuse-not-degrade.md`. |
-| Review layers are the operator's | One case of operator admission. | A paragraph in `operator-admission.md`. |
+| No silent provider fallback | Three files state it, and it is one case of refusing instead of degrading. | A paragraph in `07-refuse-not-degrade.md`. |
+| Review layers are the operator's | One case of operator admission. | A paragraph in `05-operator-admission.md`. |
 | Auditability | The positioning page states it once, with its five commitments, and it has a design folder. | Unchanged. |
 
 When the pages land, the positioning page's "Delivery philosophy" section shrinks to its
 one-sentence trade and a link to the optimistic-merging page, and its admission bullet becomes
-a link to `operator-admission.md`. Its `## Non-negotiables` and `## What Orbit is NOT for`
+a link to `05-operator-admission.md`. Its `## Non-negotiables` and `## What Orbit is NOT for`
 headings keep their names, because the standards cite them.
 
 ### How the repository is worked
@@ -171,9 +172,6 @@ change faster than Orbit does.
 - **Old links break.** A link from outside the repository to the old root positioning or
   optimistic-merging page stops resolving, because a renamed file is not redirected. Settled
   question 2 accepts this.
-- **The standards cite two of the pages by path.** The vendored STD-05 exemplars name
-  the old root positioning and data-handling paths for §R15 and §R20. The vendored copy cannot
-  be edited here, so it names the old paths until the shared canon is corrected and synced.
 - **Phrase counts measure scatter, not importance.** They show that a rule is restated in many
   places. The admission test, not the count, decides whether it gets a page.
 - **A principle page can go stale.** `last_validated` shows its age, and rule 4 of the admission
@@ -189,11 +187,10 @@ change faster than Orbit does.
 2. **Four principle pages** (**done**). One task per page ([ORB-29312], [ORB-29313], [ORB-29314],
    [ORB-29315]), each reading the sources named above and replacing restated arguments in designs,
    runbooks and rule files with links where the page now carries them. The task for
-   `operator-admission.md` also trimmed the positioning page.
+   `05-operator-admission.md` also trimmed the positioning page.
 3. **Operating-model page** ([ORB-29316], **done**; Tasks link in [ORB-29729], **done**). Added `operating-model.md` to `docs/development/`, and the README line,
    after [ORB-29291] created the folder's README.
-4. **Standards citation.** Tracked in the workspace that owns the canon. Correct the STD-05 exemplar paths in the shared canon and sync the
-   vendored copy. The operator approves that change to the canon. Runs after phase 1.
+4. **Standards citation** ([ORB-29317], **done**). The STD-05 exemplars for §R15 and §R20 cite `01-positioning.md` and `02-data-handling.md`; the vendored copy records that change in its 2026-11-28 and 2026-11-29 editorial entries.
 
 ## Open questions
 
@@ -218,10 +215,10 @@ The operator settled these on 2026-11-27, each as recommended:
 - [ORB-29291] — split `docs/DEVELOPMENT.md` into `docs/development/` (done).
 - [ORB-29292] — split `docs/CONFIG.md` into `docs/config/` (done).
 - [ORB-29310] — created `docs/principles/`, moved the three pages, and added the Principles index and the root rule (done).
-- [ORB-29312] — wrote the `declared-footprints.md` principle page (done).
-- [ORB-29313] — wrote the `operator-admission.md` principle page and trimmed the positioning page (done).
-- [ORB-29314] — wrote the `pilot-before-promote.md` principle page (done).
-- [ORB-29315] — wrote the `refuse-not-degrade.md` principle page (done).
+- [ORB-29312] — wrote the `04-declared-footprints.md` principle page (done).
+- [ORB-29313] — wrote the `05-operator-admission.md` principle page and trimmed the positioning page (done).
+- [ORB-29314] — wrote the `06-pilot-before-promote.md` principle page (done).
+- [ORB-29315] — wrote the `07-refuse-not-degrade.md` principle page (done).
 - [ORB-29316] — added the `operating-model.md` page (done).
 - [ORB-29729] — linked the Tasks concept from `docs/development/operating-model.md` (done).
 - [ORB-33383] — moved the lessons under the project design, `docs/design/0-orbit/`.
