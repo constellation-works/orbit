@@ -16,7 +16,8 @@ use super::revision::FinalRecoveryTaskRevision;
 use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::{
-    authoritative_recovery_outcome, ensure_completion_gates, ensure_completion_run_stopped,
+    TaskPublicationPort, authoritative_recovery_outcome, ensure_completion_gates,
+    ensure_completion_run_stopped,
 };
 
 pub(crate) use super::plan::FINAL_RECOVERY_COMPLETED_EVENT;
@@ -94,19 +95,30 @@ pub(crate) fn apply_classified_final_recovery(
             }
             let task = task::get_task(rt, &request.task_id)?;
             let current = final_recovery_revision_after(rt, &request.observed, &task)?;
+            let interrupted = rt
+                .stores()
+                .jobs()
+                .get_job_run(&request.run_id)?
+                .is_some_and(|run| run.state == orbit_types::workflow::JobRunState::Interrupted);
+            let interrupted_publication = interrupted
+                && (task::requeue::handoff_receipt(rt, &task)?.is_some()
+                    || task::requeue::run_published_through_pipeline(rt, &task)?
+                    || crate::app::port::TaskJob(rt).unbound_publication(&task)?);
             let mut plan = match refusal(&task, &current, request) {
                 Some(reason) => Plan::refused(&task, request, &decision, reason),
-                None => plan(rt, &task, request, &decision, infra.as_ref())?,
+                None => plan(
+                    rt,
+                    &task,
+                    request,
+                    &decision,
+                    infra.as_ref(),
+                    interrupted_publication,
+                )?,
             };
             if completion_observation {
                 plan.held_on_completion_observation(request);
             }
-            if rt
-                .stores()
-                .jobs()
-                .get_job_run(&request.run_id)?
-                .is_some_and(|run| run.state == orbit_types::workflow::JobRunState::Interrupted)
-            {
+            if interrupted_publication {
                 plan.interrupted_run(request);
             }
             // Completion checks guard a transition into done. `Plan::refused`

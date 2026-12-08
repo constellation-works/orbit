@@ -162,6 +162,7 @@ pub(super) fn plan_rerun_ci(
     header: &str,
     head_sha: &str,
     reason: &str,
+    interrupted_publication: bool,
 ) -> Plan {
     let attempt = || -> Step {
         const STEP: &str = "rerun_ci";
@@ -171,11 +172,12 @@ pub(super) fn plan_rerun_ci(
         // Before any forge effect: a requeue whose publication the next
         // run cannot resume escalates for a discard instead.
         if let Some(plan) =
-            unresumable_publication(rt, task, request, header, STEP).map_err(|error| {
-                format!(
-                    "{STEP} refused: the publication's source identity cannot be read ({error})"
-                )
-            })?
+            unresumable_publication(rt, task, request, header, STEP, interrupted_publication)
+                .map_err(|error| {
+                    format!(
+                        "{STEP} refused: the publication's source identity cannot be read ({error})"
+                    )
+                })?
         {
             return Ok(plan);
         }

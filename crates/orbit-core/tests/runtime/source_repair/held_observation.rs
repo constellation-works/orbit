@@ -367,11 +367,89 @@ fn an_interrupted_publication_offers_an_applicable_answer() {
     );
 }
 
+fn apply_interrupted(f: &Fixture, output: Value) {
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    let request = task::FinalRecoveryRequest {
+        task_id: f.task.clone(),
+        run_id: f.source.run_id.clone(),
+        observed: task::final_recovery_revision(&f.runtime, &current).unwrap(),
+        repo_root: f.repo.clone(),
+        base_ref: "origin/main".into(),
+        completion: task::FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    };
+    task::apply_final_recovery(&f.runtime, &request, Some(&output)).unwrap();
+}
+
+fn interrupted_decisions_keep_other_options() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Reject", "consequence": "Stop work", "action": {"kind": "reject"}},
+                {"summary": "Rewrite", "consequence": "Discard and retry",
+                 "rewrite": {"description": "A changed task"}},
+                {"summary": "Retry", "consequence": "Requeue", "action": {"kind": "requeue"}}
+            ], "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(request.answers.len(), 2);
+    assert!(request.answers.iter().any(|a| {
+        a.option
+            .as_ref()
+            .is_some_and(|o| o.action == Some(DecisionAction::Reject))
+    }));
+    assert!(
+        request
+            .answers
+            .iter()
+            .any(|a| a.option.as_ref().is_some_and(|o| o.rewrite.is_some()))
+    );
+}
+
+fn unpublished_interrupted_escalation_keeps_requeue() {
+    let mut f = Fixture::new();
+    f.replace_refs(Vec::new());
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    state.pipeline["push"] = Value::Null;
+    state.pipeline["pr_open"] = Value::Null;
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    park_source(&mut f, JobRunState::Interrupted, false);
+    super::failed_publication::escalate(&f, &f.source.run_id);
+    let request = open_request(&f);
+    assert_eq!(request.answers[0].label, "Done — requeue");
+}
+
+fn interrupted_publication_cannot_be_automatically_requeued() {
+    for output in [
+        json!({"decision": "requeue", "reason": "retry"}),
+        json!({"decision": "rerun_ci", "head_sha": "abc", "reason": "retry checks"}),
+    ] {
+        let mut f = Fixture::new();
+        super::published_owner::publication(&mut f);
+        park_source(&mut f, JobRunState::Interrupted, false);
+        apply_interrupted(&f, output);
+        assert_eq!(status(&f), TaskStatus::Blocked);
+        assert_eq!(open_request(&f).answers[0].id, "dismiss");
+        assert_eq!(recorded_by_anyone(&f, "published_owner_requeued"), 0);
+    }
+}
+
 crate::scenario_table!(
     held_observation_scenarios,
     a_held_forge_observation_offers_the_resume_instead_of_a_requeue,
     a_requeue_of_a_held_forge_observation_names_the_resume,
     the_held_resume_is_not_offered_without_its_prerequisites,
     an_ordinary_escalation_keeps_its_requeue_answer,
-    an_interrupted_publication_offers_an_applicable_answer
+    an_interrupted_publication_offers_an_applicable_answer,
+    interrupted_decisions_keep_other_options,
+    unpublished_interrupted_escalation_keeps_requeue,
+    interrupted_publication_cannot_be_automatically_requeued
 );

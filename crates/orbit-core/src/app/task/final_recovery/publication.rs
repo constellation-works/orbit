@@ -23,7 +23,22 @@ pub(super) fn unresumable_publication(
     request: &FinalRecoveryRequest,
     header: &str,
     step: &str,
+    interrupted_publication: bool,
 ) -> Result<Option<Plan>, OrbitError> {
+    if interrupted_publication {
+        let diagnosis = format!(
+            "{step} refused: the interrupted run published a candidate that a successor cannot adopt"
+        );
+        return Ok(Some(Plan::escalated_asking_action(
+            request,
+            header,
+            &diagnosis,
+            "",
+            Some(diagnosis.clone()),
+            &diagnosis,
+            "Resume the interrupted run after its worker stops, or explicitly discard the candidate.",
+        )));
+    }
     let Some(reason) =
         crate::app::port::TaskJob(rt).published_requeue_identity_refusal(task, &request.run_id)?
     else {

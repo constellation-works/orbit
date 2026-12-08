@@ -214,21 +214,43 @@ impl Plan {
         let Some(raise) = self.raise.as_mut() else {
             return;
         };
+        let original_len = raise.answers.len();
+        raise.answers.retain(|answer| {
+            !answer.option.as_ref().is_some_and(|option| {
+                option.action == Some(DecisionAction::Requeue) && option.rewrite.is_none()
+            })
+        });
+        if raise.answers.len() == original_len {
+            return;
+        }
         let run_id = &request.run_id;
-        raise.answers = vec![DecisionAnswer {
-            risk_tier: Default::default(),
-            id: "dismiss".to_string(),
-            label: "Keep blocked".to_string(),
-            consequence: "The task stays blocked and nothing is requeued.".to_string(),
-            option: None,
-        }];
-        raise.recommended = Some("dismiss".to_string());
-        let earlier = raise.human_action.take().unwrap_or_default();
-        raise.human_action = Some(format!(
+        if raise.answers.is_empty() {
+            raise.answers = vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "dismiss".to_string(),
+                label: "Keep blocked".to_string(),
+                consequence: "The task stays blocked and nothing is requeued.".to_string(),
+                option: None,
+            }];
+            raise.recommended = Some("dismiss".to_string());
+        } else if raise
+            .recommended
+            .as_ref()
+            .is_some_and(|id| !raise.answers.iter().any(|answer| &answer.id == id))
+        {
+            raise.recommended = None;
+        }
+        let earlier = raise.human_action.take().filter(|s| !s.trim().is_empty());
+        let mut action = format!(
             "Run {run_id} is interrupted and its original worker may still be running. \
              Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
-             its checkpoints. A requeue cannot repair an interrupted source. {earlier}"
-        ));
+             its checkpoints. A requeue cannot repair an interrupted published source."
+        );
+        if let Some(earlier) = earlier {
+            action.push(' ');
+            action.push_str(&earlier);
+        }
+        raise.human_action = Some(action);
     }
 }
 
