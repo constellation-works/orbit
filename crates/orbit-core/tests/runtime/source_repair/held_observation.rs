@@ -327,10 +327,51 @@ fn an_ordinary_escalation_keeps_its_requeue_answer() {
     );
 }
 
+/// A replay can park an interrupted run after its original worker published.
+/// Its decision must not offer the requeue that source admission refuses.
+fn an_interrupted_publication_offers_an_applicable_answer() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let mut source = f.source.clone();
+    source.pid = Some(std::process::id());
+    let orbit_common::process::identity::ProbeOutcome::Token(token) =
+        orbit_common::process::identity::probe_process_start_identity(std::process::id())
+    else {
+        panic!("the live worker identity must be readable");
+    };
+    source.pid_start_time = Some(token);
+    super::published_owner::save_run(&f, &source);
+    super::failed_publication::escalate(&f, &f.source.run_id);
+    let request = open_request(&f);
+    assert_eq!(request.answers.len(), 1);
+    assert_eq!(request.answers[0].id, "dismiss");
+    assert!(request.answers[0].option.is_none());
+    assert!(
+        request
+            .human_action
+            .as_deref()
+            .unwrap()
+            .contains(&format!("orbit job resume {}", f.source.run_id))
+    );
+
+    answer(&f, &request, "dismiss").unwrap();
+    assert_eq!(status(&f), TaskStatus::Blocked);
+
+    // An older-style requeue still refuses, but names a next command.
+    let old = raise_block_triage(&f);
+    let error = answer(&f, &old, "2").unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "{error}"
+    );
+}
+
 crate::scenario_table!(
     held_observation_scenarios,
     a_held_forge_observation_offers_the_resume_instead_of_a_requeue,
     a_requeue_of_a_held_forge_observation_names_the_resume,
     the_held_resume_is_not_offered_without_its_prerequisites,
-    an_ordinary_escalation_keeps_its_requeue_answer
+    an_ordinary_escalation_keeps_its_requeue_answer,
+    an_interrupted_publication_offers_an_applicable_answer
 );
