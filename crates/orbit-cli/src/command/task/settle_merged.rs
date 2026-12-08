@@ -23,6 +23,10 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
                        merge commit. No work starts, so another task's claim on the same files \
                        does not refuse it. Each `orbit run auto` pass does the ordinary \
                        settlement from the recently merged pull requests.\n\n\
+                       A merged delivery can still be refused. An unmet, partial or unreadable \
+                       newest handoff report can hold an otherwise eligible merged delivery; the \
+                       command then refuses and names the reason. A later handoff that reports \
+                       every criterion met releases it.\n\n\
                        A revoked handoff, and a follower pull request rescued by hand, settle \
                        only when the admission and delivery identity match. Use \
                        --recovered-claim, --pull-request and --published-head together for that \
