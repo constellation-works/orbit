@@ -174,12 +174,14 @@ pub fn local_workspaces(
 /// that no longer exists kept. A checkout is recorded at its resolved path, so
 /// a spelling through a symlinked ancestor (macOS `/tmp` and `/var`, a
 /// symlinked `~/workspace`) must still name a checkout whose directory has
-/// since been deleted, where it can no longer be canonicalized whole.
+/// since been deleted, where it can no longer be canonicalized whole. A tail
+/// name that cannot be followed (a symlink loop) stays a missing name under the
+/// resolved ancestor rather than discarding it.
 pub fn find_checkout_by_path<'a>(
     registry: &'a WorkspaceRegistry,
     cwd: &Path,
 ) -> Option<&'a WorkspaceCheckout> {
-    let resolved = orbit_common::fs::physical::canonicalize_existing_prefix(cwd);
+    let resolved = orbit_common::fs::physical::physical_with_missing_tail(cwd);
     let mut best_match: Option<(&WorkspaceCheckout, usize)> = None;
 
     for checkout in &registry.checkouts {
