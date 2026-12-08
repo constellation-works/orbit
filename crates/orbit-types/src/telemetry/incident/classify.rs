@@ -102,14 +102,17 @@ pub fn classify_failure(
     if message.is_empty() {
         return FailureClass::Unexpected;
     }
-    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
-        return FailureClass::Denied;
-    }
+    // These recognized delivery holds can carry arbitrary diagnostic text,
+    // such as conflicting paths or CI excerpts, so classify the hold before
+    // scanning those details for denial fragments.
     if is_delivery_outcome(&message) {
         return FailureClass::Expected;
     }
     if is_footprint_unavailable_hold(&message) {
         return FailureClass::Expected;
+    }
+    if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
+        return FailureClass::Denied;
     }
     if EXPECTED_FAILURE_MARKERS
         .iter()

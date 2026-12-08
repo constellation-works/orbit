@@ -64,6 +64,18 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         FailureClass::Expected,
         "an unrepaired admitted check repair is a documented hold even when its audit row has failure status"
     );
+    let check_repair_with_denial_diagnostic = format!(
+        "{check_repair_hold} Original CI evidence: Permission denied while fetching the dependency."
+    );
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&check_repair_with_denial_diagnostic),
+        ),
+        FailureClass::Expected,
+        "denial wording in the original CI evidence does not change an unrepaired check-repair hold"
+    );
 
     // [ORB-33592] A resumed published delivery whose context locks stayed held
     // past its wait holds the run (`footprint_unavailable`) for a later
@@ -79,6 +91,17 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         ),
         FailureClass::Expected,
         "a footprint wait that expired while locks were held is a documented hold even when its audit row has failure status"
+    );
+    let footprint_with_denial_path =
+        format!("{footprint_hold}; conflicting selector: fixtures/permission denied.txt");
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Failure,
+            Some(&footprint_with_denial_path),
+        ),
+        FailureClass::Expected,
+        "denial wording in a conflicting filename does not change a footprint hold"
     );
 
     // Forge-read gaps stay unexpected by ORB-30063, even as a `pr_complete`
@@ -121,6 +144,32 @@ fn check_repair_and_footprint_holds_are_expected_but_forge_gaps_and_quotes_stay_
         FailureClass::Unexpected,
         "a quoted footprint prefix inside another failure stays unexpected"
     );
+
+    assert_eq!(
+        classify_failure(
+            "job run-pipeline-worker",
+            AuditEventStatus::Denied,
+            Some("footprint_unavailable: wait expired; permission denied"),
+        ),
+        FailureClass::Denied,
+        "explicit denied status remains higher priority than a hold-shaped message"
+    );
+
+    for message in [
+        "policy denied: operation is not permitted",
+        "capability denied: required capability is missing",
+        "permission denied: access is restricted",
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(message)
+            ),
+            FailureClass::Denied,
+            "a genuine denial message remains denied: {message}"
+        );
+    }
 }
 
 #[test]
