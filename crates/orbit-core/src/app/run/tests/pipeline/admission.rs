@@ -453,25 +453,20 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
     let job_path = jobs_dir.join("snapshot_fixture.yaml");
     std::fs::write(&job_path, SNAPSHOT_YAML).unwrap();
     crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    // Fail every state write after the run insert. The state an automation
-    // admission commits with its run carries no trigger yet; every later
-    // write (the detached and foreground seeds, trigger recording) does.
-    let fault = |event: &str| {
-        format!(
-            "CREATE TRIGGER fail_post_insert_{event} BEFORE {event} ON job_run_states \
-             WHEN json_extract(NEW.pipeline_state_json, '$.trigger') IS NOT NULL \
-             AND (SELECT json_extract(input_json, '$.fail_after_insert') = 1 AND state = 'pending' \
-                  FROM job_runs WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id) \
-             BEGIN SELECT RAISE(ABORT, 'injected post-insert failure'); END;"
-        )
-    };
+    // The admission transaction inserts the first state with the starter.
+    // Fault its next write while the run is pending, after admission commits.
     runtime
         .sqlite_store()
         .unwrap()
         .connection()
         .lock()
         .unwrap()
-        .execute_batch(&format!("{}{}", fault("INSERT"), fault("UPDATE")))
+        .execute_batch(
+            "CREATE TRIGGER fail_post_insert BEFORE UPDATE ON job_run_states
+             WHEN (SELECT json_extract(input_json, '$.fail_after_insert') = 1 AND state = 'pending'
+                   FROM job_runs WHERE workspace_id = NEW.workspace_id AND run_id = NEW.run_id)
+             BEGIN SELECT RAISE(ABORT, 'injected post-insert failure'); END;",
+        )
         .unwrap();
     let input = json!({"fail_after_insert": true});
     let jobs = runtime.stores().jobs();

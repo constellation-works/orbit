@@ -97,7 +97,7 @@ impl RuntimeKernel {
         }
 
         let route = self.base().unregistered_write_owner.as_deref().unwrap_or(
-            "select its registered owner with --workspace, or register the owning checkout first",
+            "select its registered owner with --workspace, or run orbit workspace init in the owning checkout",
         );
         Err(orbit_common::OrbitError::WorkspaceError(format!(
             "record writes require a registered workspace; {} is unregistered; {route}",

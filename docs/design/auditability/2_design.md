@@ -189,6 +189,8 @@ permissions separately from attribution.
 Workspace writes require a registered checkout or a resolved owner route.
 When an unregistered path has the same Git origin as a unique registered
 workspace, the refusal names that workspace and its owner machine if known.
+Otherwise it tells the caller how to select the owner with `--workspace` or
+register the owning checkout with `orbit workspace init`.
 
 Older records retain their stored labels and omit `actor` when they have no
 structured attribution. Task, decision, friction and run details show the
