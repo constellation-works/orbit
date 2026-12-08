@@ -92,6 +92,22 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/task-review.md"),
     ),
     (
+        "orbit/references/review-report-timing.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-timing.md"),
+    ),
+    (
+        "orbit/references/review-report-validation-roles.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-validation-roles.md"),
+    ),
+    (
+        "orbit/references/review-report-host-checks.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-host-checks.md"),
+    ),
+    (
+        "orbit/references/review-report-screenshots.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-screenshots.md"),
+    ),
+    (
         "orbit/references/search.md",
         include_str!("../../../assets/skills/orbit/references/search.md"),
     ),
