@@ -546,10 +546,10 @@ Each route resolves its caller as follows:
 
 | Route | Capability it resolves to | Admitted |
 |---|---|---|
-| Terminal CLI: standard input and standard error are both terminals, and the process declares no agent | `operator` | Yes |
+| Terminal CLI: standard input and standard error are both terminals, the process declares no agent, and `ORBIT_OPERATOR` is unset or not truthy | `operator` | Yes |
 | CLI process that declares an agent: an agent name or model in its environment, a managed run, or an agent actor kind | `agent` | Yes |
-| CLI process with no agent declaration and `ORBIT_OPERATOR` set to a truthy value (see below) | `operator` | Yes, audited |
-| Any other CLI process: not both standard streams on a terminal, no agent declaration and no `ORBIT_OPERATOR` | None | No |
+| CLI process with no agent declaration and `ORBIT_OPERATOR` set to a truthy value (see below), whatever its terminal | `operator` | Yes, audited |
+| Any other CLI process: no agent declaration, `ORBIT_OPERATOR` unset or not truthy, and not both standard streams on a terminal | None | No |
 | MCP session: the session's own grants, whatever terminal or environment hosts the server. `agent` for a server started without `--operator`, `agent` and `operator` for one started with it | As granted | Yes, while the session holds `agent` or `operator` |
 
 `runner` is never granted to an MCP session. It is an in-process grant the
@@ -567,6 +567,15 @@ case-insensitive — for example `ORBIT_OPERATOR=1`) resolves a CLI process that
 declares no agent to `operator`, whatever its terminal. A process that declares
 an agent stays `agent`, and the override has no effect there. Each use is
 logged.
+
+Any other value, including `0`, `false`, `no`, `off` or an empty string, is not
+truthy and resolves a headless CLI process exactly as an unset variable does:
+to no capability, so `control` is refused.
+
+On a terminal with a truthy override, the override is the provenance of the
+`operator` capability and the audit records it as an override, not as an
+ordinary terminal operator. Asserted session grants and an agent or
+managed-run declaration still take precedence over it, as above.
 
 ## Stalled residents
 
