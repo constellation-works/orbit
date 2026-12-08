@@ -2,7 +2,7 @@
 title: Executors — Overview
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-12-07
 status: Draft
 stage: shipped
 next: "—"
@@ -20,8 +20,10 @@ related_artifacts: [ORB-00384, ORB-00400, ORB-10395, ORB-11294]
 
 An executor definition (`kind: Executor`) tells Orbit how to launch a process for an
 activity: the program, its static arguments, environment additions, default timeout and
-the OS sandbox it runs under. Orbit ships one definition per supported agent CLI and one
-`local-shell` definition for deterministic shell steps. The mechanisms are in
+the OS sandbox it runs under. Orbit ships executor definitions for its agent CLI profiles
+and one `local-shell` definition for deterministic shell steps. A provider with a CLI
+runtime can also use its canonical provider name as the fallback command when no executor
+definition is registered. The mechanisms are in
 [2_design.md](./2_design.md) and [specs/local-shell.md](./specs/local-shell.md); the
 decisions that explain surprising code are in [4_decisions.md](./4_decisions.md).
 

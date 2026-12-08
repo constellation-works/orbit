@@ -1,5 +1,6 @@
 //! A workspace that uses up the tick budget cannot renew it for later phases.
 
+use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +9,6 @@ use super::super::RoutineMachineIdentity;
 use super::super::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use super::super::sweep::{SweepContext, SweepOptions, run_sweep_pass};
 use crate::{OrbitError, OrbitRuntime};
-use orbit_types::workspace::{Workspace, WorkspaceStatus};
 
 struct BlockedWorkspace(Vec<(Workspace, OrbitRuntime)>);
 
@@ -41,6 +41,7 @@ impl RoutineWorkspaceProvider for OneWorkspace {
         let workspace = Workspace {
             id: self.0.workspace_id().expect("workspace id"),
             name: "horizon".into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,
@@ -74,6 +75,7 @@ fn blocked_workspace_finishes_then_the_tick_reports_all_deferred_workspaces() {
         let workspace = Workspace {
             id: runtime.workspace_id().unwrap(),
             name: name.into(),
+            retired_names: Vec::new(),
             owner_machine_id: None,
             git_remote: None,
             ship_mode: None,

@@ -77,7 +77,7 @@ orbit tool doctor
   tool stays registered and refuses naming `orbit tool enable <name>`.
 - `disable <name>` / `enable <name>` is a per-tool override effective from
   the next command. Disabling blocks `run` for any tool with a stored row,
-  plugin-registered included, and drops it from MCP `tools/list`; a stored
+  plugin-registered included, and drops it from MCP tools/list; a stored
   external loads only while enabled. It stays listed: `list` reads
   `disabled`, `show` inspects it, `doctor` warns. Built-in tools can be
   disabled.

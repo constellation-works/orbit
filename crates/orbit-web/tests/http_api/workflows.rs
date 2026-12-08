@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::support::{Fixture, Server, error_code, isolated, json_ok};
+
 macro_rules! wf_test {
     ($name:ident, $body:block) => {
         #[test]
@@ -24,38 +25,47 @@ macro_rules! wf_test {
         }
     };
 }
+
 macro_rules! check {
     ($v:expr, $($p:literal : $want:expr),+ $(,)?) => {
         $(assert_eq!($v.pointer($p), Some(&serde_json::json!($want)), "field {} of {}", $p, $v);)+
     };
 }
+
 macro_rules! eq {
     ($a:expr => $b:expr) => { assert_eq!($a, $b) };
     ($a:expr => $b:expr, $($m:tt)*) => { assert_eq!($a, $b, $($m)*) };
 }
+
 macro_rules! ne {
     ($a:expr => $b:expr) => { assert_ne!($a, $b) };
     ($a:expr => $b:expr, $($m:tt)*) => { assert_ne!($a, $b, $($m)*) };
 }
+
 macro_rules! chk {
     ($c:expr => $($m:tt)*) => { assert!($c, $($m)*) };
 }
+
 macro_rules! perr {
     ($r:expr => $m:expr) => {
         assert_parse_error($r, $m)
     };
 }
+
 macro_rules! reached {
     ($r:expr => $m:expr) => {
         assert_handler_reached($r, $m)
     };
 }
+
 macro_rules! ecode {
     ($r:expr => $s:expr, $c:expr) => {
         error_code($r, $s, $c)
     };
 }
+
 const WS: &str = "ws_http_fixture";
+
 // Not `ORBIT_`-prefixed: those names are never reported unset.
 const UNSET_PASS: &str = "FIXTURE_HTTP_NOTICE_TOKEN";
 
@@ -69,33 +79,42 @@ const TWO_CREWS: &str = "[crews.alpha]\nmodel = \"alpha-model\"\nprovider = \"co
 fn auto_uri() -> String {
     format!("/api/workflows/auto?workspace={WS}")
 }
+
 fn readiness_uri() -> String {
     format!("/api/workflows/auto/readiness?workspace={WS}")
 }
+
 fn ship_uri() -> String {
     format!("/api/workflows/ship?workspace={WS}")
 }
+
 fn stop_uri() -> String {
     format!("/api/workflows/auto/stop?workspace={WS}")
 }
+
 fn ok_post(server: &Server, path: &str, body: Value) -> Value {
     json_ok(server.send("POST", path, body))
 }
+
 fn ok_get(server: &Server, path: &str) -> Value {
     json_ok(server.get(path))
 }
+
 fn status_of(response: &reqwest::blocking::Response) -> u16 {
     response.status().as_u16()
 }
+
 fn assert_no_new_runs(fixture: &Fixture, before: &BTreeSet<String>, msg: &str) {
     assert_eq!(&run_ids(fixture), before, "{msg}");
 }
+
 fn find_run(fixture: &Fixture, run_id: &str) -> JobRun {
     listed_runs(fixture)
         .into_iter()
         .find(|run| run.run_id == run_id)
         .unwrap_or_else(|| panic!("missing run {run_id}"))
 }
+
 fn readiness_entry(payload: &Value, task: &Task) -> Value {
     payload["tasks"]
         .as_array()
@@ -105,6 +124,7 @@ fn readiness_entry(payload: &Value, task: &Task) -> Value {
         .cloned()
         .unwrap_or_else(|| panic!("{} missing: {payload:#}", task.id))
 }
+
 fn wait_terminal(fixture: &Fixture, run_id: &str, secs: u64) -> JobRun {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
     loop {
@@ -116,6 +136,7 @@ fn wait_terminal(fixture: &Fixture, run_id: &str, secs: u64) -> JobRun {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
+
 wf_test!(
     ship_and_resume_refuse_in_flight_duplicates_without_persisting_runs,
     {
@@ -148,6 +169,7 @@ wf_test!(
         eq!(after => before, "refused ship/resume clicks must not persist or change any run");
     }
 );
+
 wf_test!(
     ship_refuses_in_flight_duplicate_whose_task_holds_a_live_claim,
     {
@@ -193,6 +215,7 @@ wf_test!(
         eq!(listed_runs(&fixture) => before, "a refused held ship must not persist a run");
     }
 );
+
 wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
     let fixture = Fixture::new();
     let coordinator = fixture.seed_run("jrun-auto", "workspace_auto_pipeline", Running);
@@ -244,6 +267,7 @@ wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
         eq!(run_detail["run"]["state"] => "running", "stopping admissions must not cancel a run: {run_detail}");
     }
 });
+
 wf_test!(
     auto_windows_refuse_oversized_input_without_creating_a_run,
     {
@@ -274,6 +298,7 @@ wf_test!(
         }
     }
 );
+
 wf_test!(
     resume_requires_current_completion_authority_and_preserves_review_only_admission,
     {
@@ -345,6 +370,7 @@ wf_test!(
         check!(input, "/auto_concurrency": "shadow", "/auto_concurrency_source": "configured");
     }
 );
+
 // An absent body reached the handler: a 4xx whose text is not a JSON parse error.
 fn assert_handler_reached(response: reqwest::blocking::Response, label: &str) {
     let status = status_of(&response);
@@ -358,6 +384,7 @@ fn assert_handler_reached(response: reqwest::blocking::Response, label: &str) {
         || error.contains("unknown field");
     chk!((400..500).contains(&status) && !parse_error => "{label} must reach the handler and not parse as JSON: {status} {value}");
 }
+
 // A present body that does not parse must be a 400 carrying that parse error.
 fn assert_parse_error(response: reqwest::blocking::Response, marker: &str) {
     let status = status_of(&response);
@@ -366,6 +393,7 @@ fn assert_parse_error(response: reqwest::blocking::Response, marker: &str) {
     let error = value["error"].as_str().unwrap_or("");
     chk!(error.contains(marker) => "400 must carry the parse error ({marker}): {error}");
 }
+
 fn send_raw(
     server: &Server,
     method: &str,
@@ -384,26 +412,33 @@ fn send_raw(
     }
     request.send().unwrap()
 }
+
 fn no_body(server: &Server, method: &str, path: &str) -> reqwest::blocking::Response {
     send_raw(server, method, path, None, None)
 }
+
 fn bad_bodies(server: &Server, method: &str, path: &str, wrong_type: &str) {
     perr!(send_raw(server, method, path, Some("application/json"), Some("{")) => "Failed to parse the request body as JSON");
     perr!(send_raw( server, method, path, Some("application/x-www-form-urlencoded"), Some(wrong_type), ) => "Content-Type: application/json");
     perr!(send_raw( server, method, path, Some("application/json"), Some(wrong_type), ) => "invalid type");
 }
+
 fn cfg_global(fixture: &Fixture, content: &str) {
     std::fs::write(fixture.global.join("config.toml"), content).unwrap();
 }
+
 fn save_state(fixture: &Fixture, run_id: &str, state: &PipelineState) {
     orbit_core::app::run::write_run_state(&fixture.runtime, run_id, state).unwrap();
 }
+
 fn saved_state(fixture: &Fixture, run_id: &str) -> Option<PipelineState> {
     orbit_core::app::run::read_run_state(&fixture.runtime, run_id).unwrap()
 }
+
 fn show_run(fixture: &Fixture, run_id: &str) -> JobRun {
     orbit_core::app::run::show_job_run(&fixture.runtime, run_id).unwrap()
 }
+
 fn fixture_task(
     fixture: &Fixture,
     title: &str,
@@ -430,18 +465,22 @@ fn fixture_task(
     )
     .unwrap()
 }
+
 fn detail(server: &Server, run_id: &str) -> Value {
     ok_get(server, &format!("/api/runs/{run_id}?workspace={WS}"))
 }
+
 fn run_ids(fixture: &Fixture) -> BTreeSet<String> {
     listed_runs(fixture)
         .into_iter()
         .map(|run| run.run_id)
         .collect()
 }
+
 fn listed_runs(fixture: &Fixture) -> Vec<JobRun> {
     orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default()).unwrap()
 }
+
 wf_test!(
     malformed_bodies_do_not_select_defaults_and_auto_requires_workspace,
     {
@@ -557,6 +596,7 @@ wf_test!(
         }
     }
 );
+
 fn run_state(fixture: &Fixture, run_id: &str) -> JobRunState {
     listed_runs(fixture)
         .into_iter()
@@ -564,6 +604,7 @@ fn run_state(fixture: &Fixture, run_id: &str) -> JobRunState {
         .map(|run| run.state)
         .unwrap_or_else(|| panic!("missing run {run_id}"))
 }
+
 // The dashboard's queued-window Cancel promises the window has not started. A queued auto window starts under the same run id when the live one ends, so a Cancel sent from a card rendered before that start must be refused, leaving the started window, its owner and its audit trail untouched; a still-queued window cancels, and the general cancel still stops a running window [ORB-20120].
 wf_test!(
     queued_only_cancel_refuses_a_window_that_started_after_the_card_rendered,
@@ -654,6 +695,7 @@ wf_test!(
         let _ = owner.wait();
     }
 );
+
 wf_test!(
     replay_returns_a_durable_receipt_while_the_job_runs_in_a_detached_worker,
     {
@@ -716,6 +758,7 @@ wf_test!(
         eq!(saved_state(&fixture, &source.run_id).unwrap() => source_state);
     }
 );
+
 wf_test!(
     replay_requires_workspace_operator_and_the_workspace_claim_token,
     {
@@ -782,6 +825,7 @@ wf_test!(
         assert_eq!(wait_terminal(&fixture, run_id, 10).state, Success);
     }
 );
+
 // A failed pull window retains its typed cause and pass health in the HTTP detail after terminalization, where the dashboard can show the remedy.
 wf_test!(failed_pull_protocol_is_visible_after_terminalization, {
     let fixture = Fixture::new();
@@ -843,6 +887,7 @@ wf_test!(failed_pull_protocol_is_visible_after_terminalization, {
     eq!(detail["run"]["drain_last_pass"]["last_pass_error_code"] => "protocol_skew");
     assert_eq!(detail["run"]["drain_last_pass"]["degraded"], true);
 });
+
 wf_test!(
     auto_start_approve_proposed_is_opt_in_boolean_and_operator_gated,
     {
@@ -989,6 +1034,7 @@ wf_test!(
         check!(earlier, "/run/auto_concurrency/mode": "shadow", "/run/auto_concurrency/source": "configured");
     }
 );
+
 wf_test!(
     auto_readiness_reports_authorization_and_replica_for_the_start_form,
     {
@@ -1016,6 +1062,7 @@ wf_test!(
         eq!(listed_runs(&replica) => before, "replica refusal must precede run creation");
     }
 );
+
 // Readiness keeps the shell PATH warning across warm reads and server restarts.
 #[cfg(unix)]
 wf_test!(
@@ -1055,6 +1102,7 @@ wf_test!(
         assert_eq!(std::fs::read_to_string(&marker).unwrap().lines().count(), 4);
     }
 );
+
 // A task ready for admission but for what the test arranges: criteria, a plan, an assessed complexity and one existing file it locks.
 fn readiness_task(
     fixture: &Fixture,
@@ -1065,6 +1113,7 @@ fn readiness_task(
 ) -> Task {
     fixture_task(fixture, title, status, priority, file, None)
 }
+
 // Return `task` to the backlog under a red-base hold, the status change and history note a delivery that met a red base leaves.
 fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
     let runtime = &fixture.runtime;
@@ -1092,6 +1141,7 @@ fn hold_for_red_base(fixture: &Fixture, task: &str, hold: &BaselineRedHold) {
     )
     .unwrap();
 }
+
 // `?task=` explains exactly the named tasks, so a task detail gets its own answer: waiting on a lock, waiting on capacity, held for a red base, eligible, and a proposed task the bounded backlog listing never reaches.
 wf_test!(auto_readiness_explains_the_tasks_it_names, {
     let fixture = Fixture::new();
@@ -1234,6 +1284,7 @@ wf_test!(
         );
     }
 );
+
 // Readiness applies the live drain's own `--allow-crew` set: a task it excludes reads `crew_not_allowed` with its crew and the permitted set, and the tasks the drain would admit stay eligible.
 wf_test!(auto_readiness_applies_the_live_drains_crew_restriction, {
     let fixture = Fixture::new();
@@ -1323,6 +1374,7 @@ wf_test!(auto_readiness_applies_the_live_drains_crew_restriction, {
         eq!(admitted["eligible"] => true, "the pull drain admits it: {admitted}");
     }
 });
+
 // Make every login profile in `home` record a probe in `login-probes` and fail, so required validation cannot resolve the login shell.
 fn fail_login_profiles(home: &std::path::Path) {
     let profile = "printf 'probe\\n' >> \"$HOME/login-probes\"\nexit 42\n";
@@ -1332,6 +1384,7 @@ fn fail_login_profiles(home: &std::path::Path) {
     std::fs::create_dir_all(home.join(".config/fish")).unwrap();
     std::fs::write(home.join(".config/fish/config.fish"), profile).unwrap();
 }
+
 // A fixture whose operator passes a variable the server does not hold, configured by `extra`, with both delivery workflows deployed.
 fn notice_fixture(extra: &str) -> Fixture {
     let fixture = Fixture::new();
@@ -1346,10 +1399,12 @@ fn notice_fixture(extra: &str) -> Fixture {
     .unwrap();
     fixture
 }
+
 // The notice fixtures pass `CLAUDE_CODE_OAUTH_TOKEN` and hold it, so the Claude credential warning a macOS host without one gets [ORB-16663] stays out of their receipts.
 fn held_worker_credential() -> orbit_common::test_env::ScopedEnv {
     orbit_common::test_env::scoped([("CLAUDE_CODE_OAUTH_TOKEN", Some("fixture-worker-token"))])
 }
+
 fn backlog_task(fixture: &Fixture, title: &str, tags: &[&str]) -> Task {
     task::add_task(
         &fixture.runtime,
@@ -1363,6 +1418,7 @@ fn backlog_task(fixture: &Fixture, title: &str, tags: &[&str]) -> Task {
     )
     .unwrap()
 }
+
 fn warning_lines(receipt: &Value) -> Vec<String> {
     receipt["warning"]
         .as_str()
@@ -1371,6 +1427,7 @@ fn warning_lines(receipt: &Value) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
 // Notes are independent informational lines: the required-validation note a drain without configured commands gets, and on macOS the worker-containment note [ORB-19251]. Assert each by its category, never by platform copy.
 fn note_lines(receipt: &Value) -> Vec<String> {
     receipt["note"]
@@ -1380,6 +1437,7 @@ fn note_lines(receipt: &Value) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
 // A drain started from the dashboard reports what `orbit run auto` and `orbit.workflow` action `auto` report: the host throttle, backlog for another OS, unset `execution.env.pass` names and the required-validation note. An explicit ship reports the throttle and the unset names.
 wf_test!(auto_start_and_ship_report_the_submission_notices, {
     let _credential = held_worker_credential();
@@ -1441,6 +1499,7 @@ wf_test!(auto_start_and_ship_report_the_submission_notices, {
     let ship_notes = note_lines(&shipped);
     chk!(shipped.get("resource_throttle").is_none() && ship_notes.iter().all(|note| !note.contains("workflow.required_validation_commands")) && ship_notes.len() == usize::from(cfg!(target_os = "macos")) => "a ship receipt carries the throttle only as a warning and no required-validation note; a macOS host adds only its worker-containment note: {shipped}");
 });
+
 // Required validation that cannot use the login shell is reported by a dashboard drain start and ship, as by the CLI and MCP.
 wf_test!(auto_start_and_ship_report_the_validation_environment, {
     let _credential = held_worker_credential();
@@ -1481,11 +1540,13 @@ wf_test!(auto_start_and_ship_report_the_validation_environment, {
         );
     }
 });
+
 fn run_input(fixture: &Fixture, started: &Value) -> Value {
     find_run(fixture, started["run_id"].as_str().expect("run id"))
         .input
         .expect("persisted run input")
 }
+
 // A dashboard drain start can add a review layer for that run, and its receipt names the captured layer; ship refuses a layer local-only delivery cannot run, and a value outside the two layers is a parse error.
 wf_test!(
     auto_start_and_ship_accept_a_strengthen_only_review_option,
@@ -1515,6 +1576,7 @@ wf_test!(
         perr!(server.send( "POST", &auto_uri(), json!({"for_duration":"1m","review":"after-landing"}), ) => "unknown variant");
     }
 );
+
 // The 4xx error text a refused start answers with.
 fn refusal(response: reqwest::blocking::Response) -> (u16, String) {
     let status = status_of(&response);
@@ -1525,6 +1587,7 @@ fn refusal(response: reqwest::blocking::Response) -> (u16, String) {
         value["error"].as_str().unwrap_or_default().to_string(),
     )
 }
+
 // A dashboard window restricted to one crew with a tier's pool replaced records the same run input `orbit run auto --allow-crew alpha --low-complexity-crews alpha:2 beta:1 --hard-complexity-crews` does, and a blank or unconfigured crew is refused in the runtime's words before any run exists.
 wf_test!(
     auto_start_records_the_crew_restriction_and_pool_overrides,
@@ -1564,6 +1627,7 @@ wf_test!(
         chk!(input.get("medium_complexity_crews").is_none() => "an omitted tier keeps the workspace pool: {input}");
     }
 );
+
 // `--pull` refuses on the dashboard what it refuses on the command line, in the same words and before any owner is contacted: the flags clap rejects beside it, `--review`, `--host` without it, a blank crew, a pull from the owner checkout and a local window on a replica. Readiness names the same checkout refusals the Start form shows before submission.
 wf_test!(pull_starts_refuse_what_the_cli_refuses, {
     let uri = auto_uri();

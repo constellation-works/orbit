@@ -396,9 +396,8 @@ mod filesystem {
     }
 }
 
-use std::path::PathBuf;
-
 use serde::Serialize;
+use std::path::PathBuf;
 
 use crate::{OrbitError, OrbitRuntime};
 

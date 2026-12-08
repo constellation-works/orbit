@@ -4,8 +4,6 @@
 //! reports nothing. Only the workspace owner reports them; a replica's drain
 //! intent and drain runs are not the workspace's.
 
-use super::source::attention_reason;
-use crate::OrbitRuntime;
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
@@ -15,6 +13,9 @@ use orbit_types::tool::{
     AttentionWorkspace,
 };
 use serde_json::{Value, json};
+
+use super::source::attention_reason;
+use crate::OrbitRuntime;
 
 /// How long a pause must last, with work waiting, before it is reported.
 const PAUSED_ATTENTION_AFTER: TimeDelta = TimeDelta::hours(12);

@@ -1,5 +1,5 @@
 use clap::Args;
-use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
+use orbit_cmd::registry_runtime::{CliToolWorkspaceBinding, RegisteredRuntimeFactory};
 use orbit_cmd::task_owner::WorkspaceIdentity;
 use orbit_common::Env;
 use orbit_common::OrbitError;
@@ -217,13 +217,13 @@ impl ToolRunArgs {
                 && initial_binding.is_remote_claimed_owner;
         // The resident broker must verify coverage before the caller opens
         // another workspace. Keep the named selector in the call's input.
-        let bound = if claimed_owner_call
+        let workspace_binding = if claimed_owner_call
             || self.name == "orbit.attention"
             || route_resident_workspace_write_to_broker(
                 env,
                 tool_operation_name(&self.name, &input),
             ) {
-            None
+            CliToolWorkspaceBinding::default()
         } else {
             RegisteredRuntimeFactory::bind_cli_tool_workspace_for_core(
                 &initial_binding.global_root,
@@ -233,7 +233,10 @@ impl ToolRunArgs {
                 &self.name,
             )?
         };
-        let (core, binding) = match bound.as_ref() {
+        if let Some(warning) = workspace_binding.forward_warning.as_deref() {
+            eprintln!("warning: {warning}");
+        }
+        let (core, binding) = match workspace_binding.core.as_ref() {
             Some(bound_core) => (
                 bound_core,
                 tool::exec(bound_core, Command::CliWorkspaceBinding)?

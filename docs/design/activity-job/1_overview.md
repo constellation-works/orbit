@@ -4,7 +4,7 @@ type: design
 title: "Activity / Job — Overview"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-11-20
+updated_date: 2026-12-07
 last_validated: 2026-11-20
 status: Draft
 stage: shipped
@@ -28,6 +28,11 @@ disabled, nonseeded example ([ORB-20166]) that is installed only after its owner
 A step's `reuse_when` can settle it on a revalidated
 accepted result instead of minting ([ORB-22649]). No separate
 auto-sequence lifecycle is introduced; ordinary ordering and `when` skips remain.
+
+**Instruction sections (approved, not built).** [Instruction sections](./specs/instruction-sections.md)
+specifies that an agent activity declare named sections of instruction text, each appended only
+for a run whose input and tasks match its condition, with the task pilot as the first user
+([ORB-33786]). The operator approved it on 2026-12-07; nothing is built.
 
 > **Release scope.** Orbit executes agent activities through the CLI agent path only. The `backend: http | cli | auto` selector and the engine-driven HTTP agent loop were removed in [ORB-10801]; see [specs/backend-resolution.md](./specs/backend-resolution.md) for the migration.
 
@@ -116,6 +121,7 @@ workspace auto run still treats a required child workflow failure as a parent fa
 | Auto-task schema / parked execution (done) | `crates/orbit-engine/src/activity_job/job_executor/auto_task.rs`, `crates/orbit-core/src/app/auto_task/job_step.rs` | [ORB-20157], [ORB-20237], [ORB-20158] |
 | Granted script steps (done) | `crates/orbit-engine/src/activity_job/job_executor/target.rs`, [Script steps](../script-steps/2_design.md) | [ORB-19983], [ORB-19985] |
 | Completion contracts / accepted history, historical reuse and condition facts (shipped); release-readiness example (disabled, nonseeded) | [Auto-task step specification](./specs/auto-task-step.md) | [ORB-20165], [ORB-22649], [ORB-20397] (shipped), [ORB-20166] (disabled example) |
+| Instruction sections (approved, not built) | [Instruction sections specification](./specs/instruction-sections.md) | [ORB-33786] |
 | Target-ref resolution | `crates/orbit-engine/src/activity_job/catalog/resolve.rs` | [T20260418-2019] |
 | v2 job run entrypoint and runtime host boundary, with port-owned dispatch contracts and `DECLARED_FAILURE_EVIDENCE_KEY` | `crates/orbit-core/src/app/run/exec/entry.rs`, `crates/orbit-engine/src/context/hosts/runtime_host/mod.rs`, `crates/orbit-engine/src/context/dispatch_contract.rs`, `crates/orbit-core/src/adapter/engine_host/runtime_host/host/mod.rs` | [T20260418-2143], [T20260418-2210], [ORB-25491], [ORB-26097] |
 | Sandboxed child spawn leaf (`context::dispatch_contract < sandbox_spawn < executor/automation < activity_job`) | `crates/orbit-engine/src/sandbox_spawn.rs` | [ORB-26097] |
@@ -167,5 +173,6 @@ workspace auto run still treats a required child workflow failure as a parent fa
 - [ORB-20237] — Require schemaVersion 3 for auto-task jobs and fence older clients.
 - [ORB-20397] — Expose accepted-result history through condition success facts.
 - [ORB-22649] — Add historical result reuse to auto-task job steps.
+- [ORB-33786] — Design activity-level instruction sections, approved with the task-pilot instruction core.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

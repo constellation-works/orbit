@@ -19,7 +19,7 @@ Capacity, unavailability and refusal backoff doubles for each other hold the tas
 
 Recognized usage-limit texts: Antigravity's `Individual quota reached … Resets in 1h37m37s`; Gemini's `TerminalQuotaError`; Codex's `You've hit your usage limit … try again at <time>` (an `error` and `turn.failed` pair); a Claude `result` with `is_error: true` starting `You've hit your` or `You've reached your`, or a `rate_limit_event` with status `rejected`; grok's `Too Many Requests (429)` and Grok Build's `API error (status 402 Payment Required): Grok Build usage balance exhausted` (which names no reset time and takes the default hold backoff); Muse's `Subscription quota exhausted … resets at <RFC 3339 time>`, where an absent reset also takes the default hold backoff. The marker then carries `model=<model>`, `window=<window>` and `resets_at=<RFC 3339 time>`. A relative reset is read from the failure time; a Codex `try again at` time is local to the host.
 
-**Run outcome.** An owner-local run stopped by `[provider_capacity]`, `[provider_limit]` or `[provider_unavailable]` ends `held`, with diagnostic code `provider_capacity`, `provider_limit` or `provider_unavailable`. `orbit run history` shows the hold, reliability counts it under held rather than failed, and the gate and auto parents pass their success guards without echoing a failure. Incidents retains a provider deferral record. Content refusals keep their existing failed run outcome. A routine fire backed by a held run retains the existing `succeeded` fire status; its underlying run still reads `held`.
+**Run outcome.** An owner-local run stopped by `[provider_capacity]`, `[provider_limit]`, `[provider_unavailable]` or `[provider_refusal]` ends `held`, with diagnostic code `provider_capacity`, `provider_limit`, `provider_unavailable` or `provider_refusal`. `orbit run history` shows the hold, reliability counts it under held rather than failed, and the gate and auto parents pass their success guards without echoing a failure. Incidents retains a provider deferral record. A routine fire backed by a held run retains the existing `succeeded` fire status; its underlying run still reads `held`.
 
 **Handoff.** Step and final recovery skip these failures. On the PR pipeline the handoff returns `held_provider_failure`: it commits the candidate on the run's branch, publishes no branch and opens no `[BLOCKED]` PR, but pushes the candidate to `refs/orbit/candidates/<task>/<run>` on `origin` so a claim on another host can continue it (a task comment says when that push failed). Run finalization moves the task to `backlog` under a `provider_failure_hold` history event, whose note carries the class, provider, excluded crews, `not_before` and run. A `[provider_unavailable]` hold also names the host's `machine`: a failed login is that host's, so its crews are excluded only there, while crews a still-standing capacity, limit or refusal hold excluded stay excluded on every machine (`carried_crews`). A hold stored without a `machine` excludes its crews everywhere, as before. A claimed leaf on a follower that ends with `[provider_refusal]` releases its claim as a `provider` failure, and the owner records the same hold from its own crews, naming the leaf run.
 
@@ -201,6 +201,13 @@ the leaf was started with, so the watcher repairs the same pull request and
 head under the run's retry lineage and attempt ledger. The resumed run's crew
 comes from the leaf's own input, not the adopting drain's `--allow-crew`. See
 [adopting a dead leaf's pull request](../runbooks/RB-18-stuck-job-runs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
+
+When final recovery parks an interrupted run, its decision keeps the task
+blocked and offers no answer that returns it to `backlog` without a rewrite
+(a requeue, a crew change, a re-pilot or a split), since none can adopt an
+interrupted source. When every answer is stripped, `dismiss` (keep blocked)
+is the only answer. The decision names `orbit job resume <run>` after the
+original worker stops; the resume admission checks still apply.
 
 An `--auto-fix` drain also repairs Orbit pull requests that no run is watching
 any more. When a task's newest delivery leaf ended `failed`, `timeout`,

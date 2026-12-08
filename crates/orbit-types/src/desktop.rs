@@ -10,6 +10,7 @@ pub struct DesktopTaskRequest {
     pub request_id: String,
     pub operation: DesktopTaskOperation,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopTaskOperation {
@@ -40,6 +41,7 @@ pub enum DesktopTaskOperation {
         complete: bool,
     },
 }
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopTaskFields {
@@ -52,6 +54,7 @@ pub struct DesktopTaskFields {
     pub priority: Option<TaskPriority>,
     pub crew: Option<String>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopReviewVerdict {
@@ -62,12 +65,14 @@ pub struct DesktopReviewVerdict {
     pub expected_run_id: Option<String>,
     pub expected_head: Option<String>,
 }
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DesktopReviewDecision {
     Accept,
     ChangesRequested,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopCriterionOutcome {
@@ -75,6 +80,7 @@ pub struct DesktopCriterionOutcome {
     pub met: bool,
     pub evidence: Vec<String>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopTaskSnapshot {
     pub schema_version: u32,
@@ -95,6 +101,7 @@ pub struct DesktopTaskSnapshot {
     pub review: Option<serde_json::Value>,
     pub review_reason: Option<String>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopTaskActions {
     #[serde(default)]
@@ -108,17 +115,20 @@ pub struct DesktopTaskActions {
     pub review: DesktopAction,
     pub complete: DesktopAction,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopStatusAction {
     pub status: TaskStatus,
     #[serde(flatten)]
     pub action: DesktopAction,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopAction {
     pub enabled: bool,
     pub reason: Option<String>,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DesktopTaskWriteResult {
     pub snapshot: DesktopTaskSnapshot,

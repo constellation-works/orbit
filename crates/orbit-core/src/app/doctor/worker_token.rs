@@ -10,15 +10,14 @@
 //! the shared token, only its source in `clock.env`. Values are never read
 //! into the row.
 
-use std::path::{Path, PathBuf};
-
-use crate::OrbitRuntime;
-use crate::app::routine::{ClockUnitVerdict, inspect_clock_unit};
 use orbit_common::security::operator_env::{CLOCK_ENV_FILE_NAME, clock_env_file_names};
 use orbit_config::{ConfigRoots, ResolvedConfig};
+use std::path::{Path, PathBuf};
 
 use super::report::routed_crew_names;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::OrbitRuntime;
+use crate::app::routine::{ClockUnitVerdict, inspect_clock_unit};
 
 const CHECK: &str = "claude-worker-token";
 const OAUTH_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";

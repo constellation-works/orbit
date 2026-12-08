@@ -186,7 +186,8 @@ copied link can restore that scope.
 **All workspaces** is mostly a read view:
 
 - Tasks lists tasks from every active workspace, each row with a workspace
-  pill. The **Workspaces** chip narrows the list.
+  pill. Opening a task's full page from **All workspaces** adds a **Workspace**
+  row first in its metadata card; the side pane omits it. The **Workspaces** chip narrows the list.
 - Task actions go to the owner the row names. A row without an owner is
   read-only. Review approval requires selecting the owning workspace.
 - The Drain tab stays usable: pick the workspace and drain host on its card.
@@ -567,7 +568,7 @@ The card shows the live window, including windows started from the CLI:
 |---|---|
 | **Draining** | A window is admitting work. The card shows time left and the live pilots, recovery, and reviewers figures. |
 | **Winding down · N workers still running** | Admissions have stopped; admitted workers are finishing. |
-| A queued window | A window started while another runs waits under the live one. **Cancel** removes it only before it starts. |
+| A queued window | A window started while another runs waits under the live one, showing its wait state, parallel ceiling, completion mode, crews, and window length. **Cancel** removes it only before it starts. |
 | A line under the capacity bar | Why nothing more can start. |
 | Admission forecast | The last pass's forecast CPU and memory peaks against the admit thresholds, such as `85.6% / 98%`, and the tasks it admitted or held. Shadow decisions are marked hypothetical and hold nothing. |
 
@@ -594,19 +595,28 @@ Click one to filter the list.
 ## Residents
 
 **Residents** is a tab on the Tasks dock (**Tasks dock > Residents**). It sets
-up and steers [resident mandates](/reference/resident-mandates/) in the
-selected workspace. `#tasks/residents` (or `#operations/residents`) opens Tasks
-with this tab selected.
+up and steers [resident mandates](/reference/resident-mandates/) and standing
+seats in the selected workspace. `#tasks/residents` (or `#operations/residents`)
+opens Tasks with this tab selected.
 
-To start one, click **Start** to open the dialog and fill in three steps: what
-it should do, what it may do (rights need **Your words**; with no rights the
-resident only observes), and when it runs. The flow creates the mandate,
-grants the rights, then turns the cycle routine on. If a later step is refused,
-the message names the step and says what already exists.
+Configured [standing seats](/reference/resident-mandates/#standing-seats)
+appear first, showing each seat's status (`filled`, `between shifts`, `paused`,
+`stopped`, or `fill failed`), crew, and live shift (its goal, state, and next
+wake, or why the seat is empty). **Details** opens that shift's dialog, or an
+empty seat's status and **Shift handoffs** list (`#tasks/residents/seat:<name>`).
+Mandates with no configured seat appear below under **No seat**, followed by
+**Ended**.
 
-The **Cycle routine** row must be on: without it, no cycle wakes a mandate.
-Mandates that need you (an open request, an invalid mandate, or a stall) sort
-first. Select a mandate to answer its requests and steer it:
+To start an unseated mandate, click **Start** to open the dialog and fill in
+three steps: what it should do, what it may do (rights need **Your words**;
+with no rights the resident only observes), and when it runs. The flow creates
+the mandate, grants the rights, then turns the cycle routine on. If a later step
+is refused, the message names the step and says what already exists.
+
+The **Cycle routine** row has a **Turn on** / **Turn off** control and must be
+on: without it, no cycle wakes a mandate. Mandates that need you (an open
+request, an invalid mandate, or a stall) sort first. Select a mandate to answer
+its requests and steer it:
 
 - **Pause**, **Takeover**, and **Stop** ask for a reason, as
   `orbit resident control` does. **Relay** asks for the direction to send, as
@@ -1296,7 +1306,8 @@ read-only. Writes need an
    object. The drawer previews the matching `orbit config set` command.
 4. Click **Save**. A refused value leaves the drawer open with the error.
 
-If the workspace has no config policy file yet, a workspace write offers
+If the workspace has no config policy layer yet (a file containing only
+`[plugin_enablement]` toggles does not count), a workspace write offers
 **Seed from global** (`--seed-from-global`) and **Start empty** (`--fresh`)
 in place of **Save**. Creating the file changes execution inheritance: **Seed
 from global** copies the global policy, and **Start empty** uses built-in
@@ -1379,7 +1390,7 @@ MCP is separate: `orbit mcp serve --operator` is its only operator path.
 | Automation buttons disabled | Select one active workspace. If the reason mentions operator authority, see [Authorization](#authorization). |
 | Ship returns `409` `ship_run_in_flight` | The task already has an unfinished ship run. Open the named `run_id`. |
 | `409` `workspace_claim_held` | Another operator holds the workspace claim. Wait for it to expire or inspect the holder; do not retry in a loop. |
-| Settings save says "no workspace config exists yet" | Expected on the first write. Choose to copy the global policy or start empty. See [Edit a value](#edit-a-value). |
+| Settings save says the workspace config is not a policy layer yet | Expected on the first policy write, including when the file contains only `[plugin_enablement]` toggles. Choose to copy the global policy or start empty. See [Edit a value](#edit-a-value). |
 | New workspace missing after `orbit workspace init` | Reload the page. The server reloads `workspaces.json` when it changes, and keeps the last good list if the file is malformed. |
 | **connecting…** stays in the status line after startup | The first API request probably failed. Reload the page, or probe `/healthz` to tell a dead process from a slow workspace. |
 

@@ -1,7 +1,6 @@
+use crate::OrbitRuntime;
 use crate::app::run::run_definition_snapshot_path;
 use crate::app::task;
-
-use crate::OrbitRuntime;
 
 const SNAPSHOT_YAML: &str = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: snapshot_fixture\nspec:\n  state: enabled\n  kind: workflow\n  steps:\n    - id: pinned_step\n      spec:\n        type: deterministic\n        action: sleep\n        config: {}\n";
 

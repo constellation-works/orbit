@@ -31,8 +31,10 @@ use crate::watch::notify;
 /// The first check waits this long, so it doesn't compete with the
 /// dashboard server's start.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
+
 /// Time between automatic checks.
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Room for a few menu clicks while a check or install runs.
 const REQUEST_CAPACITY: usize = 4;
 

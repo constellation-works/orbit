@@ -39,6 +39,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &orbit_engine::ReviewLandingRequest,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         crate::app::review::record_review_landing(self.runtime, request)
     }
 
@@ -81,6 +82,7 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         update: &orbit_engine::HandoffLandingUpdate,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         landing::record_handoff_landing(self.runtime, update)
     }
 
@@ -89,6 +91,7 @@ impl ReviewGate for EngineHost<'_> {
         handoff_id: &str,
         reason: &str,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         landing::record_handoff_landing_wait(self.runtime, handoff_id, reason)
     }
 
@@ -98,6 +101,7 @@ impl ReviewGate for EngineHost<'_> {
         event: &str,
         note: &str,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         landing::record_handoff_landing_history(self.runtime, handoff_id, event, note)
     }
 
@@ -107,6 +111,7 @@ impl ReviewGate for EngineHost<'_> {
         history: &orbit_types::task::TaskHistoryEntry,
         comment: &str,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         landing::record_handoff_landing_completion_hold(self.runtime, handoff_id, history, comment)
     }
 
@@ -128,6 +133,7 @@ impl ReviewGate for EngineHost<'_> {
     }
 
     fn attach_claim_validation_log(&self, path: &str, content: Vec<u8>) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         validation::attach_claim_validation_log(self.runtime, path, content)
     }
 
@@ -138,6 +144,9 @@ impl ReviewGate for EngineHost<'_> {
         path: &str,
         content: Vec<u8>,
     ) -> Result<(), OrbitError> {
+        // Fence on the executing run, not the `run_id` parameter: on a resumed
+        // run, `run_id` is the worktree batch owner from the terminal source run.
+        self.ensure_bound_run_not_terminal()?;
         validation::attach_task_validation_log(self.runtime, task_id, run_id, path, content)
     }
 
@@ -146,13 +155,15 @@ impl ReviewGate for EngineHost<'_> {
         task_id: &str,
         record: &orbit_types::workflow::FlakyValidation,
     ) -> Result<(), OrbitError> {
-        validation::record_flaky_validation(self.runtime, task_id, record)
+        self.ensure_bound_run_not_terminal()?;
+        validation::record_flaky_validation(self.runtime, task_id, record, self.bound_run_id())
     }
 
     fn record_claim_handoff(
         &self,
         handoff: &orbit_types::workflow::handoff::TaskHandoff,
     ) -> Result<(), OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         claims::record_claim_handoff(self.runtime, handoff)
     }
 
@@ -204,7 +215,8 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &orbit_engine::PrAutoFixRequest,
     ) -> Result<orbit_engine::PrAutoFixAdmission, OrbitError> {
-        crate::app::run::admit_pr_auto_fix(self.runtime, request)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_pr_auto_fix(self.runtime, self.bound_run_id(), request)
     }
 
     fn admit_handoff_base_update(
@@ -212,6 +224,7 @@ impl ReviewGate for EngineHost<'_> {
         handoff_id: &str,
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         crate::app::run::admit_handoff_base_update(self.runtime, handoff_id, request)
     }
 
@@ -220,13 +233,15 @@ impl ReviewGate for EngineHost<'_> {
         task_ids: &[String],
         request: &orbit_types::workflow::PrBaseUpdateReservation,
     ) -> Result<orbit_types::workflow::PrBaseUpdateAdmission, OrbitError> {
-        crate::app::run::admit_pr_base_update(self.runtime, task_ids, request)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_pr_base_update(self.runtime, self.bound_run_id(), task_ids, request)
     }
 
     fn refresh_delivery_pull_request(
         &self,
         request: &orbit_types::workflow::DeliveryRefreshRequest,
     ) -> Result<orbit_types::workflow::PullRequestRefreshOutcome, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
         crate::app::task::refresh_run_delivery_pull_request(self.runtime, request)
     }
 
@@ -257,7 +272,15 @@ impl ReviewGate for EngineHost<'_> {
         plan: &orbit_types::workflow::CiRerunPlan,
         now_ms: u64,
     ) -> Result<orbit_types::workflow::CiRerunAdmission, OrbitError> {
-        crate::app::run::admit_ci_rerun(self.runtime, task_ids, handoff_id, plan, now_ms)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_ci_rerun(
+            self.runtime,
+            self.bound_run_id(),
+            task_ids,
+            handoff_id,
+            plan,
+            now_ms,
+        )
     }
 
     fn admit_pr_infrastructure(
@@ -266,6 +289,13 @@ impl ReviewGate for EngineHost<'_> {
         task_ids: &[String],
         evidence: &orbit_types::workflow::PrInfrastructureEvidence,
     ) -> Result<orbit_types::workflow::PrInfrastructureAdmission, OrbitError> {
-        crate::app::run::admit_pr_infrastructure(self.runtime, execution, task_ids, evidence)
+        self.ensure_bound_run_not_terminal()?;
+        crate::app::run::admit_pr_infrastructure(
+            self.runtime,
+            self.bound_run_id(),
+            execution,
+            task_ids,
+            evidence,
+        )
     }
 }

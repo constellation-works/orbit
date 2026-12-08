@@ -1,26 +1,24 @@
 //! The owner operator console: claim provenance reads and the operator
 //! entry points that settle a handoff.
 
-use std::collections::HashMap;
-
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::{
     ClaimInspection, ClaimInvocation, ClaimMutation, ExecutionClaimPhase, HandoffObservation,
 };
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::handoff::AcceptedHandoff;
-
-use crate::OrbitRuntime;
-use crate::app::run::JobDrainPort;
-use crate::app::task;
-use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
-use crate::application::operator_input;
+use std::collections::HashMap;
 
 use super::candidate::ExpectedCandidate;
 use super::console_json::{
     claim_json, handoff_json, mutation_json, phase_from_label, settled_claim_summary_json,
 };
 use super::inspection::{ClaimFacts, ClaimInspectionProfile, OwnerClaimRead, inspect_owner_claims};
+use crate::OrbitRuntime;
+use crate::app::run::JobDrainPort;
+use crate::app::task;
+use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
+use crate::application::operator_input;
 
 // ---------------------------------------------------------------------------
 // Owner operator console [ORB-12516]

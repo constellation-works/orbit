@@ -1,7 +1,5 @@
 //! Committing and adopting reviewer repairs, widening selectors they reach.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::overlaps;
 use orbit_engine::review_gate::{
@@ -9,13 +7,12 @@ use orbit_engine::review_gate::{
 };
 use orbit_types::task::{ContextWideningStep, Task};
 use orbit_types::workflow::{CommitIdentity, FindingDisposition, ReviewAttempt, ReviewerIdentity};
-
-use crate::OrbitRuntime;
-use crate::app::task;
+use std::collections::BTreeMap;
 
 use super::super::context::GateContext;
-
 use super::Judgement;
+use crate::OrbitRuntime;
+use crate::app::task;
 
 impl Judgement {
     /// Commit whatever the reviewer changed as its own attributed work: the

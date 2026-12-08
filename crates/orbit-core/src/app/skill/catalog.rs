@@ -20,6 +20,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/task-execution-steps.md"),
     ),
     (
+        "orbit/references/task-execution-validation.md",
+        include_str!("../../../assets/skills/orbit/references/task-execution-validation.md"),
+    ),
+    (
         "orbit/references/task-execution-handoff-cases.md",
         include_str!("../../../assets/skills/orbit/references/task-execution-handoff-cases.md"),
     ),
@@ -38,6 +42,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
     (
         "orbit/references/task-fields-projections.md",
         include_str!("../../../assets/skills/orbit/references/task-fields-projections.md"),
+    ),
+    (
+        "orbit/references/task-fields-delivery.md",
+        include_str!("../../../assets/skills/orbit/references/task-fields-delivery.md"),
     ),
     (
         "orbit/references/task-fields-relations.md",
@@ -84,6 +92,22 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/task-review.md"),
     ),
     (
+        "orbit/references/review-report-timing.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-timing.md"),
+    ),
+    (
+        "orbit/references/review-report-validation-roles.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-validation-roles.md"),
+    ),
+    (
+        "orbit/references/review-report-host-checks.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-host-checks.md"),
+    ),
+    (
+        "orbit/references/review-report-screenshots.md",
+        include_str!("../../../assets/skills/orbit/references/review-report-screenshots.md"),
+    ),
+    (
         "orbit/references/search.md",
         include_str!("../../../assets/skills/orbit/references/search.md"),
     ),
@@ -96,6 +120,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/friction.md"),
     ),
     (
+        "orbit/references/friction-lifecycle.md",
+        include_str!("../../../assets/skills/orbit/references/friction-lifecycle.md"),
+    ),
+    (
         "orbit/references/tool-surface-routing.md",
         include_str!("../../../assets/skills/orbit/references/tool-surface-routing.md"),
     ),
@@ -104,8 +132,18 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/tool-surface-capability-map.md"),
     ),
     (
+        "orbit/references/tool-surface-capability-operations.md",
+        include_str!(
+            "../../../assets/skills/orbit/references/tool-surface-capability-operations.md"
+        ),
+    ),
+    (
         "orbit/references/tool-surface-registry.md",
         include_str!("../../../assets/skills/orbit/references/tool-surface-registry.md"),
+    ),
+    (
+        "orbit/references/tool-surface-registry-drain.md",
+        include_str!("../../../assets/skills/orbit/references/tool-surface-registry-drain.md"),
     ),
     (
         "orbit/references/tool-surface-mcp-serve.md",
@@ -144,8 +182,16 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/attention-kinds.md"),
     ),
     (
+        "orbit/references/attention-kinds-hosts.md",
+        include_str!("../../../assets/skills/orbit/references/attention-kinds-hosts.md"),
+    ),
+    (
         "orbit/references/manager-mandates.md",
         include_str!("../../../assets/skills/orbit/references/manager-mandates.md"),
+    ),
+    (
+        "orbit/references/manager-cadence-relays.md",
+        include_str!("../../../assets/skills/orbit/references/manager-cadence-relays.md"),
     ),
     (
         "orbit/references/manager-oversight.md",
@@ -156,8 +202,16 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/resident-cycle-act.md"),
     ),
     (
+        "orbit/references/resident-cycle-authority.md",
+        include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md"),
+    ),
+    (
         "orbit/references/resident-cycle-escalate.md",
         include_str!("../../../assets/skills/orbit/references/resident-cycle-escalate.md"),
+    ),
+    (
+        "orbit/references/resident-cycle-checkpoint.md",
+        include_str!("../../../assets/skills/orbit/references/resident-cycle-checkpoint.md"),
     ),
     (
         "orbit/references/setup/distributed-drain-setup.md",
@@ -408,6 +462,12 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         "orbit-orchestrate/references/run-debugging-delivery-holds.md",
         include_str!(
             "../../../assets/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"
+        ),
+    ),
+    (
+        "orbit-orchestrate/references/run-debugging-delivery-holds-checks.md",
+        include_str!(
+            "../../../assets/skills/orbit-orchestrate/references/run-debugging-delivery-holds-checks.md"
         ),
     ),
     (
@@ -767,6 +827,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
     (
         "orbit-setup/references/multi-host.md",
         include_str!("../../../assets/skills/orbit-setup/references/multi-host.md"),
+    ),
+    (
+        "orbit-setup/references/multi-host-operations.md",
+        include_str!("../../../assets/skills/orbit-setup/references/multi-host-operations.md"),
     ),
     (
         "orbit-setup/references/operational-logs-containment.md",

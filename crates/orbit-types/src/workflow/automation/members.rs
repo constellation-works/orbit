@@ -9,6 +9,7 @@ use crate::task::{TaskStatus, TaskType};
 
 /// Members admitted per attempt when a definition names no `batch_size`.
 pub const DEFAULT_BATCH_SIZE: usize = 5;
+
 /// Upper bound on members in one attempt; also the largest observation page.
 pub const MAX_BATCH_SIZE: usize = 50;
 

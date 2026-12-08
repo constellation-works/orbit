@@ -99,6 +99,9 @@ class ProductionPathsTests(unittest.TestCase):
         self.write("crates/demo/src/test_support/mod.rs", "fn fixture() {}\n")
         self.write("crates/demo/src/lib.rs", "#[cfg(test)]\nmod test_support;\n")
         self.assert_passes()
+        self.write("crates/demo/src/helper.rs", "#[cfg(test)]\nmod test_support;\n")
+        self.write("crates/demo/src/helper/test_support/mod.rs", "fn fixture() {}\n")
+        self.assert_passes()
 
     def test_comments_literals_other_items_and_conditional_attributes_cannot_exempt(self):
         path = "crates/demo/src/child_test.rs"
@@ -152,9 +155,21 @@ class ProductionPathsTests(unittest.TestCase):
         # The guard pool sizes itself from the real budget query, so keep the real script.
         shutil.copy2(ROOT / "scripts/build-budget.py", self.root / "scripts/build-budget.py")
         shutil.copy2(ROOT / "scripts/ci-guardrails.sh", self.root / "scripts/ci-guardrails.sh")
+        # CI guardrails run the task-pilot offline suite, so its isolated copy
+        # must include the fixture inputs and imported runner modules.
+        shutil.copytree(ROOT / "tools/pilot-fixtures",
+                        self.root / "tools/pilot-fixtures")
+        activity = self.root / "crates/orbit-core/assets/activities/task_pilot.yaml"
+        activity.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "crates/orbit-core/assets/activities/task_pilot.yaml", activity)
         # The shared guard invokes the vendored integrity checker against these real inputs.
         shutil.copytree(ROOT / "docs/standards", self.root / "docs/standards")
         shutil.copy2(ROOT / "AGENTS.md", self.root / "AGENTS.md")
+        # STD-11 §R17 requires every path AGENTS.md names to resolve in the checked root.
+        shutil.copytree(ROOT / "docs", self.root / "docs", dirs_exist_ok=True)
+        shutil.copy2(ROOT / "ARCHITECTURE.md", self.root / "ARCHITECTURE.md")
+        shutil.copy2(ROOT / "RELEASING.md", self.root / "RELEASING.md")
+        shutil.copy2(ROOT / "scripts/codeql-rust-local.sh", self.root / "scripts/codeql-rust-local.sh")
         # The Node guard runs this module directly, so the fixture needs an
         # empty one for `node` to load and pass.
         self.write("plugin/hooks/mod/tests/linkify.mjs", "")

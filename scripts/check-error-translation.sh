@@ -76,7 +76,7 @@ run_rg_scan() {
     return 0
   fi
   local status=0
-  scan_output="$(rg -n -- "$pattern" "${scan_files[@]}" 2>"$scan_err")" || status=$?
+  scan_output="$(rg -n -H -- "$pattern" "${scan_files[@]}" 2>"$scan_err")" || status=$?
   if [[ "$status" -gt 1 ]]; then
     echo "error-translation: scan failed for pattern '$pattern':" >&2
     cat "$scan_err" >&2

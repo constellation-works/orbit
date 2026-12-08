@@ -21,7 +21,9 @@ set -euo pipefail
 # is pinned by crates/orbit-engine/tests/engine/history_note.rs; this script
 # pins the structural invariants that no unit test can see.
 #
-# Re-measure any time with: scripts/measure-history-signal.py
+# Re-measure: scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"
+# Replace ws_example with the task-store partition ID, which can differ from
+# the workspace-registry ID.
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo_root"

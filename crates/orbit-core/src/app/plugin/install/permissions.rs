@@ -1,20 +1,18 @@
 //! The requested-permission diff an upgrade carries or re-asks for.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{LoadedPlugin, physical_with_missing_tail};
 use orbit_types::plugin::{
     PluginGrant, PluginManifest, PluginNetworkPermission, PluginTemplateVars, render_template,
     template_references,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
+use super::PluginPermissionChange;
 use crate::OrbitRuntime;
 use crate::runtime::plugin::config::plugin_config_section;
 use crate::runtime::plugin::paths::{plugin_install_path, plugin_state_dir};
-
-use super::PluginPermissionChange;
 
 /// Host layout both manifests are rendered against.
 ///

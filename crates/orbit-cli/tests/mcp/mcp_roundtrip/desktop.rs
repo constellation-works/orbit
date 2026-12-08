@@ -600,6 +600,131 @@ fn replica_routine_control_enables_only_worktree_gc_and_names_the_owner_for_the_
     );
 }
 
+fn auto_task_mint_parity_across_cli_plain_mcp_and_acknowledged_mcp() {
+    let workspace = McpWorkspace::init();
+    let selector = workspace.work.to_str().unwrap();
+    let mut client = workspace.serve_with_args(&["--operator", "--toolset", "automation"]);
+    client.call_tool_ok(
+        "orbit_auto_task",
+        json!({
+            "action": "add",
+            "workspace": selector,
+            "name": "mint-parity",
+            "description": "Shared manual mint parity fixture",
+            "schedule": {"every_minutes": 60},
+            "template": {
+                "title": "Mint parity task",
+                "description": "Manual mint test",
+                "acceptance_criteria": ["Minted"],
+                "complexity": "low",
+                "status": "proposed",
+            },
+        }),
+    );
+
+    // Acknowledged MCP with false refuses via the shared check with the exact message.
+    let refused = client.call_tool_err(
+        "orbit_auto_task",
+        json!({
+            "action": "mint",
+            "workspace": selector,
+            "name": "mint-parity",
+            "acknowledge_unconditional": false,
+        }),
+    );
+    assert_eq!(refused["code"], "invalid_input", "{refused}");
+    assert!(
+        message_contains(
+            &refused,
+            "mint requires acknowledgement that schedule, enabled and dedupe are ignored"
+        ),
+        "{refused}"
+    );
+
+    // Acknowledged MCP keeps its unknown-field screen in orbit-tools.
+    let unknown = client.call_tool_err(
+        "orbit_auto_task",
+        json!({
+            "action": "mint",
+            "workspace": selector,
+            "name": "mint-parity",
+            "acknowledge_unconditional": true,
+            "bogus": true,
+        }),
+    );
+    assert_eq!(unknown["code"], "invalid_input", "{unknown}");
+
+    // Acknowledged MCP with true succeeds through auto_task::exec with its exact receipt shape.
+    let acked = client.call_tool_ok(
+        "orbit_auto_task",
+        json!({
+            "action": "mint",
+            "workspace": selector,
+            "name": "mint-parity",
+            "acknowledge_unconditional": true,
+        }),
+    );
+    let acked_id = acked["task_id"].as_str().expect("acked task_id").to_owned();
+    assert_eq!(
+        acked,
+        json!({
+            "task_id": acked_id,
+            "schema_version": 1,
+            "workspace": selector,
+            "action": "mint",
+            "kind": "auto_task",
+            "name": "mint-parity",
+        })
+    );
+
+    // Plain MCP mint (no acknowledge_unconditional) succeeds unconditionally with full task JSON.
+    let plain = client.call_tool_ok(
+        "orbit_auto_task",
+        json!({
+            "action": "mint",
+            "workspace": selector,
+            "name": "mint-parity",
+        }),
+    );
+    let plain_id = plain["id"].as_str().expect("plain task id").to_owned();
+    assert_ne!(plain_id, acked_id);
+    assert_eq!(plain["title"], "[auto-task] Mint parity task");
+    assert_eq!(plain["status"], "proposed");
+    assert!(plain.get("schema_version").is_none(), "{plain}");
+    drop(client);
+
+    // Unprivileged MCP caller cannot invoke acknowledged mint.
+    let mut unprivileged = workspace.serve_with_args(&["--toolset", "automation"]);
+    let denied = unprivileged.call_tool_err(
+        "orbit_auto_task",
+        json!({
+            "action": "mint",
+            "workspace": selector,
+            "name": "mint-parity",
+            "acknowledge_unconditional": true,
+        }),
+    );
+    assert_eq!(denied["code"], "capability_denied", "{denied}");
+    drop(unprivileged);
+
+    // CLI mint succeeds unconditionally with full task JSON.
+    let cli = orbit_ok(
+        McpWorkspace::orbit_command(&workspace.work, &workspace.home).args([
+            "auto-task",
+            "mint",
+            "mint-parity",
+            "--json",
+        ]),
+    );
+    let cli_json: Value = serde_json::from_slice(&cli.stdout).expect("CLI mint JSON");
+    let cli_id = cli_json["id"].as_str().expect("CLI task id").to_owned();
+    assert_ne!(cli_id, acked_id);
+    assert_ne!(cli_id, plain_id);
+    assert_eq!(cli_json["title"], "[auto-task] Mint parity task");
+    assert_eq!(cli_json["status"], "proposed");
+    assert!(cli_json.get("schema_version").is_none(), "{cli_json}");
+}
+
 fn desktop_governed_status_approval_and_crew_preserve_receipts_and_review_gates() {
     let workspace = McpWorkspace::init();
     let selector = workspace.work.to_str().unwrap();
@@ -1238,6 +1363,10 @@ fn desktop_destination_and_routine_contracts() {
         ("desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinations", desktop_writes_reconcile_after_restart_and_reject_stale_or_implicit_destinations as fn()),
         ("domain_automation_stdio_preserves_observed_routine_state_and_refuses_dispatch_without_authority", domain_automation_stdio_preserves_observed_routine_state_and_refuses_dispatch_without_authority as fn()),
         ("replica_routine_control_enables_only_worktree_gc_and_names_the_owner_for_the_rest", replica_routine_control_enables_only_worktree_gc_and_names_the_owner_for_the_rest as fn()),
+        (
+            "auto_task_mint_parity_across_cli_plain_mcp_and_acknowledged_mcp",
+            auto_task_mint_parity_across_cli_plain_mcp_and_acknowledged_mcp as fn(),
+        ),
     ] {
         tracing::info!(case = name, "MCP contract row");
         check();

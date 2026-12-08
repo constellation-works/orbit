@@ -298,7 +298,9 @@ elif [[ "$fast" == true || ("$guards" == true && "${CI_SELF_TESTS:-all}" == chan
           install.sh | RELEASING.md | docs/runbooks/RB-15-release.md | \
           docs/agents/records/qa/path-leases-listener-sudo.md | \
           docs/standards/* | AGENTS.md | CLAUDE.md | \
-          plugin/* | npm/* | .agents/* | .claude-plugin/* | \
+          plugin/* | npm/* | .agents/* | .claude-plugin/* | tools/pilot-fixtures/* | \
+          crates/orbit-core/assets/activities/task_pilot.yaml | \
+          docs/design/task-pilot/specs/instruction-core.md | \
           server.json | docs/development/examples/release-readiness/scripts/release-readiness.yaml)
           run_self_tests=true
           break
@@ -709,6 +711,7 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/check-openpty-portability.py"
   run_guard "$repo_root/scripts/check-linux-gated-test-items.py"
   run_guard "$repo_root/scripts/check-history-note-size.sh"
+  run_guard "$repo_root/scripts/check-instruction-size.py"
   run_guard "$repo_root/scripts/check-stability.sh"
   run_guard "$repo_root/scripts/check-artifact-redaction-guardrail.sh"
   run_guard "$repo_root/scripts/check-web-blocking-handlers.py"
@@ -733,6 +736,7 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-check-parent-module-imports.py"
   run_guard "$repo_root/scripts/test-check-unused-dependencies.py"
   run_guard "$repo_root/scripts/test-release-workflow.py"
+  run_guard "$repo_root/tools/pilot-fixtures/test-pilot-fixtures.py"
   run_guard "$repo_root/scripts/test-release-promotion.py"
   run_guard "$repo_root/scripts/test-release-readiness-adapter.py"
   run_guard "$repo_root/scripts/test-release-breaking-changes.py"
@@ -751,6 +755,7 @@ if [[ "$checks" == false ]]; then
   run_guard "$repo_root/scripts/test-codeql-extension-schema.py"
   run_guard "$repo_root/scripts/test-codeql-production-paths.py"
   run_guard "$repo_root/scripts/test-auto-task-body-history.py"
+  run_guard "$repo_root/scripts/test-check-instruction-size.py"
   run_guard "$repo_root/scripts/test-validate-codex-plugin.sh"
   run_guard "$repo_root/scripts/test-validate-agent-plugin.sh"
   run_guard "$repo_root/scripts/test-make-install.py"

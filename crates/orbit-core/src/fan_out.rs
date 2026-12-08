@@ -1,6 +1,10 @@
 //! Bounded scoped workers for independent indexed operations.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Limit a pool to the available parallelism and the caller's cap.
 pub fn available_workers(cap: usize) -> usize {
@@ -52,4 +56,76 @@ where
         results.sort_unstable_by_key(|(index, _)| *index);
         results.into_iter().map(|(_, result)| result).collect()
     })
+}
+
+/// Run independent display reads up to a shared deadline, in index order.
+/// Unfinished indices are empty. A running synchronous read may finish after
+/// the caller returns, but workers start no more reads after the deadline.
+/// The process-wide cap bounds the cost of reads left behind by repeated polls.
+pub fn fan_out_until<J, T>(
+    jobs: Vec<J>,
+    deadline: Instant,
+    work: impl Fn(J) -> T + Send + Sync + 'static,
+) -> Vec<Option<T>>
+where
+    J: Send + 'static,
+    T: Send + 'static,
+{
+    const WORKERS_PER_READ: usize = 8;
+    const MAX_ACTIVE_WORKERS: usize = 32;
+    static ACTIVE_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+    struct WorkerSlot;
+    impl Drop for WorkerSlot {
+        fn drop(&mut self) {
+            ACTIVE_WORKERS.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
+    let count = jobs.len();
+    let mut results = Vec::from_iter((0..count).map(|_| None));
+    let (sender, receiver) = sync_channel(count);
+    let work = Arc::new(work);
+    let jobs = Arc::new(Mutex::new(
+        jobs.into_iter().enumerate().collect::<VecDeque<_>>(),
+    ));
+    for _ in 0..count.min(WORKERS_PER_READ) {
+        if ACTIVE_WORKERS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |active| {
+                (active < MAX_ACTIVE_WORKERS).then_some(active + 1)
+            })
+            .is_err()
+        {
+            break;
+        }
+        let slot = WorkerSlot;
+        let (work, jobs, sender) = (Arc::clone(&work), Arc::clone(&jobs), sender.clone());
+        if let Err(error) = std::thread::Builder::new().spawn(move || {
+            let _slot = slot;
+            while Instant::now() < deadline {
+                let next = jobs.lock().ok().and_then(|mut jobs| jobs.pop_front());
+                let Some((index, job)) = next else {
+                    break;
+                };
+                let value = work(job);
+                if Instant::now() >= deadline || sender.try_send((index, value)).is_err() {
+                    break;
+                }
+            }
+        }) {
+            tracing::warn!(%error, "could not spawn display read worker");
+            break;
+        }
+    }
+    drop(sender);
+    while let Ok((index, value)) =
+        receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
+        results[index] = Some(value);
+    }
+    // A worker still in a read needs only its own job. Release the queued
+    // rows now so they cannot outlive the request with that worker.
+    let unstarted = jobs.lock().ok().map(|mut jobs| std::mem::take(&mut *jobs));
+    drop(unstarted);
+    results
 }

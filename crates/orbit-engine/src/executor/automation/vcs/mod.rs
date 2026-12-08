@@ -72,6 +72,8 @@ pub mod review_gate;
 
 mod scratch_target;
 
+pub(crate) mod unmet_criteria;
+
 mod validation_log;
 
 mod validation_scope;
@@ -121,6 +123,7 @@ pub use pr_answers::{CheckState, PullRequestStatus, classify_rollup_context};
 pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
+pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
 pub(super) use worktree::setup_worktree;
 pub use worktree::{
     DependencyDeliveryEvidence, DependencyDeliveryScan, WORKTREE_IDENTITY_INPUT_KEYS,
@@ -161,6 +164,12 @@ pub fn run_private_operation(
     input: &serde_json::Value,
 ) -> Result<serde_json::Value, orbit_common::OrbitError> {
     operations::run(process_env, operation, input)
+}
+
+/// Whether `operation` mutates a remote Git branch/ref, pull request, or
+/// hosted CI workflow rather than performing a read-only observation.
+pub fn is_mutating_private_vcs_operation(operation: &str) -> bool {
+    operations::is_mutating_operation(operation)
 }
 
 /// The [`PR_MERGE_ATTRIBUTION_FIELD`] value for a merge requested by the

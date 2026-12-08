@@ -2,8 +2,10 @@ use std::sync::RwLock;
 
 use super::admission::now_epoch_seconds;
 use super::{request, *};
+
 /// The process's guard: `None` until [`enable_host_guard`].
 static HOST_STORE: RwLock<Option<GithubQuotaStore>> = RwLock::new(None);
+
 static HOST_POLICY: RwLock<Option<GithubQuotaPolicy>> = RwLock::new(None);
 
 #[cfg(any(test, feature = "test-support"))]

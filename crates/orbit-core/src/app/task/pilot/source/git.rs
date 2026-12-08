@@ -1,10 +1,5 @@
 //! Git inspection and fetch helpers for the pilot source snapshot.
 
-use std::io;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
     GitAncestry, git_ancestry, git_fetch_cas_retry_delay, run_git, run_git_within,
@@ -12,6 +7,10 @@ use orbit_common::fs::git::{
 };
 use orbit_engine::DispatchError;
 use orbit_types::plugin::is_full_commit_id;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Namespace of the per-call refs [`fetch_origin_branch`] fetches into.
 const PRIVATE_SOURCE_REF_PREFIX: &str = "refs/orbit/pilot-source/";

@@ -74,15 +74,19 @@ impl DashboardState {
         // Bindings still servable after the swap; used to evict runtimes whose
         // workspace was removed, went inactive, or was rebound.
         let checkout_fingerprint_state = checkout_fingerprints(&snapshot.entries);
-        let live: Vec<(String, WorkspaceRuntimeBinding, PathBuf)> = snapshot
+        let live: Vec<(String, String, WorkspaceRuntimeBinding, PathBuf)> = snapshot
             .entries
             .iter()
             .filter(|entry| entry.active)
             .filter_map(|entry| {
-                entry
-                    .binding
-                    .clone()
-                    .map(|binding| (entry.id.clone(), binding, entry.orbit_dir.clone()))
+                entry.binding.clone().map(|binding| {
+                    (
+                        entry.id.clone(),
+                        entry.name.clone(),
+                        binding,
+                        entry.orbit_dir.clone(),
+                    )
+                })
             })
             .collect();
         {
@@ -92,8 +96,11 @@ impl DashboardState {
         {
             let mut cache = self.inner.lock_runtimes();
             cache.retain(|id, cached| {
-                live.iter().any(|(live_id, binding, orbit_dir)| {
-                    live_id == id && *binding == cached.binding && *orbit_dir == cached.orbit_dir
+                live.iter().any(|(live_id, live_name, binding, orbit_dir)| {
+                    live_id == id
+                        && *live_name == cached.workspace_name
+                        && *binding == cached.binding
+                        && *orbit_dir == cached.orbit_dir
                 })
             });
         }

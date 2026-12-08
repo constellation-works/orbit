@@ -52,14 +52,17 @@ A rename counts only its changed lines; a binary file counts as one changed
 file with no lines.
 
 **Inspect the effective lists.** `orbit config keys --json` confirms both keys
-(`array<string>`, section `delivery`). `orbit config get workflow.test_paths`
-prints the effective value, default included; `orbit config show --all`
-labels configured values by source (`workspace`, `global`, or `environment`;
-`workflow.default_crew` shows `environment` when
-`CONSTELLATION_DEFAULT_PROVIDER` supplies it, since no provider detection runs
-at config load). Compiled-in defaults show `default`; keys with neither a
-value nor a default show `unset`. File paths appear in the
-`Layers (later wins)` banner or `--json` per-key provenance.
+(`array<string>`, section `delivery`).
+
+`orbit config get workflow.test_paths` prints the effective value, default
+included; `orbit config show --all` labels configured values by source
+(`workspace`, `global`, or `environment`; `workflow.default_crew` shows
+`environment` when `CONSTELLATION_DEFAULT_PROVIDER` supplies it, since no
+provider detection runs at config load).
+
+Compiled-in defaults show `default`; keys with neither a value nor a default
+show `unset`. File paths appear in the `Layers (later wins)` banner or `--json`
+per-key provenance.
 
 **Verify a change on a new delivery.** The lists compile when a runtime opens
 the workspace, so first restart long-running processes such as
@@ -75,14 +78,17 @@ deliveries recorded after it; existing rows keep their classes.
 reviewable lines of the task's own commits: added and deleted, minus pure
 renames and `workflow.non_reviewable_paths`. Rows written before that
 denominator existed, or whose commits cannot be isolated to the one task, stay
-unavailable; nothing re-diffs a shared landing range. `cost_per_line` and
-`lead_time_per_line` leave both kinds out and count them separately per arm. A
-`workflow.non_reviewable_paths` change applies only to later deliveries.
+unavailable; nothing re-diffs a shared landing range.
+
+`cost_per_line` and `lead_time_per_line` leave both kinds out and count them
+separately per arm. A `workflow.non_reviewable_paths` change applies only to
+later deliveries.
 
 **Backfill is not a policy change.** `orbit migrate --backfill-diff-stats
 [--limit N]` applies pending migrations, then records rows only for done tasks
 that landed before diff stats existed and have no row. It classifies with the
-lists in effect when it runs, so set them first. It records reviewable lines
-only when the landing's commits isolate to that task; otherwise the
-denominator is unavailable. It never rewrites existing rows. Run
-`orbit migrate` without flags to see pending migrations first.
+lists in effect when it runs, so set them first.
+
+It records reviewable lines only when the landing's commits isolate to that
+task; otherwise the denominator is unavailable. It never rewrites existing rows.
+Run `orbit migrate` without flags to see pending migrations first.

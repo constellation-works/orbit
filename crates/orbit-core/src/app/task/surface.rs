@@ -3,7 +3,10 @@
 //! commands. Every flow calls the runtime method the surface called before.
 
 use orbit_common::OrbitError;
-use orbit_common::governance::authorization::agent_context_declared;
+use orbit_common::governance::authorization::{
+    DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY, DASHBOARD_TASK_REQUEUE,
+    DASHBOARD_TASK_SETTLE_MERGED, GovernedOperation, agent_context_declared,
+};
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::TaskVerb;
@@ -14,8 +17,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Archive, Command, Outcome, Publication, Read, Rechecked, SettleMerged, Shown, TaskRunReadPort,
-    Written,
+    Archive, Command, DashboardAction, DashboardOperation, DashboardWrite, Outcome, Publication,
+    Read, Rechecked, SettleMerged, Shown, TaskRunReadPort, Written,
 };
 use crate::app::exec::Caller;
 use crate::app::exec::Operation;
@@ -37,7 +40,7 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
         Command::Operation(verb, input) => {
             let fields = input.fields();
             let operation = Operation::of(*verb, fields).without_tool_row();
-            match verb {
+            let operation = match verb {
                 // A lock listing or reservation names no task.
                 TaskVerb::LocksList | TaskVerb::LocksReserve => operation.target(None, None),
                 TaskVerb::LocksRelease => operation.target(
@@ -66,6 +69,10 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
                 | TaskVerb::RevokeHandoff
                 | TaskVerb::Reject
                 | TaskVerb::Delete => operation,
+            };
+            match input.dashboard_write() {
+                Some(write) => apply_dashboard_governance(operation, write),
+                None => operation,
             }
         }
         Command::Decision(verb, input) => Operation::of(*verb, input.fields()).without_tool_row(),
@@ -97,7 +104,10 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
                 unlisted("publication-restore").target(Some("workspace"), None)
             }
         },
-        Command::Record(write) => unlisted(write.verb).target(None, write.target_id.clone()),
+        Command::Record(write) => {
+            let operation = unlisted(write.verb).target(None, write.target_id.clone());
+            apply_dashboard_governance(operation, write)
+        }
         Command::Read(read) => unlisted(match read {
             Read::Pages { .. } => "list",
             Read::Row { .. } | Read::Detail { .. } => "show",
@@ -105,6 +115,74 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::Locks => "locks-list",
             Read::CompletionByComplexity => "completion-by-complexity",
         }),
+    }
+}
+
+/// The governed operation a dashboard task write requires, for early session
+/// admission before request parsing or workspace work.
+pub(super) fn dashboard_operation(operation: DashboardOperation) -> Operation {
+    let subcommand = match operation {
+        DashboardOperation::Requeue => "requeue",
+        DashboardOperation::SettleMerged => "settle_merged",
+        DashboardOperation::PilotAdmission => "pilot_admission",
+        DashboardOperation::PostDeploy => "post_deploy",
+    };
+    Operation::dashboard_read("task", subcommand).requires(governed_dashboard_operation(operation))
+}
+
+pub(super) fn governed_dashboard_operation(
+    operation: DashboardOperation,
+) -> &'static GovernedOperation {
+    match operation {
+        DashboardOperation::Requeue => &DASHBOARD_TASK_REQUEUE,
+        DashboardOperation::SettleMerged => &DASHBOARD_TASK_SETTLE_MERGED,
+        DashboardOperation::PilotAdmission => &DASHBOARD_TASK_PILOT_ADMISSION,
+        DashboardOperation::PostDeploy => &DASHBOARD_TASK_POST_DEPLOY,
+    }
+}
+
+fn apply_dashboard_governance(operation: Operation, write: &DashboardWrite) -> Operation {
+    let Some((kind, target, arguments)) = dashboard_governance(write) else {
+        return operation;
+    };
+    let governed = governed_dashboard_operation(kind);
+    operation
+        .requires(governed)
+        .dashboard_row(governed, target, arguments, write.origin.clone())
+}
+
+fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, String, Value)> {
+    match &write.action {
+        DashboardAction::Requeue {
+            id,
+            discard_candidate,
+            ..
+        } => Some((
+            DashboardOperation::Requeue,
+            id.clone(),
+            json!({ "discard_candidate": discard_candidate }),
+        )),
+        DashboardAction::SettleMerged { id, .. } => {
+            Some((DashboardOperation::SettleMerged, id.clone(), json!({})))
+        }
+        DashboardAction::PilotAdmission { id, record, .. } => Some((
+            DashboardOperation::PilotAdmission,
+            id.clone(),
+            json!({ "verdict": record.verdict_label() }),
+        )),
+        DashboardAction::PostDeploy { id, record, .. } => Some((
+            DashboardOperation::PostDeploy,
+            id.clone(),
+            json!({ "criterion": record.criterion() }),
+        )),
+        DashboardAction::Add { .. }
+        | DashboardAction::Update { .. }
+        | DashboardAction::Comment { .. }
+        | DashboardAction::Approve { .. }
+        | DashboardAction::Reject { .. }
+        | DashboardAction::AnswerDecision { .. }
+        | DashboardAction::Archive { .. }
+        | DashboardAction::Propose(_) => None,
     }
 }
 

@@ -46,6 +46,7 @@ const CONFIG_READ_FLAGS: &[&str] = &[
     "--list",
     "-l",
 ];
+
 const CONFIG_READ_SUBCOMMANDS: &[&str] = &["get", "list"];
 
 /// Modifiers that cannot select a write action. Unknown options fail closed;

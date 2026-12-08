@@ -321,7 +321,25 @@ fi
 # Process substitution hides a failed listing from set -e and pipefail, so a
 # failed cargo metadata run would look like a crate with no internal dependencies.
 dependency_listing="$(mktemp)"
-trap 'rm -f "$dependency_listing"' EXIT
+worker_dir="$(mktemp -d)"
+req_fifo="$worker_dir/req.fifo"
+resp_fifo="$worker_dir/resp.fifo"
+worker_out="$worker_dir/out"
+worker_err="$worker_dir/err"
+worker_pid=""
+
+cleanup_guard_scratch() {
+  rm -f "$dependency_listing"
+  if [[ -n "$worker_pid" ]]; then
+    exec 7>&- 2>/dev/null || true
+    exec 5>&- 6>&- 2>/dev/null || true
+    wait "$worker_pid" 2>/dev/null || true
+    exec 8<&- 2>/dev/null || true
+    worker_pid=""
+  fi
+  rm -rf "$worker_dir"
+}
+trap cleanup_guard_scratch EXIT
 if ! load_workspace_dependencies >"$dependency_listing"; then
   echo "workspace dependency listing failed"
   exit 1
@@ -342,78 +360,66 @@ while IFS=$'\t' read -r crate manifest dependency kind; do
   fi
 done < "$dependency_listing"
 
-# Within the application layer [ORB-17924]: constants and DTOs that several
-# modules share live in `application::contracts`, which imports none of the
-# application modules; `task` reaches the state scheduler only through its
-# `TaskAutomationPort`, and `job` reaches review admission only through its
-# `ReviewAdmissionHook`. Grouped `use crate::application::{…}` trees count too.
-app_src="$repo_root/crates/orbit-core/src/application"
-app_modules='task|task_bundle|automation|review|distributed|admission|workspace_auto|backlog_forecast|pull_drain|sweep_filing'
-contracts_higher="${app_modules/|pull_drain/}"
-
-# Print every `super::` path or use-tree in production code under application module
-# `$2` that climbs out of it to `application`, or past it to the crate root and back
-# down through `application`, and names one of the `|`-separated modules `$3`; exit
-# nonzero when one is found. With `$4` set to `crate-root`, `$1` is any layer under
-# the crate source and the modules are crate-root modules: a `super::` chain counts
-# when it climbs out to the crate root, and a `crate::` path or use-tree counts too
-# [ORB-22005]. Without it, `$1` is the application layer: a `super::` chain counts
-# when it climbs to `application`, and an absolute `crate::application::<module>`
-# path or use-tree counts too, however it is grouped (`use crate::{X,
-# application::<module>::Y}` or a nested `use crate::application::{a::{B},
-# <module>::C}`).
-# With `$4` set to `named-path`, match the `|`-separated path prefixes `$3`
-# anywhere in code, including grouped trees, while preserving comments and
-# literals as non-dependencies. A single name matches that identifier alone.
-# In every mode a leading `super::` chain is resolved from the lexical module:
-# the file's path plus each enclosing inline `mod`. Two `super` segments
-# inside `mod nested` in `application/probe.rs` land on `application`, so
-# they do not match `crate::adapter`. The same chain at file depth, or one
-# more `super` inside that module, does. Likewise `super::super::tag_instructions` inside
-# `mod nested` in `application/task_bundle/probe.rs` stays within `application::task_bundle`, a
-# local path, while one more `super` there names `application::tag_instructions`.
-# With `$5` set to `include-tests`, also scan sibling test modules.
-super_chains_into() {
-  python3 - "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}" <<'PY'
+mkfifo "$req_fifo" "$resp_fifo"
+exec 5<>"$req_fifo" 6<>"$resp_fifo"
+(
+  exec 5>&-
+  rc=0
+  python3 -u - "$req_fifo" "$resp_fifo" "$worker_out" "$worker_err" "$repo_root" <<'PY' || rc=$?
+import io
 import pathlib
 import re
 import sys
 
-app = pathlib.Path(sys.argv[1])
-module = sys.argv[2]
-upper = set(sys.argv[3].split("|"))
-crate_root = sys.argv[4] == "crate-root"
-module_value_collisions = set(sys.argv[7].split("|")) - {""}
-climb_target = [] if crate_root else [app.name]
-path_starts = ("super", "crate")
-token = re.compile(
+req_fifo, resp_fifo, out_path, err_path, repo_root_arg = sys.argv[1:6]
+repo_root_path = pathlib.Path(repo_root_arg)
+repo_root_resolved = repo_root_path.resolve()
+
+token_split_re = re.compile(
     r"(?P<line>//[^\n]*)|(?P<block>/\*)"
     r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
     r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*"'
     r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^'\\\n])')"
     r"|::|[^\W\d]\w*|\S"
 )
+token_raw_re = re.compile(
+    r"(?P<line>//[^\n]*)|(?P<block>/\*)"
+    r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
+    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*"'
+    r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^'\\\n])')"
+    r"|::|r\#[^\W\d]\w*|[^\W\d]\w*|\S"
+)
 block_delimiter = re.compile(r"/\*|\*/")
 identifier = re.compile(r"[^\W\d]\w*")
 
-
-def name_at(tokens, index):
-    """Return the name at `index` and the index after it.
-
-    `r#name` stays split into `r`, `#` and `name` here, as `inline_module_suffixes`
-    expects. It names the same item as `name`, so the raw spelling joins back
-    [ORB-32630], as `module_paths_into` reads it [ORB-26107].
-    """
-    if (tokens[index][0] == "r" and index + 2 < len(tokens)
-            and tokens[index + 1][0] == "#" and identifier.fullmatch(tokens[index + 2][0])):
-        return tokens[index + 2][0], index + 3
-    return tokens[index][0], index + 1
+rs_files_cache = {}
+file_cache = {}
+orbit_runtime_methods_cache = {}
 
 
-def code_tokens(source):
+def sorted_rs_files(target):
+    cached = rs_files_cache.get(target)
+    if cached is None:
+        cached = sorted(target.rglob("*.rs"))
+        rs_files_cache[target] = cached
+    return cached
+
+
+def production_files(root, base):
+    paths = [root] if root.is_file() else sorted_rs_files(root)
+    result = []
+    for path in paths:
+        rel = path.relative_to(base)
+        if "tests" in rel.parts[:-1] or rel.name == "tests.rs":
+            continue
+        result.append((path, rel))
+    return result
+
+
+def code_tokens(source, token_re):
     """Skip Rust comments and literals without losing diagnostic offsets."""
     index = 0
-    while match := token.search(source, index):
+    while match := token_re.search(source, index):
         index = match.end()
         if match.lastgroup in ("line", "literal"):
             continue
@@ -432,6 +438,34 @@ def code_tokens(source):
             index = end + len(closing)
         else:
             yield match.group(), match.start()
+
+
+def crate_module_parts(file_path):
+    """Module path of a Rust file relative to its crate `src/` directory."""
+    resolved = file_path.resolve()
+    for parent in resolved.parents:
+        if parent == repo_root_resolved or not parent.is_relative_to(repo_root_resolved):
+            break
+        if parent.name != "src":
+            continue
+        names = list(resolved.relative_to(parent).with_suffix("").parts)
+        if names and names[-1] == "mod":
+            names.pop()
+        return names
+    return None
+
+
+def name_at(tokens, index):
+    """Return the name at `index` and the index after it.
+
+    `r#name` stays split into `r`, `#` and `name` here, as `inline_module_suffixes`
+    expects. It names the same item as `name`, so the raw spelling joins back
+    [ORB-32630], as `module_paths_into` reads it [ORB-26107].
+    """
+    if (tokens[index][0] == "r" and index + 2 < len(tokens)
+            and tokens[index + 1][0] == "#" and identifier.fullmatch(tokens[index + 2][0])):
+        return tokens[index + 2][0], index + 3
+    return tokens[index][0], index + 1
 
 
 def use_tree(tokens, index, prefix=(), aliases=None):
@@ -475,19 +509,6 @@ def use_tree(tokens, index, prefix=(), aliases=None):
     return paths, index
 
 
-def crate_module_parts(file_path):
-    """Module path of a Rust file relative to its crate `src/` directory."""
-    resolved = file_path.resolve()
-    for parent in resolved.parents:
-        if parent.name != "src":
-            continue
-        names = list(resolved.relative_to(parent).with_suffix("").parts)
-        if names and names[-1] == "mod":
-            names.pop()
-        return names
-    return None
-
-
 def inline_module_suffixes(tokens):
     """Extra module names at each token from inline `mod name { … }` items.
 
@@ -507,7 +528,7 @@ def inline_module_suffixes(tokens):
     pass-through invocation therefore keeps its lexical module depth instead of
     aborting the scan.
     """
-    ident = re.compile(r"[^\W\d]\w*$")
+    ident = identifier
     keywords = {
         "as", "async", "await", "break", "const", "continue", "crate", "dyn",
         "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in",
@@ -527,9 +548,6 @@ def inline_module_suffixes(tokens):
         "todo", "unimplemented", "unreachable", "matches",
         "log_syntax", "trace_macros", "quote",
     }
-    # Live `match_nodes` nesting allowed per arm. Each level costs a few Python
-    # frames against the default recursion limit of 1000, so a repetition over
-    # a few hundred tokens would otherwise crash the scan [ORB-26595].
     match_nesting_limit = 200
 
     def find_matching_close(seq, open_index):
@@ -670,8 +688,6 @@ def inline_module_suffixes(tokens):
             if (tok == "$" and idx + 1 < limit and ident.fullmatch(transcriber[idx + 1][0])
                     and not in_non_item and in_item_ctx):
                 var_name = transcriber[idx + 1][0]
-                # `$name` in `mod $name { ... }` supplies the module name; it
-                # is not a separate emitted item at the surrounding depth.
                 if idx == 0 or transcriber[idx - 1][0] != "mod":
                     emitted_vars.setdefault(var_name, set()).add(tuple(t_mods))
             if tok in matching:
@@ -867,7 +883,6 @@ def inline_module_suffixes(tokens):
             if nxt is not None:
                 return [nxt]
             return [end_ai] if next_lit is None and ai < end_ai else []
-        # Remaining fragments (`expr`, `ty`, `pat`, `path`, `meta`, `literal`)
         if next_lit is None:
             return [end_ai] if ai < end_ai else []
         ends = []
@@ -885,8 +900,6 @@ def inline_module_suffixes(tokens):
         return ends
 
     def match_nodes(nodes, ni, arg, ai, end_ai, base_offset, bindings, mod_matches, steps, on_done):
-        # `steps` is per arm: [calls made, live nesting depth]. Past either
-        # bound the call fails, the same as an exhausted step budget.
         steps[0] += 1
         if steps[0] > 10000 or steps[1] >= match_nesting_limit:
             return False
@@ -1030,16 +1043,12 @@ def inline_module_suffixes(tokens):
                 if not any(v in emitted_vars for v in cvars):
                     non_item_braces.add(brace_abs)
                 else:
-                    # These braces are matcher syntax. If the transcriber
-                    # emits the captured items, count its output module prefix
-                    # below instead of also counting the consumed input braces.
                     stripped.add(brace_abs)
             non_item_ranges = [
                 span for v, spans in bindings.items()
                 if v not in emitted_vars
                 for span in spans
             ]
-            # Handle forwarded macros like `($($t:tt)*) => { forward!($($t)*); }`
             for v, targets in t_info["forwarded"].items():
                 spans = bindings.get(v, ())
                 if not spans:
@@ -1061,12 +1070,7 @@ def inline_module_suffixes(tokens):
                     stripped |= sub_res["stripped"]
                     non_item_braces |= sub_res["non_item_braces"]
                     non_item_ranges.extend(sub_res["non_item_ranges"])
-            # Keep a uniform module prefix for every emitted variable, or its
-            # common depth when every emitted prefix has the same length. Module
-            # names captured by the matcher resolve from the invocation; if a
-            # repeated capture or differing wrapper has different names, a
-            # placeholder still preserves the module level for `super`
-            # resolution.
+
             def resolved_mod_prefix(mods):
                 prefix = []
                 for kind, name in mods:
@@ -1112,7 +1116,6 @@ def inline_module_suffixes(tokens):
                 "non_item_ranges": non_item_ranges,
                 "added_mods": added_mods,
             }
-        # Fallback if no arm matched cleanly
         summary = summarize_macro(m_name, arms, scope_stack, visiting)
         return {
             "non_item": (not summary["can_emit_items"]) or summary["all_strip"],
@@ -1124,7 +1127,6 @@ def inline_module_suffixes(tokens):
 
     suffixes = []
     extras = []
-    # Each frame: (close_delim, non_item, added_mods, allows_item, local_macros, is_item_macro)
     frames = []
     top_macros = {}
     opens = {}
@@ -1220,191 +1222,606 @@ def resolve_super_chain(segments, module_parts):
     return ("crate", *climbed, *segments[ups:])
 
 
-failed = False
-target = app / module
-if not target.exists():
-    alt = target.with_name(target.name + ".rs") if target.suffix == "" else None
-    if alt is not None and alt.is_file():
-        target = alt
-    else:
-        print(f"dependency scan path missing: {app / module}", file=sys.stderr)
-        sys.exit(1)
-paths = [target] if target.is_file() else sorted(target.rglob("*.rs"))
-for path in paths:
-    rel = path.relative_to(app)
-    if str(rel) in sys.argv[6].split("|"):
-        continue
-    if sys.argv[5] != "include-tests" and ("tests" in rel.parts[:-1] or rel.name == "tests.rs"):
-        continue
-    parts = ([] if crate_root and module else [app.name]) + list(rel.with_suffix("").parts)
-    if parts[-1] == "mod":
-        parts.pop()
-    source = path.read_text()
-    tokens = list(code_tokens(source))
-    if sys.argv[4] == "accessors":
-        for index, (name, start) in enumerate(tokens):
-            raw_identifier = (index >= 3 and tokens[index - 2][0] == "r"
-                              and tokens[index - 1][0] == "#")
-            receiver_index = index - 3 if raw_identifier else index - 1
-            if (name not in upper or index < 2 or index + 2 >= len(tokens)
-                    or receiver_index < 0 or tokens[receiver_index][0] != "."
-                    or tokens[index + 1][0] != "("
-                    or tokens[index + 2][0] != ")"):
+def get_file(path):
+    entry = file_cache.get(path)
+    if entry is None:
+        source = path.read_text()
+        entry = {
+            "source": source,
+            "lines": source.splitlines(),
+            "tokens_split": list(code_tokens(source, token_split_re)),
+            "tokens_raw": None,
+            "module_parts": crate_module_parts(path),
+            "suffixes": None,
+            "named_path_data": None,
+            "inherent_candidates": None,
+        }
+        file_cache[path] = entry
+    return entry
+
+
+def get_suffixes(entry):
+    if entry["suffixes"] is None:
+        entry["suffixes"] = inline_module_suffixes(entry["tokens_split"])
+    return entry["suffixes"]
+
+
+def get_named_path_data(entry):
+    data = entry["named_path_data"]
+    if data is not None:
+        return data
+    tokens = entry["tokens_split"]
+    suffixes = get_suffixes(entry)
+    module_parts = entry["module_parts"]
+    scopes = []
+    stack = []
+    for index, (name, _) in enumerate(tokens):
+        if name == "}" and stack:
+            stack.pop()
+        scopes.append(tuple(stack))
+        if name == "{":
+            stack.append(index)
+    located_renames = []
+    for index, (name, _) in enumerate(tokens):
+        if name != "use":
+            continue
+        found = []
+        use_tree(tokens, index + 1, (), found)
+        here = None if module_parts is None else [*module_parts, *suffixes[index]]
+        for segments, alias in found:
+            if segments[-1] == "self" and len(segments) > 1:
+                segments = segments[:-1]
+            located_renames.append((segments, alias, scopes[index], suffixes[index]))
+            absolute = resolve_super_chain(segments, here)
+            if absolute is not None:
+                located_renames.append((absolute, alias, scopes[index], suffixes[index]))
+    alias_heads = {alias for _, alias, _, _ in located_renames}
+    data = (scopes, located_renames, alias_heads)
+    entry["named_path_data"] = data
+    return data
+
+
+def run_super_chains_into(args, out, err):
+    app = pathlib.Path(args[0])
+    module = args[1]
+    upper = set(args[2].split("|"))
+    mode = args[3]
+    include_tests = args[4] == "include-tests"
+    exempt = set(args[5].split("|"))
+    module_value_collisions = set(args[6].split("|")) - {""}
+    crate_root = mode == "crate-root"
+    climb_target = [] if crate_root else [app.name]
+    path_starts = ("super", "crate")
+
+    target = app / module
+    if not target.exists():
+        alt = target.with_name(target.name + ".rs") if target.suffix == "" else None
+        if alt is not None and alt.is_file():
+            target = alt
+        else:
+            print(f"dependency scan path missing: {app / module}", file=err)
+            return 1
+
+    failed = False
+    paths = [target] if target.is_file() else sorted_rs_files(target)
+    for path in paths:
+        rel = path.relative_to(app)
+        if str(rel) in exempt:
+            continue
+        if not include_tests and ("tests" in rel.parts[:-1] or rel.name == "tests.rs"):
+            continue
+        entry = get_file(path)
+        source = entry["source"]
+        lines = entry["lines"]
+        tokens = entry["tokens_split"]
+        if mode == "accessors":
+            for index, (name, start) in enumerate(tokens):
+                raw_identifier = (index >= 3 and tokens[index - 2][0] == "r"
+                                  and tokens[index - 1][0] == "#")
+                receiver_index = index - 3 if raw_identifier else index - 1
+                if (name not in upper or index < 2 or index + 2 >= len(tokens)
+                        or receiver_index < 0 or tokens[receiver_index][0] != "."
+                        or tokens[index + 1][0] != "("
+                        or tokens[index + 2][0] != ")"):
+                    continue
+                number = source.count("\n", 0, start) + 1
+                print(f"{path}:{number}:{lines[number - 1]}", file=out)
+                failed = True
+            continue
+        if mode == "named-path":
+            prefixes = [tuple(name.split("::")) for name in upper]
+            module_parts = entry["module_parts"]
+            suffixes = get_suffixes(entry)
+            scopes, located_renames, alias_heads = get_named_path_data(entry)
+            possible_heads = {p[0] for p in prefixes} | alias_heads | {"super"}
+            prefix_cache = {}
+
+            def visible_prefixes(at):
+                scope, module_suffix = scopes[at], suffixes[at]
+                key = (scope, module_suffix)
+                if key in prefix_cache:
+                    return prefix_cache[key]
+                renames = [(segments, alias) for segments, alias, binding_scope, binding_module
+                           in located_renames if binding_module == module_suffix
+                           and scope[:len(binding_scope)] == binding_scope]
+                known = set(prefixes)
+                for prefix in prefixes:
+                    if len(prefix) < 2:
+                        continue
+                    heads = {prefix[0]}
+                    grown = True
+                    while grown:
+                        grown = False
+                        for segments, alias in renames:
+                            if segments[-1] in heads and alias not in heads and alias != "_":
+                                heads.add(alias)
+                                grown = True
+                    known.update((head, *prefix[1:]) for head in heads - {prefix[0]})
+                pending = list(known)
+                while pending:
+                    prefix = pending.pop()
+                    for segments, alias in renames:
+                        if alias == "_" or prefix[:len(segments)] != segments:
+                            continue
+                        replacement = (alias, *prefix[len(segments):])
+                        if replacement not in known:
+                            known.add(replacement)
+                            pending.append(replacement)
+                prefix_cache[key] = known
+                return known
+
+            def matches(segments, at):
+                def hit(candidate):
+                    root_glob = candidate[-1:] == ("*",) and candidate[:-1] == ("crate",)
+                    return any(candidate[:len(prefix)] == prefix
+                               or (root_glob and len(prefix) == 2 and prefix[0] == "crate")
+                               for prefix in visible_prefixes(at))
+                if hit(segments):
+                    return True
+                here = None if module_parts is None else [*module_parts, *suffixes[at]]
+                absolute = resolve_super_chain(segments, here)
+                return absolute is not None and hit(absolute)
+
+            for index, (name, start) in enumerate(tokens):
+                if name not in possible_heads:
+                    continue
+                starts_prefix = any(name == prefix[0] for prefix in visible_prefixes(index))
+                starts_super = (name == "super" and (index == 0 or tokens[index - 1][0] != "::")
+                                and index + 1 < len(tokens) and tokens[index + 1][0] == "::")
+                if not starts_prefix and not starts_super:
+                    continue
+                named_paths, _ = use_tree(tokens, index)
+                if any(matches(segments, index) for segments in named_paths):
+                    number = source.count("\n", 0, start) + 1
+                    print(f"{path}:{number}:{lines[number - 1]}", file=out)
+                    failed = True
+            continue
+
+        parts = ([] if crate_root and module else [app.name]) + list(rel.with_suffix("").parts)
+        if parts[-1] == "mod":
+            parts.pop()
+        index = 0
+        while index + 1 < len(tokens):
+            if tokens[index][0] not in path_starts or tokens[index + 1][0] != "::":
+                index += 1
+                continue
+            start = tokens[index][1]
+            at = index
+            paths_found, index = use_tree(tokens, index)
+            for segments in paths_found:
+                ups = 0
+                while ups < len(segments) and segments[ups] == "super":
+                    ups += 1
+                if segments[0] == "crate":
+                    absolute = segments[1:] if crate_root else segments[2:]
+                    named = (len(absolute) > 0 and absolute[0] in upper
+                             and (crate_root or segments[1:2] == (app.name,)))
+                else:
+                    suffixes = get_suffixes(entry)
+                    here = [*parts, *suffixes[at]]
+                    climbed = here[: max(len(here) - ups, 0)]
+                    resolved = [*climbed, *segments[ups:]]
+                    depth = len(climb_target)
+                    named = (len(climbed) <= depth
+                             and resolved[:depth] == climb_target
+                             and len(resolved) > depth
+                             and resolved[depth] in upper)
+                if named and crate_root:
+                    root_path = absolute if segments[0] == "crate" else resolved
+                    if (len(root_path) > 1 and root_path[0] in module_value_collisions
+                            and (root_path[1] == "*" or identifier.fullmatch(root_path[1]))):
+                        named = False
+                if named:
+                    number = source.count("\n", 0, start) + 1
+                    print(f"{path}:{number}:{lines[number - 1]}", file=out)
+                    failed = True
+                    break
+    return 1 if failed else 0
+
+
+def inherent_visibility(toks, i, parts):
+    """The module path an item's `pub` restriction names, or None if private."""
+    while i > 0 and toks[i - 1][0] in ("async", "const", "unsafe"):
+        i -= 1
+    if i > 0 and toks[i - 1][0] == "pub":
+        return []
+    if i > 0 and toks[i - 1][0] == ")":
+        j = i - 1
+        while j > 0 and toks[j][0] != "(":
+            j -= 1
+        if j > 0 and toks[j - 1][0] == "pub":
+            inner = [t for t, _ in toks[j + 1:i - 1] if t != "::"]
+            if inner == ["crate"]:
+                return []
+            if inner == ["super"]:
+                return parts[:-1]
+            if inner[:1] == ["in"]:
+                restriction = inner[1:]
+                if restriction[:1] == ["crate"]:
+                    return restriction[1:]
+                if restriction[:1] == ["self"]:
+                    return parts + restriction[1:]
+                if restriction[:1] == ["super"]:
+                    scope = parts
+                    while restriction[:1] == ["super"]:
+                        scope = scope[:-1]
+                        restriction = restriction[1:]
+                    return scope + restriction
+    return None
+
+
+def qualified_type(toks, end):
+    """The type that the `::` after `toks[end]` qualifies, or None.
+
+    `Type::` and `<Type>::` (or `<path::Type>::`) name the type; `<Type>` is
+    the qualified-self form. A turbofish (`Vec::<T>::`) names `Vec`, not `T`.
+    """
+    if end < 0:
+        return None
+    if toks[end][0] != ">":
+        return toks[end][0]
+    k = end - 1
+    if k < 0 or not identifier.fullmatch(toks[k][0]):
+        return None
+    name = toks[k][0]
+    while k >= 2 and toks[k - 1][0] == "::" and identifier.fullmatch(toks[k - 2][0]):
+        k -= 2
+    if k >= 1 and toks[k - 1][0] == "<" and not (k >= 2 and toks[k - 2][0] == "::"):
+        return name
+    return None
+
+
+def orbit_runtime_methods(top_root, defs_root, def_prefix):
+    key = (top_root, defs_root, def_prefix)
+    cached = orbit_runtime_methods_cache.get(key)
+    if cached is not None:
+        return cached
+    methods = []
+    for path, rel in production_files(top_root, defs_root):
+        parts = [*def_prefix, *rel.with_suffix("").parts]
+        if parts[-1] == "mod":
+            parts.pop()
+        toks = get_file(path)["tokens_split"]
+        i = 0
+        while i < len(toks):
+            t = toks[i][0]
+            j = i + 1
+            if t == "impl":
+                if j + 1 < len(toks) and toks[j][0] == "crate" and toks[j + 1][0] == "::":
+                    j += 2
+                if j + 1 < len(toks) and toks[j][0] == "OrbitRuntime" and toks[j + 1][0] == "{":
+                    depth = 0
+                    k = j + 1
+                    while k < len(toks):
+                        tk = toks[k][0]
+                        if tk == "{":
+                            depth += 1
+                        elif tk == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        elif tk == "fn" and depth == 1 and k + 1 < len(toks):
+                            scope = inherent_visibility(toks, k, parts)
+                            if scope is not None:
+                                methods.append((toks[k + 1][0], scope))
+                        k += 1
+                    i = k
+            i += 1
+    orbit_runtime_methods_cache[key] = methods
+    return methods
+
+
+def get_inherent_candidates(entry):
+    cached = entry["inherent_candidates"]
+    if cached is not None:
+        return cached
+    toks = entry["tokens_split"]
+    candidates = []
+    for i, (t, start) in enumerate(toks):
+        if i + 1 >= len(toks) or i == 0 or toks[i - 1][0] == "fn":
+            continue
+        nxt = toks[i + 1][0]
+        if nxt != "(" and not (nxt == "::" and i + 2 < len(toks) and toks[i + 2][0] == "<"):
+            continue
+        prev = toks[i - 1][0]
+        if prev != "." and not (prev == "::" and qualified_type(toks, i - 2) in ("OrbitRuntime", "Self")):
+            continue
+        candidates.append((t, start))
+    entry["inherent_candidates"] = candidates
+    return candidates
+
+
+def run_inherent_calls_into(args, out, err):
+    app = pathlib.Path(args[0])
+    module = args[1]
+    upper = args[2].split("|")
+    allowed = re.compile(args[3]) if len(args) > 3 and args[3] else None
+    exempt = [p for p in (args[4].split("|") if len(args) > 4 and args[4] else [])]
+    defs_root = pathlib.Path(args[5]) if len(args) > 5 and args[5] else app
+    crate_src = None
+    for parent in (defs_root, *defs_root.parents):
+        if parent == repo_root_path or not parent.is_relative_to(repo_root_path):
+            break
+        if parent.name == "src":
+            crate_src = parent
+            break
+    def_prefix = tuple(defs_root.relative_to(crate_src).parts) if crate_src else tuple(
+        defs_root.relative_to(app.parent).parts
+    )
+    scopes_by_name = {}
+    for top in upper:
+        top_root = defs_root / top
+        if not top_root.exists() and top != "" and (defs_root / f"{top}.rs").is_file():
+            top_root = defs_root / f"{top}.rs"
+        if not top_root.exists():
+            missing = defs_root / top if top else defs_root
+            print(f"dependency scan path missing: {missing}", file=err)
+            return 1
+        for fn_name, scope in orbit_runtime_methods(top_root, defs_root, def_prefix):
+            scopes_by_name.setdefault(fn_name, []).append(scope)
+    scan_root = app / module
+    if not scan_root.exists():
+        alt = scan_root.with_name(scan_root.name + ".rs") if scan_root.suffix == "" else None
+        if alt is not None and alt.is_file():
+            scan_root = alt
+        else:
+            print(f"dependency scan path missing: {app / module}", file=err)
+            return 1
+    failed = False
+    for path, rel in production_files(scan_root, app):
+        if any(str(rel).startswith(e) for e in exempt):
+            continue
+        entry = get_file(path)
+        lower_path = list(entry["module_parts"]) if entry["module_parts"] is not None else None
+        if lower_path is None:
+            lower_path = [app.name, *rel.with_suffix("").parts]
+            if lower_path[-1:] == ["mod"]:
+                lower_path.pop()
+        elif lower_path[-1:] in (["lib"], ["main"]):
+            lower_path.pop()
+        names = {
+            name for name, scopes in scopes_by_name.items()
+            if any(lower_path[:len(scope)] == scope for scope in scopes)
+        }
+        if not names:
+            continue
+        source = entry["source"]
+        lines = entry["lines"]
+        for t, start in get_inherent_candidates(entry):
+            if t not in names:
                 continue
             number = source.count("\n", 0, start) + 1
-            print(f"{path}:{number}:{source.splitlines()[number - 1]}")
-            failed = True
-        continue
-    if sys.argv[4] == "named-path":
-        prefixes = [tuple(name.split("::")) for name in upper]
-        module_parts = crate_module_parts(path)
-        suffixes = inline_module_suffixes(tokens)
-        # Imports are visible in their enclosing block and its descendants,
-        # but not in sibling blocks or child modules. Record brace ancestry
-        # at each token; use-tree braces occur after the `use` token itself.
-        scopes = []
-        stack = []
-        for index, (name, _) in enumerate(tokens):
-            if name == "}" and stack:
-                stack.pop()
-            scopes.append(tuple(stack))
-            if name == "{":
-                stack.append(index)
-        located_renames = []
-        for index, (name, _) in enumerate(tokens):
-            if name != "use":
+            hit = f"{rel}:{number}:{lines[number - 1]}"
+            if allowed and allowed.search(hit):
                 continue
-            found = []
-            use_tree(tokens, index + 1, (), found)
-            here = None if module_parts is None else [*module_parts, *suffixes[index]]
-            for segments, alias in found:
-                if segments[-1] == "self" and len(segments) > 1:
-                    segments = segments[:-1]
-                located_renames.append((segments, alias, scopes[index], suffixes[index]))
-                absolute = resolve_super_chain(segments, here)
-                if absolute is not None:
-                    located_renames.append((absolute, alias, scopes[index], suffixes[index]))
+            print(f"{path}:{number}:{lines[number - 1]}", file=out)
+            failed = True
+    return 1 if failed else 0
 
-        prefix_cache = {}
 
-        def visible_prefixes(at):
-            scope, module_suffix = scopes[at], suffixes[at]
-            key = (scope, module_suffix)
-            if key in prefix_cache:
-                return prefix_cache[key]
-            renames = [(segments, alias) for segments, alias, binding_scope, binding_module
-                       in located_renames if binding_module == module_suffix
-                       and scope[:len(binding_scope)] == binding_scope]
-            known = set(prefixes)
-            # Preserve first-segment aliases for paths such as landing::checks.
-            for prefix in prefixes:
-                if len(prefix) < 2:
-                    continue
-                heads = {prefix[0]}
-                grown = True
-                while grown:
-                    grown = False
-                    for segments, alias in renames:
-                        if segments[-1] in heads and alias not in heads and alias != "_":
-                            heads.add(alias)
-                            grown = True
-                known.update((head, *prefix[1:]) for head in heads - {prefix[0]})
-            pending = list(known)
-            while pending:
-                prefix = pending.pop()
-                for segments, alias in renames:
-                    if alias == "_" or prefix[:len(segments)] != segments:
-                        continue
-                    replacement = (alias, *prefix[len(segments):])
-                    if replacement not in known:
-                        known.add(replacement)
-                        pending.append(replacement)
-            prefix_cache[key] = known
-            return known
+def raw_segment_name(token_text):
+    return token_text.removeprefix("r#")
 
-        def matches(segments, at):
-            def hit(candidate):
-                # A crate-root glob `crate::*` names every root item, so it
-                # reaches a guarded prefix directly below the root:
-                # `pub use crate::*;` exposes `crate::TaskCoordination` and
-                # `crate::claim` [ORB-33167]. Nested globs such as
-                # `use crate::app::*;` stay governed by the named-path rules
-                # and the app-order guard.
-                root_glob = candidate[-1:] == ("*",) and candidate[:-1] == ("crate",)
-                return any(candidate[:len(prefix)] == prefix
-                           or (root_glob and len(prefix) == 2 and prefix[0] == "crate")
-                           for prefix in visible_prefixes(at))
-            if hit(segments):
-                return True
-            here = None if module_parts is None else [*module_parts, *suffixes[at]]
-            absolute = resolve_super_chain(segments, here)
-            return absolute is not None and hit(absolute)
+
+def raw_use_tree(tokens, index, prefix=()):
+    paths = []
+    while index + 1 < len(tokens) and tokens[index + 1][0] == "::":
+        prefix += (raw_segment_name(tokens[index][0]),)
+        index += 2
+    if index < len(tokens) and tokens[index][0] == "{":
+        index += 1
+        while index < len(tokens) and tokens[index][0] != "}":
+            member_paths, index = raw_use_tree(tokens, index, prefix)
+            paths.extend(member_paths)
+            if index < len(tokens) and tokens[index][0] == ",":
+                index += 1
+            else:
+                break
+        if index < len(tokens) and tokens[index][0] == "}":
+            index += 1
+    elif index < len(tokens):
+        paths.append(prefix + (raw_segment_name(tokens[index][0]),))
+        index += 1
+        if index < len(tokens) and tokens[index][0] == "as":
+            index += 2
+    return paths, index
+
+
+def get_raw_tokens(entry):
+    tokens = entry["tokens_raw"]
+    if tokens is None:
+        tokens = list(code_tokens(entry["source"], token_raw_re))
+        entry["tokens_raw"] = tokens
+    return tokens
+
+
+def run_module_paths_into(args, out, err):
+    root = pathlib.Path(args[0])
+    module = args[1]
+    forbidden = set(args[2].split("|"))
+    forbidden_identifier = args[3]
+    target = root / module
+    if not target.exists():
+        print(f"dependency scan path missing: {target}", file=err)
+        return 1
+    failed = False
+    for path, _ in production_files(target, root):
+        entry = get_file(path)
+        source = entry["source"]
+        lines = entry["lines"]
+        tokens = get_raw_tokens(entry)
+        reported = set()
+
+        def report(start):
+            nonlocal failed
+            number = source.count("\n", 0, start) + 1
+            if number in reported:
+                return
+            reported.add(number)
+            print(f"{path}:{number}:{lines[number - 1]}", file=out)
+            failed = True
 
         for index, (name, start) in enumerate(tokens):
-            starts_prefix = any(name == prefix[0] for prefix in visible_prefixes(index))
-            # Only the first `super` of a path. A later `super` has climbed
-            # less and would name a deeper module than the chain does.
-            starts_super = (name == "super" and (index == 0 or tokens[index - 1][0] != "::")
-                            and index + 1 < len(tokens) and tokens[index + 1][0] == "::")
-            if not starts_prefix and not starts_super:
+            if name != "use":
                 continue
-            named_paths, _ = use_tree(tokens, index)
-            if any(matches(segments, index) for segments in named_paths):
-                number = source.count("\n", 0, start) + 1
-                print(f"{path}:{number}:{source.splitlines()[number - 1]}")
-                failed = True
-        continue
-    suffixes = None
-    index = 0
-    while index + 1 < len(tokens):
-        if tokens[index][0] not in path_starts or tokens[index + 1][0] != "::":
-            index += 1
-            continue
-        start = tokens[index][1]
-        at = index
-        paths, index = use_tree(tokens, index)
-        for segments in paths:
-            ups = 0
-            while ups < len(segments) and segments[ups] == "super":
-                ups += 1
-            if segments[0] == "crate":
-                absolute = segments[1:] if crate_root else segments[2:]
-                named = (len(absolute) > 0 and absolute[0] in upper
-                         and (crate_root or segments[1:2] == (app.name,)))
-            else:
-                # Resolve the chain from its lexical module: this file's module
-                # depth [ORB-22674] plus each enclosing inline `mod`, as the
-                # named-path mode above does. It names an upper module when it
-                # lands on the climb target and an `upper` module follows, or
-                # when it climbs past the target to the crate root and descends
-                # `application::<upper>`. A landing inside a module, such as
-                # `application::task::distributed`, names none.
-                if suffixes is None:
-                    suffixes = inline_module_suffixes(tokens)
-                here = [*parts, *suffixes[at]]
-                climbed = here[: max(len(here) - ups, 0)]
-                resolved = [*climbed, *segments[ups:]]
-                depth = len(climb_target)
-                named = (len(climbed) <= depth
-                         and resolved[:depth] == climb_target
-                         and len(resolved) > depth
-                         and resolved[depth] in upper)
-            if named and crate_root:
-                # A further path segment resolves in the type namespace, where
-                # the declared module wins over a same-named value alias. A
-                # turbofish `<` applies to the value alias itself, so only a
-                # further identifier (or glob) traverses the module [ORB-32839].
-                root_path = absolute if segments[0] == "crate" else resolved
-                if (len(root_path) > 1 and root_path[0] in module_value_collisions
-                        and (root_path[1] == "*" or identifier.fullmatch(root_path[1]))):
-                    named = False
-            if named:
-                number = source.count("\n", 0, start) + 1
-                print(f"{path}:{number}:{source.splitlines()[number - 1]}")
-                failed = True
+            imported, _ = raw_use_tree(tokens, index + 1)
+            if any(segment in forbidden for segments in imported for segment in segments):
+                report(start)
+        for index, (name, start) in enumerate(tokens):
+            segment = raw_segment_name(name)
+            if segment == forbidden_identifier:
+                report(start)
+            if segment not in forbidden:
+                continue
+            previous = tokens[index - 1][0] if index else ""
+            following = tokens[index + 1][0] if index + 1 < len(tokens) else ""
+            if previous == "::" or following == "::":
+                report(start)
+    return 1 if failed else 0
+
+
+HANDLERS = {
+    "super_chains_into": run_super_chains_into,
+    "inherent_calls_into": run_inherent_calls_into,
+    "module_paths_into": run_module_paths_into,
+}
+
+
+def read_nul_field(rf):
+    buf = bytearray()
+    while True:
+        b = rf.read(1)
+        if not b:
+            return None
+        if b == b"\0":
+            return buf.decode("utf-8", "surrogateescape")
+        buf.extend(b)
+
+
+with open(req_fifo, "rb") as rf, open(resp_fifo, "w", encoding="utf-8") as wf:
+    wf.write("READY\n")
+    wf.flush()
+    while True:
+        raw_count = read_nul_field(rf)
+        if raw_count is None:
+            break
+        argc = int(raw_count)
+        argv = []
+        eof = False
+        for _ in range(argc):
+            field = read_nul_field(rf)
+            if field is None:
+                eof = True
                 break
-sys.exit(1 if failed else 0)
+            argv.append(field)
+        if eof or argv == ["__QUIT__"]:
+            break
+        cmd = argv[0]
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        status = HANDLERS[cmd](argv[1:], out_buf, err_buf)
+        out_s = out_buf.getvalue()
+        err_s = err_buf.getvalue()
+        if out_s:
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(out_s)
+        if err_s:
+            with open(err_path, "w", encoding="utf-8") as f:
+                f.write(err_s)
+        wf.write(f"{status}\t{1 if out_s else 0}\t{1 if err_s else 0}\n")
+        wf.flush()
 PY
+  # The inherited read-write anchor cannot block on open if the parent dies.
+  # It also supplies a startup failure sentinel before READY was sent.
+  printf 'DEAD:%s\n' "$rc" >&6 2>/dev/null || true
+) &
+worker_pid=$!
+exec 7>"$req_fifo"
+exec 8<"$resp_fifo"
+if ! IFS= read -r worker_ready <&8 || [[ "$worker_ready" != READY ]]; then
+  echo "dependency worker failed to start: ${worker_ready:-eof}" >&2
+  exit 1
+fi
+exec 5>&- 6>&-
+
+worker_call() {
+  local argc=$# arg rc has_out has_err
+  # A dead worker leaves a readerless FIFO. Isolate SIGPIPE from the main
+  # shell so its EXIT trap can close descriptors and reap the wrapper.
+  if ! ( printf '%s\0' "$argc" >&7 || exit 1
+    for arg in "$@"; do
+      printf '%s\0' "$arg" >&7 || exit 1
+    done
+  ) 2>/dev/null; then
+    echo "dependency worker failed: request pipe closed" >&2
+    exit 1
+  fi
+  if ! IFS=$'\t' read -r rc has_out has_err <&8 || [[ ! "$rc" =~ ^[0-9]+$ ]]; then
+    echo "dependency worker failed: ${rc:-eof}" >&2
+    exit 1
+  fi
+  if [[ "$has_out" == "1" ]]; then
+    cat "$worker_out"
+  fi
+  if [[ "$has_err" == "1" ]]; then
+    cat "$worker_err" >&2
+  fi
+  return "$rc"
+}
+
+# Within the application layer [ORB-17924]: constants and DTOs that several
+# modules share live in `application::contracts`, which imports none of the
+# application modules; `task` reaches the state scheduler only through its
+# `TaskAutomationPort`, and `job` reaches review admission only through its
+# `ReviewAdmissionHook`. Grouped `use crate::application::{…}` trees count too.
+app_src="$repo_root/crates/orbit-core/src/application"
+app_modules='task|task_bundle|automation|review|distributed|admission|workspace_auto|backlog_forecast|pull_drain|sweep_filing'
+contracts_higher="${app_modules/|pull_drain/}"
+
+# Print every `super::` path or use-tree in production code under application module
+# `$2` that climbs out of it to `application`, or past it to the crate root and back
+# down through `application`, and names one of the `|`-separated modules `$3`; exit
+# nonzero when one is found. With `$4` set to `crate-root`, `$1` is any layer under
+# the crate source and the modules are crate-root modules: a `super::` chain counts
+# when it climbs out to the crate root, and a `crate::` path or use-tree counts too
+# [ORB-22005]. Without it, `$1` is the application layer: a `super::` chain counts
+# when it climbs to `application`, and an absolute `crate::application::<module>`
+# path or use-tree counts too, however it is grouped (`use crate::{X,
+# application::<module>::Y}` or a nested `use crate::application::{a::{B},
+# <module>::C}`).
+# With `$4` set to `named-path`, match the `|`-separated path prefixes `$3`
+# anywhere in code, including grouped trees, while preserving comments and
+# literals as non-dependencies. A single name matches that identifier alone.
+# In every mode a leading `super::` chain is resolved from the lexical module:
+# the file's path plus each enclosing inline `mod`. Two `super` segments
+# inside `mod nested` in `application/probe.rs` land on `application`, so
+# they do not match `crate::adapter`. The same chain at file depth, or one
+# more `super` inside that module, does. Likewise `super::super::tag_instructions` inside
+# `mod nested` in `application/task_bundle/probe.rs` stays within `application::task_bundle`, a
+# local path, while one more `super` there names `application::tag_instructions`.
+# With `$5` set to `include-tests`, also scan sibling test modules.
+super_chains_into() {
+  worker_call super_chains_into "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}" "${7:-}"
 }
 
 # orbit-core is one crate, but its internal boundaries are directional too.
@@ -1549,167 +1966,7 @@ fi
 # An entry of `$3` may name one source file rather than a module directory, and
 # `$1` may be another layer under the crate source [ORB-22005].
 inherent_calls_into() {
-  python3 - "$1" "$2" "$3" "$4" "$5" "${6:-}" <<'PY'
-import pathlib, re, sys
-app = pathlib.Path(sys.argv[1]); module = sys.argv[2]
-upper = sys.argv[3].split("|")
-allowed = re.compile(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else None
-exempt = [p for p in (sys.argv[5].split("|") if len(sys.argv) > 5 and sys.argv[5] else [])]
-defs_root = pathlib.Path(sys.argv[6]) if len(sys.argv) > 6 and sys.argv[6] else app
-def_prefix = list(defs_root.relative_to(app.parent).parts)
-token = re.compile(
-    r"(?P<line>//[^\n]*)|(?P<block>/\*)"
-    r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
-    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*"'
-    r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^'\\\n])')"
-    r"|::|[^\W\d]\w*|\S"
-)
-block_delimiter = re.compile(r"/\*|\*/")
-def code_tokens(source):
-    index = 0
-    while match := token.search(source, index):
-        index = match.end()
-        if match.lastgroup in ("line", "literal"):
-            continue
-        if match.group("block") is not None:
-            depth = 1
-            while depth and (d := block_delimiter.search(source, index)):
-                depth += 1 if d.group() == "/*" else -1
-                index = d.end()
-            if depth:
-                return
-        elif match.group("raw") is not None:
-            closing = '"' + match.group("hashes")
-            end = source.find(closing, index)
-            if end == -1:
-                return
-            index = end + len(closing)
-        else:
-            yield match.group(), match.start()
-def production(root, base):
-    for path in [root] if root.is_file() else sorted(root.rglob("*.rs")):
-        rel = path.relative_to(base)
-        if "tests" in rel.parts[:-1] or rel.name == "tests.rs":
-            continue
-        yield path, rel
-def visibility(toks, i, parts):
-    """The module path an item's `pub` restriction names, or None if private."""
-    while i > 0 and toks[i - 1][0] in ("async", "const", "unsafe"):
-        i -= 1
-    if i > 0 and toks[i - 1][0] == "pub":
-        return []
-    if i > 0 and toks[i - 1][0] == ")":
-        j = i - 1
-        while j > 0 and toks[j][0] != "(":
-            j -= 1
-        if j > 0 and toks[j - 1][0] == "pub":
-            inner = [t for t, _ in toks[j + 1:i - 1] if t != "::"]
-            if inner == ["crate"]:
-                return []
-            if inner == ["super"]:
-                return parts[:-1]
-            if inner[:1] == ["in"] and inner[1:2] == ["crate"]:
-                return inner[2:]
-    return None
-lower_path = [app.name, *[part for part in module.split("/") if part]]
-names = set()
-for top in upper:
-    # A module is a directory or, like `tag_instructions`, a single file.
-    # An empty name is the defining root itself. A missing module is a scan
-    # hole, not an empty layer.
-    top_root = defs_root / top
-    if not top_root.exists() and top != "" and (defs_root / f"{top}.rs").is_file():
-        top_root = defs_root / f"{top}.rs"
-    if not top_root.exists():
-        missing = defs_root / top if top else defs_root
-        print(f"dependency scan path missing: {missing}", file=sys.stderr)
-        sys.exit(1)
-    for path, rel in production(top_root, defs_root):
-        parts = [*def_prefix, *rel.with_suffix("").parts]
-        if parts[-1] == "mod":
-            parts.pop()
-        toks = list(code_tokens(path.read_text()))
-        i = 0
-        while i < len(toks):
-            t = toks[i][0]
-            j = i + 1
-            if t == "impl":
-                if j + 1 < len(toks) and toks[j][0] == "crate" and toks[j + 1][0] == "::":
-                    j += 2
-                if j + 1 < len(toks) and toks[j][0] == "OrbitRuntime" and toks[j + 1][0] == "{":
-                    depth = 0
-                    k = j + 1
-                    while k < len(toks):
-                        tk = toks[k][0]
-                        if tk == "{":
-                            depth += 1
-                        elif tk == "}":
-                            depth -= 1
-                            if depth == 0:
-                                break
-                        elif tk == "fn" and depth == 1 and k + 1 < len(toks):
-                            scope = visibility(toks, k, parts)
-                            if scope is not None and lower_path[:len(scope)] == scope:
-                                names.add(toks[k + 1][0])
-                        k += 1
-                    i = k
-            i += 1
-identifier = re.compile(r"[^\W\d]\w*")
-def qualified_type(toks, end):
-    """The type that the `::` after `toks[end]` qualifies, or None.
-
-    `Type::` and `<Type>::` (or `<path::Type>::`) name the type; `<Type>` is
-    the qualified-self form. A turbofish (`Vec::<T>::`) names `Vec`, not `T`.
-    """
-    if end < 0:
-        return None
-    if toks[end][0] != ">":
-        return toks[end][0]
-    k = end - 1
-    if k < 0 or not identifier.fullmatch(toks[k][0]):
-        return None
-    name = toks[k][0]
-    while k >= 2 and toks[k - 1][0] == "::" and identifier.fullmatch(toks[k - 2][0]):
-        k -= 2
-    if k >= 1 and toks[k - 1][0] == "<" and not (k >= 2 and toks[k - 2][0] == "::"):
-        return name
-    return None
-failed = False
-scan_root = app / module
-if not scan_root.exists():
-    alt = scan_root.with_name(scan_root.name + ".rs") if scan_root.suffix == "" else None
-    if alt is not None and alt.is_file():
-        scan_root = alt
-    else:
-        print(f"dependency scan path missing: {app / module}", file=sys.stderr)
-        sys.exit(1)
-for path, rel in production(scan_root, app):
-    if any(str(rel).startswith(e) for e in exempt):
-        continue
-    source = path.read_text()
-    lines = source.splitlines()
-    toks = list(code_tokens(source))
-    for i, (t, start) in enumerate(toks):
-        if t not in names or i + 1 >= len(toks) or i == 0 or toks[i - 1][0] == "fn":
-            continue
-        nxt = toks[i + 1][0]
-        if nxt != "(" and not (nxt == "::" and i + 2 < len(toks) and toks[i + 2][0] == "<"):
-            continue
-        # An inherent method is reached by `receiver.name(`, `OrbitRuntime::name(`
-        # (or `Self::`), or the qualified-self form `<OrbitRuntime>::name(` and
-        # `<crate::OrbitRuntime>::name(` [ORB-22159]. A bare `name(` is a free
-        # function, which the path checks already cover, so it is not an up-call.
-        prev = toks[i - 1][0]
-        if prev != "." and not (prev == "::" and qualified_type(toks, i - 2) in ("OrbitRuntime", "Self")):
-            continue
-        number = source.count("\n", 0, start) + 1
-        hit = f"{rel}:{number}:{lines[number - 1]}"
-        if allowed and allowed.search(hit):
-            continue
-        print(f"{path}:{number}:{lines[number - 1]}")
-        failed = True
-sys.exit(1 if failed else 0)
-PY
+  worker_call inherent_calls_into "$1" "$2" "$3" "$4" "$5" "${6:-}"
 }
 
 # [ORB-22004] The `crate::adapter` grep above cannot see an inherent `OrbitRuntime`
@@ -2435,119 +2692,7 @@ done
 # is found. A missing scan root fails closed. An optional fourth argument
 # forbids a type name even in an unqualified use.
 module_paths_into() {
-  python3 - "$1" "$2" "$3" "${4:-}" <<'PY'
-import pathlib
-import re
-import sys
-
-root = pathlib.Path(sys.argv[1])
-module = sys.argv[2]
-forbidden = set(sys.argv[3].split("|"))
-forbidden_identifier = sys.argv[4]
-target = root / module
-if not target.exists():
-    print(f"dependency scan path missing: {target}", file=sys.stderr)
-    sys.exit(1)
-token = re.compile(
-    r"(?P<line>//[^\n]*)|(?P<block>/\*)"
-    r'|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'
-    r'|(?P<literal>(?:b|c)?"(?:\\[\s\S]|[^"\\])*"'
-    r"|b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|[^\n])|[^'\\\n])')"
-    r"|::|r\#[^\W\d]\w*|[^\W\d]\w*|\S"
-)
-block_delimiter = re.compile(r"/\*|\*/")
-
-
-def segment_name(token_text):
-    # [ORB-26107] `r#builtin` names the module `builtin`. Keywords keep their
-    # raw spelling, so `r#use` is never read as a `use` item.
-    return token_text.removeprefix("r#")
-
-
-def code_tokens(source):
-    index = 0
-    while match := token.search(source, index):
-        index = match.end()
-        if match.lastgroup in ("line", "literal"):
-            continue
-        if match.group("block") is not None:
-            depth = 1
-            while depth and (delimiter := block_delimiter.search(source, index)):
-                depth += 1 if delimiter.group() == "/*" else -1
-                index = delimiter.end()
-            if depth:
-                return
-        elif match.group("raw") is not None:
-            closing = '"' + match.group("hashes")
-            end = source.find(closing, index)
-            if end == -1:
-                return
-            index = end + len(closing)
-        else:
-            yield match.group(), match.start()
-
-
-def use_tree(tokens, index, prefix=()):
-    paths = []
-    while index + 1 < len(tokens) and tokens[index + 1][0] == "::":
-        prefix += (segment_name(tokens[index][0]),)
-        index += 2
-    if index < len(tokens) and tokens[index][0] == "{":
-        index += 1
-        while index < len(tokens) and tokens[index][0] != "}":
-            member_paths, index = use_tree(tokens, index, prefix)
-            paths.extend(member_paths)
-            if index < len(tokens) and tokens[index][0] == ",":
-                index += 1
-            else:
-                break
-        if index < len(tokens) and tokens[index][0] == "}":
-            index += 1
-    elif index < len(tokens):
-        paths.append(prefix + (segment_name(tokens[index][0]),))
-        index += 1
-        if index < len(tokens) and tokens[index][0] == "as":
-            index += 2
-    return paths, index
-
-
-failed = False
-paths = [target] if target.is_file() else sorted(target.rglob("*.rs"))
-for path in paths:
-    rel = path.relative_to(root)
-    if "tests" in rel.parts[:-1] or rel.name == "tests.rs":
-        continue
-    source = path.read_text()
-    tokens = list(code_tokens(source))
-    reported = set()
-
-    def report(start):
-        global failed
-        number = source.count("\n", 0, start) + 1
-        if number in reported:
-            return
-        reported.add(number)
-        print(f"{path}:{number}:{source.splitlines()[number - 1]}")
-        failed = True
-
-    for index, (name, start) in enumerate(tokens):
-        if name != "use":
-            continue
-        imported, _ = use_tree(tokens, index + 1)
-        if any(segment in forbidden for segments in imported for segment in segments):
-            report(start)
-    for index, (name, start) in enumerate(tokens):
-        segment = segment_name(name)
-        if segment == forbidden_identifier:
-            report(start)
-        if segment not in forbidden:
-            continue
-        previous = tokens[index - 1][0] if index else ""
-        following = tokens[index + 1][0] if index + 1 < len(tokens) else ""
-        if previous == "::" or following == "::":
-            report(start)
-sys.exit(1 if failed else 0)
-PY
+  worker_call module_paths_into "$1" "$2" "$3" "${4:-}"
 }
 
 if ! module_paths_into "$vcs_src" pr_answers 'pr|checks|landing|base|push|claim'; then
@@ -3187,6 +3332,47 @@ for position, value in enumerate(tokens):
         name = forwarder_name(position)
         if name is not None:
             exported_macros.add(name)
+# A forwarder that an inline module re-exports (`mod macros { macro_rules! emit
+# {...} pub(crate) use emit; }`) is reachable by path as `macros::emit`, and a
+# root `use macros::emit;` binds that macro in the root path namespace whatever
+# same-named textual macro sits at the crate root. Only a `use` of a forwarder
+# defined in the same module path installs the binding: a stringifier of that
+# name there shadows the forwarder, so it does not [ORB-33333].
+module_forwarders = {}
+module_stack = []
+module_macros = {}
+for position, value in enumerate(tokens):
+    if value in ("{", "(", "["):
+        name = None
+        if (value == "{" and position >= 2 and tokens[position - 2] == "mod"
+                and not cfg_removes_item(position - 2)
+                and not inner_cfg_removes_body(position)):
+            name = tokens[position - 1].removeprefix("r#")
+        module_stack.append(name)
+        continue
+    if value in ("}", ")", "]"):
+        if module_stack:
+            module_stack.pop()
+        continue
+    if None in module_stack:
+        continue
+    path = tuple(module_stack)
+    if value == "macro_rules" and path:
+        local = module_macros.setdefault(path, set())
+        name = forwarder_name(position)
+        if name is not None:
+            local.add(name)
+        elif (position + 2 < len(tokens) and tokens[position + 1] == "!"
+                and not cfg_gates_module(position)):
+            local.discard(tokens[position + 2])
+    elif value == "use" and path and not cfg_removes_item(position):
+        first_binding = len(bindings)
+        use_tree(position + 1)
+        for relative, bound, _qualified in bindings[first_binding:]:
+            if (len(relative) == 1 and relative[0] in module_macros.get(path, ())
+                    and bound != "_"):
+                module_forwarders.setdefault(path, set()).add(bound)
+        del bindings[first_binding:]
 # A `#[cfg(...)]` definition may be absent from some configuration, such as
 # `cfg(any())` everywhere, where the forwarder stays visible, so a conditional
 # non-forwarder definition does not shadow it. The same holds for a definition
@@ -3274,9 +3460,16 @@ while True:
                     # Bare imports prefer textual macros, then the root path
                     # namespace (including exports from ordinary child modules),
                     # skipping any name a nearer textual definition shadows.
-                    macro_namespace = (exported_macros if qualified else
-                                       item_macros | (exported_macros - shadowed_macros))
-                    if len(relative) == 1 and relative[0] in macro_namespace and bound != "_":
+                    macro_namespace = (
+                        exported_macros if qualified
+                        else item_macros | (exported_macros - shadowed_macros)
+                    )
+                    if bound == "_":
+                        continue
+                    if len(relative) == 1 and relative[0] in macro_namespace:
+                        exported_macros.add(bound)
+                    elif len(relative) > 1 and relative[-1] in module_forwarders.get(
+                            tuple(segment.removeprefix("r#") for segment in relative[:-1]), ()):
                         exported_macros.add(bound)
             index = end + 1 if end < len(tokens) and tokens[end] == ";" else end
             continue

@@ -33,9 +33,11 @@ The icon control (v0.58.0 and later) has three buttons: **Dark** (moon),
 **Light** (sun) and **System** (monitor). On a phone, open **More** and look in
 the dialog's footer. The dropdown is a box labelled **Theme** that shows the
 current choice — **Dark**, **Light** or **System** — and stays in the top bar,
-including on phones. To confirm in the browser's developer console, run
-`document.getElementById("dashboard-theme").tagName`: it prints `"DIV"` for
-the icon control and `"SELECT"` for the dropdown.
+including on phones.
+
+To confirm in the browser's developer console, run
+`document.getElementById("dashboard-theme").tagName`: it prints `"DIV"` for the
+icon control and `"SELECT"` for the dropdown.
 
 ## Choose a theme
 

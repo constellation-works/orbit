@@ -2,10 +2,10 @@
 title: Task Pilot — Overview
 owner: orbit
 created_date: 2026-11-09
-updated_date: 2026-11-28
+updated_date: 2026-12-07
 status: Draft
 stage: shipped
-next: "—"
+next: "Build the instruction-core design, starting with its fixture suite and runner [ORB-33786]"
 feature: task-pilot
 doc_role: overview
 type: design
@@ -43,7 +43,8 @@ Persist each complete pilot assessment as a sealed task artifact (`pilot/assessm
 | Degraded reads for missing or unreadable evidence | [2_design.md](./2_design.md#assessment-persistence) | [ORB-23707], [ORB-23750], [ORB-23760] |
 | A no-diff verdict tags the task | [2_design.md](./2_design.md#a-no-diff-verdict-tags-the-task) | [ORB-26836] |
 | Compatibility with inline audits | [2_design.md](./2_design.md#compatibility) | [ORB-23677] |
-| Standing rules | [4_decisions.md](./4_decisions.md) | — |
+| The instruction reduced to its core (approved, not built) | [specs/instruction-core.md](./specs/instruction-core.md) | [ORB-33786] |
+| Standing rules | [4_decisions.md](./4_decisions.md) | [ORB-33786] |
 
 ## Task References
 
@@ -52,5 +53,6 @@ Persist each complete pilot assessment as a sealed task artifact (`pilot/assessm
 - [ORB-23707] — makes the dashboard pilot-warnings readout degrade per task when an artifact is missing.
 - [ORB-23750] — degrades task show when pilot evidence is unreadable or invalid.
 - [ORB-23760] — degrades task show for dangling or corrupt pilot blobs.
+- [ORB-33786] — design: reduce the pilot instruction to its core.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

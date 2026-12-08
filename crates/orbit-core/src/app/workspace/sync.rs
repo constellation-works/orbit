@@ -1,18 +1,16 @@
 //! Explicit convergence of managed definitions for registered workspaces.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use super::{gitignore, live_run};
-
 use crate::app::auto_task::migrate_settings_only_forks;
 use crate::app::auto_task::release_demoted_auto_tasks;
 use crate::app::auto_task::retire_replaced_auto_tasks;

@@ -1,17 +1,18 @@
 //! Sticky enrollment. Decisions execute under the store transaction,
 //! so concurrent admissions and reweights cannot mix segments or surfaces.
 
-use super::definition::{ExperimentOverlay, PopulationFilter};
-use super::record::{AssignmentMode, assign_experiments};
-use crate::OrbitRuntime;
-use crate::app::task;
-use crate::unit::crew_pool;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{ExperimentAssignment, ExperimentRecord};
 use orbit_types::task::{CrewSource, Task};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
+
+use super::definition::{ExperimentOverlay, PopulationFilter};
+use super::record::{AssignmentMode, assign_experiments};
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::unit::crew_pool;
 
 /// Why a task was excluded because another experiment owns one of its
 /// surfaces.

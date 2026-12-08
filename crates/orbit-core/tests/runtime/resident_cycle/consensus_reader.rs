@@ -1,20 +1,20 @@
 //! The lease, addressed wake and reader settlement modes.
 
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionBinding, DecisionGate,
-    DecisionRequest, DecisionRequestState, DecisionResolution,
+    ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT, DecisionBinding,
+    DecisionGate, DecisionRequest, DecisionRequestState, DecisionResolution,
 };
-use orbit_types::workflow::{ConsensusCallState, RESIDENT_MANDATE_ARTIFACT};
+use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusCallState, RESIDENT_MANDATE_ARTIFACT};
 
 use super::*;
 
-fn select_workspace(fx: &mut Fixture, rt: OrbitRuntime) {
+pub(super) fn select_workspace(fx: &mut Fixture, rt: OrbitRuntime) {
     fx.repo = rt.shared_root().parent().unwrap().to_path_buf();
     fx.jobs = JobRuns::shared(rt.sqlite_store().unwrap(), rt.workspace_id().unwrap());
     fx.runtime = rt;
 }
 
-fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
+pub(super) fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
     let (watched, mandate) = fx.watched_mandate(title);
     let mut doc =
         resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["mandate"].clone();
@@ -33,13 +33,13 @@ fn seated(fx: &Fixture, seat: &str, title: &str) -> (String, String) {
     (watched, mandate)
 }
 
-fn close_cycle(fx: &Fixture, brief: &Value, run: &str) {
+pub(super) fn close_cycle(fx: &Fixture, brief: &Value, run: &str) {
     fx.checkpoint(brief, run);
     resident::finish_resident_cycle(&fx.runtime, run).unwrap();
     fx.stop_run(run, JobRunState::Success);
 }
 
-fn held(fx: &Fixture, run: &str, input: &Value) -> String {
+pub(super) fn held(fx: &Fixture, run: &str, input: &Value) -> String {
     let error = fx
         .as_cycle_agent(run, || fx.agent_call("orbit.task.update", input.clone()))
         .unwrap_err();
@@ -51,7 +51,7 @@ fn held(fx: &Fixture, run: &str, input: &Value) -> String {
         .collect()
 }
 
-fn held_call(task: &str, comment: &str) -> Value {
+pub(super) fn held_call(task: &str, comment: &str) -> Value {
     json!({
         "id": task,
         "comment": comment,
@@ -60,13 +60,13 @@ fn held_call(task: &str, comment: &str) -> Value {
     })
 }
 
-fn record_model(fx: &Fixture, run: &str, model: &str) {
+pub(super) fn record_model(fx: &Fixture, run: &str, model: &str) {
     let mut crew = fx.runtime.resolve_crew_for_task(Some("sol"), None).unwrap();
     crew.assignment.model = model.into();
     fx.jobs.record_job_run_crew(run, &crew).unwrap();
 }
 
-fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
+pub(super) fn fixture_operator(fx: &Fixture) -> OrbitRuntime {
     let seed = orbit_common::Env::capture();
     let env = orbit_common::Env::from_vars(seed.utf8_vars().chain([("ORBIT_OPERATOR", "1")]));
     orbit_core::test_support::with_runtime_env(fx.runtime.clone(), env).with_actor(
@@ -81,6 +81,7 @@ fn record_operator_answer(fx: &Fixture, task_id: &str, request_id: &str, answer:
         answered_by: "human:fixture".into(),
         answered_at: Utc::now(),
         provenance: None,
+        consensus_source: None,
         note: None,
         precedent: None,
         model: None,
@@ -105,7 +106,7 @@ fn operator_queue_contains(fx: &Fixture, id: &str) -> bool {
         .any(|request| request["id"] == id)
 }
 
-fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
+pub(super) fn request(rt: &OrbitRuntime, id: &str) -> DecisionRequest {
     task::get_decision_request(rt, id).unwrap().unwrap()
 }
 
@@ -210,6 +211,17 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
     let immediate = raise(&fx, "When should notes be filed?", &["routine"]).unwrap();
     assert_eq!(immediate["state"], "answered");
     let immediate_id = immediate["id"].as_str().unwrap();
+    let immediate_resolution = request(&fx.runtime, immediate_id).resolution.unwrap();
+    assert_eq!(
+        immediate_resolution.provenance.as_deref(),
+        Some("seat other")
+    );
+    assert_eq!(
+        immediate_resolution.consensus_source,
+        Some(ConsensusResolutionSource::Seat {
+            seat: "other".into()
+        })
+    );
     if group_size == 2 {
         let long_text = "🧭".repeat(570);
         for index in 1..=3 {
@@ -391,6 +403,64 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
         request(&fx.runtime, tagged_id).awaits_operator(),
         shadow || quorum == "all"
     );
+    if settles {
+        let resolution = result.resolution.as_ref().unwrap();
+        assert_eq!(resolution.provenance.as_deref(), Some("quorum panel"));
+        assert_eq!(
+            resolution.consensus_source,
+            Some(ConsensusResolutionSource::QuorumPanel)
+        );
+        // Append pre-change (no `consensus_source`) and typed-only (no `provenance`)
+        // quorum-panel fixtures to verify both digest and blinded views.
+        let answered_at = resolution.answered_at;
+        for (fixture_id, resolution_json) in [
+            (
+                "dr-legacy-quorum-fixture",
+                json!({
+                    "request_id": "dr-legacy-quorum-fixture",
+                    "answer_id": "approve",
+                    "answered_by": CONSENSUS_PEER_ACTOR,
+                    "provenance": "quorum panel",
+                    "answered_at": answered_at,
+                }),
+            ),
+            (
+                "dr-typed-quorum-no-prov",
+                json!({
+                    "request_id": "dr-typed-quorum-no-prov",
+                    "answer_id": "approve",
+                    "answered_by": CONSENSUS_PEER_ACTOR,
+                    "consensus_source": {"kind": "quorum_panel"},
+                    "answered_at": answered_at,
+                }),
+            ),
+        ] {
+            let mut recorded = serde_json::to_value(&result).unwrap();
+            recorded["id"] = json!(fixture_id);
+            recorded["state"] = json!("open");
+            recorded["resolution"] = Value::Null;
+            fx.append_history(&requester, DECISION_REQUESTED_EVENT, recorded.to_string());
+            fx.append_history(
+                &requester,
+                DECISION_ANSWERED_EVENT,
+                resolution_json.to_string(),
+            );
+        }
+        let digest = fx.operator_call("orbit.resident.digest", json!({}));
+        let settlements = digest["consensus_settlements"].as_array().unwrap();
+        for expected_id in [
+            held_id.as_str(),
+            "dr-legacy-quorum-fixture",
+            "dr-typed-quorum-no-prov",
+        ] {
+            assert!(
+                settlements
+                    .iter()
+                    .any(|row| row["request_id"] == expected_id && row["reader"] == "quorum panel"),
+                "expected quorum settlement `{expected_id}` in digest: {settlements:?}"
+            );
+        }
+    }
 
     fx.as_cycle_agent(&requester_run, || {
         let shown = fx
@@ -399,12 +469,58 @@ fn exercise_quorum(quorum: &str, shadow: bool, group_size: usize) {
         let panel = &shown["consensus_call"]["route"]["panel"];
         assert_eq!(panel.get("ballots").is_some(), settles);
         assert_eq!(panel.get("tally").is_some(), settles);
+        if settles {
+            for (check_id, expected_reader) in [
+                (held_id.as_str(), "quorum panel"),
+                ("dr-legacy-quorum-fixture", "quorum panel"),
+                ("dr-typed-quorum-no-prov", "quorum panel"),
+                (immediate_id, "other"),
+            ] {
+                let blinded = fx
+                    .agent_call("orbit.decision.show", json!({"id": check_id}))
+                    .unwrap();
+                assert_eq!(
+                    blinded["resolution"]["answered_by"], expected_reader,
+                    "blinded show for {check_id}: {blinded}"
+                );
+                assert!(blinded["resolution"].get("provenance").is_none());
+                assert!(blinded["resolution"].get("consensus_source").is_none());
+            }
+        }
         let history = fx
             .agent_call(
                 "orbit.task.show",
                 json!({"id": requester, "field":"history"}),
             )
             .unwrap();
+        if settles {
+            for (check_id, expected_reader) in [
+                (held_id.as_str(), "quorum panel"),
+                ("dr-legacy-quorum-fixture", "quorum panel"),
+                ("dr-typed-quorum-no-prov", "quorum panel"),
+                (immediate_id, "other"),
+            ] {
+                let entry = history
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| {
+                        entry["event"] == DECISION_ANSWERED_EVENT
+                            && entry["note"]
+                                .as_str()
+                                .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                                .is_some_and(|parsed| parsed["request_id"] == check_id)
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("missing decision_answered for {check_id} in {history}")
+                    });
+                assert_eq!(entry["by"], expected_reader);
+                let parsed: Value = serde_json::from_str(entry["note"].as_str().unwrap()).unwrap();
+                assert_eq!(parsed["answered_by"], expected_reader);
+                assert!(parsed.get("provenance").is_none());
+                assert!(parsed.get("consensus_source").is_none());
+            }
+        }
         assert!(
             !history
                 .as_array()
@@ -725,8 +841,100 @@ fn exercise_reader(shadow: bool) {
             json!({"matched": 0, "total": 1, "share": 0.0})
         );
     } else {
-        assert!(answered.resolution.unwrap().is_automation_answer());
+        let resolution = answered.resolution.as_ref().unwrap();
+        assert!(resolution.is_automation_answer());
+        assert_eq!(
+            resolution.provenance.as_deref(),
+            Some(format!("seat {reader_seat}").as_str())
+        );
+        assert_eq!(
+            resolution.consensus_source,
+            Some(ConsensusResolutionSource::Seat {
+                seat: reader_seat.clone()
+            })
+        );
+        // Append pre-change (no `consensus_source`) and typed-only (no `provenance`)
+        // seat-settled fixtures and verify blinded views project the seat name.
+        for (fixture_id, resolution_json) in [
+            (
+                "dr-legacy-seat-fixture",
+                json!({
+                    "request_id": "dr-legacy-seat-fixture",
+                    "answer_id": "approve",
+                    "answered_by": CONSENSUS_PEER_ACTOR,
+                    "provenance": format!("seat {reader_seat}"),
+                    "answered_at": resolution.answered_at,
+                }),
+            ),
+            (
+                "dr-typed-seat-no-prov",
+                json!({
+                    "request_id": "dr-typed-seat-no-prov",
+                    "answer_id": "approve",
+                    "answered_by": CONSENSUS_PEER_ACTOR,
+                    "consensus_source": {"kind": "seat", "seat": reader_seat},
+                    "answered_at": resolution.answered_at,
+                }),
+            ),
+        ] {
+            let mut recorded = serde_json::to_value(&answered).unwrap();
+            recorded["id"] = json!(fixture_id);
+            recorded["state"] = json!("open");
+            recorded["resolution"] = Value::Null;
+            fx.append_history(&requester, DECISION_REQUESTED_EVENT, recorded.to_string());
+            fx.append_history(
+                &requester,
+                DECISION_ANSWERED_EVENT,
+                resolution_json.to_string(),
+            );
+        }
         fx.as_cycle_agent(&requester_run, || {
+            for check_id in [
+                id.as_str(),
+                "dr-legacy-seat-fixture",
+                "dr-typed-seat-no-prov",
+            ] {
+                let blinded = fx
+                    .agent_call("orbit.decision.show", json!({"id": check_id}))
+                    .unwrap();
+                assert_eq!(
+                    blinded["resolution"]["answered_by"], reader_seat,
+                    "blinded show for {check_id}: {blinded}"
+                );
+                assert!(blinded["resolution"].get("provenance").is_none());
+                assert!(blinded["resolution"].get("consensus_source").is_none());
+            }
+            let history = fx
+                .agent_call(
+                    "orbit.task.show",
+                    json!({"id": requester, "field": "history"}),
+                )
+                .unwrap();
+            for check_id in [
+                id.as_str(),
+                "dr-legacy-seat-fixture",
+                "dr-typed-seat-no-prov",
+            ] {
+                let entry = history
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| {
+                        entry["event"] == DECISION_ANSWERED_EVENT
+                            && entry["note"]
+                                .as_str()
+                                .and_then(|note| serde_json::from_str::<Value>(note).ok())
+                                .is_some_and(|parsed| parsed["request_id"] == check_id)
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("missing decision_answered for {check_id} in {history}")
+                    });
+                assert_eq!(entry["by"], reader_seat);
+                let parsed: Value = serde_json::from_str(entry["note"].as_str().unwrap()).unwrap();
+                assert_eq!(parsed["answered_by"], reader_seat);
+                assert!(parsed.get("provenance").is_none());
+                assert!(parsed.get("consensus_source").is_none());
+            }
             fx.agent_call("orbit.task.update", call.clone()).unwrap();
             let replay = fx.agent_call("orbit.task.update", call).unwrap();
             assert_eq!(replay["resident_action"], "already_done");
@@ -835,6 +1043,7 @@ fn assert_simultaneous_acquisition_is_exclusive() {
                         mandate: seat.into(),
                         term: 1,
                         expires_at_ms: 100,
+                        elected_term: None,
                     },
                 )
                 .unwrap()

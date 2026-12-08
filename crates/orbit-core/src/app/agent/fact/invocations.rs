@@ -1,8 +1,7 @@
 //! Immutable invocation records from one scan, indexed by their job run.
 
-use std::collections::HashMap;
-
 use orbit_store::contract::InvocationAccountingFact;
+use std::collections::HashMap;
 
 /// Keep scan order for aggregate readers and narrow unit attribution to
 /// its own run without repeatedly walking every workspace invocation.

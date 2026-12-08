@@ -1010,3 +1010,130 @@ fn live_pending_write_between_rename_and_finish_is_skipped_by_settled_envelope_r
         .to_string();
     assert!(err.contains("recovery required"), "{err}");
 }
+
+#[test]
+fn document_and_attribution_updates_record_typed_fields_updated_decisions() {
+    use orbit_types::task::{
+        TASK_FIELDS_UPDATED_EVENT, TaskDecision, TaskDocumentKind, TaskPriority,
+    };
+
+    if !support::isolated(
+        "jsonl::document_and_attribution_updates_record_typed_fields_updated_decisions",
+    ) {
+        return;
+    }
+    let temp = tempdir().unwrap();
+    let store = store(&temp);
+    let created = store
+        .task
+        .create_task(create_params("Typed fields updated", TaskStatus::Backlog))
+        .expect("create task");
+
+    // Body document update: description + acceptance_criteria.
+    store
+        .document
+        .update_task_document(
+            &created.id,
+            TaskDocumentUpdateParams {
+                actor: "operator".into(),
+                description: Some("Updated description".into()),
+                acceptance_criteria: Some(vec!["Updated criterion".into()]),
+                ..Default::default()
+            },
+        )
+        .expect("update description and criteria");
+
+    // Plan-only update.
+    store
+        .document
+        .update_task_document(
+            &created.id,
+            TaskDocumentUpdateParams {
+                actor: "operator".into(),
+                plan: Some("Updated plan".into()),
+                ..Default::default()
+            },
+        )
+        .expect("update plan");
+
+    // Execution summary update.
+    store
+        .document
+        .update_task_document(
+            &created.id,
+            TaskDocumentUpdateParams {
+                actor: "operator".into(),
+                execution_summary: Some("Summary written".into()),
+                ..Default::default()
+            },
+        )
+        .expect("update execution summary");
+
+    // Envelope-only document update (priority).
+    store
+        .document
+        .update_task_document(
+            &created.id,
+            TaskDocumentUpdateParams {
+                actor: "operator".into(),
+                priority: Some(TaskPriority::Low),
+                ..Default::default()
+            },
+        )
+        .expect("update priority");
+
+    // Envelope-only history update (`planned_by`/`implemented_by` writer).
+    store
+        .history
+        .update_task_history(
+            &created.id,
+            TaskHistoryUpdateParams {
+                actor: "system".into(),
+                planned_by: Some(Some("gemini-4".into())),
+                implemented_by: Some(Some("gemini".into())),
+                ..Default::default()
+            },
+        )
+        .expect("update agent attribution");
+
+    let history = store
+        .history
+        .get_task_history(&created.id)
+        .expect("read history")
+        .expect("task history exists");
+    let updated: Vec<_> = history
+        .iter()
+        .filter(|entry| entry.event == TASK_FIELDS_UPDATED_EVENT)
+        .collect();
+    assert_eq!(updated.len(), 5, "{updated:#?}");
+
+    let expected: [(&str, Vec<TaskDocumentKind>); 5] = [
+        (
+            "task fields updated: description, acceptance_criteria",
+            vec![
+                TaskDocumentKind::Description,
+                TaskDocumentKind::AcceptanceCriteria,
+            ],
+        ),
+        ("task fields updated: plan", vec![TaskDocumentKind::Plan]),
+        (
+            "task fields updated: execution_summary",
+            vec![TaskDocumentKind::ExecutionSummary],
+        ),
+        ("task fields updated", Vec::new()),
+        ("task fields updated", Vec::new()),
+    ];
+    for (entry, (want_note, want_docs)) in updated.into_iter().zip(expected) {
+        assert_eq!(entry.note.as_deref(), Some(want_note));
+        assert_eq!(
+            entry.decision,
+            Some(TaskDecision::FieldsUpdated {
+                documents: want_docs.clone(),
+            })
+        );
+        assert_eq!(
+            entry.updated_documents().as_deref(),
+            Some(want_docs.as_slice())
+        );
+    }
+}

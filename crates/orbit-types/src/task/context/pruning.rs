@@ -19,6 +19,7 @@ pub const CONTEXT_FILES_PRUNED_EVENT: &str = "context_files_pruned";
 /// Prefix and suffix of a [`CONTEXT_FILES_PRUNED_EVENT`] note, which is
 /// `dropped: <selector>, <selector> (selector anchor not found in workspace)`.
 const PRUNED_NOTE_PREFIX: &str = "dropped: ";
+
 const PRUNED_NOTE_SUFFIX: &str = " (selector anchor not found in workspace)";
 
 /// The selectors one legacy pruning history entry recorded as dropped.

@@ -1,8 +1,8 @@
 //! Runs that stopped without failing because their work was deferred, as
 //! Incidents reads them [ORB-15517].
 //!
-//! A local provider capacity, usage-limit or unavailability hold, a busy-footprint
-//! hold, a pilot's Git object link escape, or a claimed leaf's usage limit,
+//! A local provider capacity, usage-limit, unavailability or refusal hold,
+//! a busy-footprint hold, a pilot's Git object link escape, or a claimed leaf's usage limit,
 //! ends `held`, and a CI sweep whose only
 //! gaps were run-scoped retryable errors ends `success`.
 //! Neither leaves a failed run behind, so each records one
@@ -56,6 +56,7 @@ pub(crate) fn record_held_deferral(
         held @ (HeldFailure::ProviderCapacity
         | HeldFailure::ProviderLimit
         | HeldFailure::ProviderUnavailable
+        | HeldFailure::ProviderRefusal
         | HeldFailure::GitObjectLinkEscape
         | HeldFailure::FootprintUnavailable),
     ) = held

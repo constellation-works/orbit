@@ -12,7 +12,9 @@ use std::fs;
 use super::support::{Fixture, Server, isolated, json_ok, sent};
 
 const FILTER: &str = "status=backlog,proposed&tags=page,release&type=bug&q=needle&limit=3";
+
 const WORKSPACE: &str = "ws_http_fixture";
+
 const OTHER: &str = "ws_http_pagination";
 
 /// The dashboard Tasks board's default grouped read.
@@ -476,6 +478,101 @@ fn grouped_task_sections_share_one_index_freshness_validation() {
                 5,
                 "an unrepaired index still answers from the envelope: {again}"
             );
+        },
+    );
+}
+
+/// A held bundle lock delays hydration but leaves the candidate envelope
+/// unchanged. Keep the lock until the response arrives: a serial or joined
+/// reader cannot finish until the HTTP client's failure deadline.
+#[test]
+fn slow_aggregate_row_keeps_its_place_and_other_rows_finish() {
+    use orbit_core::test_support::fixture_store::maintenance::task_registry::{
+        TaskRegistryStore, task_registry_path,
+    };
+
+    isolated(
+        "pagination::slow_aggregate_row_keeps_its_place_and_other_rows_finish",
+        || {
+            let fixture = Fixture::new();
+            let other = add_workspace(&fixture);
+            let slow = task::add_task(
+                &fixture.runtime,
+                TaskAddParams {
+                    status: Some(TaskStatus::Blocked),
+                    ..matching_task()
+                },
+            )
+            .unwrap();
+            let other_section = task::add_task(&fixture.runtime, matching_task()).unwrap();
+            let other_workspace = task::add_task(
+                &other,
+                TaskAddParams {
+                    status: Some(TaskStatus::Blocked),
+                    ..matching_task()
+                },
+            )
+            .unwrap();
+            let binding = TaskRegistryStore::open(&task_registry_path(&fixture.global))
+                .unwrap()
+                .find_task_binding(&slow.id)
+                .unwrap()
+                .unwrap();
+            let server = fixture.server(false);
+            let endpoint = "/api/tasks/all?group=status&status=blocked,backlog&limit=25";
+            let held = orbit_common::fs::io::with_exclusive_file_lock(
+                &binding.canonical_path.with_extension("bundle"),
+                "slow aggregate task fixture",
+                || {
+                    server
+                        .request("GET", endpoint)
+                        .timeout(std::time::Duration::from_secs(3))
+                        .send()
+                        .and_then(reqwest::blocking::Response::error_for_status)
+                        .and_then(|response| response.json::<Value>())
+                        .map_err(std::io::Error::other)
+                },
+            )
+            .expect("the board must answer while a candidate's bundle remains locked");
+            let section = |status: &str| {
+                held["sections"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|section| section["status"] == status)
+                    .unwrap()
+            };
+            let row = |status: &str, id: &str| {
+                section(status)["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .unwrap()
+            };
+            assert_eq!(section("blocked")["total"], 2);
+            assert_eq!(row("blocked", &slow.id)["workspace_id"], WORKSPACE);
+            assert_eq!(row("blocked", &slow.id)["degraded"], true);
+            assert_eq!(
+                row("blocked", &other_workspace.id)["title"],
+                other_workspace.title
+            );
+            assert_eq!(
+                row("backlog", &other_section.id)["title"],
+                other_section.title
+            );
+            assert_eq!(held["unavailable"], json!([]));
+
+            let settled = json_ok(server.get(endpoint));
+            let recovered = settled["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|section| section["items"].as_array().unwrap())
+                .find(|row| row["id"] == slow.id)
+                .unwrap();
+            assert_eq!(recovered["title"], slow.title);
+            assert_eq!(recovered["degraded"], Value::Null);
         },
     );
 }

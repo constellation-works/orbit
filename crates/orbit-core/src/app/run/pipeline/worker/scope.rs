@@ -39,6 +39,9 @@
 //! spawning the worker; the flag is refused while containment is `off`.
 
 use orbit_common::env_vars;
+use orbit_common::security::child_env::allowlisted_child_env;
+use orbit_config::{MemoryLimit, WorkerContainmentSettings};
+use orbit_types::workflow::activity_job::ScriptGrantLimits;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 #[cfg(target_os = "linux")]
@@ -46,13 +49,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Once;
 
-use orbit_common::security::child_env::allowlisted_child_env;
-use orbit_config::{MemoryLimit, WorkerContainmentSettings};
-use orbit_types::workflow::activity_job::ScriptGrantLimits;
-
 use crate::app::run::{
     SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, WorkerScopeCgroup, event_count, stat_value,
 };
+
 /// Inherited by a coordinator's child workers so one CLI invocation keeps its
 /// containment policy for every leaf it admits.
 pub(crate) use orbit_common::env_vars::ORBIT_WORKER_CONTAINMENT_STRICT as STRICT_WORKER_CONTAINMENT_ENV;

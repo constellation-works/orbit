@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::TIMEOUT_DEFAULT_MS;
 
 const DEFAULT_LIMIT: u64 = 100;
+
 const MAX_LIMIT: u64 = 100;
 
 /// Build one bounded Dependabot-alert API request. This builder is deliberately

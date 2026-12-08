@@ -45,11 +45,9 @@ FORBIDDEN = (
     (re.compile(r"list_job_catalog_with_last_run\s*\("), "list_job_catalog_with_last_run()"),
     (re.compile(r"\bjob_runs_page\s*\("), "job_runs_page()"),
     (re.compile(r"\.workspace_id\s*\("), "workspace_id()"),
-    (re.compile(r"\.explain_operation\s*\("), "explain_operation()"),
     (re.compile(r"\bworkspace_auto_readiness\s*\("), "workspace_auto_readiness()"),
     (re.compile(r"\broutine_statuses\s*\("), "routine_statuses()"),
     (re.compile(r"\.clock_status\s*\("), "clock_status()"),
-    (re.compile(r"\.automation_store\s*\("), "automation_store()"),
     (re.compile(r"\bresolve_workspace\s*\("), "resolve_workspace()"),
     (re.compile(r"\baggregate_task_scope\s*\("), "aggregate_task_scope()"),
     (re.compile(r"\bset_routine_enabled\s*\("), "set_routine_enabled()"),
@@ -95,9 +93,16 @@ def mask_strings_and_comments(source: str) -> str:
         if ch == "/" and nxt == "*":
             start = i
             i += 2
-            while i + 1 < n and not (source[i] == "*" and source[i + 1] == "/"):
-                i += 1
-            i = min(n, i + 2)
+            depth = 1
+            while i < n and depth:
+                if source.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif source.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
             chunk = source[start:i]
             out.append("".join("\n" if c == "\n" else " " for c in chunk))
             continue
@@ -157,66 +162,80 @@ def mask_strings_and_comments(source: str) -> str:
     return "".join(out)
 
 
-def matching_paren(source: str, open_idx: int) -> int:
-    depth = 0
-    i = open_idx
-    n = len(source)
-    while i < n:
-        ch = source[i]
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return n - 1
+GROUP_END = {"(": ")", "[": "]", "{": "}"}
+OFFLOAD_CALL = re.compile(r"\b(?:" + "|".join(OFFLOAD_CALLEES) + r")\s*\(")
+CLOSURE = re.compile(r"(?:move\s+)?\|\s*\|")
+
+
+def top_level_positions(source, start, end, *, signature=False):
+    """Yield positions outside nested Rust groups."""
+    stack = []
+    for index in range(start, end):
+        char = source[index]
+        if not stack:
+            yield index
+        if stack and char == stack[-1]:
+            if char != ">" or source[index - 1] != "-":
+                stack.pop()
+        elif char in GROUP_END:
+            stack.append(GROUP_END[char])
+        elif char == "<" and (
+            (signature and not stack)
+            or (stack and stack[-1] == ">")
+            or source[index - 2:index] == "::"
+        ):
+            stack.append(">")
+
+
+def closing_group(source, start, end):
+    close = GROUP_END[source[start]]
+    return next((i for i in top_level_positions(source, start + 1, end) if source[i] == close), None)
+
+
+def offloaded_closure(source, start, end):
+    """Find the closure argument while leaving its eager setup visible."""
+    while start < end and source[start].isspace():
+        start += 1
+    while start < end and source[end - 1].isspace():
+        end -= 1
+    if start == end:
+        return None
+    if source[start] in "({" and closing_group(source, start, end) == end - 1:
+        first = start + 1
+        if source[start] == "{":
+            # A block argument can compute captures before returning a closure.
+            first = max((i + 1 for i in top_level_positions(source, first, end - 1)
+                         if source[i] == ";"), default=first)
+        return offloaded_closure(source, first, end - 1)
+    if CLOSURE.match(source, start, end):
+        return start, end
+    return None
 
 
 def mask_offload_calls(source: str) -> str:
-    """Blank out calls to the known blocking-pool offload helpers."""
+    """Blank deferred closures passed to known offload helpers."""
     chars = list(source)
-    i = 0
-    n = len(source)
-    while i < n:
-        matched = None
-        for name in OFFLOAD_CALLEES:
-            if source.startswith(name, i) and (i == 0 or not _ident_char(source[i - 1])):
-                after = i + len(name)
-                while after < n and source[after].isspace():
-                    after += 1
-                if after < n and source[after] == "(":
-                    matched = after
-                    break
-        if matched is None:
-            i += 1
+    for match in OFFLOAD_CALL.finditer(source):
+        if chars[match.start()] == " ":
             continue
-        end = matching_paren(source, matched)
-        for j in range(i, end + 1):
-            if chars[j] != "\n":
-                chars[j] = " "
-        i = end + 1
+        start = match.end()
+        for i in top_level_positions(source, start, len(source)):
+            if source[i] not in ",)":
+                continue
+            closure = offloaded_closure(source, start, i)
+            if closure is not None:
+                begin, end = closure
+                for j in range(begin, end):
+                    if chars[j] != "\n":
+                        chars[j] = " "
+            if source[i] == ")":
+                break
+            start = i + 1
     return "".join(chars)
 
 
 def _ident_char(ch: str) -> bool:
     return ch.isalnum() or ch == "_"
-
-
-def matching_brace(source: str, open_idx: int) -> int:
-    depth = 0
-    i = open_idx
-    n = len(source)
-    while i < n:
-        ch = source[i]
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-        i += 1
-    return n - 1
 
 
 def async_fn_spans(source: str) -> list[tuple[str, int, int]]:
@@ -225,11 +244,13 @@ def async_fn_spans(source: str) -> list[tuple[str, int, int]]:
         name = match.group(1)
         if name in SKIP_ASYNC_FNS:
             continue
-        brace = source.find("{", match.end())
-        if brace < 0:
+        boundary = next((i for i in top_level_positions(source, match.end(), len(source), signature=True)
+                         if source[i] in "{;"), None)
+        if boundary is None or source[boundary] == ";":
             continue
-        end = matching_brace(source, brace)
-        spans.append((name, brace, end))
+        end = closing_group(source, boundary, len(source))
+        if end is not None:
+            spans.append((name, boundary, end))
     return spans
 
 

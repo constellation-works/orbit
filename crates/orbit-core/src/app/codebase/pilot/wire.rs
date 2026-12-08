@@ -1,10 +1,9 @@
 //! Tolerant deserializers for the slice of a task-pilot run's pipeline state
 //! that attribution reads.
 
-use std::collections::BTreeMap;
-
 use orbit_types::workflow::ActivityCrewDraw;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// Shared fallback for the JSON scalars no projection decodes: booleans,
 /// signed and unsigned numbers, floats and null. Each visitor keeps its

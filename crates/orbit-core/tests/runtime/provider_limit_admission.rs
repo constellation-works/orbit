@@ -368,6 +368,8 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
         .find(|limit| limit["window"] == "seven_day")
         .expect("the reading stays visible until its reset");
     assert_eq!(limit["gated"], false, "{limit}");
+    assert_eq!(limit["stale"], true, "{limit}");
+    assert_eq!(limit["resets_at"], json!(reset), "{limit}");
 
     record(100.0, true, Duration::hours(7));
     let entry = fx.readiness(&task);
@@ -375,6 +377,12 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
         entry["eligible"], false,
         "an exhausted reading gates until its reset: {entry}"
     );
+    let limit = fx
+        .limits()
+        .into_iter()
+        .find(|limit| limit["window"] == "seven_day")
+        .expect("the exhausted reading stays visible until its reset");
+    assert_eq!(limit["gated"], true, "{limit}");
 
     record(94.0, false, Duration::hours(5));
     let entry = fx.readiness(&task);
@@ -383,6 +391,69 @@ fn a_reading_below_exhaustion_stops_gating_six_hours_after_it_was_taken() {
         "a 94% reading taken 5h ago gates: {entry}"
     );
     assert_eq!(entry["reason"], "provider_limit", "{entry}");
+    let limit = fx
+        .limits()
+        .into_iter()
+        .find(|limit| limit["window"] == "seven_day")
+        .expect("the fresh reading stays visible");
+    assert_eq!(limit["gated"], true, "{limit}");
+
+    // Pin a fixed same-UTC-date clock so the six-hour boundary is checked
+    // deterministically even when the suite runs right after UTC midnight.
+    let same_day = DateTime::parse_from_rfc3339("2099-12-07T16:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let same_day_reset = same_day + Duration::days(4);
+    let record_at = |used: f64, exhausted: bool, observed_at: DateTime<Utc>| {
+        fx.runtime()
+            .record_provider_limit(&ProviderLimitObservation {
+                provider: "claude".into(),
+                account: None,
+                model: None,
+                window: Some("seven_day".into()),
+                exhausted,
+                source: ProviderLimitSource::Event,
+                resets_at: Some(same_day_reset),
+                used_percent: Some(used),
+                window_minutes: Some(10080),
+                gating: true,
+                partial: false,
+                observed_at,
+                run_id: None,
+                crew: None,
+                detail: String::new(),
+            })
+            .unwrap();
+    };
+    let seven_day = || {
+        task::provider_limits_view(&fx.runtime(), same_day)
+            .readings
+            .into_iter()
+            .find(|reading| reading.window.as_deref() == Some("seven_day"))
+            .expect("the reading stays visible until its reset")
+    };
+
+    record_at(94.0, false, same_day - Duration::hours(8));
+    let reading = seven_day();
+    assert!(!reading.gated, "{reading:?}");
+    assert!(reading.stale, "lapsed same-day reading is old: {reading:?}");
+    assert_eq!(reading.resets_at, Some(same_day_reset), "{reading:?}");
+    assert_eq!(reading.until, same_day_reset, "{reading:?}");
+
+    record_at(100.0, true, same_day - Duration::hours(7));
+    let reading = seven_day();
+    assert!(reading.gated, "exhausted reading stays gated: {reading:?}");
+    assert!(
+        !reading.stale,
+        "same-day exhausted reading stays fresh: {reading:?}"
+    );
+    assert_eq!(reading.until, same_day_reset, "{reading:?}");
+
+    record_at(94.0, false, same_day - Duration::hours(5));
+    let reading = seven_day();
+    assert!(reading.gated, "fresh reading stays gated: {reading:?}");
+    assert!(!reading.stale, "fresh reading is not old: {reading:?}");
+    assert_eq!(reading.until, same_day + Duration::hours(1), "{reading:?}");
 }
 
 fn an_explicit_crew_waits_unless_the_policy_draws_from_its_pool() {

@@ -80,9 +80,15 @@ function check(path) {
         const inner = new Scope(scope, node.type === 'StaticBlock');
         visit(node.body, inner); return;
       }
-      case 'ForStatement': case 'ForInStatement': case 'ForOfStatement': case 'SwitchStatement': {
+      case 'ForStatement': case 'ForInStatement': case 'ForOfStatement': {
         const inner = new Scope(scope);
         for (const [key, value] of Object.entries(node)) if (key !== 'type') visit(value, inner);
+        return;
+      }
+      case 'SwitchStatement': {
+        visit(node.discriminant, scope);
+        const inner = new Scope(scope);
+        visit(node.cases, inner);
         return;
       }
       case 'CatchClause': {

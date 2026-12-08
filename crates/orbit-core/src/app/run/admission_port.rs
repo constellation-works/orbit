@@ -6,13 +6,12 @@
 //! runs, so a direct call from here would close a cycle. This port is the
 //! way in through a runtime-backed adapter bound in `app::port`.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::TaskLockConflict;
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::task::Task;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use crate::application::contracts::PublishedDelivery;
 use crate::runtime::stored::locks::ReservationOutcome;

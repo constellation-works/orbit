@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::RegisteredTaskResolution;
@@ -8,6 +6,7 @@ use orbit_types::workflow::{
     RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentCheckpoint, ResidentComment, ResidentMandate,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::report::MetricsReportKind;
 use super::{report, window};

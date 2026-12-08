@@ -11,9 +11,6 @@
 //! between attempts. Neither runs `VACUUM`: freed pages stay on the freelist, which
 //! each report shows.
 
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant, SystemTime};
-
 use chrono::{DateTime, Utc};
 use orbit_common::storage::blob_sweep::{self, AuditBlobRoot, SweepEntry, SweepOutcome};
 use orbit_store::contract::{
@@ -22,6 +19,8 @@ use orbit_store::contract::{
 };
 use orbit_store::{Store, visit_blob_reference_text};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::runtime::host_resource::accuracy::ACCURACY_FORECASTS_KEPT;
 use crate::runtime::host_resource::profile::RESOURCE_HISTORY_DELIVERIES_PER_KEY;

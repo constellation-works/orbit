@@ -26,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
 const ACCOUNT: &str = "github.com-test";
+
 const AMBIGUOUS_RELEASE_PAYLOADS: [&[u8]; 2] = [
     b"{\"generation\":",
     br#"{"generation":7,"previous_claim":null}"#,
@@ -135,23 +136,29 @@ impl QuotaFixture {
             policy: GithubQuotaPolicy::default(),
         }
     }
+
     fn path(&self) -> &Path {
         self.records.path()
     }
+
     fn store(&self) -> GithubQuotaStore {
         store(self.path())
     }
+
     fn record_path(&self, acct: &str) -> PathBuf {
         self.path().join(format!("{acct}.json"))
     }
+
     fn marker(&self, acct: &str, generation: u64) -> PathBuf {
         self.path()
             .join(format!(".{acct}.clipped.{generation}.json"))
     }
+
     fn seed(&self, acct: &str, at: u64, remaining: u64, reset: u64) {
         self.store()
             .refresh_if_due(&self.policy, acct, at, &|| known(remaining, reset));
     }
+
     fn record_hold(&self, acct: &str, at: u64, reset: u64) {
         let throttle = ProviderReadThrottle {
             retry_after_seconds: None,
@@ -164,9 +171,11 @@ impl QuotaFixture {
         self.store()
             .record_throttle(&self.policy, acct, RESOURCE_CORE, &throttle, at);
     }
+
     fn status(&self, acct: &str, at: u64) -> GithubQuotaStatus {
         self.store().status(&self.policy, acct, at)
     }
+
     fn core(&self, acct: &str, at: u64) -> GithubResourceStatus {
         self.status(acct, at)
             .resources
@@ -174,6 +183,7 @@ impl QuotaFixture {
             .find(|r| r.resource == RESOURCE_CORE)
             .expect("core")
     }
+
     fn admit(
         &self,
         acct: &str,
@@ -184,15 +194,19 @@ impl QuotaFixture {
         self.store()
             .admit(&self.policy, acct, c, RESOURCE_CORE, at, probe)
     }
+
     fn scoped<T>(&self, body: impl FnOnce() -> T) -> T {
         github_quota::with_scoped_guard(self.store(), self.policy, body)
     }
+
     fn run_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<ExecutionResult, OrbitError> {
         self.scoped(|| github_quota::run_gh_request(&orbit_common::Env::capture(), c, req))
     }
+
     fn admit_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<(), OrbitError> {
         self.scoped(|| github_quota::admit_gh_request(&orbit_common::Env::capture(), c, req))
     }
+
     fn admit_gh_budget(
         &self,
         c: GithubCaller,
@@ -202,6 +216,7 @@ impl QuotaFixture {
             github_quota::admit_gh_request_within_budget(&orbit_common::Env::capture(), c, req)
         })
     }
+
     fn spawn_refresh(
         &self,
         at: u64,
@@ -266,9 +281,11 @@ impl ContendedRecordLock {
             held_rx,
         )
     }
+
     fn hold(path: PathBuf) -> Self {
         Self::spawn(path, None, None).0
     }
+
     fn stop(&mut self) -> std::thread::Result<()> {
         if let Some(tx) = self.release_tx.take() {
             let _ = tx.send(());
@@ -277,6 +294,7 @@ impl ContendedRecordLock {
             .take()
             .map_or(Ok(()), std::thread::JoinHandle::join)
     }
+
     fn release(mut self) {
         self.stop().unwrap();
     }

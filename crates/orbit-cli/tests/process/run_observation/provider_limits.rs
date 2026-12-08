@@ -330,6 +330,18 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         message.starts_with("claude five_hour 93% >= 90% until ") && message.contains("opus"),
         "{gated}"
     );
+    let remediation = gated["remediation"].as_str().unwrap();
+    assert!(
+        !remediation.contains("after the reset")
+            && remediation.contains("gate deadline")
+            && remediation.contains("six hours after a non-exhausted reading"),
+        "doctor remediation must not claim admission waits until the provider reset: {gated}"
+    );
+    assert_eq!(
+        remediation.matches('(').count(),
+        remediation.matches(')').count(),
+        "doctor remediation must balance its parentheses: {gated}"
+    );
     let below = doctor_row(&rows, "provider-limits:codex");
     assert_eq!(below["status"], "ok", "{below}");
     assert!(
@@ -352,6 +364,12 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     assert!(
         message.starts_with(&format!("{lane} 'opus' uses claude")) && message.contains("not gated"),
         "{row}"
+    );
+    let remediation = row["remediation"].as_str().unwrap();
+    assert!(
+        !remediation.contains("Wait for the reset")
+            && remediation.contains("gate expires or the provider resets"),
+        "ungated lane remediation must not treat the gate deadline as the provider reset: {row}"
     );
 
     // Doctor providers: the same rows under each provider's executor.

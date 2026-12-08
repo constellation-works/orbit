@@ -31,7 +31,7 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   taskFields.refreshFieldCells(wrap, readinessTask);
   refreshTaskHold(wrap, readinessTask);
   taskReadiness.refreshOperatorRecordFeedback(wrap, task);
-  refreshDecisionAnswerFeedback(wrap, task, context);
+  refreshDecisionAnswerFeedback(wrap, readinessTask, context);
   if (Array.isArray(readinessTask.context_files)) {
     const tabButton = wrap.querySelector(`#${CSS.escape(`detail-${task.id}-tab-context_files`)}`);
     const countText = String(readinessTask.context_files.length);

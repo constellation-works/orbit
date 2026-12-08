@@ -27,6 +27,7 @@ pub(super) fn plan(
     request: &FinalRecoveryRequest,
     decision: &FinalRecoveryDecision,
     infra: Option<&TransientInfraBlock>,
+    interrupted_publication: bool,
 ) -> Result<Plan, OrbitError> {
     let header = comment_header(request, decision);
     Ok(match decision {
@@ -161,9 +162,14 @@ pub(super) fn plan(
                     "The failure keeps recurring; fix its cause before moving the task back \
                      to backlog.",
                 )
-            } else if let Some(plan) =
-                unresumable_publication(rt, task, request, &header, "requeue")?
-            {
+            } else if let Some(plan) = unresumable_publication(
+                rt,
+                task,
+                request,
+                &header,
+                "requeue",
+                interrupted_publication,
+            )? {
                 plan
             } else {
                 Plan {
@@ -194,9 +200,15 @@ pub(super) fn plan(
         FinalRecoveryDecision::ResumeRun { run_id, reason } => {
             plan_resume_run(rt, task, request, &header, run_id.trim(), reason)
         }
-        FinalRecoveryDecision::RerunCi { head_sha, reason } => {
-            plan_rerun_ci(rt, task, request, &header, head_sha.trim(), reason)
-        }
+        FinalRecoveryDecision::RerunCi { head_sha, reason } => plan_rerun_ci(
+            rt,
+            task,
+            request,
+            &header,
+            head_sha.trim(),
+            reason,
+            interrupted_publication,
+        ),
         FinalRecoveryDecision::FrictionReported {
             friction_id,
             friction_title,

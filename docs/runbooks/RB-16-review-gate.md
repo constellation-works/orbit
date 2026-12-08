@@ -829,9 +829,14 @@ Follow the [Sanctioned sandbox deferral contract](../../crates/orbit-core/assets
 
 | Host | Notices | Probe Orbit runs | Probe result |
 |---|---|---|---|
-| Linux | `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` | `bwrap --unshare-user --ro-bind / / -- /bin/true` | nonzero, `No permissions to create a new namespace` (0.11) or `No permissions to create new namespace` (0.9) |
+| Linux | `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` | `bwrap --unshare-user --ro-bind / / -- /bin/true` | positive exit status, with output carrying one of `No permissions to create a new namespace` (0.11), `No permissions to create new namespace` (0.9), `Creating new namespace failed: Operation not permitted` or `Creating new namespace failed: Permission denied` |
 | macOS [ORB-15409] | `SKIP: sandbox-exec cannot apply a profile:` | `/usr/bin/sandbox-exec -p '(version 1) (allow default)' /usr/bin/true` | exit 71, `sandbox_apply: Operation not permitted` |
 | macOS, claimed leaf only [ORB-15587] | `DEFERRED: ps denied:` | `/bin/ps -o pid= -p 1` | nonzero, `Operation not permitted` (not `sandbox_apply`) |
+
+The Linux probe justifies a deferral only when it executed with a positive exit status
+and its output carries one of the Bubblewrap namespace refusals listed above. A probe
+recorded as `-1` (one that could not run) justifies nothing, and a permission error
+outside those spellings, such as a bare `Permission denied`, is not a deferral.
 
 A gate whose notices are of several kinds, as a macOS claimed leaf's broad
 gate prints Seatbelt and ps-denied ones together, gets one record naming
@@ -1058,7 +1063,8 @@ Identify the failed step from `orbit run show`, then act:
   `review_budget_exhausted` lineage, the task comment's `human_action` names the
   owner host and the exact
   `ORBIT_OPERATOR=1 orbit --root <owner-global> --workspace <owner-workspace> task requeue <task-id> --reason ...`
-  command. Run it as written, from any working directory. `--root` is the
+  command. The operator runs it as written, from their own shell in any working
+  directory; Orbit ignores `ORBIT_OPERATOR` inside an agent or managed run. `--root` is the
   owner's Orbit data directory and `--workspace` is the registered workspace id;
   `--root` alone does not select a checkout. Run it on the owner, not on a
   replica: a replica does not hold the task, and it refuses control-plane

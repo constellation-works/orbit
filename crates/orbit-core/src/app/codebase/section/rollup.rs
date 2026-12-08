@@ -1,11 +1,10 @@
-use super::*;
-
 use super::blocked::blocked;
 use super::coupling::change_coupling;
 use super::footprint::footprint_misses;
 use super::locks::lock_contention;
 use super::regressions::regressions;
 use super::rejected::rejected;
+use super::*;
 
 /// Rows returned per ranking.
 pub(in crate::app::codebase) const ROW_LIMIT: usize = 25;

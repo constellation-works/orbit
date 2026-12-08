@@ -4,7 +4,6 @@
 
 | Key | Purpose |
 |---|---|
-
 | `pr.task_url_template` | URL template linking a task ID in PR descriptions. |
 | `pr.delivery_authors` | Forge logins whose PRs count as Orbit-authored, for closing them (Orbit closes a task's open delivery and `[BLOCKED]` PRs when it lands, is rejected or archived, moves back to backlog or someday, or a newer attempt opens its own PR) and for settling a task to done when its delivery PR merges outside Orbit. Empty uses this machine's `gh` login. |
 | `pr.title_template`, `pr.body_template` | Single-task PR title and body templates with `{{placeholder}}` values (`task_id`, `title`, `type`, `description`, `acceptance_criteria`, `execution_summary`, `validation`, `freshness`, `task_url`, `ext.<system>`). The body is `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path, read at the delivery's base revision. An unknown placeholder fails the config load. A rendered body ends with an Orbit comment naming the task, so a template without `{{task_id}}` still identifies the delivery. |

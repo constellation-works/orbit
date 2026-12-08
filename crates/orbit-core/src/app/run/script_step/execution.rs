@@ -1,15 +1,10 @@
 //! Sandbox launch, environment and scratch lifecycle for a script attempt.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-use orbit_common::{Env, env_vars};
-
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
     redact_secret_values_with_redactor,
 };
+use orbit_common::{Env, env_vars};
 use orbit_engine::activity_job::ScriptSnapshot;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
 use orbit_exec::{
@@ -17,11 +12,13 @@ use orbit_exec::{
     ScriptSandboxRequest, ScriptSandboxSpec,
 };
 use orbit_types::workflow::activity_job::{ScriptExecutionRecord, ScriptGrant, script_refusal};
-
-use crate::OrbitRuntime;
-use crate::app::run::USER_BUS_LOCATOR_ENV_VARS;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::step::{Refusal, refuse};
+use crate::OrbitRuntime;
+use crate::app::run::USER_BUS_LOCATOR_ENV_VARS;
 /// The timeout a step gets when neither the step nor the manifest sets one.
 const DEFAULT_SCRIPT_TIMEOUT_SECONDS: u64 = 600;
 

@@ -31,8 +31,6 @@
 //! setting an authority environment variable. The actionable repair for an
 //! operator-reserved validation is an operator handoff, not a wider lane.
 
-use std::collections::BTreeSet;
-
 use orbit_common::governance::authorization::governed_tool;
 use orbit_types::task::Task;
 use orbit_types::tool::McpCapability;
@@ -40,6 +38,7 @@ use orbit_types::workflow::activity_job::{
     ActivityV2Spec, tool_allowed, tools_allowed_by_disallow_list,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::task::TaskDispatchPort;

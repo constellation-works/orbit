@@ -30,6 +30,7 @@ use crate::state::{DashboardState, WsCore, WsEntry};
 /// between attempts, so it is not a function of the frozen body: a retry of
 /// an uncertain submission must not treat it as proof of no commit.
 const WORKSPACE_UNAVAILABLE_MESSAGE: &str = "select an active registered workspace";
+
 const WORKSPACE_UNAVAILABLE_CODE: &str = "workspace_unavailable";
 
 /// Content identity of the exact registered destination, stable across server

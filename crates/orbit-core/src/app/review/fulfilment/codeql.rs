@@ -4,10 +4,6 @@
 
 #[cfg(target_os = "linux")]
 use orbit_common::Env;
-use std::path::{Path, PathBuf};
-#[cfg(target_os = "linux")]
-use std::process::{Child, Stdio};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
     GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GIT_REMOTE_TIMEOUT, run_git_within,
@@ -22,6 +18,9 @@ use orbit_types::workflow::{
     ReviewEvidenceFinding, ReviewEvidenceFlowStep, ReviewEvidenceRequirement,
 };
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::process::{Child, Stdio};
 
 use super::{EvidenceRun, FulfilmentRefusal};
 use crate::OrbitRuntime;

@@ -3,9 +3,8 @@
 //! economy. Expected size comes from the fleet's task cell, never an
 //! individual row's own diff.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::performance::{ESCAPED_REGRESSIONS, Key, configured_type, tier};
 use crate::app::agent::fact::TaskFacts;

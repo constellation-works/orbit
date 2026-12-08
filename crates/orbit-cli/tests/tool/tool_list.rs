@@ -4,9 +4,13 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use orbit_tools::ToolRegistry;
+use orbit_types::tool::tool_family;
 use predicates::prelude::*;
+use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 use crate::git_repo;
@@ -1010,4 +1014,186 @@ fn tool_list_json_bounds_builtin_description_length() {
             over.join("\n")
         );
     }
+}
+
+fn orbit_skill_references_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../orbit-core/assets/skills/orbit/references")
+}
+
+fn collect_builtin_tool_and_action_schemas() -> Vec<orbit_types::tool::ToolSchema> {
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+
+    let mut seen = BTreeSet::new();
+    let mut schemas = Vec::new();
+    for schema in registry.all_schemas() {
+        if !schema.builtin {
+            continue;
+        }
+        if let Some(family) = tool_family(&schema.name) {
+            for action in family.actions {
+                if let Some(action_schema) = registry.get_schema(action.operation)
+                    && seen.insert(action_schema.name.clone())
+                {
+                    schemas.push(action_schema);
+                }
+            }
+        }
+        if seen.insert(schema.name.clone()) {
+            schemas.push(schema);
+        }
+    }
+    schemas.sort_by(|left, right| left.name.cmp(&right.name));
+    schemas
+}
+
+fn markdown_has_heading(markdown: &str, heading: &str, numbered_prefix: &Regex) -> bool {
+    markdown.lines().any(|line| {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix('#') else {
+            return false;
+        };
+        let raw_heading = rest.trim_start_matches('#').trim();
+        raw_heading == heading || numbered_prefix.replace(raw_heading, "") == heading
+    })
+}
+
+fn markdown_has_table_row(markdown: &str, row_key: &str) -> bool {
+    markdown.lines().any(|line| {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') {
+            return false;
+        }
+        let mut cells = trimmed.split('|');
+        let _leading = cells.next();
+        cells
+            .next()
+            .is_some_and(|first_cell| first_cell.trim() == row_key)
+    })
+}
+
+fn glob_matches_reference(references_dir: &Path, pattern: &str) -> bool {
+    let Some((prefix, suffix)) = pattern.split_once('*') else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(references_dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        name.starts_with(prefix) && name.ends_with(suffix) && entry.path().is_file()
+    })
+}
+
+#[test]
+fn builtin_tool_descriptions_cite_existing_skill_references_and_sections() {
+    let references_dir = orbit_skill_references_dir();
+    assert!(
+        references_dir.is_dir(),
+        "missing orbit skill references directory: {}",
+        references_dir.display()
+    );
+
+    let file_re =
+        Regex::new(r"(?:references/)?([A-Za-z0-9_*/-]+\.md)").expect("valid reference file regex");
+    let section_re = Regex::new(concat!(
+        r"(?:,\s*section\s+`([^`]+)`",
+        r"|\s+under\s+([A-Z][A-Za-z0-9 -]+)\.",
+        r"|reference,\s+([A-Z][A-Za-z0-9 -]+),)",
+    ))
+    .expect("valid section regex");
+    let row_re = Regex::new(r",\s*row\s+`([^`]+)`").expect("valid row regex");
+    let numbered_prefix = Regex::new(r"^\d+\.\s+").expect("valid heading prefix regex");
+
+    let schemas = collect_builtin_tool_and_action_schemas();
+    assert!(!schemas.is_empty(), "expected built-in tool schemas");
+
+    let mut broken = Vec::new();
+    for schema in &schemas {
+        let mut cited_files = Vec::new();
+        for caps in file_re.captures_iter(&schema.description) {
+            let full = caps.get(0).expect("full match");
+            let rel_path = caps.get(1).expect("rel path").as_str();
+            cited_files.push((full.start(), rel_path));
+            if rel_path.contains('*') {
+                if !glob_matches_reference(&references_dir, rel_path) {
+                    broken.push(format!(
+                        "{}: glob `references/{rel_path}` matches no file in {}",
+                        schema.name,
+                        references_dir.display()
+                    ));
+                }
+            } else if !references_dir.join(rel_path).is_file() {
+                broken.push(format!(
+                    "{}: cited reference `{rel_path}` does not exist under {}",
+                    schema.name,
+                    references_dir.display()
+                ));
+            }
+        }
+
+        let target_file_for_offset = |offset: usize| -> Option<&str> {
+            cited_files
+                .iter()
+                .rev()
+                .find(|(pos, _)| *pos <= offset)
+                .map(|(_, path)| *path)
+        };
+
+        for caps in section_re.captures_iter(&schema.description) {
+            let offset = caps.get(0).expect("section match").start();
+            let section = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .or_else(|| caps.get(3))
+                .expect("section name")
+                .as_str();
+            let Some(rel_path) = target_file_for_offset(offset) else {
+                broken.push(format!(
+                    "{}: section `{section}` cited without a preceding reference file",
+                    schema.name
+                ));
+                continue;
+            };
+            let path = references_dir.join(rel_path);
+            let Ok(markdown) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if !markdown_has_heading(&markdown, section, &numbered_prefix) {
+                broken.push(format!(
+                    "{}: section `{section}` not found in `{rel_path}`",
+                    schema.name
+                ));
+            }
+        }
+
+        for caps in row_re.captures_iter(&schema.description) {
+            let offset = caps.get(0).expect("row match").start();
+            let row = caps.get(1).expect("row name").as_str();
+            let Some(rel_path) = target_file_for_offset(offset) else {
+                broken.push(format!(
+                    "{}: row `{row}` cited without a preceding reference file",
+                    schema.name
+                ));
+                continue;
+            };
+            let path = references_dir.join(rel_path);
+            let Ok(markdown) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if !markdown_has_table_row(&markdown, row) {
+                broken.push(format!(
+                    "{}: table row `{row}` not found in `{rel_path}`",
+                    schema.name
+                ));
+            }
+        }
+    }
+
+    assert!(
+        broken.is_empty(),
+        "built-in tool descriptions cite missing orbit skill references/sections:\n{}",
+        broken.join("\n")
+    );
 }

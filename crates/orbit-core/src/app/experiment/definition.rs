@@ -3,13 +3,12 @@
 //! unknown fields refused, normalized, and validated on write; an overlay is
 //! stored as its canonical JSON beside that JSON's digest.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
-
 use orbit_common::OrbitError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path};
 
 /// Every metric an experiment may name, in the order the readout and the
 /// refusal texts list them.

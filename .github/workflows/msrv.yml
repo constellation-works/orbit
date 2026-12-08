@@ -30,9 +30,7 @@ env:
 
 jobs:
   # [ORB-10010] MSRV floor: `rust-version` in [workspace.package] (Cargo.toml).
-  # Evidence for 1.89: edition 2024 requires >= 1.85, the highest
-  # `rust-version` declared by any dependency in the locked graph is 1.88
-  # (time, cookie_store, ort), and workspace code uses the file-locking API
+  # Evidence for 1.89: edition 2024 requires >= 1.85, and workspace code uses the file-locking API
   # (`File::unlock`, stabilized 1.89). This job pins that floor so a future
   # dep bump or new language-feature use that raises the true MSRV fails
   # loudly here instead of silently breaking builds on older toolchains.

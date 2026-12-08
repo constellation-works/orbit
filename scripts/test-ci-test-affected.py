@@ -1850,6 +1850,15 @@ class NextestRelayBoundTests(unittest.TestCase):
     PASS = "        PASS [   0.010s] suite::fixture quiet\n"
     FAIL = "        FAIL [   0.010s] suite::fixture broken\n"
 
+    def test_wsl_namespace_refusal_in_passing_output_is_relayed(self):
+        for reason in ("Operation not permitted", "Permission denied"):
+            with self.subTest(reason=reason):
+                line = f"bwrap: Creating new namespace failed: {reason}\n"
+                code, notices, relayed, _ = self.relay([(self.PASS + line).encode()])
+                self.assertEqual(code, 0)
+                self.assertEqual(notices, [])
+                self.assertIn(line, relayed)
+
     def relay(self, chunks, exit_code=0):
         """Returns the exit status, notices, relayed stderr text and archived bytes."""
         import importlib.util

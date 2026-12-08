@@ -50,8 +50,21 @@ def main() -> int:
             continue
         # Tag-derived metadata must enter Bash as environment data. GitHub
         # expressions in script source are substituted before Bash parses it.
-        tap = document["jobs"].get("bump-homebrew-tap", {})
-        for index, step in enumerate(tap.get("steps", []), start=1):
+        jobs = document["jobs"]
+        if "bump-homebrew-tap" not in jobs:
+            continue
+        tap = jobs["bump-homebrew-tap"]
+        if not isinstance(tap, dict):
+            errors.append(f"{relative}: bump-homebrew-tap must be a mapping")
+            continue
+        steps = tap.get("steps", [])
+        if not isinstance(steps, list):
+            errors.append(f"{relative}: bump-homebrew-tap steps must be a sequence")
+            continue
+        for index, step in enumerate(steps, start=1):
+            if not isinstance(step, dict):
+                errors.append(f"{relative}: bump-homebrew-tap step {index} must be a mapping")
+                continue
             run = step.get("run", "")
             if isinstance(run, str) and "${{" in run:
                 errors.append(

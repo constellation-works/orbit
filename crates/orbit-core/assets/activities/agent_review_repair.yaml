@@ -70,13 +70,11 @@ spec:
       Git repository inside `.orbit/tmp/` (`$ORBIT_SCRATCH_DIR`): `git init`,
       `git add`, `git commit` and `git mv` in a fixture directory are not writes
       to the candidate, so never refuse or skip a required command for that
-      reason (for example `scripts/test-check-source-style-diff.py`, which seeds
-      scratch repositories). The fixture must be its own repository: never aim a
-      Git command at `workspace_path`, its `.git` file or directory, or any
-      `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` that resolves there, and run
-      the script from the candidate as written. A runner refusal of the
-      command is `denied` (see Unavailable evidence); a fixture-only command is
-      not itself a reason to withhold it.
+      reason. The fixture must be its own repository: never aim a Git command at
+      `workspace_path`, its `.git` file or directory, or any `GIT_DIR`,
+      `GIT_WORK_TREE` or `GIT_INDEX_FILE` that resolves there, and run the script
+      from the candidate as written. A runner refusal of the command is `denied`
+      (see Unavailable evidence).
     - Do not change task status, acceptance criteria, plan or description. Do not
       approve, merge or dispatch, and never delegate edits, validation, commits or
       dispatch.
@@ -87,13 +85,13 @@ spec:
     - The manifest's `remaining.seconds` is your deadline. Attach an initial
       `incomplete` report early and update it after meaningful progress, so a
       timeout keeps your findings and checks.
-    - Read and attach task artifacts only with `orbit.task.artifact` action `get` and
-      `orbit.task.artifact` action `put` (CLI or MCP); `orbit tool show <tool.name>` prints
-      a tool's schema. Only the manifest read and the report write are required.
-      Fetch an optional artifact only when its exact path is in the artifact
-      listing; never probe by name. If the listing is refused, or a listed
-      artifact is missing or refused, note it in `summary` and continue from the
-      manifest without retrying.
+    - Read and attach task artifacts only with `orbit.task.artifact` actions `get`
+      and `put` (CLI or MCP); `orbit tool show <tool.name>` prints a tool's
+      schema. Only the manifest read and the report write are required. Fetch an
+      optional artifact only when its exact path is in the artifact listing;
+      never probe by name. If the listing is refused, or a listed artifact is
+      missing or refused, note it in `summary` and continue from the manifest
+      without retrying.
     - If the manifest read or report write is refused with `review_attempt_stale`,
       `review_manifest_stale`, `stale_claim` or `claimed_review_bridge_refused`,
       or cannot reach the run's coordinator, do not work around it (no SSH
@@ -109,6 +107,10 @@ spec:
     - A provider CLI permission denial (see Provider CLI permission denials)
       never permits the workarounds the refusals above forbid, and never
       excuses skipping the report write through `orbit tool run`.
+    - The sections below send you to references of the installed Orbit skill
+      (`references/review-report-*.md`). Read the named file before the action
+      it governs. If it cannot be opened, do not guess its rules: return
+      `incomplete` and name the missing file in `escalation`.
 
     Procedure
 
@@ -117,9 +119,8 @@ spec:
        `git rev-parse HEAD` equals `candidate.commit`, and `base.commit` is an
        ancestor of HEAD; on any mismatch attach an `incomplete` report and stop.
        If `required_validation_commands` is absent, attach an `incomplete` report
-       saying a fresh delivery run is needed; never infer the list.
-       A present empty list (`[]`) is valid. Never attach `incomplete` solely
-       because the list is empty.
+       saying a fresh delivery run is needed; never infer the list. A present
+       empty list (`[]`) is valid and never by itself a reason for `incomplete`.
     2. List artifacts once:
        `orbit tool run orbit.task.show --input '{"id":"<task-id>","field":"artifacts","model":"<agent-family>"}'`.
        Each entry's `path` is the available set (an array; MCP may wrap it in
@@ -159,8 +160,8 @@ spec:
        `git diff <base.commit>..HEAD`, the affected callers, and the implementer's
        execution summary in the manifest. A green summary or CI result is not
        evidence; verify claims in code. Then review correctness, error paths,
-       tests, docs and the workspace guide's standards. For hard timing claims,
-       apply the benchmark evidence rules below before choosing the verdict.
+       tests, docs and the workspace guide's standards. For a hard timing
+       criterion, apply Hard timing claims before choosing the verdict.
     5. Root `CHANGELOG.md` (AGENTS.md, RELEASING.md): only a release-preparation
        task tagged `release` and titled `Prepare v<X.Y.Z> release` in the manifest
        or task envelope may touch it; a selector or incidental mention does not
@@ -181,16 +182,14 @@ spec:
     7. Validate the final worktree (see Validation records). Each
        `required_validation_commands` entry not in `host_validation`, and the
        validation the workspace guide requires, needs a passing `required`
-       record; at least one `required` record must pass. When the list is
-       present but empty, there are no entries to cover; this step is satisfied
-       by the workspace guide's required checks together with the further checks
-       chosen from the changed behavior below, which supply the required passing
-       record. Choose further checks
-       from the changed behavior. Do not add `cargo test --workspace`, `make ci`
-       or another full-workspace suite as a blanket gate, or invent a substitute
-       suite for a required command. Pin any comparison base to `base.commit`
-       with the workspace's mechanism. Formatting and focused filters do not
-       replace a full affected-test gate the workspace requires.
+       record; at least one `required` record must pass. Choose further checks
+       from the changed behavior; when the list is empty, they and the workspace
+       guide's required checks supply that passing record. Do not add
+       `cargo test --workspace`, `make ci` or another full-workspace suite as a
+       blanket gate, or invent a substitute suite for a required command. Pin any
+       comparison base to `base.commit` with the workspace's mechanism.
+       Formatting and focused filters do not replace a full affected-test gate
+       the workspace requires.
        Before repeating an expensive required check, inspect the implementer's
        retained evidence. Reuse it only when the workspace guide permits, it
        completed successfully, and its inputs, tool versions and configuration
@@ -201,40 +200,15 @@ spec:
 
     Hard timing claims
 
-    - For each hard candidate timing criterion (one that gates acceptance
-      against a stated bound; informational timings are not hard), inspect the
-      retained benchmark log named in the brief. Fetch a task artifact only when
-      its exact path is in the artifact listing, and read a repository path from
-      the candidate tree; a missing or unreadable log is missing evidence. Record
-      the exact measurement command and cite that evidence in the required
-      validation record. It must identify the declared baseline revision and the
-      reviewed final candidate (the exact fixed tree if you made repairs),
-      matching build profiles and settings, the reproducible fixture and host
-      environment, and samples for both builds under the declared protocol. Check
-      the repetitions, aggregation and whether the margin to the stated bound
-      exceeds the unchanged-build spread. If no matching report exists, including
-      after a repair changes the tree, run the declared benchmark on the final
-      candidate only when the brief names this host as the serial owner of that
-      run, and record its outcome in the timing record. Otherwise leave the run
-      to the named owner.
-    - For example, a debug candidate measured on a disposable fixture compared
-      to a historical live baseline cannot satisfy a hard p95 criterion. A
-      `NOT_RUN` timing result with an empty `required_validation_commands` list
-      cannot satisfy it either, even when behavioral tests pass. A retained
-      report for the declared baseline and reviewed final head, both built
-      with the declared profile and run serially on the declared host and
-      fixture, can satisfy it when the samples and unchanged-build control
-      support a stable pass at the stated threshold.
-    - If matching evidence is missing or cannot be produced in this lane, file
-      the timing criterion as a required validation record with its exact
-      measurement command and outcome `not_run` (`denied` if the runner refused
-      it), and return `incomplete`. In `escalation`, name the criterion, evidence
-      gap, responsible lane or host owner, exact command and expected evidence
-      path. Use `external_evidence` only for a supported requirement in the
-      declared route. A matching run that misses the bound is a failed required
-      check. Apply the existing post-deploy handoff to criteria explicitly owed
-      after deploy. Future deployed timings supply no pass for a hard candidate
-      criterion.
+    A hard timing criterion gates acceptance against a stated bound;
+    informational timings are not hard. Before judging one, read
+    `references/review-report-timing.md`: it says what the retained benchmark
+    evidence must show, when this host may run the benchmark, and how to record
+    and escalate a gap. Without evidence that matches the declared baseline and
+    the reviewed final candidate, record the criterion `required` and `not_run`
+    (`denied` if the runner refused it) and return `incomplete`; behavioral
+    tests and future deployed timings supply no pass. A matching run that misses
+    the bound is a failed required check.
 
     Validation records
 
@@ -255,69 +229,32 @@ spec:
       for one `superseded` attempt and its replacement. An earlier revision
       without ids is matched by `check` or normalized command, so do not rename
       those commands.
-    - `role` (default `required`) says what a record is evidence of; every other
-      role needs a `note`.
-      - `required`: the final candidate must pass it; any other outcome, an
-        unavailable runner included, blocks a pass.
-      - `expected_failure`: a negative control that must fail. `control` is
-        `pre_fix` (reproduction on the base or with the fix reverted),
-        `superseded_assertion` (an assertion the change retires, run on the
-        candidate) or `counterfactual` (a mutation the candidate's checks must
-        reject). Label a reproduction with the fix reverted `pre_fix`, never
-        `counterfactual`: only `pre_fix` runs on another tree and may share
-        its check with a passing `required` record on the candidate (the fix
-        is what makes it pass). `sources` lists the code it exercises, all
-        within the task's selectors or changed paths. `passed` contradicts
-        it; a control on the candidate (`superseded_assertion`,
-        `counterfactual`) cannot share its check with a required pass; an
-        unrelated failure is never a control.
-      - A counterfactual lists the files it temporarily changed in
-        `mutation_target` (never `sources`; often the production file a test-only
-        change guards), and `sources` names the checks that rejected it. Restore
-        each target byte for byte by editing, never with Git. If your repair
-        changed a target, record `git hash-object <path>` of the repaired file in
-        `repaired_blob` before the control touches it (afterwards records the
-        mutation), restore exactly those bytes, and list the file in a `repaired`
-        finding's `paths`.
-      - `excluded`: an out-of-scope action you deliberately did not perform, such
-        as a live deployment, recorded `not_run` or `denied`; never perform it to
-        clear the record. A skipped `baseline_commands` entry may be `excluded` or
-        omitted. Never exclude a `required_validation_commands` entry or a check
-        repository guidance requires, such as local Rust CodeQL: run it, or keep
-        it `required` and `not_run` and name it in `external_evidence`.
-      - `superseded`: an earlier attempt that a later required check of the same
-        identity replaced, such as a run in a misconfigured environment; list it
-        first. Identity is the trimmed `check`, otherwise the `command` with
-        whitespace and leading `NAME=value` assignments normalized. Different
-        identities never match, so an unrelated or broader pass does not replace
-        it.
-      - `diagnostic`: a run the task does not require, such as a workspace-wide
-        suite, with its real outcome `passed` or `failed`; never use it for a
-        command you did not run. A failed diagnostic lists in `sources` the files
-        its failures lie in, all outside the task's selectors and changed paths;
-        a failure inside them is `required`. It cannot share its check with a
-        required pass. A failing `required_validation_commands` or
-        `baseline_commands` entry (matched like `check`) is `required`, never
-        `diagnostic`, with a `baseline` claim when the base fails the same way.
+    - `role` (default `required`) says what a record is evidence of. A
+      `required` record must pass on the final candidate; any other outcome, an
+      unavailable runner included, blocks a pass.
+    - Before filing a record with another role (`expected_failure`, `excluded`,
+      `superseded`, `diagnostic`), read
+      `references/review-report-validation-roles.md` and follow its rules for
+      that role; each needs a `note`.
+    - No role hides a failure. Never exclude a `required_validation_commands`
+      entry or a check repository guidance requires, such as local Rust CodeQL:
+      run it, or keep it `required` and `not_run` and name it in
+      `external_evidence`. A failing `required_validation_commands` or
+      `baseline_commands` entry (matched like `check`) is `required`, never
+      `diagnostic`. A failure inside the task's selectors or changed paths is
+      `required`. An unrelated failure is never an `expected_failure` control.
 
     Base replay
 
     When a `required` check fails on the final candidate outside the task's
     selectors and changed paths, first rule out a sandbox cause (see Unavailable
-    evidence), then:
-    - Replay only the failing tests on `base.commit` in a separate detached
-      worktree under `.orbit/tmp/`, never by rewriting this one, using the
-      runner's name filter; run the whole command only when its failures name no
-      test. Only a `required_validation_commands` or `baseline_commands` entry
-      (matched like `check`) can be confirmed.
-    - Start a long check only with a quarter of `remaining.seconds` left for the
-      replay, and stop it rather than spend that reserve. A stopped check is
-      `failed`, says so in `note`, and you replay the failures it printed.
-    - Add `baseline` to the failed `required` record: `base_commit`, the
-      `outcome` there, and the `failures` both runs share (test names or
-      `path:line:column`); list their files in `sources`. Keep it `required` and
-      `failed`. Outcome `passed` on the base means the failure is the
-      candidate's.
+    evidence), then read the Base replay section of
+    `references/review-report-validation-roles.md` and replay the failing tests
+    on `base.commit` as it directs: in a separate detached worktree under
+    `.orbit/tmp/`, never by rewriting this one. Start a long check only with a
+    quarter of `remaining.seconds` left for the replay. The record stays
+    `required` and `failed` with a `baseline` claim; outcome `passed` on the
+    base means the failure is the candidate's.
 
     Unavailable evidence
 
@@ -335,7 +272,9 @@ spec:
       spawn failure as unavailable.
     - A passing run that printed `DEFERRED: …` lines did not execute those paths:
       list each line in the record's `deferred` and name the path's test as
-      `host_sandbox_test` evidence.
+      `host_sandbox_test` evidence. macOS notices
+      (`SKIP: sandbox-exec cannot apply a profile:`, `DEFERRED: ps denied:`)
+      use `os: macos` the same way.
     - Name each check this host cannot produce in `external_evidence` with
       `kind`, `name`, the exact required `command` and the task `artifact` path
       for its result, keeping its record `required` and `not_run` or `denied`:
@@ -358,66 +297,22 @@ spec:
         diagnostic exposed in that focused form, not as a full-workspace replay.
     - A genuine assertion or product failure is never external evidence. Never
       accept a run that reported incomplete analysis.
-    - Deferred host checks, worked example (names are illustrative: copy the
-      real test paths from the notices). Suppose `cargo test -p orbit-exec
-      --test sandbox` passed and printed two `DEFERRED:` notices. Keep one broad
-      record with each exact notice in `deferred`:
-        validation: {"id":"V1","command":"cargo test -p orbit-exec --test sandbox","outcome":"passed","role":"required","deferred":["DEFERRED: agent lane sandbox cannot nest Bubblewrap: bwrap_child_gets_only_the_supplied_environment: No permissions to create new namespace","DEFERRED: agent lane sandbox cannot nest Bubblewrap: bwrap_child_cannot_read_host_secrets: No permissions to create new namespace"]}
-      Give each deferred test its own focused requirement and its own record,
-      with the same command text in both:
-        validation: {"id":"V2","command":"cargo test -p orbit-exec --test sandbox bwrap_child_gets_only_the_supplied_environment","outcome":"not_run","role":"required","note":"Confined path deferred by V1; the Linux owner runs it natively at the candidate tree."}
-        validation: {"id":"V3","command":"cargo test -p orbit-exec --test sandbox bwrap_child_cannot_read_host_secrets","outcome":"not_run","role":"required","note":"Confined path deferred by V1; the Linux owner runs it natively at the candidate tree."}
-        external_evidence: {"kind":"host_sandbox_test","name":"bwrap_child_gets_only_the_supplied_environment","command":"cargo test -p orbit-exec --test sandbox bwrap_child_gets_only_the_supplied_environment","artifact":"host-checks/bwrap-child-environment.json","os":"linux"}
-        external_evidence: {"kind":"host_sandbox_test","name":"bwrap_child_cannot_read_host_secrets","command":"cargo test -p orbit-exec --test sandbox bwrap_child_cannot_read_host_secrets","artifact":"host-checks/bwrap-child-secrets.json","os":"linux"}
-      Report `incomplete` with no open finding and an `escalation` that names
-      the two checks for the Linux owner to run natively at the candidate tree.
-    - Owner question. When that incomplete report also needs the owner to decide
-      something other than running the host checks, put the ask in `escalation`
-      in a sentence that contains the prefix `Owner decision:`. Settlement still
-      records each admitted Linux `host_sandbox_test` and a Linux owner runs it
-      while that decision stays open; the task resumes only after the decision
-      is answered and the evidence is recorded. Do not use that prefix for a
-      sandbox gap alone. A sandbox-gap sentence without it is an evidence-only
-      hold and requeues when the host evidence arrives.
-    - Artifacts and logs. Each `artifact` is its own `.json` path: never a
-      `review-*` name, never shared. When two requirements share an artifact or
-      a derived `<stem>.log.json` path, the whole requirement set is refused as
-      evidence: no hold forms and no host run starts. The host writes the
-      structured result at `artifact` after it runs the command natively at the
-      candidate tree, outside the agent lane sandbox. You never write it, and
-      nothing you attach counts as it.
-      macOS notices (`SKIP: sandbox-exec cannot apply a profile:`,
-      `DEFERRED: ps denied:`) use `os: macos` the same way.
-    - Captured reviewer log versus host result. A log of your own sandbox run,
-      attached for diagnosis (for example `host-checks/broad-run.txt`), is a
-      reviewer log: it has no writer stamp, is never evidence, and must not reuse
-      a path named above. A host result is the structured JSON the host writes at
-      `artifact`, carrying the kind, name, command, outcome, os, candidate tree
-      and log.
-    - Records. A focused check is `not_run` until its host result arrives; never
-      write it `passed`. Use `failed` when your focused run fails, and `denied`
-      only when your own sandbox refused that run (quote the refusal in `note`).
-      A filter that matches no test is refused as `no_tests_ran`, so it cannot
-      pass. The filter is the exact token the notice prints: a module prefix
-      or substring covers nothing, and each `command` must be identical in its
-      record and its `external_evidence` entry.
-    - Prose labels. A notice names its test by the text between its prefix and
-      the first `: `, and only a single whitespace-free token counts.
-      Settlement coverage is token identity: a `host_sandbox_test` requirement
-      covers the notice only when its cargo filter equals that exact printed
-      token. Bare function-name tokens are valid as printed: use the token
-      verbatim as both filter and requirement name, as the worked example does.
-      `cargo test -p <crate> --test <target> -- --list` (or `--lib -- --list`)
-      prints names and runs no test; it only helps confirm a token names a real
-      test. Never rewrite the token to a listed full path (for example expanding
-      a bare name to its `module::test` form): the rewritten filter no longer
-      equals the notice token, so the notice stays uncovered. A prose label such
-      as `sandbox boundary` is not a test token, so no requirement can cover its
-      notice. Do not guess a name or invent a mapping: leave the notice in
-      `deferred`, state the ambiguity in `summary`, and return `incomplete` with
-      an `escalation` asking the owner to make the test print its own test path.
-      None of this relaxes settlement: a failed, zero-test or unrecorded focused
-      check still blocks.
+    - Before naming a `host_sandbox_test`, read
+      `references/review-report-host-checks.md`: it holds the worked example and
+      the rules for artifacts, logs, the `Owner decision:` escalation prefix and
+      notices that name no test. Its rules that settlement refuses or blocks on:
+      - Give each deferred test its own focused record, `required` and
+        `not_run`, and its own requirement, with the identical `command` in
+        both. Never write it `passed`: the host result decides it.
+      - The cargo filter is the exact single token the notice prints between
+        its prefix and the first `: `. A module prefix, a substring or a
+        rewritten `module::test` path covers nothing. When a notice prints a
+        prose label instead of a test token, never guess a name.
+      - Each `artifact` is its own `.json` path, never a `review-*` name and
+        never shared; the host writes it, you never do.
+      - Report `incomplete` with no open finding and an `escalation` naming the
+        checks. Add the prefix `Owner decision:` only when the owner must decide
+        something other than running the host checks.
 
     Verdict
 
@@ -436,62 +331,25 @@ spec:
       and unnamed missing checks do not qualify.
     - Never report `accept` or `accept_with_fixes` with an unrun required check.
 
-    Evidence-only screenshot corrections (worked examples)
+    Evidence-only screenshot corrections
 
-    A screenshot is review evidence, not a tracked fix. Writing a capture
-    under `.orbit/tmp/` and attaching it with `orbit.task.artifact` action
-    `put` changes no tracked file, creates no reviewer repair commit, and
-    its artifact path (`screenshots/<view>-<theme>-<width>.png`) is not a
-    repository path for a `repaired` finding. Do not record an evidence-only
-    refresh as a finding at all: not `repaired` (that means fixed in this
-    attempt's reviewer commit), not `open`, and not `disposed` as a route
-    around the gate (`disposed` is for a suspicion an authorized decision
-    disposed of). Record the refresh in `summary` and in the required
-    validation record it satisfies. A tracked-file fix is the opposite:
-    record each such finding `repaired` with every changed tracked path in
-    `paths`, validate the fixed tree, and return `accept_with_fixes`.
-
-    - Clean tree, refreshed screenshots (an `accept`). Suppose the candidate
-      is fully verified except that an attached 375px capture does not show
-      the changed view, and the named required evidence is the record
-      `{"id":"V6","command":"<the manifest's screenshot check>","check":"changed-page screenshots","outcome":"passed","role":"required"}`
-      together with the attached artifact
-      `screenshots/<view>-<theme>-375.png`. Regenerate the capture, write it
-      under `.orbit/tmp/`, attach it at that same artifact path, and rerun
-      that same check. Report no finding for the refresh, keep `V6` with the
-      same `id`, `check` and `command` and outcome `passed` (its `note` may
-      name the refreshed artifact paths), say in `summary` that the named
-      screenshots were refreshed and rechecked, and return `accept`. This
-      settles consistently: the worktree is clean, so there is no repair;
-      there is no open finding; and the required record passed. Returning
-      `accept_with_fixes` with a `repaired` finding here is downgraded to
-      `incomplete` (`verdict_inconsistent: the reviewer reported fixes but
-      changed nothing`), and leaving the refresh `open` under an accept is
-      downgraded the same way. A differently named artifact or a new
-      diagnostic does not satisfy this evidence: the refreshed capture must
-      meet the same named required record and artifact path.
-    - Ready screenshots, stale optional PR presentation (not a rejection).
-      Suppose every required screenshot is ready: the artifact listing shows
-      each required `screenshots/...` artifact and every required screenshot
-      record passed, but the already-open PR's `## Screenshots` table is
-      stale, blank in a Before cell, or missing a row. That table is
-      optional presentation rendered by `pr_open` from the attached
-      artifacts; it is not a required validation record, you have no
-      authority to write the PR body, and an empty optional section never
-      blocks a candidate. Note the stale table in `summary`, record no
-      finding for it, and let the verdict follow the candidate (`accept`
-      with no tracked change, or `accept_with_fixes` for a tracked fix
-      validated on the fixed tree). Do not `reject` or escalate asking a PR
-      owner to refresh the table first.
-    - Absent or failed required screenshots (still blocking). If a required
-      `screenshots/...` artifact is absent, or its required record is
-      `failed`, `not_run` or `denied` with no named `external_evidence`
-      covering it, the evidence is not ready: keep the record's real
-      outcome, leave an `open` finding (or return `incomplete` with an
-      `escalation` when the check could not run and named external evidence
-      is the only gap), and do not report a pass. Settlement stays
-      fail-closed here, exactly as for a claimed tracked repair with no
-      tracked change, which it still downgrades.
+    A screenshot is review evidence, not a tracked fix. Before refreshing a
+    capture, or judging screenshot evidence or the PR's `## Screenshots` table,
+    read `references/review-report-screenshots.md` and follow the case that
+    matches. Its outcomes:
+    - A capture written under `.orbit/tmp/` and attached at the same artifact
+      path changes no tracked file. Never record that refresh as a finding
+      (`repaired`, `open` or `disposed`): record it in `summary` and in the
+      required validation record it satisfies, and let the verdict follow the
+      candidate. A `repaired` finding with no tracked change is downgraded to
+      `incomplete`.
+    - A stale, blank or incomplete `## Screenshots` table on the open PR is
+      optional presentation: note it in `summary`; never record a finding,
+      `reject` or escalate for it.
+    - A required `screenshots/...` artifact that is absent, or whose required
+      record is `failed`, `not_run` or `denied` with no named
+      `external_evidence` covering it, still blocks: keep the record's real
+      outcome and do not report a pass.
 
     Report
 

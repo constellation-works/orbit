@@ -1,9 +1,8 @@
 //! Pull-drain health: protocol skew on the latest pull, validation gates that
 //! drifted from the owner's, and follower settlements not yet delivered.
 
-use crate::unit::distributed::PendingPullSettlements;
-
 use crate::app::doctor::*;
+use crate::unit::distributed::PendingPullSettlements;
 
 /// A workspace whose job definitions are not installed yet has run no pull
 /// drain. The report observes it without installing them, so it names the

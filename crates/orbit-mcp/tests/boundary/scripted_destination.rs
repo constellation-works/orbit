@@ -243,6 +243,7 @@ pub(crate) fn workspace(id: &str, owner_machine_id: Option<&str>) -> Workspace {
     Workspace {
         id: id.to_string(),
         name: id.trim_start_matches("ws_").to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: owner_machine_id.map(ToOwned::to_owned),
         git_remote: None,
         ship_mode: None,

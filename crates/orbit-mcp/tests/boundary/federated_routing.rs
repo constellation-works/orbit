@@ -696,6 +696,39 @@ mod task_route {
     }
 
     #[test]
+    fn host_workspace_selector_forwards_retired_workspace_names() {
+        let mut renamed = workspace("ws_boson", Some(OWNER_MACHINE));
+        renamed.name = "limbus".to_string();
+        renamed.retired_names = vec!["boson".to_string()];
+        let probe = Arc::new(ScriptedProbe::new().answering(
+            OWNER_MACHINE,
+            DestinationSnapshot {
+                crews: Default::default(),
+                machine_id: OWNER_MACHINE.to_string(),
+                workspaces: vec![renamed],
+                host: Default::default(),
+            },
+        ));
+        let host = FederatedMcpHost::new(vec![destination("owner", OWNER_MACHINE)], probe);
+
+        assert_eq!(
+            host.host_workspace_selector(OWNER_MACHINE, "boson")
+                .expect("retired name forwards"),
+            format!("{OWNER_MACHINE}/ws_boson")
+        );
+        assert_eq!(
+            host.host_workspace_selector(OWNER_MACHINE, "limbus")
+                .expect("new live name resolves"),
+            format!("{OWNER_MACHINE}/ws_boson")
+        );
+        assert_eq!(
+            host.host_workspace_selector(OWNER_MACHINE, "ws_boson")
+                .expect("stable id resolves"),
+            format!("{OWNER_MACHINE}/ws_boson")
+        );
+    }
+
+    #[test]
     fn task_id_alias_canonicalizes_to_id_and_refuses_conflict() {
         let (host, log) = routed(None);
 
@@ -1121,8 +1154,17 @@ mod notice_aggregation {
             .unwrap();
         assert_eq!(answer["notices"][0]["id"], "ntc_owner", "{answer}");
         assert_eq!(answer["degraded"], json!([]));
+        let exact = host
+            .call_tool(
+                "orbit.notice.list",
+                json!({"limit": 1}),
+                ToolSessionContext::default(),
+            )
+            .unwrap();
+        assert_eq!(exact["total"], 1);
+        assert_eq!(exact["truncated"], false);
         let calls = log.calls();
-        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls.len(), 2, "{calls:?}");
         assert_eq!(calls[0].2["workspace"], "ws_good");
         assert_eq!(calls[0].2["all"], true);
     }
@@ -1182,6 +1224,8 @@ mod notice_aggregation {
             .map(|notice| notice["id"].as_str().unwrap())
             .collect();
         assert_eq!(ids, ["ntc_incident", "ntc_maint"], "{answer}");
+        assert_eq!(answer["truncated"], true);
+        assert!(answer["total"].is_null());
         let degraded = answer["degraded"].as_array().unwrap();
         assert_eq!(degraded.len(), 1, "{answer}");
         assert!(
@@ -1245,6 +1289,8 @@ mod notice_aggregation {
         assert_eq!(ids.len(), 50);
         assert_eq!(ids.first(), Some(&"ntc_000"));
         assert_eq!(ids.last(), Some(&"ntc_049"));
+        assert_eq!(answer["total"], 51);
+        assert_eq!(answer["truncated"], true);
     }
 
     /// An out-of-range `limit` on the workspace-less route is the same

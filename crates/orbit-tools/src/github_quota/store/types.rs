@@ -1,16 +1,21 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
+
 /// GitHub's REST bucket.
 pub const RESOURCE_CORE: &str = "core";
+
 /// GitHub's GraphQL bucket, counted apart from `core`.
 pub const RESOURCE_GRAPHQL: &str = "graphql";
+
 pub(super) const TRACKED_RESOURCES: [&str; 2] = [RESOURCE_CORE, RESOURCE_GRAPHQL];
 
 /// Default share of a resource's limit kept back from agent reads.
 pub const DEFAULT_AGENT_RESERVE_PERCENT: u8 = 20;
+
 /// Default share of a resource's limit kept back from background reads.
 pub const DEFAULT_BACKGROUND_RESERVE_PERCENT: u8 = 10;
+
 /// Default shortest interval between two rate-limit endpoint reads on a host.
 pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 

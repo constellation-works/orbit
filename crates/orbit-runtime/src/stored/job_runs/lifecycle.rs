@@ -5,6 +5,11 @@
 use chrono::{DateTime, Utc};
 use orbit_common::process::build::current_orbit_build;
 use orbit_common::process::identity::process_start_identity_token;
+#[cfg(target_os = "linux")]
+use orbit_common::process::identity::{
+    ProbeOutcome, STABLE_TOKEN_PREFIX, STABLE_TOKEN_PREFIX_V1,
+    probe_process_start_identity_for_token, stable_tokens_match,
+};
 use orbit_common::security::redaction::redact_all;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{JobRunFinalization, JobRunStepParams, PendingJobRunCancellation};
@@ -85,6 +90,10 @@ impl JobRuns {
             // no-op; anyone else has lost the race to the incumbent.
             if run.state == JobRunState::Running || run.state.is_terminal() {
                 if run.is_owned_by(pid, pid_start_time.as_deref()) {
+                    return Ok(JobRunStartOutcome::AlreadyStarted);
+                }
+                #[cfg(target_os = "linux")]
+                if matches_legacy_owner(&run, pid) {
                     return Ok(JobRunStartOutcome::AlreadyStarted);
                 }
                 return Err(OrbitError::JobRunStartConflict(format!(
@@ -298,4 +307,21 @@ impl JobRuns {
             Ok(run.job_id)
         })
     }
+}
+
+/// A duplicate Start can arrive after upgrading a binary with a live owner.
+#[cfg(target_os = "linux")]
+fn matches_legacy_owner(run: &JobRun, pid: u32) -> bool {
+    if run.pid != Some(pid) {
+        return false;
+    }
+    let Some(recorded) = run.pid_start_time.as_deref().filter(|token| {
+        token.starts_with(STABLE_TOKEN_PREFIX) || token.starts_with(STABLE_TOKEN_PREFIX_V1)
+    }) else {
+        return false;
+    };
+    matches!(
+        probe_process_start_identity_for_token(pid, recorded),
+        ProbeOutcome::Token(current) if stable_tokens_match(recorded, &current)
+    )
 }

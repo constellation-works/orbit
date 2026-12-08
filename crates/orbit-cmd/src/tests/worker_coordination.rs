@@ -196,6 +196,7 @@ fn setup_registered_host(
     let owner_ws = Workspace {
         id: OWNER_WORKSPACE.to_string(),
         name: "owner-ws".to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: Some(OWNER_MACHINE.to_string()),
         git_remote: None,
         ship_mode: Some("pr".to_string()),
@@ -210,6 +211,7 @@ fn setup_registered_host(
     let replica_ws = Workspace {
         id: REPLICA_WORKSPACE.to_string(),
         name: "replica-ws".to_string(),
+        retired_names: Vec::new(),
         owner_machine_id: Some(FOLLOWER_MACHINE.to_string()),
         git_remote: None,
         ship_mode: Some("pr".to_string()),

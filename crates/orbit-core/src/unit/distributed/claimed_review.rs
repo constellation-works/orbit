@@ -275,7 +275,7 @@ fn executable_requeue_action(
     // `--workspace` names the registered workspace, so the command works
     // from any working directory on that host.
     format!(
-        "On host `{owner_machine_id}`, run `ORBIT_OPERATOR=1 orbit --root {owner_root} --workspace {owner_workspace} task requeue {task_id} --reason {reason}`. The task's next claim {next} with a review budget of its own. Do not resume the failed leaf: a claim is one attempt, and job resume refuses a claimed run."
+        "An operator on host `{owner_machine_id}` runs `ORBIT_OPERATOR=1 orbit --root {owner_root} --workspace {owner_workspace} task requeue {task_id} --reason {reason}` from their own shell; Orbit ignores the override inside an agent or managed run. The task's next claim {next} with a review budget of its own. Do not resume the failed leaf: a claim is one attempt, and job resume refuses a claimed run."
     )
 }
 

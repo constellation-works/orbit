@@ -5,6 +5,7 @@
 // Test assertions unwrap results, following the test-only crate-root exemption.
 
 const GATE: &str = "make ci-test-affected";
+
 const BASE: &str = "e867385d9feda42090fdeb6fd83b8fa0c4d4eb4d";
 
 /// An owner run on Linux, where every deferral but ps-denied is checked.
@@ -222,7 +223,12 @@ fn legacy_bubblewrap_deferral_notices_remain_readable() {
 
 #[test]
 fn every_released_bubblewrap_refusal_spelling_justifies_a_deferral() {
-    for refusal in [BWRAP_0_11_REFUSAL, BWRAP_0_9_REFUSAL] {
+    for refusal in [
+        BWRAP_0_11_REFUSAL,
+        BWRAP_0_9_REFUSAL,
+        "bwrap: Creating new namespace failed: Operation not permitted",
+        "bwrap: Creating new namespace failed: Permission denied",
+    ] {
         let notices = [format!(
             "{BUBBLEWRAP_DEFERRAL_PREFIX} spawn_under_linux_bwrap: bwrap exited exit status: 1: \
              {refusal}"

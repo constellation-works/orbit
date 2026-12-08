@@ -76,6 +76,16 @@ class AwaitJobsTests(unittest.TestCase):
                     self.assertIn(option, result.stderr)
                     self.assertIn("finite", result.stderr)
 
+    def test_polling_requires_positive_interval_and_nonnegative_deadlines(self):
+        for option, value in (("--poll-seconds", "0"), ("--poll-seconds", "-1"),
+                              ("--timeout-seconds", "-1"), ("--absent-grace-seconds", "-1")):
+            with self.subTest(option=option, value=value):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "ci-await-jobs.py"), "--job", "fixture", f"{option}={value}"],
+                    env={"PATH": os.environ["PATH"]}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(option, result.stderr)
+
     def setUp(self):
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)
@@ -411,6 +421,20 @@ finally:
         self.assertIn("Test shard 1/2 concluded failure", result.stderr)
         self.assertTrue(any("&page=2" in path for path in self.requests), self.requests)
         self.assertIn("paginated=true", result.stdout)
+
+    def test_success_precedes_failure_and_api_counters_in_combined_output(self):
+        self.responses[:] = [[job("Test build"), job("Test shard 1/2", conclusion="failure")]]
+        result = self_test_hang.run(
+            [sys.executable, "-I", str(SCRIPTS / "ci-await-jobs.py"),
+             "--job", "Test build", "--job", "Test shard 1/2"],
+            step="ci-await-jobs", env=self.env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        success = result.stdout.index("ci-await: Test build succeeded")
+        failure = result.stdout.index("ci-await: Test shard 1/2 concluded failure")
+        counters = result.stdout.index("ci-await-api:")
+        self.assertLess(success, failure, result.stdout)
+        self.assertLess(failure, counters, result.stdout)
 
     def test_paginated_listing_honors_server_backoff_without_hiding_later_pages(self):
         building = [job("Test build", "in_progress")]

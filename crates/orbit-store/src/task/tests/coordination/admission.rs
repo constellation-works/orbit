@@ -33,6 +33,7 @@ use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task
 use crate::task::TaskV2Store;
 
 const PARTITION: &str = "orbit-test-123456";
+
 const OTHER_PARTITION: &str = "other-test-654321";
 
 /// Large enough that scanning the full partition exceeds the 18-bundle read
@@ -50,6 +51,7 @@ const CONFLICTING: usize = 5;
 
 const NO_HOLD: &ValidationHold<'static> =
     &|_: &Task, _: &[TaskComment], _: &[TaskHistoryEntry]| Ok(None);
+
 /// One owner partition: its commit boundary and a task store inside it.
 struct Owner {
     _root: Option<TempDir>,
@@ -60,6 +62,7 @@ struct Owner {
     repo: PathBuf,
     orbit_dir: PathBuf,
 }
+
 impl Owner {
     fn open() -> Self {
         // A partition seed fsyncs every task; keep it off a disk-backed `TMPDIR`.
@@ -226,6 +229,7 @@ impl Owner {
         self.tasks.get_task_bare(id).unwrap().unwrap().status
     }
 }
+
 struct Spec<'a> {
     title: &'a str,
     status: TaskStatus,
@@ -233,6 +237,7 @@ struct Spec<'a> {
     file: String,
     dependencies: Vec<String>,
 }
+
 impl<'a> Spec<'a> {
     fn new(title: &'a str, status: TaskStatus, file: &str) -> Self {
         Self {

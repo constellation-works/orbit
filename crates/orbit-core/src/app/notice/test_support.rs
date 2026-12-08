@@ -1,9 +1,8 @@
 //! Scoped owner time and close-snapshot interleaving for notice regressions.
 
+use chrono::{DateTime, Utc};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-use chrono::{DateTime, Utc};
 
 thread_local! {
     static POST_TIME: Cell<Option<DateTime<Utc>>> = const { Cell::new(None) };

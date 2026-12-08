@@ -19,10 +19,7 @@
 //! the PR as open and unmerged at the recorded head, and every required check on
 //! that head has passed (or the repository configures no required check).
 
-use orbit_types::task::{
-    ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, TASK_FIELDS_UPDATED_EVENT,
-    task_fields_updated_documents,
-};
+use orbit_types::task::TaskDocumentKind;
 use orbit_types::workflow::{FailureActivityCheckpoint, FailureHandoffDecision};
 
 use super::*;
@@ -86,10 +83,13 @@ pub(crate) fn escalated_publication_local_gate_with(
         if stored.spec_digest() != task.spec_digest()
             || entries.iter().any(|entry| {
                 entry.at >= source.created_at
-                    && entry.event == TASK_FIELDS_UPDATED_EVENT
-                    && entry.note.as_deref().is_some_and(|note| {
-                        task_fields_updated_documents(note).into_iter().any(|doc| {
-                            doc == DESCRIPTION_DOCUMENT || doc == ACCEPTANCE_CRITERIA_DOCUMENT
+                    && entry.updated_documents().is_some_and(|documents| {
+                        documents.iter().any(|document| {
+                            matches!(
+                                document,
+                                TaskDocumentKind::Description
+                                    | TaskDocumentKind::AcceptanceCriteria
+                            )
                         })
                     })
             })

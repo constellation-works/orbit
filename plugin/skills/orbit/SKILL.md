@@ -33,7 +33,7 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
   Provenance comes from the session, not a `model` argument. Use `fields` for
   compact reads. The advertised schema decides which inputs and tools are available.
 - When a single-task or single-run result includes `url`, format the ID in newly
-  authored Markdown prose as `[<id>](<url>)`, leave IDs in commands and code
+  authored Markdown prose as `[<id>](https://…)`, leave IDs in commands and code
   as plain text so they stay copyable, and make no claim about rewriting
   earlier transcript rows.
 - Update task state through tools, not files under `.orbit/`. Creating a task
@@ -58,11 +58,13 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Need | Read |
 |---|---|
 | Implement an assigned task: load, plan, start, validate and hand off | [`references/task-execution-steps.md`](references/task-execution-steps.md) |
+| Implement and validate an assigned task: the step 4 procedure | [`references/task-execution-validation.md`](references/task-execution-validation.md) |
 | Handle an upgrade admission refusal, a verified no-change or invalid-finding handoff, a sanctioned sandbox deferral, or read-only delegation | [`references/task-execution-handoff-cases.md`](references/task-execution-handoff-cases.md) |
 | Hand off a criterion the pilot typed `post_deploy` | [`references/task-execution-post-deploy.md`](references/task-execution-post-deploy.md) |
 | Prepare configured agent-filled pull request sections | [`references/task-execution-pr-sections.md`](references/task-execution-pr-sections.md) |
 | Check a UI change in a browser or attach its screenshots | [`references/task-execution-ui-checks.md`](references/task-execution-ui-checks.md) |
-| Read context selectors, `fields` projections, delivery evidence or listing order; update a task from the human CLI; recover a duplicate | [`references/task-fields-projections.md`](references/task-fields-projections.md) |
+| Read context selectors or listing order; update a task from the human CLI; recover a duplicate | [`references/task-fields-projections.md`](references/task-fields-projections.md) |
+| Read task projections (`fields`) and delivery evidence | [`references/task-fields-delivery.md`](references/task-fields-delivery.md) |
 | Set `context_files`, dependencies, relations, `regression_from` classification or `parent_id`/`source_task_id` | [`references/task-fields-relations.md`](references/task-fields-relations.md) |
 | Set `required_tools` or `granted_tools`, propose a mutation, or grant tools as an operator | [`references/task-fields-tools.md`](references/task-fields-tools.md) |
 | Set `requires_labels`, `not_before`, `origin` or `covered_by`, or read `rule_fingerprint` | [`references/task-fields-placement.md`](references/task-fields-placement.md) |
@@ -74,12 +76,20 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | File a split, migration or other task that creates files | [`references/task-authoring-new-files.md`](references/task-authoring-new-files.md) |
 | Tag a task: `no-drain`, `ui`, tags that carry instructions, light delivery | [`references/task-authoring-tags.md`](references/task-authoring-tags.md) |
 | Review a delivered diff | [`references/task-review.md`](references/task-review.md) |
+| Review-gate report: judge a hard timing criterion | [`references/review-report-timing.md`](references/review-report-timing.md) |
+| Review-gate report: file a non-`required` validation record or a base replay | [`references/review-report-validation-roles.md`](references/review-report-validation-roles.md) |
+| Review-gate report: name a `host_sandbox_test` | [`references/review-report-host-checks.md`](references/review-report-host-checks.md) |
+| Review-gate report: refresh or judge screenshot evidence | [`references/review-report-screenshots.md`](references/review-report-screenshots.md) |
 | Find prior tasks or frictions | [`references/search.md`](references/search.md) |
 | Understand Orbit nouns | [`references/concepts.md`](references/concepts.md) |
 | Record a concrete recurring obstacle | [`references/friction.md`](references/friction.md) |
+| Settle a friction, re-home it to its owning workspace, or read the friction corpus | [`references/friction-lifecycle.md`](references/friction-lifecycle.md) |
 | Resolve tool transport, schema shape, store selection, task IDs, host routing or common MCP arguments | [`references/tool-surface-routing.md`](references/tool-surface-routing.md) |
 | Find the MCP tool or CLI command for a need | [`references/tool-surface-capability-map.md`](references/tool-surface-capability-map.md) |
-| Read GitHub run logs or auth status, resident or distributed drain tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
+| Find an operations capability: delivery evidence, routines, decisions, experiments, fleet notices, host commands, distributed drain | [`references/tool-surface-capability-operations.md`](references/tool-surface-capability-operations.md) |
+| Read the CLI form of lock reservations, automation explain, scorecards, CI failures, analytics, lock contention, run job and run ship, or plugins | [`references/cli-command-details.md`](references/cli-command-details.md) |
+| Read GitHub run logs or auth status, resident or experiment tool details, model provenance, or operations with no tool | [`references/tool-surface-registry.md`](references/tool-surface-registry.md) |
+| Read distributed drain, artifact or recovery tool details | [`references/tool-surface-registry-drain.md`](references/tool-surface-registry-drain.md) |
 | Serve MCP or choose its toolsets | [`references/tool-surface-mcp-serve.md`](references/tool-surface-mcp-serve.md) |
 | Read codebase risk analytics or path detail | [`references/tool-surface-codebase.md`](references/tool-surface-codebase.md) |
 | Handle task-pilot dependencies, retries or pilot warnings | [`references/tool-surface-pilot.md`](references/tool-surface-pilot.md) |
@@ -87,11 +97,15 @@ Read `degraded` before interpreting an empty result. See [Attention](references/
 | Read agent scorecards or CI failures by cause | [`references/tool-surface-scorecards.md`](references/tool-surface-scorecards.md) |
 | Post, read or close a fleet notice | [`references/tool-surface-notices.md`](references/tool-surface-notices.md) |
 | Read attention: scope, filters, envelope, cursor, waiting and fixed values | [`references/attention-reading.md`](references/attention-reading.md) |
-| Interpret one attention item kind | [`references/attention-kinds.md`](references/attention-kinds.md) |
-| Act as a manager: file a mandate, set cadence, relay grants and directions | [`references/manager-mandates.md`](references/manager-mandates.md) |
+| Interpret one attention item kind: review waits, red CI, friction, runtime kinds | [`references/attention-kinds.md`](references/attention-kinds.md) |
+| Interpret one host, fleet, resident, routine, standing-drain, held-task or provider-limit attention kind | [`references/attention-kinds-hosts.md`](references/attention-kinds-hosts.md) |
+| Act as a manager: file a mandate and use the operator CLI forms | [`references/manager-mandates.md`](references/manager-mandates.md) |
+| Act as a manager: set cadence, relay grants and directions | [`references/manager-cadence-relays.md`](references/manager-cadence-relays.md) |
 | Act as a manager: read checkpoints and the digest, control or take over a resident | [`references/manager-oversight.md`](references/manager-oversight.md) |
-| Run one resident cycle: check, recover and act | [`references/resident-cycle-act.md`](references/resident-cycle-act.md) |
-| Finish a resident cycle: escalate, record costs, status line and checkpoint | [`references/resident-cycle-escalate.md`](references/resident-cycle-escalate.md) |
+| Run one resident cycle: check and recover | [`references/resident-cycle-act.md`](references/resident-cycle-act.md) |
+| Run one resident cycle: act within authority | [`references/resident-cycle-authority.md`](references/resident-cycle-authority.md) |
+| Finish a resident cycle: escalate and record costs | [`references/resident-cycle-escalate.md`](references/resident-cycle-escalate.md) |
+| Finish a resident cycle: status line, warns and checkpoint | [`references/resident-cycle-checkpoint.md`](references/resident-cycle-checkpoint.md) |
 | Set up a single-owner distributed drain | [`references/setup/distributed-drain-setup.md`](references/setup/distributed-drain-setup.md) |
 | Start and verify a follower's pull drain | [`references/setup/distributed-drain-follower.md`](references/setup/distributed-drain-follower.md) |
 | Read the owner's claim and settlement surface for a distributed drain | [`references/setup/distributed-drain-owner-surface.md`](references/setup/distributed-drain-owner-surface.md) |
@@ -141,15 +155,15 @@ filed instead of writing a free-text human task: a question, two to four options
 (one-line label and consequence, exactly one `recommended`), and a `topic` when
 a corpus rule should be able to match the request exactly.
 
-The operator can answer directly. Precedent can answer an eligible newly
-raised request only when its topic matches the exact qualified rule
-(`topic/rule`) or a unique bare rule ID, the rule is current and
-operator-approved for auto-answer (`auto`), and its answer chooses one of the
-request's offered options.
+The operator can answer directly. Precedent can answer an eligible newly raised
+request only when its topic matches the exact qualified rule (`topic/rule`) or a
+unique bare rule ID, the rule is current and operator-approved for auto-answer
+(`auto`), and its answer chooses one of the request's offered options.
 Re-raising an identical open question returns the existing request unchanged.
+
 A manual operator answer or precedent answer is recorded in task history,
-completes the task and unblocks its `blocked_by` dependents.
-Free text stays for open-ended asks. Raw decision history is not authority.
+completes the task and unblocks its `blocked_by` dependents. Free text stays for
+open-ended asks. Raw decision history is not authority.
 
 Only a merged `current` rule may be cited, and only while its review date has
 not passed and its `depends_on` digests still match. A stale or superseded

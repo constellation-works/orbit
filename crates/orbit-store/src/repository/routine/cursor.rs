@@ -84,6 +84,7 @@ impl RoutineRepository<'_, Tx<'_>> {
             .map_err(sqlite_store_error)?;
         Ok(inserted > 0)
     }
+
     /// Update the slot on an existing cursor when the incoming slot sorts later.
     /// RFC3339 UTC slot keys sort chronologically.
     pub fn update_cursor_slot(&self, name: &str, slot: &str, now: &str) -> Result<(), OrbitError> {

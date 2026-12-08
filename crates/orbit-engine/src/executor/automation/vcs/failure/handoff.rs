@@ -11,7 +11,8 @@ use super::super::git::{
     base_sync_mode_from_input, git_command_success, git_output, resolve_worktree_start_point,
 };
 use super::super::handoff::{
-    comment_already_recorded, rebase_in_progress, review_repair_comment_key,
+    comment_already_recorded, ensure_executing_run_not_terminal, rebase_in_progress,
+    review_repair_comment_key,
 };
 use super::super::interrupted_review::review_in_flight;
 use super::super::pr::{close_earlier_task_pull_requests, open_or_reuse_unchecked};
@@ -88,6 +89,7 @@ fn review_repair_after_merge_handoff<H: RunLifecycle + ?Sized>(
                 operation_id: Some(operation_id),
             });
         }
+        ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
         host.apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
@@ -127,6 +129,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
     let error_code = required_input_string(input, "error_code")?;
     let error_message = required_input_string(input, "error_message")?;
     let run_id = required_input_string(input, "run_id")?;
+    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
     // Before anything that may refuse the handoff — a bundle, a missing
     // task — so every attempt this run admitted is closed.
     release_review_attempts(host, input, run_id);
@@ -471,9 +474,11 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         }));
     }
 
+    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
     let pushed = push_batch_changes_inner(
         host,
         &json!({
+            "run_id": run_id,
             "branch": head,
             "workspace_path": workspace_path,
         }),
@@ -494,6 +499,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         &target_base_sha,
         &conflicting_paths,
     );
+    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
     let (pr_number, pr_url, pr_created) =
         open_or_reuse_unchecked(host, &workspace_path, &head, &base, &title, &body)?;
 
@@ -514,6 +520,7 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         &original_base_sha,
         &target_base_sha,
     );
+    ensure_executing_run_not_terminal(host, run_id, "pr_failure_handoff")?;
     host.apply_task_automation_update(
         &task.id,
         TaskAutomationUpdate {

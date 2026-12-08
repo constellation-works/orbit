@@ -11,7 +11,7 @@
 //! The store keeps only the SHA-256 of the token, in one private file per
 //! grant under the global root. A file is not authority on its own: nothing
 //! reads a grant without presenting the token whose digest names it.
-use crate::OrbitRuntime;
+
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{
     OrbitError,
@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+
+use crate::OrbitRuntime;
 
 /// Prefix of a wait token, so a captured one is recognisable.
 const WAIT_TOKEN_PREFIX: &str = "oatw_";

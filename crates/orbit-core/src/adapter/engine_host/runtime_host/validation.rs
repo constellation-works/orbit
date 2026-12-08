@@ -70,7 +70,11 @@ pub(super) fn record_flaky_validation(
     runtime: &OrbitRuntime,
     task_id: &str,
     record: &orbit_types::workflow::FlakyValidation,
+    bound_run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
+    if let Some(run_id) = bound_run_id {
+        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+    }
     crate::app::review::flaky::record_frictions(runtime, task_id, record)?;
     super::task_automation::apply_task_automation_update(
         runtime,
@@ -89,6 +93,7 @@ pub(super) fn record_flaky_validation(
             ],
             ..Default::default()
         },
+        bound_run_id,
     )
 }
 

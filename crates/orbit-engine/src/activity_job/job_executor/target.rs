@@ -108,6 +108,7 @@ pub(super) fn run_target(
         && dispatched.outcome.success
         && let Some(correction) = report_correction(ctx, &dispatched_input)
     {
+        ctx.ensure_run_not_terminal()?;
         let mut corrected_input = dispatched_input.clone();
         if let Some(object) = corrected_input.as_object_mut() {
             object.insert("report_correction".to_string(), Value::String(correction));
@@ -129,23 +130,30 @@ pub(super) fn run_target(
     if !dispatched.reviewer
         && matches!(dispatched_spec, ActivityV2Spec::AgentLoop(_))
         && is_implementer_step(step, t)
-        && let Some(correction) = correct_implementer_contract(
+    {
+        ctx.ensure_run_not_terminal()?;
+        if let Some(correction) = correct_implementer_contract(
             step,
             t,
             ctx,
             dispatched_spec,
             &dispatched_input,
             &dispatched.outcome,
-        )
-    {
-        match correction {
-            ContractCorrection::Accepted { outcome, input } => {
-                persist_dispatch_invocation(ctx, &step.id, &dispatched_input, &dispatched.outcome);
-                dispatched.outcome = outcome;
-                dispatched_input = input;
-            }
-            ContractCorrection::Refused { outcome, input } => {
-                refused_correction = Some((input, outcome));
+        ) {
+            match correction {
+                ContractCorrection::Accepted { outcome, input } => {
+                    persist_dispatch_invocation(
+                        ctx,
+                        &step.id,
+                        &dispatched_input,
+                        &dispatched.outcome,
+                    );
+                    dispatched.outcome = outcome;
+                    dispatched_input = input;
+                }
+                ContractCorrection::Refused { outcome, input } => {
+                    refused_correction = Some((input, outcome));
+                }
             }
         }
     }
@@ -192,6 +200,15 @@ pub(super) fn run_target(
         &mut dispatch,
     );
     let (success, message) = accept_implementer_owed_criteria(
+        step,
+        t,
+        ctx,
+        &dispatched_input,
+        success,
+        message,
+        &mut dispatch,
+    );
+    let (success, message) = record_implementer_unmet_criteria(
         step,
         t,
         ctx,
@@ -722,6 +739,44 @@ fn accept_implementer_owed_criteria(
                 (dispatch.output.as_object_mut(), serde_json::to_value(owed))
             {
                 output.insert(orbit_types::workflow::OWED_CRITERIA_FIELD.to_string(), owed);
+            }
+            (success, message)
+        }
+        Ok(None) => (success, message),
+        Err(refusal) => (false, Some(refusal)),
+    }
+}
+
+/// Record an implementer step's unmet or partly met acceptance criteria as
+/// the task's current report, which keeps a completion-authorized run from
+/// moving the task to `done`. A malformed list fails the step here, before
+/// anything is committed.
+fn record_implementer_unmet_criteria(
+    step: &JobV2Step,
+    target: &TargetStep,
+    ctx: &ExecCtx<'_, impl RunLifecycle + ?Sized>,
+    input: &Value,
+    success: bool,
+    message: Option<String>,
+    dispatch: &mut crate::activity_job::dispatcher::DispatchOutcome,
+) -> (bool, Option<String>) {
+    if !success || !is_implementer_step(step, target) {
+        return (success, message);
+    }
+    match crate::executor::automation::vcs::record_implementer_unmet_criteria(
+        ctx.host,
+        &ctx.run_id,
+        input,
+        &dispatch.output,
+    ) {
+        Ok(Some(unmet)) => {
+            if let (Some(output), Ok(unmet)) =
+                (dispatch.output.as_object_mut(), serde_json::to_value(unmet))
+            {
+                output.insert(
+                    orbit_types::workflow::UNMET_CRITERIA_FIELD.to_string(),
+                    unmet,
+                );
             }
             (success, message)
         }

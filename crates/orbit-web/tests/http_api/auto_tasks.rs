@@ -17,6 +17,8 @@ use super::support::{Fixture, error_code, isolated, json_ok, write_json};
 
 const URL: &str = "/api/auto-tasks?workspace=ws_http_fixture";
 
+const MINT_URL: &str = "/api/auto-tasks/mint?workspace=ws_http_fixture";
+
 const DELETE_URL: &str = "/api/auto-tasks/delete?workspace=ws_http_fixture";
 
 fn definition(fixture: &Fixture, name: &str) {
@@ -639,6 +641,125 @@ fn delete_audits(
         20,
     )
     .unwrap()
+}
+
+fn mint_audits(
+    fixture: &Fixture,
+    status: AuditEventStatus,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
+    orbit_core::app::audit::list_audit_events_with_kind(
+        &fixture.runtime,
+        None,
+        None,
+        Some("auto_task.mint".into()),
+        Some(status),
+        None,
+        20,
+    )
+    .unwrap()
+}
+
+/// HTTP manual mint refuses unacknowledged requests before dashboard authorization
+/// and audit, while acknowledged requests retain the governed audit contract.
+#[test]
+fn mint_requires_acknowledgement_before_authorization_and_audits_request_flag() {
+    isolated(
+        "auto_tasks::mint_requires_acknowledgement_before_authorization_and_audits_request_flag",
+        || {
+            let fixture = Fixture::new();
+            definition(&fixture, "manual-mint");
+
+            {
+                let agent = fixture.server(false);
+                let denied = error_code(
+                    agent.send(
+                        "POST",
+                        MINT_URL,
+                        json!({"name":"manual-mint","acknowledge_unconditional":true}),
+                    ),
+                    403,
+                    "authorization_denied",
+                );
+                assert_eq!(denied["operation"], json!("auto_task.mint"), "{denied}");
+            }
+
+            for operator in [false, true] {
+                let server = fixture.server(operator);
+                for body in [
+                    json!({"name":"manual-mint"}),
+                    json!({"name":"manual-mint","acknowledge_unconditional":false}),
+                ] {
+                    let refused = error_code(
+                        server.send("POST", MINT_URL, body),
+                        400,
+                        "unconditional_mint_not_acknowledged",
+                    );
+                    assert_eq!(
+                        refused["error"],
+                        json!(orbit_core::app::auto_task::UNCONDITIONAL_MINT_WARNING),
+                        "{refused}"
+                    );
+                }
+            }
+
+            let denied = mint_audits(&fixture, AuditEventStatus::Denied);
+            assert_eq!(denied.len(), 1, "{denied:?}");
+            assert_eq!(denied[0].target_id.as_deref(), Some("manual-mint"));
+            let denied_args: Value =
+                serde_json::from_str(denied[0].arguments_json.as_deref().unwrap()).unwrap();
+            assert_eq!(
+                denied_args["acknowledge_unconditional"],
+                json!(true),
+                "denied row records the request's acknowledgement flag: {denied_args}"
+            );
+            assert!(
+                task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
+                    .unwrap()
+                    .is_empty(),
+                "unacknowledged mint must not create a task"
+            );
+            assert!(
+                mint_audits(&fixture, AuditEventStatus::Failure).is_empty(),
+                "unacknowledged mint writes no dashboard failure row"
+            );
+            assert!(
+                mint_audits(&fixture, AuditEventStatus::Success).is_empty(),
+                "unacknowledged mint writes no dashboard success row"
+            );
+
+            let operator = fixture.server(true);
+            let minted = json_ok(operator.send(
+                "POST",
+                MINT_URL,
+                json!({"name":"manual-mint","acknowledge_unconditional":true}),
+            ));
+            let task_id = minted["task_id"].as_str().expect("minted task_id");
+            assert_eq!(
+                minted,
+                json!({
+                    "name": "manual-mint",
+                    "task_id": task_id,
+                    "status": "proposed",
+                    "message": format!("Minted {task_id} (proposed)"),
+                })
+            );
+            assert_eq!(
+                task::list_tasks_by_tags(&fixture.runtime, &[auto_task_tag("manual-mint")])
+                    .unwrap()
+                    .len(),
+                1
+            );
+
+            let successes = mint_audits(&fixture, AuditEventStatus::Success);
+            assert_eq!(successes.len(), 1, "{successes:?}");
+            assert_eq!(successes[0].command, "dashboard.operations");
+            assert_eq!(successes[0].target_id.as_deref(), Some("manual-mint"));
+            let args: Value =
+                serde_json::from_str(successes[0].arguments_json.as_deref().unwrap()).unwrap();
+            assert_eq!(args["acknowledge_unconditional"], json!(true), "{args}");
+            assert_eq!(args["task_id"], json!(task_id), "{args}");
+        },
+    );
 }
 
 /// Authorized delete, the open minted-task refusal, and an operator denial,

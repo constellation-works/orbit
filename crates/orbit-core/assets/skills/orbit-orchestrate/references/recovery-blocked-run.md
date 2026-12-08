@@ -17,19 +17,28 @@ only once you know why it failed and that a rerun can succeed.
 A sandbox denial or provider failure is not inherently transient; repeated identical
 failures need a repair or configuration correction before another attempt.
 
-A task blocked by an implementer's blocker (`task_blocked_by_agent`), or during validation before its candidate was committed, can keep its
-candidate only as uncommitted files in the run's worktree. Resume refuses that held
-run and no later run reuses those files, so save them before you requeue. Once the
-blocker is resolved, leave the worktree in place and, from your checkout, save its
-intended paths with `git -C <worktree> add -A -- <paths>`, then save them with
-`git -C <worktree> diff --cached --binary HEAD > .orbit/tmp/<task-id>-salvage.patch`. Attach the patch
-with `orbit task artifact put <task-id> .orbit/tmp/<task-id>-salvage.patch`, name it
-in a task comment, then return the task to backlog with `orbit task
-requeue <task-id> --discard-candidate --reason '<why it can continue>'`. The `orbit job resume` refusal
-names the run's worktree and branch; the one-line blocker comment points to
-`orbit run show <run-id> --json`, whose `pr_failure_handoff` step output
-(`worktree`, `branch`, `recovery`) names them. Plain requeue refuses when the recorded worktree is dirty or cannot be verified. Explicit discard records that the next run starts fresh. Requeue waits until the run has
-stopped, so retry it then.
+A task blocked by an implementer's blocker (`task_blocked_by_agent`), or during
+validation before its candidate was committed, can keep its candidate only as
+uncommitted files in the run's worktree. Resume refuses that held run and no
+later run reuses those files, so save them before you requeue.
+
+Once the blocker is resolved, leave the worktree in place and, from your
+checkout, save its intended paths with `git -C <worktree> add -A -- <paths>`,
+then save them with `git -C <worktree> diff --cached --binary HEAD >
+.orbit/tmp/<task-id>-salvage.patch`.
+
+Attach the patch with `orbit task artifact put <task-id>
+.orbit/tmp/<task-id>-salvage.patch`, name it in a task comment, then return the
+task to backlog with `orbit task requeue <task-id> --discard-candidate --reason
+'<why it can continue>'`.
+
+The `orbit job resume` refusal names the run's worktree and branch; the one-line
+blocker comment points to `orbit run show <run-id> --json`, whose
+`pr_failure_handoff` step output (`worktree`, `branch`, `recovery`) names them.
+Plain requeue refuses when the recorded worktree is dirty or cannot be verified.
+Explicit discard records that the next run starts fresh.
+
+Requeue waits until the run has stopped, so retry it then.
 
 Every return from `blocked` to `backlog` is authenticated the same way.
 
@@ -52,13 +61,15 @@ task without another run. Agents, drains and automatic corpus rules cannot choos
 this answer, and it is offered only once a required pre-landing review has settled
 for the exact candidate.
 
-At answer time a missing receipt, live run, changed specification, closed or draft
-PR, moved head, failed or pending required check, wrong target or conflicting merge
-refuses it, leaving the request open and nothing changed. A matching
-`completion.hold` rule is recorded and the human approval satisfies it. Requeue keeps
-its normal meaning. If the operator requeues first and then merges that handoff PR
-on the forge, external-merge settlement also completes the preserved backlog task,
-with no forced status transition.
+At answer time a missing receipt, live run, changed specification, closed or
+draft PR, moved head, failed or pending required check, wrong target or
+conflicting merge refuses it, leaving the request open and nothing changed. A
+matching `completion.hold` rule is recorded and the human approval satisfies it.
+Requeue keeps its normal meaning.
+
+If the operator requeues first and then merges that handoff PR on the forge,
+external-merge settlement also completes the preserved backlog task, with no
+forced status transition.
 
 When the latest review left a finding open and the reviewed candidate can still
 return to the backlog, the block decision also offers an answer that accepts those

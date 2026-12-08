@@ -22,6 +22,18 @@ pub const CONSENSUS_BALLOT_EVENT: &str = "consensus_ballot";
 /// History event recording an additive decision tag.
 pub const CONSENSUS_TAG_ADDED_EVENT: &str = "consensus_tag_added";
 
+/// History event recording a seat's dispute of a peer settlement.
+pub const CONSENSUS_DISPUTE_EVENT: &str = "consensus_dispute";
+
+/// Built-in tag of a leader election, which no configured list may hold.
+pub const CONSENSUS_ELECTION_TAG: &str = "election";
+
+/// Provenance of an election's derived settlement when no seat won a quorum.
+pub const ELECTION_KEPT_PROVENANCE: &str = "election: incumbent kept";
+
+/// Hours a seat waits between the elections it calls.
+pub const CONSENSUS_ELECTION_COOLDOWN_HOURS: i64 = 6;
+
 /// History writer used for peer settlements.
 pub const CONSENSUS_PEER_ACTOR: &str = "resident:consensus";
 
@@ -103,6 +115,11 @@ pub struct ConsensusBallot {
     pub reader_family: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_family: Option<bool>,
+    /// On an election ballot, the lease term current when it was cast. The
+    /// winner is installed only from this term, so a retry after an
+    /// interrupted installation finishes it once and never twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_term: Option<u64>,
     pub at: DateTime<Utc>,
 }
 
@@ -133,7 +150,28 @@ impl ConsensusPanel {
 
     /// The deadline for voting, including shadow voting.
     pub fn timed_out(&self, now: DateTime<Utc>) -> bool {
-        now >= self.opened_at + chrono::Duration::hours(CONSENSUS_QUORUM_TIMEOUT_HOURS)
+        now >= self.deadline()
+    }
+
+    /// When voting stops.
+    pub fn deadline(&self) -> DateTime<Utc> {
+        self.opened_at + chrono::Duration::hours(CONSENSUS_QUORUM_TIMEOUT_HOURS)
+    }
+
+    /// When an election closes without a winner: the ballot that left every
+    /// seat short, or the voting deadline.
+    pub fn closed_without_winner(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        if self.split() {
+            Some(
+                self.ballots
+                    .iter()
+                    .map(|ballot| ballot.at)
+                    .max()
+                    .unwrap_or(self.opened_at),
+            )
+        } else {
+            self.timed_out(now).then(|| self.deadline())
+        }
     }
 
     /// Include a ballot once and maintain the operator tally.
@@ -153,6 +191,43 @@ pub struct ConsensusDecision {
     pub route: ConsensusCallRoute,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdicts: Vec<ConsensusVerdict>,
+    /// Disputes of its settlements, oldest first, folded from history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disputes: Vec<ConsensusDispute>,
+    /// Present on a leader election, whose answers are the seats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub election: Option<ConsensusElection>,
+}
+
+/// A seat's dispute of a peer settlement. A dispute of a call that has not
+/// run carries the stricter route it moved the request to and withdraws the
+/// settlement; a dispute of a call that ran is only a mark for the operator.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusDispute {
+    pub request_id: String,
+    /// Seat that disputed.
+    pub seat: String,
+    /// Why, in the disputing seat's words.
+    pub reason: String,
+    /// Whether the settled call had already run.
+    pub ran: bool,
+    /// The route the request moved to, when the call had not run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<ConsensusCallRoute>,
+    pub at: DateTime<Utc>,
+}
+
+/// What an election is about: the lease holder it may replace and the
+/// disputed requests it cites.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsensusElection {
+    /// Seat holding the lease when the election opened, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incumbent: Option<String>,
+    /// Disputed request IDs the caller cited.
+    pub cites: Vec<String>,
+    /// Why, in the calling seat's words.
+    pub reason: String,
 }
 
 /// One reader's addition to a decision's tags and any stricter route it requires.
@@ -273,6 +348,9 @@ pub struct ConsensusCallRequest {
     /// Reader verdicts, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdicts: Vec<ConsensusVerdict>,
+    /// Disputes of its settlements, oldest first, folded from history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disputes: Vec<ConsensusDispute>,
     /// The requesting resident mandate task id.
     pub mandate_id: String,
     /// The requesting cycle id.

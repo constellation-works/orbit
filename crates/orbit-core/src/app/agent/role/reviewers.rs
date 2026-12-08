@@ -14,12 +14,11 @@
 //! whose units is judged (no gate settlement, and no filed finding with a
 //! verdict or a terminal task) is unjudged: no score, no rank.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_types::task::{DefectSeverity, TaskComplexity};
 use orbit_types::workflow::ReviewVerdict;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::RoleSpec;
 use crate::app::agent::attribution::Owner;

@@ -44,8 +44,6 @@
 //! record still blocks.
 
 use orbit_common::OrbitError;
-use std::path::Path;
-
 use orbit_engine::review_gate::{CandidateIdentity, committed_paths, path_text_at};
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
@@ -54,16 +52,15 @@ use orbit_types::workflow::{
     ReviewVerdict, ValidationOutcome, ValidationRole, is_bubblewrap_deferral_notice,
     owed_requirements,
 };
+use std::path::Path;
 
+use super::context::GateContext;
+use super::judgement::Judgement;
+use crate::OrbitRuntime;
 use crate::app::review::CargoOwners;
 use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
 use crate::app::review::fulfilment_artifact_paths;
 use crate::app::task;
-
-use crate::OrbitRuntime;
-
-use super::context::GateContext;
-use super::judgement::Judgement;
 
 /// Words that mark a changed test source, or its path, as touching the
 /// sandbox: a sandbox test, its fixture or its support code.

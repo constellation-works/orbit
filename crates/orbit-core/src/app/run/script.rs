@@ -1,10 +1,11 @@
+use orbit_common::governance::authorization::DASHBOARD_SCRIPT_GRANT;
+use orbit_types::workflow::activity_job::ScriptGrant;
+
 use super::{Command, Operation, Outcome, RowDue};
 use crate::OrbitError;
 use crate::app::DashboardOrigin;
 use crate::runtime::audit::run::RunScriptExecution;
 use crate::runtime::scripts::{ScriptGrantOptions, ScriptStatus};
-use orbit_common::governance::authorization::DASHBOARD_SCRIPT_GRANT;
-use orbit_types::workflow::activity_job::ScriptGrant;
 
 /// A new grant with the previous digest and current asset for the consent receipt.
 pub struct GrantedScript {

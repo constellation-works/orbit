@@ -76,7 +76,10 @@ cleanup() {
     rm -rf "$temp_link_dir"
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ -n "$db_path" && "$has_config" == false ]]; then
   if [[ "$db_path" != /* ]]; then

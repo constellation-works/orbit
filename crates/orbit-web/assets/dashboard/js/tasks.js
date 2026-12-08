@@ -656,7 +656,7 @@ export function renderTasks(tasks, context) {
   // Rows keep a fixed-width action column so actions line up between groups;
   // when no visible row has an action (a Done-only view) the whole column is
   // dead space, so the list gives it back as one.
-  const quickActions = displayed.some(hasQuickAction) ? "some" : "none";
+  const quickActions = displayed.some((t) => !t.degraded && hasQuickAction(t)) ? "some" : "none";
   if (body.dataset.quickActions !== quickActions) body.dataset.quickActions = quickActions;
   $("tasks-count").textContent = formatTaskCount(displayed.length, tasks.length, tasksMeta(context));
   // ORB-10972: the rail shows the matching total the panel header reports, so
@@ -760,7 +760,7 @@ export function renderTasks(tasks, context) {
       const run = RUN_GROUPS.has(t.status);
       // Basic hash based on row presentation parameters (selection is painted
       // apart, by syncRowSelection)
-      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${t.id}-${t.title}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${hostWriteRefusal()}`;
+      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${t.id}-${t.title}-${t.degraded}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${hostWriteRefusal()}`;
       const existingRow = existingRowNodes.get(rowKey);
       let row = existingRow && existingRow.dataset.hash === rowHash ? existingRow : null;
       if (!row) {
@@ -770,7 +770,7 @@ export function renderTasks(tasks, context) {
         // text and no crew select is rendered in the row. The ID line comes
         // first in the DOM so Tab goes title → crew → action; the grid draws
         // it under the title.
-        const crewLabel = small ? rowCrewText(t) : "";
+        const crewLabel = small && !t.degraded ? rowCrewText(t) : "";
         const meta = el("span", { class: "row-meta" }, [
           makeCopyButton(t.id, { class: "id mono", description: "Copy task ID" }),
           t.status === "backlog" ? taskReadiness.buildRowReason(t) : null,
@@ -778,7 +778,8 @@ export function renderTasks(tasks, context) {
           buildRiskRowPart(t),
           crewLabel ? el("span", { class: "row-crew mono", text: crewLabel }) : null,
         ]);
-        const [prefixes, rest] = splitTitlePrefix(t.title);
+        const unavailable = "Task details unavailable";
+        const [prefixes, rest] = splitTitlePrefix(t.title || unavailable);
         const tagBadges = small ? [] : [
           ...buildOsBadges(t),
           ...buildPolicyTagBadges(t),
@@ -790,6 +791,7 @@ export function renderTasks(tasks, context) {
           aggregate && t.workspace_name
             ? buildWorkspaceBadge(t)
             : null,
+          t.degraded && t.title ? el("span", { class: "badge", text: unavailable }) : null,
           ...tagBadges,
           buildHumanCrewBadge(t),
           buildScheduledChip(t),
@@ -813,8 +815,8 @@ export function renderTasks(tasks, context) {
         row = el("div", { class: `row${quickError ? " has-quick-error" : ""}${statusNote ? " has-status-note" : ""}`, title: t.title }, [
           meta,
           titleLine,
-          small ? null : buildCrewUpdateControl(t, context),
-          buildQuickAction(t, context),
+          small || t.degraded ? null : buildCrewUpdateControl(t, context),
+          t.degraded ? null : buildQuickAction(t, context),
           ...(quickError ? [quickError] : []),
           statusNote,
         ]);
@@ -845,7 +847,7 @@ export function renderTasks(tasks, context) {
     if (more) groupNodes.push(more);
     // A card whose rows carry no action (Blocked) gives the action column
     // back, so its crew sits at the card's right edge.
-    const noQuick = !group.some(hasQuickAction);
+    const noQuick = !group.some((t) => !t.degraded && hasQuickAction(t));
     // Every write is conditional, so a reused row is left untouched.
     groupNodes.forEach((node, index) => {
       if (node.dataset.group !== status) node.dataset.group = status;

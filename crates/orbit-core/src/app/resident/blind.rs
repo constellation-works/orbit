@@ -2,8 +2,8 @@
 
 use orbit_common::{DecisionRefusalCode, NotFoundKind, OrbitError};
 use orbit_types::task::{
-    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, DECISION_ANSWERED_EVENT, DECISION_REQUESTED_EVENT,
-    DecisionGate,
+    CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, ConsensusResolutionSource, DECISION_ANSWERED_EVENT,
+    DECISION_REQUESTED_EVENT, DecisionGate, DecisionResolution,
 };
 use orbit_types::workflow::{Provider, RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate};
 use serde_json::{Map, Value, json};
@@ -82,12 +82,7 @@ impl<'a> BlindSeats<'a> {
                         item["note"] = json!(verdict.to_string());
                         item["by"] = verdict["reader"].clone();
                     }
-                    if item["event"] == orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT
-                        && let Some(mut addition) = parse_json_text(&item["note"])
-                    {
-                        omit_identity(&mut addition);
-                        item["note"] = json!(addition.to_string());
-                    }
+                    omit_recorded_identity(item);
                     self.project_consensus(item);
                 }
             }
@@ -104,14 +99,7 @@ impl<'a> BlindSeats<'a> {
                     *note = json!(record.to_string());
                     fields.insert("by".into(), record["filer"].clone());
                 }
-                if fields.get("event").and_then(Value::as_str)
-                    == Some(orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT)
-                    && let Some(note) = fields.get_mut("note")
-                    && let Some(mut addition) = parse_json_text(note)
-                {
-                    omit_identity(&mut addition);
-                    *note = json!(addition.to_string());
-                }
+                omit_recorded_identity_fields(fields);
                 fields
                     .values_mut()
                     .for_each(|value| self.project_consensus(value));
@@ -378,22 +366,60 @@ fn consensus_gate(gate: Option<&str>) -> bool {
 }
 
 fn project_operator_answer(fields: &mut Map<String, Value>) {
-    let provenance = fields.remove("provenance");
+    let consensus_source = fields
+        .remove("consensus_source")
+        .and_then(|value| serde_json::from_value::<ConsensusResolutionSource>(value).ok());
+    let provenance = fields
+        .remove("provenance")
+        .and_then(|value| value.as_str().map(str::to_owned));
     if let Some(answered_by) = fields.get_mut("answered_by") {
         let reader = if *answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR {
-            provenance
-                .as_ref()
-                .and_then(Value::as_str)
-                .and_then(|value| {
-                    value
-                        .strip_prefix("seat ")
-                        .or_else(|| (value == "quorum panel").then_some(value))
-                })
-                .unwrap_or("peer")
+            let source = DecisionResolution {
+                request_id: String::new(),
+                answer_id: String::new(),
+                answered_by: orbit_types::workflow::CONSENSUS_PEER_ACTOR.to_string(),
+                provenance,
+                consensus_source,
+                note: None,
+                answered_at: chrono::DateTime::UNIX_EPOCH,
+                precedent: None,
+                model: None,
+                confirmation: None,
+                apply: None,
+            }
+            .consensus_resolution_source();
+            match source {
+                Some(ConsensusResolutionSource::Seat { seat }) => seat,
+                Some(ConsensusResolutionSource::QuorumPanel) => "quorum panel".to_string(),
+                Some(ConsensusResolutionSource::ElectionIncumbentKept) | None => "peer".to_string(),
+            }
         } else {
-            "operator"
+            "operator".to_string()
         };
         *answered_by = json!(reader);
+    }
+}
+
+/// History notes that embed a reader route as JSON text: a tag addition and a
+/// dispute both carry the requester's and reader's model family.
+fn omit_recorded_identity(entry: &mut Value) {
+    if let Some(fields) = entry.as_object_mut() {
+        omit_recorded_identity_fields(fields);
+    }
+}
+
+fn omit_recorded_identity_fields(fields: &mut Map<String, Value>) {
+    if matches!(
+        fields.get("event").and_then(Value::as_str),
+        Some(
+            orbit_types::workflow::CONSENSUS_TAG_ADDED_EVENT
+                | orbit_types::workflow::CONSENSUS_DISPUTE_EVENT
+        )
+    ) && let Some(note) = fields.get_mut("note")
+        && let Some(mut recorded) = parse_json_text(note)
+    {
+        omit_identity(&mut recorded);
+        *note = json!(recorded.to_string());
     }
 }
 

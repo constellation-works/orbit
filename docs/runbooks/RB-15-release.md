@@ -5,7 +5,7 @@ summary: Cut and verify an Orbit release across agent plugins, Cargo, GitHub art
 tags: [operations, release, plugins, npm, signing]
 paths: [".github/workflows/release.yml", "plugin/**", "npm/**", "scripts/release-check.sh"]
 related_features: [orbit-docs-plugin]
-last_validated: 2026-11-16
+last_validated: 2026-12-08
 ---
 
 # Release Orbit
@@ -17,7 +17,13 @@ native binary for its own version during postinstall, so version drift either
 installs the wrong release or fails the download.
 
 See [RELEASING.md](../../RELEASING.md) for the higher-level release checklist,
-branch promotion policy, and CHANGELOG process.
+branch promotion policy, and CHANGELOG process. For a hotfix, first land the fix
+on `agent-main` with review and CI, then cherry-pick it onto a branch from
+`origin/main` and open a PR noting any conflict resolution. Release the patch
+from `main`, then back-port only release bookkeeping. The main-first exception
+is limited to a red `agent-main` or a fix that cannot wait for its review;
+state the reason in the hotfix PR and back-port the fix and bookkeeping. See
+the [hotfix flow](../../RELEASING.md#hotfix-flow) for the full procedure.
 
 ## Account setup (one-time)
 
@@ -248,13 +254,14 @@ object, removing a root type constraint, and inserting a provably disjoint
    before npm publish and is expected to fail its version assertion; the
    post-publish versioned run must be green.
 
-   Once this versioned run is green, and the applicable step 8 CLI checks are
-   green too, follow
+   For a normal release, once this versioned run is green and the applicable
+   step 8 CLI checks are green too, follow
    [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to open a
    promotion PR for the tagged release commit (not the moving `agent-main`
    tip) into `main`, and
    [§10c](../../RELEASING.md#10c-confirm-main-and-agent-main-agree) to confirm
-   `main` holds that commit, in the same session.
+   `main` holds that commit, in the same session. Hotfix releases are already
+   on `main`; follow the hotfix flow and complete its back-port instead.
 
 11. **Submit the Cursor marketplace listing manually.** See
     [Cursor marketplace listing](#cursor-marketplace-listing).

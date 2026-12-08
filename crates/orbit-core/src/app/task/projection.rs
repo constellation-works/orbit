@@ -5,13 +5,12 @@
 //! rows and the detail both carry the same `riskiness` object, estimated
 //! from one [`TaskRiskinessEstimator`] the dashboard caches and lends each read.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-
 use orbit_types::identity::HumanCrew;
 use orbit_types::task::{TaskPilotState, task_base_json};
 use serde_json::{Map, Value, json};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,

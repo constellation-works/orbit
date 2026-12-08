@@ -4,8 +4,6 @@
 //! Dispatch admission separates unmet dependencies, which the gate waits on,
 //! from unsatisfiable ones, which fail now [ORB-10593].
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::optional_string_list_alias;
 use orbit_engine::DispatchError;
@@ -15,6 +13,7 @@ use orbit_types::task::{
     unsatisfiable_task_dependencies_with_index,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::run::JobAdmissionPort;

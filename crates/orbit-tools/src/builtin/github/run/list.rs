@@ -8,12 +8,14 @@ use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 const RUN_LIST_FIELDS: &str = "databaseId,number,workflowDatabaseId,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url";
 
 const DEFAULT_LIMIT: u64 = 20;
+
 /// The largest `--limit` this tool passes to `gh run list`; larger requests
 /// are clamped to it.
 pub const MAX_LIMIT: u64 = 100;
 
 /// `gh run list` stderr when `--workflow` matches more than one workflow.
 const AMBIGUOUS_WORKFLOW_MARKER: &str = "could not resolve to a unique workflow";
+
 /// `gh run list` stderr when `--workflow` names no workflow.
 const UNKNOWN_WORKFLOW_MARKER: &str = "could not find any workflows named";
 

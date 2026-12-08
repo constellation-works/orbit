@@ -2,8 +2,8 @@
 title: Process Inventory — Overview
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
-last_validated: 2026-12-05
+updated_date: 2026-12-07
+last_validated: 2026-12-07
 status: Draft
 stage: building
 next: "Slice 2: the endpoint table, with the dashboard server recording its listeners"
@@ -14,7 +14,7 @@ summary: "Proposal for one answer to which Orbit processes run on a machine and 
 tags: [process-inventory, host-registry, process-supervision, operator-attention]
 paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-mcp/src/listener.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
-related_artifacts: [ORB-32340, ORB-10594, ORB-10496]
+related_artifacts: [ORB-32340, ORB-10594, ORB-10496, ORB-32469, ORB-32543, ORB-32555, ORB-32558, ORB-32589, ORB-32708]
 ---
 
 # Process Inventory — Overview
@@ -83,8 +83,9 @@ record of these frictions; they are the operator's account.
 - **Holder** — the process that holds a listener when it is not the owner itself, such
   as an `ssh` tunnel child. Its PID is recorded separately, with an optional PID
   namespace claim and an optional process-start token.
-- **Identity token** — the existing process-start token (`ps-lstart-utc-v2:…`), which
-  carries the writer's PID namespace and the process start time. For a child holder,
+- **Identity token** — the process-start token (`linux-start-v3:…` on Linux), which
+  carries the writer's PID namespace when available. Linux v3 records the boot ID
+  and raw process start ticks. For a child holder,
   the token is stored separately from the holder PID. A token is evidence only with its
   capture mark ([2_design.md §6](./2_design.md#6-status-claims-and-observations)); every
   `job_runs` token written before the mark exists has none.
@@ -95,15 +96,16 @@ record of these frictions; they are the operator's account.
 For a child holder, the namespace claim is independent of the optional start token.
 The draft read rules use that claim to establish observation scope before checking the
 token ([2_design.md §6](./2_design.md#6-status-claims-and-observations)); a missing token
-does not erase a recorded namespace claim.
+does not erase a recorded namespace claim [ORB-32543].
 
 ## 3. At a Glance
 
-Every row is proposed; the file is the existing code the concern builds on.
+Slice 1 is built; rows for slices 2–5 remain proposed. Each file is the existing
+code the concern builds on.
 
 | Concern | File | Task |
 |---------|------|------|
-| Live process list, read as is | [generation/registry.rs](../../../crates/orbit-common/src/fs/generation/registry.rs) | — |
+| Live process list and `orbit ps` | [participant registry](../../../crates/orbit-common/src/fs/generation/registry.rs), [core read](../../../crates/orbit-core/src/app/inventory/list.rs), [CLI command](../../../crates/orbit-cli/src/command/inventory.rs) | [ORB-32469], [ORB-32555], [ORB-32558], [ORB-32589], [ORB-32708] |
 | Identity token for child holders and the `job_runs` join | [process/identity.rs](../../../crates/orbit-common/src/process/identity.rs) | [ORB-10594], [ORB-10496] |
 | Three host-store tables for endpoint rows and ordering metadata | [host/schema/](../../../crates/orbit-store/src/driver/sqlite/host/schema/) | — |
 | Dashboard server records its TCP listener and its private forwarding socket | [serve.rs](../../../crates/orbit-web/src/serve.rs) | — |
@@ -138,5 +140,11 @@ The operator settled these on 2026-12-05 [ORB-32340].
 - [ORB-32340] — the advisor record in which the operator asked for this proposal
 - [ORB-10594] — added the PID namespace to the process identity token
 - [ORB-10496] — added liveness judged against the identity token captured with a pid
+- [ORB-32469] — built the public participant read and `orbit ps`
+- [ORB-32543] — documented the holder namespace claim separately from its start token
+- [ORB-32555] — kept readable process rows when another authority fails validation
+- [ORB-32558] — preserved JSON rows for non-UTF-8 authority paths
+- [ORB-32589] — retained later process rows when an earlier authority changes
+- [ORB-32708] — kept global rows when a root alias retargets
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

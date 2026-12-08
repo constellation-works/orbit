@@ -8,6 +8,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{FinalRecoveryDecision, TransientInfraBlock};
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
+use crate::app::task::decision::option_returns_blocked_task_to_backlog;
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
@@ -203,6 +204,59 @@ impl Plan {
         );
         if let Some(earlier) = earlier {
             action.push_str(&format!(" If the candidate itself must change: {earlier}"));
+        }
+        raise.human_action = Some(action);
+    }
+
+    /// An interrupted published run cannot be requeued as a repair source,
+    /// even after its original worker exits, so the answer refuses every
+    /// backlog return without a changing rewrite. Strip those options, keep
+    /// `dismiss` when none remain, and direct the operator to the checkpoint
+    /// resume after the worker stops.
+    pub(super) fn interrupted_run(&mut self, request: &FinalRecoveryRequest, task: &Task) {
+        let Some(raise) = self.raise.as_mut() else {
+            return;
+        };
+        raise.answers.retain(|answer| {
+            !answer.option.as_ref().is_some_and(|option| {
+                let changes_spec =
+                    option.rewrite.as_ref().is_some_and(|rewrite| {
+                        rewrite.description.as_ref().is_some_and(|description| {
+                            description.trim() != task.description.trim()
+                        }) || rewrite
+                            .acceptance_criteria
+                            .as_ref()
+                            .is_some_and(|criteria| *criteria != task.acceptance_criteria)
+                    });
+                !changes_spec && option_returns_blocked_task_to_backlog(&option.action)
+            })
+        });
+        if raise.answers.is_empty() {
+            raise.answers = vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "dismiss".to_string(),
+                label: "Keep blocked".to_string(),
+                consequence: "The task stays blocked and nothing is requeued.".to_string(),
+                option: None,
+            }];
+            raise.recommended = Some("dismiss".to_string());
+        } else if raise
+            .recommended
+            .as_ref()
+            .is_some_and(|id| !raise.answers.iter().any(|answer| &answer.id == id))
+        {
+            raise.recommended = None;
+        }
+        let run_id = &request.run_id;
+        let earlier = raise.human_action.take().filter(|s| !s.trim().is_empty());
+        let mut action = format!(
+            "Run {run_id} is interrupted and its original worker may still be running. \
+             Wait for that worker to stop, then run `orbit job resume {run_id}` to resume \
+             its checkpoints. A requeue cannot repair an interrupted published source."
+        );
+        if let Some(earlier) = earlier {
+            action.push(' ');
+            action.push_str(&earlier);
         }
         raise.human_action = Some(action);
     }

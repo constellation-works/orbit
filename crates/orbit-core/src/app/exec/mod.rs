@@ -13,6 +13,10 @@ mod caller;
 
 mod operation;
 
+use serde_json::Value;
+
+use crate::{Core, Error};
+
 pub use admit::dashboard_authorize;
 pub(crate) use admit::require;
 pub use audit::record_audit_event;
@@ -26,10 +30,6 @@ pub(crate) use caller::Caller;
 pub use caller::Session;
 pub use operation::DashboardOrigin;
 pub(crate) use operation::Operation;
-
-use serde_json::Value;
-
-use crate::{Core, Error};
 
 /// What an app supplies to the chokepoint: its types, the operation a command
 /// performs, and how to run it.
@@ -89,6 +89,27 @@ pub(crate) fn admit<A: App>(session: Session, command: &A::Command) -> Result<()
 /// build.
 pub(crate) fn admit_operation(session: Session, operation: &Operation) -> Result<(), Error> {
     admit::early_operation(session, operation)
+}
+
+/// Admit a malformed dashboard request and audit a refused session.
+pub(crate) fn admit_dashboard_request<A: App>(
+    core: &Core,
+    operation: &Operation,
+) -> Result<(), Error> {
+    let audit = match (core.caller(), &operation.dashboard_row) {
+        (Caller::Session(session), Some(row)) => Some(audit::dashboard_audit(session, row.clone())),
+        _ => None,
+    };
+    match admit::decide(core, operation) {
+        Err(error @ orbit_common::OrbitError::AuthorizationDenied(_)) if audit.is_some() => {
+            let outcome: Result<A::Outcome, Error> = Err(error);
+            if let Some(audit) = audit {
+                audit.finish::<A>(core, &outcome);
+            }
+            outcome.map(|_| ())
+        }
+        result => result,
+    }
 }
 
 /// Authorize a streaming command and return an invocation audit guard that

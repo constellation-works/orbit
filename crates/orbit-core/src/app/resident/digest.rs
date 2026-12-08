@@ -1,11 +1,11 @@
 //! Read-only manager view; task comments stay canonical.
 
-use std::collections::BTreeSet;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_types::task::ConsensusResolutionSource;
 use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusList, ResidentComment};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::ResidentMandateState;
 use super::due::checkpoints;
@@ -216,10 +216,29 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
             .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
     });
     let mut settlements = Vec::new();
+    let mut disputes = Vec::new();
     for request in task::list_decision_requests(rt, None, None, true)? {
         let Some(route) = request.consensus_route() else {
             continue;
         };
+        for dispute in request
+            .consensus_disputes()
+            .iter()
+            .filter(|dispute| dispute.at >= start)
+        {
+            disputes.push((
+                dispute.at,
+                json!({
+                    "request_id": dispute.request_id,
+                    "gate": request.gate,
+                    "seat": dispute.seat,
+                    "reason": dispute.reason,
+                    "ran": dispute.ran,
+                    "moved_to": dispute.route.as_ref().map(|route| route.list),
+                    "at": dispute.at,
+                }),
+            ));
+        }
         let Some(reader) = &route.reader else {
             continue;
         };
@@ -230,7 +249,8 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
         if let Some(panel) = &route.panel
             && let Some(resolution) = request.resolution.as_ref()
             && resolution.answered_by == CONSENSUS_PEER_ACTOR
-            && resolution.provenance.as_deref() == Some("quorum panel")
+            && resolution.consensus_resolution_source()
+                == Some(ConsensusResolutionSource::QuorumPanel)
             && resolution.answered_at >= start
         {
             settlements.push((
@@ -277,6 +297,8 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
     }
     settlements.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
     let settlements: Vec<_> = settlements.into_iter().map(|(_, row)| row).collect();
+    disputes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    let disputes: Vec<_> = disputes.into_iter().map(|(_, row)| row).collect();
     let metrics = super::metric::resident_metrics(rt, None, Some(since), None)?;
     shift_handoffs.sort_by(|(left, _), (right, _)| right.cmp(left));
     let shift_handoffs: Vec<_> = shift_handoffs.into_iter().map(|(_, row)| row).collect();
@@ -286,6 +308,7 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
         "residents": residents,
         "shift_handoffs": shift_handoffs,
         "consensus_settlements": settlements,
+        "consensus_disputes": disputes,
         "open_escalations": escalations,
         "decisions_awaiting_veto": decisions,
         "metrics": metrics["totals"],

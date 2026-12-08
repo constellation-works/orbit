@@ -76,7 +76,7 @@ Solution:
 - Start with `orbit workspace sync --check`; use `orbit workspace sync` for
   managed defaults. Locally edited overrides are preserved and need deliberate
   reconciliation. See [maintenance-upgrades.md](../../orbit-setup/references/maintenance-upgrades.md).
-- If a workspace `.orbit/resources` job shadows the global job, remove or update the override.
+- If a `<workspace>/.orbit/resources` job shadows the global job, remove or update the override.
 - If a loaded run captured the stale definition and cannot recover, start a fresh run after correcting the catalog.
 
 ## No Repo Diff For PR Creation

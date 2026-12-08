@@ -19,9 +19,11 @@ It reports, per surface (`events.jsonl` history rows and `comments.jsonl` rows):
 
 Usage:
 
-    scripts/measure-history-signal.py                     # this repo's .orbit/tasks
-    scripts/measure-history-signal.py path/to/.orbit/tasks
-    scripts/measure-history-signal.py --json              # machine-readable
+    scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"
+    scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example" --json
+
+Replace ws_example with the task-store partition ID (the directory name), which
+can differ from the workspace-registry ID.
 
 Nothing is written and nothing is mutated; it only reads task bundles.
 """
@@ -185,14 +187,11 @@ def render(report: dict, blob_threshold: int) -> str:
 
 
 def main() -> int:
-    repo_root = Path(__file__).resolve().parent.parent
     parser = ArgumentParser(description=__doc__)
     parser.add_argument(
         "tasks_root",
-        nargs="?",
-        default=repo_root / ".orbit" / "tasks",
         type=Path,
-        help="task bundle root (default: this repo's .orbit/tasks)",
+        help="canonical task bundle root; final directory is the task-store partition ID",
     )
     parser.add_argument(
         "--blob-threshold",
@@ -203,7 +202,7 @@ def main() -> int:
     parser.add_argument("--json", action="store_true", help="emit the raw report as JSON")
     args = parser.parse_args()
 
-    tasks_root: Path = args.tasks_root
+    tasks_root: Path = args.tasks_root.expanduser()
     if not tasks_root.is_dir():
         parser.error(f"no task bundle root at {tasks_root}")
 

@@ -8,10 +8,6 @@
 //! require operator migration; both layers are preflighted under their write
 //! locks before any backup or save.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use crate::OrbitRuntime;
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
@@ -19,8 +15,11 @@ use orbit_config::{
     compatibility_config_keys_present, deprecated_key_rewrites, unknown_config_keys_at,
     unknown_config_keys_present,
 };
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus, actionable_check, check};
+use crate::OrbitRuntime;
 
 const CHECK: &str = "retired-config-keys";
 

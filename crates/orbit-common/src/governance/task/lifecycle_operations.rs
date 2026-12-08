@@ -235,7 +235,7 @@ pub(super) const REQUEUE: TaskOperation = TaskOperation {
     tool_description: concat!(
         "Return a blocked task to the backlog onto its published or kept candidate (operator or ",
         "eligible resident cycle), or discard a stopped candidate on any open task (operator ",
-        "only). Rules: the orbit skill's tool-surface-capability-map.md reference, row ",
+        "only). Rules: the orbit skill's tool-surface-capability-operations.md reference, row ",
         "`Blocked-task requeue`."
     ),
     cli_about: "Requeue a blocked task onto its published candidate",
@@ -296,7 +296,7 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
         "run has a quota hold; a standalone operator call uses source-repair admission even for ",
         "that run. Use `orbit job resume <run_id>` to continue held completion checkpoints; an ",
         "operator call to this tool requests a separate source-repair leaf. Rules: the orbit skill's ",
-        "tool-surface-registry.md reference, section ",
+        "tool-surface-registry-drain.md reference, section ",
         "`Artifact and recovery tools`."
     ),
     cli_about: "",
@@ -332,7 +332,7 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
         the owner, or live resident cycle with `dispatch` in its mandate's workspace). A task \
         tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless \
         `force` is set. Rules and `full` fallback: the orbit skill's \
-        tool-surface-registry.md reference, section `Artifact and recovery tools`.",
+        tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
     cli_about: "Explicitly request one new pilot assessment",
     cli_help: CliHelp {
         long_about: Some(
@@ -642,7 +642,11 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     verb: TaskVerb::RetryHandoff,
     cli_path: &["retry-handoff"],
     tool_name: "orbit.task.retry_handoff",
-    tool_description: "Retry a stopped or uncertain authorized handoff on its explicit owner workspace (operator only). Replay and rules: the orbit skill's tool-surface-registry.md reference, section `Artifact and recovery tools`.",
+    tool_description: concat!(
+        "Retry a stopped or uncertain authorized handoff on its explicit owner workspace ",
+        "(operator only). Replay and rules: the orbit skill's ",
+        "tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
+    ),
     cli_about: "Retry a stopped authorized handoff through normal owner landing",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,

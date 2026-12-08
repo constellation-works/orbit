@@ -19,7 +19,9 @@ spec:
     ends once the PR is mergeable. A `completion.hold` rule matching the PR's
     changed files or the task's complexity, type or tags holds a completion
     done run before it merges: the PR stays ready, the tasks stay in review
-    with the rule and match recorded, and the output names them as held.
+    with the rule and match recorded, and the output names them as held. A
+    task whose implementer handed off an acceptance criterion unmet or partly
+    met stays in review after the merge, with the reason recorded.
   input_schema_json:
     type: object
     required: [job_run_id, completed_task_ids]
@@ -156,6 +158,13 @@ spec:
         description: >
           Tasks a `completion.hold` rule kept in review; nothing merged and
           nothing completed. Absent when no rule held the run.
+        items:
+          type: string
+      unmet_criteria_task_ids:
+        type: array
+        description: >
+          Tasks whose implementer handed off an acceptance criterion unmet or
+          partly met; they stay in review with the reason recorded.
         items:
           type: string
       completion_hold:

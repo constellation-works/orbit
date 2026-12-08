@@ -13,7 +13,7 @@ use orbit_common::{Env, HostRegistryCode, OrbitError};
 use orbit_registry::hosts::{HostEntry, load_host_registry};
 use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
-use orbit_types::identity::validate_machine_id;
+use orbit_types::identity::{validate_machine_id, validate_workspace_id};
 use orbit_types::workflow::resolved_ship_mode;
 use orbit_types::workspace::{
     WorkspaceCheckoutRole, git_remotes_equivalent, validate_source_remote_credentials,
@@ -23,22 +23,24 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::{
-    CheckoutRegistration, canonical_workspace_id, conflicting_checkout_identity, detect_git_remote,
+    CheckoutRegistration, conflicting_checkout_identity, detect_git_remote,
     identity_conflict_message, register_checkout, reject_colliding_routine_names,
 };
 use crate::app::exec::{DashboardOrigin, DashboardRow, GlobalDashboardAudit, Session};
 use crate::app::host::{HostRow, Ports, Probe, ProbedHost, add_host};
-use crate::app::routine::RoutineSeedIdentity;
+use crate::app::routine::{RoutineSeedIdentity, rename_host_routine_source};
 use crate::app::run::ShipMode;
-use crate::app::workspace::orbit_gitignore_entry_needed;
+use crate::app::workspace::{orbit_gitignore_entry_needed, store_opener};
 
 /// The workspace a replica joins, as its owner records it.
 #[derive(Debug, Clone)]
 pub struct ReplicaWorkspace {
-    /// The workspace id.
+    /// The stable workspace id (which stays fixed if the workspace is renamed).
     pub id: String,
-    /// The registered name, from which the id derives.
+    /// The current registered display name.
     pub name: String,
+    /// Retired display names previously held by the workspace on its owner.
+    pub retired_names: Vec<String>,
     /// The base branch.
     pub base_branch: String,
     /// The ship mode, `pr` or `local`.
@@ -181,6 +183,7 @@ struct Plan {
     root: PathBuf,
     orbit_dir: PathBuf,
     already_registered: bool,
+    rename_sync_needed: bool,
     gitignore_entry_added: bool,
     host_entry: &'static str,
     host_entry_name: Option<String>,
@@ -332,7 +335,39 @@ fn run(
     host_entry_added: &mut bool,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
     let plan = plan(global_root, env, request)?;
-    if plan.already_registered || request.dry_run {
+    if plan.already_registered && !plan.rename_sync_needed || request.dry_run {
+        return Ok(plan.report(request));
+    }
+    if plan.already_registered && plan.rename_sync_needed {
+        let registry_path = workspace_registry::registry_path_for(global_root);
+        workspace_registry::with_registry_lock(&registry_path, || {
+            let mut registry = workspace_registry::load_registry_from(&registry_path)?;
+            let old_name =
+                workspace_registry::find_workspace_by_id(&registry, &request.workspace.id)
+                    .map(|recorded| recorded.name.clone());
+            let changed = workspace_registry::sync_replica_workspace_name(
+                &mut registry,
+                &request.workspace.id,
+                &request.workspace.name,
+                &request.workspace.retired_names,
+            )?;
+            if changed {
+                // Host-local breaker and fire rows are keyed by workspace name;
+                // move them before the registry save so a failure here leaves the
+                // rename pending for a retry rather than hiding open breakers.
+                if let Some(old_name) = old_name.filter(|old| *old != request.workspace.name) {
+                    rename_host_routine_source(
+                        store_opener(),
+                        env,
+                        global_root,
+                        &old_name,
+                        &request.workspace.name,
+                    )?;
+                }
+                workspace_registry::save_registry_to(&registry, &registry_path)?;
+            }
+            Ok(())
+        })?;
         return Ok(plan.report(request));
     }
     let mut plan = plan;
@@ -363,7 +398,9 @@ fn run(
             checkout: &plan.root,
             orbit_dir: &plan.orbit_dir,
             global_root,
+            id: Some(workspace.id.clone()),
             name: Some(workspace.name.clone()),
+            retired_names: workspace.retired_names.clone(),
             base_branch: Some(workspace.base_branch.clone()),
             ship_mode: Some(workspace.ship_mode.clone()),
             role: Some(WorkspaceCheckoutRole::Replica),
@@ -404,17 +441,14 @@ fn plan(
             ),
         )
     })?;
-    if canonical_workspace_id(&workspace.name) != workspace.id {
-        return Err(RegisterReplicaError::refused(
+    validate_workspace_id(&workspace.id).map_err(|error| {
+        RegisterReplicaError::refused(
             R::InvalidInput,
-            format!(
-                "workspace name '{}' registers as '{}', not '{}'",
-                workspace.name,
-                canonical_workspace_id(&workspace.name),
-                workspace.id
-            ),
-        ));
-    }
+            format!("workspace id '{}' is invalid ({error})", workspace.id),
+        )
+    })?;
+    workspace_registry::validate_workspace_name(&workspace.name)
+        .map_err(|error| RegisterReplicaError::refused(R::InvalidInput, error.to_string()))?;
     if workspace.base_branch.trim().is_empty() {
         return Err(RegisterReplicaError::refused(
             R::InvalidInput,
@@ -470,22 +504,22 @@ fn plan(
     )?
     .registry;
     let mut already_registered = false;
+    let mut rename_sync_needed = false;
     if let Some(checkout) = registry
         .checkouts
         .iter()
         .find(|checkout| checkout.repo_root == root)
     {
         let recorded = workspace_registry::find_workspace_by_id(&registry, &checkout.workspace_id);
-        let identical = checkout.workspace_id == workspace.id
+        let same_replica_binding = checkout.workspace_id == workspace.id
             && checkout.role == Some(WorkspaceCheckoutRole::Replica)
             && checkout.owner_machine_id.as_deref() == Some(request.owner.as_str())
             && checkout.orbit_dir == orbit_dir
             && recorded.is_some_and(|recorded| {
-                recorded.name == workspace.name
-                    && recorded.base_branch == workspace.base_branch
+                recorded.base_branch == workspace.base_branch
                     && resolved_ship_mode(recorded) == ship_mode
             });
-        if !identical {
+        if !same_replica_binding {
             return Err(RegisterReplicaError::refused(
                 R::PathRegistered,
                 format!(
@@ -497,6 +531,15 @@ fn plan(
             ));
         }
         already_registered = true;
+        if let Some(recorded) = recorded
+            && (recorded.name != workspace.name
+                || workspace
+                    .retired_names
+                    .iter()
+                    .any(|retired| !recorded.retired_names.contains(retired)))
+        {
+            rename_sync_needed = true;
+        }
     } else if let Some(checkout) = registry
         .checkouts
         .iter()
@@ -564,6 +607,7 @@ fn plan(
         root,
         orbit_dir,
         already_registered,
+        rename_sync_needed,
         gitignore_entry_added,
         host_entry,
         host_entry_name,

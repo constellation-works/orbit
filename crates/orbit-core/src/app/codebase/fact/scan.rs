@@ -1,14 +1,12 @@
 //! Workspace scans and the envelope facts the rankings slice by window.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
+use orbit_config::RegressionLayerDefinition;
 use orbit_types::task::{
     Task, TaskHistoryEntry, TaskRelationType, TaskStatus, is_no_diff_expected,
 };
-
-use orbit_config::RegressionLayerDefinition;
+use std::collections::BTreeMap;
 
 use super::super::regression::{PendingLink, RegressionLink};
 use super::block_cause::failed_claim_settlements;

@@ -24,7 +24,13 @@ cd "$ROOT"
 PACKAGE="${ORBIT_COMPILER_CACHE_BENCH_PACKAGE:-orbit-types}"
 CARGO_CMD=(cargo check -p "$PACKAGE" --offline --locked)
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-WORKDIR="${ORBIT_COMPILER_CACHE_BENCH_DIR:-/tmp/orbit-compiler-cache-bench-$$}"
+# The default workdir is allocated by mkdtemp: a fresh 0700 directory owned by
+# this user, never a predictable path another local user could pre-create.
+if [[ -n "${ORBIT_COMPILER_CACHE_BENCH_DIR:-}" ]]; then
+  WORKDIR="$ORBIT_COMPILER_CACHE_BENCH_DIR"
+else
+  WORKDIR="$(python3 -c 'import os, tempfile; print(tempfile.mkdtemp(prefix="orbit-compiler-cache-bench-", dir=os.environ.get("TMPDIR") or "/tmp"))')"
+fi
 CACHE_DIR="${SCCACHE_DIR:-$WORKDIR/cache}"
 RESULT="${ORBIT_COMPILER_CACHE_BENCH_RESULT:-$WORKDIR/results-$STAMP.txt}"
 JOBS="${CARGO_BUILD_JOBS:-1}"
@@ -68,7 +74,7 @@ try:
     directories = (
         "a", "b", "a-target", "b-target", "warm-target", "real-custom-a",
         "real-custom-b", "probe", "probe-target", "probe-c", "probe-d",
-        "probe-c-target", "probe-d-target", "bin",
+        "probe-c-target", "probe-d-target", "bin", "timings",
     )
     files = ("sccache.sock", "last-elapsed", "bwrap-probe.err",
              "namespace-arm.out", ".orbit-compiler-cache-bench-owner")
@@ -112,6 +118,13 @@ try:
         except FileExistsError:
             refuse(f"benchmark workdir was claimed by another invocation: {work}")
     else:
+        # A pre-existing workdir must already be private to this user, so no
+        # other user can swap what the benchmark later installs and executes.
+        work_stat = work.lstat()
+        if work_stat.st_uid != os.geteuid():
+            refuse(f"benchmark workdir is not owned by the invoking user: {work}")
+        if work_stat.st_mode & 0o022:
+            refuse(f"benchmark workdir is writable by group or others: {work}")
         stack = [work]
         while stack:
             current = stack.pop()
@@ -169,6 +182,7 @@ HEAD_SHA="$(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
 # trees instead of deleting through an unowned workdir.
 verify_bench_ownership() {
   python3 - "$WORKDIR" "$OWNER_TOKEN" <<'PYOWN'
+import os
 from pathlib import Path
 import stat
 import sys
@@ -182,10 +196,16 @@ try:
         raise ValueError(f"workdir is not an owned directory: {work}")
     if work.resolve(strict=True) != work:
         raise ValueError(f"workdir path is aliased: {work}")
+    if work_stat.st_uid != os.geteuid():
+        raise ValueError(f"workdir is not owned by the invoking user: {work}")
+    if work_stat.st_mode & 0o022:
+        raise ValueError(f"workdir is writable by group or others: {work}")
     marker = work / ".orbit-compiler-cache-bench-owner"
     marker_stat = marker.lstat()
     if stat.S_ISLNK(marker_stat.st_mode) or not stat.S_ISREG(marker_stat.st_mode):
         raise ValueError(f"ownership marker is not a regular file: {marker}")
+    if marker_stat.st_uid != os.geteuid():
+        raise ValueError(f"ownership marker is not owned by the invoking user: {marker}")
     if marker.read_text(encoding="utf-8").rstrip("\n") != token:
         raise ValueError(f"workdir is not owned by this invocation: {work}")
 except (OSError, RuntimeError, UnicodeError, ValueError) as error:
@@ -211,7 +231,8 @@ cleanup() {
   if verify_bench_ownership; then
     stop_owned_daemon
     rm -rf "$WORKDIR/a" "$WORKDIR/b" "$WORKDIR/a-target" "$WORKDIR/b-target" \
-      "$WORKDIR/warm-target" \
+      "$WORKDIR/warm-target" "$WORKDIR/real-custom-a" "$WORKDIR/real-custom-b" \
+      "$WORKDIR/probe" "$WORKDIR/probe-target" "$WORKDIR/timings" \
       "$WORKDIR/probe-c" "$WORKDIR/probe-d" "$WORKDIR/probe-c-target" "$WORKDIR/probe-d-target" \
       || status=1
   else
@@ -228,7 +249,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 require_bench_ownership
-mkdir -p "$WORKDIR" "$CACHE_DIR" "$(dirname "$RESULT")"
+mkdir -p "$WORKDIR/timings" "$CACHE_DIR" "$(dirname "$RESULT")"
 require_bench_ownership
 set -o noclobber
 : >"$RESULT"
@@ -345,7 +366,7 @@ time_cmd() {
   local label="$1"
   shift
   local start end elapsed timefile status
-  timefile="$(mktemp "$WORKDIR/time-$label.XXXXXX")"
+  timefile="$(mktemp "$WORKDIR/timings/$label.XXXXXX")"
   start="$(now)"
   status=0
   # GNU time supports -f/-o; BSD time (macOS /usr/bin/time) does not.
@@ -358,6 +379,7 @@ time_cmd() {
   end="$(now)"
   elapsed="$(secs "$start" "$end")"
   log "    wall_s=$elapsed  $(tr '\n' ' ' <"$timefile")"
+  rm -- "$timefile"
   printf '%s\n' "$elapsed" >"$WORKDIR/last-elapsed"
   return "$status"
 }

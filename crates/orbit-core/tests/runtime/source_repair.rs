@@ -927,8 +927,11 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
         .unwrap_err();
+    // The agent envelope outranks the fixture's operator override, so the
+    // shared authorization check refuses before source repair is reached.
     assert!(
-        error.to_string().contains("operator on the owning host"),
+        matches!(error, orbit_common::OrbitError::CapabilityDenied(_))
+            && error.to_string().contains("agent-envelope"),
         "{error}"
     );
     let forged = json!({"task_ids":[f.task],"__source_repair":{"request_key":"forged"}});

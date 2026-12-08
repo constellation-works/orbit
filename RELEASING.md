@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
-last_validated: 2026-11-30
+last_validated: 2026-12-08
 ---
 
 # Releasing Orbit
@@ -12,7 +12,7 @@ How to cut an Orbit release. Follow the checklist top to bottom. Plugin, npm, si
 
 - `agent-main` is the dev branch. Normal releases are prepared and tagged here; hotfix releases use `main`.
 - `main` is the production branch. It only receives release merges and hotfixes.
-- A normal release ends with a pull request that merges the tagged release commit into `main` with a merge commit, and a check that `main` holds exactly that commit, in the same session. Hotfixes land on `main` first and are back-ported to `agent-main`.
+- A normal release ends with a pull request that merges the tagged release commit into `main` with a merge commit, and a check that `main` holds exactly that commit, in the same session. Hotfix fixes normally land on `agent-main` first and are cherry-picked to `main`; see the exception below.
 
 ## Before you start
 
@@ -237,7 +237,8 @@ If the commit succeeded, do not rerun the block. `git commit` then fails with `n
 release_branch=release/vX.Y.Z &&
 test "$(git branch --show-current)" = "$release_branch" &&
 git log -1 --format=%s | grep -q '^chore: prepare v<X.Y.Z> release \[' &&
-remote=$(git ls-remote --heads origin "refs/heads/$release_branch" | cut -f1) &&
+remote_ref=$(git ls-remote --heads origin "refs/heads/$release_branch") &&
+remote=$(printf '%s\n' "$remote_ref" | cut -f1) &&
 if [ -z "$remote" ]; then
   git push --set-upstream origin "$release_branch"
 elif [ "$remote" != "$(git rev-parse HEAD)" ]; then
@@ -320,7 +321,7 @@ Promote the tagged commit, never the `agent-main` tip. The tag is the commit tha
 
 Why a merge commit: `main`'s ruleset requires a pull request and refuses non-fast-forward pushes, so a direct push cannot move `main`. The merge commit keeps the tagged commit reachable from `main` as the PR's second parent. Squash and rebase merges rewrite the SHA, so they drop that link; never use them for a promotion. `agent-main` never receives the merge, so it needs no back-merge and keeps its no-merge-commits ruleset. Restoring fast-forward promotion needs a ruleset and history change by a repository admin. Until that happens, this is the flow.
 
-If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. A failed tree test means `main` holds content the release lacks, usually a [hotfix](#hotfix-flow) that is not on `agent-main` yet. Back-port it first. Don't force-push anything.
+If the gate stops, nothing is pushed. A failed `is-ancestor` means the tag is missing or not on `agent-main`: find out why first. A failed merge-tree command can signal conflicts or another Git error; inspect it, resolve any conflicts on `agent-main`, and tag a new release. A failed tree test means `main` holds content the release lacks, such as pending hotfix release bookkeeping or, in the main-first exception, an unbackported [hotfix](#hotfix-flow). Complete the appropriate back-port first. Don't force-push anything.
 
 ### 10c. Confirm `main` and `agent-main` agree
 
@@ -336,7 +337,7 @@ echo "promoted $promoted"
 
 `origin/main^2` is the PR head that the merge brought in. The check passes when that commit came from `agent-main` and `main`'s tree is exactly its tree. For a release, `promoted` must equal the tagged commit, `git rev-parse "refs/tags/${tag}^{commit}"`. A different commit means the wrong head was merged: stop and tell the operator. Don't force-push `main`.
 
-Nothing printed means `main` holds content the promoted commit lacks, usually a hotfix that reached `main` after the gate ran or was never back-ported. Don't revert `main` or force-push either branch. Back-port the hotfix to `agent-main` ([hotfix flow](#hotfix-flow), step 4). The next promotion's gate refuses until that lands.
+Nothing printed means `main` holds content the promoted commit lacks, possibly hotfix release bookkeeping or, in the main-first exception, the fix itself. Don't revert `main` or force-push either branch. Complete the appropriate back-port to `agent-main` ([hotfix flow](#hotfix-flow), step 4). The next promotion's gate refuses until that lands.
 
 `agent-main` may be ahead of `main` by development commits landed since the tag; that is expected. `main` never becomes an ancestor of `agent-main`: each promotion merge is a commit `agent-main` lacks, so an ancestry check cannot pass. The tree check above is what confirms `main`.
 
@@ -402,14 +403,16 @@ Tags, GitHub Releases, and npm versions are immutable. Fix forward.
 
 Use this for a critical fix on a released `main` that can't wait for the next cycle. `main` takes changes only through pull requests, so every step below lands through one.
 
-1. Branch from the remote `main`, after a fetch:
+1. Land the smallest fix on `agent-main` through a normal PR with full review and CI. Record the landed commit SHA.
+2. Cherry-pick that landed commit onto a hotfix branch cut from the fetched `main`:
 
    ```sh
-   git fetch origin
-   git checkout -b hotfix/<slug> origin/main
+   git fetch origin &&
+   git checkout -b hotfix/<slug> origin/main &&
+   git cherry-pick <fix-commit>
    ```
 
-2. Open a PR against `main` with the smallest possible fix. No refactors.
+   Resolve any cherry-pick conflicts on the hotfix branch and say so in the PR body. Push the branch and open a PR against `main`.
 3. Cut a patch release from `main`: run checklist steps 1–7 on a checkout of the updated `origin/main`, then use the following in place of steps 8–10. Stage the version bump and CHANGELOG section on the clean `main` checkout, and open their PR against `main`:
 
    ```sh
@@ -422,7 +425,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    gh pr create --base main --head "$release_branch"
    ```
 
-   Wait for the required checks and have a release operator merge the PR. After it merges, tag its merged SHA, checking that it is on the fetched `main` before creating the tag:
+   Wait for the required checks and have a release operator merge the PR with **Create a merge commit**. After it merges, tag its merged SHA, checking that it is on the fetched `main` before creating the tag:
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
@@ -433,18 +436,32 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    git push origin v<X.Y.Z>
    ```
 
-   Follow step 10's publication checks after pushing the tag. Skip 10b and 10c, because the fix is already on `main`; back-port it next.
-4. Back-port to `agent-main` before the next promotion. Stage what `main` has beyond the last promotion on a branch cut from `agent-main`, and land it with an ordinary PR. The 10b gate refuses to promote until `agent-main` holds it. Use `origin/main` after the fetch: a local `main` can be behind the remote.
+   Follow step 10's publication checks after pushing the tag. Skip 10b and 10c for this hotfix release, which is already on `main`; back-port the bookkeeping next.
+4. Back-port only the release bookkeeping (version bump, lockfiles and CHANGELOG section) to `agent-main` before the next promotion; the fix is already there. If the release preparation commit contains only bookkeeping, cherry-pick that commit (the PR head, not the merge commit):
 
    ```sh
    git fetch origin &&
    slug=<slug> &&
    git checkout -b "backport/$slug" origin/agent-main &&
-   git merge --squash origin/main &&
-   git commit -m "fix: back-port $slug from main" &&
+   git cherry-pick <bookkeeping-commit> &&
    git push origin "backport/$slug"
    ```
 
-   `--squash` stages the changes `main` has beyond the last promotion and creates no merge commit. Open a PR from `backport/<slug>` into `agent-main`, and merge it with squash or rebase. `agent-main` takes no merge commits, so the back-port needs no bypass. Don't force-push.
+   If the hotfix branch combined fix and bookkeeping, instead prepare a commit containing only the release bookkeeping on `backport/<slug>`. Open an ordinary PR into `agent-main` and merge it with squash or rebase. Review the diff to ensure no fix or unrelated development is included. Resolve conflicts on the back-port branch; don't force-push.
 
-5. Resolve conflicts with in-flight `agent-main` work in the back-port. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on the version files or CHANGELOG, stop and raise it with the human. The hotfix release and the next release both bump those files, so resolving the conflict changes which commit gets promoted. That is a decision, not a step.
+5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files or CHANGELOG, stop and raise it with the human. The hotfix release and the next release both bump those files, so resolving the conflict changes which commit gets promoted.
+
+### Exception: main first
+
+Use this only when `agent-main` is red or the fix cannot wait for its review. Branch `hotfix/<slug>` from fetched `origin/main`, make the smallest fix, and open a PR to `main` stating why the exception is needed. Cut and tag the patch release as in step 3. Then back-port the full fix and release bookkeeping before the next promotion. Fetch first, since local `main` can be stale:
+
+```sh
+git fetch origin &&
+slug=<slug> &&
+git checkout -b "backport/$slug" origin/agent-main &&
+git merge --squash origin/main &&
+git commit -m "fix: back-port $slug from main" &&
+git push origin "backport/$slug"
+```
+
+Resolve conflicts on the back-port branch. Review the staged changes, then open a PR into `agent-main` and merge with squash or rebase. This squash brings in changes on `main` since the common ancestor without a merge commit; verify the diff before committing. Don't force-push.

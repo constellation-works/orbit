@@ -292,3 +292,102 @@ fn removed_assistance_table_loads_as_a_deprecated_key() {
     );
     assert!(orbit_config::unknown_config_keys_present(&document).is_empty());
 }
+
+#[test]
+fn quoted_dotted_crew_keys_and_table_removal_preserve_same_prefix_crews() {
+    let roots = Roots::new();
+    let workspace_path = roots.workspace_config();
+    std::fs::write(
+        &workspace_path,
+        concat!(
+            "[workflow]\ndefault_crew = \"gpt-5.3.beta\"\n\n",
+            "[crews.\"gpt-5\"]\nprovider = \"codex\"\nmodel = \"gpt-5\"\n\n",
+            "[crews.\"gpt-5.3\"]\nprovider = \"codex\"\nmodel = \"gpt-5.3\"\n\n",
+            "[crews.\"gpt-5.3.beta\"]\nprovider = \"claude\"\nmodel = \"gpt-5.3.beta\"\n",
+        ),
+    )
+    .expect("write dotted crews");
+
+    admit_config_key("crews.gpt-5.3.model").expect("admit dotted crew field");
+    admit_config_key("crews.gpt-5.3.effort").expect("admit dotted crew optional field");
+    admit_config_key("crews.gpt-5.3.effrot").expect_err("reject invalid dotted crew field");
+    admit_config_key("crews.sol").expect_err("reject missing field");
+    admit_config_key("crews..model").expect_err("reject empty crew name");
+    admit_config_key("crews.gpt-5.3.").expect_err("reject trailing dot missing field");
+
+    let mut store = open(&workspace_path);
+    assert!(store.is_key_set("crews.gpt-5.3.model"));
+    assert!(!store.is_key_set("crews.gpt-5.3.effort"));
+    assert_eq!(
+        store
+            .effective_value("crews.gpt-5.3.model")
+            .expect("read scoped model"),
+        serde_json::json!("gpt-5.3")
+    );
+
+    store
+        .set_value("crews.gpt-5.3.model", "\"gpt-5.3-codex\"")
+        .expect("set dotted crew model");
+    store
+        .set_value("crews.gpt-5.3.effort", "\"high\"")
+        .expect("set dotted crew effort");
+    store
+        .validate_workspace_with_global(roots.global.path())
+        .expect("validate dotted crew writes");
+    store.save().expect("save dotted crew writes");
+
+    let effective =
+        orbit_config::load_effective_config(&orbit_common::Env::capture(), &roots.config_roots())
+            .expect("load effective config");
+    assert_eq!(
+        effective.value_for("crews.gpt-5.3.model"),
+        Some(serde_json::json!("gpt-5.3-codex"))
+    );
+    assert_eq!(
+        effective.value_for("crews.gpt-5.3.effort"),
+        Some(serde_json::json!("high"))
+    );
+    assert_eq!(
+        effective.value_for("crews.gpt-5.3.beta.model"),
+        Some(serde_json::json!("gpt-5.3.beta"))
+    );
+    assert_eq!(
+        effective.value_for("crews.gpt-5.3.beta.effort"),
+        Some(serde_json::Value::Null)
+    );
+    assert_eq!(
+        effective.value_for("crews.gpt-5.model"),
+        Some(serde_json::json!("gpt-5"))
+    );
+
+    let mut store = open(&workspace_path);
+    assert!(
+        store
+            .unset_value("crews.gpt-5.3.effort")
+            .expect("unset dotted crew effort")
+    );
+    assert!(!store.is_key_set("crews.gpt-5.3.effort"));
+    assert!(store.remove_crew_table("gpt-5.3").expect("remove gpt-5.3"));
+    store
+        .validate_workspace_with_global(roots.global.path())
+        .expect("validate after removal");
+    store.save().expect("save after removal");
+
+    let after =
+        orbit_config::load_effective_config(&orbit_common::Env::capture(), &roots.config_roots())
+            .expect("reload effective config after removal");
+    assert_eq!(after.value_for("crews.gpt-5.3.model"), None);
+    assert_eq!(
+        after.value_for("crews.gpt-5.3.effort"),
+        None,
+        "an absent dotted crew must not match a longer crew with the same prefix"
+    );
+    assert_eq!(
+        after.value_for("crews.gpt-5.3.beta.model"),
+        Some(serde_json::json!("gpt-5.3.beta"))
+    );
+    assert_eq!(
+        after.value_for("crews.gpt-5.model"),
+        Some(serde_json::json!("gpt-5"))
+    );
+}

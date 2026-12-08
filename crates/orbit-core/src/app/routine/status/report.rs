@@ -1,6 +1,5 @@
-use super::*;
-
 use super::fires::{FIRE_HISTORY_LIMIT, automation_fires, fire_history, newest_fire};
+use super::*;
 use crate::app::routine::template::is_seeded_routine_file;
 
 /// Everything `orbit routine list` renders.

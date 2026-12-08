@@ -28,26 +28,30 @@
   tests.
 - **`escape-to-guard`** (`medium`) — weekly. Classifies `unclassified` and
   absent regression escapes from the regression task and the culprit's landed
-  diff, recording each through the supported `orbit.task.update` relations
-  write (or in its artifact plus one deduplicated gap task when that write
-  cannot change an existing link). Caps classification at 20 links per run,
-  oldest regression `created_at` first, recording the remainder and every
-  attempted link left unsettled by a transient failure in
-  `pending_classification` (IDs, reason and count); each subsequent run reads the
-  previous artifact, re-verifies its recorded classifications by reading the
-  links back, and resumes from `pending_classification`. Clusters regressions
-  classified so far by nature × escape × layer plus a one-line mechanism
-  (labelling clusters partial while links remain pending), and files at most 3
-  `proposed` remedy tasks for clusters of 3 or more regressions in 30 days.
+  diff, recording each through the supported `orbit.task.update` relations write
+  (or in its artifact plus one deduplicated gap task when that write cannot
+  change an existing link).
+  - Caps classification at 20 links per run, oldest regression `created_at`
+    first, recording the remainder and every attempted link left unsettled by a
+    transient failure in `pending_classification` (IDs, reason and count); each
+    subsequent run reads the previous artifact, re-verifies its recorded
+    classifications by reading the links back, and resumes from
+    `pending_classification`.
+  - Clusters regressions classified so far by nature × escape × layer plus a
+    one-line mechanism (labelling clusters partial while links remain pending),
+    and files at most 3 `proposed` remedy tasks for clusters of 3 or more
+    regressions in 30 days.
 
   Remedies take the highest-reliability expressive rung: mechanical guard in an
   existing gate, in-line hazard comment, nested regular `AGENTS.md` and
   `CLAUDE.md` files (`CLAUDE.md` importing `@AGENTS.md` where the repository
   accepts it; never a symlink), tag instruction, then global instruction, saying
-  why each higher rung cannot work. Review-instruction remedies remain available
-  for `review_missed`. Rungs 3–5 and review instructions remove or merge an
-  existing rule with no word-count growth per edited file, or leave the choice
-  to the operator; comments are exempt.
+  why each higher rung cannot work.
+
+  Review-instruction remedies remain available for `review_missed`. Rungs 3–5
+  and review instructions remove or merge an existing rule with no word-count
+  growth per edited file, or leave the choice to the operator; comments are
+  exempt.
 
   Tag remedies explain tag assignment; host-config mapping stays an operator
   step outside acceptance criteria. It proposes no new required status checks,
@@ -58,17 +62,20 @@
   `effective` for zero recurrences, `partial` for fewer than at filing (kept),
   or `ineffective` for the same or more in the first 30 days.
 
-  Ineffective guards compete for strengthening under the normal cap;
-  ineffective instructions get deduplicated retirement proposals, at most 3
-  separately per run, with a higher-reliability replacement where possible.
+  Ineffective guards compete for strengthening under the normal cap; ineffective
+  instructions get deduplicated retirement proposals, at most 3 separately per
+  run, with a higher-reliability replacement where possible.
+
   Each run that starts classification (including a capped partial pass, which is
   a successful partial pass) or finds zero regression links attaches
   schema-version-3 `escape-to-guard.json` (`pending_classification`, cluster
   partial status, rungs and higher-rung rejections, classification counts,
   landing dates, filing/post-landing counts, verdicts, retirement IDs);
   version-1 and version-2 artifacts remain comparable (marking missing fields
-  unavailable, never zero). Legacy review-instruction remedies are included. A
-  workspace with no regression links is a successful no-op.
+  unavailable, never zero).
+
+  Legacy review-instruction remedies are included. A workspace with no
+  regression links is a successful no-op.
 - **`code-health-sweep`** (`hard`) — every 3 days. Discovers languages, source
   roots, gate commands and public surface from tracked files, scans for dead
   code, inventories compatibility paths, and reads one churn-selected area in
@@ -102,22 +109,23 @@
 - **`path-risk-review`** (`medium`) — every 3 days. Reads codebase analytics for
   paths that keep regressing, land outside their declared footprint, block, get
   rejected or contend for locks, and follows the tasks behind the riskiest.
-  Files at most three `proposed` fixes per run, each tagged `path-risk-review`
-  and `no-auto-approve`, each changing a mechanism (a footprint or lock rule, a
-  generator check, or splitting a coupling hotspot) rather than patching one
-  regression. If every ranking is below `min_support`, the run is a successful
-  no-op that reports each ranking's below-support counts and files nothing.
-- **`auto-task-yield-review`** (`medium`) — monthly. Reports whether each
-  enabled auto-task definition in this workspace paid for itself over 30 days:
-  minted chores by final status, delivered chores and no-op successes, cost per
-  run from run evidence (unknown, never zero, when missing), tasks filed through
-  `spawned_from` and their outcomes, filed tasks that later regressed, duplicate
-  or invalid rejections, landed output per run and cost per landed output
-  (counting filed-task landings and delivered chores). Each run attaches
-  `auto-task-yield.json` diffed against the previous run and files at most 3
-  `proposed` retuning tasks (cadence, merge, template fix or disable), each
-  naming its definition and numbers. It never edits, toggles or mints
-  definitions.
+  - Files at most three `proposed` fixes per run, each tagged `path-risk-review`
+    and `no-auto-approve`, each changing a mechanism (a footprint or lock rule,
+    a generator check, or splitting a coupling hotspot) rather than patching one
+    regression. If every ranking is below `min_support`, the run is a successful
+    no-op that reports each ranking's below-support counts and files nothing.
+- **`auto-task-yield-review`** (`medium`) — monthly.
+  - Reports whether each enabled auto-task definition in this workspace paid for
+    itself over 30 days: minted chores by final status, delivered chores and
+    no-op successes, cost per run from run evidence (unknown, never zero, when
+    missing), tasks filed through `spawned_from` and their outcomes, filed tasks
+    that later regressed, duplicate or invalid rejections, landed output per run
+    and cost per landed output (counting filed-task landings and delivered
+    chores).
+  - Each run attaches `auto-task-yield.json` diffed against the previous run and
+    files at most 3 `proposed` retuning tasks (cadence, merge, template fix or
+    disable), each naming its definition and numbers. It never edits, toggles or
+    mints definitions.
 
 - **`regression-label-audit`** (`medium`) — weekly. Re-labels 10
   `regression_from` links from the last 7 days filed by another model family,
@@ -128,11 +136,12 @@
   the judging model never reads that response: the brief carries a small Python
   helper that lists, filters and draws outside the model's context and prints
   only each link's filing and culprit task ids and the evidence packet (title,
-  description, criteria, context files). It uses `created_by` and
-  `created_by_model` only to skip the auditor's own family, never printing them,
-  and reads the recorded labels only after the model saved its second labels,
-  then scores agreement. Sample size and period are definition fields in the
-  brief.
+  description, criteria, context files).
+
+  It uses `created_by` and `created_by_model` only to skip the auditor's own
+  family, never printing them, and reads the recorded labels only after the
+  model saved its second labels, then scores agreement. Sample size and period
+  are definition fields in the brief.
 
   Each run attaches `regression-label-audit.json` with the second escape,
   nature and severity and per-field agreement; the execution summary reports
@@ -143,12 +152,12 @@
   (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/skills/`, `.agents/skills/`,
   `copilot-instructions.md` under `.github`, and Cursor rule files) at one
   pinned commit, least-recently audited first, at most 8 files and about 2,000
-  lines. A generated skills mirror is reviewed only at its source. Each run
-  attaches `agent-guidance-audit.json` for the next run and files at most 3
-  `proposed` tasks for stale or contradictory claims, each with file, line,
-  claim and evidence; no stylistic rewrites. The minted chore is tagged
-  `no-diff-expected` and does not edit the repository. A workspace-authored
-  `skill-validation` definition is left in place.
+  lines. A generated skills mirror is reviewed only at its source.
+  - Each run attaches `agent-guidance-audit.json` for the next run and files at
+    most 3 `proposed` tasks for stale or contradictory claims, each with file,
+    line, claim and evidence; no stylistic rewrites. The minted chore is tagged
+    `no-diff-expected` and does not edit the repository. A workspace-authored
+    `skill-validation` definition is left in place.
 
 Read them before enabling; they are also the best examples of how much
 instruction a minted body should carry.

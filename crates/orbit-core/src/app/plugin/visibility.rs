@@ -6,9 +6,8 @@
 //! when the caller opts in. Both decisions come from [`inactive_plugin`], so
 //! a definition is never shown as live while the scheduler skips it.
 
-use std::path::Path;
-
 use serde::Serialize;
+use std::path::Path;
 
 use crate::runtime::plugin::host::PluginHostLoad;
 

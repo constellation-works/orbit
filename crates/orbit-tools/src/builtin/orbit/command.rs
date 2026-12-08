@@ -60,7 +60,7 @@ impl Tool for OrbitCommandExecTool {
             description:
                 "Execute a command as an explicit argv array in an explicit working directory \
                  within a deadline. Authority and environment: the orbit skill's \
-                 tool-surface-capability-map.md reference, row `Host commands`."
+                 tool-surface-capability-operations.md reference, row `Host commands`."
                     .to_string(),
             parameters,
             builtin: true,

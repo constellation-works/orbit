@@ -6,9 +6,8 @@
 //! trusts that statement: a pilot-block-patterns task with a mapping set is
 //! not a no-diff deliverable, so apply does not add `no-diff-expected`.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// Description marker a template uses when the pass depends on the corpus.
 const CORPUS_MARKER: &str = "[workflow.agent_corpus]";

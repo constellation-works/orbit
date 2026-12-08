@@ -225,6 +225,7 @@ pub fn resolve_task_owner_in(
         workspace: workspace.clone(),
         checkout: checkout.clone(),
         local_root: checkout.orbit_dir.clone(),
+        forwarded_from: None,
     })
 }
 

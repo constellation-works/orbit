@@ -67,8 +67,10 @@ An exhausted cooperative budget exits nonzero and names deferred workspaces
 that never returns hits systemd's ten-minute startup timeout, which kills the
 service group so the timer recovers. Expect a finite `TimeoutStartUSec` and
 `KillMode=mixed`; `orbit clock repair` rewrites older units and preserves a
-paused clock. Fetch timeouts kill the command's process group, including
-`git-remote-http`; lock waits consume the source pass's 30-second budget.
+paused clock.
+
+Fetch timeouts kill the command's process group, including `git-remote-http`;
+lock waits consume the source pass's 30-second budget.
 
 On macOS the clock installer redirects sweep stdout/stderr to a file:
 
@@ -87,13 +89,15 @@ orbit sweep --dry-run
 ## Global JSONL Tracing
 
 The JSONL sink is separate from the sweep-service log. Its active file and
-rename-based archives are disposable; job/run stores are not. Ordinary
-processes use the home-global `~/.orbit/state/logs/orbit.jsonl` and
-`orbit-agent.jsonl` feeds. An Orbit-managed run uses its inherited registry
-root, but a different explicit `--root` or `ORBIT_ROOT` diverts both feeds to
-that root's `state/logs/`, keeping scratch startup logs out of the inherited
-registry. Only managed runs divert; unmanaged overrides keep the home-global
-feeds. Check the managed invocation's root when locating its logs.
+rename-based archives are disposable; job/run stores are not. Ordinary processes
+use the home-global `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl`
+feeds.
+
+An Orbit-managed run uses its inherited registry root, but a different explicit
+`--root` or `ORBIT_ROOT` diverts both feeds to that root's `state/logs/`,
+keeping scratch startup logs out of the inherited registry. Only managed runs
+divert; unmanaged overrides keep the home-global feeds. Check the managed
+invocation's root when locating its logs.
 
 ```bash
 # Preferred public reader: recent events, warnings, or one tracing target.
@@ -165,13 +169,12 @@ Identify the process and platform before assuming `orbit.jsonl` is missing.
 
 | Symptom | Confirm | Interpretation and safe next step |
 | --- | --- | --- |
-| Linux logs the warning once per `orbit-sweep` minute, then a normal sweep result with status `0` | `systemctl --user cat orbit-sweep.service`; `test -d "$orbit_root/logs"` | Linux sweep output goes to the journal; `$orbit_root/logs/sweep.log` is a macOS target, so an unconditional prune of its missing parent is a harmless, noisy ENOENT. Record the version and file a fix to skip sweep-log rotation on Linux or make a missing parent a no-op. Do not create a dummy directory to suppress it. |
 | A process cannot open or prune `$orbit_root/state/logs/orbit.jsonl` | `ls -ld "$orbit_root/state" "$orbit_root/state/logs"`; check the process `HOME` | Confirm the same user initialized the global root and the path is readable/writable. Repair permissions or initialization only with explicit approval. |
 | Archive deletion reports permission, read-only filesystem, or I/O errors | `find "$orbit_root/state/logs" -maxdepth 1 -type f -exec ls -l {} \;`; `df -h "$orbit_root"` | Retention may no longer bound disk use. Capture the exact path/error; fix capacity or ownership through normal host operations. |
 | Warning from `orbit mcp serve`, `orbit sweep`, `orbit web serve`, or a process writing JSONL, not a short-lived `--help` | Correlate the process command and run `orbit log tail --level warn --since 1h` | Global JSONL rotation: inspect the active path, archives, limits, and any concurrent removal of the directory. |
 
-The first pattern is non-fatal; scheduler, job-run records, audit events and
-journal remain valid evidence.
+A missing archive directory is ignored by pruning. Scheduler, job-run records,
+audit events and the journal remain useful evidence when investigating warnings.
 
 ## Incident Record
 

@@ -37,7 +37,6 @@ pub(crate) mod probe_hook {
     }
 }
 
-use crate::OrbitRuntime;
 use chrono::{DateTime, Utc};
 use orbit_automation::automation_error_to_orbit;
 use orbit_automation::delivery::reset;
@@ -47,6 +46,7 @@ use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 use serde::Serialize;
 
 use super::ownership;
+use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 
 /// What deleting a delivery definition did to its consumer.

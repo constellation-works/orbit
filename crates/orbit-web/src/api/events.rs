@@ -57,14 +57,19 @@ use crate::state::{DashboardState, Ws};
 /// native scanning thread, so this bounds threads and store reads the same way
 /// `/api/log/stream`'s cap does.
 const EVENTS_STREAM_MAX_CONCURRENT: usize = 8;
+
 const EVENTS_STREAM_CHANNEL_DEPTH: usize = 64;
+
 /// How often a stream compares the store with its previous scan.
 const SCAN_INTERVAL: StdDuration = StdDuration::from_secs(2);
+
 /// How often a stream sends the host resource sample.
 const HOST_RESOURCES_INTERVAL: StdDuration = StdDuration::from_secs(5);
+
 /// The drain phase is read after any run changes, and at least this often for
 /// a window deadline that passes with no run changing.
 const DRAIN_RECHECK_INTERVAL: StdDuration = StdDuration::from_secs(15);
+
 /// Longest wait between disconnect and shutdown checks.
 const SLEEP_SLICE: StdDuration = StdDuration::from_millis(250);
 

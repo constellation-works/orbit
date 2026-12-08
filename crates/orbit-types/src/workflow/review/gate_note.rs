@@ -20,6 +20,7 @@ use crate::task::{self, TaskComment, TaskHistoryEntry};
 
 /// History event published atomically with a failed reviewer-fix escalation.
 pub const REVIEW_FIX_VALIDATION_FAILED_EVENT: &str = "review_fix_validation_failed";
+
 /// Version of the JSON note on [`REVIEW_FIX_VALIDATION_FAILED_EVENT`].
 pub const REVIEW_FIX_VALIDATION_FAILURE_SCHEMA_VERSION: u32 = 1;
 

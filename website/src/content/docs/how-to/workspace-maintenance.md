@@ -1,6 +1,6 @@
 ---
 title: Maintain and remove workspaces
-description: "Inspect a workspace, sync shipped defaults after an upgrade, apply migrations, rebind a moved checkout or Git remote, and remove or tear down a workspace."
+description: "Inspect a workspace, sync shipped defaults after an upgrade, apply migrations, rename a workspace, rebind a moved checkout or Git remote, and remove or tear down a workspace."
 ---
 
 Keep a registered workspace current as Orbit and your repository change:
@@ -396,50 +396,37 @@ before you tear down.
 
 ## Rename a workspace
 
-Orbit has no rename command. Move the tasks to a workspace registered under
-the new name, then retire the old one. Keep this order: `remove` before
-`teardown` leaves the old task data behind, and teardown then refuses the old
-name. Use two distinct checkouts: Orbit cannot register the replacement name
-in the old checkout while the old workspace is still registered.
+Rename a workspace in place with `orbit workspace rename`. There is no need
+to export tasks, register a second workspace, or tear down the old one.
 
-Choose a persistent archive path outside both checkouts that remains available
-until the import succeeds. The commands below use
-`$HOME/old-name-tasks.tar.zst`; use the same path in both checkouts.
+```bash
+orbit workspace rename old-name new-name
+```
 
-1. Export the tasks while the old workspace is still registered. Run this in
-   the old checkout:
+`<old-name>` accepts the current name, a retired name, or the `ws_*` ID.
+The command is operator-only: agent sessions are refused.
 
-   ```bash
-   orbit task export --output "$HOME/old-name-tasks.tar.zst"
-   ```
+What rename does:
 
-2. Register the distinct checkout under the new name, in the checkout the new
-   name should use:
+- Keeps the stable workspace ID. The `ws_*` ID in the registry and in
+  `.orbit/config.yaml` never changes, and no task record, comment, event,
+  artifact, or history row is rewritten.
+- Retires the old name permanently. Selectors that use the old name
+  (`--workspace <old>`, `ORBIT_WORKSPACE=<old>`, positional workspace
+  arguments, and MCP workspace resolution) keep resolving to the renamed
+  workspace and report a forwarding warning naming the old name, the new
+  name, and the ID.
+- Updates name-keyed metadata so routine discovery, status, toggles, and
+  attention items keep working under the new name. Publication bindings stay
+  valid because they key on the workspace ID, and replica checkouts pick up
+  the new name with its retired names from owner discovery.
 
-   ```bash
-   orbit workspace init --name new-name
-   ```
+Renaming `boson` (`ws_boson`) to `limbus` leaves the ID as `ws_boson`:
+user-facing names show `limbus` while surfaces that print raw IDs (task
+output, `--json`, and dashboard `?workspace=` URLs) keep showing
+`ws_boson`. Running the command when the workspace already has the new name
+reports that it is already named and changes nothing.
 
-3. Tear down the old workspace while it is still registered. Run it from a
-   directory outside any registered checkout, such as your home directory:
-
-   ```bash
-   orbit workspace teardown old-name --confirm
-   ```
-
-   Teardown deletes the old checkout's `.orbit/` directory and its task data.
-   Keep the archive from step 1 until the import in step 4 succeeds.
-
-4. Import the archive into the new workspace. Run this in the new checkout and
-   pass the new workspace's `workspace_id` from `.orbit/config.yaml`. Without
-   `--task-workspace`, the tasks would go to the removed workspace:
-
-   ```bash
-   orbit task import "$HOME/old-name-tasks.tar.zst" --task-workspace <ws-id> --on-conflict fail
-   ```
-
-   `fail` aborts the whole import at the first ID collision instead of
-   renumbering tasks.
-
-5. Restart each drain and watch that ran against the old workspace, so it uses
-   the new registration.
+After renaming, point any drain, watch, dashboard link, or script that used
+the old name at the new name; the retired name keeps working as a fallback
+while you update them.

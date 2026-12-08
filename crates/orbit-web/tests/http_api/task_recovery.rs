@@ -2,9 +2,76 @@ use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_types::task::ExternalRef;
 use orbit_types::task::TaskStatus;
+use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
 
-use super::support::{Fixture, error_code, isolated};
+use super::support::{Fixture, Server, error_code, isolated, sent};
+
+fn send_raw_json(server: &Server, path: &str, body: &str) -> reqwest::blocking::Response {
+    sent(
+        "POST",
+        path,
+        server
+            .request("POST", path)
+            .header("origin", &server.origin)
+            .header("content-type", "application/json")
+            .body(body.to_string()),
+    )
+}
+
+fn dashboard_denials(
+    fixture: &Fixture,
+    operation: &str,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
+    orbit_core::app::audit::list_audit_events_with_kind(
+        &fixture.runtime,
+        None,
+        None,
+        Some(operation.into()),
+        Some(AuditEventStatus::Denied),
+        None,
+        50,
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|event| event.command == "dashboard.operations")
+    .collect()
+}
+
+fn dashboard_audits_total(fixture: &Fixture) -> usize {
+    orbit_core::app::audit::list_audit_events_with_kind(
+        &fixture.runtime,
+        None,
+        None,
+        None,
+        None,
+        None,
+        100,
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|event| event.command == "dashboard.operations")
+    .count()
+}
+
+fn task_mutation_audits(
+    fixture: &Fixture,
+    verb: &str,
+    status: AuditEventStatus,
+) -> Vec<orbit_types::telemetry::AuditEvent> {
+    orbit_core::app::audit::list_audit_events(
+        &fixture.runtime,
+        None,
+        Some("task.mutation".into()),
+        Some(status),
+        None,
+        50,
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|event| event.subcommand.as_deref() == Some(verb))
+    .collect()
+}
 
 fn blocked(fixture: &Fixture, title: &str) -> String {
     task::add_task(
@@ -33,24 +100,108 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
             let requeue = |id: &str| format!("/api/tasks/{id}/requeue{ws}");
             let settle = |id: &str| format!("/api/tasks/{id}/settle-merged{ws}");
 
-            // Without operator session: same 403 as triage.
+            // Without operator session: 403 with unchanged body plus one Denied
+            // dashboard.operations row per refused request, and 403 before 400
+            // on a malformed id.
             let anon = fixture.server(false);
-            error_code(
+            let denied_requeue = error_code(
                 anon.send("POST", &requeue(&resume_id), json!({"reason":"x"})),
                 403,
                 "authorization_denied",
             );
-            error_code(
+            assert_eq!(denied_requeue["operation"], json!("task.requeue"));
+            assert_eq!(denied_requeue["provenance"], json!("unknown"));
+            assert!(
+                denied_requeue["error"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty()),
+                "{denied_requeue}"
+            );
+            let denied_settle = error_code(
                 anon.send("POST", &settle(&settle_id), json!({})),
                 403,
                 "authorization_denied",
+            );
+            assert_eq!(denied_settle["operation"], json!("task.settle_merged"));
+            assert_eq!(denied_settle["provenance"], json!("unknown"));
+            assert!(
+                denied_settle["error"]
+                    .as_str()
+                    .is_some_and(|message| !message.is_empty()),
+                "{denied_settle}"
+            );
+            let bad_id_requeue = error_code(
+                anon.send("POST", &requeue("bad!id"), json!({"reason":"x"})),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(bad_id_requeue["operation"], json!("task.requeue"));
+            assert_eq!(bad_id_requeue["provenance"], json!("unknown"));
+            let bad_id_settle = error_code(
+                anon.send("POST", &settle("bad!id"), json!({})),
+                403,
+                "authorization_denied",
+            );
+            assert_eq!(bad_id_settle["operation"], json!("task.settle_merged"));
+            assert_eq!(bad_id_settle["provenance"], json!("unknown"));
+
+            let requeue_denials = dashboard_denials(&fixture, "task.requeue");
+            assert_eq!(requeue_denials.len(), 2, "{requeue_denials:?}");
+            assert!(
+                requeue_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some(resume_id.as_str()))
+            );
+            assert!(
+                requeue_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some("bad!id"))
+            );
+            assert!(
+                requeue_denials
+                    .iter()
+                    .all(|row| row.error_message.is_some())
+            );
+            let settle_denials = dashboard_denials(&fixture, "task.settle_merged");
+            assert_eq!(settle_denials.len(), 2, "{settle_denials:?}");
+            assert!(
+                settle_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some(settle_id.as_str()))
+            );
+            assert!(
+                settle_denials
+                    .iter()
+                    .any(|row| row.target_id.as_deref() == Some("bad!id"))
+            );
+            assert!(settle_denials.iter().all(|row| row.error_message.is_some()));
+            assert!(task_mutation_audits(&fixture, "requeue", AuditEventStatus::Denied).is_empty());
+            assert!(
+                task_mutation_audits(&fixture, "settle_merged", AuditEventStatus::Denied)
+                    .is_empty()
             );
             assert_eq!(
                 task::get_task(&fixture.runtime, &resume_id).unwrap().status,
                 TaskStatus::Blocked
             );
 
+            let dashboard_audits_before_operator = dashboard_audits_total(&fixture);
             let operator = fixture.server(true);
+            // Operator still gets 400 on a malformed id.
+            assert_eq!(
+                operator
+                    .send("POST", &requeue("bad!id"), json!({"reason":"x"}))
+                    .status()
+                    .as_u16(),
+                400
+            );
+            assert_eq!(
+                operator
+                    .send("POST", &settle("bad!id"), json!({}))
+                    .status()
+                    .as_u16(),
+                400
+            );
             // Missing reason.
             error_code(
                 operator.send("POST", &requeue(&resume_id), json!({})),
@@ -111,6 +262,76 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
                 task::get_task(&fixture.runtime, &settle_id).unwrap().status,
                 TaskStatus::Blocked
             );
+            // Operator path keeps task.mutation audit rows (success and failure)
+            // and writes no additional dashboard.operations rows.
+            assert_eq!(
+                task_mutation_audits(&fixture, "requeue", AuditEventStatus::Failure).len(),
+                1
+            );
+            assert_eq!(
+                task_mutation_audits(&fixture, "requeue", AuditEventStatus::Success).len(),
+                2
+            );
+            assert_eq!(
+                task_mutation_audits(&fixture, "settle_merged", AuditEventStatus::Failure).len(),
+                1
+            );
+            assert_eq!(
+                dashboard_audits_total(&fixture),
+                dashboard_audits_before_operator
+            );
+        },
+    );
+}
+
+#[test]
+fn malformed_requeue_bodies_are_authorized_before_json_rejection() {
+    isolated(
+        "task_recovery::malformed_requeue_bodies_are_authorized_before_json_rejection",
+        || {
+            let fixture = Fixture::new();
+            let id = blocked(&fixture, "malformed requeue body");
+            let path = format!("/api/tasks/{id}/requeue?workspace=ws_http_fixture");
+            let cases = [
+                ("{", "malformed JSON"),
+                (r#"{"discard_candidate":"yes"}"#, "wrong field type"),
+            ];
+
+            let anon = fixture.server(false);
+            for (body, case) in cases {
+                let before = dashboard_denials(&fixture, "task.requeue").len();
+                let denied = error_code(
+                    send_raw_json(&anon, &path, body),
+                    403,
+                    "authorization_denied",
+                );
+                assert_eq!(
+                    denied["operation"],
+                    json!("task.requeue"),
+                    "{case}: {denied}"
+                );
+                let rows = dashboard_denials(&fixture, "task.requeue");
+                assert_eq!(rows.len(), before + 1, "{case}: {rows:?}");
+                assert_eq!(rows.last().unwrap().target_id.as_deref(), Some(id.as_str()));
+                assert!(rows.last().unwrap().error_message.is_some());
+            }
+            assert_eq!(dashboard_denials(&fixture, "task.requeue").len(), 2);
+            assert!(task_mutation_audits(&fixture, "requeue", AuditEventStatus::Denied).is_empty());
+
+            let operator = fixture.server(true);
+            for (body, case) in cases {
+                let before = dashboard_denials(&fixture, "task.requeue").len();
+                assert_eq!(
+                    send_raw_json(&operator, &path, body).status().as_u16(),
+                    400,
+                    "{case}"
+                );
+                assert_eq!(
+                    dashboard_denials(&fixture, "task.requeue").len(),
+                    before,
+                    "operator {case} added a Denied dashboard.operations row"
+                );
+            }
         },
     );
 }
@@ -185,6 +406,15 @@ fn settle_merged_settles_only_when_pr_merged() {
                 history.iter().any(|e| e.by == "dashboard"),
                 "settle history names dashboard: {history:?}"
             );
+            assert_eq!(
+                task_mutation_audits(&fixture, "settle_merged", AuditEventStatus::Failure).len(),
+                1
+            );
+            assert_eq!(
+                task_mutation_audits(&fixture, "settle_merged", AuditEventStatus::Success).len(),
+                1
+            );
+            assert_eq!(dashboard_audits_total(&fixture), 0);
         },
     );
 }

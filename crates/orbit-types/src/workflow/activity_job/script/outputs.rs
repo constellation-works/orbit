@@ -5,13 +5,17 @@ use crate::identity::lower_hex;
 
 /// The most output files any grant may allow one step.
 pub const SCRIPT_OUTPUT_HARD_MAX_FILES: u32 = 64;
+
 /// The largest one output file any grant may allow.
 pub const SCRIPT_OUTPUT_HARD_MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The most bytes one step's whole output set may hold, whatever the
 /// per-file caps multiply to.
 pub const SCRIPT_OUTPUT_HARD_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
 /// The longest output file name.
 pub const SCRIPT_OUTPUT_MAX_NAME_BYTES: usize = 128;
+
 /// Domain separator for an output set's identity.
 pub const SCRIPT_OUTPUT_SET_DOMAIN: &str = "orbit.script.outputs.v1";
 

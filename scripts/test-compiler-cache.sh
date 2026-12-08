@@ -951,6 +951,7 @@ EOF
 chmod +x "$ns_diagnostic_bin/git"
 ns_bench="$ns_fixture_root/ns-benchmark"
 mkdir -p "$ns_bench/tree" "$ns_bench/work"
+chmod 700 "$ns_bench/work" # the benchmark refuses a group/world-writable workdir
 printf 'fixture\n' > "$ns_bench/tree/README.md"
 # The pinned archive must carry the Cargo config and compiler wrapper that the
 # benchmark reads from it, as a real archive of HEAD does.

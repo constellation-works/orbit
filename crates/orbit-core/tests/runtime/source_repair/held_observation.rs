@@ -9,10 +9,12 @@ use orbit_core::app::task::TaskUpdateParams;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState,
 };
+use std::sync::Arc;
 
 use super::decision_answer::{answer, park_source, raise_block_triage, recorded_by_anyone};
 use super::failed_publication::escalated_completion_fixture;
-use super::handoff_requeue::status;
+use super::handoff_requeue::{delivery_forge, status};
+use super::published_owner::{next, save_run};
 use super::*;
 
 /// The run the incident left: a published owner delivery whose completion
@@ -241,7 +243,19 @@ fn a_requeue_of_a_held_forge_observation_names_the_resume() {
             .state,
         DecisionRequestState::Open
     );
-    // A rewrite that leaves the candidate in place is refused the same way.
+    // A rewrite that leaves the candidate in place is refused the same way
+    // and is not advertised as discarding the candidate.
+    let rewrite_offer = open_request(&f)
+        .answers
+        .into_iter()
+        .find(|answer| answer.id == "1")
+        .expect("the rewrite option");
+    assert!(
+        !rewrite_offer.label.contains("candidate is discarded")
+            && !rewrite_offer.consequence.contains("candidate is discarded"),
+        "a held forge observation must not disclose discard: {:?}",
+        rewrite_offer
+    );
     let error = answer(&f, &request, "1").unwrap_err().to_string();
     assert!(
         error.contains(&format!("orbit job resume {run}")),
@@ -327,10 +341,485 @@ fn an_ordinary_escalation_keeps_its_requeue_answer() {
     );
 }
 
+/// A replay can park an interrupted run after its original worker published.
+/// Its decision must not offer the requeue that source admission refuses.
+fn an_interrupted_publication_offers_an_applicable_answer() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let mut source = f.source.clone();
+    source.pid = Some(std::process::id());
+    let orbit_common::process::identity::ProbeOutcome::Token(token) =
+        orbit_common::process::identity::probe_process_start_identity(std::process::id())
+    else {
+        panic!("the live worker identity must be readable");
+    };
+    source.pid_start_time = Some(token);
+    super::published_owner::save_run(&f, &source);
+    super::failed_publication::escalate(&f, &f.source.run_id);
+    let request = open_request(&f);
+    assert_eq!(request.answers.len(), 1);
+    assert_eq!(request.answers[0].id, "dismiss");
+    assert!(request.answers[0].option.is_none());
+    assert!(
+        request
+            .human_action
+            .as_deref()
+            .unwrap()
+            .contains(&format!("orbit job resume {}", f.source.run_id))
+    );
+
+    answer(&f, &request, "dismiss").unwrap();
+    assert_eq!(status(&f), TaskStatus::Blocked);
+
+    // An older-style requeue still refuses, but names a next command.
+    let old = raise_block_triage(&f);
+    let error = answer(&f, &old, "2").unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "{error}"
+    );
+}
+
+fn apply_interrupted(f: &Fixture, output: Value) {
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    let request = task::FinalRecoveryRequest {
+        task_id: f.task.clone(),
+        run_id: f.source.run_id.clone(),
+        observed: task::final_recovery_revision(&f.runtime, &current).unwrap(),
+        repo_root: f.repo.clone(),
+        base_ref: "origin/main".into(),
+        completion: task::FinalRecoveryCompletion::Review,
+        requeue_bound: Default::default(),
+    };
+    task::apply_final_recovery(&f.runtime, &request, Some(&output)).unwrap();
+}
+
+fn interrupted_decisions_keep_other_options() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Reject", "consequence": "Stop work", "action": {"kind": "reject"}},
+                {"summary": "Rewrite", "consequence": "Discard and retry",
+                 "rewrite": {"description": "A changed task"}},
+                {"summary": "Retry", "consequence": "Requeue", "action": {"kind": "requeue"}}
+            ], "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(request.answers.len(), 2);
+    assert!(request.answers.iter().any(|a| {
+        a.option
+            .as_ref()
+            .is_some_and(|o| o.action == Some(DecisionAction::Reject))
+    }));
+    assert!(
+        request
+            .answers
+            .iter()
+            .any(|a| a.option.as_ref().is_some_and(|o| o.rewrite.is_some()))
+    );
+}
+
+fn interrupted_decisions_filter_unchanged_rewrites() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Unchanged", "consequence": "Retry",
+                 "rewrite": {"description": format!("  {}  ", current.description.trim()),
+                             "acceptance_criteria": current.acceptance_criteria},
+                 "action": {"kind": "requeue"}},
+                {"summary": "Changed", "consequence": "Retry with new criteria",
+                 "rewrite": {"acceptance_criteria": ["A genuinely different criterion"]},
+                 "action": {"kind": "requeue"}},
+                {"summary": "Reject", "consequence": "Stop work", "action": {"kind": "reject"}}
+            ], "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect::<Vec<_>>(),
+        ["2", "3"]
+    );
+    assert_eq!(request.recommended, None);
+}
+
+fn interrupted_decisions_with_only_unchanged_rewrites_fall_back() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let current = task::get_task(&f.runtime, &f.task).unwrap();
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Same description", "consequence": "Retry",
+                 "rewrite": {"description": current.description}, "action": {"kind": "requeue"}},
+                {"summary": "Same criteria", "consequence": "Re-plan",
+                 "rewrite": {"acceptance_criteria": current.acceptance_criteria},
+                 "action": {"kind": "re_pilot"}}
+            ], "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(request.answers.len(), 1);
+    assert_eq!(request.answers[0].id, "dismiss");
+    assert!(request.answers[0].option.is_none());
+    assert_eq!(request.recommended.as_deref(), Some("dismiss"));
+    assert!(
+        request
+            .human_action
+            .as_deref()
+            .unwrap()
+            .contains(&format!("orbit job resume {}", f.source.run_id))
+    );
+    answer(&f, &request, "dismiss").unwrap();
+    assert_eq!(status(&f), TaskStatus::Blocked);
+}
+
+/// A `Decide` on an interrupted published run offers only answers it can
+/// apply: a change of crew, a re-pilot or a split without a rewrite returns
+/// the task to backlog, which the run's candidate refuses, so each is
+/// stripped, `dismiss` is kept and the checkpoint resume is named.
+fn interrupted_decisions_strip_every_backlog_return_without_rewrite() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Change crew", "consequence": "Run on another crew",
+                 "action": {"kind": "change_crew", "crew": "haiku"}},
+                {"summary": "Re-pilot", "consequence": "Plan again",
+                 "action": {"kind": "re_pilot"}},
+                {"summary": "Split", "consequence": "File a follow-up",
+                 "action": {"kind": "split", "title": "Follow-up",
+                            "description": "The rest of the work",
+                            "acceptance_criteria": ["Follow-up is done"]}}
+            ],
+            "recommended": 1
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|answer| answer.id.as_str())
+            .collect::<Vec<_>>(),
+        ["dismiss"]
+    );
+    assert!(request.answers[0].option.is_none());
+    assert_eq!(request.recommended.as_deref(), Some("dismiss"));
+    let action = request.human_action.as_deref().unwrap();
+    assert!(
+        action.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "the human action names the resume: {action}"
+    );
+    answer(&f, &request, "dismiss").unwrap();
+    assert_eq!(status(&f), TaskStatus::Blocked);
+}
+
+/// A backlog return the run's candidate refuses is stripped beside an option
+/// that does not return the task, which stays offered with the resume named.
+fn interrupted_decisions_keep_the_option_that_does_not_return_the_task() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Change crew", "consequence": "Run on another crew",
+                 "action": {"kind": "change_crew", "crew": "haiku"}},
+                {"summary": "Reject", "consequence": "Stop work",
+                 "action": {"kind": "reject"}}
+            ],
+            "recommended": 2
+        }),
+    );
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|answer| answer.id.as_str())
+            .collect::<Vec<_>>(),
+        ["2"]
+    );
+    assert_eq!(request.recommended.as_deref(), Some("2"));
+    let action = request.human_action.as_deref().unwrap();
+    assert!(
+        action.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "the human action names the resume: {action}"
+    );
+}
+
+fn unpublished_interrupted_escalation_keeps_requeue() {
+    let mut f = Fixture::new();
+    f.replace_refs(Vec::new());
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    state.pipeline["push"] = Value::Null;
+    state.pipeline["pr_open"] = Value::Null;
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    park_source(&mut f, JobRunState::Interrupted, false);
+    super::failed_publication::escalate(&f, &f.source.run_id);
+    let request = open_request(&f);
+    assert_eq!(request.answers[0].label, "Done — requeue");
+}
+
+fn interrupted_publication_cannot_be_automatically_requeued() {
+    for output in [
+        json!({"decision": "requeue", "reason": "retry"}),
+        json!({"decision": "rerun_ci", "head_sha": "abc", "reason": "retry checks"}),
+    ] {
+        let mut f = Fixture::new();
+        super::published_owner::publication(&mut f);
+        park_source(&mut f, JobRunState::Interrupted, false);
+        apply_interrupted(&f, output);
+        assert_eq!(status(&f), TaskStatus::Blocked);
+        assert_eq!(open_request(&f).answers[0].id, "dismiss");
+        assert_eq!(recorded_by_anyone(&f, "published_owner_requeued"), 0);
+    }
+}
+
+fn interrupted_pipeline_publication_rewrite_discloses_and_discards_on_answer() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    let forge = delivery_forge(&f);
+    f.runtime = f
+        .runtime
+        .clone()
+        .with_task_pr_forge(Arc::new(forge.clone()));
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Reject", "consequence": "Stop work", "action": {"kind": "reject"}},
+                {"summary": "Rewrite", "consequence": "Discard and retry",
+                 "rewrite": {"description": "A changed task"},
+                 "action": {"kind": "requeue"}},
+                {"summary": "Retry", "consequence": "Requeue", "action": {"kind": "requeue"}}
+            ], "recommended": 2
+        }),
+    );
+
+    let request = open_request(&f);
+    let rewrite = request
+        .answers
+        .iter()
+        .find(|answer| answer.id == "2")
+        .expect("changing-rewrite option is offered");
+    assert!(
+        rewrite.label.contains("candidate is discarded")
+            && rewrite.consequence.contains("candidate is discarded"),
+        "reading discloses discard: {rewrite:?}"
+    );
+
+    answer(&f, &request, "2").unwrap();
+
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    assert_eq!(task.status, TaskStatus::Backlog);
+    assert_eq!(task.description, "A changed task");
+    assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
+    assert_eq!(
+        forge
+            .closed
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(number, _)| *number)
+            .collect::<Vec<_>>(),
+        [17]
+    );
+    assert_eq!(
+        task::get_decision_request(&f.runtime, &request.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Answered
+    );
+    let (run, setup) = next(&f);
+    let resumed = f.action(
+        "candidate_resume",
+        json!({"job_run_id": run.run_id, "task_ids": [f.task],
+        "workspace_path": setup["workspace_path"], "base_sha": setup["base_sha"]}),
+    );
+    assert_eq!(resumed["implement"], true, "{resumed}");
+}
+
+fn interrupted_unbound_publication_rewrite_discloses_and_discards_on_answer() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    state.pipeline["push"] = Value::Null;
+    state.pipeline["pr_open"] = Value::Null;
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
+    let forge = delivery_forge(&f);
+    f.runtime = f
+        .runtime
+        .clone()
+        .with_task_pr_forge(Arc::new(forge.clone()));
+    park_source(&mut f, JobRunState::Interrupted, false);
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Rewrite criteria", "consequence": "Retry with new criteria",
+                 "rewrite": {"acceptance_criteria": ["Updated criterion"]},
+                 "action": {"kind": "requeue"}},
+                {"summary": "Retry", "consequence": "Requeue", "action": {"kind": "requeue"}}
+            ], "recommended": 1
+        }),
+    );
+
+    let request = open_request(&f);
+    assert_eq!(
+        request
+            .answers
+            .iter()
+            .map(|answer| answer.id.as_str())
+            .collect::<Vec<_>>(),
+        ["1"]
+    );
+    assert!(
+        request.answers[0].label.contains("candidate is discarded")
+            && request.answers[0]
+                .consequence
+                .contains("candidate is discarded"),
+        "reading discloses discard: {:?}",
+        request.answers[0]
+    );
+
+    answer(&f, &request, "1").unwrap();
+
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    assert_eq!(task.status, TaskStatus::Backlog);
+    assert_eq!(task.acceptance_criteria, ["Updated criterion"]);
+    assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 1);
+    assert_eq!(
+        forge
+            .closed
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(number, _)| *number)
+            .collect::<Vec<_>>(),
+        [17]
+    );
+    assert_eq!(
+        task::get_decision_request(&f.runtime, &request.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Answered
+    );
+}
+
+fn live_interrupted_pipeline_publication_refuses_rewrite_without_discarding() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    let forge = delivery_forge(&f);
+    f.runtime = f
+        .runtime
+        .clone()
+        .with_task_pr_forge(Arc::new(forge.clone()));
+    park_source(&mut f, JobRunState::Interrupted, false);
+    let mut source = f.source.clone();
+    source.pid = Some(std::process::id());
+    let orbit_common::process::identity::ProbeOutcome::Token(token) =
+        orbit_common::process::identity::probe_process_start_identity(std::process::id())
+    else {
+        panic!("the live worker identity must be readable");
+    };
+    source.pid_start_time = Some(token);
+    save_run(&f, &source);
+    let before_description = task::get_task(&f.runtime, &f.task).unwrap().description;
+    apply_interrupted(
+        &f,
+        json!({
+            "decision": "decide", "summary": "Choose a recovery",
+            "options": [
+                {"summary": "Reject", "consequence": "Stop work", "action": {"kind": "reject"}},
+                {"summary": "Rewrite", "consequence": "Discard and retry",
+                 "rewrite": {"description": "A changed task"},
+                 "action": {"kind": "requeue"}}
+            ], "recommended": 2
+        }),
+    );
+
+    let request = open_request(&f);
+    let rewrite = request
+        .answers
+        .iter()
+        .find(|answer| answer.id == "2")
+        .expect("changing-rewrite option is offered");
+    assert!(
+        !rewrite.label.contains("candidate is discarded")
+            && !rewrite.consequence.contains("candidate is discarded"),
+        "live interrupted run must not disclose discard: {rewrite:?}"
+    );
+
+    let error = answer(&f, &request, "2").unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("orbit job resume {}", f.source.run_id)),
+        "{error}"
+    );
+    let task = task::get_task(&f.runtime, &f.task).unwrap();
+    assert_eq!(task.status, TaskStatus::Blocked);
+    assert_eq!(task.description, before_description);
+    assert_eq!(recorded_by_anyone(&f, CANDIDATE_DISCARDED_EVENT), 0);
+    assert!(forge.closed.lock().unwrap().is_empty());
+    assert_eq!(
+        task::get_decision_request(&f.runtime, &request.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        DecisionRequestState::Open
+    );
+}
+
 crate::scenario_table!(
     held_observation_scenarios,
     a_held_forge_observation_offers_the_resume_instead_of_a_requeue,
     a_requeue_of_a_held_forge_observation_names_the_resume,
     the_held_resume_is_not_offered_without_its_prerequisites,
-    an_ordinary_escalation_keeps_its_requeue_answer
+    an_ordinary_escalation_keeps_its_requeue_answer,
+    an_interrupted_publication_offers_an_applicable_answer,
+    interrupted_decisions_keep_other_options,
+    interrupted_decisions_filter_unchanged_rewrites,
+    interrupted_decisions_with_only_unchanged_rewrites_fall_back,
+    interrupted_decisions_strip_every_backlog_return_without_rewrite,
+    interrupted_decisions_keep_the_option_that_does_not_return_the_task,
+    unpublished_interrupted_escalation_keeps_requeue,
+    interrupted_publication_cannot_be_automatically_requeued,
+    interrupted_pipeline_publication_rewrite_discloses_and_discards_on_answer,
+    interrupted_unbound_publication_rewrite_discloses_and_discards_on_answer,
+    live_interrupted_pipeline_publication_refuses_rewrite_without_discarding
 );

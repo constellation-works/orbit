@@ -1,16 +1,17 @@
 //! Owner and provider signalling safety with injected identity probes.
 
 #[cfg(unix)]
-use crate::app::run::record::owner::{
-    OwnerIdentity, ProviderStop, classify_run_owner_with_probes, stop_provider_process,
-    stop_provider_process_with_probe,
-};
-#[cfg(unix)]
 use orbit_common::process::identity::STABLE_TOKEN_PREFIX;
 #[cfg(unix)]
 use orbit_common::process::identity::{
     PidNamespaceScope, ProbeOutcome, ProcessLiveness, probe_process_start_identity,
     process_is_alive,
+};
+
+#[cfg(unix)]
+use crate::app::run::record::owner::{
+    OwnerIdentity, ProviderStop, classify_run_owner_with_probes, stop_provider_process,
+    stop_provider_process_with_probe,
 };
 
 /// Fault injection: conservative Alive cannot authorize signalling when the

@@ -8,10 +8,9 @@
 //! call from here would close a cycle. This port is the way in:
 //! `app::auto_task` implements it and `app::port` binds the adapter.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition};
+use std::path::PathBuf;
 
 use crate::app::task::TaskAddParams;
 

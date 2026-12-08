@@ -21,21 +21,25 @@ in older registrations.
 
 This registers the checkout, creates `.orbit/` and seeds default skills, jobs,
 activities, policies, routines and auto-task definitions. `--mcp` registers
-Orbit's MCP server with detected agent clients as
-`orbit mcp serve --operator --workspace <ws_id>` — **operator authority**, able
-to dispatch workflows (`orbit.workflow` action `ship`), observe/resume runs and
-run `orbit.command.exec`. It is the deliberate bootstrap for a human-facing
-orchestrator; bare `orbit mcp serve` and any worker/agent-launched MCP session
-stay agent-only. `--workspace` binds the session so workspace-scoped tools route
-without a per-call selector (most MCP clients cannot announce one at initialize).
+Orbit's MCP server with detected agent clients as `orbit mcp serve --operator
+--workspace <ws_id>` — **operator authority**, able to dispatch workflows
+(`orbit.workflow` action `ship`), observe/resume runs and run
+`orbit.command.exec`.
+
+It is the deliberate bootstrap for a human-facing orchestrator; bare `orbit mcp
+serve` and any worker/agent-launched MCP session stay agent-only. `--workspace`
+binds the session so workspace-scoped tools route without a per-call selector
+(most MCP clients cannot announce one at initialize).
 
 `orbit mcp serve --orchestrator <crew>` binds a purely descriptive default:
-tasks the session creates are attributed to that crew unless the call passes
-its own `orchestrator`. Independent of `--operator`, it grants nothing, doesn't
+tasks the session creates are attributed to that crew unless the call passes its
+own `orchestrator`. Independent of `--operator`, it grants nothing, doesn't
 choose the crew or model a task executes under and never rewrites an existing
-task. It resolves against the call's workspace, so an unconfigured name fails
-that call rather than selecting another crew. A connection outlives a client
-model switch: pass `orchestrator` per call or restart the session when the
+task.
+
+It resolves against the call's workspace, so an unconfigured name fails that
+call rather than selecting another crew. A connection outlives a client model
+switch: pass `orchestrator` per call or restart the session when the
 orchestrating crew changes.
 
 Choose the real integration branch; don't assume the product default `main` is

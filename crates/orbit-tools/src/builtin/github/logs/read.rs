@@ -4,6 +4,7 @@ use serde_json::Value;
 
 use super::super::{StreamedLog, StreamedLogCollector};
 use super::{fallback::*, selection::*, stream::*};
+
 /// One bounded log read, and where its bytes came from.
 pub struct RunLogRead {
     pub log: StreamedLog,

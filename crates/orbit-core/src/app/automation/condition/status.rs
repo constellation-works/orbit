@@ -2,9 +2,6 @@
 //! `auto-task list` and the dashboard: ownership, arm states and holds, the
 //! stall, recent fires with their upstream chain, and `self` (§9, §11).
 
-use std::collections::{BTreeMap, HashMap};
-use std::ops::ControlFlow;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{ConditionCarrier, self_facts};
 use orbit_common::OrbitError;
@@ -14,6 +11,8 @@ use orbit_types::workflow::automation::{
 };
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::ControlFlow;
 
 use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
 use crate::OrbitRuntime;

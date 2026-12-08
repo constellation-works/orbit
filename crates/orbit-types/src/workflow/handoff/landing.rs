@@ -1,5 +1,6 @@
 //! Landing records of a handoff: attempts, stop evidence, event names and
 //! operator retry requests.
+
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};

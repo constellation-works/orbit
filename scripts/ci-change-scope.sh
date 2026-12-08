@@ -125,7 +125,7 @@ mode=full
 reason="no narrower scope applies"
 
 if [ "${EVENT:-}" = pull_request ]; then
-  if [[ -v PR_CHANGED_FILES ]]; then
+  if [ "${PR_CHANGED_FILES+set}" = set ]; then
     count=$PR_CHANGED_FILES
   else
     count=$(api "repos/$GH_REPO/pulls/$PR" | jq -r '.changed_files // empty' 2>/dev/null)
@@ -144,7 +144,9 @@ if [ "${EVENT:-}" = pull_request ]; then
       if selection=$(RUSTUP_TOOLCHAIN=stable python3 "$scripts/ci-test-affected.py" \
         --pull-request-scope - <<<"$paths"); then
         selected=$(sed -n 1p <<<"$selection")
-        if [[ "$selected" =~ ^affected:[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; then
+        # Bash 3.2 can parse regex grouping from a variable.
+        affected_pattern='^affected:[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$'
+        if [[ "$selected" =~ $affected_pattern ]]; then
           mode=$selected
         fi
         reason="test selection: $(sed -n 2p <<<"$selection")"
@@ -184,14 +186,15 @@ elif [ "${EVENT:-}" = push ]; then
   # Unset, only a still-full run can become docs, so skip wins. Set, a
   # docs-only delta whose named parent checks all succeeded becomes docs
   # even when the same tree would otherwise skip.
-  if { [ "$mode" = full ] || [ -v DOCS_BEFORE_CHECKS ]; } &&
+  if { [ "$mode" = full ] || [ "${DOCS_BEFORE_CHECKS+set}" = set ]; } &&
     [[ "${BEFORE:-}" =~ ^[0-9a-f]{40}$ ]] && [[ ! "$BEFORE" =~ ^0+$ ]]; then
     compare=$(api "repos/$GH_REPO/compare/$BEFORE...$SHA")
     # The compare endpoint lists at most 300 files; beyond that, run in full.
+    compare_count_pattern='^([1-9]|[1-9][0-9]|[12][0-9][0-9])$'
     if [ "$(jq -r '.status // empty' <<<"$compare" 2>/dev/null)" = ahead ] &&
-      [[ "$(jq -r '.files | length' <<<"$compare" 2>/dev/null)" =~ ^([1-9]|[1-9][0-9]|[12][0-9][0-9])$ ]] &&
+      [[ "$(jq -r '.files | length' <<<"$compare" 2>/dev/null)" =~ $compare_count_pattern ]] &&
       docs_only <<<"$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<<"$compare" 2>/dev/null)"; then
-      if [ -v DOCS_BEFORE_CHECKS ]; then
+      if [ "${DOCS_BEFORE_CHECKS+set}" = set ]; then
         if docs_parent_checks_succeeded; then
           mode=docs
           reason="every path pushed since tested commit $BEFORE is Markdown outside crates/, plugin/ and Cargo-read paths, and every configured parent check succeeded"

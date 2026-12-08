@@ -1,22 +1,27 @@
 //! The host workspace registry commands, each on the workspace the `Core` is
 //! bound to.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_registry::workspace_registry::{
-    self, WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind,
+    self, WorkspaceRename, WorkspaceShipModeRebind, WorkspaceSourceRemoteRebind,
 };
 use orbit_registry::{MachineIdentityState, inspect_machine_identity, load_machine_identity};
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspacePublicationBinding,
     WorkspaceRegistry,
 };
+use serde_json::json;
+use std::path::Path;
 
 use super::preset::applied_workspace_preset;
 use super::{Registered, RoleAssignment, Seeding, Shown};
 use super::{WorkspaceListRow, WorkspaceListSelection};
 use crate::application::seeding_policy::{SeedingPolicyExclusions, workspace_seeding_policies};
+use crate::runtime::audit::system::{
+    AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
+};
 use crate::{Core, ShipMode};
 
 pub(super) fn list(
@@ -296,6 +301,115 @@ pub(super) fn unbind_publication(core: &Core) -> Result<WorkspacePublicationBind
         workspace_registry::save_registry_to(&registry, &registry_path)?;
         Ok(removed)
     })
+}
+
+/// Rename one registered workspace in place while keeping its stable id fixed.
+///
+/// The old name is appended to `retired_names` so existing selectors keep
+/// resolving permanently with a forwarding warning. Host-local routine state
+/// (`routine_breakers` and `routine_fires`) and the task-index workspace slug
+/// metadata are updated to match the new name without rewriting any task
+/// record, comment, event, artifact, or history. Records a `workspace.renamed`
+/// workspace audit event when the name changed.
+pub(super) fn rename(
+    core: &Core,
+    workspace: &str,
+    new_name: &str,
+) -> Result<WorkspaceRename, OrbitError> {
+    let runtime = core.runtime();
+    let global_root = runtime.global_root();
+    let registry_path = workspace_registry::registry_path_for(&global_root);
+    // Serialize publication and state migration with other workspace renames.
+    let outcome = workspace_registry::with_registry_lock(&registry_path, || {
+        let mut registry = workspace_registry::load_registry_from(&registry_path)?;
+        let outcome = workspace_registry::rename_workspace(&mut registry, workspace, new_name)?;
+        if outcome.changed {
+            workspace_registry::save_registry_to(&registry, &registry_path)?;
+            // Keep task-registry workspace slug metadata aligned so subsequent
+            // `workspace init --force` and publication exports observe the new
+            // slug; this never touches any task, comment, event, or artifact row.
+            let partition_id = runtime
+                .workspace_runtime_binding()
+                .filter(|binding| binding.logical_workspace_id == outcome.workspace_id)
+                .map(|binding| binding.task_partition_id.clone())
+                .unwrap_or_else(|| outcome.workspace_id.clone());
+            let task_reg_path = task_registry_path(&global_root);
+            if task_reg_path.exists()
+                && let Ok(store) = TaskRegistryStore::open(&task_reg_path)
+                && let Err(error) = store.rename_workspace_slug(&partition_id, &outcome.new_name)
+            {
+                tracing::warn!(
+                    workspace_id = %outcome.workspace_id,
+                    %error,
+                    "failed to update task-registry workspace slug after rename"
+                );
+            }
+        }
+        // Retired names remain reserved for this workspace. Reconcile all of
+        // them on every rename, including a same-name retry after a failed
+        // migration. Keep the updates in one transaction under the registry
+        // lock so a later rename cannot overtake them.
+        if let Ok(store) = runtime.sqlite_store()
+            && let Err(error) = store.write(|tx| {
+                for source in outcome
+                    .retired_names
+                    .iter()
+                    .map(String::as_str)
+                    .chain([outcome.old_name.as_str(), outcome.workspace_id.as_str()])
+                {
+                    if source != outcome.new_name {
+                        tx.routine()
+                            .rename_source_workspace(source, &outcome.new_name)?;
+                    }
+                }
+                Ok(())
+            })
+        {
+            tracing::warn!(
+                workspace_id = %outcome.workspace_id,
+                %error,
+                "failed to update host routine state after workspace rename"
+            );
+        }
+        Ok(outcome)
+    })?;
+
+    if outcome.changed {
+        // Record the rename as a durable workspace event in the audit log.
+        let payload = json!({
+            "event": "workspace.renamed",
+            "workspace_id": outcome.workspace_id,
+            "old_name": outcome.old_name,
+            "new_name": outcome.new_name,
+            "retired_names": outcome.retired_names,
+        });
+        if let Err(error) = record_system_audit_event(
+            runtime,
+            SystemAuditEvent {
+                execution_id_prefix: "audit-workspace-rename",
+                command: "workspace",
+                subcommand: Some("renamed"),
+                tool_name: Some("workspace.renamed"),
+                target_type: "workspace",
+                target_id: Some(&outcome.workspace_id),
+                role: runtime.actor().audit_role(),
+                status: AuditEventStatus::Success,
+                arguments_json: payload.to_string(),
+                error_message: None,
+                workspace_id: Some(&outcome.workspace_id),
+                task_id: None,
+                attribution: AuditRunAttribution::Environment { run_id: None },
+            },
+        ) {
+            tracing::warn!(
+                workspace_id = %outcome.workspace_id,
+                %error,
+                "failed to record workspace rename audit event"
+            );
+        }
+    }
+
+    Ok(outcome)
 }
 
 /// The bound checkout's logical workspace id, or the runtime's own.

@@ -10,6 +10,7 @@ mod reviewers;
 
 use super::score::{RowInput, Term};
 use super::{AgentFacts, AgentRole, ExecutionScope, WindowBounds};
+
 /// Each implementer row's tasks with the scorecard's per-task counts and
 /// expectations, for the model ranking.
 pub(super) use implementer::{

@@ -22,13 +22,14 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
 
 - **`qa-sweep`** (`medium`) — hourly. Exercises recent changes hands-on through
   their real user-facing paths, not just the test suite, and files a task per
-  non-duplicate issue. In agent-executor sandboxes and linked job-run
-  worktrees the managed `.git` mount is read-only by design; never work around
-  it by chmod or host-side gitdir writes. Use
-  `mkdir -p .orbit/tmp && mktemp -d .orbit/tmp/qa-base.XXXXXX` for a new, empty
-  directory, then `git archive <sha> | tar -x -C <that path>` for a baseline
-  revision without writing `.git`, and `git show HEAD:<path> > <path>` to
-  revert a tracked file when `git checkout --` cannot take `index.lock`.
+  non-duplicate issue. In agent-executor sandboxes and linked job-run worktrees
+  the managed `.git` mount is read-only by design; never work around it by chmod
+  or host-side gitdir writes.
+  - Use `mkdir -p .orbit/tmp && mktemp -d .orbit/tmp/qa-base.XXXXXX` for a new,
+    empty directory, then `git archive <sha> | tar -x -C <that path>` for a
+    baseline revision without writing `.git`, and `git show HEAD:<path> >
+    <path>` to revert a tracked file when `git checkout --` cannot take
+    `index.lock`.
 - **`friction-curation`** (`medium`) — daily. Deduplicates open friction against
   task history, verifies each survivor still reproduces, resolves those that
   don't and files fix tasks for those that do. A survivor owned by another
@@ -141,9 +142,10 @@ For ongoing selection and reconciliation, follow [Seeding policy](configuration-
   `RELEASING.md`, covering the docs tree and the tracked root contributor docs
   its brief validates without locking the whole tree. It omits
   `no-diff-expected` so it holds a lock on that scope while correcting drift.
+
   The worker selects the batch at run time; task-pilot preparation keeps the
-  template selectors and does not replace them with the batch or with a
-  document the brief excludes.
+  template selectors and does not replace them with the batch or with a document
+  the brief excludes.
 - **`comment-hygiene`** (`low`) — daily. The code-comment counterpart of
   `doc-duties`: checks at most six tracked source files and about 1,500 lines
   against a generic comment standard in its body (comments say why, doc

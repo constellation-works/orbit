@@ -80,9 +80,13 @@ impl App for ConsensusApp {
         let settings = core.runtime().consensus_settings();
         Ok(match command {
             Command::Show => Outcome::Shown(view::show(settings)),
-            Command::Lead(seat) => Outcome::LeaderNamed(
-                super::resident::ConsensusLeader(core.runtime()).name(&seat, chrono::Utc::now())?,
-            ),
+            Command::Lead(seat) => {
+                let rt = core.runtime();
+                let actor = rt.actor().resolve_write_label(None, None)?;
+                // Naming checks the seat's shift under its lock before it
+                // withdraws any open election, then writes the lease.
+                Outcome::LeaderNamed(super::resident::ConsensusLeader(rt).name(&seat, &actor)?)
+            }
             Command::Stats => {
                 Outcome::Stats(super::resident::ConsensusReader(core.runtime()).stats()?)
             }

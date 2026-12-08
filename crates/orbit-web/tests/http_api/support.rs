@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use tracing_subscriber::prelude::*;
 
 const CHILD_TEST: &str = "ORBIT_HTTP_TEST_CHILD";
+
 const FIXTURE_ROOT: &str = "ORBIT_HTTP_FIXTURE_ROOT";
 
 /// No environment mutation in the parent: managed authority is removed only on the child command.
@@ -240,6 +241,7 @@ impl Fixture {
             workspaces: vec![Workspace {
                 id: id.clone(),
                 name: "fixture".into(),
+                retired_names: Vec::new(),
                 owner_machine_id: Some(owner_machine_id),
                 git_remote: None,
                 ship_mode: None,

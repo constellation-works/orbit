@@ -7,7 +7,7 @@ the `agent_implement` instruction lists the headings to fill. Optional agent
 sections may be left to the template; required sections must have content.
 When neither setting adds a heading, no section artifact is needed.
 
-Write `.orbit/tmp/pr-sections.json` with exactly this top-level shape, using
+Write `pr-sections.json` under `.orbit/tmp/` with exactly this top-level shape, using
 one entry per configured heading. Each value is the Markdown for that section
 without its heading:
 

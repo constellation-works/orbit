@@ -12,6 +12,7 @@ use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
 use crate::{OrbitBuiltinAction, ToolContext};
 
 const CREATE_ENVELOPE_KEYS: &[&str] = &["workspace", "request_id", "model"];
+
 const UPDATE_ENVELOPE_KEYS: &[&str] = &[
     "workspace",
     "request_id",
@@ -311,6 +312,7 @@ fn guarded_required_field(
         input, field, required, create,
     ))
 }
+
 pub(super) fn write(
     ctx: &ToolContext,
     mut input: Value,

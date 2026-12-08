@@ -552,6 +552,12 @@ def main():
     for option in ("poll_seconds", "timeout_seconds", "absent_grace_seconds"):
         if not math.isfinite(getattr(args, option)):
             parser.error(f"--{option.replace(chr(95), chr(45))} must be finite")
+    if args.poll_seconds <= 0:
+        parser.error("--poll-seconds must be positive")
+    if args.timeout_seconds < 0:
+        parser.error("--timeout-seconds must be non-negative")
+    if args.absent_grace_seconds < 0:
+        parser.error("--absent-grace-seconds must be non-negative")
     repository = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["GITHUB_RUN_ID"]
     poller = JobListingPoller(repository, run_id, args.poll_seconds)
@@ -613,7 +619,7 @@ def await_workflow_jobs(args, poller):
                         return 1
                     if name not in reported:
                         reported.add(name)
-                        print(f"ci-await: {name} step '{args.step}' succeeded started={started}")
+                        print(f"ci-await: {name} step '{args.step}' succeeded started={started}", flush=True)
                     continue
                 if status != "completed":
                     pending.append(f"{name} ({status})")
@@ -626,7 +632,7 @@ def await_workflow_jobs(args, poller):
                 if name not in reported:
                     reported.add(name)
                     print(f"ci-await: {name} succeeded started={started} completed={completed} "
-                          f"elapsed_s={elapsed(started, completed)}")
+                          f"elapsed_s={elapsed(started, completed)}", flush=True)
             if absent:
                 # A job whose `needs` are unfinished is not listed yet. It
                 # stays pending while another job could still be one of its

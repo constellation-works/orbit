@@ -33,6 +33,7 @@ These options work before or after a subcommand, except where that subcommand al
 | `orbit workspace source-remote show` \| `rebind --remote <URL>` | Show the source-repository identity, or replace the remote after a repository transfer. |
 | `orbit workspace publication bind\|show\|rebind\|remove` | Manage the binding to a [task-publication repository](/how-to/task-publication/). |
 | `orbit workspace remove\|teardown <workspace>` | `remove` deregisters a workspace and keeps its `.orbit`; `teardown --confirm` removes all Orbit artifacts from it. |
+| `orbit workspace rename <old> <new>` | Rename a workspace while keeping its stable ID fixed and forwarding the old name permanently. |
 | `orbit config show\|keys\|path` \| `get <key>` \| `set <key> <value>` | Read and write [configuration](/reference/config/). `set --global` targets `~/.orbit/config.toml`. |
 | `orbit config browser-kit status\|install\|verify\|remove` | [Manage the headless browser kit](/getting-started/install/#prepare-a-browser-kit-for-ui-tasks) that workers use to check UIs. |
 | `orbit host add <ssh-target>` \| `list` \| `show <host>` \| `offline --reason <REASON> [--until <TIMESTAMP>] <HOST>` \| `online <HOST>` \| `rename <host> <new-name>` \| `remove <host>` | Register and inspect the [remote Orbit hosts](/how-to/multi-host/), or [acknowledge planned downtime](/how-to/multi-host/#acknowledge-planned-downtime) while keeping a host registered. |
@@ -244,7 +245,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 |---|---|
 | `orbit decision list` \| `show <id>` \| `answer <id> <answer>` | List open decision requests. `--all` adds answered, superseded and expired ones; a listing that includes a closed state is newest first and shows 50 requests per page by default. Narrow with `--state` (repeatable), `--gate`, `--task`, `--topic` or `--q` (every term must match), or pass `--projection summary` for one row per request. Page with `--limit` (1 to 200) and `--offset`; `--json` then reports `total` and `truncated`. `show` prints one request with its allowed answers, and `answer` answers one as the operator. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task) on a human-crew task. |
-| `orbit decision reverse <id>` | Re-open a request that a precedent or a model answer settled. Operator only. |
+| `orbit decision reverse <id>` | Re-open a request that a precedent, model or peer answer settled. Operator only. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |
 | `orbit decision submit <id> <answer> --channel <channel> --token <token>` | Submit a human's answer through a registered decision channel. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
@@ -272,5 +273,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit resident control <task-or-seat> <pause\|resume\|stop\|wake\|takeover\|release> --reason <why>` | Change whether a resident fires. `pause` and `resume` accept a seat name; the other actions need the mandate's task id. `stop` ends the mandate and leaves its seat empty until `resume` names the seat. |
 | `orbit resident checkpoint <task> --record <json>` | Append the live cycle's checkpoint record. |
 | `orbit resident metrics\|digest` | Report the resident [metrics or digest](/reference/resident-mandates/#digest-and-metrics): interventions, escalations and reversals. |
-| `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a `consensus_call` request. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
+| `orbit consensus show` | Print the consensus list each resident write lands in, marking each line `default` or `override` (`[consensus.tools]` and `[consensus.decisions]` in `config.toml`). A resident write classified as `leader_approval`, `quorum_approval` or `operator_only` is refused with `consensus_held` and opens a decision request. Leader readers record a verdict, quorum seats cast sealed ballots, and the operator settles requests while shadow is on. `no_approval` calls and `orbit.resident.checkpoint` are not held. |
 | `orbit consensus explain <operation> [name=value...]` | Print the list one call lands in and the selector or floor rule that decided it. A read is never classified: the text output says `only reads, never classified`, and JSON has `list: null` and `decided_by: "read"`. |
+| `orbit consensus lead <seat>` | Name the leader for a seat's active shift and end any open election. |
+| `orbit consensus stats` | Show reader agreement with operator answers in shadow mode. |

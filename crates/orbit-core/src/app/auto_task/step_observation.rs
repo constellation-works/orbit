@@ -1,7 +1,5 @@
 //! Read-only evaluation of a frozen auto-task step.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{
     CheckedAutoTaskStep, ConditionCarrier, ConditionEvaluator, JobWaitFacts, ResultFacts,
@@ -16,12 +14,12 @@ use orbit_types::workflow::{
     JobV2StepBody, PipelineState,
 };
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::app::automation::condition::{evaluate_guard, facts};
+use std::collections::BTreeSet;
 
 use super::completion::contract_admission_hold;
 use super::job_step::{bound_task, parse_frozen_job, resolve_target};
+use crate::OrbitRuntime;
+use crate::app::automation::condition::{evaluate_guard, facts};
 
 /// The observation cadence while a frozen step waits.
 const RECHECK_SECONDS: i64 = 60;

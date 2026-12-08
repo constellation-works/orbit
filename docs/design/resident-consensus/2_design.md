@@ -2,12 +2,12 @@
 title: Resident Consensus — Design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-07
 status: Accepted
 feature: resident-consensus
 doc_role: design
 type: design
-summary: "Consensus lists (slice 1, built), held calls to the operator (slice 2, built), the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order"
+summary: "Consensus lists, held calls to the operator, the reader, the quorum panel, the leader lease with terms, dispute and election, blind seats, the code floor, new rights and the build order, all built"
 tags: [resident-consensus, resident-orchestrator, standing-residents, human-decision-channel]
 related_features: [resident-orchestrator, standing-residents, human-decision-channel, operations-as-data, operator-attention]
 related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
@@ -15,7 +15,7 @@ related_artifacts: [ORB-32037, ORB-32072, ORB-32073, ORB-32076]
 
 # Resident Consensus — Design
 
-This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. The `auto_task` right covers definition add/update calls, subject to the cycle activity's tool policy; a right alone does not make a denied tool callable. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
+This doc proposes how residents check each other: which calls are held, who releases them, and what stays the operator's. It builds on seats ([standing-residents](../standing-residents/2_design.md)) and on decision requests ([human-decision-channel](../human-decision-channel/2_design.md)). Slices 1 and 2 of §15 are built. Slice 3 has delivered the `jobs`, `config` and `auto_task` rights. The `auto_task` right covers definition add/update calls, subject to the cycle activity's tool policy; a right alone does not make a denied tool callable. Slice 4 has delivered blind seat views. Slices 5 and 6 add the leader lease and reader for held calls, with shadow on by default. Slice 7 adds the quorum panel and slice 8 disputes and elections, so every slice is built. The evidence behind hiding models, and the questions left open, are in [3_vision.md](./3_vision.md).
 
 ## 1. Three layers
 
@@ -114,7 +114,7 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 
 - **Bound to the exact call.** The guard matches the repeated call's operation and input digest against one approved, unused request from the same mandate. Anything else is a new request.
 - **Once.** The run is keyed on the action ledger, which already answers a retried, completed action with its recorded result.
-- **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement.
+- **A peer answer is never a human answer.** It is recorded with the answering seat and the gate, as `answer_triage` answers are today. The funnel through which an answer counts as the human's ([human-decision-channel/2_design.md §3](../human-decision-channel/2_design.md#3-delegated-human-authority)) is untouched. `orbit decision reverse` re-opens a peer settlement. An election that closed without a winner and kept its incumbent has no settlement to re-open, so `orbit decision reverse` refuses it and writes nothing. Naming a leader replaces the incumbent.
 - **Appeal goes up, never sideways.** A declined request may go to the operator. It cannot be reopened for a different reader.
 
 **Hold mechanics.** A resident write classified into `leader_approval`, `quorum_approval` or `operator_only` (other than `orbit.resident.checkpoint`, which writes no action row) is held after rights checks (`crates/orbit-core/src/app/resident/consensus_hold.rs`). The caller passes `reason`, `evidence` (or `evidence_ids`) and required non-empty `undo` in a top-level `consensus` wrapper object (`TOOL_INPUT_TRANSPORT_WRAPPER_KEYS`), which is stripped before canonical digesting (`sha256:v2:` over `(operation, input)`) and handler dispatch; omitting or blanking `consensus.undo` when raising refuses with `consensus_undo_required`. A hold opens a `DecisionGate::ConsensusCall` request on the requesting mandate with `approve` and `decline` answers. It returns `consensus_held` with the request id. Operator-only and unseated calls go straight to the operator. Seated calls follow the leader or quorum rules below. The universal `DecisionRequestState` keeps its four queue states (`open`, `answered`, `superseded`, `expired`) while `ConsensusCallRequest.state` derives the seven consensus lifecycle states (`open`, `to_operator`, `approved`, `declined`, `executed`, `lapsed`, `in_doubt`) from task history, linked `resident_action` rows (`ResidentActionConsensus.request_id`), mandate status/control, authority revision, optional `config.set` setting binding, and the 6-hour approval window (`CONSENSUS_CALL_APPROVAL_TTL_HOURS`). Repeating an identical call after an approval executes once under the mandate task's write lock; a second identical call returns `already_done` with the recorded ledger key, reference, subject and request id without re-running; a lapsed approval refuses with `consensus_lapsed` (pass `consensus.re_request: true` with `consensus.undo` to open a fresh request); and an unclosed `started` action row leaves the request `in_doubt` and refuses retries with `consensus_in_doubt` without raising a new request.
@@ -130,7 +130,7 @@ The request is a decision request on a new gate, `consensus_call`. It carries:
 
 **What a reader must record.** An answer carries `checked`: the record ids it opened and what it confirmed. An answer without it is refused. Orbit cannot prove the reader read anything. The field makes a rubber stamp visible in the log.
 
-**As built (slices 5 and 6).** A leader reader calls `orbit.decision.answer` through its active cycle, passing the `term` from the brief and `checked` as a list of `{id, confirmed}` records. A seated requester appeals a live peer decline with `answer = "appeal"`. An appeal or an operator reversal opens the operator route and retains the verdict. The shadow setting is captured on raise. In shadow, an operator can answer immediately. The reader can record one verdict before operator settlement or the one-hour deadline.
+**As built (slices 5 and 6).** A leader reader calls `orbit.decision.answer` through its active cycle, passing the `term` from the brief and `checked` as a list of `{id, confirmed}` records. A seated requester appeals a live peer decline with `answer = "appeal"`. An appeal or an operator reversal opens the operator route and retains the verdict. The shadow setting is captured on raise. In shadow, an operator can answer immediately. The reader can record one verdict before operator settlement or the one-hour deadline. A dispute that moves an unrun settlement onto the leader list starts a new one-hour window. Any dispute that moves an unrun settlement up a list extends the request's expiry to at least 72 hours after that dispute, leaving time for panel or operator review.
 
 **A request is an addressed wake.** A request waiting on a seat is a wake item for that seat ([standing-residents/2_design.md §6](../standing-residents/2_design.md#6-condition-wakes)), so its reader becomes due at the first due check after the cadence floor. The digest uses the addressed seat as its key, independently of the request list.
 
@@ -150,7 +150,7 @@ A decision is the same record as a held call, on the gate `consensus_decision`. 
 
 - **The requester tags it.** A tag in no list is refused when the request is raised, with the known tags: a typo should fail, not route. A request with no tag takes leader approval.
 - **The strictest list among its tags applies.**
-- **A reader may add a tag and never remove one.** A decision can move toward the panel or the operator, never away. The same question, options and topic identify an open decision on the mandate. Repeating it returns the existing request and tags. If the repeat would add tags or require a stricter list, it names the open request for the addressed reader to retag.
+- **A reader may add a tag and never remove one.** A decision can move toward the panel or the operator, never away. An election is the exception: it takes no tags. The same question, options and topic identify an open decision on the mandate. Repeating it returns the existing request and tags. If the repeat would add tags or require a stricter list, it names the open request for the addressed reader to retag.
 - **No-approval decisions get a reader after the fact.** The recommended option records the requester's choice immediately. Core writes it to the cycle's checkpoint under `consensus_decisions` and shows it under `decisions_awaiting_veto` in the resident digest. The leader reads that list after the fact. Disputes follow in §9.
 - **A decision is enforced only through its act.** Where a decision ends in a call, the list for that operation is the gate. The tag list says who should agree first, and the log shows when an act ran without that agreement.
 
@@ -158,7 +158,7 @@ A decision is the same record as a held call, on the gate `consensus_decision`. 
 
 **Checkpoint and digest size (STD-08 §R1).** The next cycle reads its predecessor's `consensus_decisions` to recover the recorded choice. Core also reads the rows to build the veto list. The checkpoint array is omitted when empty. Each row stores the decision ID, summary, tags, answer label and risk class. Each cycle admits up to 20 rows and 8 KiB of encoded JSON for this array, within the 64 KiB limit for the full checkpoint. Core checks both limits before persisting another immediate decision.
 
-The leader reads `decisions_awaiting_veto` for decisions that merit a dispute. These rows add `tags`, `answer` and `list` to the existing digest fields. Managers and operators use `consensus_settlements` to audit results and the supporting evidence. Each quorum settlement includes the final tally and all ballots cast, including each voter's checked records and optional note. Both sections cover the requested lookback (14 days by default); `top` limits the pains list. In a 24-cycle shift with one short no-approval decision per cycle, estimate about 300 bytes per checkpoint array and 9 KiB across the digest's 24 veto rows. Three short ballots per settlement (one checked record each, no notes) add about 1 KiB per settlement, or 24 KiB for one settlement per cycle. These are size estimates: veto rows scale with the decisions in the window, and settlement rows scale with panel size and the ballot evidence recorded.
+The leader reads `decisions_awaiting_veto` for decisions that merit a dispute. These rows add `tags`, `answer` and `list` to the existing digest fields. Managers and operators use `consensus_settlements` to audit results and the supporting evidence. Each quorum settlement includes the final tally and all ballots cast, including each voter's checked records and optional note. Both sections cover the requested `since` lookback, which defaults to 14 days. In a 24-cycle shift with one short no-approval decision per cycle, estimate about 300 bytes per checkpoint array and 9 KiB across the digest's 24 veto rows. Three short ballots per settlement (one checked record each, no notes) add about 1 KiB per settlement, or 24 KiB for one settlement per cycle. These are size estimates: veto rows scale with the decisions in the window, and settlement rows scale with panel size and the ballot evidence recorded.
 
 ## 8. The leader lease
 
@@ -167,12 +167,13 @@ One row in the owner host's store: the holding seat, a term number and an expiry
 | Event | Rule |
 |---|---|
 | No holder, or the lease expired | The next seat to start a cycle takes it by compare-and-set, and the term goes up by one. Of two that try at once, one wins |
-| A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it. With no `leader` key nobody is preferred |
-| The leader's cycle starts | It renews the lease to its next planned wake plus a five-minute grace period, capped at the shift deadline. Cycle start uses the heartbeat until a checkpoint supplies an earlier wake |
+| A seat named in `leader` starts a cycle while a seat later in that order holds the lease | The named seat takes it, unless the holder's term is elected. An elected holder keeps the lease to the end of its shift against a preferred seat; only the end of the shift or `orbit consensus lead` ends it. With no `leader` key nobody is preferred |
+| The leader's cycle starts | It renews the lease to its next planned wake plus a five-minute grace period, capped at the shift deadline. Cycle start uses the heartbeat until a checkpoint supplies an earlier wake. For an ordinary term the expiry is reset to that value; for an elected term renewal never shortens the lease — the later of the current expiry and the computed expiry wins |
+| The leader's cycle finishes and its checkpoint names an earlier wake | For an ordinary term the expiry moves forward to the planned wake plus the five-minute grace period, capped at the shift deadline. For an elected term the expiry is unchanged |
 | The leader's shift ends | Finalize releases the lease. It does not pass to the next shift in the same seat |
 | A leader comes back after losing the lease | Its write carries the old term and is refused. The request stays open for the new leader |
 | An approval recorded before a handover | Stands. The term is checked when the approval is written, not when it is used |
-| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It ends any election |
+| The operator names a leader | `orbit consensus lead <seat>` from a terminal. It takes the lease even from an elected holder and ends any election. It checks the shift under the lock of the shift's task and every open election's task, taken in task-id order, before it withdraws anything; a shift that is no longer active or is past its deadline refuses the naming and leaves the elections and lease as they were |
 
 - **Requests wait on "the leader", not on a seat or a mandate,** so a handover moves nothing.
 - **The lease rotates by itself.** With daily shifts and no `leader` key, the lease is released daily and goes to whichever seat cycles next. No seat leads past its shift.
@@ -191,6 +192,10 @@ A lease with a term is enough because the group shares one store on one host. No
 - The winner starts a new term and holds it to the end of its shift, even against a seat named in `leader`.
 
 The election exists for the case the rotation does not cover: a seat named in `leader` takes the lease back every day, and an election is what removes it for cause.
+
+**As built (slice 8).** A seat disputes through `orbit.decision.answer` with `answer = "dispute"` and the reason as `note`. Only a peer settlement can be disputed. A dispute is recorded as a `consensus_dispute` history entry on the request (`crates/orbit-core/src/app/resident/dispute.rs`). If the call has not run (an approved or declined call, or a decision), the entry carries the next list's route: no approval to leader, leader to panel, panel to operator. The fold then withdraws the settlement, so an approved call reads `open` again and a repeated call is held. A panel needs three seats as in §6, so a smaller group's dispute goes to the operator. If the call ran (`executed` or `in_doubt`), the entry is only a mark. Every dispute is listed under `consensus_disputes` in `orbit resident digest`.
+
+A seat calls an election with `answer = "elect"` and a `note` on a request that has been disputed. That request is the citation. The election is a `consensus_decision` request on the caller's mandate, tagged `election`, which no configured list may use. Its options are the configured seats. Its panel is every other seat, and it is never shadowed, because the lease it decides is live. It needs three seats and takes no tags: a tag that required a stricter list would move it off the quorum panel it was called on. Only one election is open on a host at a time, and a seat calls at most one in 6 hours. A ballot for the voter's own seat is refused with `consensus_self_vote`. An option that reaches `quorum` wins. A split or the two-hour deadline settles the election on the incumbent with provenance `election: incumbent kept`, and the lease does not change. A winner without an active shift leaves the lease unchanged. The winning ballot installs the winner under a new term, to its shift's deadline, and records that term as `elected_term` on the lease row (store migration v107). The winning ballot also records the lease term it saw as `lease_term`, and the winner is installed only while the lease still holds that term. If the ballot commits but the lease does not change, the same seat's retry of its ballot finishes the installation instead of being refused, and any later retry leaves the term alone. While the term is elected, a renewal never shortens it and a seat named in `leader` does not displace it. Release at the end of the shift and `orbit consensus lead`, which also withdraws an open election, end it.
 
 ## 10. Blind seats
 
@@ -237,11 +242,11 @@ As built, the floor includes `orbit.resident.grant` and the dashboard's `residen
 | The operator wants | The operator reads |
 |---|---|
 | What waits | The decision queue: `to_operator` requests, each with the verdicts so far and one recommendation |
-| What was settled without them | `orbit resident digest`, one line per settlement: the list, the tags, the requester, each reader with its model family and `checked`, the term, any dispute |
+| What was settled without them | `orbit resident digest`, one line per settlement: the list, the tags, the requester, each reader with its model family and `checked`, the term. Disputes are listed apart, under `consensus_disputes`, with the seat, the reason, whether the call had run and the list it moved to |
 | To overturn one | `orbit decision reverse`. Orbit undoes nothing already done. A new order does |
-| Whether peers judge as the operator would | `orbit consensus stats`: of the requests the operator answered in shadow, the share where the peers' verdict matched |
+| Whether peers judge as the operator would | `orbit consensus stats`: the share of recorded shadow observations that match the operator's answer, grouped by model-family bucket |
 
-**Shadow.** With `shadow = true`, every held request still goes to the operator, and an available reader verdict is recorded beside it. A request with no recorded family appears in its own agreement bucket. Nothing a peer says settles anything. The agreement figures, split by `same_family`, are the evidence for turning shadow off, one list at a time.
+**Shadow.** With `shadow = true`, every held request still goes to the operator, and available reader verdicts or quorum ballots are recorded beside it. For requests the operator answered, each recorded shadow leader verdict and each ballot on a shadow quorum route is one observation. Each observation is assigned to the same, different or unknown model-family bucket according to its `same_family` value: true, false or absent, respectively. The figures report matched observations over total observations in each bucket; a request with no recorded verdict or ballot contributes none. Nothing a peer says settles anything. The agreement figures are evidence for turning shadow off. The switch is one setting, `consensus.shadow`, for the leader and quorum lists together.
 
 ## 12. Reach: four new rights
 
@@ -296,9 +301,9 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 | 3 | **Rights.** `jobs` ([ORB-32074], built), `auto_task` ([ORB-32075], built), `config` ([ORB-32076], built) | Residents reach the delegated acts |
 | 4 | **Blind seats** ([ORB-32077], built). Seat names on consensus surfaces, redaction by caller, the text check | No peer crew, model or provider identity appears in a resident's consensus view |
 | 5 | **Leader, in shadow** ([ORB-32078], built). The lease, terms, the addressed wake, `checked` | Agreement between leader and operator, split by `same_family` |
-| 6 | **Live** ([ORB-32078], built). `shadow = false` for the leader list | Requests that no longer reach the operator |
+| 6 | **Live** ([ORB-32078], built). `shadow = false`, which takes the leader and quorum lists live together | Requests that no longer reach the operator |
 | 7 | **Quorum,** shadow then live ([ORB-32079], built). The panel, sealed ballots, decision tags | Agreement on the decisions the operator would have made |
-| 8 | **Dispute and election** ([ORB-32080]) | Whether either is ever used |
+| 8 | **Dispute and election** ([ORB-32080], built) | Whether either is ever used |
 
 | Result | Check |
 |---|---|
@@ -343,6 +348,6 @@ The subject, the guard, the store, the wake, the queue and the log are all Orbit
 - [ORB-32077] — built blind seats
 - [ORB-32078] — builds the leader and reader
 - [ORB-32079] — built quorum and decision tags
-- [ORB-32080] — builds dispute and election
+- [ORB-32080] — built dispute and election
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

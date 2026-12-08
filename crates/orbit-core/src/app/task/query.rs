@@ -2,7 +2,7 @@ use orbit_common::OrbitError;
 use orbit_store::RegisteredTaskResolution;
 use orbit_types::task::{
     ArtifactManifestFileV2, ExternalRef, Task, TaskArtifact, TaskComment, TaskHistoryEntry,
-    TaskStatus,
+    TaskStatus, is_valid_orb_task_id,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -370,6 +370,24 @@ pub fn observe_dependency_status_index<'a>(
     let mut status_by_id = rt.stored().task().observe_status_index()?;
     satisfy_completed_archived_dependencies(rt, &mut status_by_id, tasks);
     Ok(status_by_id)
+}
+
+/// The union of task ids referenced by the supplied rows. Other namespaces,
+/// such as friction and ADR ids, have no task status.
+pub(super) fn task_reference_targets<'a>(
+    tasks: impl IntoIterator<Item = &'a Task>,
+) -> BTreeSet<String> {
+    tasks
+        .into_iter()
+        .flat_map(|task| {
+            task.dependencies().into_iter().chain(
+                task.relations
+                    .iter()
+                    .map(|relation| relation.target.clone()),
+            )
+        })
+        .filter(|id| is_valid_orb_task_id(id))
+        .collect()
 }
 
 /// Apply the shared archived-dependency rule

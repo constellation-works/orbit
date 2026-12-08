@@ -19,6 +19,7 @@ pub struct ReviewRepository<'a, Access> {
     conn: &'a Connection,
     _access: PhantomData<&'a Access>,
 }
+
 impl<'a, 's> ReviewRepository<'a, Snapshot<'s>> {
     pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
         Self {
@@ -27,6 +28,7 @@ impl<'a, 's> ReviewRepository<'a, Snapshot<'s>> {
         }
     }
 }
+
 impl<'a, 't> ReviewRepository<'a, Tx<'t>> {
     pub(crate) fn for_tx(tx: &'a Tx<'t>) -> Self {
         Self {
@@ -172,6 +174,7 @@ impl<Access> ReviewRepository<'_, Access> {
             .collect()
     }
 }
+
 impl ReviewRepository<'_, Tx<'_>> {
     /// Write a ledger against its previous revision, or insert its first revision.
     pub fn put_ledger(

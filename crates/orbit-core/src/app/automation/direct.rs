@@ -1,14 +1,15 @@
 //! Authorized direct delivery intents are retained before Git mutates the branch.
 
-use crate::OrbitRuntime;
-use crate::app::automation::source::Source;
-use crate::runtime::run_input::recorded_task_ids;
 use orbit_automation::{
     AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
 };
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_types::workflow::automation::*;
+
+use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
+use crate::runtime::run_input::recorded_task_ids;
 
 pub(crate) fn record_direct_landing_intent(
     runtime: &OrbitRuntime,

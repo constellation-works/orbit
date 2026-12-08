@@ -2,7 +2,7 @@
 //! and `show`).
 
 use chrono::{DateTime, Utc};
-use orbit_common::governance::notice::NoticeVerb;
+use orbit_common::governance::notice::{NOTICE_LIST_MAX_LIMIT, NoticeVerb};
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -70,7 +70,29 @@ fn list_table(value: &Value, now: DateTime<Utc>) -> Table {
         let homes: Vec<String> = degraded.iter().map(text).collect();
         table = table.trailing_notice(format!("not read: {}", homes.join(", ")));
     }
+    if value["truncated"].as_bool() == Some(true) {
+        table = table.trailing_notice(truncation_notice(value));
+    }
     table
+}
+
+fn truncation_notice(value: &Value) -> String {
+    let returned = value["notices"].as_array().map_or(0, Vec::len);
+    let shown = match value["total"].as_u64() {
+        Some(total) => format!("showing {returned} of {total}"),
+        None => format!("showing {returned}"),
+    };
+    if returned >= NOTICE_LIST_MAX_LIMIT {
+        format!(
+            "notices truncated ({shown}, max {NOTICE_LIST_MAX_LIMIT}); \
+             filter with --status, --kind, --scope, --link, --author-class or --host"
+        )
+    } else {
+        format!(
+            "notices truncated ({shown}); raise --limit (max {NOTICE_LIST_MAX_LIMIT}) \
+             or filter with --status, --kind, --scope, --link, --author-class or --host"
+        )
+    }
 }
 
 fn post_block(value: &Value) -> Block {

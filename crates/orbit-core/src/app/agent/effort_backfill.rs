@@ -10,9 +10,9 @@ use orbit_store::migrate::dispatch_effort;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub use orbit_store::migrate::dispatch_effort::DispatchEffortBackfill;
-
 use crate::OrbitRuntime;
+
+pub use orbit_store::migrate::dispatch_effort::DispatchEffortBackfill;
 
 /// The owner tool a follower reports a settled leaf's effort through.
 const CLAIM_EFFORT_TOOL: &str = "orbit.drain.claim.effort";

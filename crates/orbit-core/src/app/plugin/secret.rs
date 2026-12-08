@@ -6,19 +6,17 @@
 //! Nothing here returns, formats or logs a value. What leaves this module is
 //! a name, whether it is set, and when it was last written.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{LoadedPlugin, load_plugin_dir};
 use orbit_types::plugin::{PluginStatus, is_valid_namespace, is_valid_secret_name};
-
-use crate::OrbitRuntime;
-use crate::runtime::plugin::grants::verify_install_path;
-use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::inspect::{PluginDoctorResult, PluginSummary};
 use super::lifecycle::{installed_plugin, verified_install_path};
+use crate::OrbitRuntime;
+use crate::runtime::plugin::grants::verify_install_path;
+use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
 /// One secret as `orbit plugin secret list` shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]

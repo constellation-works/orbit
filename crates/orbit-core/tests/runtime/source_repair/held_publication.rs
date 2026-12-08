@@ -742,7 +742,7 @@ fn operator_resumes_held_auto_fix_stopped_review_task_without_a_resident_cycle()
     )
     .unwrap_err();
     assert!(
-        error.contains("orbit tool run orbit.task.resume_delivery"),
+        error.contains("orbit.task.recover` with `action: \"resume_delivery\""),
         "{error}"
     );
     assert_eq!(task::get_task_history(&f.runtime, &f.task).unwrap(), before);

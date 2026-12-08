@@ -260,7 +260,7 @@ const ANSWER_PARAMS: &[ParamSpec] = &[
     mcp_only(
         "add_tag",
         ParamType::String,
-        "Configured tag to add to a consensus_decision with answer=add_tag. Include term for a leader request.",
+        "Configured tag to add to a consensus_decision with answer=add_tag. Elections take no tags; add_tag on an election is refused with consensus_tag_refused. Include term for a leader request.",
     ),
     required(both(
         "answer",

@@ -1,7 +1,6 @@
 use orbit_types::task::{
-    ACCEPTANCE_CRITERIA_DOCUMENT, CrewSource, DESCRIPTION_DOCUMENT, EXECUTION_SUMMARY_DOCUMENT,
-    HOLD_RELEASED_EVENT, HOLD_SET_EVENT, NO_DRAIN_TAG, PLAN_DOCUMENT, TASK_FIELDS_UPDATED_EVENT,
-    task_fields_updated_note,
+    CrewSource, HOLD_RELEASED_EVENT, HOLD_SET_EVENT, NO_DRAIN_TAG, TASK_FIELDS_UPDATED_EVENT,
+    TaskDecision, TaskDocumentKind,
 };
 
 use super::*;
@@ -626,13 +625,18 @@ fn record_agent_attribution(
         bundle.envelope.implemented_by = value.clone();
     }
     if bundle.envelope != previous {
-        let event = event_row(
-            next_event_id(&bundle.events),
-            now,
-            &fields.actor,
-            TASK_FIELDS_UPDATED_EVENT,
-            Some(task_fields_updated_note(&[])),
-        );
+        let event = TaskEventRowV2 {
+            decision: Some(TaskDecision::FieldsUpdated {
+                documents: Vec::new(),
+            }),
+            ..event_row(
+                next_event_id(&bundle.events),
+                now,
+                &fields.actor,
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(TaskDocumentKind::updated_note(&[])),
+            )
+        };
         record_event(bundle, pending_events, event);
     }
     // The document write this replaces sealed any due grant here,
@@ -1020,20 +1024,26 @@ fn record_document_events(
         record_event(bundle, pending_events, event);
     }
 
-    // The note names each changed document, so an edit to what the
-    // task asks reads apart from run bookkeeping.
-    let changed_documents = changed_document_names(fields, originals);
+    // The typed decision and note name each changed document, so an edit to
+    // what the task asks reads apart from run bookkeeping.
+    let changed_documents = changed_document_kinds(fields, originals);
     if unrecorded_envelope_changed(bundle, fields, originals)
         || !changed_documents.is_empty()
         || !fields.context_creation.is_empty()
     {
-        let event = event_row(
-            next_event_id(&bundle.events),
-            Utc::now(),
-            &fields.actor,
-            TASK_FIELDS_UPDATED_EVENT,
-            Some(task_fields_updated_note(&changed_documents)),
-        );
+        let note = TaskDocumentKind::updated_note(&changed_documents);
+        let event = TaskEventRowV2 {
+            decision: Some(TaskDecision::FieldsUpdated {
+                documents: changed_documents,
+            }),
+            ..event_row(
+                next_event_id(&bundle.events),
+                Utc::now(),
+                &fields.actor,
+                TASK_FIELDS_UPDATED_EVENT,
+                Some(note),
+            )
+        };
         record_event(bundle, pending_events, event);
     }
 }
@@ -1071,34 +1081,34 @@ fn unrecorded_envelope_changed(
 }
 
 /// The body documents whose content the update actually changed.
-fn changed_document_names(
+fn changed_document_kinds(
     fields: &TaskDocumentUpdateParams,
     originals: &DocumentOriginals,
-) -> Vec<&'static str> {
+) -> Vec<TaskDocumentKind> {
     [
         (
-            DESCRIPTION_DOCUMENT,
+            TaskDocumentKind::Description,
             fields
                 .description
                 .as_ref()
                 .is_some_and(|value| value != &originals.description),
         ),
         (
-            ACCEPTANCE_CRITERIA_DOCUMENT,
+            TaskDocumentKind::AcceptanceCriteria,
             fields
                 .acceptance_criteria
                 .as_ref()
                 .is_some_and(|value| render_acceptance(value) != originals.acceptance),
         ),
         (
-            PLAN_DOCUMENT,
+            TaskDocumentKind::Plan,
             fields
                 .plan
                 .as_ref()
                 .is_some_and(|value| value != &originals.plan),
         ),
         (
-            EXECUTION_SUMMARY_DOCUMENT,
+            TaskDocumentKind::ExecutionSummary,
             fields
                 .execution_summary
                 .as_ref()

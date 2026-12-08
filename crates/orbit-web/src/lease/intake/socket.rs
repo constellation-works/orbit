@@ -11,6 +11,7 @@ use super::LEASE_INTAKE_SOCKET_PATH;
 
 /// Group and owner only: the operator owns it, the peer user's group reaches it.
 const RUN_DIR_MODE: u32 = 0o750;
+
 const SOCKET_MODE: u32 = 0o660;
 
 /// The OS user the intake peer user names, resolved at startup.

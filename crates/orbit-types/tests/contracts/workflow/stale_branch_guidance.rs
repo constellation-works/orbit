@@ -10,6 +10,7 @@ use orbit_types::workflow::DeliveryRefusal;
 const CORE_GUIDE: &str = include_str!(
     "../../../../orbit-core/assets/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"
 );
+
 const PLUGIN_GUIDE: &str = include_str!(
     "../../../../../plugin/skills/orbit-orchestrate/references/run-debugging-delivery-holds.md"
 );

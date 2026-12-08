@@ -6,7 +6,6 @@
 //! and Store commits the fenced checkpoint with its audit record. There is no
 //! second scheduler, evaluator or state writer here.
 
-use crate::OrbitRuntime;
 use chrono::{DateTime, Utc};
 use orbit_automation::automation_error_to_orbit;
 use orbit_automation::delivery::recovery;
@@ -15,6 +14,7 @@ use orbit_types::workflow::AutoTaskDefinition;
 use orbit_types::workflow::automation::recovery::{RecoveryPreview, RecoveryRequest};
 
 use super::ownership;
+use crate::OrbitRuntime;
 use crate::app::automation::source::Source;
 
 /// Preview or apply a recovery for one delivery auto-task.

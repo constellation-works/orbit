@@ -7,10 +7,13 @@ use super::request::{DecisionAnswer, DecisionRiskTier};
 
 /// Fewest options an agent-raised decision request offers.
 pub const AGENT_DECISION_MIN_OPTIONS: usize = 2;
+
 /// Most options an agent-raised decision request offers.
 pub const AGENT_DECISION_MAX_OPTIONS: usize = 4;
+
 /// Longest label or consequence, in characters: both are one line.
 const MAX_LINE_CHARS: usize = 240;
+
 /// Longest topic, in characters.
 const MAX_TOPIC_CHARS: usize = 64;
 

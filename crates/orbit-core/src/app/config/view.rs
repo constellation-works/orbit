@@ -1,7 +1,3 @@
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::SystemTime;
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
@@ -9,14 +5,16 @@ use orbit_config::{
     EffectiveConfigValue, admit_settable_config_key, config_key_options, load_effective_config,
 };
 use serde_json::{Value as JsonValue, json};
-
-use crate::runtime::OrbitRuntime;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::SystemTime;
 
 use super::path::{config_layer_file, config_roots, execution_not_inherited, path_rows_json};
 use super::row::{
     CREW_FIELDS, FileRowContext, built_in_values, crew_rows, effective_sections, environment_hash,
     file_sections, fnv1a_hash, not_inherited_keys, section_catalog, workspace_binding_json,
 };
+use crate::runtime::OrbitRuntime;
 
 /// Recent `file_view` resolutions. A dashboard alternates between its two
 /// file scopes, so a few slots keep both warm; the cap bounds a process

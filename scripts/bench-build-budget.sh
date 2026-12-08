@@ -192,7 +192,7 @@ try:
         refuse("paths must not contain newlines")
     reserved = {
         "", ".", "..", ".orbit-build-budget-owner", "trees", "targets", "locks",
-        "current.time", "current.log", "budgeted.time", "budgeted.log",
+        "current.time", "current.log", "current.peak", "budgeted.time", "budgeted.log", "budgeted.peak",
     }
     if use_default == "1":
         result_name = Path(raw_result).expanduser() if raw_result else Path("results.tsv")
@@ -344,6 +344,7 @@ measure() {
   local start end wall peak
   validate_owned_path "$arm.time" absent
   validate_owned_path "$arm.log" absent
+  validate_owned_path "$arm.peak" absent
   validate_owned_path "$(basename "$RESULT")" file
   start="$(date +%s.%N)"
   PENDING_CANCEL="" ARM_SPAWNING=1

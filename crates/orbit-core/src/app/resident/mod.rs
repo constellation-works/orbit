@@ -53,6 +53,8 @@ mod default_right;
 
 mod digest;
 
+mod dispute;
+
 mod due;
 
 mod grant;
@@ -95,9 +97,11 @@ use std::path::PathBuf;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
+use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
+use view::ResidentView;
 
+pub use super::tool_call::Input;
 pub(crate) use attention_port::ResidentAttentionPort;
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use comment::{
@@ -106,6 +110,8 @@ pub(crate) use comment::{
 };
 pub(crate) use config_call::{RESIDENT_CONFIG_SET_TOOL, ResidentConfigCalls};
 pub(crate) use consensus_hold::take_consensus_input;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use control::expire_resident_mandates_past_deadline;
 pub(crate) use control::{
     ResidentControlState, hand_off_stopped_resident_at, resident_control_state,
 };
@@ -116,6 +122,8 @@ pub(crate) use default_right::{
     save_default_rights_record, sync_default_rights_holder_after_commit,
 };
 pub(crate) use due::{ResidentDue, resident_due};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use grant::ResidentGrantCaller;
 #[cfg(unix)]
 pub(crate) use guard::live_cycle_home_grant;
 pub(crate) use guard::{
@@ -124,27 +132,18 @@ pub(crate) use guard::{
     resident_cycle_attention_scope, resident_cycle_drain_status_allowed,
     resident_workspace_is_local, resident_write_workspace,
 };
-pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
-use mandate::{resident_cycle_routine_disabled_reason, resident_mandate_ended};
-
 pub(crate) use leader::ConsensusLeader;
+pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
 pub(crate) use reader::ConsensusReader;
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
 pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
 pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};
-pub(crate) use task_port::TaskPort;
-use view::ResidentView;
-pub(crate) use view::resident_mandate_from_artifact;
-
-#[cfg(not(feature = "test-support"))]
-pub(crate) use control::expire_resident_mandates_past_deadline;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use grant::ResidentGrantCaller;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use step::{begin_resident_cycle, finish_resident_cycle};
-
+pub(crate) use task_port::TaskPort;
+pub(crate) use view::resident_mandate_from_artifact;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub(crate) use blind::{BlindSeats, ResidentRead};
 pub use grant::{
@@ -181,6 +180,12 @@ pub use grant::{ResidentGrantCaller, grant_resident_authority_as_dashboard_opera
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use guard::with_resident_action_close_failure;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use leader::{
+    with_election_open_arrival_signal, with_operator_naming_preflight_checkpoint,
+    with_operator_naming_withdrawal_checkpoint,
+};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use metric::resident_metrics;

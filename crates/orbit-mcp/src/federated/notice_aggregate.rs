@@ -124,6 +124,7 @@ impl FederatedMcpHost {
 
         let mut notices: Vec<Value> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut owner_truncated = false;
         for (owner, answer) in answers {
             let answer = match answer {
                 Ok(answer) => answer,
@@ -145,6 +146,7 @@ impl FederatedMcpHost {
                         .map(ToOwned::to_owned),
                 );
             }
+            owner_truncated |= answer.get("truncated").and_then(Value::as_bool) == Some(true);
             let Some(list) = answer.get("notices").and_then(Value::as_array) else {
                 degraded.push(owner.degraded_label());
                 continue;
@@ -160,10 +162,17 @@ impl FederatedMcpHost {
         }
 
         sort_in_notice_list_order(&mut notices);
+        let truncated = owner_truncated || notices.len() > limit;
+        let total = (degraded.is_empty() && !owner_truncated).then_some(notices.len());
         notices.truncate(limit);
         degraded.sort();
         degraded.dedup();
-        Ok(json!({ "notices": notices, "degraded": degraded }))
+        Ok(json!({
+            "notices": notices,
+            "degraded": degraded,
+            "total": total,
+            "truncated": truncated,
+        }))
     }
 
     /// One read per owner machine. Owners are the machines the listed

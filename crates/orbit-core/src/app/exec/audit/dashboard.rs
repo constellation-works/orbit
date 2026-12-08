@@ -58,7 +58,11 @@ impl DashboardAudit {
     /// Write the row. A refused session is always recorded, as denied; an
     /// admitted command records what its app says the outcome owes, which
     /// may be nothing.
-    pub(super) fn finish<A: App>(self, core: &Core, result: &Result<A::Outcome, Error>) {
+    pub(in crate::app::exec) fn finish<A: App>(
+        self,
+        core: &Core,
+        result: &Result<A::Outcome, Error>,
+    ) {
         let Self {
             session,
             spec,

@@ -90,12 +90,13 @@ pub struct TaskIndexSelection {
     pub total: usize,
 }
 
-/// One selected index row: the task and the `created_at` the listing orders
-/// by, as the index stores it (RFC 3339).
+/// One selected index row with the task status and the RFC 3339 creation time
+/// the listing orders by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskIndexKey {
     pub task_id: String,
     pub created_at: String,
+    pub status: String,
 }
 
 /// One task's generated index row, in the form the freshness scan compares

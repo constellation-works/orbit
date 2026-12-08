@@ -10,32 +10,38 @@ Contents:
 Residents report only through Orbit; there is no inbox to check.
 
 - `orbit.resident.list` — every mandate in the workspace: state, seat, goal,
-  deadline, effective rights and workspaces, authority revision and open
-  grant request count, plus a `seats` array with zero or one row for the
-  selected workspace's configured standing seat. The row is included even
-  without a live mandate; its empty state explains why: `between_shifts`,
-  `paused`, `stopped`, or `fill_failed`. `include_ended` filters mandate rows
-  only: assignments that are done, archived, or rejected are hidden unless it
-  is set; a stopped mandate (state `ended`) whose assignment moved to `review`
-  remains listed without it.
+  deadline, effective rights and workspaces, authority revision and open grant
+  request count, plus a `seats` array with zero or one row for the selected
+  workspace's configured standing seat. The row is included even without a live
+  mandate; its empty state explains why: `between_shifts`, `paused`, `stopped`,
+  or `fill_failed`.
+  - `include_ended` filters mandate rows only: assignments that are done,
+    archived, or rejected are hidden unless it is set; a stopped mandate (state
+    `ended`) whose assignment moved to `review` remains listed without it.
 - `orbit.resident.show` with `task_id` (a mandate task id or a configured seat
-  name) — the mandate artifact (or why it is
-  missing or invalid), its `seat` and `seat_status` when present, the effective authority (rights and workspaces both the
-  authority and the mandate cover) with its grant and narrowing history, open
-  grant requests, the live cycle, the status line (the mandate's one `info`
-  notice: title, body, when it was posted and lapses, and stale once lapsed),
-  the mandate's state (`active`: fires when due; `paused`: no new cycle;
-  `taken_over`: a person holds it, and no cycle fires until `release`;
-  `handed_off`: the assignment is in `review`; `ended`: the assignment is done,
-  archived or rejected, or the mandate was stopped, even while a stopped
-  assignment waits in `review`; `invalid`: not tagged `resident`, or the mandate
-  or control record is missing or unreadable), the latest checkpoint (its
-  outcome, actions, decisions, open requests and costs), and `would_wake` (the
-  total count and most recent `resident.wake.would` events with their qualifying
-  attention items). For a seat with no live mandate, reports the seat's empty
-  state (`between_shifts`, `paused`, `stopped`, or `fill_failed`) and reason.
-  Read-only. This is the status answer; quote the checkpoint, do not
-  reconstruct progress from chat.
+  name) — the mandate artifact (or why it is missing or invalid), its `seat` and
+  `seat_status` when present, the effective authority (rights and workspaces
+  both the authority and the mandate cover) with its grant and narrowing
+  history, open grant requests and the live cycle:
+  - the status line (the mandate's one `info` notice: title, body, when it was
+    posted and lapses, and stale once lapsed);
+  - the mandate's state:
+    - `active`: fires when due;
+    - `paused`: no new cycle;
+    - `taken_over`: a person holds it, and no cycle fires until `release`;
+    - `handed_off`: the assignment is in `review`;
+    - `ended`: the assignment is done, archived or rejected, or the mandate was
+      stopped, even while a stopped assignment waits in `review`;
+    - `invalid`: not tagged `resident`, or the mandate or control record is
+      missing or unreadable;
+  - the latest checkpoint (its outcome, actions, decisions, open requests and
+    costs);
+  - `would_wake` (the total count and most recent `resident.wake.would` events
+    with their qualifying attention items).
+  - For a seat with no live mandate, reports the seat's empty state
+    (`between_shifts`, `paused`, `stopped`, or `fill_failed`) and reason.
+    Read-only. This is the status answer; quote the checkpoint, do not
+    reconstruct progress from chat.
 - `orbit.resident.digest` — the derived manager view (read-only; defaults to
   `14d`): resident state, latest outcome, open requests
   and stalled flag; `shift_handoffs` with one line per seat handoff in the
@@ -75,7 +81,7 @@ unmanaged work; a baseline measure that cannot be derived reports
 `not_derivable`, never zero.
 
 The digest is the operational view for the shift — state, open escalations,
-reversible decisions awaiting veto, top pains, pending proposals, plus
+reversible decisions awaiting veto, shift handoffs, plus
 metrics totals. The metrics report is the evidence behind those totals:
 per-mandate and per-day rates to read before a widening decision.
 
@@ -90,18 +96,18 @@ divides by the window's calendar days, because one person handles escalations
 across the whole window. To verify, run `orbit resident metrics --json` and
 read the returned measures.
 - `orbit.attention` — everything waiting on the human, including a stalled
-  resident (`resident_stalled`: no checkpoint for twice its heartbeat,
-  three `incomplete` checkpoints in a row, or its workspace's cycle routine
-  disabled — no cycle can fire at all then, however recently it
-  checkpointed) and a handed-off mandate waiting
-  in `review` (`review_waiting`). A configured seat the keeper could not fill
-  is the same kind with `detail.kind` `seat_unfilled`: it names the seat, not
-  a task. Show that seat (`orbit resident show <SEAT>`). The other action is
-  to pause the seat (`orbit resident control <SEAT> pause --reason '<REASON>'`)
-  until its configuration is fixed. That pause is not the stalled-mandate
-  wake, and the mandate wake is not offered for an unfilled seat. Read
-  `degraded` before trusting an empty result; see
-  [Attention](attention-reading.md).
+  resident (`resident_stalled`: no checkpoint for twice its heartbeat, three
+  `incomplete` checkpoints in a row, or its workspace's cycle routine disabled —
+  no cycle can fire at all then, however recently it checkpointed) and a
+  handed-off mandate waiting in `review` (`review_waiting`).
+  - A configured seat the keeper could not fill is the same kind with
+    `detail.kind` `seat_unfilled`: it names the seat, not a task. Show that seat
+    (`orbit resident show <SEAT>`). The other action is to pause the seat
+    (`orbit resident control <SEAT> pause --reason '<REASON>'`) until its
+    configuration is fixed.
+  - That pause is not the stalled-mandate wake, and the mandate wake is not
+    offered for an unfilled seat. Read `degraded` before trusting an empty
+    result; see [Attention](attention-reading.md).
 
 If the latest checkpoint is staler than the human wants, ask for a fresh one
 with `orbit.resident.control` action `wake` and `status_request: true`; the

@@ -1,4 +1,9 @@
 //! Apply a prepared batch, settling each partition independently.
+
+use orbit_engine::DispatchError;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
 use super::super::requested_workspace_root;
 use super::super::source::SourceSnapshot;
 use super::input::{self, ApplyInput};
@@ -7,9 +12,6 @@ use super::report::Report;
 use super::{Applied, ApplyContext, selection, unresolved};
 use crate::OrbitRuntime;
 use crate::app::task::{TaskAutomationPort, TaskRunReadPort};
-use orbit_engine::DispatchError;
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
 
 pub(crate) fn apply(
     runtime: &OrbitRuntime,

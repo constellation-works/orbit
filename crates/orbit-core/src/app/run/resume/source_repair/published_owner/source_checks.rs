@@ -95,7 +95,15 @@ pub(super) fn adoptable_published_source(source: &JobRun) -> bool {
 /// action that can succeed in its current state.
 fn stopped_source_refusal(source: &JobRun) -> OrbitError {
     let run_id = &source.run_id;
-    if !source.state.is_terminal() || source.finished_at.is_none() {
+    if source.state == JobRunState::Interrupted {
+        refuse_run_state(
+            SourceRepairRunStateRefusal::NotStoppedFailed,
+            format!(
+                "run `{run_id}` is interrupted, not a conclusively stopped failed delivery. \
+                 Wait for its original worker to stop, then run `orbit job resume {run_id}`"
+            ),
+        )
+    } else if !source.state.is_terminal() || source.finished_at.is_none() {
         // Cancel succeeds only while the run is not terminal. Discard of a
         // blocked task also succeeds; the requeue wrapper names that route.
         refuse_run_state(

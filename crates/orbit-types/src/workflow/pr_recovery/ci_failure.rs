@@ -5,6 +5,7 @@
 //! a [`CiFailureReclassification`] event, so the class's audit trail is the
 //! task's own history. [`ci_failure_ledger`] folds those events back into one
 //! entry per head and check.
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +13,10 @@ use crate::task::TaskHistoryEntry;
 
 /// One required-check failure on a candidate head, first observation.
 pub const CI_FAILURE_RECORDED_EVENT: &str = "ci_failure_recorded";
+
 /// A later change of a recorded failure's class, with its evidence.
 pub const CI_FAILURE_RECLASSIFIED_EVENT: &str = "ci_failure_reclassified";
+
 /// The record and reclassification schema version.
 pub const CI_FAILURE_SCHEMA_VERSION: u32 = 1;
 

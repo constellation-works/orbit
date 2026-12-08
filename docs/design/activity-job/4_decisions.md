@@ -4,7 +4,7 @@ type: design
 title: "Activity / Job — Decisions"
 owner: codex
 created_date: 2026-04-21
-updated_date: 2026-11-22
+updated_date: 2026-12-07
 last_validated: 2026-11-14
 status: Draft
 feature: activity-job
@@ -1939,6 +1939,38 @@ The delivery pipeline refreshes its own held PR, under the rules in
 
 ---
 
+## An instruction varies by whole sections, never inside its text
+
+**Recorded:** 2026-12-07 · [ORB-33786]
+
+*Approved by the operator on 2026-12-07 with the
+[instruction sections spec](./specs/instruction-sections.md).*
+
+### Context
+
+Run-dependent instruction text has been added through separate hand-wired blocks in
+`prepare_provider_envelope`, and through "if this is a … then …" prose that every run reads.
+Two general forms were open: a template language inside the instruction, or named sections
+that are each present or absent.
+
+### Decision
+
+An instruction's text changes between runs only by which declared sections are appended. A
+section is one file with one condition over host-derived facts. No condition, variable or
+alternative is written inside instruction text, in the always-loaded part or in a section. A
+later need for run-dependent text is met by a section, or by a new fact for a section's
+condition, before any new block is wired into the prompt.
+
+### Consequences
+
+- The prompts one activity can produce are countable: one variant a section. A fixture suite
+  can name each.
+- The audit row names what a run read.
+- Cost: text that differs by one word between two cases becomes two sections that repeat the
+  rest, and a rule that depends on two facts at once needs a section for the combination.
+
+---
+
 ## Task References
 
 - [T20260418-2018] — Add `JobV2` DAG constructs (`parallel`, `fan_out`, `loop`, `retry`, `when`).
@@ -2088,5 +2120,6 @@ The delivery pipeline refreshes its own held PR, under the rules in
 - [T20260420-0509-4] — Add Groundhog workspace snapshots.
 - [T20260420-0510] — Add runtime checkpoint verifier.
 - [ORB-26860] — Refresh a held delivery to its base tip when its failure is base-inherited, through [ORB-26834]'s refresh operation, after [ORB-26854]'s no-edit rerun fails.
+- [ORB-33786] — Design activity-level instruction sections, proposed with the task-pilot instruction core.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

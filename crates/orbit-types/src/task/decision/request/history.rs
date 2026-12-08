@@ -6,18 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::binding::{self, DecisionBinding};
 use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate};
 use super::model::{
-    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
-    DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
-    DECISION_WITHDRAWN_EVENT, DecisionApplied, DecisionApplyState, DecisionRequest,
-    DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
-    PRECEDENT_ACTOR,
+    ConsensusResolutionSource, DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT,
+    DECISION_APPLY_UNKNOWN_GRACE_SECS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
+    DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS,
+    DecisionApplied, DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
+    MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, PRECEDENT_ACTOR, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
-    CONSENSUS_BALLOT_EVENT, CONSENSUS_CALL_APPROVAL_TTL_HOURS, CONSENSUS_PEER_ACTOR,
-    CONSENSUS_READER_TIMEOUT_HOURS, CONSENSUS_TAG_ADDED_EVENT, CONSENSUS_VERDICT_EVENT,
-    ConsensusBallot, ConsensusCallRoute, ConsensusCallState, ConsensusList, ConsensusTagAddition,
-    ConsensusVerdict, RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow,
+    CONSENSUS_BALLOT_EVENT, CONSENSUS_CALL_APPROVAL_TTL_HOURS, CONSENSUS_DISPUTE_EVENT,
+    CONSENSUS_PEER_ACTOR, CONSENSUS_READER_TIMEOUT_HOURS, CONSENSUS_TAG_ADDED_EVENT,
+    CONSENSUS_VERDICT_EVENT, ConsensusBallot, ConsensusCallRoute, ConsensusCallState,
+    ConsensusDispute, ConsensusList, ConsensusTagAddition, ConsensusVerdict,
+    ELECTION_KEPT_PROVENANCE, RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow,
     resident_authority_revision, resident_control_ended,
 };
 
@@ -25,6 +26,14 @@ use crate::workflow::{
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct DecisionReopenNote {
     request_id: String,
+}
+
+/// A change to a consensus request's route, in history order.
+enum RouteChange {
+    /// A reader's tag, which applies only when it requires a stricter list.
+    Tag(ConsensusTagAddition),
+    /// A dispute that moved the request up one list.
+    Dispute(ConsensusCallRoute),
 }
 
 /// Every decision request in `history`, oldest first, with its effective
@@ -62,7 +71,13 @@ pub fn decision_requests_from_history(
         std::collections::BTreeMap::new();
     let mut verdicts: BTreeMap<String, Vec<ConsensusVerdict>> = BTreeMap::new();
     let mut ballots: BTreeMap<String, Vec<ConsensusBallot>> = BTreeMap::new();
-    let mut tags: BTreeMap<String, Vec<ConsensusTagAddition>> = BTreeMap::new();
+    let mut route_changes: BTreeMap<String, Vec<RouteChange>> = BTreeMap::new();
+    let mut disputes: BTreeMap<String, Vec<ConsensusDispute>> = BTreeMap::new();
+    // Settlements a dispute withdrew, until the request is answered again.
+    let mut dispute_withdrawn = BTreeSet::new();
+    // Requests a dispute reopened with a new route. Their extended expiry
+    // outlives any later answer or reversal.
+    let mut dispute_extended = BTreeSet::new();
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
@@ -95,9 +110,29 @@ pub fn decision_requests_from_history(
                 }
                 CONSENSUS_TAG_ADDED_EVENT => {
                     if let Ok(addition) = serde_json::from_str::<ConsensusTagAddition>(note) {
-                        tags.entry(addition.request_id.clone())
+                        route_changes
+                            .entry(addition.request_id.clone())
                             .or_default()
-                            .push(addition);
+                            .push(RouteChange::Tag(addition));
+                    }
+                }
+                CONSENSUS_DISPUTE_EVENT => {
+                    if let Ok(dispute) = serde_json::from_str::<ConsensusDispute>(note) {
+                        if let Some(route) = dispute.route.clone() {
+                            if let Some(state) = folded.get_mut(&dispute.request_id) {
+                                state.1 = true;
+                                dispute_extended.insert(dispute.request_id.clone());
+                            }
+                            dispute_withdrawn.insert(dispute.request_id.clone());
+                            route_changes
+                                .entry(dispute.request_id.clone())
+                                .or_default()
+                                .push(RouteChange::Dispute(route));
+                        }
+                        disputes
+                            .entry(dispute.request_id.clone())
+                            .or_default()
+                            .push(dispute);
                     }
                 }
                 _ => {}
@@ -148,6 +183,7 @@ pub fn decision_requests_from_history(
             } else {
                 resolution.request_id.clone()
             };
+            dispute_withdrawn.remove(&request_id);
             folded.insert(request_id, (resolution, false));
         } else if entry.event == DECISION_REOPENED_EVENT {
             let Some(request_id) = entry.note.as_deref().and_then(|note| {
@@ -158,6 +194,7 @@ pub fn decision_requests_from_history(
             }) else {
                 continue;
             };
+            dispute_withdrawn.remove(&request_id);
             if let Some(state) = folded.get_mut(&request_id) {
                 state.1 = true;
             }
@@ -324,40 +361,118 @@ pub fn decision_requests_from_history(
         }
     }
     for (index, request) in requests.iter_mut().enumerate() {
+        let mut changes = route_changes.remove(&request.id).unwrap_or_default();
+        let mut election_closed = None;
         if let Some(decision) = request.consensus_decision.as_deref_mut() {
-            for addition in tags.remove(&request.id).unwrap_or_default() {
-                if !decision.tags.contains(&addition.tag) {
-                    decision.tags.push(addition.tag);
-                }
-                if let Some(route) = addition.route
-                    && route.list > decision.route.list
-                {
-                    decision.route = route;
+            for change in std::mem::take(&mut changes) {
+                match change {
+                    RouteChange::Tag(addition) => {
+                        if !decision.tags.contains(&addition.tag) {
+                            decision.tags.push(addition.tag);
+                        }
+                        // An election keeps the quorum route it was called on,
+                        // including for tag rows recorded before it was fenced.
+                        if let Some(route) = addition.route
+                            && route.list > decision.route.list
+                            && decision.election.is_none()
+                        {
+                            decision.route = route;
+                        }
+                    }
+                    RouteChange::Dispute(route) => decision.route = route,
                 }
             }
             decision.verdicts = verdicts.remove(&request.id).unwrap_or_default();
+            decision.disputes = disputes.remove(&request.id).unwrap_or_default();
+            let election = decision.election.is_some();
             fold_consensus_route(
                 &mut decision.route,
                 &mut ballots,
                 &request.id,
-                request.raised_at,
+                reader_window_start(request.raised_at, &decision.disputes),
                 now,
+                election,
             );
+            if election {
+                election_closed = decision
+                    .route
+                    .panel
+                    .as_ref()
+                    .and_then(|panel| panel.closed_without_winner(now));
+            }
         }
         if let Some(call) = request.consensus_call.as_deref_mut() {
+            for change in changes {
+                if let RouteChange::Dispute(route) = change {
+                    call.route = route;
+                }
+            }
             call.verdicts = verdicts.remove(&request.id).unwrap_or_default();
+            call.disputes = disputes.remove(&request.id).unwrap_or_default();
             fold_consensus_route(
                 &mut call.route,
                 &mut ballots,
                 &request.id,
-                request.raised_at,
+                reader_window_start(request.raised_at, &call.disputes),
                 now,
+                false,
             );
+        }
+        // A disputed settlement gets a fresh lifetime, including time for the
+        // peers or the operator to act after escalation. It holds through
+        // a later answer or reversal, so channel tokens and the closed record
+        // keep the expiry they were minted against.
+        if dispute_extended.contains(&request.id)
+            && let Some(at) = request
+                .consensus_disputes()
+                .iter()
+                .filter(|dispute| dispute.route.is_some())
+                .map(|dispute| dispute.at)
+                .max()
+        {
+            request.expires_at = request
+                .expires_at
+                .max(at + chrono::Duration::hours(DEFAULT_DECISION_REQUEST_TTL_HOURS));
+        }
+        // An election that closes short of a quorum keeps the incumbent.
+        // The operator naming a leader withdraws it first.
+        if let Some(closed_at) = election_closed
+            && !folded.contains_key(&request.id)
+            && !withdrawn.contains(request.id.as_str())
+        {
+            let incumbent = request
+                .consensus_election()
+                .and_then(|election| election.incumbent.clone())
+                .filter(|incumbent| request.answer(incumbent).is_some());
+            match incumbent {
+                Some(incumbent) => {
+                    request.state = DecisionRequestState::Answered;
+                    request.resolution = Some(DecisionResolution {
+                        request_id: request.id.clone(),
+                        answer_id: incumbent,
+                        answered_by: CONSENSUS_PEER_ACTOR.to_string(),
+                        provenance: Some(ELECTION_KEPT_PROVENANCE.to_string()),
+                        consensus_source: Some(ConsensusResolutionSource::ElectionIncumbentKept),
+                        note: None,
+                        answered_at: closed_at,
+                        precedent: None,
+                        model: None,
+                        confirmation: None,
+                        apply: None,
+                    });
+                }
+                None => request.state = DecisionRequestState::Expired,
+            }
+            continue;
         }
         if let Some((resolution, reopened)) = folded.get(&request.id) {
             if *reopened {
                 request.resolution = None;
-                if resolution.answered_by == CONSENSUS_PEER_ACTOR {
+                // A dispute has already set the stricter route; an appeal
+                // or an operator reversal goes to the operator.
+                if resolution.answered_by == CONSENSUS_PEER_ACTOR
+                    && !dispute_withdrawn.contains(&request.id)
+                {
                     if let Some(call) = request.consensus_call.as_deref_mut() {
                         call.route.to_operator = true;
                     }
@@ -436,8 +551,9 @@ fn fold_consensus_route(
     route: &mut ConsensusCallRoute,
     ballots: &mut BTreeMap<String, Vec<ConsensusBallot>>,
     id: &str,
-    raised_at: chrono::DateTime<chrono::Utc>,
+    reader_since: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,
+    election: bool,
 ) {
     if let Some(panel) = route.panel.as_mut() {
         panel.ballots.clear();
@@ -445,11 +561,12 @@ fn fold_consensus_route(
         for ballot in ballots.remove(id).unwrap_or_default() {
             panel.record(ballot);
         }
-        route.to_operator |= panel.split() || panel.timed_out(now);
+        // An election short of a quorum keeps the incumbent instead.
+        route.to_operator |= !election && (panel.split() || panel.timed_out(now));
     }
     if route.list == ConsensusList::LeaderApproval
         && route.reader.is_some()
-        && now - raised_at >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
+        && now - reader_since >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
     {
         route.to_operator = true;
     }

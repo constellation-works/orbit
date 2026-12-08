@@ -7,6 +7,7 @@ use super::publication::WorkspacePublicationCommand;
 use super::readiness_report::WorkspaceReadinessArgs;
 use super::rebind::WorkspaceRebindArgs;
 use super::remove::WorkspaceRemoveArgs;
+use super::rename::WorkspaceRenameArgs;
 use super::role::WorkspaceRoleArgs;
 use super::ship_mode::WorkspaceShipModeArgs;
 use super::show::WorkspaceShowArgs;
@@ -46,6 +47,8 @@ pub enum WorkspaceSubcommand {
     Publication(WorkspacePublicationCommand),
     /// Remove a workspace from the registry (does not delete .orbit)
     Remove(WorkspaceRemoveArgs),
+    /// Rename a workspace while keeping its stable id fixed and forwarding the old name
+    Rename(WorkspaceRenameArgs),
     /// Remove all Orbit artifacts from a named workspace
     Teardown(WorkspaceTeardownArgs),
 }
@@ -73,6 +76,7 @@ impl ExecuteCore for WorkspaceCommand {
             WorkspaceSubcommand::Role(args) => args.execute(core),
             WorkspaceSubcommand::Publication(command) => command.execute(core),
             WorkspaceSubcommand::Remove(args) => args.execute(core),
+            WorkspaceSubcommand::Rename(args) => args.execute(core),
             WorkspaceSubcommand::Teardown(args) => args.execute(core),
         }
     }

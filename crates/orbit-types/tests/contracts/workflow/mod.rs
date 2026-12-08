@@ -26,5 +26,6 @@ mod review_report;
 mod stale_branch_guidance;
 mod tool_allowlist;
 mod trusted_host;
+mod unmet_criteria;
 
 mod worktree_failure;

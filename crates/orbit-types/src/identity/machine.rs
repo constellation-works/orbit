@@ -5,12 +5,14 @@ use super::IdentityError;
 
 /// Maximum encoded length for a stable registry identifier.
 pub const REGISTRY_IDENTIFIER_MAX_BYTES: usize = 128;
+
 /// Namespace prefix for generated machine identifiers.
 pub const MACHINE_ID_PREFIX: &str = "hm_";
 
 /// Task-id namespaces Orbit reserves for its own artifact kinds, plus the
 /// historical default. None may be chosen for a fresh machine.
 const RESERVED_TASK_PREFIXES: [&str; 4] = ["ORB", "ADR", "L", "F"];
+
 /// The namespace every pre-`machine.task_prefix` installation minted under.
 /// Still valid when already persisted; never selectable for a new machine.
 pub const LEGACY_TASK_PREFIX: &str = "ORB";

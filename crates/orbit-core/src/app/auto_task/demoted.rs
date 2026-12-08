@@ -10,19 +10,17 @@
 //! such a copy only against its bundled reference body (see
 //! `REFERENCE_AUTO_TASK_FILES`), never as a stale shipped body sync would upgrade.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_config::DEMOTED_DEFAULT_AUTO_TASKS;
+use std::path::Path;
 
+use super::setting::AUTO_TASK_ASSET_KIND;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetAction, ManagedAssetLayout,
     ManagedAssetOutcome, ManagedAssetReconcileMode, encode_managed_asset_manifest,
     load_managed_asset_manifest, record_managed_manifest_write, resolve_confined_asset_path,
 };
-
-use super::setting::AUTO_TASK_ASSET_KIND;
 
 /// What releasing the demoted defaults did in one auto-task directory.
 #[derive(Debug, Default)]

@@ -338,3 +338,137 @@ crate::scenario_table!(
     show_and_mint_refuse_symlinked_definition_file,
     show_and_mint_refuse_symlinked_auto_tasks_directory
 );
+
+#[test]
+fn shared_mint_admission_refusal_and_receipt_profiles() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "shared_mint_admission_refusal_and_receipt_profiles",
+    ) {
+        return;
+    }
+
+    use orbit_common::governance::auto_task::AutoTaskVerb;
+    use orbit_core::app::DashboardOrigin;
+    use orbit_core::app::auto_task::{
+        AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal, Command, DashboardWrite,
+        DashboardWritten, Input, Outcome, exec, project_auto_task_mint_receipt,
+        validate_mint_acknowledgement,
+    };
+    use serde_json::json;
+
+    let runtime = runtime();
+    orbit_core::app::auto_task::auto_task_add(&runtime, interval_params("mint-shared", 60))
+        .expect("add definition");
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+
+    let expected_refusal =
+        "mint requires acknowledgement that schedule, enabled and dedupe are ignored";
+
+    // The guarded HTTP surface runs this rule before dashboard authorization.
+    let refusal =
+        validate_mint_acknowledgement(false).expect_err("false acknowledgement must be refused");
+    assert_eq!(refusal, AutoTaskMintRefusal::UnconditionalNotAcknowledged);
+    let mapped = OrbitError::from(AutoTaskMintError::from(refusal));
+    assert!(
+        matches!(&mapped, OrbitError::InvalidInput(message) if message == expected_refusal),
+        "unexpected OrbitError conversion: {mapped:?}"
+    );
+    validate_mint_acknowledgement(true).expect("acknowledged mint passes the rule");
+
+    let exec_refused = exec(
+        &core,
+        Command::AcknowledgedMint {
+            name: "mint-shared".into(),
+            workspace: "ws_shared".into(),
+            acknowledge_unconditional: false,
+        },
+    )
+    .map(Outcome::into_value);
+    assert!(
+        matches!(
+            exec_refused,
+            Err(OrbitError::InvalidInput(ref message)) if message == expected_refusal
+        ),
+        "exec refusal mismatch: {exec_refused:?}"
+    );
+    assert_eq!(task_count(&runtime), 0);
+
+    // CLI and plain MCP mint through the registry verb; its receipt is the complete task document.
+    let fields = json!({ "name": "mint-shared" })
+        .as_object()
+        .cloned()
+        .expect("mint fields");
+    let tool_receipt = exec(
+        &core,
+        Command::Operation(AutoTaskVerb::Mint, Input::new(fields)),
+    )
+    .expect("unconditional mint succeeds")
+    .into_value();
+    let minted = task::list_tasks(&runtime).expect("list tasks");
+    assert_eq!(minted.len(), 1);
+    assert_eq!(tool_receipt["id"], json!(minted[0].id));
+    assert_eq!(tool_receipt["title"], json!(minted[0].title));
+    assert_eq!(tool_receipt["status"], json!(minted[0].status));
+
+    let exec_ok = exec(
+        &core,
+        Command::AcknowledgedMint {
+            name: "mint-shared".into(),
+            workspace: "ws_shared".into(),
+            acknowledge_unconditional: true,
+        },
+    )
+    .expect("acknowledged exec mint")
+    .into_value();
+    let minted_id = exec_ok["task_id"].as_str().expect("task_id");
+    assert_ne!(json!(minted_id), tool_receipt["id"]);
+    assert_eq!(
+        exec_ok,
+        json!({
+            "task_id": minted_id,
+            "schema_version": 1,
+            "workspace": "ws_shared",
+            "action": "mint",
+            "kind": "auto_task",
+            "name": "mint-shared",
+        })
+    );
+    assert_eq!(task_count(&runtime), 2);
+
+    // The dashboard HTTP receipt projects the report of the same governed mint,
+    // written from an operator session as the guarded HTTP surface holds it.
+    let operator_session = orbit_core::composition::core_for_session(
+        runtime.clone(),
+        orbit_core::app::Session::new(true),
+    );
+    let written = exec(
+        &operator_session,
+        Command::Dashboard(
+            DashboardOrigin::default(),
+            DashboardWrite::Mint {
+                name: "mint-shared".into(),
+                acknowledge_unconditional: true,
+            },
+        ),
+    )
+    .expect("dashboard mint");
+    let Outcome::Dashboard(written) = written else {
+        panic!("a dashboard mint answers with a dashboard outcome");
+    };
+    let DashboardWritten::Minted(Ok(report)) = *written else {
+        panic!("an acknowledged dashboard mint creates the task");
+    };
+    let http_receipt = project_auto_task_mint_receipt(&core, &report, AutoTaskMintProfile::Http)
+        .expect("http receipt");
+    assert_eq!(
+        http_receipt,
+        json!({
+            "name": "mint-shared",
+            "task_id": report.task.id,
+            "status": report.task.status,
+            "message": format!("Minted {} ({})", report.task.id, report.task.status),
+        })
+    );
+    assert_eq!(task_count(&runtime), 3);
+}

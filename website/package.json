@@ -14,6 +14,8 @@
     "check": "ASTRO_TELEMETRY_DISABLED=1 astro check",
     "validate:security-txt": "node ./scripts/validate-security-txt.mjs",
     "test:security-txt": "node ./scripts/test-security-txt.mjs",
+    "fetch:advisories": "node ./scripts/fetch-security-advisories.mjs",
+    "test:security-advisories": "node ./scripts/test-security-advisories.mjs",
     "test:dashboard-capture": "node ./scripts/test-dashboard-capture.mjs"
   },
   "dependencies": {

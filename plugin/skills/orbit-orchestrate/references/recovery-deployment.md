@@ -12,12 +12,12 @@ an intermediate result. On the owning host:
    Matching version strings do not mean matching binaries; do not overwrite
    operator changes to make a source checkout clean.
 3. Run `orbit doctor` after the upgrade and inspect its `workspace-convergence`
-   and `routine-freshness` rows. `workspace-convergence` names eligible checkouts
-   whose managed artifacts differ from the installed defaults, following
-   `orbit workspace sync --all --check` (which skips missing or non-Git checkouts
-   and missing Orbit data directories). Run
-   `orbit workspace sync --all` on that host to converge them. Sync skips a
-   workspace a live drain holds; recheck it after the drain releases it.
+   and `routine-freshness` rows. `workspace-convergence` names eligible
+   checkouts whose managed artifacts differ from the installed defaults,
+   following `orbit workspace sync --all --check` (which skips missing or
+   non-Git checkouts and missing Orbit data directories).
+   - Run `orbit workspace sync --all` on that host to converge them. Sync skips
+     a workspace a live drain holds; recheck it after the drain releases it.
 
    - A stale `routine-freshness` row can be the first sign an enabled routine's
      jobs no longer load or succeed under the new build. Inspect the named

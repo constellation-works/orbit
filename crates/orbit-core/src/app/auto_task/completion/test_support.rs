@@ -1,9 +1,8 @@
 //! A scoped adapter process substitute for public-runtime completion fixtures.
 
+use orbit_engine::{ScriptStepRequest, ScriptStepRun};
 use std::cell::RefCell;
 use std::rc::Rc;
-
-use orbit_engine::{ScriptStepRequest, ScriptStepRun};
 
 type AdapterRun = Rc<dyn Fn(&ScriptStepRequest) -> ScriptStepRun>;
 

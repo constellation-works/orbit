@@ -1,9 +1,8 @@
 //! The evidence the Agents › Pilots scorecard grades: assessed done tasks
 //! and the lock waits on paths they held.
 
-use std::collections::{BTreeSet, HashMap};
-
 use chrono::{DateTime, Utc};
+use std::collections::{BTreeSet, HashMap};
 
 use super::super::regression::RegressionFilter;
 use super::{PilotRun, PilotRuns};

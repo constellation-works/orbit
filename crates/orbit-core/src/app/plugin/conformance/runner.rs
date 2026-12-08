@@ -1,7 +1,3 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_tools::plugin::{
@@ -16,14 +12,16 @@ use orbit_types::plugin::{
     PluginSandbox, PluginTestCase, PluginTestExpectation, parse_grants, plugin_tool_name,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use super::model::{PluginTestDeferral, PluginTestOptions, PluginTestOutcome, PluginTestReport};
+use super::{gate, golden};
 use crate::OrbitRuntime;
 use crate::runtime::plugin::backend::{PluginBackendContext, build_plugin_backend};
 use crate::runtime::plugin::config::plugin_config_schema;
 use crate::runtime::plugin::requirements::{host_version, unmet_requirement};
-
-use super::model::{PluginTestDeferral, PluginTestOptions, PluginTestOutcome, PluginTestReport};
-use super::{gate, golden};
 
 /// The secret source of a conformance run: the current case's `secrets`
 /// map, replaced before each case. One backend serves every case (an `mcp`

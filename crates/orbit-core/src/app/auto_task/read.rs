@@ -1,10 +1,9 @@
 //! Checkout-local candidate definitions overlay the shared workspace catalog
 //! for inspection only. Writers and the scheduler retain their local catalog.
 
+use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-
-use orbit_common::OrbitError;
 
 use super::loader::{
     AutoTaskCollection, AutoTaskLoadError, AutoTasksDirectoryError, auto_tasks_dir,

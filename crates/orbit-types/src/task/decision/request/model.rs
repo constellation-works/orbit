@@ -8,7 +8,8 @@ use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
 use crate::task::{TaskHistoryEntry, TaskStatus};
 use crate::workflow::activity_job::ScriptGrantRequest;
 use crate::workflow::{
-    ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusVerdict,
+    ConsensusCallRequest, ConsensusCallRoute, ConsensusDecision, ConsensusDispute,
+    ConsensusElection, ConsensusList, ConsensusVerdict, ELECTION_KEPT_PROVENANCE,
     ResidentGrantRequest,
 };
 
@@ -35,30 +36,37 @@ pub const DECISION_APPLY_UNKNOWN_GRACE_SECS: i64 = 60;
 /// History event that re-opens a precedent answer. A later human answer
 /// clears it. Restoring status without this event does not reopen a request.
 pub const DECISION_REOPENED_EVENT: &str = "decision_reopened";
+
 /// Writer label of an answer applied from an operator-approved corpus rule.
 /// It is not a human answer and the human apply path refuses it.
 pub const PRECEDENT_ACTOR: &str = "precedent";
+
 /// Writer label of an answer the decision model applied. It is an automation
 /// actor ([`crate::identity::is_automation_actor`]), so no guard that needs a
 /// human resolution accepts it, and the human apply path refuses it.
 /// [ORB-22808] Decision assistance was removed: nothing writes model answers
 /// any more, and the model-answer records stay so earlier history still reads.
 pub const MODEL_ANSWER_ACTOR: &str = "model";
+
 /// History event a human writes when confirming a model answer through its
 /// [`DecisionGate::ModelAnswerReview`] request. The note is a
 /// [`ModelAnswerConfirmation`]; only a confirmed model answer is precedent.
 pub const DECISION_MODEL_CONFIRMED_EVENT: &str = "decision_model_confirmed";
+
 /// Status-note marker on the bookkeeping status moves a precedent answer
 /// and its reversal write. Those moves must not permanently supersede the
 /// request: the reversal puts the task back and the request reads open again.
 pub const PRECEDENT_BOOKKEEPING_NOTE: &str = "precedent-bookkeeping";
+
 /// History event that records a decision token consumed by a refused
 /// submission that had already authenticated (design
 /// `docs/design/human-decision-channel/2_design.md` §2.3). The note names
 /// the request and the token's SHA-256 fingerprint, never the token.
 pub const DECISION_TOKEN_CONSUMED_EVENT: &str = "decision_token_consumed";
+
 /// Default lifetime of a decision request, in hours.
 pub const DEFAULT_DECISION_REQUEST_TTL_HOURS: i64 = 72;
+
 /// How close to expiry an open request must be for the decision digest
 /// to return it as nearing expiry, in hours.
 pub const DECISION_DIGEST_EXPIRY_WINDOW_HOURS: i64 = 24;
@@ -208,6 +216,21 @@ pub struct ModelAnswerConfirmation {
     pub confirmed_by: String,
 }
 
+/// How a consensus settlement on a [`DecisionResolution`] was produced.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ConsensusResolutionSource {
+    /// Settled by a single resident seat (leader verdict or no-approval decision).
+    Seat {
+        /// Resident seat that settled the request.
+        seat: String,
+    },
+    /// Settled by a quorum panel reaching its vote threshold.
+    QuorumPanel,
+    /// Derived settlement when an election closed short of a quorum and kept the incumbent.
+    ElectionIncumbentKept,
+}
+
 /// What an applied answer recorded on a [`DecisionRequest`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DecisionResolution {
@@ -224,6 +247,10 @@ pub struct DecisionResolution {
     /// Channel provenance, when the answer arrived through a channel.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<String>,
+    /// Typed origin of a consensus settlement; absent on non-consensus and
+    /// pre-change resolutions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consensus_source: Option<ConsensusResolutionSource>,
     /// Free-text note kept with the answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -253,6 +280,28 @@ impl DecisionResolution {
     pub fn is_automation_answer(&self) -> bool {
         let actor = self.answered_by.trim();
         actor == PRECEDENT_ACTOR || crate::identity::is_automation_actor(actor)
+    }
+
+    /// Typed consensus settlement source, preferring [`Self::consensus_source`]
+    /// and falling back to legacy [`Self::provenance`] text only on pre-change
+    /// records where `consensus_source` is absent.
+    pub fn consensus_resolution_source(&self) -> Option<ConsensusResolutionSource> {
+        if let Some(source) = &self.consensus_source {
+            return Some(source.clone());
+        }
+        let provenance = self.provenance.as_deref()?;
+        if provenance == "quorum panel" {
+            Some(ConsensusResolutionSource::QuorumPanel)
+        } else if provenance == ELECTION_KEPT_PROVENANCE {
+            Some(ConsensusResolutionSource::ElectionIncumbentKept)
+        } else {
+            provenance
+                .strip_prefix("seat ")
+                .filter(|seat| !seat.trim().is_empty())
+                .map(|seat| ConsensusResolutionSource::Seat {
+                    seat: seat.to_string(),
+                })
+        }
     }
 }
 
@@ -641,6 +690,27 @@ impl DecisionRequest {
             .map_or(&[], |decision| &decision.verdicts)
     }
 
+    /// Disputes of this request's peer settlements, oldest first.
+    pub fn consensus_disputes(&self) -> &[ConsensusDispute] {
+        if let Some(call) = &self.consensus_call {
+            return &call.disputes;
+        }
+        self.consensus_decision
+            .as_ref()
+            .map_or(&[], |decision| &decision.disputes)
+    }
+
+    /// When the leader's review window opened: the latest dispute that moved
+    /// the request onto the leader list, else when it was raised.
+    pub fn reader_window_start(&self) -> chrono::DateTime<chrono::Utc> {
+        reader_window_start(self.raised_at, self.consensus_disputes())
+    }
+
+    /// The election this request holds, if it is one.
+    pub fn consensus_election(&self) -> Option<&ConsensusElection> {
+        self.consensus_decision.as_ref()?.election.as_ref()
+    }
+
     /// The answer `answer_id` names, if this request allows it.
     pub fn answer(&self, answer_id: &str) -> Option<&DecisionAnswer> {
         self.answers.iter().find(|answer| answer.id == answer_id)
@@ -702,4 +772,23 @@ impl DecisionRequest {
     pub fn allows(&self, answer_id: &str) -> bool {
         self.answers.iter().any(|answer| answer.id == answer_id)
     }
+}
+
+/// The start of a leader review window: the latest dispute that moved a
+/// request onto the leader list, else `raised_at`.
+pub(super) fn reader_window_start(
+    raised_at: chrono::DateTime<chrono::Utc>,
+    disputes: &[ConsensusDispute],
+) -> chrono::DateTime<chrono::Utc> {
+    disputes
+        .iter()
+        .filter(|dispute| {
+            dispute
+                .route
+                .as_ref()
+                .is_some_and(|route| route.list == ConsensusList::LeaderApproval)
+        })
+        .map(|dispute| dispute.at)
+        .max()
+        .map_or(raised_at, |at| at.max(raised_at))
 }

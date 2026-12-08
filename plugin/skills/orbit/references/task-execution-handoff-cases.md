@@ -30,8 +30,9 @@ The owner counts each distinct failed run or claimed release in one per-task
 upgrade-readmission episode shared across hosts. The first two qualifying
 refusals return the task to `backlog` under history event
 `upgrade_pending_requeued`. For a claimed leaf, the settlement also has phase
-`revoked` and `last_event` `upgrade_pending_requeued`. The third qualifying
-refusal blocks the task with its candidate kept under
+`revoked` and `last_event` `upgrade_pending_requeued`.
+
+The third qualifying refusal blocks the task with its candidate kept under
 `upgrade_readmission_exhausted`; a claimed settlement has phase `failed` and
 that same `last_event`. This limit is three outcomes per episode, with no time
 window. Alternating refusal kinds, hosts or builds still count.
@@ -46,13 +47,17 @@ settlement has phase `failed` and `last_event` `upgrade_readmission_exhausted`.
 A separate per-task **claim-release budget** counts qualifying claimed releases
 only, not owner runs. An ordinary `upgrade_pending` refusal carries neither
 `provider_limit` nor `owner_busy`, so it counts toward the limit of two releases
-in 24 hours. When this budget alone is exhausted, identify the hold by task
-status `blocked` and history event `claim_release_budget_exhausted`, whose note
-starts `release budget exhausted (2 in 24h):`; the system comment starts
-`Blocked: follower drains released this claim` and lists the counted timestamps,
-failure classes and reasons. The settlement has phase `failed` and
-`last_event` `claim_release_budget_exhausted` (`release.budget_exhausted: true`
-on the stored claim).
+in 24 hours.
+
+When this budget alone is exhausted, identify the hold by task status `blocked`
+and history event `claim_release_budget_exhausted`, whose note starts `release
+budget exhausted (2 in 24h):`; the system comment starts `Blocked: follower
+drains released this claim` and lists the counted timestamps, failure classes
+and reasons.
+
+The settlement has phase `failed` and `last_event`
+`claim_release_budget_exhausted` (`release.budget_exhausted: true` on the stored
+claim).
 
 A claimed refusal can exhaust both limits on the same release. The task history
 then uses `upgrade_readmission_exhausted`; the settlement's
@@ -70,13 +75,17 @@ An episode ends only when the task moves to `review` or `done`, or an operator
 records `upgrade_readmission_reset`. Requeues, probes, waiting and time do not
 end it. To reset an exhausted episode, confirm `orbit doctor` reports the
 upgrade settled, then an operator runs `orbit task requeue <task-id> --reason
-'<why>'`. Requeue rechecks that the installed binary is compatible with live
-Orbit processes and that no upgrade is waiting to switch the store generation.
-If the upgrade is pending, processes still refuse the binary, or compatibility
-cannot be observed, it refuses without writing. A successful requeue records
-the operator, reason and prior attempts in `upgrade_readmission_reset`. A
-resident cannot perform this reset. A claim-release-budget-only block uses the
-operator requeue after its cutoff and does not write `upgrade_readmission_reset`.
+'<why>'`.
+
+Requeue rechecks that the installed binary is compatible with live Orbit
+processes and that no upgrade is waiting to switch the store generation. If the
+upgrade is pending, processes still refuse the binary, or compatibility cannot
+be observed, it refuses without writing. A successful requeue records the
+operator, reason and prior attempts in `upgrade_readmission_reset`.
+
+A resident cannot perform this reset. A claim-release-budget-only block uses the
+operator requeue after its cutoff and does not write
+`upgrade_readmission_reset`.
 
 A claimed PR leaf that already published its head reuses it and needs no extra
 ref. A run on another host resumes the candidate only when it was pushed or
@@ -124,6 +133,14 @@ non-empty and unique. The commit verifier also requires a clean worktree and
 the current HEAD to equal `tested_head`; otherwise reconcile the changes and
 rerun validation before attaching the evidence.
 
+Every required check must pass directly or be the gate of a
+[sanctioned deferral](#sanctioned-sandbox-deferral). For a deferred gate,
+include its exit-0 log in the no-diff report and return the deferral record at
+the top level: the claim host replays it. The in-worker skip alone is not
+evidence, and it is not a reason to block on `sandbox.seatbelt_unavailable`.
+Any other old, missing, failed or unavailable check rules this route out:
+report a validation blocker.
+
 ## Invalid review finding
 
 A review-filed bug (type `bug` tagged `code-review`, `delivery-code-review`,
@@ -168,13 +185,16 @@ kind `finding_invalid` and the same evidence instead.
 ## Sanctioned sandbox deferral
 
 Before attempting or claiming a sandbox deferral, read and follow this
-subsection. Only a required affected-test gate may qualify, and it must exit 0
-while printing only notices for tests whose nested sandbox the agent lane
-refuses: `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` on Linux,
-`SKIP: sandbox-exec cannot apply a profile:` on macOS, or `DEFERRED: ps denied:`
-on a claimed macOS leaf. Older recorded evidence may still use
-`DEFERRED: bubblewrap unavailable:`; new notices name the lane sandbox as the
-cause.
+subsection.
+
+Only a required affected-test gate may qualify, and it must exit 0 while
+printing only notices for tests whose nested sandbox the agent lane refuses:
+`DEFERRED: agent lane sandbox cannot nest Bubblewrap:` on Linux, `SKIP:
+sandbox-exec cannot apply a profile:` on macOS, or `DEFERRED: ps denied:` on a
+claimed macOS leaf.
+
+Older recorded evidence may still use `DEFERRED: bubblewrap unavailable:`; new
+notices name the lane sandbox as the cause.
 
 A single gate may report multiple notice kinds only
 when every corresponding sandbox probe refuses in the implementer's lane.

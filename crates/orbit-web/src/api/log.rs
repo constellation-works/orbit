@@ -25,6 +25,7 @@ use crate::log_format::{
 };
 
 const LOG_DEFAULT_LIMIT: usize = 50;
+
 const LOG_MAX_LIMIT: usize = 500;
 
 const LOG_STREAM_CHANNEL_DEPTH: usize = 64;

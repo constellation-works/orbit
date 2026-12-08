@@ -15,13 +15,14 @@ MCP it is in the `analytics` toolset.
   - Rows below the minimum support are listed last without a rank. A reviewer
     row with no judged work, or a pilot row with no assessed tasks and no
     supported term, is `unjudged`: no rank, null `raw` and `score`, listed last
-    and left out of the fleet average. Pilot warning terms need 10 settled
-    assessments (`warning_min_support`) independently of assessed-task support;
-    below that threshold the warning evidence remains visible but provisional.
-    With enough settled assessments, warning terms can score without assessed
-    tasks, but the row stays below assessed-task support and unranked.
-    A role whose terms are not computed yet answers
-    `status: not_computed`, with its terms and no rows.
+    and left out of the fleet average.
+    - Pilot warning terms need 10 settled assessments (`warning_min_support`)
+      independently of assessed-task support; below that threshold the warning
+      evidence remains visible but provisional. With enough settled assessments,
+      warning terms can score without assessed tasks, but the row stays below
+      assessed-task support and unranked.
+    - A role whose terms are not computed yet answers `status: not_computed`,
+      with its terms and no rows.
 - **Switches.** `by_type` returns one cell per (model, recorded effort, tier, type) with
   `n`, `raw`, `crew_mean` and `score`, plus the type list used; each cell carries the row's `crews`, `model`, `reasoning_effort`, `effort_label` and `label`.
   - `per_task` returns one row per implemented task

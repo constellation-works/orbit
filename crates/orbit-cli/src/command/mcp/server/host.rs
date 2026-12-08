@@ -798,11 +798,24 @@ impl ServerMcpHost {
             .into_value();
         }
 
+        let forward_warning = selected.forward_warning();
+        if let Some(warning) = forward_warning.as_deref() {
+            tracing::warn!(
+                workspace_id = %selected.workspace.id,
+                workspace_name = %selected.workspace.name,
+                "{warning}"
+            );
+        }
+        let is_worker_read = input.get("_worker_read").is_some();
         let owner = WorkspaceIdentity {
             id: selected.workspace.id.clone(),
             name: selected.workspace.name.clone(),
         };
-        execute_core_tool(&core, name, input, context, Some(&owner))
+        let mut output = execute_core_tool(&core, name, input, context, Some(&owner))?;
+        if !is_worker_read && let Some(warning) = forward_warning {
+            attach_workspace_forward_warning(&mut output, warning);
+        }
+        Ok(output)
     }
 }
 
@@ -818,9 +831,13 @@ impl ServerMcpHost {
         let selectors =
             orbit_common::protocol::tool_input::optional_string_list_alias(&input, &["workspace"])?
                 .unwrap_or_default();
+        let mut forward_warnings: Vec<String> = Vec::new();
         let selected = if let Some(bound) = bound {
             let selected =
                 RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, &bound)?;
+            if let Some(warning) = selected.forward_warning() {
+                forward_warnings.push(warning);
+            }
             let refused = || orbit_common::governance::attention::attention_scope_refusal();
             if input["all"] == true || input.get("host").is_some() {
                 return Err(refused());
@@ -834,6 +851,11 @@ impl ServerMcpHost {
                 if other.workspace.id != selected.workspace.id {
                     return Err(refused());
                 }
+                if let Some(warning) = other.forward_warning()
+                    && !forward_warnings.contains(&warning)
+                {
+                    forward_warnings.push(warning);
+                }
             }
             if !selectors.is_empty() {
                 input["workspace"] = serde_json::json!([selected.workspace.id]);
@@ -845,7 +867,14 @@ impl ServerMcpHost {
             context.workspace_id = None;
             context.workspace = None;
             if let Some(selector) = selectors.first() {
-                RegisteredRuntimeFactory::resolve_workspace_selector(&self.global_root, selector)?
+                let selected = RegisteredRuntimeFactory::resolve_workspace_selector(
+                    &self.global_root,
+                    selector,
+                )?;
+                if let Some(warning) = selected.forward_warning() {
+                    forward_warnings.push(warning);
+                }
+                selected
             } else {
                 input["all"] = Value::Bool(true);
                 self.local_aggregate_selection(
@@ -857,6 +886,43 @@ impl ServerMcpHost {
         let core = self.open_observation_runtime(&selected)?;
         context.process_machine_id = Some(self.process_machine_id.clone());
         context.process_machine_name = Some(self.process_machine_name.clone());
-        execute_core_tool(&core, "orbit.attention", input, context, None)
+        let mut output = execute_core_tool(&core, "orbit.attention", input, context, None)?;
+        for warning in forward_warnings {
+            tracing::warn!(
+                workspace_id = %selected.workspace.id,
+                workspace_name = %selected.workspace.name,
+                "{warning}"
+            );
+            attach_workspace_forward_warning(&mut output, warning);
+        }
+        Ok(output)
+    }
+}
+
+/// Attach a retired-name forwarding warning to an MCP tool payload without
+/// dropping existing fields. Non-object payloads are wrapped using the same
+/// `items`/`value` shape `mcp_structured_content` already applies.
+fn attach_workspace_forward_warning(output: &mut Value, warning: String) {
+    if !output.is_object() {
+        let wrapped = match std::mem::replace(output, Value::Null) {
+            Value::Array(items) => serde_json::json!({ "items": items }),
+            other => serde_json::json!({ "value": other }),
+        };
+        *output = wrapped;
+    }
+    if let Some(object) = output.as_object_mut() {
+        match object.get_mut("warnings") {
+            Some(Value::Array(warnings)) => {
+                if !warnings.iter().any(|item| item.as_str() == Some(&warning)) {
+                    warnings.push(Value::String(warning));
+                }
+            }
+            _ => {
+                object.insert(
+                    "warnings".to_string(),
+                    Value::Array(vec![Value::String(warning)]),
+                );
+            }
+        }
     }
 }

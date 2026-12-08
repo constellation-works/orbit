@@ -40,3 +40,14 @@ ready = "main"
 responsive = true
 states = ["default"]
 mask = []
+
+[[view]]
+id = "site-security"
+app = "website"
+title = "Website security advisories"
+route = "/security"
+fixture = "static"
+ready = "main"
+responsive = true
+states = ["default"]
+mask = []

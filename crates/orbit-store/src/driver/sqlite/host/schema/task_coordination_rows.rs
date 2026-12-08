@@ -9,6 +9,7 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, params};
 
 const STATE: &str = "distributed-claim-lifecycle-v1";
+
 const HANDOFF_SETTLEMENT: &str = "distributed-handoff-settlement-v1";
 
 pub(super) fn apply_handoff_settlement_sidecars(conn: &Connection) -> Result<(), OrbitError> {

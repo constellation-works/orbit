@@ -3,7 +3,10 @@
 use axum::extract::Path;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
-use orbit_core::app::task::{self, Command, DashboardAction, DashboardWrite, Outcome};
+use orbit_core::app::DashboardOrigin;
+use orbit_core::app::task::{
+    self, Command, DashboardAction, DashboardOperation, DashboardWrite, Outcome,
+};
 use orbit_core::app::task::{TaskCreateInput, TaskUpdateAuthority, TaskUpdateParams};
 use orbit_types::identity::{
     agent_family_from_cli, all_agent_families, infer_agent_family_from_model,
@@ -16,9 +19,10 @@ use super::request::{
     CommentBody, CreateTaskBody, UpdateTaskBody, reject_unsupported_task_body_fields,
 };
 use crate::api::helpers;
+use crate::api::routines::dashboard_caller;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{bad_request, map_runtime_error, non_empty_string, server_error, validate_id};
-use crate::state::WsCore;
+use crate::state::{DashboardState, WsCore};
 
 /// Actor recorded for a dashboard-authored comment when the request supplies no
 /// usable human identity. The dashboard is a human-operated surface, so this is
@@ -33,6 +37,7 @@ pub(in crate::api) struct WebTaskMutationMeta {
     pub(in crate::api) role: Option<String>,
     pub(in crate::api) model: Option<String>,
     pub(in crate::api) detail: Value,
+    pub(in crate::api) origin: DashboardOrigin,
 }
 
 impl WebTaskMutationMeta {
@@ -49,6 +54,7 @@ impl WebTaskMutationMeta {
             role: None,
             model: None,
             detail,
+            origin: DashboardOrigin::default(),
         }
     }
 }
@@ -59,6 +65,29 @@ impl WebTaskMutationMeta {
 enum TaskMutationFailure {
     Mutation(orbit_common::OrbitError),
     Render(orbit_common::OrbitError),
+}
+
+/// Refuse a malformed request to a governed task route: check the task app's
+/// early session admission first so a non-operator gets 403 before 400.
+pub(super) async fn governed_bad_request(
+    state: &DashboardState,
+    core: &Arc<Core>,
+    operation: DashboardOperation,
+    target: &str,
+    response: Response,
+) -> Response {
+    let core = Arc::clone(core);
+    let target = target.to_string();
+    let origin = dashboard_caller(state, None, "");
+    match helpers::blocking_join("task malformed request admission", move || {
+        task::admit_malformed_dashboard(&core, operation, target, origin)
+    })
+    .await
+    {
+        Ok(Ok(())) => response,
+        Ok(Err(error)) => map_runtime_error(error),
+        Err(error) => *error,
+    }
 }
 
 /// Run one dashboard write on the current blocking worker, through the task
@@ -76,6 +105,7 @@ pub(in crate::api) fn run_audited_web_task_mutation(
         role,
         model,
         detail,
+        origin,
     } = meta;
     task::exec(
         core,
@@ -86,6 +116,7 @@ pub(in crate::api) fn run_audited_web_task_mutation(
             role,
             model,
             detail,
+            origin,
             action,
         }),
     )

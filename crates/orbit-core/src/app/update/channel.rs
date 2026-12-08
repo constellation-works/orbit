@@ -9,12 +9,11 @@
 //! is the guard that decides between updating and handing the operator the
 //! one command that actually works for them.
 
+use orbit_common::OrbitError;
+use orbit_common::process::run_bounded_capped;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-
-use orbit_common::OrbitError;
-use orbit_common::process::run_bounded_capped;
 
 /// The managed install directory (`$ORBIT_INSTALL_DIR`, else `$HOME/.orbit/bin`)
 /// and its environment variable, as `install.sh` reads them.

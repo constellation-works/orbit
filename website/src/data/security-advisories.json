@@ -1,0 +1,244 @@
+{
+  "source": "https://api.github.com/repos/constellation-works/orbit/security-advisories?state=published&per_page=100",
+  "fetchedAt": "2026-12-08T02:21:11.858Z",
+  "advisories": [
+    {
+      "ghsa_id": "GHSA-g4g8-vcc6-gx4w",
+      "cve_id": null,
+      "url": "https://api.github.com/repos/constellation-works/orbit/security-advisories/GHSA-g4g8-vcc6-gx4w",
+      "html_url": "https://github.com/constellation-works/orbit/security/advisories/GHSA-g4g8-vcc6-gx4w",
+      "summary": "Orbit dashboard: a selected host's log messages could alter how the local dashboard's log view is displayed",
+      "description": "### Impact\n\nWhen the local Orbit dashboard shows logs from another registered host (a selected host), it displayed the text of each log message from that host as formatted page content instead of as plain text, in both the log rows and the log status bar. A host whose log content is controlled by someone else, or that relays untrusted text into its logs, could therefore change what the local dashboard's log view shows, for example by adding misleading content or links. The dashboard's content security policy blocks scripts, so this does not run code in the dashboard.\n\nAffected: the Orbit dashboard's log view when viewing a selected host, on all platforms. Not affected: installs that never view another host's logs in the dashboard.\n\n### Patches\n\nFixed in `<version>` by <link to the public fix commit>. Upgrade with `npm install -g @orbit-tools/cli@latest`.\n\n### Workarounds\n\nView logs only from hosts whose log content you trust, or read another host's logs with the CLI on that host instead of the dashboard, until you upgrade.\n\n### References\n\n- <link to the fixed release>\n- <link to the public fix commit>\n- https://github.com/constellation-works/orbit/security/policy\n",
+      "severity": "low",
+      "author": null,
+      "publisher": {
+        "login": "danieljhkim",
+        "id": 33708658,
+        "node_id": "MDQ6VXNlcjMzNzA4NjU4",
+        "avatar_url": "https://avatars.githubusercontent.com/u/33708658?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/danieljhkim",
+        "html_url": "https://github.com/danieljhkim",
+        "followers_url": "https://api.github.com/users/danieljhkim/followers",
+        "following_url": "https://api.github.com/users/danieljhkim/following{/other_user}",
+        "gists_url": "https://api.github.com/users/danieljhkim/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/danieljhkim/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/danieljhkim/subscriptions",
+        "organizations_url": "https://api.github.com/users/danieljhkim/orgs",
+        "repos_url": "https://api.github.com/users/danieljhkim/repos",
+        "events_url": "https://api.github.com/users/danieljhkim/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/danieljhkim/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "identifiers": [
+        {
+          "value": "GHSA-g4g8-vcc6-gx4w",
+          "type": "GHSA"
+        }
+      ],
+      "state": "published",
+      "created_at": null,
+      "updated_at": "2026-12-07T09:22:06Z",
+      "published_at": "2026-12-07T09:22:06Z",
+      "closed_at": null,
+      "withdrawn_at": null,
+      "submission": null,
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "@orbit-tools/cli"
+          },
+          "vulnerable_version_range": ">= 0.28.1, <= 0.58.0",
+          "patched_versions": "0.58.1",
+          "vulnerable_functions": []
+        }
+      ],
+      "cvss_severities": {
+        "cvss_v3": {
+          "vector_string": null,
+          "score": null
+        },
+        "cvss_v4": {
+          "vector_string": null,
+          "score": null
+        }
+      },
+      "cwes": [],
+      "cwe_ids": [],
+      "credits": [],
+      "credits_detailed": [],
+      "collaborating_users": null,
+      "collaborating_teams": null,
+      "private_fork": null,
+      "comments": 0,
+      "cvss": {
+        "vector_string": null,
+        "score": null
+      }
+    },
+    {
+      "ghsa_id": "GHSA-5q3g-fh3q-mppm",
+      "cve_id": null,
+      "url": "https://api.github.com/repos/constellation-works/orbit/security-advisories/GHSA-5q3g-fh3q-mppm",
+      "html_url": "https://github.com/constellation-works/orbit/security/advisories/GHSA-5q3g-fh3q-mppm",
+      "summary": "Orbit dashboard: write history could record an unverified originating session",
+      "description": "### Impact\n\nOn an operator server, dashboard write history could record an originating session that had not been verified. The affected surface is the audit attribution of dashboard mutations.\n\n### Patches\n\nFixed in `0.57.0` by commit [`368cd21`](https://github.com/constellation-works/orbit/commit/368cd2133da2a62d70a115ce88c0e52cbf9cf895). Attribution now comes from the receiving session or a verified owner-only forwarding channel. Upgrade with `npm install -g @orbit-tools/cli@latest`.\n\n### Workarounds\n\nA dashboard started without `--operator` is not affected. If you need an operator dashboard, upgrade.\n\n### References\n\n- [Release v0.57.0](https://github.com/constellation-works/orbit/releases/tag/v0.57.0)\n- [Fix commit `368cd21`](https://github.com/constellation-works/orbit/commit/368cd2133da2a62d70a115ce88c0e52cbf9cf895)\n- [Security policy](https://github.com/constellation-works/orbit/security/policy)",
+      "severity": "low",
+      "author": null,
+      "publisher": {
+        "login": "danieljhkim",
+        "id": 33708658,
+        "node_id": "MDQ6VXNlcjMzNzA4NjU4",
+        "avatar_url": "https://avatars.githubusercontent.com/u/33708658?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/danieljhkim",
+        "html_url": "https://github.com/danieljhkim",
+        "followers_url": "https://api.github.com/users/danieljhkim/followers",
+        "following_url": "https://api.github.com/users/danieljhkim/following{/other_user}",
+        "gists_url": "https://api.github.com/users/danieljhkim/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/danieljhkim/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/danieljhkim/subscriptions",
+        "organizations_url": "https://api.github.com/users/danieljhkim/orgs",
+        "repos_url": "https://api.github.com/users/danieljhkim/repos",
+        "events_url": "https://api.github.com/users/danieljhkim/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/danieljhkim/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "identifiers": [
+        {
+          "value": "GHSA-5q3g-fh3q-mppm",
+          "type": "GHSA"
+        }
+      ],
+      "state": "published",
+      "created_at": null,
+      "updated_at": "2026-12-05T17:05:21Z",
+      "published_at": "2026-12-05T16:39:37Z",
+      "closed_at": null,
+      "withdrawn_at": null,
+      "submission": null,
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "@orbit-tools/cli"
+          },
+          "vulnerable_version_range": "< 0.57.0",
+          "patched_versions": "0.57.0",
+          "vulnerable_functions": []
+        }
+      ],
+      "cvss_severities": {
+        "cvss_v3": {
+          "vector_string": null,
+          "score": null
+        },
+        "cvss_v4": {
+          "vector_string": null,
+          "score": null
+        }
+      },
+      "cwes": [],
+      "cwe_ids": [],
+      "credits": [],
+      "credits_detailed": [],
+      "collaborating_users": null,
+      "collaborating_teams": null,
+      "private_fork": null,
+      "comments": 0,
+      "cvss": {
+        "vector_string": null,
+        "score": null
+      }
+    },
+    {
+      "ghsa_id": "GHSA-p258-65g4-55pj",
+      "cve_id": null,
+      "url": "https://api.github.com/repos/constellation-works/orbit/security-advisories/GHSA-p258-65g4-55pj",
+      "html_url": "https://github.com/constellation-works/orbit/security/advisories/GHSA-p258-65g4-55pj",
+      "summary": "Orbit sandbox: an agent could write outside the workspace policy on Linux and macOS",
+      "description": "### Impact\r\n\r\nTwo containment issues could give a sandboxed Orbit agent filesystem write access beyond the workspace policy:\r\n\r\n- on Linux, through the managed build-cache mount;\r\n- on Linux (Bubblewrap) and macOS (Seatbelt), through write grants derived from the workspace.\r\n\r\nWhether an install is affected depends on its workspace policy, the host's filesystem permissions and the masks in effect.\r\n\r\n### Patches\r\n\r\nFixed in `0.57.0` by commit [`e330bdd`](https://github.com/constellation-works/orbit/commit/e330bdd23f314f4e5857975ab659756ee4df46f3). Upgrade with `npm install -g @orbit-tools/cli@latest`.\r\n\r\n### Workarounds\r\n\r\nNone known. Upgrade.\r\n\r\n### References\r\n\r\n- [Release v0.57.0](https://github.com/constellation-works/orbit/releases/tag/v0.57.0)\r\n- [Fix commit `e330bdd`](https://github.com/constellation-works/orbit/commit/e330bdd23f314f4e5857975ab659756ee4df46f3)\r\n- [Security policy](https://github.com/constellation-works/orbit/security/policy)",
+      "severity": "low",
+      "author": null,
+      "publisher": {
+        "login": "danieljhkim",
+        "id": 33708658,
+        "node_id": "MDQ6VXNlcjMzNzA4NjU4",
+        "avatar_url": "https://avatars.githubusercontent.com/u/33708658?v=4",
+        "gravatar_id": "",
+        "url": "https://api.github.com/users/danieljhkim",
+        "html_url": "https://github.com/danieljhkim",
+        "followers_url": "https://api.github.com/users/danieljhkim/followers",
+        "following_url": "https://api.github.com/users/danieljhkim/following{/other_user}",
+        "gists_url": "https://api.github.com/users/danieljhkim/gists{/gist_id}",
+        "starred_url": "https://api.github.com/users/danieljhkim/starred{/owner}{/repo}",
+        "subscriptions_url": "https://api.github.com/users/danieljhkim/subscriptions",
+        "organizations_url": "https://api.github.com/users/danieljhkim/orgs",
+        "repos_url": "https://api.github.com/users/danieljhkim/repos",
+        "events_url": "https://api.github.com/users/danieljhkim/events{/privacy}",
+        "received_events_url": "https://api.github.com/users/danieljhkim/received_events",
+        "type": "User",
+        "user_view_type": "public",
+        "site_admin": false
+      },
+      "identifiers": [
+        {
+          "value": "GHSA-p258-65g4-55pj",
+          "type": "GHSA"
+        }
+      ],
+      "state": "published",
+      "created_at": null,
+      "updated_at": "2026-12-05T17:00:00Z",
+      "published_at": "2026-12-05T16:39:19Z",
+      "closed_at": null,
+      "withdrawn_at": null,
+      "submission": null,
+      "vulnerabilities": [
+        {
+          "package": {
+            "ecosystem": "npm",
+            "name": "@orbit-tools/cli"
+          },
+          "vulnerable_version_range": "< 0.57.0",
+          "patched_versions": "0.57.0",
+          "vulnerable_functions": []
+        }
+      ],
+      "cvss_severities": {
+        "cvss_v3": {
+          "vector_string": null,
+          "score": null
+        },
+        "cvss_v4": {
+          "vector_string": null,
+          "score": null
+        }
+      },
+      "cwes": [
+        {
+          "cwe_id": "CWE-59",
+          "name": "Improper Link Resolution Before File Access"
+        }
+      ],
+      "cwe_ids": [
+        "CWE-59"
+      ],
+      "credits": [],
+      "credits_detailed": [],
+      "collaborating_users": null,
+      "collaborating_teams": null,
+      "private_fork": null,
+      "comments": 0,
+      "cvss": {
+        "vector_string": null,
+        "score": null
+      }
+    }
+  ]
+}

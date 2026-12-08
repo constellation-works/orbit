@@ -2,8 +2,8 @@
 title: Process Inventory — Design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
-last_validated: 2026-12-05
+updated_date: 2026-12-07
+last_validated: 2026-12-07
 status: Draft
 feature: process-inventory
 doc_role: design
@@ -12,7 +12,7 @@ summary: "Proposed inventory of live Orbit processes and their listeners: the pr
 tags: [process-inventory, host-registry, process-supervision]
 paths: ["crates/orbit-common/src/fs/generation/registry.rs", "crates/orbit-common/src/process/identity.rs", "crates/orbit-store/src/driver/sqlite/host/schema/**", "crates/orbit-web/src/serve.rs", "crates/orbit-web/src/ssh_tunnel.rs", "crates/orbit-mcp/src/listener.rs", "crates/orbit-runtime/src/host/plugin/broker/mod.rs"]
 related_features: [process-inventory, state-compatibility, host-registry, process-supervision, remote-access, policy-sandbox]
-related_artifacts: [ORB-32340, ORB-10594, ORB-10496, ORB-32467, ORB-32512]
+related_artifacts: [ORB-32340, ORB-10594, ORB-10496, ORB-32467, ORB-32512, ORB-32469, ORB-32471, ORB-32518, ORB-32555, ORB-32558, ORB-32589, ORB-32591, ORB-32600, ORB-32708]
 ---
 
 # Process Inventory — Design
@@ -59,9 +59,13 @@ for its lifetime
 
 **Process identity.** `job_runs` carries `pid` and `pid_start_time`. The token in
 `pid_start_time` is written by
-[`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs)
-(`ps-lstart-utc-v2:pidns=<inode>:<lstart>`): the kernel's start time for the pid plus
-the PID namespace the writer stood in [ORB-10594]. This is the form
+[`process/identity.rs`](../../../crates/orbit-common/src/process/identity.rs).
+Linux writes `linux-start-v3:pidns=<inode>:<boot_id>:<start_ticks>` using the
+writer's PID namespace, the kernel boot ID, and the process's raw start ticks.
+Those values survive a wall-clock step. Linux still probes recorded
+`ps-lstart-utc-v1:` and `ps-lstart-utc-v2:` tokens using the original wall-clock
+calculation, which remains sensitive to clock steps. Other Unix hosts still
+write v2. This is the process reference
 [STD-03@2](../../standards/STD-03-concurrency-and-process-safety/STD-03.md) §R14
 requires of a persisted reference to a process. `probe_process_liveness` judges a
 recorded pid against its token [ORB-10496], and its answers are wider than their names:
@@ -74,9 +78,8 @@ recorded pid against its token [ORB-10496], and its answers are wider than their
   A token with no namespace recorded is probed as if it were local.
 
 The probe does not verify the procfs view it reads. Its `pidns=` label is the caller's
-namespace, not the view the timestamp came from, so a writer whose procfs is an
-ancestor's can store a timestamp from an unrelated entry under its own label. §6 treats
-such a token as unverified.
+namespace. A writer whose procfs is an ancestor's can store a start identity from
+an unrelated entry under its own label. §6 treats such a token as unverified.
 
 **Other pid records.** None of these describes a live server.
 
@@ -564,7 +567,7 @@ with the owner's registration treated as live:
 A read needs a new probe or extended primitives that expose signal presence and verify
 the procfs view as above. It takes the recorded namespace as its own input
 (`holder_pidns` for an endpoint holder), not only the token's `pidns=` field, and
-returns the statuses in the order above.
+returns the statuses in the order above [ORB-32467], [ORB-32512], [ORB-32600].
 
 What an observation does not prove:
 
@@ -579,28 +582,31 @@ What an observation does not prove:
 
 ## 7. Read surfaces
 
-- **`orbit ps`.** Long-lived participants on this host by default; `--all` also adds
-  commands and clock ticks. It shows role, pid, image start, whether the image is the
-  one answering, and endpoints. A `drain` participant is joined to its `job_runs` row
-  by pid when that row's identity is `matched` from a verified token (§6). A row whose
-  token is unverified is not joined, and its participant is shown unjoined. Each endpoint
-  shows its owner status, and a child holder shows its identity status. An endpoint whose
-  owner is gone while its holder is not `gone` is shown as an orphaned holder and kept.
-- **Before a binary update,** use `orbit ps --all` for the full participant-role view;
+- **`orbit ps` (slice 1, built [ORB-32469]).** Lists registered participants on the
+  authority roots it visits. Long-lived roles appear by default; `--all` also adds
+  commands and clock ticks. It shows role, pid, image start and whether the image is the
+  one answering. It does not yet show endpoints or join `drain` participants to `job_runs`.
+- **Before a binary update,** use `orbit ps --all` for the full participant-role view [ORB-32471];
   the default omits commands and clock ticks. It shows registered participants from
   the authority roots the reader visits, not every process that may still run the old
   image: processes without a registration are unlisted, and which roots a host-wide
   read must visit is unresolved (§10). A partial result also cannot establish that all
   registrations were found (below). Stopping stays with the operator and each owner's
   stop path (§8).
-- **Degraded output is explicit.** The result carries `complete: false` and the reasons
-  when an authority root, a participant-registry lookup, or the endpoint table cannot be
-  read completely, or when the reader is in a sandbox. A partial list is never
+- **Proposed endpoint and run rows (slices 2–4).** When built, endpoint rows will show
+  owner and holder status, and a `drain` participant will join its `job_runs` row only
+  when the stored token is verified and matched (§6). An endpoint with a gone owner and
+  a holder not observed gone remains an orphaned holder.
+- **Degraded output is explicit.** Slice 1 carries `complete: false` and reasons when an
+  authority root or participant-registry lookup cannot be read completely, the workspace
+  is unresolved, the reader image is unknown, or the reader is in an activity. Later
+  endpoint-table reads will report their own incompleteness too. A partial list is never
   presented as the whole and cannot establish that a registration is gone.
-- **`--json`** returns the same rows, with `claimed` and `observed` as separate objects.
-- **Dashboard.** The same rows under Observe, beside the Fleet view, for this host. A
-  registered host's rows come through the existing host forward, which runs the read on
-  that host.
+- **`--json`** returns the same current process rows, with `claimed` and `observed` as
+  separate objects.
+- **Proposed dashboard (slice 5).** The same rows under Observe, beside the Fleet view,
+  for this host. A registered host's rows come through the existing host forward, which
+  runs the read on that host.
 
 Image skew is judged by digest: the participant record carries the executable's SHA-256,
 and the reader compares it with its own. A display version would need a new field in the
@@ -629,7 +635,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 
 | Slice | Contents | What it shows |
 |---|---|---|
-| 1 | The public read function over participant records; `orbit ps` listing processes, with image skew | Whether the existing list answers the update need with no new table |
+| 1 | The public read function over participant records; `orbit ps` listing processes, with image skew ([ORB-32469], [ORB-32555], [ORB-32558], [ORB-32589], [ORB-32708]) | Whether the existing list answers the update need with no new table |
 | 2 | The endpoint table (`process_endpoints`), durable per-address fence (`process_endpoint_fence`) and singleton host-wide reservation counter (`process_endpoint_seq`); the dashboard server records its listeners | Whether record, replace, retire and reap hold across a crash, a `kill -9`, a reboot and a handover |
 | 3 | MCP TCP, broker sockets, tunnel children with their holder identity | Every recorded listener on one screen |
 | 4 | The `job_runs` join, gated by its verified capture mark and matching the stored token to the reader's verified start-identity observation (§6) | Which run a `drain` process serves, before it is stopped |
@@ -637,8 +643,10 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 
 ## 10. Concerns & Honest Limitations
 
-- **Nothing is validated.** No part of this is built, and no number in it is measured.
-  §1 was read from source and runbooks, not from a running host.
+- **The endpoint proposal is unbuilt.** Slice 1 is built and tested ([ORB-32469],
+  [ORB-32555], [ORB-32558], [ORB-32589], [ORB-32708]); slices 2–5 are not. The host
+  observations and performance claims were read from source and runbooks, not measured
+  on a running host.
 - **The needs are the operator's account.** The three needs in the
   [overview](./1_overview.md#1-motivation) were named by the operator [ORB-32340]. Two
   searches of the friction store found no record of them, so how often each is felt is
@@ -675,7 +683,7 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   needs the OS to refuse a second listener on the same address in the same network
   namespace, which the one-row-per-address key already assumes. No file in this repository
   sets `SO_REUSEPORT`. Whether macOS refuses the second bind the same way was not traced,
-  so the exception is not established there.
+  so the exception is not established there [ORB-32591].
 - **An in-flight write can outrank a later bind.** A record write that started before its
   listener closed can land after a lower-sequence bind has published at that address. The
   higher sequence is accepted and replaces that row with the stale claim. Nothing then
@@ -743,7 +751,8 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
   that reservation transaction; it consumes the sequence without publishing an endpoint
   row or fence. A failed reservation commits nothing, and the listener may still bind but
   stays unlisted. Retirement uses one separate guarded delete transaction and retains the
-  fence and sequence counter. Contention beside the run and audit writers is not measured.
+  fence and sequence counter [ORB-32518]. Contention beside the run and audit writers is
+  not measured.
 
 ## Task References
 
@@ -751,6 +760,15 @@ Each slice is usable alone and is one task to file. Slice 1 is built; the others
 - [ORB-10594] — added the PID namespace to the process identity token
 - [ORB-10496] — added liveness judged against the identity token captured with a pid
 - [ORB-32467] — the inventory design whose `job_runs` join the review found unmarked
+- [ORB-32469] — built the public participant read and `orbit ps`
+- [ORB-32471] — clarified which participant rows an update should inspect
 - [ORB-32512] — the review that required capture marks for run-owner tokens
+- [ORB-32518] — qualified the transaction count for publication retries
+- [ORB-32555] — kept readable process rows when another authority fails validation
+- [ORB-32558] — preserved JSON rows for non-UTF-8 authority paths
+- [ORB-32589] — retained later process rows when an earlier authority changes
+- [ORB-32591] — aligned the TCP rebind limitation with guarded row reaping
+- [ORB-32600] — clarified the capture evidence used by a proposed `job_runs` join
+- [ORB-32708] — kept global rows when a root alias retargets
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

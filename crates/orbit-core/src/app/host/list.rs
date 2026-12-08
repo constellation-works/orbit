@@ -1,9 +1,6 @@
 //! `orbit host list` and `show`: this machine's row, every registered remote's
 //! row (probed live when asked), and one host's detail with its dependents.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-
 use orbit_common::OrbitError;
 use orbit_registry::hosts::{
     HostEntry, HostRegistry, ResolvedHost, hosts_path, load_host_registry,
@@ -14,6 +11,8 @@ use orbit_registry::workspace_registry::{
 };
 use orbit_registry::{MachineIdentity, inspect_machine_identity};
 use orbit_types::workspace::{WORKSPACE_REGISTRY_SCHEMA_VERSION, WorkspaceCheckoutRole};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use super::dependent::host_dependents;
 use super::{

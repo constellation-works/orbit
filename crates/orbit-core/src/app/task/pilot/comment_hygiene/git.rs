@@ -1,15 +1,14 @@
 //! Bounded, streaming Git tree/history/blob readers for `comment-hygiene`.
 
+use orbit_common::fs::git::{git_command, run_git};
+use orbit_common::process::supervisor::{
+    Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
-
-use orbit_common::fs::git::{git_command, run_git};
-use orbit_common::process::supervisor::{
-    Periodic, ProcessStopCause, Stdin, Stream, SupervisedChild, Supervision, Termination,
-};
 
 use super::is_iso_date;
 

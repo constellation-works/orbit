@@ -9,10 +9,9 @@
 //! macOS profile's documented gaps, and whether `strict` worker containment
 //! refuses every step on this host.
 
+use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
 use crate::OrbitRuntime;
 use crate::runtime::scripts::ScriptGrantState;
-
-use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
 
 pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
     let statuses = match runtime.script_statuses() {

@@ -1,9 +1,8 @@
 //! Auto-task's side of the automation-owned auto-task port [ORB-23334].
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition};
+use std::path::PathBuf;
 
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;

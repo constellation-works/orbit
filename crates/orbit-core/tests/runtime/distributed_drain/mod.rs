@@ -39,7 +39,7 @@ mod claimed_held_pull_request;
 mod claimed_host_evidence;
 mod claimed_host_gates;
 mod claimed_owed_evidence;
-mod claimed_owner;
+pub(super) mod claimed_owner;
 mod claimed_review;
 mod claimed_steering;
 mod claimed_tag_instructions;

@@ -7,10 +7,9 @@
 //! other attribute that does not name exactly one of linux, macos or windows
 //! stay refused.
 
-use std::path::Path;
-
 use orbit_engine::DispatchError;
 use orbit_types::task::HostOs;
+use std::path::Path;
 
 use super::gate_source::{self, GateSource};
 use super::source::SourceSnapshot;

@@ -946,7 +946,11 @@ time plain `rustc` under a cache label; the baseline arms set
 
 The benchmark requires Python 3 for path admission and ownership claiming.
 Use a dedicated one-run `ORBIT_COMPILER_CACHE_BENCH_DIR`; do not modify it
-from another process while the benchmark runs. Before the cleanup trap, any
+from another process while the benchmark runs. Without it the benchmark
+allocates a fresh private (`0700`) directory with `mkdtemp` under `$TMPDIR`
+(`/tmp` when unset). A pre-existing workdir must be owned by the invoking user
+and not writable by group or others, and its ownership marker must be owned by
+that user; admission and every re-verification refuse otherwise. Before the cleanup trap, any
 build, daemon control, write or transport, the harness resolves parent
 components and symlink ancestors, including for paths that do not yet exist,
 and claims the workdir: a missing workdir is created with an atomic `mkdir`,

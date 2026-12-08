@@ -1,16 +1,14 @@
 //! The rendered call-time profile and the requested-versus-granted rows.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::{is_sensitive_env_name, redact_all};
 use orbit_tools::ToolContext;
 use orbit_tools::plugin::{LoadedPlugin, PluginBackend};
 use orbit_types::plugin::{parse_stored_grants, plugin_tool_name};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::summary::PluginPermissionSummary;
-
 use crate::OrbitRuntime;
 
 /// The sandbox and diagnostic environment projection for the selected

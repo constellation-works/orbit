@@ -25,15 +25,14 @@
 //! directory name is not that proof. Nothing the agent writes in the
 //! worktree is committed or delivered.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{
     GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput, run_git, run_git_bytes_within,
     run_git_within,
 };
 use orbit_common::security::token;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
 

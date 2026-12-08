@@ -144,6 +144,48 @@ impl<H: ?Sized> ExecCtx<'_, H> {
     }
 }
 
+impl<H: crate::context::RunLifecycle + ?Sized> ExecCtx<'_, H> {
+    /// Durable terminal state of this run, if it has already ended
+    /// (`interrupted`, `cancelled`, etc.).
+    pub(super) fn terminal_run_state(
+        &self,
+    ) -> Result<Option<orbit_types::workflow::JobRunState>, DispatchError> {
+        match self.host.job_run_state(&self.run_id) {
+            Ok(Some(state)) if state.is_terminal() => Ok(Some(state)),
+            Ok(_) => Ok(None),
+            Err(error) => Err(DispatchError::JobExecution(format!(
+                "read lifecycle state of run '{}': {error}",
+                self.run_id
+            ))),
+        }
+    }
+
+    /// Refuse further execution once the run has already turned terminal.
+    pub(super) fn ensure_run_not_terminal(&self) -> Result<(), DispatchError> {
+        if let Some(state) = self.terminal_run_state()? {
+            return Err(DispatchError::RunTerminal {
+                run_id: self.run_id.clone(),
+                state,
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether this run ended itself as a gracefully cancelled pull drain.
+    pub(super) fn is_graceful_drain_cancel(
+        &self,
+        state: orbit_types::workflow::JobRunState,
+    ) -> bool {
+        state == orbit_types::workflow::JobRunState::Cancelled
+            && self
+                .host
+                .read_run_state(&self.run_id)
+                .ok()
+                .flatten()
+                .is_some_and(|pipeline| pipeline.drain_cancelling())
+    }
+}
+
 /// Result of running a single step.
 pub(super) struct StepOutcome {
     pub(super) success: bool,

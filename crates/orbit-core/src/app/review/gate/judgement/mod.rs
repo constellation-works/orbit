@@ -6,17 +6,17 @@ mod construction;
 mod repairs;
 mod verdict;
 
-pub(super) use comment::{
-    Delivery, ExternalMerge, review_fixes_section, verdict_comment, write_artifact,
-};
-pub(super) use repairs::repair_author_label;
-pub(super) use verdict::extend_note;
-
 use orbit_automation::review::ValidationContext;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{CommitIdentity, RetainedObligation, RetiredValidation, ReviewVerdict};
 
 use super::context::GateContext;
+
+pub(super) use comment::{
+    Delivery, ExternalMerge, review_fixes_section, verdict_comment, write_artifact,
+};
+pub(super) use repairs::repair_author_label;
+pub(super) use verdict::extend_note;
 
 /// The settlement inputs the host checks of a review share: the gate's
 /// context, the final candidate, the reviewer's repair commit when it made

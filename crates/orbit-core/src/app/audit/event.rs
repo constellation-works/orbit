@@ -1,7 +1,5 @@
 mod incident;
 
-use std::collections::{BTreeMap, HashSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
@@ -12,6 +10,7 @@ use orbit_types::identity::{infer_agent_family_from_model, normalize_attribution
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus, AuditStats};
 use orbit_types::tool::{McpCapability, McpTransport};
 use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
 
 use crate::OrbitRuntime;
 

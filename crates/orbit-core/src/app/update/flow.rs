@@ -1,9 +1,8 @@
 //! The linear update pipeline: decide, lock, stage, verify, admit, swap,
 //! verify, pin.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
+use std::path::{Path, PathBuf};
 
 use super::admission::{
     acquire_candidate_admissions, acquire_current_admissions, current_of, handover_of,

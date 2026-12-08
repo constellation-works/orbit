@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationState, TASK_ARTIFACT_SCHEMA_VERSION,
-    TaskEventRowV2,
+    TaskDecision, TaskEventRowV2,
 };
 
 use super::{TaskBundleV2, next_event_id};
@@ -14,10 +14,7 @@ pub(crate) fn creation_state(bundle: &TaskBundleV2) -> ContextCreationState {
         &bundle.envelope.context_files,
         bundle.envelope.updated_at,
         bundle.envelope.context_creation_sealed_at,
-        bundle
-            .events
-            .iter()
-            .map(|event| (event.event_type.as_str(), event.note.as_deref())),
+        bundle.events.iter(),
     )
 }
 
@@ -62,7 +59,7 @@ pub(crate) fn make_creation_grant(
         from_status: None,
         to_status: None,
         operation_id: None,
-        decision: None,
+        decision: Some(TaskDecision::ContextCreationAuthorized(grant)),
         surface: None,
         caller: None,
     };

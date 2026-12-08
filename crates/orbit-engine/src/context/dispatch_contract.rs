@@ -257,6 +257,16 @@ pub enum DispatchError {
     #[error("child_cancelled: {message}")]
     ChildRunCancelled { message: String },
 
+    /// The run this worker is executing is already terminal (`interrupted`,
+    /// `cancelled`, etc.). Stop immediately without checkpointing late step
+    /// results, advancing to further steps, running recovery or failure
+    /// handoff, or mutating tasks or remotes.
+    #[error("job run '{run_id}' is {state}; a terminal run admits no further work")]
+    RunTerminal {
+        run_id: String,
+        state: orbit_types::workflow::JobRunState,
+    },
+
     /// An `auto-task:` step is waiting on a condition, an admission hold or
     /// its bound task (ORB-20158). Not a failure: the run parks durably,
     /// without retry, recovery or the failure handoff, and the owner clock
@@ -488,6 +498,7 @@ impl DispatchError {
                 | DispatchError::ReviewEvidenceHold(_)
                 | DispatchError::ForgeUnavailableHold(_)
                 | DispatchError::ChildRunCancelled { .. }
+                | DispatchError::RunTerminal { .. }
                 | DispatchError::AutoTaskParked(_)
                 | DispatchError::ScriptRefused { .. }
                 | DispatchError::ScriptOutputInvalid { .. }
@@ -523,6 +534,7 @@ impl DispatchError {
             DispatchError::ReviewGateRefused { refusal, .. } => refusal.error_code(),
             DispatchError::DeliveryRefused { refusal, .. } => refusal.error_code(),
             DispatchError::FootprintUnavailable(_) => wf::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+            DispatchError::RunTerminal { .. } => "run_terminal",
             _ if wf::is_validation_environment_failure(None, Some(&text())) => {
                 wf::VALIDATION_ENVIRONMENT_ERROR_CODE
             }
@@ -627,6 +639,9 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
         DispatchError::FootprintUnavailable(message) => OrbitError::FootprintUnavailable(message),
         DispatchError::GitObjectLinkEscape(message) => OrbitError::GitObjectLinkEscape(message),
         DispatchError::JobValidation(message) => OrbitError::JobValidation(message),
+        terminal @ DispatchError::RunTerminal { .. } => {
+            OrbitError::JobValidation(terminal.to_string())
+        }
         unavailable @ DispatchError::DeterministicActionUnavailable { .. } => {
             OrbitError::JobValidation(unavailable.to_string())
         }

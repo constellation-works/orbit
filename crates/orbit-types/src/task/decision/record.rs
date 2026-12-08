@@ -9,7 +9,9 @@ use super::{
     DesktopMutationReceipt, PilotAdmissionVerdict, PublicationSettlingObservation,
     RecordedCrewAssignment, RecordedFinalRecovery,
 };
-use crate::task::{ContextFilesWidening, RegressionRiskMarks, TagsChanged};
+use crate::task::{
+    ContextCreationGrant, ContextFilesWidening, RegressionRiskMarks, TagsChanged, TaskDocumentKind,
+};
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
@@ -17,6 +19,7 @@ use crate::workflow::{
 
 /// History event the final-recovery applier records its decision on.
 pub const FINAL_RECOVERY_DECIDED_EVENT: &str = "final_recovery_decided";
+
 /// History event an operator's task-pilot admission decision is recorded on
 /// when no typed hold has its own resolution event.
 pub const PILOT_ADMISSION_DECIDED_EVENT: &str = "pilot_admission_decided";
@@ -198,6 +201,25 @@ pub enum TaskDecision {
     /// through [`ExternalMergeSettlementEvidence::from_history_entry`], which
     /// decodes legacy notes only when no decision is recorded.
     ExternalMergeSettled(ExternalMergeSettlementEvidence),
+    /// The body documents changed by an `updated`
+    /// ([`TASK_FIELDS_UPDATED_EVENT`]) task field write; empty when only
+    /// envelope fields changed. Read it through
+    /// [`TaskHistoryEntry::updated_documents`], which decodes legacy notes only
+    /// when no decision is recorded.
+    ///
+    /// [`TASK_FIELDS_UPDATED_EVENT`]: crate::task::TASK_FIELDS_UPDATED_EVENT
+    /// [`TaskHistoryEntry::updated_documents`]: crate::task::TaskHistoryEntry::updated_documents
+    FieldsUpdated {
+        /// The changed body documents, in canonical order.
+        #[serde(default)]
+        documents: Vec<TaskDocumentKind>,
+    },
+    /// Context creation selectors authorized for a task, recorded on the
+    /// [`CONTEXT_CREATION_AUTHORIZED_EVENT`](crate::task::CONTEXT_CREATION_AUTHORIZED_EVENT)
+    /// history event. Read it through
+    /// [`ContextCreationState::resolve`](crate::task::ContextCreationState::resolve),
+    /// which decodes legacy notes only when no decision is recorded.
+    ContextCreationAuthorized(ContextCreationGrant),
 }
 
 /// Creation receipt of a task an auto-task job step minted.

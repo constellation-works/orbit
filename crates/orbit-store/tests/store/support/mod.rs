@@ -42,6 +42,7 @@ pub fn rewind_friction_applicability(connection: &rusqlite::Connection) -> rusql
          ALTER TABLE friction_records DROP COLUMN applicable_workspace_ids;",
     )
 }
+
 pub fn isolated(test: &str) -> bool {
     const MARKER: &str = "ORBIT_STORE_ADMISSION_CHILD";
     if std::env::var(MARKER).as_deref() == Ok(test) {
@@ -67,6 +68,7 @@ pub fn isolated(test: &str) -> bool {
     );
     false
 }
+
 // Shared by task and publication fixtures; file-store cases only use isolation.
 #[allow(dead_code)]
 pub fn create_params(title: &str, status: TaskStatus) -> TaskCreateParams {

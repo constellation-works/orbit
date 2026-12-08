@@ -1,17 +1,15 @@
 //! Materialize and reconcile a workspace's default routines against their
 //! managed manifest: seed, refresh, adopt, and retire by provenance.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_automation::routines::loader::{is_retired_state_trigger, retired_routine_job_reason};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_common::security::release::sha256_hex;
-
 use orbit_config::SeedingPolicy;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::seed::{DEFAULT_ROUTINE_FILES, RoutineSeedIdentity};
 use super::template::{

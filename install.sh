@@ -305,7 +305,12 @@ cleanup() {
   rm -rf "$TMP_DIR"
 }
 
-trap cleanup EXIT HUP INT TERM
+# Signal traps exit rather than return: a handler that returned would let the
+# installer run on after cleanup had already deleted $TMP_DIR.
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ -n "${ORBIT_INSTALL_BASE_URL:-}" ]; then
   BASE_URL="${ORBIT_INSTALL_BASE_URL%/}"

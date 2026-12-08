@@ -79,7 +79,7 @@ enabled.
 
 Callbacks are the only way back into Orbit. The backend gets its per-call session record
 on file descriptor 3, inherited by descendants; `ORBIT_PLUGIN` and `ORBIT_ALLOWED_TOOLS`
-inform the child but are not the gate. `orbit tool run` and MCP `tools/call` verify the
+inform the child but are not the gate. `orbit tool run` and MCP tools/call verify the
 descriptor against the host-owned record and refuse anything beyond its effective tool
 ceiling. A closed descriptor is refused; changing environment variables or `setsid`
 cannot expand access.
@@ -150,7 +150,7 @@ orbit plugin secret rm <ns> refresh_token
   every plugin backend, its own file included; Orbit reads and hands them over. A value
   never appears in CLI output, `plugin show`, the dashboard, logs or audit rows.
 - Each call carries the plugin's own set declared secrets in the request: `exec` reads
-  `context.secrets` on stdin, `mcp` `params._meta.orbit.secrets` on `tools/call`. Each entry
+  `context.secrets` on stdin, `mcp` `params._meta.orbit.secrets` on tools/call. Each entry
   is `{"value": …, "version": …}`; `version` is opaque and changes on every write. An unset
   secret is absent, so handle that (`secrets` is present exactly when the manifest declares
   secrets).

@@ -13,7 +13,7 @@ use super::operator::unsettled_run_with;
 use super::{HandoffReceipt, operator_discard_hint};
 use crate::OrbitRuntime;
 use crate::app::task;
-use crate::app::task::TaskRunReadPort;
+use crate::app::task::{TaskPublicationPort, TaskRunReadPort};
 
 /// Refuse a fresh requeue when the stopped local run recorded a worktree
 /// whose uncommitted candidate has not been carried by a supported route.
@@ -291,15 +291,17 @@ pub fn task_has_discardable_candidate(rt: &OrbitRuntime, task: &Task) -> Result<
 
 /// Whether rewriting the specification of blocked `task` to `description`
 /// and `acceptance_criteria` (either may be `None`: unchanged) strands a
-/// candidate the task's failed run published or kept.
+/// candidate the task's stopped run published or kept.
 ///
-/// A bound candidate is stranded by any specification change, including
-/// when required checks are not green or the candidate is already
-/// unresumable for another settled reason. The answer discards it instead
-/// of being refused for the rewrite. A live run is not stranded: the
-/// answer stays refused because the run has not stopped, judged on the
-/// unchanged task. A rewrite that leaves the specification unchanged, or
-/// that no bound candidate implements, is not reported.
+/// A bound candidate, stopped pipeline publication, or unbound publication
+/// on record is stranded by any specification change, including when
+/// required checks are not green or the candidate is already unresumable
+/// for another settled reason. The answer discards it instead of being
+/// refused for the rewrite. A live run or a run held on a read-only forge
+/// observation (`delivery_forge_observation_unavailable`) is not discarded:
+/// the answer stays refused without discarding. A rewrite that leaves the
+/// specification unchanged, or that no bound or published candidate
+/// implements, is not reported.
 pub(crate) fn rewrite_strands_candidate(
     rt: &OrbitRuntime,
     task: &Task,
@@ -331,7 +333,27 @@ pub(crate) fn rewrite_strands_candidate_with(
     if unsettled_run_with(rt, task, observational)?.is_some() {
         return Ok(false);
     }
+    // A run held on a read-only forge observation keeps its candidate for
+    // `orbit job resume`; a rewrite stays refused without auto-discarding.
+    if crate::app::port::TaskJob(rt)
+        .held_forge_observation_resume(task)?
+        .is_some()
+    {
+        return Ok(false);
+    }
     if preserved_candidate_bound_with(rt, task, history, observational)? {
+        return Ok(true);
+    }
+    if run_published_through_pipeline(rt, task)? {
+        return Ok(true);
+    }
+    let unbound = match history {
+        Some(history) => {
+            crate::app::port::TaskJob(rt).observe_unbound_publication(task, history)?
+        }
+        None => crate::app::port::TaskJob(rt).unbound_publication(task)?,
+    };
+    if unbound {
         return Ok(true);
     }
     match authenticate_published_backlog_return_with(rt, task, history, observational) {

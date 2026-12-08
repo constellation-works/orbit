@@ -1,14 +1,13 @@
 //! Deterministic extraction of required existing change targets during
 //! task-pilot preparation.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::fs::selector::{
     anchor_path, canonical_selector, canonical_selector_in_workspace, exists_in_workspace,
 };
 use orbit_engine::DispatchError;
 use orbit_types::task::Task;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::run::NO_DIFF_TAGS;
 use crate::app::task::pilot::assessment::validate_selector_target_kind;

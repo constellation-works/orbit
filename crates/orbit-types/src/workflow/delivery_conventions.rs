@@ -71,32 +71,40 @@ pub const BRANCH_HASH_LEN: usize = 8;
 
 const TEXT_PLACEHOLDERS: &str = "task_id, title, type, description, acceptance_criteria, \
                                  execution_summary, validation, freshness, task_url, ext.<system>";
+
 const BRANCH_PLACEHOLDERS: &str = "prefix, task_id, hash, ext.<system>";
 
 /// The former `pr.close_on_terminal` default, fixed when the key was removed
 /// [ORB-22808]: a task's open Orbit-authored pull requests close when the
 /// task reaches done, rejected or archived.
 pub const PR_CLOSE_ON_TERMINAL: bool = true;
+
 /// The former `pr.screenshot_section` default, fixed when the key was removed
 /// [ORB-22808]: single-task bodies carry the Screenshots table for tasks
 /// tagged `ui`.
 pub const PR_SCREENSHOT_SECTION: ScreenshotSection = ScreenshotSection::Auto;
+
 /// The former `pr.freshness_section` default, fixed when the key was removed
 /// [ORB-22808]: generated bodies carry the Branch Freshness section.
 pub const PR_FRESHNESS_SECTION: bool = true;
+
 /// The former `pr.signature` default, fixed when the key was removed
 /// [ORB-22808]: generated bodies end with the authoring model's signature.
 pub const PR_SIGNATURE: bool = true;
+
 /// The former `pr.orchestration_trailer` default, fixed when the key was
 /// removed [ORB-22808]: generated bodies carry the `Orchestrated-By:` line.
 pub const PR_ORCHESTRATION_TRAILER: bool = true;
+
 /// The former `pr.draft` default, fixed when the key was removed
 /// [ORB-22808]: a pull request opens ready for review, and as a draft only
 /// for a required-section gap under [`MissingSectionPolicy::Draft`].
 pub const PR_DRAFT: bool = false;
+
 /// The former `commit.orchestrated_by_trailer` default, fixed when the key
 /// was removed [ORB-22808]: commit messages carry `Orchestrated-By:`.
 pub const COMMIT_ORCHESTRATED_BY_TRAILER: bool = true;
+
 /// The former `commit.regression_trailers` default, fixed when the key was
 /// removed [ORB-22808]: commit messages carry the `Fixes`, `Regression-From`
 /// and `Regression` trailers for `regression_from` relations.

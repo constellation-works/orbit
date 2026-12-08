@@ -21,7 +21,7 @@ orbit config set workflow.mid_run_steering.enabled true
 orbit config set workflow.mid_run_steering.max_rounds 2
 ```
 
-Equivalent workspace `.orbit/config.toml`:
+Equivalent `<workspace>/.orbit/config.toml`:
 
 ```toml
 [workflow.mid_run_steering]

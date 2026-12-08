@@ -1,4 +1,8 @@
 //! Validate and record rejection of review findings judged invalid by the pilot.
+
+use orbit_types::task::Task;
+use serde_json::{Value, json};
+
 use super::super::FINDING_INVALID;
 use super::super::persist::task_outcome;
 use super::ApplyContext;
@@ -9,8 +13,6 @@ use crate::app::task::{
     AnalyzedFinding, InvalidFinding, REVIEW_FINDING_TAGS, VerdictConfidence, VerdictSource,
     VerdictWrite, is_review_finding,
 };
-use orbit_types::task::Task;
-use serde_json::{Value, json};
 
 /// A `finding_invalid` result judges a review-filed bug at the pinned
 /// revision, so on any other task, or without a pinned revision, the whole

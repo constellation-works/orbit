@@ -52,7 +52,10 @@ pub(super) fn checkpoint_step(
     runtime
         .stores()
         .jobs()
-        .update_run_state(run_id, &mut |_, state| {
+        .update_run_state(run_id, &mut |run_state, state| {
+            if run_state.is_terminal() {
+                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+            }
             state.record_step(
                 step_index,
                 orbit_types::workflow::JobRunState::Success,
@@ -86,7 +89,10 @@ pub(super) fn checkpoint_failure_activity(
     runtime
         .stores()
         .jobs()
-        .update_run_state(run_id, &mut |_, state| {
+        .update_run_state(run_id, &mut |run_state, state| {
+            if run_state.is_terminal() {
+                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+            }
             state.record_failure_activity(
                 activity_name.to_string(),
                 failed_step_id.to_string(),
@@ -201,7 +207,10 @@ pub(super) fn checkpoint_step_diagnostic(
     runtime
         .stores()
         .jobs()
-        .update_run_state(run_id, &mut |_, state| {
+        .update_run_state(run_id, &mut |run_state, state| {
+            if run_state.is_terminal() {
+                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+            }
             state.record_pipeline_output(step_id, output.clone());
             Ok(())
         })
@@ -223,7 +232,10 @@ pub(super) fn completion_deadline(
     runtime
         .stores()
         .jobs()
-        .update_run_state(run_id, &mut |_, state| {
+        .update_run_state(run_id, &mut |run_state, state| {
+            if run_state.is_terminal() {
+                return Err(crate::app::run::terminal_run_error(run_id, run_state));
+            }
             deadline = *state
                 .completion_deadlines
                 .entry(pull_request.into())

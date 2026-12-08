@@ -12,6 +12,7 @@ use crate::policy::policy_def::FsCheckResult;
 
 /// `matched_rule` reported when rules exist but none matched the path.
 const NO_MATCHING_RULE: &str = "<no matching rule>";
+
 /// `matched_rule` reported when the rule set cannot allow anything.
 const EMPTY_RULESET: &str = "[]";
 

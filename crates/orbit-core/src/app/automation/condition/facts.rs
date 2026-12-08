@@ -3,8 +3,6 @@
 //! eligibility view without its commit boundary, and the job store. Nothing
 //! is written.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_automation::condition::{
     AcceptedHistoryFacts, BoardFacts, ConditionFacts, ConditionReads, OriginFacts, SelfFacts,
@@ -16,6 +14,7 @@ use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::{CONDITION_FIRED_EVENT, ConditionOrigin};
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition, JobRunState};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;

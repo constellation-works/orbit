@@ -52,6 +52,27 @@ pub struct ResolvedWorkspaceSelection {
     /// checkout while using the linked checkout's `.orbit` for Git-versioned
     /// local definitions.
     pub local_root: PathBuf,
+    /// Retired workspace name that forwarded to `workspace.name`, when the
+    /// selector resolved through a retired forward rather than a live id/name.
+    pub forwarded_from: Option<String>,
+}
+
+impl ResolvedWorkspaceSelection {
+    /// Standard warning message when this selection resolved via a retired name.
+    pub fn forward_warning(&self) -> Option<String> {
+        self.forwarded_from
+            .as_deref()
+            .map(|retired| workspace_registry::workspace_forward_warning(retired, &self.workspace))
+    }
+}
+
+/// Runtime selection and forwarding warning for one CLI tool invocation.
+#[derive(Default)]
+pub struct CliToolWorkspaceBinding {
+    /// Runtime to use when the selected workspace differs from the current checkout.
+    pub core: Option<orbit_core::Core>,
+    /// Warning to print when the input selected a retired workspace name.
+    pub forward_warning: Option<String>,
 }
 
 /// Stat-based fingerprint of the layered `config.toml` files a runtime's
@@ -457,18 +478,19 @@ impl RegisteredRuntimeFactory {
         composition_snapshot: Option<&(dyn std::any::Any + Send + Sync)>,
         input: &mut Value,
         tool: &str,
-    ) -> Result<Option<orbit_core::Core>, OrbitError> {
+    ) -> Result<CliToolWorkspaceBinding, OrbitError> {
         let Some(selector) = cli_workspace_selector(input)? else {
-            return Ok(None);
+            return Ok(CliToolWorkspaceBinding::default());
         };
         super::refuse_cli_callback_workspace(global_root, tool, &selector)?;
         let (identity, registry) = cli_tool_bind_inputs(global_root, composition_snapshot)?;
         match resolve_cli_workspace_target(&registry, repo_root, &selector, identity.id())? {
-            CliWorkspaceTarget::CurrentRuntime => Ok(None),
+            CliWorkspaceTarget::CurrentRuntime => Ok(CliToolWorkspaceBinding::default()),
             CliWorkspaceTarget::Checkout {
                 workspace,
                 checkout,
                 rewrite_to_repo_root,
+                forwarded_from,
                 ..
             } => {
                 if workspace.status != WorkspaceStatus::Active {
@@ -477,17 +499,28 @@ impl RegisteredRuntimeFactory {
                 if rewrite_to_repo_root {
                     set_input_workspace(input, &checkout.repo_root)?;
                 }
+                let forward_warning = forwarded_from.map(|retired| {
+                    workspace_registry::workspace_forward_warning(retired, workspace)
+                });
                 if same_cli_checkout(repo_root, checkout) {
-                    return Ok(None);
+                    return Ok(CliToolWorkspaceBinding {
+                        core: None,
+                        forward_warning,
+                    });
                 }
-                Self::open_registered_checkout_with_identity(
+                let core = Self::open_registered_checkout_with_identity(
                     global_root,
                     workspace,
                     checkout,
                     &identity,
                     Some(&registry),
-                )
-                .map(|opened| Some(opened.into_command_core()))
+                )?
+                .with_workspace_forward_warning(forward_warning.clone())
+                .into_command_core();
+                Ok(CliToolWorkspaceBinding {
+                    core: Some(core),
+                    forward_warning,
+                })
             }
         }
     }
@@ -533,7 +566,7 @@ impl RegisteredRuntimeFactory {
         selector: &str,
         local_machine_id: Option<&str>,
     ) -> Result<ResolvedWorkspaceSelection, OrbitError> {
-        let (workspace, checkout, local_root) =
+        let (workspace, checkout, local_root, forwarded_from) =
             resolve_cli_workspace_binding(registry, selector, local_machine_id)?;
         if workspace.status != WorkspaceStatus::Active {
             return Err(inactive_cli_workspace(workspace, checkout));
@@ -542,6 +575,7 @@ impl RegisteredRuntimeFactory {
             workspace: workspace.clone(),
             checkout: checkout.clone(),
             local_root,
+            forwarded_from: forwarded_from.map(str::to_string),
         })
     }
 
@@ -754,9 +788,10 @@ impl RegisteredRuntimeFactory {
             &identity,
         )?;
         let selected = Self::resolve_selector_in(&registry, &selector, identity.id())?;
+        let forward_warning = selected.forward_warning();
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let local_root = local_root_for_runtime_open(&selected, &cwd, read_only);
-        if access == OpenAccess::Observational {
+        let opened = if access == OpenAccess::Observational {
             Self::open_registered_checkout_observational(
                 &global_root,
                 &selected.workspace,
@@ -780,7 +815,8 @@ impl RegisteredRuntimeFactory {
                 &identity,
                 Some(&registry),
             )
-        }
+        };
+        opened.map(|opening| opening.with_workspace_forward_warning(forward_warning))
     }
 
     fn open_registered_checkout_for(

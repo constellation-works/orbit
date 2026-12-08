@@ -1,7 +1,5 @@
 //! Workspace layout and SQLite schema migration status behind `orbit migrate`.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::ForwardCompatibleOpen;
 use orbit_store::friction_submission::backfill_friction_identities;
@@ -9,6 +7,7 @@ use orbit_store::maintenance::migration::{
     PendingSchemaMigration, SUPPORTED_SCHEMA_VERSION, pending_schema_migrations_after,
 };
 use orbit_store::migrate::layout::{self, LayoutMigrationInfo, SUPPORTED_LAYOUT_VERSION};
+use std::path::PathBuf;
 
 use crate::Core;
 

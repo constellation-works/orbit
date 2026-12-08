@@ -12,6 +12,7 @@ pub const DEFAULT_PANEL_REFRESH_MS: u64 = 30_000;
 /// Bounds keep a manifest from accidentally turning a visible dashboard tab
 /// into a tight backend loop or a day-long stale view.
 pub const MIN_PANEL_REFRESH_MS: u64 = 1_000;
+
 pub const MAX_PANEL_REFRESH_MS: u64 = 3_600_000;
 
 /// The schemes a `spec.web.links[].url` may use (§4.7).

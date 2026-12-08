@@ -825,27 +825,20 @@ fn toml_only_table(key: &str) -> bool {
 /// Parse `crews.<name>.<field>` when `key` is a crew-table path.
 ///
 /// `None` means this is not a crew key (including the bare `crews` table).
+/// A crew name may contain `.` (from a quoted TOML table like
+/// `[crews."gpt-5.3"]`), so the field is taken after the final `.`.
 /// An ill-formed crew path or unknown field is an error, not a fallthrough
 /// to the fixed-key registry, so `crews.sol.effrot` is not reported as an
 /// unknown registry setting.
 pub(crate) fn parse_crew_field_key(key: &str) -> Result<Option<CrewFieldKey<'_>>, OrbitError> {
-    let mut parts = key.split('.');
-    if parts.next() != Some("crews") {
-        return Ok(None);
-    }
-    let Some(name) = parts.next() else {
+    let Some(rest) = key.strip_prefix("crews.") else {
         return Ok(None);
     };
-    let Some(field) = parts.next() else {
+    let Some((name, field)) = rest.rsplit_once('.') else {
         return Err(OrbitError::InvalidInput(format!(
             "crew config keys are crews.<name>.<field>; '{key}' is missing a field"
         )));
     };
-    if parts.next().is_some() {
-        return Err(OrbitError::InvalidInput(format!(
-            "crew config keys are crews.<name>.<field>; '{key}' has extra segments"
-        )));
-    }
     if name.is_empty() {
         return Err(OrbitError::InvalidInput(
             "crew config keys require a non-empty crew name".to_string(),

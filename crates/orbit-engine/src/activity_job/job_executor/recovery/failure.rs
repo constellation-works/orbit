@@ -14,6 +14,17 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
     let Some(failure) = &ctx.failure_activity else {
         return;
     };
+    if let Err(error) = ctx.ensure_run_not_terminal() {
+        tracing::warn!(
+            target: "orbit.engine.job_executor",
+            run_id = %ctx.run_id,
+            failed_step_id = %step.id,
+            failure_activity = %failure.name,
+            error = %error,
+            "skipping terminal failure activity because the run is already terminal"
+        );
+        return;
+    }
     let pipeline = ctx.pipeline_value();
     let error_code = original_err.failure_code();
     let input = serde_json::json!({

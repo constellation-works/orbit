@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import self_test_hang
 import shlex
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -465,9 +466,9 @@ class ReleasePreparationTests(PromotionFixture):
     def recover(self):
         script = recovery_script(RELEASING.read_text(encoding="utf-8"), self.VERSION)
         self.log_before = len(self.push_log())
-        # No `-e`: the documented block must stop itself, not rely on the shell.
+        # Ordinary POSIX shell: no `-e` or pipefail to hide a broken chain.
         return self_test_hang.run(
-            ["bash", "-o", "pipefail", "-c", script],
+            ["sh", "-c", script],
             step="release recovery",
             cwd=self.operator,
             env=self.env,
@@ -597,6 +598,33 @@ class ReleasePreparationTests(PromotionFixture):
         self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
         self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"])
         self.assert_agent_main_tracks_integration()
+
+    def test_recovery_stops_when_remote_lookup_fails(self):
+        self.stage_bump()
+        self.git(self.operator, "config", "remote.origin.pushurl", str(self.root / "unreachable.git"))
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.git(self.operator, "config", "--unset", "remote.origin.pushurl")
+        git_log = self.root / "git-stub.log"
+        real_git = shutil.which("git", path=self.env["PATH"])
+        self.assertIsNotNone(real_git)
+        stub = self.root / "bin" / "git"
+        stub.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' \"$*\" >> {shlex.quote(str(git_log))}\n"
+            "if [ \"$1\" = ls-remote ]; then exit 17; fi\n"
+            f"exec {shlex.quote(real_git)} \"$@\"\n"
+        )
+        stub.chmod(0o755)
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 17, self.describe(recovered))
+        calls = git_log.read_text().splitlines()
+        self.assertTrue(any(call.startswith("ls-remote ") for call in calls))
+        self.assertFalse(any(call.startswith("push ") for call in calls))
+        self.assertEqual(self.gh_calls(), [])
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"))
 
     def test_recovery_after_failed_pull_request_opens_it_without_a_new_push(self):
         self.stage_bump()
@@ -910,6 +938,54 @@ class ReleasePromotionTests(PromotionFixture):
 
         self.assertNotEqual(check.returncode, 0, self.describe(check))
         self.assertNotIn("promoted ", check.stdout)
+
+
+class StandardHotfixTests(PromotionFixture):
+    def test_cherry_pick_and_bookkeeping_backport(self):
+        self.build()
+        self.commit_file(self.operator, "hotfix.txt", HOTFIX, "fix on agent-main")
+        fix = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        self.commit_file(self.operator, "dev.txt", DEVELOPMENT, "later development")
+        self.git(self.operator, "push", "origin", "agent-main")
+
+        body = hotfix_section(RELEASING.read_text(encoding="utf-8"))
+        script = fenced_block(body, "git cherry-pick <fix-commit>", "hotfix cherry-pick")
+        script = script.replace("<slug>", "standard").replace("<fix-commit>", fix)
+        result = self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script], step="hotfix cherry-pick",
+            cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.rev(self.operator, "HEAD^"), self.base)
+        self.assertEqual(self.show(self.operator, "HEAD:hotfix.txt"), HOTFIX)
+        self.git(self.operator, "push", "origin", "hotfix/standard")
+        self.merge_pull_request("hotfix/standard")
+        self.assertFalse(self.is_ancestor(self.rev(self.origin, "agent-main"), "main"))
+
+        self.git(self.operator, "checkout", "-b", "release/bookkeeping", "origin/main")
+        (self.operator / "version.txt").write_text("1.0.1\n")
+        (self.operator / "CHANGELOG.md").write_text("patch notes\n")
+        self.git(self.operator, "add", "version.txt", "CHANGELOG.md")
+        self.git(self.operator, "commit", "-m", "release bookkeeping")
+        bookkeeping = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "release/bookkeeping")
+        self.merge_pull_request("release/bookkeeping")
+
+        script = fenced_block(body, "git cherry-pick <bookkeeping-commit>", "bookkeeping back-port")
+        script = script.replace("<slug>", "standard").replace("<bookkeeping-commit>", bookkeeping)
+        result = self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script], step="bookkeeping back-port",
+            cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.git(self.origin, "diff", "--name-only", "agent-main", "backport/standard").stdout.splitlines(),
+                         ["CHANGELOG.md", "version.txt"])
+        self.assertEqual(self.show(self.origin, "backport/standard:hotfix.txt"), HOTFIX)
+        self.assertEqual(self.show(self.origin, "backport/standard:dev.txt"), DEVELOPMENT)
+        self.git(self.operator, "push", "origin", "backport/standard:refs/heads/agent-main")
+        self.git(self.operator, "fetch", "origin")
+        self.assertTrue(self.tree_gate_passes("origin/agent-main"))
 
 
 class HotfixBackportTests(PromotionFixture):

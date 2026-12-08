@@ -10,11 +10,13 @@ use std::marker::PhantomData;
 use super::automation::checkpoint::{self, StateTable};
 use super::automation::codec::{decode, encode};
 use crate::store::{Snapshot, Tx};
+
 /// Host condition records scoped to a snapshot or write transaction.
 pub struct ConditionRepository<'a, Access> {
     conn: &'a Connection,
     _access: PhantomData<&'a Access>,
 }
+
 impl<'a, 's> ConditionRepository<'a, Snapshot<'s>> {
     pub(crate) fn for_snapshot(snapshot: &'a Snapshot<'s>) -> Self {
         Self {
@@ -23,6 +25,7 @@ impl<'a, 's> ConditionRepository<'a, Snapshot<'s>> {
         }
     }
 }
+
 impl<'a, 't> ConditionRepository<'a, Tx<'t>> {
     pub(crate) fn for_tx(tx: &'a Tx<'t>) -> Self {
         Self {
@@ -79,6 +82,7 @@ impl<Access> ConditionRepository<'_, Access> {
             .collect()
     }
 }
+
 impl ConditionRepository<'_, Tx<'_>> {
     pub fn insert_state(&self, state: &ConditionState) -> Result<bool, OrbitError> {
         self.conn

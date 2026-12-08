@@ -106,13 +106,27 @@ pub(crate) fn finalize_v2_pipeline_run(
     outcome: Result<&V2JobRunResult, &OrbitError>,
     options: V2RunFinalizationOptions,
 ) -> Result<(), OrbitError> {
-    // A gracefully cancelled pull drain ends itself `cancelled` from its
-    // last pass; the engine finishes after that with nothing to record.
-    if crate::app::run::get_job_run_backend(rt, &run.run_id)?
-        .is_some_and(|current| current.state == JobRunState::Cancelled)
-        && crate::app::run::read_run_state(rt, &run.run_id)?
-            .is_some_and(|state| state.drain_cancelling())
+    // Once the run is already terminal — reconciled `interrupted`, cancelled,
+    // or a gracefully cancelled pull drain that ended itself — the late worker
+    // must not overwrite pipeline state, append late steps, clean up a
+    // preserved worktree, mutate coupled tasks, or emit another completion
+    // event. Releasing this run's own reservations and review attempts is
+    // idempotent and scoped strictly to `run.run_id`.
+    if rt
+        .stores()
+        .jobs()
+        .get_job_run_state(&run.run_id)?
+        .is_some_and(JobRunState::is_terminal)
     {
+        rt.best_effort_release_task_reservations_for_owner_run_id(
+            &run.run_id,
+            TaskReservationReleaseReason::RunTerminal,
+        );
+        crate::app::run::ReviewAdmissionHook::release_run_review_attempts(
+            &crate::app::port::JobReview(rt),
+            &run.run_id,
+            finished_at,
+        );
         return Ok(());
     }
     let duration_ms = Some(
@@ -268,8 +282,8 @@ pub(crate) fn finalize_v2_pipeline_run(
         Err(error) => {
             // [ORB-15202] A red base or a refusal awaiting a recorded
             // decision kept its candidate: the run holds, it did not fail.
-            // So do local provider capacity/limit/unavailability holds and a claimed
-            // leaf its provider's usage limit stopped [ORB-15517].
+            // So do local provider capacity/limit/unavailability/refusal holds
+            // and a claimed leaf its provider's usage limit stopped [ORB-15517].
             let typed_code = error.step_failure_code();
             let held = held_error(&run.job_id, error);
             let final_state = held.map_or(JobRunState::Failed, |_| JobRunState::Held);
@@ -496,7 +510,7 @@ fn persist_detached_worker_steps(
 
 /// The hold an unsuccessful run of `job_id` ends on instead of failing, if
 /// its typed `error_code` or failure `message` names one. Owner-local runs hold on provider
-/// capacity, usage limits and unavailability; claimed leaves hold on usage limits.
+/// capacity, usage limits, unavailability and refusals; claimed leaves hold on usage limits.
 fn held_failure(
     job_id: &str,
     error_code: Option<&str>,

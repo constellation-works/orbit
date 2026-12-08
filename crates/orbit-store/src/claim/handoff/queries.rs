@@ -1,4 +1,5 @@
 //! Read access to accepted handoffs and captured claim contracts.
+
 use orbit_common::OrbitError;
 use orbit_types::workflow::{ReviewCertificate, handoff::*};
 

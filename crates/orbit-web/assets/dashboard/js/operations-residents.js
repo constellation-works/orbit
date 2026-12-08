@@ -697,6 +697,8 @@ function liveMandateCard(payload, mandate) {
       fact("Last checkpoint", checkpoint.text, checkpoint.title),
     ]),
     warnings.length ? el("p", { class: "resident-stalled resident-card-warning", text: warnings[0] }) : null,
+    requestRows(payload, mandate),
+    residentRecovery(payload, mandate),
   ]);
   card.dataset.task = mandate.task_id;
   return card;
@@ -852,6 +854,8 @@ function seatCard(payload, seat) {
       el("span", { class: "resident-id", text: seat.crew || "No crew" }),
     ]),
     seat.status === "filled" || mandate ? shiftUnderSeat(payload, seat, mandate) : emptySeatBody(seat),
+    mandate ? requestRows(payload, mandate) : null,
+    mandate ? residentRecovery(payload, mandate) : null,
   ]);
   card.dataset.task = mandate ? mandate.task_id : seatRouteId(seat);
   return card;
@@ -1234,8 +1238,15 @@ function composer(payload, mandate, action) {
   return form;
 }
 
-function controlRow(payload, mandate) {
-  const actions = CONTROL_ACTIONS[mandate.state] || [];
+function residentRecovery(payload, mandate) {
+  const primary = CONTROL_ACTIONS[mandate.state]?.[0];
+  if (primary === "resume" || primary === "release" || (primary === "wake" && mandate.stalled)) {
+    return controlRow(payload, mandate, [primary]);
+  }
+  return null;
+}
+
+function controlRow(payload, mandate, actions = CONTROL_ACTIONS[mandate.state] || []) {
   if (!actions.length) return null;
   const pending = ui.pending?.task === mandate.task_id ? ui.pending.action : null;
   const buttons = actions.map((action, index) => {
@@ -1257,7 +1268,7 @@ function controlRow(payload, mandate) {
   });
   return el("div", { class: "resident-detail-actions" }, [
     el("div", { class: "resident-actions resident-controls" }, buttons),
-    pending ? composer(payload, mandate, pending) : null,
+    actions.includes(pending) ? composer(payload, mandate, pending) : null,
   ]);
 }
 
@@ -1621,10 +1632,13 @@ function captureDockFocus(body) {
   if (detailsTask) {
     return () => body.querySelector(`.resident-details-btn[data-task="${CSS.escape(detailsTask)}"]`)?.focus({ preventScroll: true });
   }
-  if (active.closest?.(".resident-toolbar")) {
+  const region = active.closest(".resident-toolbar, .resident-card");
+  if (region) {
     const label = active.getAttribute("aria-label");
     if (label) {
-      return () => body.querySelector(`.resident-toolbar button[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });
+      const card = region.dataset.task;
+      const selector = card ? `.resident-card[data-task="${CSS.escape(card)}"]` : ".resident-toolbar";
+      return () => body.querySelector(`${selector} button[aria-label="${CSS.escape(label)}"]`)?.focus({ preventScroll: true });
     }
   }
   return null;

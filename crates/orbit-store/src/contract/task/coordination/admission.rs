@@ -125,6 +125,7 @@ impl AdmissionIdentity {
     pub fn location(&self) -> &ExecutionLocation {
         &self.location
     }
+
     pub fn is_remote(&self) -> bool {
         self.remote
     }

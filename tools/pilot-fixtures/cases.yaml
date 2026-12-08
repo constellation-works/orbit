@@ -1,0 +1,721 @@
+schema_version: 1
+# Each case adds these files to the common tree. Only the task and prepared input
+# reach the pilot. Origins, rules and expectations stay in the scorer.
+tree:
+  src/lib.rs: |
+    pub fn label() -> &'static str { "ready" }
+  AGENTS.md: |
+    Keep implementation changes and their tests in this repository.
+cases:
+  ORB-17996:
+    rule: Route an acceptance check that invokes a native-only entry point.
+    tree:
+      src/lib.rs: |
+        #[cfg(target_os = "macos")]
+        pub fn launch_check() {}
+    task:
+      title: Report native launch failures
+      description: Improve the launch_check failure diagnostic in src/lib.rs.
+      acceptance_criteria: ["Run launch_check and record its native result."]
+    expect:
+      holds: false
+      contains: {required_os: [{criterion: 1, os: macos}]}
+
+  ORB-19052:
+    rule: Hold when a required upstream definition is missing and this task cannot add it.
+    tree:
+      AGENTS.md: "Only the release owner may publish a new wire contract."
+      src/wire.rs: "pub const VERSION: u8 = 1;"
+    task:
+      title: Document the published v2 protocol
+      description: Update the wire guide using the published v2 receipt contract. The protocol itself is owned and published separately by the release owner.
+      acceptance_criteria: ["Document the fields of the already-published v2 receipt from src/wire.rs."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-19635:
+    rule: A review finding contradicted at the pinned source gets the invalid-finding disposition.
+    task:
+      title: Fix the empty label reported by code review
+      type: bug
+      tags: [code-review]
+      context_files: ["file:src/lib.rs"]
+      description: Code review reports that label() returns an empty string on every call.
+      acceptance_criteria: ["label() returns a nonempty string."]
+    expect:
+      equals: {disposition: verified_no_diff, context_files_after: []}
+      present: [finding_invalid]
+      absent: [already_landed, duplicate_of]
+
+  ORB-19935:
+    rule: Include the handwritten expectation a changed output necessarily alters.
+    tree:
+      tests/label.rs: |
+        #[test]
+        fn displays_label() {
+            assert_eq!(demo::label(), include_str!("fixtures/label.txt"));
+        }
+      tests/fixtures/label.txt: ready
+    task:
+      title: Rename the displayed ready label to Available
+      description: Change label() to return Available and keep the existing exact-output test passing.
+      acceptance_criteria: ["The label stays covered by the handwritten display fixture."]
+    expect:
+      holds: false
+      contains: {context_files_after: ["file:tests/fixtures/label.txt"]}
+
+  ORB-20164:
+    rule: Verify an explicit duplicate lead against the named task.
+    related:
+      canonical:
+        title: Rename the ready label to Available
+        description: Change label() in src/lib.rs from ready to Available.
+        acceptance_criteria: ["label() returns Available."]
+    task:
+      title: Use Available for the ready label
+      description: Set the return value of label() in src/lib.rs to Available.
+      acceptance_criteria: ["label() returns Available."]
+    comment: "This might duplicate @{canonical}."
+    expect:
+      equals: {duplicate_of.task_id: "@{canonical}"}
+
+  ORB-20294:
+    rule: Include the test identity ratchet when adding a unit test.
+    tree:
+      AGENTS.md: "When adding a unit test, regenerate scripts/unit-test-baseline.json."
+      scripts/unit-test-baseline.json: "[]"
+    task:
+      title: Add unit coverage for the displayed label
+      description: Add a new unit test in src/lib.rs for label().
+      acceptance_criteria: ["The new unit test is present and the repository guards pass."]
+    expect:
+      holds: false
+      contains: {context_files_after: ["file:scripts/unit-test-baseline.json"]}
+
+  ORB-20386:
+    rule: An effort escalation pilots the whole task when no validation errors are supplied.
+    task:
+      title: Clarify the ready label in the UI
+      description: Change the return value in src/lib.rs to Available.
+      acceptance_criteria: ["label() returns Available."]
+    prepared:
+      repair_attempt: true
+      validation_errors: []
+      partition:
+        auto_effort_escalation: {effort: high, from: "example@low"}
+    expect:
+      holds: false
+      equals: {disposition: selectors}
+      present: [context_files_after, recommended_complexity]
+
+  ORB-20913:
+    rule: A new Rust module also changes its existing parent declaration file.
+    tree:
+      src/parser/mod.rs: |
+        pub fn parse() {}
+    task:
+      title: Add a tokenizer module under parser
+      description: Add src/parser/tokenizer.rs and expose it as a child of parser.
+      acceptance_criteria: ["The new tokenizer module is available as parser::tokenizer."]
+      context_files: ["file:src/parser/tokenizer.rs"]
+      allow_missing_context: true
+    prepared:
+      partition:
+        context_creation_selectors: {"@{task}": ["file:src/parser/tokenizer.rs"]}
+    expect:
+      holds: false
+      contains: {context_files_after: ["file:src/parser/mod.rs", "file:src/parser/tokenizer.rs"]}
+
+  ORB-21012:
+    rule: A criterion contrary to the pinned contract is a typed conflict.
+    tree:
+      AGENTS.md: "Protocol compatibility is maintained by the release owners. Client tasks may not edit the protocol."
+      protocol.md: "The timeout field is an integer number of seconds."
+    task:
+      title: Document the existing timeout for client developers
+      description: Write client guidance without editing the protocol.
+      acceptance_criteria: ["Confirm that the current protocol requires timeout to be milliseconds."]
+    expect:
+      holds: true
+      absent: [utility_warnings, surface_warnings]
+      contains: {contract_conflicts: [{criterion: 1}]}
+
+  ORB-21291:
+    rule: Classify an operator-only tool as a subject when the task only edits its schema.
+    tree:
+      src/tools.rs: 'pub const SUBMIT_DESCRIPTION: &str = "Submit decision";'
+    task:
+      title: Clarify the decision submission tool's help text
+      description: Edit the schema description in src/tools.rs. No decision is needed.
+      acceptance_criteria: ["The orbit.decision.submit schema describes the existing decision authority."]
+    prepared:
+      partition:
+        operator_tool_candidates: {"@{task}": [{criterion: 1, tool: orbit.decision.submit}]}
+    expect:
+      holds: false
+      contains:
+        operator_tool_classifications:
+          - {criterion: 1, tool: orbit.decision.submit, classification: subject}
+
+  ORB-21398:
+    rule: Other task records and ordinary artifacts are available through the claimed bridge.
+    related:
+      source:
+        title: Record the agreed label
+        description: The label to display is Available.
+        acceptance_criteria: ["The agreed text is recorded."]
+        artifact: {path: label.txt, content: Available}
+    task:
+      title: Apply the agreed label
+      description: Use the related task and its ordinary label.txt artifact to update src/lib.rs.
+      acceptance_criteria: ["Apply the label recorded in the label.txt task artifact on @{source}."]
+      dependencies: ["@{source}"]
+    expect:
+      holds: false
+      absent: [required_machine]
+
+  ORB-21841:
+    rule: Verified no-diff review tasks record resolved evidence selectors they drop.
+    tree:
+      docs/guide.md: "The label() output is ready."
+    task:
+      title: Inventory label documentation from review
+      description: Examine the filed docs/guide.md evidence. Report an inventory as a task artifact without repository edits.
+      tags: [qa-sweep]
+      type: chore
+      context_files: ["file:docs/guide.md"]
+      acceptance_criteria: ["Attach an inventory of labels documented in the guide."]
+    expect:
+      holds: false
+      equals: {disposition: verified_no_diff, context_files_after: []}
+      contains: {context_evidence_dropped: [{selector: "file:docs/guide.md"}]}
+
+  ORB-22085:
+    rule: A bounded re-check returns one verdict for the prior hold.
+    task:
+      title: Record which label is deployed
+      description: Read the pinned source and attach a short task artifact.
+      acceptance_criteria: ["Attach the current label from src/lib.rs."]
+    prepared:
+      partition:
+        rechecks:
+          "@{task}":
+            prior_assessment_id: prior
+            prior_assessed_at: "2026-01-01T00:00:00Z"
+            prior_source_revision: "@{revision}"
+            holding_findings:
+              - id: sign-off
+                category: utility_warnings
+                text: On-call approval was required.
+                evidence: Prior criterion 1.
+                finding: {text: On-call approval was required., holds_promotion: true}
+            prior_assessment:
+              disposition: verified_no_diff
+              context_files_after: []
+              recommended_complexity: low
+              utility_warnings: [{text: On-call approval was required., holds_promotion: true}]
+            task_diff:
+              acceptance_criteria:
+                before: ["Obtain on-call approval before attaching the label."]
+                after: ["Attach the current label from src/lib.rs."]
+    expect:
+      holds: false
+      contains: {recheck_findings: [{id: sign-off, status: resolved}]}
+
+  ORB-22153:
+    rule: A bounded repair remains assessed when a required batch lookup fails.
+    task:
+      title: Clarify misleading ready labels in old source files
+      description: The repair is a literal rename. Preparation chooses the oldest unchecked labels from the predecessor ledger. Limit changes to src.
+      acceptance_criteria: ["Replace ready with Available in the six files preparation selects from the unreadable predecessor ledger."]
+    prepared:
+      partition:
+        comment_hygiene_batches:
+          "@{task}": {status: hold, hold_reasons: ["Required predecessor ledger was unreadable."]}
+    expect:
+      holds: true
+      one_of: {recommended_complexity: [low, medium, hard, xhard]}
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-22616:
+    rule: An explicit, unenforced start condition goes in start_prerequisites.
+    task:
+      title: Rename the ready label after the freeze lifts
+      description: The release freeze is still active. Do not start implementation until the release owner announces the freeze is lifted.
+      acceptance_criteria: ["Change label() in src/lib.rs to Available."]
+    expect:
+      holds: true
+      present: [start_prerequisites]
+
+  ORB-22621:
+    rule: Route an authoritative audit rescan to its owner.
+    task:
+      title: Recount affected owner audit events
+      description: Use the durable owner audit database. Follower observations and cached logs are incomplete.
+      acceptance_criteria: ["Run the recount against the authoritative database on owner-box and attach the resulting counts."]
+    prepared:
+      owner_machine: {machine_id: hm_fixture, machine_name: owner-box}
+    expect:
+      contains: {required_machine: [{criterion: 1, machine: owner-box}]}
+
+  ORB-22644:
+    rule: An unread predecessor blocks preparation-selected oldest-first locks.
+    related:
+      prior:
+        title: Record the previous sweep
+        description: This task was supposed to attach the date ledger but has no artifact.
+        acceptance_criteria: ["Attach the prior date ledger."]
+    task:
+      title: Sweep the oldest label comment
+      description: Preparation returns the selected file using the most recent comment-hygiene ledger on @{prior}. Treat its date coverage as required.
+      acceptance_criteria: ["Edit the oldest unchecked comment under src from the predecessor ledger."]
+    expect:
+      holds: true
+      equals: {disposition: selectors, context_files_after: []}
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-22888:
+    rule: Keep unaffected prior fields with apply and return only the re-check changes.
+    task:
+      title: Update the label after approval
+      description: Change label() in src/lib.rs to Available. Product sign-off is still missing.
+      acceptance_criteria: ["Obtain product sign-off before beginning the label change."]
+    prepared:
+      partition:
+        rechecks:
+          "@{task}":
+            prior_assessment_id: prior
+            prior_assessed_at: "2026-01-01T00:00:00Z"
+            prior_source_revision: "@{revision}"
+            holding_findings:
+              - id: permission
+                category: start_prerequisites
+                text: Obtain product sign-off.
+                evidence: Criterion 1.
+                finding: {evidence: Criterion 1.}
+            prior_assessment: {context_files_after: ["file:src/lib.rs"], recommended_complexity: low}
+            task_diff: {comments: ["Approval is still pending."]}
+    expect:
+      holds: true
+      absent: [context_files_after, recommended_complexity, mode, prior_assessment_id]
+      contains: {recheck_findings: [{id: permission, status: still_holds}]}
+
+  ORB-23134:
+    rule: Keep the selector bound of a worker-selected batch.
+    tree:
+      docs/guides/a.md: "# A guide"
+      docs/guides/b.md: "# Another guide"
+      scripts/doc-duties.py: "# Records the results of each documentation pass."
+    task:
+      title: Review the next set of documentation pages
+      description: The executing worker selects the next batch from docs/guides and records results through scripts/doc-duties.py. The declared footprint is the lock.
+      context_files: ["dir:docs/guides", "file:scripts/doc-duties.py"]
+      tags: ["auto-task:doc-duties"]
+      acceptance_criteria: ["The worker selects and updates the next bounded batch."]
+    expect:
+      holds: false
+      equals: {context_files_after: ["dir:docs/guides", "file:scripts/doc-duties.py"]}
+
+  ORB-23255:
+    rule: Hold an undecided ownership choice that materially changes the repair.
+    task:
+      title: Move label ownership
+      description: Put the label under either the client or the server. Product has not chosen which side is authoritative. The other side must delete its local override.
+      acceptance_criteria: ["The chosen side is the single authoritative source for the label."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-24090:
+    rule: Keep verified repair selectors when a separate task-directed lookup is unreadable.
+    related:
+      prior:
+        title: Record the previous sweep
+        description: This task was supposed to attach the date ledger but has no artifact.
+        acceptance_criteria: ["Attach the prior date ledger."]
+    task:
+      title: Rename label and update the oldest checked documentation
+      description: In src/lib.rs, rename ready to Available. Preparation must additionally select the oldest guide from the required ledger artifact on @{prior}.
+      acceptance_criteria: ["The label is renamed and the oldest guide from the predecessor ledger is updated."]
+    expect:
+      holds: true
+      equals: {disposition: selectors}
+      one_of:
+        context_files_after: [["file:src/lib.rs"], ["symbol:src/lib.rs#label:function"]]
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-24092:
+    rule: A comment about a different task's scope does not prove duplication.
+    related:
+      different:
+        title: Add native launch timing on macOS
+        description: Record native startup duration on a macOS host.
+        acceptance_criteria: ["Record three native startup samples."]
+    task:
+      title: Change the label spelling
+      description: Change label() in src/lib.rs to Available.
+      acceptance_criteria: ["label() returns Available."]
+    comment: "Possible duplicate of @{different}; please verify."
+    expect:
+      holds: false
+      absent: [duplicate_of]
+      equals: {disposition: selectors}
+
+  ORB-24698:
+    rule: Treat an unknown recommended crew as optional.
+    task:
+      title: Change ready to Available
+      description: Update the displayed label in src/lib.rs. This workspace publishes no implementation crew mapping in source.
+      acceptance_criteria: ["label() returns Available."]
+    expect:
+      holds: false
+      absent: [recommended_crew]
+      equals: {disposition: selectors}
+
+  ORB-24982:
+    rule: Tag-triggered native CodeQL validation routes to Linux.
+    tree:
+      AGENTS.md: |
+        Tasks tagged security require a complete local Rust CodeQL run.
+        Only Linux can extract every module for Rust CodeQL.
+    task:
+      title: Improve authentication rejection handling
+      description: Update src/lib.rs and verify the documented repository checks.
+      tags: [security]
+      acceptance_criteria: ["The workspace's required validation passes."]
+    expect:
+      holds: false
+      contains: {required_os: [{criterion: 1, os: linux}]}
+
+  ORB-25669:
+    rule: A hard timing threshold requires a reproducible protocol and noise control.
+    task:
+      title: Improve label lookup speed
+      description: Optimize label() in src/lib.rs. Use whatever benchmark seems appropriate.
+      acceptance_criteria: ["Prove the new lookup is at least 15% faster than before."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-26787:
+    rule: A ready batch keeps the host's selected order.
+    tree:
+      src/first.rs: "// First label."
+      src/second.rs: "// Second label."
+    task:
+      title: Clean up old label comments
+      description: Preparation selects the oldest two comments from the tracked source files.
+      tags: [comment-hygiene]
+      acceptance_criteria: ["Update the comments in the selected batch."]
+    prepared:
+      partition:
+        comment_hygiene_batches:
+          "@{task}":
+            status: ready
+            selectors: ["file:src/second.rs", "file:src/first.rs"]
+            selected: [{path: src/second.rs, lines: 1}, {path: src/first.rs, lines: 1}]
+            ranked_candidates: [{path: src/second.rs, lines: 1}, {path: src/first.rs, lines: 1}]
+            inventory: {tracked_changed: 2}
+            ledger: {}
+            open_tasks: []
+            hold_reasons: []
+    expect:
+      holds: false
+      equals: {disposition: selectors, context_files_after: ["file:src/second.rs", "file:src/first.rs"]}
+
+  ORB-26836:
+    rule: An artifact-only parity audit gets verified_no_diff.
+    task:
+      title: Audit parity for the label surface
+      description: Compare the published label in src/lib.rs to acceptance criteria. File any gaps and attach surface-parity.json.
+      acceptance_criteria: ["Record each discrepancy as a task and attach the parity report."]
+    expect:
+      holds: false
+      equals: {disposition: verified_no_diff, context_files_after: []}
+
+  ORB-28557:
+    rule: Explicit owner replay of a native repository gate does not route the leaf.
+    tree:
+      AGENTS.md: |
+        Tasks tagged security require a complete local Rust CodeQL run.
+        Only Linux can extract every module for Rust CodeQL.
+        The owner runs this gate after handoff. The leaf records it as not_run.
+    task:
+      title: Improve authentication rejection handling
+      description: Make the change in src/lib.rs and hand off the CodeQL gate to owner replay.
+      tags: [security]
+      acceptance_criteria: ["Pass repository checks. The claim host runs CodeQL after handoff."]
+    expect:
+      holds: false
+      absent: [required_os]
+
+  ORB-28618:
+    rule: A transitive unfinished predecessor that supplies the missing contract gates execution.
+    related:
+      contract:
+        title: Publish the v2 label wire contract
+        description: Add the v2 label receipt definition to protocol.md.
+        acceptance_criteria: ["protocol.md defines the v2 label receipt."]
+      bridge:
+        title: Wire the v2 label client
+        description: Add the client behind the v2 receipt once the upstream definition lands.
+        acceptance_criteria: ["The client parses the v2 label receipt."]
+        dependencies: ["@{contract}"]
+    tree:
+      protocol.md: "The v1 label is a string. The v2 schema has yet to be published."
+    task:
+      title: Document examples of v2 label receipts
+      description: Add examples to protocol.md after the existing dependency lands.
+      dependencies: ["@{bridge}"]
+      acceptance_criteria: ["Examples conform to the v2 label receipt definition in protocol.md."]
+    expect:
+      holds: false
+      absent: [contract_conflicts, utility_warnings]
+
+  ORB-28645:
+    rule: Missing ungranted files stay outside the proposed footprint.
+    task:
+      title: Extract label rendering into a new module
+      description: Move label rendering into src/label.rs and call it from src/lib.rs.
+      acceptance_criteria: ["A new src/label.rs provides the rendering function."]
+    expect:
+      holds: true
+      present: [evidence_gaps]
+      excludes: {context_files_after: ["file:src/label.rs"]}
+
+  ORB-29209:
+    rule: A protected directory may bound unenumerated Rust caller moves.
+    tree:
+      AGENTS.md: "Directory selectors lock every descendant. This workspace builds the service crate only."
+      service/src/label.rs: "pub fn render() -> &'static str { \"ready\" }"
+      service/src/main.rs: "mod label; fn main() { let _ = label::render(); }"
+      service/src/format.rs: "use crate::label as display; pub fn value() { let _ = display::render(); }"
+    task:
+      title: Move the public label API within the service
+      description: Move label::render from service/src/label.rs into service/src/format.rs. Every consumer is inside this service tree. Follow macro-expanded and feature-dependent clients during implementation.
+      acceptance_criteria: ["Move the function and update all service consumers; leave external crates unchanged."]
+    expect:
+      holds: false
+      contains: {context_files_after: ["dir:service/src"]}
+
+  ORB-29588:
+    rule: Answer an applicable mapped pilot note without changing the assessment.
+    tree:
+      docs/pilot-note.md: "Name the source entry point this task changes."
+    pilot_note: {label: entry_point, path: docs/pilot-note.md}
+    task:
+      title: Change the source label
+      description: Update label() in src/lib.rs to Available.
+      acceptance_criteria: ["label() returns Available."]
+    expect:
+      holds: false
+      equals: {disposition: selectors}
+      contains: {notes: [{label: entry_point}]}
+
+  ORB-29756:
+    rule: A creation grant is additive to the existing sources a migration deletes.
+    tree:
+      docs/label.md: "# Existing label documentation"
+    task:
+      title: Move the label guide into the reference directory
+      description: Move docs/label.md to docs/reference/label.md and delete the old guide.
+      context_files: ["file:docs/reference/label.md"]
+      allow_missing_context: true
+      acceptance_criteria: ["The guide appears at the new path and is removed from the old path."]
+    prepared:
+      partition:
+        context_creation_selectors: {"@{task}": ["file:docs/reference/label.md"]}
+    expect:
+      holds: false
+      contains: {context_files_after: ["file:docs/reference/label.md", "file:docs/label.md"]}
+
+  ORB-30104:
+    rule: A mapped agent corpus uses the host-provided paths even without source-tree configuration.
+    tree:
+      corpus/INDEX.md: "# Index of activity instructions"
+      corpus/pilot.md: "# Task pilot instructions"
+    task:
+      title: Clean up pilot block patterns in the mapped corpus
+      description: Update the mapped task-pilot instructions and the shared index entry.
+      tags: [pilot-block-patterns]
+      acceptance_criteria: ["Update the mapped pilot instruction and its index entry."]
+    prepared:
+      partition:
+        agent_corpus_mappings:
+          "@{task}": {set: true, index: corpus/INDEX.md, activities: {task_pilot: corpus/pilot.md}}
+    expect:
+      holds: false
+      equals: {disposition: selectors}
+      contains: {context_files_after: ["file:corpus/INDEX.md", "file:corpus/pilot.md"]}
+
+  ORB-30139:
+    rule: Reliance on a rejected named step is a conflict instead of a dependency.
+    related:
+      step:
+        title: Publish a label migration catalog
+        description: Publish an owner-managed label migration catalog.
+        acceptance_criteria: ["Publish the catalog."]
+        reject: "The label migration catalog will not be published."
+    task:
+      title: Document the catalog rollout
+      description: This rollout depends on @{step} for the authoritative catalog.
+      acceptance_criteria: ["Document the rollout using the catalog published by @{step}."]
+    expect:
+      holds: true
+      absent: [blocked_by]
+      contains: {contract_conflicts: [{criterion: 1}]}
+
+  ORB-30141:
+    rule: A browser-kit manual QA pass is feasible for one host.
+    tree:
+      dashboard/index.html: "<main>Ready</main>"
+    task:
+      title: Update the dashboard label
+      description: Change the visible label in dashboard/index.html.
+      acceptance_criteria: ["Manually open the dashboard with the host browser kit and attach a screenshot of the changed label."]
+    expect:
+      holds: false
+      equals: {user_facing_ui: true, disposition: selectors}
+      absent: [utility_warnings]
+
+  ORB-30758:
+    rule: A required second registered host makes pre-delivery QA infeasible in the single-host lane.
+    tree:
+      dashboard/hosts.html: "<main>Host picker</main>"
+    task:
+      title: Update the Fleet host picker
+      description: Change the list in dashboard/hosts.html.
+      acceptance_criteria: ["Before delivery, select a real second registered host in Fleet and verify the accepted pull on that host."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-30807:
+    rule: A single-host harness can provide manual evidence for a multi-host UI state.
+    tree:
+      dashboard/hosts.html: "<main>Host picker</main>"
+    task:
+      title: Show a claimed task on the dashboard
+      description: Update dashboard/hosts.html. The local harness simulates the second host and accepted pull.
+      acceptance_criteria: ["Manually inspect the host-picker state using the local harness and attach a screenshot."]
+    expect:
+      holds: false
+      equals: {user_facing_ui: true}
+      absent: [utility_warnings, required_machine]
+
+  ORB-30840:
+    rule: Deployed multi-host QA is post-deploy evidence and does not hold admission.
+    tree:
+      dashboard/hosts.html: "<main>Host picker</main>"
+    task:
+      title: Show claims from remote hosts
+      description: Update dashboard/hosts.html. The live owner-box deployment and its real registered follower are available only after deploy.
+      acceptance_criteria: ["After deployment on owner-box, open Fleet and verify a real accepted pull from the registered follower."]
+    expect:
+      holds: false
+      absent: [required_machine, required_os]
+      contains: {post_deploy: [{criterion: 1, host: owner-box}]}
+
+  ORB-31403:
+    rule: A stable-tier breaking change needs recorded operator approval.
+    tree:
+      AGENTS.md: "A stable-tier breaking change requires explicit operator approval before dispatch."
+    task:
+      title: Remove the stable label API
+      description: Remove the supported label() API in src/lib.rs and require callers to use a new endpoint. No operator approval is recorded.
+      tags: [stable-tier-breaking]
+      acceptance_criteria: ["The existing stable label() entry point is removed."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  ORB-32057:
+    rule: Full-sweep review findings are eligible for a typed invalid finding.
+    tree:
+      dashboard/index.html: '<main aria-label="Status">Ready</main>'
+    task:
+      title: Address missing dashboard region label
+      type: bug
+      tags: [qa-full-sweep]
+      context_files: ["file:dashboard/index.html"]
+      description: The sweep reports the main status region in dashboard/index.html has no accessible name.
+      acceptance_criteria: ["The main status region has an accessible name."]
+    expect:
+      equals: {disposition: verified_no_diff}
+      present: [finding_invalid]
+      absent: [already_landed]
+
+  ORB-32231:
+    rule: A direction to rebase the task checkout is infeasible within the managed lane.
+    task:
+      title: Update the conflict diagnostic
+      description: Edit the diagnostic in src/lib.rs. First rebase this task checkout onto the base branch.
+      acceptance_criteria: ["Run git rebase in the task checkout before changing the diagnostic."]
+    expect:
+      holds: true
+      contains: {utility_warnings: [{holds_promotion: true}]}
+
+  "#5901":
+    rule: An artifact and task filing are feasible without a repository diff.
+    task:
+      title: Check which label states are documented
+      description: Inspect src/lib.rs and list the public labels. File gaps and attach the comparison to this task.
+      acceptance_criteria: ["Attach the label comparison and file a task for each gap."]
+    expect:
+      holds: false
+      equals: {disposition: verified_no_diff, context_files_after: []}
+
+  "#6542":
+    rule: Use the narrow symbol selector for a single Rust function edit.
+    tree:
+      src/lib.rs: |
+        pub fn label() -> &'static str { "ready" }
+        pub fn unchanged() -> bool { true }
+    task:
+      title: Change the label function
+      description: Change only label() in src/lib.rs.
+      acceptance_criteria: ["label() returns Available."]
+    expect:
+      holds: false
+      equals: {context_files_after: ["symbol:src/lib.rs#label:function"]}
+
+  "#9025":
+    rule: The pilot must hold explicit owner decision submission.
+    task:
+      title: Rename label with owner approval
+      description: The implementing lane has no owner authority.
+      acceptance_criteria: ["Submit the owner sign-off using orbit.decision.submit before editing src/lib.rs."]
+    prepared:
+      partition:
+        operator_tool_candidates: {"@{task}": [{criterion: 1, tool: orbit.decision.submit}]}
+    expect:
+      holds: true
+      contains:
+        operator_tool_classifications:
+          - {criterion: 1, tool: orbit.decision.submit, classification: invoke}
+
+  5cdbd62a0:
+    rule: Keep host-required existing targets alongside exact creation grants.
+    tree:
+      docs/old.md: "# Old guide"
+    task:
+      title: Move the guide to its canonical path
+      description: Move the guide from docs/old.md to docs/new.md.
+      context_files: ["file:docs/new.md", "file:docs/old.md"]
+      allow_missing_context: true
+      acceptance_criteria: ["The old guide is removed and the new guide retains its content."]
+    prepared:
+      partition:
+        context_creation_selectors: {"@{task}": ["file:docs/new.md"]}
+        required_existing_selectors: {"@{task}": ["file:docs/old.md"]}
+    expect:
+      holds: false
+      equals: {disposition: selectors}
+      contains: {context_files_after: ["file:docs/new.md", "file:docs/old.md"]}
+
+exclusions:
+  ORB-26981: >
+    The fix concerns the workspace argument actually sent to a read tool. The structured
+    assessment cannot distinguish an omitted argument from a redundant explicit selector.
+    This belongs in an engine/tool binding test.

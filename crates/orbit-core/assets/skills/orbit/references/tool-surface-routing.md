@@ -10,7 +10,7 @@ Contents:
 - [Common MCP arguments](#common-mcp-arguments)
 
 Orbit exposes a curated MCP surface and a larger CLI catalog. Use the installed
-version's `tools/list`, `orbit tool list`, and command `--help`; a similar name
+version's tools/list, `orbit tool list`, and command `--help`; a similar name
 is not evidence that an operation exists. This skill explains the contracts
 without requiring an Orbit source checkout.
 

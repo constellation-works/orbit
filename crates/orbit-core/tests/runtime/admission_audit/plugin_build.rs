@@ -23,6 +23,13 @@ use super::plugin_fixture::PluginFixture;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
+/// Names the probe diagnostic a child run reports instead of asking the host.
+/// Only the deferral regression below sets it, so the real required-mode flag
+/// and diagnostic handling run against a refusal the host cannot be made to
+/// produce on demand.
+#[cfg(target_os = "linux")]
+const PROBE_DIAGNOSTIC_ENV: &str = "ORBIT_TEST_PLUGIN_BUILD_PROBE_DIAGNOSTIC";
+
 fn commit_source() -> String {
     format!("git+https://example.test/demo.git#{COMMIT}")
 }
@@ -546,25 +553,184 @@ fn a_consented_build_with_a_different_pinned_digest_is_not_installed() {
     assert_nothing_installed(&fixture);
 }
 
-/// Whether this host can apply the build profile. On Linux a probe denial
-/// reports the missing capability as a `DEFERRED:` notice, which the launcher
-/// forwards and a capable gate rejects; with
-/// `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` it fails the test instead.
+/// The build profile's availability on this host: the real probe, or on Linux
+/// the diagnostic [`PROBE_DIAGNOSTIC_ENV`] names.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn probe_build_profile() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(diagnostic) = std::env::var(PROBE_DIAGNOSTIC_ENV) {
+        return Err(diagnostic);
+    }
+    orbit_exec::probe_build_sandbox(false).map(|_| ())
+}
+
+/// A nested namespace refusal may be deferred when live execution is optional;
+/// every other unavailable prerequisite fails, as does any required probe.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn build_profile_available(test: &str) -> bool {
-    match orbit_exec::probe_build_sandbox(false) {
-        Ok(_) => true,
+    match probe_build_profile() {
+        Ok(()) => true,
         Err(reason) => {
             #[cfg(target_os = "macos")]
             panic!("Seatbelt apply succeeded but the build profile failed ({test}): {reason}");
             #[cfg(not(target_os = "macos"))]
             {
+                handle_unavailable_build_profile(
+                    test,
+                    &reason,
+                    std::env::var("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX").as_deref() == Ok("1"),
+                )
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn handle_unavailable_build_profile(test: &str, reason: &str, required: bool) -> bool {
+    // Only a failed capability probe reached namespace setup. Selection and
+    // spawn failures must not acquire a deferral even if their text happens
+    // to contain a namespace-refusal phrase.
+    let capability_failure = reason.split_once("Bubblewrap capability probe failed: ");
+    let nested_refusal = capability_failure
+        .is_some_and(|(_, detail)| orbit_types::workflow::is_bubblewrap_namespace_refusal(detail));
+    assert!(
+        !required && nested_refusal,
+        "plugin build sandbox is unavailable ({test}): {reason}"
+    );
+    orbit_exec::report_bwrap_deferral(test, reason);
+    false
+}
+
+/// A live plugin-build test run on a host whose probe refuses: only a nested
+/// namespace refusal reported by the capability probe defers, and only while
+/// `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. Each case runs the real
+/// `a_consented_build_installs_its_output_with_a_record` in a child process
+/// with the real flag and the diagnostic shape the Linux probe wraps.
+#[cfg(target_os = "linux")]
+#[test]
+fn build_profile_defers_only_optional_namespace_refusals() {
+    use orbit_exec::{BUNDLED_BWRAP_PATH, HOST_BWRAP_PATH};
+
+    const LIVE_TEST: &str = "a_consented_build_installs_its_output_with_a_record";
+    let wrapped = |detail: String| {
+        format!("the {PLUGIN_BUILD_PROFILE_LINUX} build profile needs Bubblewrap: {detail}")
+    };
+    // (diagnostic, whether it is a deferrable refusal when optional)
+    let cases = [
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: Creating new namespace failed: \
+                 Operation not permitted"
+                    .to_string(),
+            ),
+            true,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: Creating new namespace failed: \
+                 Permission denied"
+                    .to_string(),
+            ),
+            true,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: No permissions to create a new \
+                 namespace, likely because the kernel does not allow non-privileged user \
+                 namespaces."
+                    .to_string(),
+            ),
+            true,
+        ),
+        (
+            wrapped(format!(
+                "trusted Bubblewrap not available at {HOST_BWRAP_PATH}, and no bundled \
+                 Bubblewrap is installed at {BUNDLED_BWRAP_PATH}"
+            )),
+            false,
+        ),
+        (
+            wrapped(format!(
+                "Bubblewrap at {HOST_BWRAP_PATH} does not support the required --bind-fd and \
+                 --ro-bind-fd object-authority mounts, and no bundled Bubblewrap is installed at \
+                 {BUNDLED_BWRAP_PATH}"
+            )),
+            false,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe could not execute: Permission denied (os error 13)"
+                    .to_string(),
+            ),
+            false,
+        ),
+        // A spawn failure whose text happens to quote a refusal never defers.
+        (
+            wrapped(
+                "Bubblewrap capability probe could not execute: bwrap: No permissions to create \
+                 new namespace"
+                    .to_string(),
+            ),
+            false,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: setting up uid map: Operation not \
+                 permitted"
+                    .to_string(),
+            ),
+            false,
+        ),
+        (
+            wrapped(
+                "Bubblewrap capability probe failed: bwrap: Can't mount proc on /newroot/proc: \
+                 Invalid argument"
+                    .to_string(),
+            ),
+            false,
+        ),
+    ];
+
+    let module = module_path!()
+        .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+        .unwrap_or(module_path!());
+    let exact_test = format!("{module}::{LIVE_TEST}");
+    for (diagnostic, refusal) in &cases {
+        for required in [false, true] {
+            let logs = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir())
+                .expect("probe fixture logs");
+            let mut command =
+                std::process::Command::new(std::env::current_exe().expect("test binary"));
+            command
+                .args(["--exact", &exact_test, "--nocapture"])
+                .env(PROBE_DIAGNOSTIC_ENV, diagnostic);
+            if required {
+                command.env("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX", "1");
+            } else {
+                command.env_remove("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX");
+            }
+            let output =
+                orbit_common::test_env::run_child_test(&mut command, &exact_test, logs.path());
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let deferred = *refusal && !required;
+            let case = format!("required={required} diagnostic={diagnostic}\n{combined}");
+            assert_eq!(output.status.success(), deferred, "{case}");
+            assert_eq!(
+                combined.contains(orbit_types::workflow::BUBBLEWRAP_DEFERRAL_PREFIX),
+                deferred,
+                "{case}"
+            );
+            if !deferred {
                 assert!(
-                    std::env::var("ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX").as_deref() != Ok("1"),
-                    "required live plugin build sandbox is unavailable ({test}): {reason}"
+                    combined.contains(&format!(
+                        "plugin build sandbox is unavailable ({LIVE_TEST}): {diagnostic}"
+                    )),
+                    "{case}"
                 );
-                orbit_exec::report_bwrap_deferral(test, &reason);
-                false
             }
         }
     }

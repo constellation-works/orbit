@@ -1,19 +1,6 @@
 //! Deterministic observer faults against real children and a long-lived parent.
 //! Store faults require the private supervision seam (unit admission criterion 2).
 
-use std::process::Command;
-use std::sync::mpsc;
-
-use super::super::supervisor::{WorkerLaunchError, handoff_worker};
-
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::process::Child;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_runtime::JobRuns;
@@ -21,10 +8,20 @@ use orbit_store::Store;
 use orbit_store::contract::*;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use orbit_types::workspace::WorkspacePaths;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::Child;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use super::super::super::wait::{sleep_until_worker_exit, worker_exits_seen};
 use super::super::command::WorkerCommandConfig;
 use super::super::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
+use super::super::supervisor::{WorkerLaunchError, handoff_worker};
 use crate::app::run::SupervisedRuns;
 use crate::runtime::event_bus::EventLog;
 

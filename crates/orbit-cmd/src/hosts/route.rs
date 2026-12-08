@@ -196,16 +196,25 @@ fn local_workspace(
 ) -> Result<HostWorkspaceRoute, OrbitError> {
     let registry = load_registry_from_read_only(&registry_path_for(global_root))?.registry;
     let wanted = workspace.trim();
-    let matches = registry
-        .workspaces
-        .iter()
-        .filter(|candidate| candidate.id == wanted || candidate.name == wanted)
-        .collect::<Vec<_>>();
-    match matches.as_slice() {
-        [only] => Ok(HostWorkspaceRoute::Local {
-            workspace_id: only.id.clone(),
-        }),
-        [] => {
+    match orbit_registry::workspace_registry::find_workspace_with_forward(&registry, wanted) {
+        Ok(Some(resolved)) => {
+            if let Some(retired) = resolved.forwarded_from {
+                tracing::warn!(
+                    retired_name = retired,
+                    workspace_id = %resolved.workspace.id,
+                    workspace_name = %resolved.workspace.name,
+                    "{}",
+                    orbit_registry::workspace_registry::workspace_forward_warning(
+                        retired,
+                        resolved.workspace
+                    )
+                );
+            }
+            Ok(HostWorkspaceRoute::Local {
+                workspace_id: resolved.workspace.id.clone(),
+            })
+        }
+        Ok(None) => {
             let listed = registry
                 .workspaces
                 .iter()
@@ -220,7 +229,7 @@ fn local_workspace(
                 }
             )))
         }
-        _ => Err(OrbitError::UnknownSelector(format!(
+        Err(_) => Err(OrbitError::UnknownSelector(format!(
             "'{wanted}' names more than one workspace on host '{machine_name}'; pass the `ws_*` \
              id instead"
         ))),

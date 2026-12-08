@@ -2,10 +2,9 @@
 //! status, the repair input for invalid assessments, and one evidence record
 //! per claim member this apply settled.
 
-use std::path::Path;
-
 use orbit_types::workflow::automation::members::{MemberAttempt, MemberEvidence};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::auto_effort::{AUTO_EFFORT_ESCALATION, PILOT_ROUND, REPAIR_ROUND};
 use super::super::recheck::{RECHECK, RECHECKS};

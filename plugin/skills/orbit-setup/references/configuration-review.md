@@ -11,7 +11,6 @@
 
 | Key | Purpose |
 |---|---|
-
 | `review.timing` | Review before landing, one layer at most (default `off`). `before_pr` holds PR creation for a fresh reviewer that fixes what it finds. `before_landing` opens the PR first and reviews it while hosted CI runs; it merges only at the reviewed head, and any other outcome leaves the PR open with the task in `review` (PR route only). A run captures it at submission. After-landing review is not a key: toggle the `delivery-code-review` auto-task (`orbit auto-task toggle delivery-code-review on`). |
 | `review.before_landing_hosts` | Machine ids (`hm_...`) whose claimed leaves review their open PR before it lands, while this owner's own deliveries keep `review.timing` off. Probe and pull admission resolve the caller's label and the claim captures it. Ignored when `review.timing` is already `before_landing`. Loading fails while `review.timing` is `before_pr` and the list is non-empty. The label is caller-chosen, so this is policy, not a security boundary. Default empty. |
 | `review.minutes` | Wall-clock limit for one candidate's before-PR or before-landing review (1..=1440, default 30). Each candidate gets one review; a changed candidate, such as a completion rebase, is a new one. |
@@ -115,9 +114,11 @@ Download that script from
 to `scripts/codeql-rust-local.sh` in the workspace and make it executable
 (`chmod +x scripts/codeql-rust-local.sh`, committed as mode 100755): the
 fulfilment executes that path directly, so a copy without the executable bit
-cannot run. Its default extractor toolchain is Rust 1.99.0 plus rust-src,
-confirmed for CodeQL 2.27.5. For another CodeQL bundle, pass `--toolchain
-<version>`; do not substitute the host's installed stable Rust.
+cannot run.
+
+Its default extractor toolchain is Rust 1.99.0 plus rust-src, confirmed for
+CodeQL 2.27.5. For another CodeQL bundle, pass `--toolchain <version>`; do not
+substitute the host's installed stable Rust.
 
 The script exits 1 with `missing CodeQL configuration` unless the checkout
 holds `.github/codeql/codeql-config.yml`. The fulfilment runs the held

@@ -1090,6 +1090,11 @@
 .field-editor > * {
   max-width: 100%;
 }
+/* The criteria card is the editor's child, unlike the Description card around
+   its editor, so it must stretch to share the column's width. */
+.field-editor > .ac-list {
+  align-self: stretch;
+}
 /* `Edit` reads as a link in the section header (or after a value). */
 .field-edit {
   font: inherit;
@@ -1971,7 +1976,11 @@ input.field-editor-input {
 .decision-fields .decision-note { max-width: none; }
 .decision-answers { display: grid; align-content: start; gap: var(--space-8); }
 .decision-consequence { flex: 1 1 200px; min-width: 0; color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.decision-pending { color: var(--fg-mute); font-size: var(--text-sm); }
+.decision-pending {
+  display: grid; justify-items: start; gap: var(--space-8);
+  color: var(--fg-mute); font-size: var(--text-sm);
+}
+.decision-pending .action-error { justify-self: stretch; margin: 0; font-family: var(--font-sans); }
 .decision-fields { display: grid; align-content: start; gap: var(--space-10); margin-top: var(--space-6); min-width: 0; }
 .decision-answer-refusal { display: grid; gap: var(--space-8); justify-items: start; margin: 0; }
 .decision-answer-refusal-text { margin: 0; color: var(--fg-soft); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -8,6 +8,7 @@ use crate::task::{TaskDecision, TaskHistoryEntry};
 
 /// Maximum number of failed tests eligible for one isolated candidate replay.
 pub const MAX_FLAKY_TESTS: usize = 3;
+
 /// Task history event whose decision is a [`FlakyValidation`] record.
 pub const FLAKY_VALIDATION_EVENT: &str = "flaky_validation";
 

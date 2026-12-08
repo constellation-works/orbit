@@ -22,9 +22,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::task::TaskError;
+use crate::task::{TaskDecision, TaskError, TaskEventRowV2, TaskHistoryEntry};
 
-/// History event whose note is a [`ContextCreationGrant`].
+/// History event whose decision (and compatibility note) is a [`ContextCreationGrant`].
 pub const CONTEXT_CREATION_AUTHORIZED_EVENT: &str = "context_creation_authorized";
 
 /// The only grant record version this build reads or writes.
@@ -33,7 +33,7 @@ pub const CONTEXT_CREATION_GRANT_VERSION: u32 = 1;
 /// Upper bound on selectors one task may hold authorized for creation.
 pub const MAX_CONTEXT_CREATION_SELECTORS: usize = 32;
 
-/// The note of one [`CONTEXT_CREATION_AUTHORIZED_EVENT`] history entry.
+/// The typed grant of one [`CONTEXT_CREATION_AUTHORIZED_EVENT`] history entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContextCreationGrant {
@@ -121,8 +121,12 @@ pub enum ContextCreationState {
 }
 
 impl ContextCreationState {
-    /// Resolve the state from a task's history, oldest first, as
-    /// `(event, note)` pairs.
+    /// Resolve the state from a task's history, oldest first.
+    ///
+    /// Reads [`TaskDecision::ContextCreationAuthorized`] first; only an entry
+    /// with `decision == None` falls back to [`ContextCreationGrant::from_note`].
+    /// An entry carrying a non-matching decision variant or malformed legacy
+    /// note resolves to [`Self::Void`] rather than reviving an earlier grant.
     ///
     /// `sealed_at` is the envelope's carry-forward revision seal
     /// ([`crate::task::TaskEnvelopeV2::context_creation_sealed_at`]). When
@@ -130,20 +134,26 @@ impl ContextCreationState {
     /// its recorded `updated_at`). When absent — legacy bundles written before
     /// the envelope seal existed — the grant's own `updated_at` must equal
     /// `updated_at`.
-    pub fn resolve<'a>(
+    pub fn resolve<'a, E: ContextCreationHistoryEvent + 'a>(
         task_id: &str,
         context_files: &[String],
         updated_at: DateTime<Utc>,
         sealed_at: Option<DateTime<Utc>>,
-        events: impl DoubleEndedIterator<Item = (&'a str, Option<&'a str>)>,
+        events: impl DoubleEndedIterator<Item = &'a E>,
     ) -> Self {
         let mut events = events.rev();
-        let Some((_, note)) = events.find(|(event, _)| *event == CONTEXT_CREATION_AUTHORIZED_EVENT)
+        let Some(entry) =
+            events.find(|item| item.event_name() == CONTEXT_CREATION_AUTHORIZED_EVENT)
         else {
             return Self::Absent;
         };
-        let Some(grant) = note.and_then(ContextCreationGrant::from_note) else {
-            return Self::Void;
+        let grant = match entry.event_decision() {
+            Some(TaskDecision::ContextCreationAuthorized(grant)) => grant.clone(),
+            Some(_) => return Self::Void,
+            None => match entry.event_note().and_then(ContextCreationGrant::from_note) {
+                Some(grant) => grant,
+                None => return Self::Void,
+            },
         };
         let scope = context_files.iter().collect::<BTreeSet<_>>();
         let canonical_order = grant.selectors.windows(2).all(|pair| pair[0] < pair[1]);
@@ -234,6 +244,47 @@ impl ContextCreationState {
             }
             _ => Ok(Some(next)),
         }
+    }
+}
+
+/// History record fields inspected by [`ContextCreationState::resolve`].
+pub trait ContextCreationHistoryEvent {
+    /// Event name (compared against [`CONTEXT_CREATION_AUTHORIZED_EVENT`]).
+    fn event_name(&self) -> &str;
+
+    /// Typed decision recorded on the event, when present.
+    fn event_decision(&self) -> Option<&TaskDecision>;
+
+    /// Legacy JSON note recorded on the event, consulted only when
+    /// [`Self::event_decision`] is `None`.
+    fn event_note(&self) -> Option<&str>;
+}
+
+impl ContextCreationHistoryEvent for TaskHistoryEntry {
+    fn event_name(&self) -> &str {
+        &self.event
+    }
+
+    fn event_decision(&self) -> Option<&TaskDecision> {
+        self.decision.as_ref()
+    }
+
+    fn event_note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+}
+
+impl ContextCreationHistoryEvent for TaskEventRowV2 {
+    fn event_name(&self) -> &str {
+        &self.event_type
+    }
+
+    fn event_decision(&self) -> Option<&TaskDecision> {
+        self.decision.as_ref()
+    }
+
+    fn event_note(&self) -> Option<&str> {
+        self.note.as_deref()
     }
 }
 

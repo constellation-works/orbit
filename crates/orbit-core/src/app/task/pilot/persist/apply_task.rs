@@ -1,7 +1,5 @@
 //! Apply one validated assessment to its task under the task and dependency-graph locks.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
 use orbit_types::task::{
@@ -10,10 +8,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::app::task;
-use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::apply::admission::{
     Admission, AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask,
@@ -29,6 +24,9 @@ use super::history::{
 #[cfg(test)]
 use super::lock_hook;
 use super::reports::{source_superseded, superseded_task, superseded_with_current};
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
 
 /// Lock rounds before an assessment whose dependency graph keeps growing
 /// between discovery and its locks is refused as stale.
@@ -248,9 +246,7 @@ pub(in super::super) fn apply_task(
                 &current.context_files,
                 current.updated_at,
                 current.context_creation_sealed_at,
-                history
-                    .iter()
-                    .map(|entry| (entry.event.as_str(), entry.note.as_deref())),
+                history.iter(),
             )
             .identity();
             if creation_identity != snapshot.context_creation_identity {

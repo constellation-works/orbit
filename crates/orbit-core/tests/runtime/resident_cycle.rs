@@ -14,6 +14,10 @@ mod auto_task_right;
 mod checkpoint_history;
 mod claim_recovery;
 mod config_right;
+#[cfg(unix)]
+mod consensus_dispute;
+#[cfg(unix)]
+mod consensus_dispute_expiry;
 mod consensus_hold;
 #[cfg(unix)]
 mod consensus_reader;

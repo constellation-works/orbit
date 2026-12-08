@@ -7,10 +7,9 @@
 //! with no hold. A citation of that wording, and a named task that is open
 //! or done, do not match.
 
-use std::collections::BTreeMap;
-
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::CONTRACT_CONFLICTS;
 

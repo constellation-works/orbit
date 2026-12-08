@@ -1,11 +1,10 @@
 //! The dashboard's task writes and read models. Each calls the runtime
 //! method the dashboard's handler called before.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
 use serde_json::Value;
+use std::sync::Arc;
 
 use super::projection::{TaskListProjection, task_detail_json};
 use super::{
@@ -249,13 +248,23 @@ pub(super) fn read(runtime: &OrbitRuntime, read: Read) -> Result<Outcome, OrbitE
             .map(Outcome::Answer)
         }
         Read::Rows(read) => {
-            let RowsRead {
-                rows,
-                dependency_statuses,
+            let RowsRead { rows, riskiness } = *read;
+            let tasks = rows.iter().map(|row| &row.task);
+            let targets = super::query::task_reference_targets(tasks.clone());
+            let mut dependency_statuses =
+                if targets.is_empty() || !runtime.stored().task().reads_visible() {
+                    Default::default()
+                } else {
+                    runtime
+                        .stores()
+                        .tasks()
+                        .observe_task_status_index_for(&runtime.workspace_id()?, &targets)?
+                };
+            task::satisfy_completed_archived_dependencies(runtime, &mut dependency_statuses, tasks);
+            let TaskPageRunReads {
                 delivery_attention,
                 run_branches,
-                riskiness,
-            } = *read;
+            } = crate::app::port::TaskJob(runtime).task_page_run_reads(&rows)?;
             let projection = TaskListProjection::new(runtime)
                 .with_delivery_attention(delivery_attention)
                 .with_run_branches(run_branches)

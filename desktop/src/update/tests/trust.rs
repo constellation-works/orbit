@@ -7,7 +7,9 @@ use super::super::trust::{
 };
 
 const MANIFEST: &[u8] = include_bytes!("fixtures/manifest.txt");
+
 const SIGNATURE: &[u8] = include_bytes!("fixtures/manifest.txt.sig");
+
 /// A throwaway key that signed the fixture manifest.
 const TEST_KEY_PEM: &str = include_str!("fixtures/test-key.pub");
 

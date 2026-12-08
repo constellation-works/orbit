@@ -2,7 +2,11 @@
 # Recopy dashboard vendor blobs from the npm packages pinned in package.json
 # and rewrite vendor-manifest.json digests/versions plus the lockfile. The
 # blobs, manifest and lockfile are staged and checked together first, then
-# published as one set: a failed step leaves all three as they were.
+# published in blob, manifest, lockfile order. A failure before publication
+# leaves all three as they were; a publication failure rolls back every
+# record already replaced; if a rollback restore itself fails, the record
+# whose restore failed stays published and the error names it with
+# "rollback left inconsistent state" and no unchanged suffix.
 #
 # Usage: ./scripts/refresh-dashboard-vendor.sh
 set -euo pipefail
@@ -217,8 +221,17 @@ try:
     if status != 0:
         raise SystemExit(unchanged(f"staged records failed {guard.name} (exit {status})"))
 
-    # Publish the verified set. A failure part-way restores every record
-    # already replaced, so the three stay mutually consistent either way.
+    # Publish the verified set in blob, manifest, lockfile order. A failure
+    # part-way rolls back every record already replaced (successful rollback
+    # reports "publication failed (...) and was rolled back" with the
+    # unchanged suffix). If a rollback restore itself fails, rollback still
+    # restores every remaining prior record and leaves records never
+    # published untouched, but the record whose restore failed stays
+    # published: the error reports "publication failed (...) and rollback
+    # left inconsistent state (<destination>: <restore error>, ...)" naming
+    # each failed destination, with no unchanged suffix. Staging is discarded
+    # either way, so recovery is `git status`/`git diff` plus the guard check
+    # to identify the stranded record, then restore or re-run the refresh.
     backups = stage_root / "backups"
     backups.mkdir()
     replaced = []  # (destination, backup or None)
@@ -235,12 +248,31 @@ try:
             replaced.append((destination, backup))
             install_staged(staged_path, destination)
     except BaseException as error:
+        rollback_errors = []
         for destination, backup in reversed(replaced):
-            if backup is None:
-                destination.unlink(missing_ok=True)
-            else:
-                shutil.copyfile(backup, destination)
-        print(unchanged(f"publication failed ({error}) and was rolled back"), file=sys.stderr)
+            try:
+                if backup is None:
+                    if destination.exists() or destination.is_symlink():
+                        destination.unlink(missing_ok=True)
+                else:
+                    same = False
+                    try:
+                        if destination.is_file() and destination.read_bytes() == backup.read_bytes():
+                            same = True
+                    except OSError:
+                        same = False
+                    if not same:
+                        shutil.copyfile(backup, destination)
+            except Exception as rollback_error:
+                rollback_errors.append(f"{destination}: {rollback_error}")
+        if rollback_errors:
+            details = "; ".join(rollback_errors)
+            print(
+                f"refresh-dashboard-vendor: publication failed ({error}) and rollback left inconsistent state ({details})",
+                file=sys.stderr,
+            )
+        else:
+            print(unchanged(f"publication failed ({error}) and was rolled back"), file=sys.stderr)
         raise
 finally:
     shutil.rmtree(stage_root, ignore_errors=True)

@@ -7,6 +7,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::governance::consensus_policy::{ConsensusList, ConsensusTable, Selector};
+use orbit_types::workflow::CONSENSUS_ELECTION_TAG;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::path::Path;
@@ -142,7 +143,8 @@ pub(crate) struct ConsensusLayer {
 
 impl ConsensusLayer {
     /// Admit one file's `[consensus]` table, refusing duplicate selectors or
-    /// decision tags within that file.
+    /// decision tags within that file, and the built-in election tag as a
+    /// decision tag, which no configured list may hold.
     pub(crate) fn from_document(
         document: &toml::Value,
         config_path: &Path,
@@ -210,6 +212,12 @@ impl ConsensusLayer {
             let tag = entry.trim().to_ascii_lowercase();
             if tag.is_empty() {
                 return Err(invalid(format!("'{key}' lists a blank tag")));
+            }
+            if tag == CONSENSUS_ELECTION_TAG {
+                return Err(invalid(format!(
+                    "'{key}' lists `{tag}`, which is built in and no list may hold it; \
+                     remove it and call an election with answer=elect on a disputed request"
+                )));
             }
             if let Some(earlier) = layer.decisions.insert(tag.clone(), list) {
                 return Err(invalid(format!(

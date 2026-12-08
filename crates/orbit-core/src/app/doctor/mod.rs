@@ -82,10 +82,6 @@ mod worker_token;
 
 mod workspace;
 
-use std::fs::OpenOptions;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use fs2::FileExt;
 use orbit_common::{Env, OrbitError};
 use orbit_exec::BwrapProbeOutcome;
@@ -96,18 +92,23 @@ use orbit_types::task::{TASK_ENVELOPE_FILE_NAME, is_valid_orb_task_id};
 use orbit_types::workflow::ExecutorDef;
 use orbit_types::workspace::WorkspacePaths;
 use serde::Serialize;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
 use crate::OrbitRuntime;
+use automation::*;
+use command::*;
+use task::*;
+use workspace::*;
 
 pub use crate::app::automation::AttemptPinCleanup;
 pub use artifact::{
     ArtifactCondition, ArtifactFinding, ArtifactHealth, ArtifactKind, ArtifactProvenance,
     inspect_definition_artifacts, remove_stale_definition_artifacts,
 };
-use automation::*;
-use command::*;
 pub use command::{
     DoctorProbe, OrphanTaskStoreRemoval, WorkspaceDoctorResult, WorkspaceDoctorStatus,
     kernel_workspace_doctor, remove_retired_graph_state, remove_stale_lock_files,
@@ -122,11 +123,10 @@ pub use report::{
     doctor_report_probes, doctor_row_json, misplaced_plugin_enablement_row, run_doctor_report,
 };
 pub use retired_config::{RetiredConfigKeyRepair, remove_retired_config_keys};
+pub(crate) use system::{collect_lock_files, disk_space_check, process_is_alive};
+
 #[cfg(feature = "test-support")]
 pub use scan_worker::DoctorWorkerSpawnRefusal;
-pub(crate) use system::{collect_lock_files, disk_space_check, process_is_alive};
-use task::*;
-use workspace::*;
 
 /// Provides the host workspace convergence diagnostic.
 pub(crate) trait WorkspaceConvergencePort {

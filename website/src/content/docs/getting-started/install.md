@@ -305,7 +305,7 @@ orbit config browser-kit remove --confirm
 
 Ask your agent to upgrade Orbit; the `orbit-setup` skill checks for running
 Orbit processes first. To upgrade by hand, stop running Orbit sessions and
-`orbit web serve`, then run:
+`orbit web serve` (run `orbit ps --all` to list registered processes), then run:
 
 ```bash
 npm install -g @orbit-tools/cli@latest

@@ -27,7 +27,6 @@ use orbit_engine::WorktreeGcResult;
 
 use super::exec::{self, App, Operation};
 use crate::Core;
-
 use deployment::gc_deployments;
 use store::gc_journal;
 use tmp::gc_tmp;
@@ -37,15 +36,14 @@ use worktree::gc_worktrees;
 pub use deployment::{
     DEFAULT_DEPLOYMENT_KEEP, DeploymentGcClass, DeploymentGcEntry, DeploymentGcResult,
 };
+pub(crate) use scratch::gc_scratch_by_age;
 pub use store::{
     AuditGcReport, BatchReport, BlobSweepReport, JournalGcReport, RESOURCE_MINUTES_RETENTION_DAYS,
     ResourceMinutesRetentionReport, RetentionTableReport, RunGcReport, StoreRetentionOverview,
     StoreSpaceReport,
 };
-pub use tmp::{TmpGcReport, TmpGcResult};
-
-pub(crate) use scratch::gc_scratch_by_age;
 pub(crate) use store::{gc_audit, gc_runs, store_retention_overview};
+pub use tmp::{TmpGcReport, TmpGcResult};
 pub(crate) use worktree::{
     cleanup_delivered_worktree, list_job_runs_for_worktree_gc, reclaim_run_build_output,
     reclaim_worktrees_on_admission, reclaimable_worktrees, worktree_gc_live_claim,

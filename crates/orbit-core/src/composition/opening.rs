@@ -168,6 +168,10 @@ impl Opening {
         self.map(|runtime| runtime.with_opened_registered_workspace(identity))
     }
 
+    pub fn with_workspace_forward_warning(self, warning: Option<String>) -> Self {
+        self.map(|runtime| runtime.with_workspace_forward_warning(warning))
+    }
+
     pub fn with_composition_snapshot(self, snapshot: Arc<dyn std::any::Any + Send + Sync>) -> Self {
         self.map(|runtime| runtime.with_composition_snapshot(snapshot))
     }

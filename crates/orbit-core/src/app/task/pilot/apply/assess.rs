@@ -1,4 +1,8 @@
 //! Validate one assessment and attach the deterministic host findings.
+
+use orbit_types::task::{Task, TaskComplexity};
+use serde_json::{Value, json};
+
 use super::super::attachment_budget::{
     CONTEXT_ATTACHMENT_WARNINGS, over_attachment_findings, resolve_applied_complexity,
 };
@@ -16,8 +20,6 @@ use super::task::{Assessed, Scope, Settled, refused};
 use super::{ApplyContext, footprint, invalid_finding};
 use crate::app::task;
 use crate::app::task::TaskAutomationPort;
-use orbit_types::task::{Task, TaskComplexity};
-use serde_json::{Value, json};
 
 pub(super) fn assess_with(
     context: &ApplyContext<'_>,

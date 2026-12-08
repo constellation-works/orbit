@@ -14,7 +14,7 @@ matching binaries is not a rollout; starting `orbit run auto --pull` is.
 The owner serves probe, receipt lookup, task admission, bind and settlement
 through a deterministic internal RPC selected by Orbit's runtime SSH launch.
 These five operations are absent from ordinary MCP discovery and refused by
-public `tools/call`, including their formerly advertised spellings. Client names
+public tools/call, including their formerly advertised spellings. Client names
 and initialize metadata grant no internal access. Both endpoints must support
 the internal protocol; preflight fails closed without a public fallback.
 
@@ -126,10 +126,12 @@ machine comes from the caller-chosen session label described above.
 If both hosts initialized the same repo as owners, stop competing drains on the
 host that will become a replica, reconcile in-flight runs and reservations,
 export tasks that must move, then re-register. An owner checkout is never
-rebound in place, so drop its registration first (registry only; `.orbit` stays).
-Before removal, record its name from `orbit workspace show`. Use the same
-workspace name when registering it as a replica. If the checkout was initialized
-with `--name`, pass that original value; otherwise use its directory name:
+rebound in place, so drop its registration first (registry only; `.orbit`
+stays). Before removal, record its name from `orbit workspace show`.
+
+Use the same workspace name when registering it as a replica. If the checkout
+was initialized with `--name`, pass that original value; otherwise use its
+directory name:
 
 ```bash
 ORBIT_OPERATOR=1 orbit workspace remove <workspace-id>
@@ -209,17 +211,19 @@ implementer may return `already_resolved`
 `{"selectors": ["cargo test -p <crate> --lib [<filter>]"]}` with its
 execution summary and no `no_diff_artifacts`.
 
-Commit settles that as
-`verified_already_resolved`, embedding the selectors and summary, when neither
-clean-tree report artifact exists, and the leaf hands off `NoDiff` without a PR.
-The claim host then runs the required commands on the base and replays each
-selector outside the agent sandbox before handoff, pinning the passing logs.
+Commit settles that as `verified_already_resolved`, embedding the selectors and
+summary, when neither clean-tree report artifact exists, and the leaf hands off
+`NoDiff` without a PR. The claim host then runs the required commands on the
+base and replays each selector outside the agent sandbox before handoff, pinning
+the passing logs.
+
 When the implementer declares `already_resolved` selectors beside a verifier
 report, commit leaves the report-backed `verified_no_diff` or
-`verified_already_landed` checkpoint without selector evidence; claim
-validation records the admitted selectors in the pinned `NoDiff` handoff
-artifact instead, then replays each selector the same way before handoff. On a
-`no-diff-expected` skip the claim host omits selector evidence and runs no
+`verified_already_landed` checkpoint without selector evidence; claim validation
+records the admitted selectors in the pinned `NoDiff` handoff artifact instead,
+then replays each selector the same way before handoff.
+
+On a `no-diff-expected` skip the claim host omits selector evidence and runs no
 replay, while owner settlement refuses a submitted skip checkpoint that still
 carries selector evidence.
 

@@ -14,6 +14,7 @@ use crate::task::{CrewSource, TaskHistoryEntry};
 /// History event recording a crew assignment: at creation, by an operator,
 /// by a provider-limit reassignment or by an admission write-back.
 pub const CREW_ASSIGNED_EVENT: &str = "crew_assigned";
+
 /// History event recording a crew redraw: a re-rate or reclassification, or
 /// a usage-pressure redraw at admission.
 pub const CREW_REDRAWN_EVENT: &str = "crew_redrawn";

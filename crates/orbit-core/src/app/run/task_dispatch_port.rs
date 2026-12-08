@@ -21,7 +21,7 @@ use crate::application::contracts::RetryKey;
 /// Why a managed run cannot resume a delivery, and what can.
 const RESUME_DELIVERY_REFUSAL: &str = concat!(
     "managed runs cannot resume deliveries; an operator runs ",
-    "`orbit tool run orbit.task.resume_delivery`, or a resident cycle holding `recover` calls it",
+    "`orbit.task.recover` with `action: \"resume_delivery\"`, or a resident cycle holding `recover` calls it",
 );
 
 impl TaskDispatchPort for TaskPort<'_> {

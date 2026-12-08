@@ -16,12 +16,11 @@
 //! owned only after existing ancestors, `..`, and symlinks are resolved; a
 //! missing tail that can still escape through `..` is not owned.
 
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{create_dir_symlink, remove_path_if_exists};
 use orbit_tools::plugin::LoadedPlugin;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use crate::app::skill::skill_link_roots;
 

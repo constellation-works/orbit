@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
-
 use orbit_types::task::{self, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{FindingDisposition, ReviewVerdict};
+use std::collections::BTreeSet;
 
 use super::model::{Finding, FindingState, RejectOutcome, Review, Runner};
 use crate::app::agent::candidate::Candidates;

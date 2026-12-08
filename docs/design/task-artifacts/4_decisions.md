@@ -338,8 +338,10 @@ slicing of arbitrary subprocess bytes.
   exported or copied history string, without the run store to hand, has less
   than before.
 - Cost: a third guard script in the CI chain, and a threshold whose value is only
-  justified against one workspace's distribution. Re-run
-  `scripts/measure-history-signal.py` before changing it.
+  justified against one workspace's distribution. Before changing it, re-run
+  `scripts/measure-history-signal.py "$HOME/.orbit/tasks/workspaces/ws_example"`,
+  replacing `ws_example` with the task-store partition ID; it can differ from
+  the workspace-registry ID.
 - Not addressed, and deliberately: history's 0.755 boilerplate ratio (776 KB of
   1,028 KB is JSON envelope — ids, timestamps, statuses). That is structural to
   the append-only row format, not low-signal content, and reducing it would be a

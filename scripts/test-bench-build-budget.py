@@ -42,6 +42,8 @@ if tool == "git" and len(args) == 4 and args[2] == "archive":
     record()
     if os.environ.get("BENCH_ARCHIVE_FAIL") == "1":
         raise SystemExit(19)
+    if sentinel := os.environ.get("BENCH_PEAK_LINK_TARGET"):
+        (work / "current.peak").symlink_to(sentinel)
     raise SystemExit(subprocess.call([
         os.environ["REAL_TAR"], "-cf", "-", "-C", os.environ["BENCH_SOURCE"], "."
     ]))
@@ -381,6 +383,58 @@ def scenario_result_escape(root, script):
     if outside.read_text(encoding="utf-8") != "keep\n":
         errors.append("external result sentinel changed")
     return errors
+
+
+def scenario_peak_paths(root, script):
+    errors = []
+    for name in ("current.peak", "budgeted.peak"):
+        _case, work, events, env = make_fixture(root, script, "result-" + name)
+        env["ORBIT_BUILD_BUDGET_BENCH_RESULT"] = name
+        result = run(script, env)
+        if result.returncode != 2 or "reserved benchmark path" not in result.stderr:
+            errors.append(f"benchmark did not reserve {name}: {result.stderr}")
+        if work.exists() or read_events(events):
+            errors.append(f"benchmark started with {name} as its result")
+
+    case, _work, events, env = make_fixture(root, script, "peak-symlink")
+    sentinel = case / "operator-file"
+    sentinel.write_text("keep\n")
+    env["BENCH_PEAK_LINK_TARGET"] = str(sentinel)
+    result = run(script, env)
+    if result.returncode == 0 or "current.peak" not in result.stderr:
+        errors.append(f"benchmark did not refuse symlink at peak path: {result.stderr}")
+    if sentinel.read_text() != "keep\n":
+        errors.append("peak write changed the operator file")
+    if any(event["tool"] == "cargo" and event["args"] != ["--version"] for event in read_events(events)):
+        errors.append("build ran with a symlinked peak path")
+    return errors
+
+
+def scenario_startup_owner_eof(root, script):
+    hooks = root / "startup-eof"
+    hooks.mkdir()
+    # Force only the first liveness observation to see a running child. Any
+    # subsequent poll is a failure, so the regression never spins the host.
+    (hooks / "sitecustomize.py").write_text("""
+import os
+
+def waitid(*args):
+    def unexpected(*args):
+        raise AssertionError("polled again after control EOF")
+    os.waitid = unexpected
+    return None
+
+os.waitid = waitid
+""")
+    done = hooks / "done"
+    result = subprocess.run(
+        ["bash", "-c", 'exec 8</dev/null; exec "$@"', "bash", sys.executable,
+         str(script.with_name("bench-startup-owner.py")), str(done), "sh", "-c", "exit 17"],
+        env=dict(os.environ, PYTHONPATH=str(hooks)), capture_output=True, text=True, timeout=10,
+    )
+    if result.returncode != 17 or not done.is_file():
+        return [f"startup owner did not wait directly after control EOF: {result.stderr}"]
+    return []
 
 
 def scenario_archive_failure(root, script):
@@ -1392,6 +1446,8 @@ def main():
         ("internal-tree-symlink", lambda root, path: scenario_internal_symlink(root, path, "tree")),
         ("internal-target-symlink", lambda root, path: scenario_internal_symlink(root, path, "target")),
         ("result-escape", scenario_result_escape),
+        ("peak-paths", scenario_peak_paths),
+        ("startup-owner-eof", scenario_startup_owner_eof),
         ("archive-failure", scenario_archive_failure),
         ("fresh-run", scenario_fresh_run),
         # A zero-padded count is its decimal value, one job per arm [ORB-25854].

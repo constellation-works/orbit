@@ -55,6 +55,7 @@ pub(super) fn run_admitted_step(
     step: &JobV2Step,
     ctx: &ExecCtx<'_>,
 ) -> Result<StepOutcome, DispatchError> {
+    ctx.ensure_run_not_terminal()?;
     let step_event_id = emit_job_event(
         &ctx.audit,
         ctx.task_id(),
@@ -85,9 +86,9 @@ pub(super) fn run_admitted_step(
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
             | DispatchError::FootprintUnavailable(_)),
         ) => ("held", Some(error.to_string())),
-        Err(error @ DispatchError::ChildRunCancelled { .. }) => {
-            ("cancelled", Some(error.to_string()))
-        }
+        Err(
+            error @ (DispatchError::ChildRunCancelled { .. } | DispatchError::RunTerminal { .. }),
+        ) => ("cancelled", Some(error.to_string())),
         Err(error @ DispatchError::AutoTaskParked(_)) => ("parked", Some(error.to_string())),
         Err(err) => ("error", Some(err.to_string())),
     };
@@ -122,17 +123,22 @@ pub(super) fn run_step_with_retry(
             // [DANI-10438] A declared-failed outcome is the recovery leaf's
             // case, not a bypass of it.
             Ok(outcome) => {
+                ctx.ensure_run_not_terminal()?;
                 recover_or_return_original(step, ctx, StepFailure::Outcome(outcome), 1, 1)
             }
             Err(err) if err.is_non_retryable() => {
                 emit_denied_if_applicable(&err, &step.id, &ctx.audit, ctx.task_id());
                 if err.allows_recovery() {
+                    ctx.ensure_run_not_terminal()?;
                     recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1)
                 } else {
                     Err(err)
                 }
             }
-            Err(err) => recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1),
+            Err(err) => {
+                ctx.ensure_run_not_terminal()?;
+                recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1)
+            }
         };
     };
 
@@ -169,6 +175,7 @@ pub(super) fn run_step_with_retry(
                     || outcome.failure_code
                         == Some(orbit_types::workflow::StepFailureCode::MuseModelAccessRefused)
                 {
+                    ctx.ensure_run_not_terminal()?;
                     return recover_or_return_original(
                         step,
                         ctx,
@@ -188,6 +195,7 @@ pub(super) fn run_step_with_retry(
             Err(err) if err.is_non_retryable() => {
                 emit_denied_if_applicable(&err, &step.id, &ctx.audit, ctx.task_id());
                 return if err.allows_recovery() {
+                    ctx.ensure_run_not_terminal()?;
                     recover_or_return_original(
                         step,
                         ctx,
@@ -206,6 +214,7 @@ pub(super) fn run_step_with_retry(
         if attempt + 1 >= max_attempts {
             break;
         }
+        ctx.ensure_run_not_terminal()?;
         // `compute_backoff_ms` yields the deterministic cap-growth bound;
         // the actual sleep is a full-jitter draw in [0, bound].
         let backoff_ms = jitter.full_jitter(compute_backoff_ms(retry, attempt));
@@ -219,6 +228,7 @@ pub(super) fn run_step_with_retry(
             },
         );
         thread::sleep(Duration::from_millis(backoff_ms));
+        ctx.ensure_run_not_terminal()?;
     }
 
     // Retries exhausted. [DANI-10438] Whether the last attempt errored or
@@ -233,6 +243,7 @@ pub(super) fn run_step_with_retry(
             failure_code: None,
         })),
     };
+    ctx.ensure_run_not_terminal()?;
     recover_or_return_original(step, ctx, failure, max_attempts, max_attempts)
 }
 

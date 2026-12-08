@@ -8,7 +8,8 @@ mod widening;
 
 pub use creation::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, CONTEXT_CREATION_GRANT_VERSION, ContextCreationGrant,
-    ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS, context_files_sha256,
+    ContextCreationHistoryEvent, ContextCreationState, MAX_CONTEXT_CREATION_SELECTORS,
+    context_files_sha256,
 };
 pub use pruning::{CONTEXT_FILES_PRUNED_EVENT, LegacyContextPruningRecord};
 pub use widening::{CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep};
