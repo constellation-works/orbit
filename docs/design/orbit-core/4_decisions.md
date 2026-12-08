@@ -345,12 +345,12 @@ sync [ORB-27881]).
 
 ### Context
 
-[STD-02@8 §R7](../../standards/STD-02-rust-architecture-and-errors/STD-02.md)
+[STD-02@8 §R7](../../standards/STD-02-architecture-and-errors/STD-02.md)
 defines the v6 CLI boundary: the CLI crate holds argument declarations, the
 mapping from arguments to one operation, rendering and `main`, and depends on
 exactly one internal crate. Composition, adapters for external systems,
 process spawning and every environment read MUST NOT live in the CLI crate.
-Under [Adopting v6](../../standards/STD-02-rust-architecture-and-errors/STD-02.md#adopting-v6),
+Under [Adopting v6](../../standards/STD-02-architecture-and-errors/STD-02.md#applies-to),
 the v6 form of R7 binds a new project and any restructuring of an existing
 one.
 
@@ -380,7 +380,7 @@ rules; it is not Orbit's current standing against STD-02@8 §R7.
 
 ### Decision
 
-Record this departure under STD-02@8's [Deviations](../../standards/STD-02-rust-architecture-and-errors/STD-02.md#deviations)
+Record this departure under STD-02@8's [Deviations](../../standards/STD-02-architecture-and-errors/STD-02.md#deviations)
 provision while the accepted gradual replacement proceeds. The accepted
 [Architecture Restructure decisions](../architecture-restructure/4_decisions.md)
 ([PR #11153](https://github.com/constellation-works/orbit/pull/11153), commit
@@ -396,7 +396,7 @@ owns the implementation work.
 
 ### Context
 
-[STD-02@8 §R47](../../standards/STD-02-rust-architecture-and-errors/STD-02.md)
+[STD-02@8 §R47](../../standards/STD-02-architecture-and-errors/STD-02.md)
 states a subject stays whole: code for one subject must not be split across
 units only to keep one of them free of I/O. A library unit may own the file
 access its subject needs, confined to one module of that unit, and may import
@@ -429,7 +429,7 @@ the remedy: the dependency direction runs Store → Common, never the reverse,
 so Common cannot re-export a Store-owned decoder.
 
 This departure is recorded under STD-02@8's
-[Deviations](../../standards/STD-02-rust-architecture-and-errors/STD-02.md#deviations)
+[Deviations](../../standards/STD-02-architecture-and-errors/STD-02.md#deviations)
 provision pending the approved gradual architecture work. The accepted
 [Architecture Restructure decisions](../architecture-restructure/4_decisions.md)
 own that replacement.
@@ -456,7 +456,7 @@ do not trigger a relocation.
 
 ### Context
 
-[STD-02@10 §R51](../../standards/STD-02-rust-architecture-and-errors/STD-02.md)
+[STD-02@10 §R51](../../standards/STD-02-architecture-and-errors/STD-02.md)
 requires that functions take at most seven parameters (receiver counted), forbids
 `#[allow]` or `#[expect]` of `clippy::too_many_arguments`, and requires new and
 changed functions to meet the rule while existing offenders run as a count that
@@ -474,7 +474,7 @@ functions that already take seven or fewer parameters); `desktop/` has none.
 The 103 pre-existing outer attributes naming `clippy::too_many_arguments` remain
 in place while per-crate cleanup tasks remove them in dependency order, recorded
 under STD-02@10's
-[Deviations](../../standards/STD-02-rust-architecture-and-errors/STD-02.md#deviations)
+[Deviations](../../standards/STD-02-architecture-and-errors/STD-02.md#deviations)
 provision. Baseline counts recorded in
 [`scripts/too-many-arguments-baseline.json`](../../../scripts/too-many-arguments-baseline.json)
 (attributes / offending functions):
