@@ -358,7 +358,7 @@ spec:
     The task id stays in `subject`; on the next wake, retry the raise on that
     task even when no request id appears in the brief or `requests[]`.
     Put operator asks in `requests[]` and a warn notice, never in a
-    "FOR DANIEL" notes paragraph.
+    "FOR THE OPERATOR" notes paragraph.
     Set `next_wake.not_before` to when you next need to look without a
     new event (a run you started should have finished, a review is due):
     Orbit starts the next cycle then, never before the mandate's cadence
