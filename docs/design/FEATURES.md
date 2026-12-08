@@ -27,13 +27,14 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Standing Residents](./standing-residents/1_overview.md) | Measure would-wake data, set cadence, then build condition wakes (ORB-32066) | claude |
 | [SQLite task store](./task-store-sqlite/1_overview.md) | ORB-28173: resolve access, confirmation and restore gaps; verify managed access | codex |
 
-### Designing (8)
+### Designing (9)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
 | [Cloud Dispatch](./cloud-dispatch/1_overview.md) | Review the Copilot existing-PR recovery companion; the Claude phase 0 spike remains pending | claude |
 | [Context Index](./context-index/1_overview.md) | Decide from the [ORB-24866] measurement whether to file 2_design.md §13 tasks 1–5 in ws_orbit-graph | claude |
 | [Eval Harness](./eval-harness/1_overview.md) | Daniel accepted every recommendation in 2_design.md §14; file build-order tasks 1 to 5 once he names the Q7 spend cap and confirms the Q2 box | claude |
+| [GitHub App Auth](./github-app-auth/1_overview.md) | Daniel approves the draft before implementation begins (ORB-33794) | claude |
 | [Orbit Hooks](./orbit-hook/1_overview.md) | Approve ORB-31611 (hook registry) once the blocking task-store migration is promoted. | codex |
 | [Owner Failover](./owner-failover/1_overview.md) | Daniel reviews the proposal and answers its open questions | claude |
 | [Signal Acknowledgement](./signal-acknowledgement/1_overview.md) | Daniel promotes ORB-27754 from someday to start phase 1; phases 2 and 3 are unfiled | claude |
