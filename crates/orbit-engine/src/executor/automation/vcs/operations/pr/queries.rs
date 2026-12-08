@@ -363,8 +363,15 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
             "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
         )));
     };
+    let base = if input["include_base"] == true {
+        " baseRef{target{... on Commit{oid statusCheckRollup{contexts(first:100){\
+         pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name status conclusion \
+         checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"
+    } else {
+        ""
+    };
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
-        pullRequest(number:$pr){headRefOid commits(last:1){nodes{commit{oid \
+        pullRequest(number:$pr){headRefOidBASE_FIELDS commits(last:1){nodes{commit{oid \
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{databaseId name status conclusion isRequired(pullRequestNumber:$pr) \
         checkSuite{app{databaseId} workflowRun{workflow{name}}}} \
@@ -372,6 +379,7 @@ pub(in crate::executor::automation::vcs::operations) fn pr_required_checks(
         checkSuites(first:100){pageInfo{hasNextPage} nodes{checkRuns(first:100,filterBy:{\
         checkType:ALL,status:COMPLETED,conclusions:[FAILURE,CANCELLED,TIMED_OUT,ACTION_REQUIRED,\
         STARTUP_FAILURE,STALE]}){pageInfo{hasNextPage} nodes{name}}}}}}}}}}";
+    let query = query.replace("BASE_FIELDS", base);
     let args = vec![
         "api".to_string(),
         "graphql".to_string(),

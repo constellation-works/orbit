@@ -46,6 +46,7 @@ use serde_json::{Value, json};
 use std::time::Instant;
 
 use super::baseline_repair::{RepairIndex, RepairLink};
+use super::final_recovery::wait::RecoveryWaitMaintenance;
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
 use crate::app::task;
@@ -83,7 +84,7 @@ pub struct BaselineHoldRefresh {
     /// Tasks whose base moved to a tip with no recorded result, left to a
     /// refresh run. Only the clock tick leaves any.
     pub unchecked: Vec<String>,
-    /// The refresh run the clock tick started for `unchecked`, if any.
+    /// The refresh run the clock tick started for work that needs a fresh read.
     pub dispatched: Option<String>,
     /// Repair tasks the clock tick filed for a red base failure no open
     /// repair task tracked [ORB-15374].
@@ -151,7 +152,12 @@ pub fn run_baseline_hold_tick(
         &|hold| recorded_baseline_hold_status(&rt.engine_host(), repo, hold),
         Some(&mut RepairIndex::default()),
     )?;
-    if refresh.unchecked.is_empty() || baseline_hold_refresh_live(rt)? {
+    if refresh.skipped.is_some() {
+        return Ok(refresh);
+    }
+    let needs_refresh =
+        !refresh.unchecked.is_empty() || rt.recovery_base_refresh_needed(deadline)?;
+    if !needs_refresh || baseline_hold_refresh_live(rt)? {
         return Ok(refresh);
     }
     let run_id = crate::app::port::TaskJob(rt).submit_routine_run(
@@ -179,12 +185,18 @@ pub fn refresh_baseline_holds(
     deadline: Option<Instant>,
 ) -> Result<BaselineHoldRefresh, OrbitError> {
     let repo = &rt.paths().repo_root;
-    check_baseline_holds(
+    let refresh = check_baseline_holds(
         rt,
         deadline,
         &|hold| Some(baseline_hold_status(&rt.engine_host(), repo, hold)),
         None,
-    )
+    )?;
+    if refresh.skipped.is_none() {
+        let budget = Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = deadline.map_or(budget, |deadline| deadline.min(budget));
+        rt.refresh_recovery_base_checks(deadline)?;
+    }
+    Ok(refresh)
 }
 
 /// Judge every standing, unlifted hold with `status` and record each

@@ -526,6 +526,13 @@
       "path": null,
       "shadowed_by": []
     },
+    "workflow.final_recovery_wait_hours": {
+      "scope": "built-in",
+      "state": "default",
+      "tier": "advanced",
+      "path": null,
+      "shadowed_by": []
+    },
     "workflow.generated_paths": {
       "scope": "built-in",
       "state": "default",

@@ -46,6 +46,7 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("drain_breaker_open"),
     EnumValue::plain("held_ready"),
     EnumValue::plain("provider_limit_wait"),
+    EnumValue::plain("final_recovery_wait"),
 ];
 
 const SEVERITIES: &[EnumValue] = &[
@@ -60,7 +61,7 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
     cli_path: &["query"],
     tool_name: "orbit.attention",
     tool_description: concat!(
-        "List operator waits and next actions, including `review_delivery_stalled`. ",
+        "List waits and next actions. ",
         "Check degraded before trusting an empty result. ",
         "See the Orbit skill's `references/attention-reading.md`.",
     ),

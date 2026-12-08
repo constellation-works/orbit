@@ -41,6 +41,16 @@ macro_rules! with_workflow_keys {
         section: ConfigSection::Delivery, order: 20,
         resolve: |raw: Option<String>| resolve_optional_non_empty(raw, "workflow.default_crew"),
     },
+    workflow_final_recovery_wait_hours: u32 => u32 {
+        key: "workflow.final_recovery_wait_hours", value_type: "integer",
+        description: "Hours a final-recovery wait may stand before requesting a decision.",
+        section: ConfigSection::Delivery, order: 107,
+        tier: ConfigKeyTier::Advanced,
+        allowed: integers(1, 720, "hours"),
+        resolve: |raw: Option<u32>| {
+            resolve_bounded_range(raw, 24, "workflow.final_recovery_wait_hours")
+        },
+    },
     workflow_distributed_completion: String => String {
         key: "workflow.distributed_completion", value_type: "string",
         description: "How far this owner takes an accepted distributed handoff.",

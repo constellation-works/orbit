@@ -257,6 +257,16 @@ pub trait TaskPrForge: Send + Sync {
         None
     }
 
+    /// Observe whether the branch's required check rollup is green.
+    fn base_branch_green(
+        &self,
+        _repo_root: &Path,
+        _branch: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<bool>, OrbitError> {
+        Ok(None)
+    }
+
     /// Re-request the checks that failed on exactly commit `head_sha` of pull
     /// request `number`, returning acknowledged requests and any uncertain
     /// request. Errors must occur before a request is attempted; once one is
@@ -399,6 +409,15 @@ impl TaskPrForge for GhTaskPrForge {
 
     fn cached_review_delivery(&self, repo_root: &Path, number: u64) -> Option<ReviewDelivery> {
         self.review_deliveries.cached(repo_root, number)
+    }
+
+    fn base_branch_green(
+        &self,
+        repo_root: &Path,
+        branch: &str,
+        deadline: std::time::Instant,
+    ) -> Result<Option<bool>, OrbitError> {
+        review_delivery::read_base_branch_green(&self.env, repo_root, branch, deadline)
     }
 
     fn lease_pull_request(
@@ -980,6 +999,22 @@ fn classic_branch_protection_requires_checks(pull: &Value) -> Option<bool> {
     Some(!checks.is_empty())
 }
 
+fn ruleset_required_contexts(rules: &Value) -> Option<Vec<String>> {
+    let rules = rules.as_array().filter(|rules| rules.len() < 100)?;
+    let mut configured = Vec::new();
+    for rule in rules {
+        if rule.get("type")?.as_str()? == "required_status_checks" {
+            let checks = rule
+                .pointer("/parameters/required_status_checks")?
+                .as_array()?;
+            for check in checks {
+                configured.push(check.get("context")?.as_str()?.to_owned());
+            }
+        }
+    }
+    Some(configured)
+}
+
 fn populate_requires_status_checks(
     env: &orbit_common::Env,
     repo_root: &Path,
@@ -1010,32 +1045,12 @@ fn populate_requires_status_checks(
     ) else {
         return;
     };
-    let Ok(Value::Array(rules)) =
-        orbit_tools::github_cli::parse_gh_json(&stdout, "gh api rules/branches")
-    else {
+    let Ok(rules) = orbit_tools::github_cli::parse_gh_json(&stdout, "gh api rules/branches") else {
         return;
     };
-    if rules.len() >= 100 {
+    let Some(configured) = ruleset_required_contexts(&rules) else {
         return;
-    }
-    let mut configured = Vec::new();
-    for rule in &rules {
-        if rule.get("type").and_then(Value::as_str) == Some("required_status_checks") {
-            let Some(checks) = rule
-                .pointer("/parameters/required_status_checks")
-                .and_then(Value::as_array)
-            else {
-                return;
-            };
-            configured.extend(checks.iter().map(|check| {
-                check
-                    .get("context")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unnamed required check")
-                    .to_string()
-            }));
-        }
-    }
+    };
     if configured.is_empty() {
         blockers.requires_status_checks = Some(observed_requirement.unwrap_or(false));
         return;

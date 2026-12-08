@@ -5,7 +5,7 @@
 use orbit_types::task::{
     DecisionAction, DecisionAnswer, DecisionOption, Task, TaskHistoryEntry, TaskStatus,
 };
-use orbit_types::workflow::{FinalRecoveryDecision, TransientInfraBlock};
+use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use crate::app::task::decision::option_returns_blocked_task_to_backlog;
@@ -93,7 +93,7 @@ impl Plan {
         }
     }
 
-    /// An escalation that asks only for an action outside Orbit: a request
+    /// An escalation that asks for a specific act: a request
     /// of `summary`, the exact `human_action` and one "Done — requeue"
     /// answer.
     pub(super) fn escalated_asking_action(
@@ -103,7 +103,7 @@ impl Plan {
         facts: &str,
         override_reason: Option<String>,
         summary: &str,
-        human_action: &str,
+        (act, human_action): (Option<FinalRecoveryAct>, &str),
     ) -> Self {
         Self::escalated_with_decision(
             request,
@@ -111,23 +111,7 @@ impl Plan {
             diagnosis,
             facts,
             override_reason,
-            RaisedDecision {
-                summary: summary.trim().to_string(),
-                answers: vec![DecisionAnswer {
-                    risk_tier: Default::default(),
-                    id: "done".to_string(),
-                    label: "Done — requeue".to_string(),
-                    consequence: "Confirms the action was taken; the task returns to backlog."
-                        .to_string(),
-                    option: Some(DecisionOption {
-                        summary: "Done — requeue".to_string(),
-                        rewrite: None,
-                        action: Some(DecisionAction::Requeue),
-                    }),
-                }],
-                recommended: Some("done".to_string()),
-                human_action: Some(human_action.trim().to_string()),
-            },
+            RaisedDecision::asking_action(summary, act, human_action),
         )
     }
 
@@ -281,6 +265,57 @@ pub(super) struct RaisedDecision {
     pub(super) answers: Vec<DecisionAnswer>,
     pub(super) recommended: Option<String>,
     pub(super) human_action: Option<String>,
+    pub(super) act: Option<FinalRecoveryAct>,
+    pub(super) wait_history: Vec<String>,
+}
+
+impl RaisedDecision {
+    pub(super) fn asking_action(
+        summary: &str,
+        act: Option<FinalRecoveryAct>,
+        human_action: &str,
+    ) -> Self {
+        Self {
+            summary: summary.trim().to_string(),
+            answers: vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "done".to_string(),
+                label: "Done — requeue".to_string(),
+                consequence: "Confirms the action was taken; the task returns to backlog."
+                    .to_string(),
+                option: Some(DecisionOption {
+                    summary: "Done — requeue".to_string(),
+                    rewrite: None,
+                    action: Some(DecisionAction::Requeue),
+                }),
+            }],
+            recommended: Some("done".to_string()),
+            human_action: Some(human_action.trim().to_string()),
+            act,
+            wait_history: Vec::new(),
+        }
+    }
+
+    pub(super) fn review_wait(summary: &str, wait_history: Vec<String>) -> Self {
+        Self {
+            summary: summary.to_string(),
+            answers: vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "done".to_string(),
+                label: "Requeue the task".to_string(),
+                consequence: "The task returns to backlog for another attempt.".to_string(),
+                option: Some(DecisionOption {
+                    summary: "Requeue the task".to_string(),
+                    rewrite: None,
+                    action: Some(DecisionAction::Requeue),
+                }),
+            }],
+            recommended: Some("done".to_string()),
+            human_action: None,
+            act: Some(FinalRecoveryAct::Reversible),
+            wait_history,
+        }
+    }
 }
 
 pub(super) fn comment_header(

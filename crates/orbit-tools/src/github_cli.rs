@@ -61,6 +61,7 @@ pub use crate::builtin::github::run::view::{
 };
 pub use crate::builtin::github::task_prs::{
     authenticated_login as authenticated_login_request,
+    base_check_rollup as base_check_rollup_request,
     bound_branch_pull_request as bound_branch_pull_request_request,
     branch_protection_rules as branch_protection_rules_request,
     close_pull_request as close_pull_request_request,

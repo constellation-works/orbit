@@ -2,6 +2,8 @@
 //! that keep an agent's proposal from overriding the base branch, the requeue
 //! bound, or a human.
 
+mod wait;
+
 use orbit_core::app::task;
 use orbit_core::app::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
@@ -12,6 +14,13 @@ use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 use std::path::Path;
 
+use self::wait::{
+    base_wait_uses_only_cached_checks_for_admission,
+    dependency_wait_releases_when_the_blocking_task_is_done,
+    expired_wait_raises_one_reversible_request_with_its_history,
+    provider_wait_reuses_the_named_provider_hold,
+    requested_act_and_code_refusals_record_the_required_authority,
+};
 use super::task_support::test_runtime;
 use crate::git_test_support::run as run_git;
 
@@ -392,7 +401,12 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     let bound = FinalRecoveryRequeueBound::default().max_requeues;
     for attempt in 1..=bound {
         let current = task::get_task(&runtime, &task.id).expect("read task");
-        let outcome = apply(&runtime, &run(attempt, &current), requeue.clone());
+        let output = if attempt == 1 {
+            json!({"decision": "requeue", "reason": "Base is red.", "after": "base_green"})
+        } else {
+            requeue.clone()
+        };
+        let outcome = apply(&runtime, &run(attempt, &current), output);
         assert_eq!(outcome, FinalRecoveryOutcome::Requeued, "requeue {attempt}");
         assert_eq!(status(&runtime, &task.id), TaskStatus::Backlog);
         // The next run takes the task again and fails again.
@@ -419,6 +433,18 @@ fn requeue_returns_to_backlog_until_the_window_bound_then_escalates() {
     };
     assert!(reason.contains("requeue refused"), "{reason}");
     assert_eq!(status(&runtime, &task.id), TaskStatus::Blocked);
+    let requests = task::get_task_decision_requests(&runtime, &task.id).unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].act,
+        Some(orbit_types::workflow::FinalRecoveryAct::Reversible)
+    );
+    assert!(
+        requests[0]
+            .wait_history
+            .iter()
+            .any(|entry| entry.contains("Base is red."))
+    );
 }
 
 fn a_task_changed_after_the_failure_or_already_settled_is_refused() {
@@ -553,4 +579,13 @@ crate::scenario_table!(
     requeue_returns_to_backlog_until_the_window_bound_then_escalates,
     a_task_changed_after_the_failure_or_already_settled_is_refused,
     malformed_output_escalates_and_resume_writes_nothing
+);
+
+crate::scenario_table!(
+    final_recovery_wait_scenarios,
+    dependency_wait_releases_when_the_blocking_task_is_done,
+    provider_wait_reuses_the_named_provider_hold,
+    base_wait_uses_only_cached_checks_for_admission,
+    expired_wait_raises_one_reversible_request_with_its_history,
+    requested_act_and_code_refusals_record_the_required_authority,
 );

@@ -248,6 +248,7 @@ pub(crate) use external_merge::{
     land_completion_authorized_tasks, land_task_pull_request, refresh_task_pull_request,
     settle_externally_merged_task, settle_externally_merged_tasks, settle_recovered_claim_merge,
 };
+pub(crate) use final_recovery::wait::{RecoveryWait, recovery_wait, recovery_wait_in};
 pub(crate) use final_recovery::{
     FINAL_RECOVERY_COMPLETED_EVENT, FinalRecoveryTaskRevision, TERMINAL_REFUSAL_MARK,
     apply_classified_final_recovery, recorded_final_recovery, recorded_final_recovery_with,

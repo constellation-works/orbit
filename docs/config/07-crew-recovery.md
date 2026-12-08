@@ -167,6 +167,25 @@ inherits no completion, merge or automatic-fix authority. See
 
 **Escalated blocks.** A final-recovery `requeue` is bounded to two per task
 in 24 hours; past that the decision is refused and the task stays blocked.
+A final-recovery `requeue` can carry an `after` condition. The task goes to
+backlog and spends one retry from the same bound. Admission waits for the
+named `task: <id>` in `blocked_by` to reach `done`, for the named
+`provider: <name>` hold to expire, or for `base_green` to observe passing
+required checks on the base branch. Completion recovery selects
+`base_green` itself when a required check failed on both the candidate and
+the current base tip. A detached baseline refresh updates the cached check
+observation. Attention, admission and the clock tick read that cache.
+
+`orbit attention --kind final_recovery_wait` shows each standing wait,
+including its condition, reason and expiry. A wait opens a decision only
+when the shared retry bound is spent or it reaches
+`workflow.final_recovery_wait_hours` (default 24, allowed 1–720) with its
+condition still outstanding. A seat with `answer_triage` can review the
+resulting reversible request, which carries the recent wait history. An escalation records `act = "reversible"` for an Orbit
+operation within the workspace seat's rights or `act = "authority"` for
+an act outside Orbit. Code records refused recovery steps and exhausted
+retry bounds as reversible.
+
 The bound has no configuration key. Before it escalates, final recovery runs
 bounded mechanical steps (resume the run, rerun CI, requeue), and a
 deterministic recheck settles a block whose pull request merged outside Orbit,

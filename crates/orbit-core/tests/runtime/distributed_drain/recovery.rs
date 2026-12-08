@@ -695,6 +695,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
         base_ref: Some("main".into()),
         admitted_at: Utc::now(),
         decision: Some(FinalRecoveryDecision::Requeue {
+            after: None,
             reason: "the goldens now pass on the unchanged candidate".into(),
         }),
         outcome: Some(FinalRecoveryCheckpointOutcome::Settled {
@@ -817,6 +818,7 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
         base_ref: Some("main".into()),
         admitted_at: Utc::now(),
         decision: Some(FinalRecoveryDecision::Escalate {
+            act: None,
             diagnosis: "review budget exhausted".into(),
             human_action: "Authorize a review reset".into(),
             summary: None,
@@ -1266,6 +1268,7 @@ fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
             reason: "obsolete request".into(),
         },
         FinalRecoveryDecision::Requeue {
+            after: None,
             reason: "prerequisite repaired".into(),
         },
     ] {

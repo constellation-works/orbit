@@ -462,12 +462,18 @@ pub struct DecisionRequest {
     /// Id of the answer the raiser recommends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<String>,
-    /// The exact action outside Orbit that unblocks the task, when no option
+    /// The exact act that unblocks the task, when no option
     /// can: the request then carries one "Done — requeue" answer, or only a
     /// `dismiss` answer when a requeue cannot apply (a run held on a forge
     /// observation, which the action resumes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_action: Option<String>,
+    /// The authority needed for the act named by final recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<crate::workflow::FinalRecoveryAct>,
+    /// Recent conditions and reasons carried by an exhausted recovery wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wait_history: Vec<String>,
     /// Structured topic (or corpus rule id) an agent-raised request carries,
     /// so a later reader matches it by exact value, never by wording.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -583,6 +589,8 @@ impl DecisionRequest {
             summary: None,
             recommended: None,
             human_action: None,
+            act: None,
+            wait_history: Vec::new(),
             topic: None,
             filer: None,
             binding,

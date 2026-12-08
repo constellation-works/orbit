@@ -63,6 +63,7 @@ fn infra_escalate(
             task_id: f.task.clone(),
             failed_step_id: failed_step.into(),
             decision: orbit_types::workflow::FinalRecoveryDecision::Escalate {
+                act: None,
                 diagnosis: format!("step `{failed_step}` failed on transient infrastructure"),
                 human_action: "wait for the condition to clear".into(),
                 summary: None,

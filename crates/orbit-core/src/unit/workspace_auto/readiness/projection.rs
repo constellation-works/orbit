@@ -218,7 +218,9 @@ pub(super) fn project_readiness_tasks(
                     | BacklogTaskExclusionReason::ProviderLimit
                     // Tagged `no-drain`: no automatic drain admits it; the
                     // detail names explicit ship / tag removal.
-                    | BacklogTaskExclusionReason::NoDrainTag => {
+                    | BacklogTaskExclusionReason::NoDrainTag
+                    // Final recovery records the condition that clears the hold.
+                    | BacklogTaskExclusionReason::FinalRecoveryWait => {
                         object.insert("reason".to_string(), json!(excluded.reason));
                         object.insert("detail".to_string(), json!(excluded.detail));
                     }

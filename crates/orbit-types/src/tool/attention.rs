@@ -71,6 +71,8 @@ pub enum AttentionKind {
     /// executor takes because its crew is over a provider usage limit, once
     /// it has waited an hour and the limit resets more than an hour later.
     ProviderLimitWait,
+    /// A conditional final-recovery requeue in the backlog.
+    FinalRecoveryWait,
 }
 
 impl AttentionKind {
@@ -96,6 +98,7 @@ impl AttentionKind {
         "drain_breaker_open",
         "held_ready",
         "provider_limit_wait",
+        "final_recovery_wait",
     ];
     /// Kinds read when a call names none: the kinds this build derives.
     /// The others are accepted by name and report `degraded` until their
@@ -121,6 +124,7 @@ impl AttentionKind {
         "drain_breaker_open",
         "held_ready",
         "provider_limit_wait",
+        "final_recovery_wait",
     ];
     /// Task conditions reported by the workspace's owner host.
     pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
@@ -132,6 +136,7 @@ impl AttentionKind {
         "review_delivery_stalled",
         "held_ready",
         "provider_limit_wait",
+        "final_recovery_wait",
     ];
 
     /// Stable wire name.
@@ -157,6 +162,7 @@ impl AttentionKind {
             Self::DrainBreakerOpen => "drain_breaker_open",
             Self::HeldReady => "held_ready",
             Self::ProviderLimitWait => "provider_limit_wait",
+            Self::FinalRecoveryWait => "final_recovery_wait",
         }
     }
 }

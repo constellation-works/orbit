@@ -16,6 +16,7 @@ use super::{Fixture, fixture};
 
 fn requeue() -> FinalRecoveryDecision {
     FinalRecoveryDecision::Requeue {
+        after: None,
         reason: "the missing tool now resolves".to_string(),
     }
 }

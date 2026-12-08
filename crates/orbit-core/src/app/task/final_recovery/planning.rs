@@ -4,7 +4,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus, decision_option_answers};
-use orbit_types::workflow::{FinalRecoveryDecision, TransientInfraBlock};
+use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
 use super::FINAL_RECOVERY_REQUEUED_EVENT;
 use super::mechanical::{FrictionRef, plan_friction_reported, plan_rerun_ci, plan_resume_run};
@@ -20,6 +20,7 @@ use super::requeue_count::recent_requeues;
 use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
 use crate::OrbitRuntime;
+use crate::app::task;
 
 pub(super) fn plan(
     rt: &OrbitRuntime,
@@ -98,10 +99,13 @@ pub(super) fn plan(
                     ),
                     Some(reason.clone()),
                     &reason,
-                    &format!(
-                        "Find the commit that delivers this task on '{}', or move the task \
+                    (
+                        Some(FinalRecoveryAct::Reversible),
+                        &format!(
+                            "Find the commit that delivers this task on '{}', or move the task \
                          by hand.",
-                        request.base_ref
+                            request.base_ref
+                        ),
                     ),
                 )
             }
@@ -142,7 +146,7 @@ pub(super) fn plan(
             history: Vec::new(),
             raise: None,
         },
-        FinalRecoveryDecision::Requeue { reason } => {
+        FinalRecoveryDecision::Requeue { reason, after } => {
             let bound = request.requeue_bound;
             let recent = recent_requeues(rt, &task.id, bound.window)?;
             if recent >= bound.max_requeues {
@@ -152,15 +156,47 @@ pub(super) fn plan(
                     bound.window.num_hours(),
                     bound.max_requeues
                 );
-                Plan::escalated_asking_action(
+                let history = task::get_task_history(rt, &task.id)?;
+                let mut waits = super::wait::wait_history(&history);
+                let reason = match after {
+                    Some(after) => format!("Latest requested wait: {after}. {}", reason.trim()),
+                    None => format!("Requeue reason: {}", reason.trim()),
+                };
+                if after.is_some() {
+                    waits.push(reason.clone());
+                }
+                let raise = if waits.is_empty() {
+                    RaisedDecision::asking_action(
+                        &limit,
+                        Some(FinalRecoveryAct::Reversible),
+                        "Review the retry history and decide whether to requeue the task.",
+                    )
+                } else {
+                    RaisedDecision::review_wait(&limit, waits)
+                };
+                Plan::escalated_with_decision(
                     request,
                     &header,
                     &limit,
-                    &format!("requeue_reason: {}", reason.trim()),
+                    &reason,
                     Some(limit.clone()),
-                    &limit,
-                    "The failure keeps recurring; fix its cause before moving the task back \
-                     to backlog.",
+                    raise,
+                )
+            } else if let Some(reason) = after
+                .as_ref()
+                .and_then(|after| super::wait::refusal(task, after))
+            {
+                Plan::escalated_asking_action(
+                    request,
+                    &header,
+                    &reason,
+                    "",
+                    Some(reason.clone()),
+                    &reason,
+                    (
+                        Some(FinalRecoveryAct::Reversible),
+                        "Check the wait condition and decide whether to requeue the task.",
+                    ),
                 )
             } else if let Some(plan) = unresumable_publication(
                 rt,
@@ -172,7 +208,7 @@ pub(super) fn plan(
             )? {
                 plan
             } else {
-                Plan {
+                let mut plan = Plan {
                     status: TaskStatus::Backlog,
                     event: FINAL_RECOVERY_REQUEUED_EVENT,
                     note: format!(
@@ -194,7 +230,18 @@ pub(super) fn plan(
                     readmitted: false,
                     history: Vec::new(),
                     raise: None,
+                };
+                if let Some(after) = after {
+                    super::wait::record(
+                        request,
+                        rt.workspace_base_branch(),
+                        rt.final_recovery_wait_hours(),
+                        after,
+                        reason,
+                        &mut plan,
+                    )?;
                 }
+                plan
             }
         }
         FinalRecoveryDecision::ResumeRun { run_id, reason } => {
@@ -215,6 +262,7 @@ pub(super) fn plan(
             friction_body,
             human_action,
             summary,
+            act,
         } => {
             let friction = match (friction_id, friction_title, friction_body) {
                 (Some(id), _, _) if !id.trim().is_empty() => FrictionRef::Existing(id.trim()),
@@ -234,7 +282,7 @@ pub(super) fn plan(
                 request,
                 &header,
                 friction,
-                human_action,
+                (*act, human_action),
                 summary.as_deref(),
             )
         }
@@ -258,6 +306,8 @@ pub(super) fn plan(
                     answers,
                     recommended: Some(recommended_id),
                     human_action: None,
+                    act: None,
+                    wait_history: Vec::new(),
                 },
             )
         }
@@ -265,6 +315,7 @@ pub(super) fn plan(
             diagnosis,
             human_action,
             summary,
+            act,
         } => match infra {
             // The engine classified the failure; the block names its
             // condition so a passing probe requeues it.
@@ -290,7 +341,7 @@ pub(super) fn plan(
                 summary
                     .as_deref()
                     .unwrap_or_else(|| first_sentences(diagnosis)),
-                human_action,
+                (*act, human_action),
             ),
         },
     })

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::classic_required_contexts;
 use super::rollup::{check_name, contexts, head_rollup};
+use super::{classic_required_contexts, ruleset_required_contexts};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
 
@@ -222,10 +222,14 @@ fn read_delivery(
     }))
 }
 
-fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
+fn base_green(pull: &Value, required: BTreeSet<String>) -> bool {
     let Some(checks) = contexts(&pull["baseRef"]["target"]) else {
         return false;
     };
+    checks_green(checks, &base_required(checks, required))
+}
+
+fn base_required(checks: &[Value], mut required: BTreeSet<String>) -> BTreeSet<String> {
     for check in checks {
         if check["isRequired"] == true
             && let Some(name) = check_name(check)
@@ -233,6 +237,10 @@ fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
             required.insert(name.to_owned());
         }
     }
+    required
+}
+
+fn checks_green(checks: &[Value], required: &BTreeSet<String>) -> bool {
     if required.is_empty() {
         return !checks.is_empty()
             && checks
@@ -248,6 +256,51 @@ fn base_green(pull: &Value, mut required: BTreeSet<String>) -> bool {
             .is_some_and(|check| classify_rollup_context(check) == Some(CheckState::Passed))
             && matching.all(|check| classify_rollup_context(check) == Some(CheckState::Passed))
     })
+}
+
+pub(super) fn read_base_branch_green(
+    env: &Env,
+    repo: &Path,
+    branch: &str,
+    deadline: Instant,
+) -> Result<Option<bool>, OrbitError> {
+    let answer = query(
+        env,
+        repo,
+        deadline,
+        github_cli::base_check_rollup_request(branch),
+    )?;
+    let base = &answer["data"]["repository"]["ref"];
+    let Some(checks) = contexts(&base["target"]) else {
+        return Ok(None);
+    };
+    let mut required = BTreeSet::new();
+    match base.get("branchProtectionRule") {
+        Some(Value::Null) => {}
+        Some(rule) => {
+            let Some(classic) = rule.get("requiredStatusChecks").and_then(Value::as_array) else {
+                return Ok(None);
+            };
+            for check in classic {
+                let Some(name) = check.get("context").and_then(Value::as_str) else {
+                    return Ok(None);
+                };
+                required.insert(name.to_owned());
+            }
+        }
+        None => return Ok(None),
+    }
+    let rules = query(
+        env,
+        repo,
+        deadline,
+        github_cli::branch_protection_rules_request(branch),
+    )?;
+    let Some(configured) = ruleset_required_contexts(&rules) else {
+        return Ok(None);
+    };
+    required.extend(configured);
+    Ok(Some(required.is_empty() || checks_green(checks, &required)))
 }
 
 fn head_push_time(

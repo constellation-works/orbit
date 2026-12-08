@@ -29,6 +29,7 @@ use crate::OrbitRuntime;
 use crate::app::task;
 use crate::app::task::RetainedCandidate;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::final_recovery::wait::RecoveryWaitMaintenance;
 use crate::app::task::final_recovery::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
 };
@@ -149,6 +150,9 @@ pub(crate) fn run_blocked_task_recovery_tick_with(
     // backstop itself stands down for an empty pool. It stands down
     // itself off the coordination owner and in a claimed worker.
     if rt.stored().task().writer().is_ok() {
+        if let Err(error) = rt.expire_recovery_waits(now) {
+            tracing::warn!(%error, "could not expire final-recovery waits");
+        }
         match recheck_blocked_tasks(rt) {
             Ok(settled) => tick.rechecked = settled,
             Err(error) => tracing::warn!(
@@ -408,10 +412,12 @@ pub(crate) fn apply_blocked_task_recovery(
             diagnosis,
             human_action,
             summary,
+            act,
         } => FinalRecoveryDecision::Escalate {
             diagnosis,
             human_action: with_line(&human_action, &episode_candidate(rt, input).summary()),
             summary,
+            act,
         },
         decision => decision,
     };
@@ -462,6 +468,7 @@ fn refuse_unpreservable_backstop_requeue(
         ),
     };
     FinalRecoveryDecision::Escalate {
+        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "backstop {kind} refused: publishing run {publisher} published a candidate \
              the blocked-task recovery run {recovery_run_id} cannot preserve ({detail}); \
@@ -717,6 +724,7 @@ fn without_resume(
         None => "Requeue the task once the diagnosis is addressed.".to_string(),
     };
     FinalRecoveryDecision::Escalate {
+        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "final recovery proposed resuming from `{step}`, which the blocked-task backstop \
              never does: {}",

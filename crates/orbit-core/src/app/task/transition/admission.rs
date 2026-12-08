@@ -84,6 +84,9 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     if honour_schedule && let Some(hold) = task::schedule_hold(rt, &task)? {
         return Err(hold.refusal(id));
     }
+    if let Some(wait) = task::recovery_wait(rt, &task)? {
+        return Err(OrbitError::InvalidInput(wait.detail()));
+    }
     if workflow_admissible_statuses().contains(&task.status) {
         return Ok(task);
     }

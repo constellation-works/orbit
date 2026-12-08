@@ -398,8 +398,8 @@ fn derive_task_attention_items(
         let held = dependencies.is_some() && metadata.tags.iter().any(|tag| tag == NO_DRAIN_TAG);
         let candidate_kind = match metadata.status {
             TaskStatus::Proposed => vec![K::PilotWarning, K::PilotHold],
-            TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady],
-            TaskStatus::Backlog => vec![K::PilotHold],
+            TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady, K::FinalRecoveryWait],
+            TaskStatus::Backlog => vec![K::PilotHold, K::FinalRecoveryWait],
             TaskStatus::Blocked => vec![K::Blocked],
             TaskStatus::Review => vec![K::ReviewWaiting],
             _ => vec![],
@@ -411,13 +411,14 @@ fn derive_task_attention_items(
             .into_iter()
             .filter(|kind| {
                 filter.selected(*kind)
-                    || (wants_decisions && !matches!(kind, K::PilotWarning | K::HeldReady))
+                    || (wants_decisions
+                        && !matches!(kind, K::PilotWarning | K::HeldReady | K::FinalRecoveryWait))
             })
             .collect::<Vec<_>>();
         let needs_decisions = wants_decisions
             || selected
                 .iter()
-                .any(|kind| !matches!(kind, K::PilotWarning | K::HeldReady));
+                .any(|kind| !matches!(kind, K::PilotWarning | K::HeldReady | K::FinalRecoveryWait));
         let HydratedTaskSubject {
             task,
             comments,
@@ -492,6 +493,7 @@ fn derive_task_attention_items(
                         }),
                     )
                 }
+                (K::FinalRecoveryWait, _) => final_recovery_wait_item(&subject, &history),
                 _ => subject::derive_subject_kind(
                     &subject, kind, &comments, &history, request, tasks,
                 ),
@@ -547,6 +549,27 @@ fn derive_task_attention_items(
     );
 }
 
+fn final_recovery_wait_item(
+    subject: &Subject<'_>,
+    history: &[TaskHistoryEntry],
+) -> Result<Option<orbit_types::tool::AttentionItem>, OrbitError> {
+    let Some(wait) = task::recovery_wait_in(subject.runtime, subject.task, history, subject.now)?
+    else {
+        return Ok(None);
+    };
+    let detail = json!({"after": wait.after, "reason": wait.reason, "expires_at": wait.expires_at});
+    let item = subject.item(
+        AttentionKind::FinalRecoveryWait,
+        wait.since,
+        &wait.detail(),
+        detail.clone(),
+        subject.show_next(),
+    );
+    Ok(Some(item::finalize_attention_item(
+        item, detail, None, subject, false,
+    )))
+}
+
 fn hydrate_task_subject(
     context: &AttentionSourceContext<'_>,
     metadata: &Task,
@@ -587,7 +610,10 @@ fn hydrate_task_subject(
     } else {
         Vec::new()
     };
-    let history = if needs_decisions || selected.contains(&AttentionKind::HeldReady) {
+    let history = if needs_decisions
+        || selected.contains(&AttentionKind::HeldReady)
+        || selected.contains(&AttentionKind::FinalRecoveryWait)
+    {
         row_history
     } else {
         Vec::new()

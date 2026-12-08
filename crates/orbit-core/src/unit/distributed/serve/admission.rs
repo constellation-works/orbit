@@ -100,6 +100,10 @@ pub(crate) fn admit_pull_request(
             *history_cache.borrow_mut() = Some(history.clone());
             Ok(history)
         };
+        if let Some(wait) = task::recovery_wait_in(rt, task, &load_history()?, now)? {
+            admission_holds.insert(task.id.clone(), wait.detail());
+            continue;
+        }
         // A task scheduled ahead is claimed by no follower until its
         // time; the first request after it may take it.
         if let Some(hold) = crate::app::task::schedule_hold_in(task, now, &load_history)? {
@@ -269,6 +273,9 @@ pub(crate) fn admit_pull_request(
             // to a human crew since the backlog read.
             if let Some(hold) = human_crew_pull_hold(rt, task) {
                 return Ok(Some(hold));
+            }
+            if let Some(wait) = task::recovery_wait_in(rt, task, history, chrono::Utc::now())? {
+                return Ok(Some(wait.detail()));
             }
             // Re-read under the section: a `not_before` set after the
             // backlog read above still holds the candidate.

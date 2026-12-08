@@ -7,6 +7,7 @@
 //! module, so a decision means the same thing whichever path produced it.
 
 mod apply;
+mod base_check;
 mod mechanical;
 mod persist;
 mod plan;
@@ -16,6 +17,7 @@ mod request;
 mod requeue_count;
 mod revision;
 mod verify;
+pub(super) mod wait;
 
 pub use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 pub(crate) use apply::FINAL_RECOVERY_COMPLETED_EVENT;

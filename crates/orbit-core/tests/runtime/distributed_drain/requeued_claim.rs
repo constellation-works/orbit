@@ -108,6 +108,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         base_ref: Some("main".into()),
         admitted_at: Utc::now(),
         decision: Some(FinalRecoveryDecision::Escalate {
+            act: None,
             diagnosis: "review budget exhausted".into(),
             human_action: "Authorize a review reset".into(),
             summary: None,

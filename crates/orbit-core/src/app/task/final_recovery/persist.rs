@@ -4,11 +4,11 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    DecisionAction, DecisionBinding, DecisionGate, DecisionRequest, FINAL_RECOVERY_DECIDED_EVENT,
-    Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
+    DecisionAction, DecisionBinding, DecisionGate, DecisionRequest, DecisionRiskTier,
+    FINAL_RECOVERY_DECIDED_EVENT, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{
-    FaultAttribution, FinalRecoveryDecision, TRANSIENT_INFRA_BLOCKED_EVENT,
+    FaultAttribution, FinalRecoveryAct, FinalRecoveryDecision, TRANSIENT_INFRA_BLOCKED_EVENT,
 };
 
 use super::plan::{Plan, RaisedDecision};
@@ -135,7 +135,7 @@ pub(super) fn write_plan(
 }
 
 /// Prepare the request final recovery raises regardless of digest settings.
-fn prepare_decision_request(
+pub(super) fn prepare_decision_request(
     rt: &OrbitRuntime,
     task: &Task,
     raise: &RaisedDecision,
@@ -176,6 +176,14 @@ fn prepare_decision_request(
     .with_category(&rt.workspace_id()?);
     if let Some(action) = &raise.human_action {
         request = request.with_human_action(action.clone());
+    }
+    request.wait_history.clone_from(&raise.wait_history);
+    if let Some(act) = raise.act {
+        request.act = Some(act);
+        request.risk_tier = match act {
+            FinalRecoveryAct::Reversible => DecisionRiskTier::Reversible,
+            FinalRecoveryAct::Authority => DecisionRiskTier::Authority,
+        };
     }
     Ok(request)
 }

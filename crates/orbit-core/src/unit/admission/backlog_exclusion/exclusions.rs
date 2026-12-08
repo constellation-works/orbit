@@ -204,6 +204,24 @@ fn scheduled_hold_exclusion(task: &Task, detail: String) -> BacklogTaskExclusion
     }
 }
 
+pub(super) fn recovery_wait_exclusion(
+    task: &Task,
+    hold: Result<Option<task::RecoveryWait>, orbit_common::OrbitError>,
+) -> Option<BacklogTaskExclusion> {
+    let detail = match hold {
+        Ok(Some(wait)) => wait.detail(),
+        Ok(None) => return None,
+        Err(error) => format!("Could not read the final-recovery hold. {error}"),
+    };
+    Some(BacklogTaskExclusion {
+        id: task.id.clone(),
+        reason: BacklogTaskExclusionReason::FinalRecoveryWait,
+        conflicts: Vec::new(),
+        crew: None,
+        detail: Some(detail),
+    })
+}
+
 /// The exclusion for an inherited-only `epic` root.
 ///
 /// Shared by automatic backlog selection and the explicit ship override so both

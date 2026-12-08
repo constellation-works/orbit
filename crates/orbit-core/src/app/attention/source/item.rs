@@ -64,7 +64,7 @@ pub(in super::super) fn finalize_attention_item(
             S::Low
         }
         // It lifts by itself at the reset; it rises with age like the rest.
-        AttentionKind::ProviderLimitWait => S::Low,
+        AttentionKind::ProviderLimitWait | AttentionKind::FinalRecoveryWait => S::Low,
         _ => S::Medium,
     };
     // A stated hold never rises: `held_ready` with a record stays low.
@@ -87,6 +87,13 @@ pub(in super::super) fn finalize_attention_item(
     };
     if let Some(request) = request {
         item.refs["decision_id"] = json!(request.id);
+        if !request.wait_history.is_empty() {
+            item.detail["wait_history"] = json!(request.wait_history);
+        }
+        if let Some(act) = request.act {
+            item.detail["act"] = json!(act);
+            state["act"] = json!(act);
+        }
         item.expires_at = Some(request.expires_at);
         state["decision_id"] = json!(request.id);
         let mut answers = subject::decision_answers(subject, request);

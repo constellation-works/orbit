@@ -463,6 +463,7 @@ fn conclude_infrastructure(attempt: &Attempt<'_, '_>) -> Option<types::FinalReco
     };
     let class = infra_failure.filter(|_| !attempt.claimed())?;
     let decision = FinalRecoveryDecision::Escalate {
+        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "step `{}` failed on transient infrastructure ({}): {}; the candidate was not \
              judged. Original error: {}",
@@ -519,6 +520,7 @@ fn conclude_rate_limit(attempt: &Attempt<'_, '_>) -> Option<types::FinalRecovery
     }
     let step = attempt.step;
     let decision = FinalRecoveryDecision::Requeue {
+        after: None,
         reason: format!(
             "provider-rate-limit: GitHub rate-limited a read of step `{}` before the \
              automation account's quota reset; requeue the unchanged publication, whose \
@@ -609,6 +611,7 @@ fn conclude_completion_observation(
             // admits a fresh run under current policy; no old gate is reused.
             let application = attempt.application(
                 FinalRecoveryDecision::Requeue {
+                    after: None,
                     reason: format!(
                         "policy-changed: {reason}; transient completion observation requires current-policy source repair"
                     ),
@@ -631,6 +634,7 @@ fn conclude_completion_observation(
             // candidate change and it does not ask for a manual inspect.
             let application = attempt.application(
                 FinalRecoveryDecision::Requeue {
+                    after: None,
                     reason: format!(
                         "stopped-run: {reason}; requeue the unchanged publication under current policy"
                     ),
@@ -666,6 +670,7 @@ fn conclude_completion_observation(
     // the run held, not failed, when the host applied the park.
     let application = attempt.application(
         FinalRecoveryDecision::Escalate {
+            act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
             diagnosis: format!("unchanged completion reuse refused: candidate-changed: {refusal}; original error: {error_message}"),
             human_action: "Inspect the publication and admit current-policy source repair when its evidence or inputs changed.".into(), summary: None,
         },
@@ -698,12 +703,26 @@ fn provider_input(
         &attempt.worktree,
         attempt.error_message,
     ) {
+        Ok(input::FinalRecoveryInput::BaseRed(reason)) => {
+            let fault = FaultAttribution::new(RecoveryFault::External, &reason);
+            let application = attempt.application(
+                FinalRecoveryDecision::Requeue {
+                    reason,
+                    after: Some(orbit_types::workflow::FinalRecoveryAfter::BaseGreen),
+                },
+                fault,
+            );
+            Err(attempt.conclude(&application))
+        }
         Ok(input::FinalRecoveryInput::Wait(reason)) => {
             // Completion spent its watch budget. Preserve the publication and
             // use the existing bounded requeue, rather than starting another
             // watch or asking an agent to diagnose unconcluded checks.
             let application = attempt.application(
-                FinalRecoveryDecision::Requeue { reason },
+                FinalRecoveryDecision::Requeue {
+                    reason,
+                    after: None,
+                },
                 FaultAttribution::unknown(format!(
                     "run {} step `{}` spent its watch budget before the required checks \
                      concluded",
@@ -761,6 +780,7 @@ fn provider_answer(attempt: &Attempt<'_, '_>, input: Result<Value, String>) -> P
             append_original_failure(&mut diagnosis, step, error_message);
             ProviderAnswer {
                 decision: FinalRecoveryDecision::Escalate {
+                    act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
                     diagnosis,
                     human_action:
                         "Inspect the failed run and its final-recovery invocation, then move \
@@ -856,6 +876,7 @@ fn admit_provider_answer(
         let mut diagnosis = error;
         append_original_failure(&mut diagnosis, attempt.step, attempt.error_message);
         decision = FinalRecoveryDecision::Escalate {
+            act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
             diagnosis,
             human_action: "Inspect the refused repair evidence and its candidate before resuming \
                            the run."
@@ -896,6 +917,7 @@ fn refused_repair_escalation(
         Err(error) => format!("; failed to capture uncommitted diff: {error}"),
     };
     FinalRecoveryDecision::Escalate {
+        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
         diagnosis: format!(
             "{refusal}{saved_diff}; original error before recovery: {}",
             attempt.error_message

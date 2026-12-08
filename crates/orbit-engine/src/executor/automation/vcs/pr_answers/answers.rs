@@ -459,6 +459,9 @@ pub(in crate::executor::automation::vcs) struct RequiredChecks {
     /// [ORB-16185] Required check runs no workflow produced, with the check
     /// run and app identities this same head-bound observation reported.
     pub(in crate::executor::automation::vcs) check_runs: Vec<RequiredCheckRun>,
+    /// Current base-tip failures, when the caller requested that rollup.
+    pub(in crate::executor::automation::vcs) base_failures: Option<Vec<StatusCheck>>,
+    pub(in crate::executor::automation::vcs) base_sha: Option<String>,
     /// Names of checks with a failed run on this head, superseded runs
     /// included. `None` when the answer carried no complete history, which
     /// can never show that a check did not fail.
@@ -504,6 +507,8 @@ impl RequiredChecks {
                 reported_head_sha: reported(pull_request.get("headRefOid")),
                 checks: Vec::new(),
                 check_runs: Vec::new(),
+                base_failures: None,
+                base_sha: None,
                 failed_history: None,
             });
         };
@@ -553,6 +558,8 @@ impl RequiredChecks {
             reported_head_sha: reported(pull_request.get("headRefOid")),
             checks,
             check_runs,
+            base_failures: base_failures(pull_request),
+            base_sha: reported(pull_request.pointer("/baseRef/target/oid")),
             failed_history: failed_check_history(commit),
         })
     }
@@ -711,6 +718,43 @@ pub(in crate::executor::automation::vcs) fn read_required_checks_observed<
         }),
     );
     RequiredChecks::observe_response(response, observation)
+}
+
+/// Read candidate and current base in one provider observation so the two
+/// cannot describe different pull requests or a cached previous base.
+pub(in crate::executor::automation::vcs) fn read_required_checks_with_base<
+    H: HostEnvironment + ?Sized,
+>(
+    host: &H,
+    workspace_path: &Path,
+    pr: &str,
+) -> Result<RequiredChecks, OrbitError> {
+    let response = host.run_private_vcs_operation(
+        operations::PR_REQUIRED_CHECKS,
+        json!({"pr": pr, "workspace_path": workspace_path, "include_base": true}),
+    )?;
+    RequiredChecks::from_response(&response)
+}
+
+fn base_failures(pull: &Value) -> Option<Vec<StatusCheck>> {
+    let rollup = pull.pointer("/baseRef/target/statusCheckRollup")?;
+    if rollup.is_null() {
+        return Some(Vec::new());
+    }
+    let contexts = rollup.get("contexts")?;
+    if contexts.pointer("/pageInfo/hasNextPage") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let mut failures = Vec::new();
+    for node in contexts.get("nodes")?.as_array()? {
+        let mut check = StatusCheck::parse(node);
+        check.name.as_ref()?;
+        if check.state? == CheckState::Failed {
+            check.workflow_name = reported(node.pointer("/checkSuite/workflowRun/workflow/name"));
+            failures.push(check);
+        }
+    }
+    Some(failures)
 }
 
 /// The names of every failed check run on the head commit, superseded runs

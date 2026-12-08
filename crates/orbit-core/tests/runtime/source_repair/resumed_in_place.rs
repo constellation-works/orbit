@@ -267,6 +267,7 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
             "not applied" => receipt.outcome = None,
             "requeue" => {
                 receipt.decision = Some(FinalRecoveryDecision::Requeue {
+                    after: None,
                     reason: "retry".into(),
                 });
                 receipt.outcome = Some(FinalRecoveryCheckpointOutcome::Settled {

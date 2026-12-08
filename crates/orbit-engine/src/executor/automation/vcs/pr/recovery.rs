@@ -1,19 +1,25 @@
 //! Fresh required-check evidence for job-level completion recovery.
 
+use orbit_types::workflow::{MAX_DECISION_TEXT_CHARS, PrAutoFixBaseRed};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, head_check_evidence,
 };
-use crate::executor::automation::vcs::pr_answers::answers::{CheckState, read_required_checks};
+use crate::executor::automation::vcs::pr_answers::answers::{
+    CheckState, RequiredChecks, read_required_checks, read_required_checks_with_base,
+};
 
 /// Whether current checks authorize a complete recovery diagnosis.
 pub(crate) enum CompletionRecoveryChecks {
     Ready(Value),
     /// Re-observe in a later run without dispatching a repair agent.
     Wait(String),
+    /// A required check failed on the pull request and on the current base tip.
+    BaseRed(String),
 }
 
 /// Observe every required failure on the current head, independently of the
@@ -36,9 +42,18 @@ pub(crate) fn completion_recovery_checks<
         })
         .ok_or("completion recovery has no pull request identity")?;
     let pr = pr.as_str();
-    let required = read_required_checks(host, workspace, pr).map_err(|e| e.to_string())?;
+    let required =
+        read_required_checks_with_base(host, workspace, pr).map_err(|e| e.to_string())?;
     if required.reported_head_sha.as_deref() != Some(required.head_sha.as_str()) {
         return Err("completion recovery required checks do not identify the current head".into());
+    }
+    let inherited = inherited_failures(host, task_id, &required);
+    if !inherited.is_empty() {
+        let names = inherited.into_iter().collect::<Vec<_>>().join(", ");
+        let reason = format!("Required checks failed on both the candidate and the base: {names}.");
+        return Ok(CompletionRecoveryChecks::BaseRed(
+            reason.chars().take(MAX_DECISION_TEXT_CHARS).collect(),
+        ));
     }
     if required
         .checks
@@ -102,4 +117,59 @@ pub(crate) fn completion_recovery_checks<
     Ok(CompletionRecoveryChecks::Ready(
         json!({"head_sha":required.head_sha,"failed_checks":failures}),
     ))
+}
+
+/// Prefer the current rollup. If GitHub could not supply the base rollup,
+/// retain the auto-fix hold only when its recorded base and candidate are
+/// still current and its check is still failing on the candidate.
+fn inherited_failures<'a>(
+    host: &(impl RunLifecycle + ?Sized),
+    task_id: &str,
+    required: &'a RequiredChecks,
+) -> BTreeSet<&'a str> {
+    let failed = required
+        .checks
+        .iter()
+        .filter(|check| check.state == Some(CheckState::Failed));
+    if let Some(base_failures) = &required.base_failures {
+        return failed
+            .filter(|check| {
+                base_failures.iter().any(|base| {
+                    base.name == check.name && base.workflow_name == check.workflow_name
+                })
+            })
+            .filter_map(|check| check.name.as_deref())
+            .collect();
+    }
+    let Some(base_sha) = &required.base_sha else {
+        return BTreeSet::new();
+    };
+    let Ok(history) = host.get_task_history(task_id) else {
+        return BTreeSet::new();
+    };
+    let record = history
+        .iter()
+        .rev()
+        .filter_map(PrAutoFixBaseRed::from_entry)
+        .find(|record| {
+            record.failed_head == required.head_sha
+                && record.landed_base.as_ref() == Some(base_sha)
+                && record.path.as_deref() == Some("known_red_base")
+        });
+    let Some(record) = record else {
+        return BTreeSet::new();
+    };
+    let checks = record.failing_check_names();
+    failed
+        .filter_map(|check| check.name.as_deref())
+        .filter(|name| {
+            checks.contains(name)
+                && required
+                    .checks
+                    .iter()
+                    .filter(|check| check.name.as_deref() == Some(*name))
+                    .count()
+                    == 1
+        })
+        .collect()
 }

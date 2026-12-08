@@ -36,6 +36,66 @@ pub const MAX_FAULT_EVIDENCE_CHARS: usize = 500;
 /// The key a decision object carries [`FaultAttribution::judged_by`] under.
 pub const FAULT_JUDGED_BY_FIELD: &str = "fault_judged_by";
 
+/// Who can perform the act a final-recovery escalation asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinalRecoveryAct {
+    /// An Orbit operation covered by a workspace seat's rights.
+    Reversible,
+    /// An act outside Orbit, reserved to the operator.
+    Authority,
+}
+
+/// A condition that must clear before a final-recovery requeue is admitted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum FinalRecoveryAfter {
+    /// The named `blocked_by` dependency reaches done.
+    Task(String),
+    /// Required checks on the base branch pass.
+    BaseGreen,
+    /// The named provider's hold ends.
+    Provider(String),
+}
+
+impl TryFrom<String> for FinalRecoveryAfter {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value == "base_green" {
+            return Ok(Self::BaseGreen);
+        }
+        if let Some((kind, name)) = value.split_once(": ")
+            && !name.is_empty()
+            && name.len() <= 256
+            && !name.chars().any(char::is_whitespace)
+        {
+            match kind {
+                "task" => return Ok(Self::Task(name.to_owned())),
+                "provider" => return Ok(Self::Provider(name.to_owned())),
+                _ => {}
+            }
+        }
+        Err("expected `base_green`, `task: <id>` or `provider: <name>`")
+    }
+}
+
+impl std::fmt::Display for FinalRecoveryAfter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Task(id) => write!(f, "task: {id}"),
+            Self::BaseGreen => f.write_str("base_green"),
+            Self::Provider(name) => write!(f, "provider: {name}"),
+        }
+    }
+}
+
+impl From<FinalRecoveryAfter> for String {
+    fn from(after: FinalRecoveryAfter) -> Self {
+        after.to_string()
+    }
+}
+
 /// One final-recovery decision, tagged by `decision`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
@@ -52,14 +112,20 @@ pub enum FinalRecoveryDecision {
     /// The task is obsolete or superseded.
     Archive { reason: String },
     /// A verified change makes a fresh attempt worthwhile.
-    Requeue { reason: String },
-    /// Only a human action outside Orbit unblocks the task. The applier
+    Requeue {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<FinalRecoveryAfter>,
+    },
+    /// An act unblocks the task. The applier
     /// blocks it and opens a decision request carrying `summary`, the exact
     /// `human_action` and one "Done — requeue" answer (only a `dismiss`
     /// answer when the run ends held on a completion observation).
     Escalate {
         diagnosis: String,
         human_action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<FinalRecoveryAct>,
         /// One or two plain sentences for the card; the diagnosis's opening
         /// stands in when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,6 +160,8 @@ pub enum FinalRecoveryDecision {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         friction_body: Option<String>,
         human_action: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        act: Option<FinalRecoveryAct>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         summary: Option<String>,
     },
@@ -272,6 +340,7 @@ impl FinalRecoveryDecision {
                            task by hand."
                 .to_string(),
             summary: None,
+            act: Some(FinalRecoveryAct::Reversible),
         }
     }
 
@@ -371,7 +440,7 @@ impl FinalRecoveryDecision {
             Self::Reject { reason, evidence } => {
                 vec![("reason", reason), ("evidence", evidence)]
             }
-            Self::Archive { reason } | Self::Requeue { reason } => vec![("reason", reason)],
+            Self::Archive { reason } | Self::Requeue { reason, .. } => vec![("reason", reason)],
             Self::Escalate {
                 diagnosis,
                 human_action,
