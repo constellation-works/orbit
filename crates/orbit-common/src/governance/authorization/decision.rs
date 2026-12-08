@@ -33,6 +33,10 @@ impl AuthorizationDenial {
     /// [`CapabilityResolution::DashboardSession`];
     /// advising it there would send an operator in a circle.
     ///
+    /// Under [`CapabilityResolution::ProcessEnvelope`] the remedy also depends on
+    /// the caller: an agent envelope outranks the override, so an agent is told
+    /// the action is the operator's rather than handed a variable it cannot use.
+    ///
     /// A session that arrived over SSH gets the same session-only remedy as a
     /// local one, and it is reachable: the destination honors the authority in
     /// the argv the caller's federated server composed, so serving the
@@ -52,6 +56,16 @@ impl AuthorizationDenial {
                 .to_string();
         }
         match self.resolution {
+            CapabilityResolution::ProcessEnvelope
+                if self.provenance == CallerProvenance::AgentEnvelope =>
+            {
+                format!(
+                    "This process declares an agent or a managed run, so it holds agent \
+                     authority only and {OPERATOR_OVERRIDE_ENV} is deliberately ignored. \
+                     Operator actions belong to a person: leave it to the operator, who runs \
+                     it from their own shell."
+                )
+            }
             CapabilityResolution::ProcessEnvelope => format!(
                 "If this is a deliberate operator action, re-run it with {OPERATOR_OVERRIDE_ENV}=1 \
                  set — the override is recorded in the audit trail."

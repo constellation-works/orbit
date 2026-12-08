@@ -1063,7 +1063,8 @@ Identify the failed step from `orbit run show`, then act:
   `review_budget_exhausted` lineage, the task comment's `human_action` names the
   owner host and the exact
   `ORBIT_OPERATOR=1 orbit --root <owner-global> --workspace <owner-workspace> task requeue <task-id> --reason ...`
-  command. Run it as written, from any working directory. `--root` is the
+  command. The operator runs it as written, from their own shell in any working
+  directory; Orbit ignores `ORBIT_OPERATOR` inside an agent or managed run. `--root` is the
   owner's Orbit data directory and `--workspace` is the registered workspace id;
   `--root` alone does not select a checkout. Run it on the owner, not on a
   replica: a replica does not hold the task, and it refuses control-plane

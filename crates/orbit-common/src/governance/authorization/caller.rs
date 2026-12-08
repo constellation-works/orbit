@@ -160,9 +160,12 @@ impl CallerCapabilities {
     ///    context already carries an authorization decision made by a trusted
     ///    seam; re-deriving it from ambient process state would be strictly
     ///    worse information.
-    /// 2. **Operator override.** Explicit, loud, audited.
-    /// 3. **Agent envelope.** An agent gets [`McpCapability::Agent`] and
-    ///    nothing more, whether or not it happens to have a terminal.
+    /// 2. **Agent envelope.** An agent gets [`McpCapability::Agent`] and
+    ///    nothing more, whether or not it happens to have a terminal or sets
+    ///    [`super::env::OPERATOR_OVERRIDE_ENV`]. The override is a person's
+    ///    deliberate act; a managed run or declared agent cannot raise itself
+    ///    to operator with it.
+    /// 3. **Operator override.** Explicit, loud, audited.
     /// 4. **Interactive terminal.** A person at a TTY is the one caller Orbit
     ///    can positively identify as an operator without a credential.
     /// 5. **Local CLI.** An unmanaged invocation is identified but gets no
@@ -217,16 +220,16 @@ impl CallerCapabilities {
                 CallerProvenance::Session,
             );
         }
-        if envelope.operator_override {
-            return (
-                BTreeSet::from([McpCapability::Operator]),
-                CallerProvenance::OperatorOverride,
-            );
-        }
         if envelope.agent_declared {
             return (
                 BTreeSet::from([McpCapability::Agent]),
                 CallerProvenance::AgentEnvelope,
+            );
+        }
+        if envelope.operator_override {
+            return (
+                BTreeSet::from([McpCapability::Operator]),
+                CallerProvenance::OperatorOverride,
             );
         }
         if envelope.interactive_terminal {

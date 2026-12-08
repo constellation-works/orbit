@@ -243,8 +243,8 @@ pub fn lookup_admission_receipt(
                 return Err(OrbitError::CapabilityRefused(
                     "cross-attempt receipt inspection requires operator capability; a worker \
                          session reads its own receipt namespace. Omit `machine_id` to read it, \
-                         or re-run as an operator (`ORBIT_OPERATOR=1` from a shell, or a session \
-                         served by `orbit mcp serve --operator`)"
+                         or leave it to an operator (their own shell, or a session served by \
+                         `orbit mcp serve --operator`)"
                         .into(),
                 ));
             }
