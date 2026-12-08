@@ -66,7 +66,7 @@ ticks stop while `orbit clock status` can still report the clock as enabled.
 |---|---|---|
 | `worktree-gc` | Enabled | Removes worktrees left by settled tasks. Start here. |
 | `task-pilot` | Enabled | Pilots eligible new tasks. |
-| `store-gc` | Disabled | Daily audit and run-state retention. |
+| `store-gc` | Disabled | Daily audit, run-state and applied journal retention; the journal window is fixed at 14 days. |
 | `ci-failure-sweep` | Disabled | Files failing CI runs as proposed repair tasks. |
 | `dependabot-alert-sweep` | Disabled | Files dependency alerts as tasks. |
 | `resident-cycle` | Disabled | Runs a cycle for each resident that is due. |

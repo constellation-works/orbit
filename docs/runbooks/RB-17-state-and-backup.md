@@ -128,8 +128,9 @@ applied rows of the task commit journal (`task_commit_journal`) older than
 14 days, for this workspace and unregistered ids. Recovery
 replays only prepared and committed rows, so those, aborted rows and each task's newest
 applied row stay. The journal grows fastest, at about 600 rows of about 80 KB a day, which
-is why its window is shorter than the others; the `store_gc` routine does not run it. The
-seeded `store_gc` routine is disabled by default,
+is why its window is shorter than the others; the daily `store_gc` routine applies this
+sweep with its fixed 14-day window when enabled. The seeded `store_gc` routine is
+disabled by default,
 so cleanup happens only after an operator applies a GC command or enables that routine.
 `orbit doctor` warns when the store file exceeds 1 GiB and that routine is not
 enabled. Freed pages stay in the file until `VACUUM`.
