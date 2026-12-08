@@ -16,7 +16,7 @@ related_artifacts: [ORB-33794]
 
 # GitHub App Auth — Design
 
-The operator approved this design on 2026-12-07. [ORB-33862] built slice 1; the App mode remains to be built. It specifies the two
+The operator approved this design on 2026-12-07. [ORB-33862] built slice 1 except its single request builder (§8); the App mode remains to be built. It specifies the two
 auth modes, the one place
 a GitHub credential enters a child process, how an installation token is minted and shared, what
 fails and how it is reported, and what changes for the operator. File and line references are to
@@ -79,6 +79,10 @@ credential from one provider, and from nowhere else:
 1. **One request builder for `gh`.** `gh_exec_request` builds every `gh` request with a cleared
    environment: the baseline, the `gh` allowlist that two lanes already use, and what the provider
    adds. The three inheriting lanes move to it. `orbit_exec::run_process` stays the spawn.
+   *Status:* both builders compose their cleared environment through `gh_environment`, shipped in
+   [ORB-33862]. The single builder is not done: delivery's `gh` requests (`build_vcs_request` in
+   `crates/orbit-engine/src/executor/automation/vcs/operations/process.rs`) construct their own
+   `ExecRequest` and do not pass through `gh_exec_request`.
 2. **`gh` mode.** The provider adds nothing. The allowlist passes the operator's `GH_TOKEN`,
    `GITHUB_TOKEN`, `GH_HOST` and `GH_CONFIG_DIR` through, as the engine lanes do today.
 3. **`app` mode.** The provider sets `GH_TOKEN` to the installation token and `GH_HOST` to
@@ -378,10 +382,13 @@ and no agent performs them:
 
 Each lands and is seen working before the next is filed.
 
-1. **One request builder, typed failures, `doctor` probes.** Done in [ORB-33862]; no new mode. It gives every `gh`
-   lane the cleared environment, adds the `credential` and `permission` classes, and adds the
-   `github-auth` row with per-permission probes. This alone names today's missing Checks
-   permission.
+1. **Shared `gh` environment, typed failures, `doctor` probes.** Done in [ORB-33862]; no new mode.
+   Shipped: both `gh` request builders compose their environment through `gh_environment` (the
+   cleared baseline, the `gh` allowlist and the active provider's variables), so provider variables
+   reach both; the `credential` and `permission` classes; and the `github-auth` row with
+   per-permission probes. This alone names today's missing Checks permission.
+   Not shipped: the single request builder of §2 item 1. `gh_exec_request` and delivery's
+   `build_vcs_request` are still two builders.
 2. **The token.** Config keys, minting, the token store, refresh, the redaction fix, the `app`
    provider for `gh` children, `doctor`'s App checks.
 3. **`git`.** The per-command credential and URL configuration for every network runner, and

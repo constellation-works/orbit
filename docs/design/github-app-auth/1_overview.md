@@ -27,7 +27,7 @@ mechanisms are in [2_design.md](./2_design.md), the decisions in
 [references/call-sites.md](./references/call-sites.md).
 
 **Status.** The operator asked for this design and approved it on 2026-12-07 ([ORB-33794]).
-Slice 1 (one request builder, typed failures, the `doctor` row) was built by [ORB-33862]. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
+Slice 1 was built by [ORB-33862]: the shared `gh` environment (`gh_environment`, which every `gh` child runs under), the typed `credential` and `permission` failures, and the `doctor` `github-auth` row. It did not build the single request builder. `gh_exec_request` and delivery's `build_vcs_request` remain two builders, and both compose their environment through `gh_environment`. Slice 1 status was checked at `6f993f13b7`; other code facts were read at `397e90c18d` (agent-main, 2026-12-07);
 GitHub facts were read from docs.github.com on the same day.
 
 ## 1. Motivation
@@ -78,13 +78,13 @@ learns its account from `gh api user`, a call an installation token cannot make.
 | Concern | File | Task |
 |---------|------|------|
 | Modes, config keys, scope and precedence | [2_design.md §1](./2_design.md#1-modes-and-configuration) | [ORB-33794] |
-| One credential provider for `gh` and `git` | [2_design.md §2](./2_design.md#2-one-credential-provider) | [ORB-33862] (slice 1 done); `git` route planned |
+| One credential provider for `gh` and `git` | [2_design.md §2](./2_design.md#2-one-credential-provider) | [ORB-33862]: shared `gh` environment done; single request builder, `git` route and `app` mode planned |
 | Minting, the token store, refresh and clock skew | [2_design.md §3](./2_design.md#3-the-installation-token) | [ORB-33794] |
 | Failure modes and how a missing permission is reported | [2_design.md §4](./2_design.md#4-failures) | [ORB-33862] (slice 1 done) |
 | Attribution, review independence and merge authority | [2_design.md §5](./2_design.md#5-attribution) | [ORB-33794] |
 | Required App permissions | [2_design.md §6](./2_design.md#6-required-permissions) | [ORB-33794] |
 | Migration, doctor, docs and the operator's own steps | [2_design.md §7](./2_design.md#7-migration) | [ORB-33794] |
-| Delivery slices | [2_design.md §8](./2_design.md#8-slices) | [ORB-33862] (slice 1 done); later slices planned |
+| Delivery slices | [2_design.md §8](./2_design.md#8-slices) | [ORB-33862] (slice 1 done except the single request builder); later slices planned |
 | Every call site and its route | [references/call-sites.md](./references/call-sites.md) | [ORB-33794] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | [ORB-33794] |
 
