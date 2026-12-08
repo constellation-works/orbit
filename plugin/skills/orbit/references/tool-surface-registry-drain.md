@@ -139,7 +139,7 @@ model unknown.
     `full` forces a full assessment.
   - A task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused
     with `task_pilot_no_diff_task` unless the operator sets `force`.
-- `orbit.task.recover` action `resume_delivery` (`orbit.task.resume_delivery`)
+- `orbit.task.recover` action `resume_delivery`
   continues a stopped delivery through an authenticated cycle with the `recover`
   right, or for an operator holding the override with no cycle (see below). The
   supplied `run_id` selects the route, not the task's state. For a
@@ -166,7 +166,7 @@ model unknown.
       authority. Limit: one resident recovery per task per rolling 24 hours,
       across mandates.
   - An operator holding the override runs the source-repair route outside a
-    cycle with `orbit tool run orbit.task.resume_delivery` (`id`, the exact held
+    cycle with `orbit tool run orbit.task.recover` with `action: "resume_delivery"` (`id`, the exact held
     or failed `run_id`, `diagnosis`), for a blocked task or a task in `review`.
     The pull request need not conflict, the 24-hour resident limit does not
     apply, and review policy is not restricted.
@@ -176,7 +176,7 @@ model unknown.
       To continue a quota-held completion from its existing checkpoints after
       the quota resets, use `orbit job resume <run_id>`.
     - That continues the held completion; an operator call to
-      `orbit.task.resume_delivery` requests a separate source-repair leaf and
+      `orbit.task.recover` action `resume_delivery` requests a separate source-repair leaf and
       does not continue those completion checkpoints.
   - Resident quota continuation applies only to a task already in `review` whose
     delivery run is held on a GitHub core quota, once the quota has verifiably

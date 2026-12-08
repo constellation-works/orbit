@@ -113,6 +113,8 @@ orbit tool run orbit.task.update --input '{"id":"<task-id>","status":"backlog","
 
 ## Step 4 — Implement and validate
 
+Read the general implementer safety rules in [task-execution-post-deploy.md](task-execution-post-deploy.md), beginning with **Keep `context_files` current**; they apply to every implementation.
+
 The full procedure for this step is in [task-execution-validation.md](task-execution-validation.md).
 
 ## Step 5 — Summarize and hand off
