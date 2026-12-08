@@ -1230,6 +1230,7 @@ fn consensus_resolution_source_reads_typed_field_or_legacy_provenance() {
 
     // Non-consensus resolution omits `consensus_source` on serialization.
     let operator = DecisionResolution {
+        actor: None,
         request_id: "dr-op".into(),
         answer_id: "approve".into(),
         answered_by: "human:daniel".into(),

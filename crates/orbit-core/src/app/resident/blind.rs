@@ -379,6 +379,7 @@ fn project_operator_answer(fields: &mut Map<String, Value>) {
     if let Some(answered_by) = fields.get_mut("answered_by") {
         let reader = if *answered_by == orbit_types::workflow::CONSENSUS_PEER_ACTOR {
             let source = DecisionResolution {
+                actor: None,
                 request_id: String::new(),
                 answer_id: String::new(),
                 answered_by: orbit_types::workflow::CONSENSUS_PEER_ACTOR.to_string(),
