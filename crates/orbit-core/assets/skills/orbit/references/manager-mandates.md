@@ -66,17 +66,23 @@ tool) resolves as `unknown` or `local-cli` holding `[none]` and is refused
 caller resolved.
 
 - **Route:** a captain stops through its `orbit.resident.control` MCP tool,
-  passing `by_session` (its session id) and `reason`. When only a shell is
-  available, `ORBIT_OPERATOR=1 orbit resident control …` is the deliberate,
-  audited override for a stop the human ordered. Never set it to get past a
-  refusal the human did not order.
+  passing `by_session` (its session id) and `reason`. A declared agent's shell
+  call (an agent name or model in its environment, a managed run, or an agent
+  actor kind) is already admitted as `agent`, and the override cannot change
+  that: the declaration outranks `ORBIT_OPERATOR`.
+- **Shell override:** `ORBIT_OPERATOR=1 orbit resident control …` is only for
+  a human operating outside the agent envelope when a shell is the only route:
+  the deliberate, audited override for a stop the human ordered. Never set it
+  to get past a refusal the human did not order.
 - **Labels grant nothing.** A role name (`captain`), `orchestrator`,
   `by_session`, `ORBIT_ACTOR` or a self-reported `model` is attribution only
   and never adds a capability. An MCP call is judged by its session's grants
-  alone, whatever the server's environment or terminal. A CLI call is judged
-  by the session grants it carries, then `ORBIT_OPERATOR=1`, then an agent or
-  managed-run environment declaration, then a person at an interactive
-  terminal (stdin and stderr both terminals).
+  alone, whatever the server's environment or terminal.
+- **CLI precedence.** A CLI call is judged by, in order: the session grants it
+  carries, an agent or managed-run environment declaration, `ORBIT_OPERATOR=1`,
+  then a person at an interactive terminal (stdin and stderr both terminals).
+  An agent declaration outranks the override, so `ORBIT_OPERATOR=1` never
+  changes a declared agent's capability.
 - **Effect of stop:** a stop leaves a live cycle and its worker running
   (`handoff` is `cycle_live`). They finish on their own and keep their checkout
   until then. The checkout is removed by the cycle's `resident_finalize` step

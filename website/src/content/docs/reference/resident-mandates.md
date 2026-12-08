@@ -548,17 +548,25 @@ Each route resolves its caller as follows:
 |---|---|---|
 | Terminal CLI: standard input and standard error are both terminals, and the process declares no agent | `operator` | Yes |
 | CLI process that declares an agent: an agent name or model in its environment, a managed run, or an agent actor kind | `agent` | Yes |
-| Any other CLI process: not both standard streams on a terminal, and no agent declaration | None | No |
+| CLI process with no agent declaration and `ORBIT_OPERATOR` set to a truthy value (see below) | `operator` | Yes, audited |
+| Any other CLI process: not both standard streams on a terminal, no agent declaration and no `ORBIT_OPERATOR` | None | No |
 | MCP session: the session's own grants, whatever terminal or environment hosts the server. `agent` for a server started without `--operator`, `agent` and `operator` for one started with it | As granted | Yes, while the session holds `agent` or `operator` |
 
 `runner` is never granted to an MCP session. It is an in-process grant the
 workflow engine stamps only on deterministic workflow steps; an agent session
 hosted inside a workflow run does not inherit it.
 
+A CLI process resolves its capability in this order: asserted session grants,
+then an agent declaration (an agent name or model in its environment, a managed
+run, or an agent actor kind), then `ORBIT_OPERATOR`, then an interactive
+terminal. Asserted session grants take precedence over `ORBIT_OPERATOR`, and an
+agent or managed-run declaration outranks it.
+
 Setting `ORBIT_OPERATOR` to a truthy value (`1`, `true`, `yes`, or `on`,
-case-insensitive — for example `ORBIT_OPERATOR=1`) resolves a CLI process to
-`operator` whatever its terminal or agent declaration. Asserted session
-grants take precedence over `ORBIT_OPERATOR`, and each use is logged.
+case-insensitive — for example `ORBIT_OPERATOR=1`) resolves a CLI process that
+declares no agent to `operator`, whatever its terminal. A process that declares
+an agent stays `agent`, and the override has no effect there. Each use is
+logged.
 
 ## Stalled residents
 
