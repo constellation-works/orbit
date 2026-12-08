@@ -151,6 +151,8 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
             }),
             message: format!("deterministic action `{action}` failed: {message}"),
         },
+        // ... further arms in dispatch_contract.rs: worktree metadata, git object
+        // escapes and terminal runs, elided here.
         other => OrbitError::InvalidInput(format!("{other}")),
     }
 }
