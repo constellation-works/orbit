@@ -940,6 +940,54 @@ class ReleasePromotionTests(PromotionFixture):
         self.assertNotIn("promoted ", check.stdout)
 
 
+class StandardHotfixTests(PromotionFixture):
+    def test_cherry_pick_and_bookkeeping_backport(self):
+        self.build()
+        self.commit_file(self.operator, "hotfix.txt", HOTFIX, "fix on agent-main")
+        fix = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        self.commit_file(self.operator, "dev.txt", DEVELOPMENT, "later development")
+        self.git(self.operator, "push", "origin", "agent-main")
+
+        body = hotfix_section(RELEASING.read_text(encoding="utf-8"))
+        script = fenced_block(body, "git cherry-pick <fix-commit>", "hotfix cherry-pick")
+        script = script.replace("<slug>", "standard").replace("<fix-commit>", fix)
+        result = self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script], step="hotfix cherry-pick",
+            cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.rev(self.operator, "HEAD^"), self.base)
+        self.assertEqual(self.show(self.operator, "HEAD:hotfix.txt"), HOTFIX)
+        self.git(self.operator, "push", "origin", "hotfix/standard")
+        self.merge_pull_request("hotfix/standard")
+        self.assertFalse(self.is_ancestor(self.rev(self.origin, "agent-main"), "main"))
+
+        self.git(self.operator, "checkout", "-b", "release/bookkeeping", "origin/main")
+        (self.operator / "version.txt").write_text("1.0.1\n")
+        (self.operator / "CHANGELOG.md").write_text("patch notes\n")
+        self.git(self.operator, "add", "version.txt", "CHANGELOG.md")
+        self.git(self.operator, "commit", "-m", "release bookkeeping")
+        bookkeeping = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "release/bookkeeping")
+        self.merge_pull_request("release/bookkeeping")
+
+        script = fenced_block(body, "git cherry-pick <bookkeeping-commit>", "bookkeeping back-port")
+        script = script.replace("<slug>", "standard").replace("<bookkeeping-commit>", bookkeeping)
+        result = self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script], step="bookkeeping back-port",
+            cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(self.git(self.origin, "diff", "--name-only", "agent-main", "backport/standard").stdout.splitlines(),
+                         ["CHANGELOG.md", "version.txt"])
+        self.assertEqual(self.show(self.origin, "backport/standard:hotfix.txt"), HOTFIX)
+        self.assertEqual(self.show(self.origin, "backport/standard:dev.txt"), DEVELOPMENT)
+        self.git(self.operator, "push", "origin", "backport/standard:refs/heads/agent-main")
+        self.git(self.operator, "fetch", "origin")
+        self.assertTrue(self.tree_gate_passes("origin/agent-main"))
+
+
 class HotfixBackportTests(PromotionFixture):
     def test_backport_fetches_remote_main_and_lands_on_agent_main(self):
         self.build()

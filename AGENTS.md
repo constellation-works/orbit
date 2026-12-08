@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Orbit agent guide: rules, branching, gates, code, tests, CodeQL"
-last_validated: 2026-12-04
+last_validated: 2026-12-08
 ---
 
 # Orbit — agent guide
@@ -24,7 +24,7 @@ Orbit is a local-first Rust coding-agent runtime. `CLAUDE.md` imports this file;
 
 ## Branching
 
-Reserve `main` for release merges and hotfixes. Target every task PR at the dev integration branch, `agent-main`. For promotion and hotfixes see [`RELEASING.md`](RELEASING.md).
+Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes land there first except as in [RELEASING.md](RELEASING.md).
 
 ## Gates
 
