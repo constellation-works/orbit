@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 feature: github-app-auth
 doc_role: design
 type: design
@@ -16,7 +16,8 @@ related_artifacts: [ORB-33794]
 
 # GitHub App Auth — Design
 
-This is a proposed design; no part of it is built. It specifies the two auth modes, the one place
+The operator approved this design on 2026-12-07; no part of it is built. It specifies the two
+auth modes, the one place
 a GitHub credential enters a child process, how an installation token is minted and shared, what
 fails and how it is reported, and what changes for the operator. File and line references are to
 `397e90c18d`; the full call-site list is in [references/call-sites.md](./references/call-sites.md).

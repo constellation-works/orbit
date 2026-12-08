@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 feature: github-app-auth
 doc_role: decisions
 type: design
@@ -18,7 +18,7 @@ related_artifacts: [ORB-33794]
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §4](../CONVENTIONS.md#4-decisions) for the admission rule and required `Cost:` line.
 
-These entries are proposed with the design and take effect when the operator approves it.
+The operator approved these entries with the design on 2026-12-07.
 
 ## A configured auth mode never falls back to another
 

@@ -4,9 +4,9 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 stage: designing
-next: "Operator approval of the design; then slice 1, one request builder and a doctor check [ORB-33794]"
+next: "Build slice 1, one request builder and a doctor check [ORB-33794]"
 feature: github-app-auth
 doc_role: overview
 type: design
@@ -26,8 +26,8 @@ mechanisms are in [2_design.md](./2_design.md), the decisions in
 [4_decisions.md](./4_decisions.md) and the verified list of call sites in
 [references/call-sites.md](./references/call-sites.md).
 
-**Status.** Proposed on 2026-12-07 at the operator's request ([ORB-33794]). Nothing is built. It
-waits on the operator's approval. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
+**Status.** The operator asked for this design and approved it on 2026-12-07 ([ORB-33794]).
+Nothing is built. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
 GitHub facts were read from docs.github.com on the same day.
 
 ## 1. Motivation
