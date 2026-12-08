@@ -119,7 +119,7 @@ pub(crate) fn apply_classified_final_recovery(
                 plan.held_on_completion_observation(request);
             }
             if interrupted_publication {
-                plan.interrupted_run(request);
+                plan.interrupted_run(request, &task);
             }
             // Completion checks guard a transition into done. `Plan::refused`
             // copies the current status, so an already-done task is not a
