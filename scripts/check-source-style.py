@@ -1314,8 +1314,9 @@ def member_key(member, owner):
         return (2, 0, private), prefix + GROUP_NAMES[2]
     if receiver is not None:
         return (receiver, 0, private), prefix + GROUP_NAMES[receiver]
-    returns_self = re.search(r"\bSelf\b", tail) or (
-        owner is not None and re.search(r"\b" + re.escape(owner) + r"\b", tail.split("where")[0])
+    return_type = re.split(r"\bwhere\b", tail, maxsplit=1)[0]
+    returns_self = re.search(r"\bSelf\b", return_type) or (
+        owner is not None and re.search(r"\b" + re.escape(owner) + r"\b", return_type)
     )
     description = "a constructor" if returns_self else GROUP_NAMES[1]
     return (1, 0 if returns_self else 1, private), prefix + description
@@ -1484,6 +1485,9 @@ def main():
             print(f"source-style fix: not a file or directory: {stray}", file=sys.stderr)
             return 2
         return fix_files(paths, "--mod-block" in options)
+    if mode not in {"names", "style"}:
+        print(f"source-style: unknown mode {mode!r}; use style, names, or --fix", file=sys.stderr)
+        return 2
     breaches = []
 
     def report(path, row, rule, message):

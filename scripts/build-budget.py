@@ -32,7 +32,7 @@ LOW_PRIORITY_ENV = "ORBIT_BUILD_LOW_PRIORITY"
 CHILD_NICENESS = 10
 # Lowest best-effort IO level. The idle class is avoided: it can starve compiles while Orbit's
 # store keeps issuing IO.
-CHILD_IONICE_ARGUMENTS = ("-c", "2", "-n", "7")
+CHILD_IONICE_ARGUMENTS = ("-t", "-c", "2", "-n", "7")
 
 
 class ManagedWait:
@@ -304,7 +304,7 @@ def lower_own_priority() -> None:
 
 
 def prioritized_command(command: list[str], environment: dict[str, str]) -> list[str]:
-    """Prefix a Linux command with ionice so it runs at the lowest best-effort IO level."""
+    """Request the lowest best-effort Linux IO priority without requiring it."""
     if not sys.platform.startswith("linux"):
         return command
     ionice = shutil.which("ionice")

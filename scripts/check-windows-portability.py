@@ -479,8 +479,11 @@ class Source:
             if not self.live[index]:
                 continue
             label = None
-            if value == "use":
-                end = values.index(";", index)
+            if value == "use" and values[index + 1:index + 2] != ["<"]:
+                try:
+                    end = values.index(";", index + 1)
+                except ValueError:
+                    continue
                 if unix_use(values[index + 1:end]):
                     label = "Unix std import"
             elif any(values[index:index + 7] == ["std", ":", ":", "os", ":", ":", module]

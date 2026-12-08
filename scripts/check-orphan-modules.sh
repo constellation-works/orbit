@@ -91,7 +91,7 @@ sub strip_rust_non_code {
 
       # Mask short character literals, including escaped characters, so a
       # quote inside one cannot change how the remainder of the owner is read.
-      if ($character eq "'" && substr($source, $index) =~ /\A'(?:\\[\s\S]|[^\\\r\n']){1,4}'/) {
+      if ($character eq "'" && substr($source, $index) =~ /\A'(?:\\u\{[0-9A-Fa-f_]+\}|\\x[0-9A-Fa-f]{2}|\\[\s\S]|[^'\\\n])'/) {
         my $literal = $&;
         $output .= $keep_literals ? $literal : mask($literal);
         $index += length($literal);

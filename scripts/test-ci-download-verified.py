@@ -536,7 +536,7 @@ os.link = link
         hooks = self.root / "hooks"
         hooks.mkdir()
         (hooks / "sitecustomize.py").write_text("""
-import hashlib, json, os, stat
+import errno, hashlib, json, os, stat
 from pathlib import Path
 real_link, real_open = os.link, Path.open
 cache, tampered = os.environ.get('SWAP_CACHE'), os.environ.get('SWAP_TAMPERED')
@@ -549,6 +549,10 @@ def disturb():
             entry.write(Path(tampered).read_bytes())
             entry.truncate()
 def link(src, dst, *args, **kwargs):
+    if mode == 'cross-filesystem' and str(dst) == cache:
+        # Emulate a device boundary without requiring a second mount.
+        if Path(src).parent.parent != Path(cache).parent:
+            raise OSError(errno.EXDEV, os.strerror(errno.EXDEV), dst)
     if str(dst) == os.environ.get('SWAP_DEST'):
         if mode.endswith('at-publication'):
             disturb()
@@ -618,13 +622,19 @@ Path.open = opened
             # A later write to either file cannot reach the other.
             self.assertNotEqual(destination.stat().st_ino, cache.stat().st_ino)
 
-        with self.subTest(path="network"):
-            cache = self.root / "tool-cache" / "archive"
-            self.configure([response()])
-            destination, result = publish("network", "", cache)
-            assert_verified_publication(destination, result, cache)
-            self.assertEqual(len(self.calls()), 1)
-            self.assertEqual(cache.read_bytes(), BODY, "a verified download must populate the cache")
+        for mode in ("same-filesystem", "cross-filesystem"):
+            with self.subTest(path="network", mode=mode):
+                cache = self.root / "tool-cache" / mode
+                self.configure([response()])
+                destination, result = publish(mode, mode, cache)
+                assert_verified_publication(destination, result, cache)
+                self.assertEqual(len(self.calls()), 1)
+                self.assertIn("cache=stored", result.stderr)
+                self.assertEqual(cache.read_bytes(), BODY)
+                self.assertNotEqual(destination.stat().st_ino, cache.stat().st_ino)
+                destination.write_bytes(b"changed destination")
+                self.assertEqual(cache.read_bytes(), BODY)
+                self.assertEqual(list(cache.parent.glob(".ci-download-*")), [])
 
     def test_cache_hit_restores_verified_archive_without_network(self):
         cache_file = self.root / "tool-cache" / "archive"

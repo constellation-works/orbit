@@ -80,18 +80,19 @@ fi
 # script runs under bash 3.2 (macOS /bin/bash), which the guard self-tests
 # use; only the first workflow location of a repeated pin is reported.
 pins=""
+tab="$(printf '\t')"
 if [[ "$scan_status" -eq 0 ]]; then
   fields="$(printf '%s\n' "$matches" |
-    sed -E 's#^([^:]+):([0-9]+):.*uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[A-Za-z0-9_./-]+)?@([0-9a-fA-F]{40}).*#\3\t\5\t\1\t\2#')" ||
+    sed -E "s#^([^:]+):([0-9]+):.*uses:[[:space:]]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[A-Za-z0-9_./-]+)?@([0-9a-fA-F]{40}).*#\3${tab}\5${tab}\1${tab}\2#")" ||
     discovery_failed "sed exited $? extracting pins"
-  pins="$(printf '%s\n' "$fields" | sort -t "$(printf '\t')" -k1,2 -u)" ||
+  pins="$(printf '%s\n' "$fields" | sort -t "$tab" -k1,2 -u)" ||
     discovery_failed "sort exited $? deduplicating pins"
   if [[ -z "$pins" ]]; then
     discovery_failed "matched workflow lines produced no pin"
   fi
 fi
 
-while IFS=$'\t' read -r owner_repo sha file line_no; do
+while IFS="$tab" read -r owner_repo sha file line_no; do
   if [[ -z "$pins" ]]; then
     break
   fi

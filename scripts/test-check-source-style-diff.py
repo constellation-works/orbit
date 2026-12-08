@@ -298,6 +298,40 @@ def rustfmt_check(test, root, path):
 class SourceStyleRules(unittest.TestCase):
     """R12's mod block, R27's use groups and the fixer, read by the checker itself."""
 
+    def test_constructor_return_type_excludes_where_clause(self):
+        root = scratch_repo(self, {"src/lib.rs": """pub struct Somewhere;
+
+impl Somewhere {
+    pub fn new() -> Somewhere {
+        Somewhere
+    }
+
+    pub fn first() -> u32 {
+        1
+    }
+
+    pub fn second<T>() -> u32 where T: From<Self> {
+        2
+    }
+}
+"""})
+        self.assertEqual(check(root), [])
+        source = root / "src/lib.rs"
+        original = source.read_text()
+        constructor = "    pub fn new() -> Somewhere {\n        Somewhere\n    }\n"
+        source.write_text(original.replace(constructor + "\n", "").removesuffix("}\n") +
+                          "\n" + constructor + "}\n")
+        self.assertTrue(any(": R22:" in finding for finding in check(root)))
+
+    def test_unknown_mode_fails_with_usage_status(self):
+        root = scratch_repo(self, {})
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "check-source-style.py"), "name"],
+            cwd=root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unknown mode 'name'", result.stderr)
+
     def test_lexer_does_not_copy_the_remaining_source_for_each_token(self):
         spec = importlib.util.spec_from_file_location("source_style_checker", SCRIPTS / "check-source-style.py")
         module = importlib.util.module_from_spec(spec)

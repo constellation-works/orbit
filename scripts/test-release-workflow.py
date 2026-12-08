@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import self_test_hang
 import socket
 import subprocess
@@ -91,6 +92,27 @@ def serve_publish_barrier(listener, deadline, labels, errors, on_arrival=lambda:
 
 @unittest.skipIf(yaml is None, "PyYAML not installed; the workflow guard skips locally without it")
 class ReleaseWorkflowTests(unittest.TestCase):
+    def test_bundled_bwrap_exits_and_cleans_up_on_term(self):
+        tools = self.root / "tools"
+        tools.mkdir()
+        # Tool discovery precedes the fetch. No build or network is needed.
+        for name in ("cc", "make", "meson", "ninja", "pkg-config", "readelf", "sha256sum", "strip", "tar", "xz"):
+            (tools / name).symlink_to(shutil.which("true"))
+        curl = tools / "curl"
+        curl.write_text('#!/bin/sh\n: > "$4"\nkill -TERM "$PPID"\n')
+        curl.chmod(0o755)
+        output = self.root / "output"
+        temporary = self.root / "temp"
+        temporary.mkdir()
+        result = self_test_hang.run(
+            ["sh", str(ROOT / "scripts/build-bundled-bwrap.sh"), str(output)],
+            env=dict(self.env, PATH=f"{tools}{os.pathsep}{self.env['PATH']}", TMPDIR=str(temporary)),
+            capture_output=True, text=True, step="cancel bundled bubblewrap build",
+        )
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertEqual(list(temporary.iterdir()), [])
+        self.assertEqual(list(output.iterdir()), [])
+
     def setUp(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

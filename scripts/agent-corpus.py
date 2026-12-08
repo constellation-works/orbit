@@ -184,6 +184,8 @@ def materialize(repo, corpus, sources, rows):
                 raise ValueError("invalid corpus append schema")
             if not isinstance(record["id"], str) or not isinstance(record["entry"], dict):
                 raise ValueError("invalid corpus append identity or entry")
+            if not isinstance(record["path"], str) or not isinstance(record["section"], str):
+                raise ValueError("invalid corpus append path or section")
             relative = Path(record["path"])
             if relative.is_absolute() or ".." in relative.parts:
                 raise ValueError("corpus append destination escapes repository")
@@ -213,13 +215,10 @@ def materialize(repo, corpus, sources, rows):
         if marker in raw:
             continue
         heading = "## " + record["section"]
-        start = raw.find("\n" + heading + "\n")
-        if start < 0:
+        match = re.search(rf"^{re.escape(heading)}$", raw, re.MULTILINE)
+        if not match:
             raise ValueError(f"{target}: missing {heading}")
-        # `start` is the newline before the heading. Search from the heading's
-        # own terminating newline so an immediately following `## ` heading is
-        # the end of this section, not missed until end of file.
-        end = raw.find("\n## ", start + len(heading) + 1)
+        end = raw.find("\n## ", match.end())
         if end < 0:
             end = len(raw)
         # JSON keeps human text as data; escape fences and HTML delimiters.

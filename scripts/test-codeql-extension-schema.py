@@ -208,6 +208,14 @@ class CodeqlExtensionSchemaTests(unittest.TestCase):
 '''
         cases = {
             "valid nesting and trailing commas": (valid, None),
+            "flow mapping list item with commented row": ('''extensions:
+  - {addsTo: {pack: "codeql/rust-all", extensible: "barrierModel"},
+     data: [
+       # Closing bracket in the comment: ]
+       ["orbit_store::driver::file::friction_store::validated_friction_root", # model target
+        "ReturnValue", "path-injection", "manual"],
+     ]}
+''', None),
             "missing sequence comma": (valid.replace('"path-injection", "manual"',
                                                        '"path-injection" "manual"'), "flow sequence"),
             "repeated sequence comma": (valid.replace('"path-injection", "manual"',

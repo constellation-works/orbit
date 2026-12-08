@@ -14,7 +14,12 @@ def settle(child, control_fd):
         if os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
             return child.wait()
         ready, _, _ = select.select([control_fd], [], [], 0.05)
-        if ready and os.read(control_fd, 1) == b"x":
+        if not ready:
+            continue
+        control = os.read(control_fd, 1)
+        if not control:
+            return child.wait()
+        if control == b"x":
             # The unreaped child still reserves its PID, including if it
             # exited between waitid and kill. No arm has been started.
             try:

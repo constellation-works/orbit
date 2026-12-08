@@ -144,6 +144,7 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         descendant_rules = (
             ".comments-panel .comment-thread > .comment-card .comment-actions { flex: 1; }\n",
             ".comments-panel .comment-thread > .comment-card .comment-actions { flex-grow: 1; }\n",
+            ".comment-card::before { height: 2px; }\n",
         )
         for rule in descendant_rules:
             with self.subTest(rule=rule):
@@ -286,6 +287,29 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(".artifacts-list needs align-content:start", result.stderr)
 
+    def test_last_position_pseudos_do_not_bypass_the_growth_guard(self):
+        original = self.task_detail.read_text(encoding="utf-8")
+        for selector in (".row-detail .ac-list > :nth-last-child(1)",
+                         ".comments-panel .comment-thread > *:nth-last-child(1)",
+                         ".comments-panel .comment-thread > *:last-of-type"):
+            with self.subTest(selector=selector):
+                self.task_detail.write_text(original + f"{selector} {{ flex: 1; }}\n", encoding="utf-8")
+                result = self.run_guard()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"{selector} lets a stacked item", result.stderr)
+
+    def test_negated_grid_class_does_not_provide_alignment(self):
+        original = self.task_detail.read_text(encoding="utf-8")
+        original = original.replace(".artifacts-list { display: grid; align-content: start; }",
+                                    ".artifacts-list { display: grid; }")
+        self.task_detail.write_text(
+            original + ".other:not(.artifacts-list,.unrelated) { align-content: start; }\n",
+            encoding="utf-8",
+        )
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(".artifacts-list needs align-content:start", result.stderr)
+
     def test_rejects_shared_card_growth_and_grid_row_stretch(self):
         components = self.root / "crates/orbit-web/assets/dashboard/css/components.css"
         components.write_text(".card { flex-grow: 1; }\n", encoding="utf-8")
@@ -293,7 +317,7 @@ class DashboardLastItemStretchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("lets comment cards grow", result.stderr)
 
-        components.write_text(".card { padding: 12px; }\n", encoding="utf-8")
+        components.write_text(".card { padding: 12px; }\n.card .card-body { flex: 1; }\n", encoding="utf-8")
         original = self.task_detail.read_text(encoding="utf-8")
         self.task_detail.write_text(
             original + ".decision-requests { align-content: stretch; grid-auto-rows: 1fr; }\n",

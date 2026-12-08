@@ -1343,6 +1343,53 @@ qa.main()
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertIn("crates/example/tests/fixture.rs:3:", result.stderr)
 
+    def test_child_runner_tracks_inline_module_bindings_and_qualified_macros(self):
+        (self.scripts / "test-child-runner-allowlist.json").write_text("[]")
+        fixture = self.root / "crates/example/tests/fixture.rs"
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text(
+            'mod unrelated {\n'
+            '    const BIN: &str = "git";\n'
+            '    fn invoke() { std::process::Command::new(BIN).output(); }\n'
+            '}\n'
+            'mod integration {\n'
+            '    fn reexec() {\n'
+            '        std::process::Command::new(BIN).output();\n'
+            '        std::process::Command::new(OTHER.unwrap()).status();\n'
+            '    }\n'
+            '    const BIN: &str = env!("CARGO_BIN_EXE_orbit");\n'
+            '    static OTHER: Option<&str> = ::core::option_env!("CARGO_BIN_EXE_orbit");\n'
+            '}\n'
+            'fn reexec() { std::process::Command::new(std::env!("CARGO_BIN_EXE_orbit")).spawn(); }\n'
+            'fn outer() {\n'
+            '    mod inner {\n'
+            '        const BIN: &str = env!("CARGO_BIN_EXE_orbit");\n'
+            '        fn reexec() { std::process::Command::new(BIN).output(); }\n'
+            '    }\n'
+            '}\n'
+        )
+        result = self.run_guard("check-test-child-runners.py")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual([int(line.split(":")[1]) for line in result.stderr.splitlines()], [7, 8, 13, 17])
+
+    def test_durability_guard_checks_pragma_set_and_set_and_check(self):
+        fixture = self.root / "crates/example/src/lib.rs"
+        fixture.parent.mkdir(parents=True)
+        good_calls = (
+            'conn.pragma_update(None, "synchronous", sqlite_synchronous("FULL"));\n'
+            'pragma::set(conn, "synchronous", &orbit_common::fs::io::sqlite_synchronous("FULL"));\n'
+            'pragma::set_and_check(&conn, "SYNCHRONOUS", &crate::fs::io::sqlite_synchronous("NORMAL"));\n'
+        )
+        fixture.write_text(good_calls)
+        good = self.run_guard("check-durability-syncs.py")
+        self.assertEqual(good.returncode, 0, good.stderr)
+        fixture.write_text(good_calls +
+                           'pragma::set(conn, "synchronous", &"FULL");\n'
+                           'pragma::set_and_check(conn, "SYNCHRONOUS", 1);\n')
+        bad = self.run_guard("check-durability-syncs.py")
+        self.assertEqual(bad.returncode, 1, bad.stderr)
+        self.assertEqual([int(line.split(":")[2]) for line in bad.stderr.splitlines()], [4, 5])
+
     def test_child_runner_multiline_string_does_not_hide_reexec(self):
         """A string literal spanning lines is one string, so its `}` line cannot close the function."""
         shutil.copy2(SCRIPTS / "check-test-child-runners.py", self.scripts)
@@ -1430,6 +1477,36 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertIn(["check-web-blocking-handlers.py"], calls)
+
+    def test_web_blocking_guard_sees_eager_arguments_and_block_setup(self):
+        api = self.root / "crates/orbit-web/src/api"
+        api.mkdir(parents=True)
+        (api / "fixture.rs").write_text(
+            'trait Handler { async fn declared(); }\n'
+            'fn synchronous() { state.pin(); }\n'
+            'async fn offloaded() {\n'
+            '    /* outer /* inner */ state.pin(); { */\n'
+            '    blocking("label", move || state.pin()).await;\n'
+            '}\n'
+            'async fn eager() {\n'
+            '    blocking_join(state.pin(), move || state.hosts()).await;\n'
+            '    host_blocking("label", {\n'
+            '        let pinned = state.pin();\n'
+            '        move || state.hosts()\n'
+            '    }).await;\n'
+            '}\n'
+            'async fn nested_offload() {\n'
+            '    blocking({\n'
+            '        tokio::task::spawn_blocking(move || state.hosts());\n'
+            '        "label"\n'
+            '    }, move || other_state.pin()).await;\n'
+            '}\n'
+        )
+        result = self.run_guard("check-web-blocking-handlers.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:8: async fn eager calls state.pin()", result.stderr)
+        self.assertIn("fixture.rs:10: async fn eager calls state.pin()", result.stderr)
+        self.assertEqual(result.stderr.count("fixture.rs:"), 2, result.stderr)
 
     def test_fast_invokes_codeql_extension_schema_check(self):
         self.prepare_ci()
@@ -2295,6 +2372,17 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+    def test_terminal_state_guard_cleans_scan_files_on_term(self):
+        source = self.root / "crates/orbit-cli/src"
+        source.mkdir(parents=True)
+        temporary = self.root / "terminal-tmp"
+        temporary.mkdir()
+        self.write_executable(self.bin / "rg", '#!/bin/sh\nkill -TERM "$PPID"\n')
+        result = self.run_guard("check-terminal-state-guard.sh", env_overrides={"TMPDIR": str(temporary)})
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertEqual(list(temporary.iterdir()), [])
+
+
 class DocLinkGuardrailTests(unittest.TestCase):
     """Exercise the checker through its executable boundary in real Git repos."""
 
@@ -2392,6 +2480,18 @@ class DocLinkGuardrailTests(unittest.TestCase):
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("missing repository source path: crates/demo/src/ignored.rs", result.stderr)
+
+    def test_relative_links_cannot_escape_or_target_ignored_files(self):
+        self.write(".gitignore", "ignored.txt\n")
+        self.write("ignored.txt", "ignored\n")
+        self.write("docs/guide.md", "[ignored](../ignored.txt)\n[parent](../../)\n")
+        (self.root / "escape").symlink_to(self.root.parent, target_is_directory=True)
+        self.write("docs/alias.md", "[symlink](../escape/)\n")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("link target is outside the repository file inventory: ../ignored.txt", result.stderr)
+        self.assertIn("link target escapes repository: ../../", result.stderr)
+        self.assertIn("link target escapes repository: ../escape/", result.stderr)
 
     def test_deleted_tracked_source_is_rejected(self):
         self.write("docs/guide.md", "`crates/demo/src/deleted.rs`\n")
@@ -2705,6 +2805,26 @@ class WorkflowYamlGuardrailTests(unittest.TestCase):
         self.assertIn("empty.yml: a workflow must be a mapping with a `jobs` mapping",
                       result.stderr)
 
+    def test_bad_homebrew_shapes_report_errors_and_scan_later_workflows(self):
+        for name, body in (
+            ("a-null.yml", ""),
+            ("b-scalar.yml", " skipped"),
+            ("c-steps.yml", "\n    steps:"),
+            ("d-steps.yml", "\n    steps: invalid"),
+            ("e-item.yml", "\n    steps: [null, invalid]"),
+        ):
+            (self.workflows / name).write_text(f"jobs:\n  bump-homebrew-tap:{body}\n")
+        self.write_workflow("z-invalid.yml", "cargo test x::")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("a-null.yml: bump-homebrew-tap must be a mapping", result.stderr)
+        self.assertIn("b-scalar.yml: bump-homebrew-tap must be a mapping", result.stderr)
+        for name in ("c-steps.yml", "d-steps.yml"):
+            self.assertIn(f"{name}: bump-homebrew-tap steps must be a sequence", result.stderr)
+        self.assertIn("e-item.yml: bump-homebrew-tap step 2 must be a mapping", result.stderr)
+        self.assertIn("z-invalid.yml:6: invalid YAML", result.stderr)
+
     def test_homebrew_run_expressions_fail_but_env_values_pass(self):
         import yaml
 
@@ -2869,6 +2989,18 @@ sys.exit(int(os.environ.get("FAKE_DENY_EXIT", "0")))
         result = self.run_script("check", env_overrides={"FAKE_DENY_EXIT": "42"})
         self.assertEqual(result.returncode, 42)
 
+    def test_term_exits_with_signal_status_and_cleans_temporary_config(self):
+        database = self.root / "database"
+        database.mkdir()
+        temporary = self.root / "temp"
+        temporary.mkdir()
+        self.fake_deny.write_text('#!/bin/sh\nkill -TERM "$PPID"\n')
+        result = self.run_script("check", env_overrides={
+            "CARGO_DENY_DB_PATH": str(database), "TMPDIR": str(temporary),
+        })
+        self.assertEqual(result.returncode, 143, result.stdout + result.stderr)
+        self.assertEqual(list(temporary.iterdir()), [])
+
     def _require_real_cargo_deny(self):
         if not shutil.which("cargo-deny"):
             if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -3028,6 +3160,17 @@ class ErrorTranslationGuardTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("defines unregistered translator 'stray_error_to_orbit'", result.stdout)
 
+    def test_single_rust_file_diagnostic_includes_its_path(self):
+        root = self.root / "single"
+        source = root / "crates/orbit-cli/src/main.rs"
+        source.parent.mkdir(parents=True)
+        source.write_text("fn stray_error_to_orbit() {}\n")
+        result = subprocess.run(["/bin/bash", str(self.script), str(root)],
+                                text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertRegex(result.stdout,
+                         r"(?m)^.*orbit-cli/src/main\.rs:1 defines unregistered translator 'stray_error_to_orbit'")
+
     def test_checkout_beneath_tests_directory_is_scanned(self):
         root = self.root / "tests" / "checkout"
         shutil.copytree(self.root / "crates", root / "crates")
@@ -3117,6 +3260,15 @@ class OrphanModuleTests(unittest.TestCase):
     def run_guard(self):
         return subprocess.run(["bash", str(self.guard)], cwd=self.root,
                               text=True, capture_output=True, check=False, timeout=30)
+
+    def test_lifetime_before_char_literal_preserves_module_declarations(self):
+        self.write_source("lib.rs",
+                          "fn run<'a>() { accept::<'a>('\"'); }\n"
+                          "fn accept<'a: 'a>(_: char) {}\n"
+                          "mod declared;\n")
+        self.write_source("declared.rs", "fn fixture() {}\n")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def compile_and_execute(self, expected, entrypoint="lib.rs"):
         binary = self.root / "fixture-test"
@@ -3906,6 +4058,23 @@ mod fixtures {
         result = subprocess.run(["/bin/bash", str(guard)], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("CLAUDE.md", result.stdout + result.stderr)
+
+    def test_crate_guides_handle_empty_discovery_and_reject_directories(self):
+        guard = self.root / "scripts/check-crate-agent-guides.sh"
+        shutil.copy2(SCRIPTS / guard.name, guard)
+        (self.root / "AGENTS.md").write_text("# Workspace rules\n")
+        (self.root / "CLAUDE.md").write_text("@AGENTS.md\n")
+        crates = self.root / "crates"
+        crates.mkdir()
+        result = subprocess.run(["bash", str(guard)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("crates/orbit-cli/AGENTS.md must exist", result.stdout)
+        self.assertEqual(result.stderr, "")
+        guide = crates / "optional/AGENTS.md"
+        guide.mkdir(parents=True)
+        (guide.parent / "CLAUDE.md").write_text("@AGENTS.md\n")
+        result = subprocess.run(["bash", str(guard)], capture_output=True, text=True)
+        self.assertIn("crates/optional/AGENTS.md must be a regular file", result.stdout)
 
     def test_cache_rejects_unset_or_empty_home_before_any_path_operation(self):
         guard = SCRIPTS / "compiler-cache.sh"

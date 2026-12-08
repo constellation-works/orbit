@@ -17,9 +17,12 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 HELPER = Path("crates/orbit-common/src/fs/io/atomic.rs")
 DIRECT_SYNC = re.compile(r"\.sync_(?:all|data)\(\)")
-PRAGMA = re.compile(r'pragma_update(?:_and_check)?\(\s*None\s*,\s*"synchronous"\s*,\s*(?P<value>[^,)]*)')
+PRAGMA = re.compile(
+    r'\b(?:pragma_update(?:_and_check)?\(\s*None|pragma::set(?:_and_check)?\(\s*[^,]+)'
+    r'\s*,\s*"(?i:synchronous)"\s*,\s*(?P<value>[^,)]*)'
+)
 SQL_PRAGMA = re.compile(r"PRAGMA\s+synchronous\s*=", re.IGNORECASE)
-LEVEL = re.compile(r"^(?:(?:crate|orbit_common)::fs::io::)?sqlite_synchronous\(")
+LEVEL = re.compile(r"^(?:&\s*)?(?:(?:crate|orbit_common)::fs::io::)?sqlite_synchronous\(")
 
 
 def is_test_path(path: Path) -> bool:
@@ -49,7 +52,7 @@ def main() -> int:
                                 "level from orbit_common::fs::io::sqlite_synchronous")
         for match in SQL_PRAGMA.finditer(text):
             failures.append(f"{relative}:{line_of(text, match.start())}: set synchronous with "
-                            "pragma_update and orbit_common::fs::io::sqlite_synchronous")
+                            "a pragma helper and orbit_common::fs::io::sqlite_synchronous")
     for failure in failures:
         print(f"check-durability-syncs: {failure}", file=sys.stderr)
     return 1 if failures else 0
