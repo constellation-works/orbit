@@ -15,13 +15,11 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::tracing;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 const DENY_MODIFY_RULE: &str = "**/*.env.*";
 
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";
-
-const SYMLINK_LIMIT: usize = 40;
 
 /// Rustup proxy basenames. A match counts only when the binary is rustup
 /// itself (symlink, hard link, or the resolved file name).
@@ -630,72 +628,14 @@ fn rooted_inside_workspace(workspace: &Path, home: &Path) -> bool {
     let Ok(workspace) = workspace.canonicalize() else {
         return false;
     };
-    let resolved = resolve_path(home).unwrap_or_else(|| lexical_absolute(home, &workspace));
-    resolved.starts_with(&workspace)
-}
-
-fn resolve_path(path: &Path) -> Option<PathBuf> {
-    fn walk(path: &Path, depth: usize) -> Option<PathBuf> {
-        if depth > SYMLINK_LIMIT {
-            return None;
-        }
-        let mut missing = Vec::new();
-        let mut cursor = path.to_path_buf();
-        loop {
-            if cursor.as_os_str().is_empty() {
-                return None;
-            }
-            match fs::symlink_metadata(&cursor) {
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    let target = fs::read_link(&cursor).ok()?;
-                    let combined = if target.is_absolute() {
-                        target
-                    } else {
-                        cursor.parent()?.join(target)
-                    };
-                    let mut full = walk(&combined, depth + 1)?;
-                    for part in missing.iter().rev() {
-                        full.push(part);
-                    }
-                    return Some(full);
-                }
-                Ok(_) => {
-                    let mut full = cursor.canonicalize().ok()?;
-                    for part in missing.iter().rev() {
-                        full.push(part);
-                    }
-                    return Some(full);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    missing.push(cursor.file_name()?.to_os_string());
-                    if !cursor.pop() {
-                        return None;
-                    }
-                }
-                Err(_) => return None,
-            }
-        }
-    }
-    walk(path, 0)
-}
-
-fn lexical_absolute(path: &Path, base: &Path) -> PathBuf {
-    let joined = if path.is_absolute() {
-        path.to_path_buf()
+    let candidate = if home.is_absolute() {
+        home.to_path_buf()
     } else {
-        base.join(path)
+        workspace.join(home)
     };
-    let mut out = PathBuf::new();
-    for component in joined.components() {
-        match component {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
+    let resolved = orbit_common::fs::physical::resolve_symlinks(&candidate)
+        .unwrap_or_else(|_| orbit_common::fs::physical::lexical_normalize(&candidate));
+    resolved.starts_with(&workspace)
 }
 
 fn nearest_toolchain_file(start: &Path) -> OverrideFile {
