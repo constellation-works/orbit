@@ -81,6 +81,29 @@ takes the same rule.
   chance, be removed, and let the case through until the suite next runs on the crew that
   needs it.
 
+## Origin fixtures use a standalone pilot job
+
+**Recorded:** 2026-12
+
+### Context
+
+The instruction-core design needs a repeatable assessment of the same origin cases under each
+pilot crew. The eval-harness feature is still designing and focuses on implementation replay.
+
+### Decision
+
+Use a one-step job in `tools/pilot-fixtures/` that invokes the shipped read-only pilot activity.
+Give each case its own Git tree and task store. Compare the raw assessment against field
+assertions before apply can change the verdict. Run the live matrix on the operator host and
+register the offline fixture and scoring checks with the CI guards.
+
+### Consequences
+
+- Each run records its instruction digest, crew-specific results and prompt measurements on the
+  task that prompted the run.
+- Cost: a standalone runner owns fixture setup and measurement. The operator host pays for three
+  pilots per case and crew for each instruction.
+
 ## Task References
 
 - [ORB-33786] — design: reduce the pilot instruction to its core.
