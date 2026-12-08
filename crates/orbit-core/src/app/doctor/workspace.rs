@@ -482,9 +482,7 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             WorkspaceDoctorStatus::Warning,
             format!(
                 "store file {} exceeds the {} store-size warning threshold. No store-gc routine is \
-                 enabled. {message} On a large store, set retention.runs_days to 30 to reclaim \
-                 more terminal run state than the 60-day default while preserving 30-day reliability \
-                 and forecast-accuracy evidence. Audit pruning removes older Health Events, Incidents, \
+                 enabled. {message} The default 30-day run window preserves reliability and forecast-accuracy evidence. Audit pruning removes older Health Events, Incidents, \
                  Denials, orbit audit and diagnostics friction history. Run archival discards older raw \
                  pipeline checkpoints; contention and committed-duration analytics stay. \
                  VACUUM returns freed pages.",

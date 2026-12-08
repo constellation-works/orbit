@@ -2387,6 +2387,7 @@ dependencies = [
 name = "orbit-types"
 version = "0.60.0"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "clap",
  "regex",
@@ -2399,6 +2400,7 @@ dependencies = [
  "time",
  "url",
  "yaml_serde",
+ "zstd",
 ]
 
 [[package]]

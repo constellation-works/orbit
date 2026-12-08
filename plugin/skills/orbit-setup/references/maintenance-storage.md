@@ -41,8 +41,7 @@ orbit gc journal --confirm            # delete them; unsettled rows and each tas
 orbit gc audit --older-than-days 30   # one-off window instead of the configured one
 ```
 
-`retention.audit_days` and `retention.runs_days` default to 60 days. On a large
-store, consider `retention.runs_days = 30` before enabling the sweep. New config
+`retention.audit_days` defaults to 60 days and `retention.runs_days` to 30 days. New config
 writes and command overrides below 30 are refused, because Reliability Pipeline
 echo dedupe and forecast-accuracy limiter shares need 30 days of run state.
 

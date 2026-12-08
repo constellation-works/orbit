@@ -1642,3 +1642,63 @@ fn run_show_contracts() {
         check();
     }
 }
+
+#[test]
+fn terminal_pipeline_compression_preserves_legacy_run_observation() {
+    if !isolated_run_observation(
+        "run_observation::run_show_display::terminal_pipeline_compression_preserves_legacy_run_observation",
+    ) {
+        return;
+    }
+    let fixture = Fixture::terminal();
+    let id = "jrun-legacy-terminal";
+    fixture.insert_run(id, LEAF_PR, "success", None, None);
+    let raw = include_str!(
+        "../../../../orbit-types/tests/contracts/workflow/fixtures/pipeline-sparse-before-grouping.json"
+    );
+    let mut legacy: Value = serde_json::from_str(raw).unwrap();
+    legacy["run_id"] = json!(id);
+    legacy["job_id"] = json!(LEAF_PR);
+    legacy["pipeline"] = json!({
+        "_orbit_zstd_pipeline_v1": "ordinary legacy step output",
+        "commit": {"decision": "commit", "committed": true},
+        "push": {"local_sha": "abc123"},
+        "pr_open": {"pr_number": "42"},
+        "pilots": {"output": "large batch ".repeat(10000)}
+    });
+    let old = legacy.to_string();
+    fixture.db().execute(
+        "INSERT INTO job_run_states (workspace_id, run_id, pipeline_state_json) VALUES (?1, ?2, ?3)",
+        params![fixture.workspace_id(), id, old],
+    ).unwrap();
+    let before = fixture.show_json(id);
+    let rt = fixture.runtime();
+    let loaded = fixture.load_state(&rt, id);
+    assert_eq!(loaded.pipeline, legacy["pipeline"]);
+    fixture.store(&rt, id, &loaded);
+    let stored: String = fixture.db().query_row(
+        "SELECT pipeline_state_json FROM job_run_states WHERE workspace_id = ?1 AND run_id = ?2",
+        params![fixture.workspace_id(), id], |row| row.get(0),
+    ).unwrap();
+    assert!(
+        stored.len() * 4 < old.len(),
+        "terminal batch should be compressed"
+    );
+    let reloaded = fixture.load_state(&rt, id);
+    assert_eq!(reloaded.pipeline, loaded.pipeline);
+    assert_eq!(fixture.show_json(id), before);
+    assert!(reloaded.published_through_pipeline());
+    let mut cancelled = loaded.clone();
+    assert!(cancelled.compact_for_terminal(orbit_types::workflow::JobRunState::Cancelled));
+    let encoded = serde_json::to_string(&cancelled).unwrap();
+    let decoded: PipelineState = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.pipeline, loaded.pipeline);
+    let mut failed = loaded.clone();
+    assert!(!failed.compact_for_terminal(orbit_types::workflow::JobRunState::Failed));
+    assert!(!failed.terminal_pipeline_compressed);
+    let retained_commit: (String, bool) = fixture.db().query_row(
+        "SELECT commit_decision, commit_committed FROM job_runs WHERE workspace_id = ?1 AND run_id = ?2",
+        params![fixture.workspace_id(), id], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    assert_eq!(retained_commit, ("commit".to_string(), true));
+}

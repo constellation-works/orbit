@@ -296,7 +296,7 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Housekeeping, order: 110,
         allowed: integers(30, 36_500, "days"),
         detail: "A stored value below the minimum loads as the minimum, with a warning.",
-        resolve: |raw: Option<u32>| resolve_retention_days(raw, "retention.runs_days", DEFAULT_RETENTION_DAYS),
+        resolve: |raw: Option<u32>| resolve_retention_days(raw, "retention.runs_days", 30),
     },
     worktree_reclaim: Vec<String> => Vec<String> {
         key: "worktree.reclaim", value_type: "array<string>",

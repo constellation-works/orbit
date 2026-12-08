@@ -521,14 +521,45 @@ pub fn visit_blob_reference_text(
         &[],
         visit,
     )?;
+    let mut decode_error = None;
     scan_chunks(
         store,
         "job_run_states",
         "SELECT rowid, pipeline_state_json FROM job_run_states \
          WHERE rowid > ?1 AND rowid <= ?3 ORDER BY rowid LIMIT ?2",
         &[],
-        visit,
-    )
+        &mut |text| {
+            visit(text);
+            if !text.contains("\"terminal_pipeline_compressed\"") {
+                return;
+            }
+            let parsed = match serde_json::from_str::<serde_json::Value>(text) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    decode_error = Some(error.to_string());
+                    return;
+                }
+            };
+            if parsed
+                .get("terminal_pipeline_compressed")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                match serde_json::from_str::<orbit_types::workflow::PipelineState>(text)
+                    .and_then(|state| serde_json::to_string(&state.pipeline))
+                {
+                    Ok(pipeline) => visit(&pipeline),
+                    Err(error) => decode_error = Some(error.to_string()),
+                }
+            }
+        },
+    )?;
+    if let Some(error) = decode_error {
+        return Err(OrbitError::Store(format!(
+            "cannot scan compressed pipeline for blob references: {error}"
+        )));
+    }
+    Ok(())
 }
 
 fn selection(rows: i64, bytes: i64) -> RetentionSelection {

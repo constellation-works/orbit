@@ -298,7 +298,9 @@ fn is_completion_prefix(job: &JobV2, state: &PipelineState, step_id: &str) -> bo
 fn prefix_digest(run: &JobRun, job: &JobV2, state: &PipelineState) -> Result<String, OrbitError> {
     // Finalization can update the checkpoint timestamp without changing what
     // the next attempt executes. Every other input to the replay is bound.
-    let mut state = serde_json::to_value(state).map_err(|error| refuse(error.to_string()))?;
+    let mut canonical = state.clone();
+    canonical.terminal_pipeline_compressed = false;
+    let mut state = serde_json::to_value(canonical).map_err(|error| refuse(error.to_string()))?;
     if let Some(object) = state.as_object_mut() {
         object.remove("updated_at");
     }

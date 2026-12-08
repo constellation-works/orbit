@@ -108,8 +108,8 @@ both absence and presence. Path fields live on `WorkspacePaths` in
 | `deployments/`, `orbit.db.bak*` | build directories and store copies left by deploys | disposable once the deploy is verified; `orbit gc deployments` keeps the newest and anything that built the installed or rollback executable |
 
 Store retention can remove old history from this database. `retention.audit_days` and
-`retention.runs_days` default to 60 days; they define eligibility but do not delete data
-by themselves. On a large store, `retention.runs_days = 30` can reclaim more terminal
+`retention.runs_days` default to 60 and 30 days respectively; they define eligibility but do not delete data
+by themselves. A longer runs window retains more terminal
 run state than the default. Values below 30, including the `--older-than-days` override,
 are refused: Reliability > Pipeline echo dedupe and forecast-accuracy per-drain limiter
 shares still read 30 days of run state. Audit retention can stay at 60.

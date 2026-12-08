@@ -270,7 +270,8 @@ fn active_run_documents(rt: &OrbitRuntime) -> Result<Vec<String>, OrbitError> {
     let mut documents = Vec::with_capacity(runs.len() * 2);
     for run in runs {
         documents.push(serde_json::to_string(&run).map_err(encode_error)?);
-        if let Some(state) = crate::app::run::read_run_state(rt, &run.run_id)? {
+        if let Some(mut state) = crate::app::run::read_run_state(rt, &run.run_id)? {
+            state.terminal_pipeline_compressed = false;
             documents.push(serde_json::to_string(&state).map_err(encode_error)?);
         }
     }
