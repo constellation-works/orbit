@@ -166,10 +166,7 @@ fn copy_input_file(
 ) -> io::Result<()> {
     // A source replaced by a FIFO must not block open, and a symlink swap
     // must not turn a copied file into an unadmitted read of its target.
-    let mut input = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(source)?;
+    let mut input = orbit_common::fs::io::open_read_only_no_follow(source)?;
     let metadata = input.metadata()?;
     if !metadata.is_file() {
         return Err(io::Error::new(
