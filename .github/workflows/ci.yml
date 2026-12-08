@@ -558,8 +558,8 @@ jobs:
     name: CI guardrails
     runs-on: ubuntu-latest
     # A change to a guard script also runs that guard's self-tests; the
-    # dependency-direction suite alone needs over 30 minutes on a runner.
-    timeout-minutes: 45
+    # dependency-direction suite finishes in well under 20 minutes.
+    timeout-minutes: 30
     env:
       # A failed sccache server compiles locally instead of failing the build.
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
