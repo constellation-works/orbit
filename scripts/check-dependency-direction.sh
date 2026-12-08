@@ -1583,9 +1583,9 @@ def run_inherent_calls_into(args, out, err):
         if any(str(rel).startswith(e) for e in exempt):
             continue
         entry = get_file(path)
-        lower_path = entry["module_parts"]
+        lower_path = list(entry["module_parts"]) if entry["module_parts"] is not None else None
         if lower_path is None:
-            lower_path = [app.name, *rel.with_suffix().parts]
+            lower_path = [app.name, *rel.with_suffix("").parts]
             if lower_path[-1:] == ["mod"]:
                 lower_path.pop()
         elif lower_path[-1:] in (["lib"], ["main"]):
