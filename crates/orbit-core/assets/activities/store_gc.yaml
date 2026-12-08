@@ -10,10 +10,11 @@ spec:
     `retention.audit_days`, `retention.runs_days`, and the fixed 14-day
     journal window: delete command and run audit rows older than the audit
     window, sweep the audit blobs no remaining row or pending write names,
-    drop the pipeline state of terminal runs older than the run window, and
-    delete applied task commit journal rows older than 14 days (keeping each
-    task's newest applied row). Deletes run in batches
-    of short write transactions; VACUUM is left to the operator.
+    drop the pipeline state of terminal runs older than the run window, delete
+    applied task commit journal rows older than 14 days (keeping each task's
+    newest applied row), and prune stored backlog forecasts older than 90 days
+    except each workspace's newest 60. Deletes run in batches of short write
+    transactions; VACUUM is left to the operator.
   input_schema_json:
     type: object
   output_schema_json:

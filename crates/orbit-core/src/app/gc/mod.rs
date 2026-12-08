@@ -37,9 +37,10 @@ pub use deployment::{
 };
 pub(crate) use scratch::gc_scratch_by_age;
 pub use store::{
-    AuditGcReport, BatchReport, BlobSweepReport, JournalGcReport, RESOURCE_MINUTES_RETENTION_DAYS,
-    ResourceMinutesRetentionReport, RetentionTableReport, RunGcReport, StoreRetentionOverview,
-    StoreSpaceReport,
+    AuditGcReport, BACKLOG_FORECAST_KEPT_NEWEST, BACKLOG_FORECAST_RETENTION_DAYS,
+    BacklogForecastRetentionReport, BatchReport, BlobSweepReport, JournalGcReport,
+    RESOURCE_MINUTES_RETENTION_DAYS, ResourceMinutesRetentionReport, RetentionTableReport,
+    RunGcReport, StoreRetentionOverview, StoreSpaceReport,
 };
 pub(crate) use store::{gc_audit, gc_journal, gc_runs, store_retention_overview};
 pub use tmp::{TmpGcReport, TmpGcResult};

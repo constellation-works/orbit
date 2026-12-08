@@ -34,8 +34,8 @@ you pass `--confirm`:
 ```bash
 orbit gc audit                        # rows and bytes past retention.audit_days, and unreferenced blobs
 orbit gc audit --confirm              # delete them
-orbit gc runs                         # terminal runs past retention.runs_days that still keep pipeline state
-orbit gc runs --confirm               # drop that state; the run, its steps and summary stay
+orbit gc runs                         # terminal runs past retention.runs_days that still keep pipeline state, plus stored backlog forecasts older than 90 days
+orbit gc runs --confirm               # drop that state and prune those forecasts; the run, its steps and summary stay
 orbit gc journal                      # applied commit journal rows older than 14 days
 orbit gc journal --confirm            # delete them; unsettled rows and each task's newest stay
 orbit gc audit --older-than-days 30   # one-off window instead of the configured one
@@ -69,6 +69,13 @@ The same pass prunes per-minute run and host resource history
 than 30 days, regardless of the run window, except rows kept at any age: each
 workspace, work class and complexity's newest 200 deliveries, the newest 10,000
 forecasts, and host minutes from the oldest kept forecast onward.
+
+The same pass also prunes stored backlog forecasts (`backlog_forecasts`)
+older than 90 days, regardless of the run window, except each workspace's
+newest 60 rows, which are kept at any age. Scoring and the residual
+correction read the newest stored rows and the 90-day observation window
+behind them, and a workspace idle past the cutoff still keeps its newest
+rows, so calibration keeps working on the retained window.
 
 Auto-concurrency profiles and forecast accuracy keep working on those rows;
 older raw samples are lost. Durable lock-denial facts and commit outcomes

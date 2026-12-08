@@ -3,7 +3,9 @@ use clap::Args;
 #[derive(Args)]
 #[command(
     after_help = "Without --confirm this only reports. A held run and every non-terminal run \
-                  are never touched. The run row, its steps and its summary stay.\n\n\
+                  are never touched. The run row, its steps and its summary stay. Stored \
+                  backlog forecasts older than 90 days go in the same pass, except each \
+                  workspace's newest 60.\n\n\
                   Examples:\n  \
                   orbit gc runs\n  \
                   orbit gc runs --confirm",
@@ -13,7 +15,9 @@ use clap::Args;
                        keeps its own window. A held run, which review evidence can still resume, \
                        and every non-terminal run are never touched. The run row, its steps and \
                        its summary stay, so `orbit run show` and run history keep working, and \
-                       `archived_at` records when the state was dropped.\n\n\
+                       `archived_at` records when the state was dropped. Stored backlog forecasts \
+                       older than 90 days go in the same pass, except each workspace's newest 60, \
+                       which scoring and calibration keep reading.\n\n\
                        Rows kept by count, and the resource-history window: installed \
                        orbit-setup skill `references/maintenance-storage.md`.\n\n\
                        Examples:\n  \

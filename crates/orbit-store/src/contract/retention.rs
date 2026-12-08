@@ -80,6 +80,8 @@ pub enum RetentionIdSource {
     JobRuns,
     /// `task_commit_journal`.
     CommitJournal,
+    /// `backlog_forecasts`.
+    BacklogForecast,
 }
 
 /// Applied task commit journal rows a retention pass may delete, named by

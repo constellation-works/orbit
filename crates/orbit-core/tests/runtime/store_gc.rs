@@ -209,6 +209,73 @@ crate::scenario_table!(
     retention_retries_busy_batches_and_keeps_live_rows,
 );
 
+/// `gc runs` reports old backlog forecasts without deleting them, then
+/// prunes them with `--apply`, keeping each workspace's newest rows so
+/// scoring reads keep working.
+fn backlog_forecast_retention_reports_then_prunes_old_snapshots() {
+    let (_root, runtime) = gc_runtime();
+    let store = runtime.sqlite_store().unwrap();
+    let workspace = runtime.workspace_id().unwrap();
+    let now = chrono::Utc::now();
+    for i in 0..65 {
+        let at = now - chrono::Duration::days(100) + chrono::Duration::hours(i);
+        store
+            .write(|tx| {
+                tx.backlog_forecast()
+                    .put(&orbit_store::contract::StoredBacklogForecast {
+                        workspace_id: workspace.clone(),
+                        forecast_at: at,
+                        model_version: 25,
+                        inputs_json: "{}".to_string(),
+                        result_json: "{}".to_string(),
+                        tasks_json: "[]".to_string(),
+                    })
+            })
+            .unwrap();
+    }
+
+    let plan = gc::gc_runs(&runtime, false, Some(30)).unwrap();
+    assert_eq!(
+        plan.backlog_forecasts.table, "backlog_forecasts",
+        "gc runs reports the backlog forecast horizon"
+    );
+    assert_eq!(plan.backlog_forecasts.retention_days, 90);
+    assert_eq!(plan.backlog_forecasts.kept_newest, 60);
+    assert_eq!(plan.backlog_forecasts.rows, 5);
+    assert_eq!(plan.backlog_forecasts.rows_removed, 0);
+    assert_eq!(
+        store
+            .connection()
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM backlog_forecasts", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        65,
+        "a plan deletes nothing"
+    );
+
+    let applied = gc::gc_runs(&runtime, true, Some(30)).unwrap();
+    assert_eq!(applied.backlog_forecasts.rows_removed, 5);
+    let kept = store
+        .read()
+        .unwrap()
+        .backlog_forecast()
+        .list(&workspace, 100)
+        .unwrap();
+    assert_eq!(kept.len(), 60, "the newest rows stay for scoring reads");
+    assert!(
+        kept.iter()
+            .all(|row| row.forecast_at > now - chrono::Duration::days(100)),
+        "the pruned rows are the oldest ones"
+    );
+}
+
+crate::scenario_table!(
+    backlog_forecast_retention_scenarios,
+    backlog_forecast_retention_reports_then_prunes_old_snapshots,
+);
+
 #[cfg(unix)]
 crate::scenario_table!(
     orphan_timing_scenarios,
