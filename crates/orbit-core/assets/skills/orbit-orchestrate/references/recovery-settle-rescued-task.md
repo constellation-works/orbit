@@ -29,6 +29,13 @@ backlog owner publication settles only at its exact published head.
 A merged head with any other commit does not. An owed post-deploy measurement
 still needs the operator's met record.
 
+An implementer's unmet-criteria report holds a merged delivery in `review` the
+same way. While its newest report names an acceptance criterion unmet or partly
+met, or cannot be read, settlement and owner auto-landing refuse, and the reason
+names the criteria. Approving the task (`orbit task update <task-id> --approve`)
+releases the hold unless a local run still lists it; so does a later handoff
+that reports every criterion met.
+
 A claimed handoff whose completion authority an operator revoked keeps its claim
 `handed_off` and task in `review`; Approve is refused and revocation is final.
 When exactly that handoff's PR merged into its landing branch outside Orbit,

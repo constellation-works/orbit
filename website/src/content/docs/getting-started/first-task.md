@@ -71,7 +71,10 @@ ways:
 - Let Orbit settle it. Each `orbit run auto` delivery window, and
   `orbit task settle-merged <id>`, moves a task to `done` once its pull
   request has merged. A task with a live run or claim, or with a post-deploy
-  criterion not yet recorded, stays open.
+  criterion not yet recorded, stays open. So does a task whose implementer
+  reported an acceptance criterion unmet or only partly met, or left a report
+  Orbit cannot read: it stays in `review` after the merge until you approve it
+  after reading the reasons, or a later handoff reports every criterion met.
 
 Neither route merges anything for you. Merging stays your decision unless you
 [let runs merge](/getting-started/workflows/#completing-work-with---complete).
