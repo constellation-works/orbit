@@ -15,21 +15,23 @@ reads and records delivery through it. Other unscoped edits stay refused during
 the claim. Automation and agent comments are not steering.
 
 The run carries outstanding operator comments, oldest first, in its next safe
-task-context prompt, each at most once per run. Verify with
-`orbit task show <task-id>`: find the run and step's `steering_delivered` event
-and confirm the comment is under `delivered`; one under `truncated` was not
-carried in full. The delivery watermark is internal pipeline state; the event
-is the operator-facing receipt. Agent narrative in the execution summary may
-help diagnose but is not needed to confirm delivery.
+task-context prompt, each at most once per run. Verify with `orbit task show
+<task-id>`: find the run and step's `steering_delivered` event and confirm the
+comment is under `delivered`; one under `truncated` was not carried in full.
+
+The delivery watermark is internal pipeline state; the event is the
+operator-facing receipt. Agent narrative in the execution summary may help
+diagnose but is not needed to confirm delivery.
 
 When steering is enabled, `task_pr_pipeline` and `task_local_pipeline`, plus
 `task_claimed_pr_pipeline` and `task_claimed_local_pipeline`, check for
 undelivered comments before `commit`. An outstanding comment sends the
-uncommitted candidate through a bounded steering round, up to `max_rounds`. If
-the limit is spent, or the last round delivers none of the remaining comments,
-the task is held as `steering_unconsumed` and the run stops uncommitted.
-Inspect the comments, then requeue, reply with clarification, or accept the
-candidate through the normal review record.
+uncommitted candidate through a bounded steering round, up to `max_rounds`.
+
+If the limit is spent, or the last round delivers none of the remaining
+comments, the task is held as `steering_unconsumed` and the run stops
+uncommitted. Inspect the comments, then requeue, reply with clarification, or
+accept the candidate through the normal review record.
 
 Configure steering for the workspace:
 

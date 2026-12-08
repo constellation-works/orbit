@@ -8,20 +8,18 @@
 //! preserves it. When a copy is enabled, sync reports what supersedes it;
 //! this does not enable or configure a replacement routine.
 
-use std::fs;
-use std::path::Path;
-
 use orbit_automation::auto_tasks::settings::{load_settings_table, write_settings_table};
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
+use std::fs;
+use std::path::Path;
 
+use super::setting::{AUTO_TASK_ASSET_KIND, classify_bundled_file};
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetAction, ManagedAssetLayout,
     ManagedAssetOutcome, ManagedAssetReconcileMode, load_managed_asset_manifest,
     resolve_confined_asset_path,
 };
-
-use super::setting::{AUTO_TASK_ASSET_KIND, classify_bundled_file};
 
 /// Retiring a default: drop it from `DEFAULT_AUTO_TASK_FILES`, keep its
 /// last shipped template in place and list it here in the same change.

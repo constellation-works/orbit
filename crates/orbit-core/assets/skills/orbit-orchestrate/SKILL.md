@@ -98,6 +98,7 @@ stays within its assigned task.
 | Read the v2 audit trail, transcript blobs and failure classes | [`references/run-debugging-audit-trail.md`](references/run-debugging-audit-trail.md) |
 | Find, answer or verify a decision request on held work | [`references/run-debugging-decisions.md`](references/run-debugging-decisions.md) |
 | Read a typed delivery refusal and choose the next step | [`references/run-debugging-delivery-holds.md`](references/run-debugging-delivery-holds.md) |
+| Read a check, repair or source-branch delivery refusal and choose the next step | [`references/run-debugging-delivery-holds-checks.md`](references/run-debugging-delivery-holds-checks.md) |
 | Check branch, divergence and conflict evidence for a failed run | [`references/run-debugging-git-state.md`](references/run-debugging-git-state.md) |
 | Trace parent and child failures or interpret history, incidents and failure rows | [`references/run-debugging-history.md`](references/run-debugging-history.md) |
 | Hydrate a settled claim's missing leaf run evidence from its follower (operator on the owner), or verify its outcome | [`references/run-debugging-history.md#settlement-hydration`](references/run-debugging-history.md#settlement-hydration) |

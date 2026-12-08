@@ -24,11 +24,10 @@
 //! caller that keeps the history-only facts (the dashboard) answers another
 //! selection without rescanning.
 
-use std::time::Duration;
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use super::fact::CodebaseFacts;
 use super::regression::RegressionFilter;

@@ -17,10 +17,6 @@
 //! run it resumes, and only while the producer record equals it and every
 //! file still hashes to its recorded digest.
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-
 use orbit_engine::activity_job::script_stdout_output;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
 use orbit_types::workflow::activity_job::{
@@ -29,6 +25,9 @@ use orbit_types::workflow::activity_job::{
     script_failure, script_output_media_type, script_output_set_id, script_output_total_cap,
 };
 use sha2::{Digest, Sha256};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
 

@@ -104,13 +104,13 @@ use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_types::workflow::AutoTaskSchedule;
 use serde_json::Value;
+use std::borrow::Cow;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::{Core, Task};
-use std::borrow::Cow;
 
+pub use super::tool_call::Input;
 pub(crate) use crate::app::plugin::DEFAULT_AUTO_TASK_FILES;
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use demoted::release_demoted_auto_tasks;
@@ -125,10 +125,6 @@ pub(crate) use setting::{
     AUTO_TASK_ASSET_KIND, bundled_run_failure_definition, classify_bundled_file,
     migrate_settings_only_forks,
 };
-
-#[cfg(feature = "test-support")]
-pub(crate) use completion::test_support as completion_test_support;
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crud::{
     AutoTaskAddParams, AutoTaskTemplatePatch, AutoTaskUpdateParams, auto_task_add,
@@ -171,6 +167,9 @@ pub use toggle::{
     AutoTaskToggleError, AutoTaskToggleOutcome, AutoTaskToggleProfile, auto_task_toggle,
     auto_task_toggle_command,
 };
+
+#[cfg(feature = "test-support")]
+pub(crate) use completion::test_support as completion_test_support;
 
 /// Shipped defaults whose bundled body is `enabled: true`. Every default
 /// currently ships disabled, and workspace sync refuses a bundled body that

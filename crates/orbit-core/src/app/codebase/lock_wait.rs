@@ -9,10 +9,9 @@
 //! same wait. Each denial names the tasks holding the conflicting files, so
 //! an episode also knows whom it waited on.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::fact::CodebaseFacts;
 use super::section::Params;

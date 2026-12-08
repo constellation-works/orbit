@@ -24,6 +24,7 @@ use crate::ssh_tunnel::{self, ProbeLimit, TunnelOrigin, TunnelSpec, Unattended};
 /// Longer than [`ATTACH_BUDGET`], so a budget that starts at process spawn
 /// expires while the listener is still down.
 const BIND_DELAY: Duration = Duration::from_millis(2000);
+
 const ATTACH_BUDGET: Duration = Duration::from_millis(500);
 
 const STUB_SSH: &str = r#"#!/usr/bin/env python3

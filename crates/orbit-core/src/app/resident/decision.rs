@@ -222,6 +222,13 @@ impl ConsensusReader<'_> {
                 "add a tag with answer=add_tag before answering",
             ));
         }
+        // An election keeps the quorum route it was called on: no tag moves it.
+        if request.consensus_election().is_some() {
+            return Err(refused(
+                "consensus_tag_refused",
+                "an election takes no tags: its quorum route is fixed",
+            ));
+        }
         let (mut tags, list) = classify_tags(owner.0.consensus_settings(), vec![tag.to_string()])?;
         let tag = tags
             .pop()

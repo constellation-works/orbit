@@ -3,11 +3,8 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::{
-    DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY,
-};
 use orbit_core::Core;
-use orbit_core::app::task::{DashboardAction, Outcome};
+use orbit_core::app::task::{DashboardAction, DashboardOperation, Outcome};
 use orbit_core::app::task::{PostDeployOperatorRecord, PostDeployRecordRefusal};
 use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal};
 use orbit_types::workflow::PostDeployOutcome;
@@ -17,9 +14,9 @@ use std::sync::Arc;
 use super::DASHBOARD_ACTOR;
 use super::lifecycle::recovery_refusal;
 use super::request::{PilotAdmissionBody, PostDeployBody};
-use super::writes::{WebTaskMutationMeta, run_audited_web_task_mutation};
+use super::writes::{WebTaskMutationMeta, governed_bad_request, run_audited_web_task_mutation};
 use crate::api::helpers;
-use crate::api::routines::{authorization_denied, authorized_caller};
+use crate::api::routines::dashboard_caller;
 use crate::api::write_caller::WebWriteCaller;
 use crate::api::{OptionalJson, bad_request, validate_id};
 use crate::state::{DashboardState, WsCore};
@@ -43,14 +40,15 @@ pub(in crate::api) async fn pilot_admission_task_action(
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<PilotAdmissionBody>,
 ) -> Response {
-    if let Err(denial) =
-        authorized_caller(&DASHBOARD_TASK_PILOT_ADMISSION, state.operator_session())
-    {
-        return authorization_denied(denial);
-    }
     let id = match validate_id(&id) {
         Ok(id) => id.to_string(),
-        Err(message) => return bad_request(message),
+        Err(message) => {
+            return governed_bad_request(
+                &state,
+                DashboardOperation::PilotAdmission,
+                bad_request(message),
+            );
+        }
     };
     let record = match PilotAdmissionOperatorRecord::from_operator_input(
         body.verdict.or(body.decision).or(body.action).as_deref(),
@@ -58,19 +56,27 @@ pub(in crate::api) async fn pilot_admission_task_action(
     ) {
         Ok(record) => record,
         Err(PilotAdmissionRecordRefusal::VerdictInvalid) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": "pilot admission needs a verdict of `clear` or `approve-anyway`",
-                    "code": "pilot_admission_verdict_invalid"
-                })),
-            )
-                .into_response();
+            return governed_bad_request(
+                &state,
+                DashboardOperation::PilotAdmission,
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "error": "pilot admission needs a verdict of `clear` or `approve-anyway`",
+                        "code": "pilot_admission_verdict_invalid"
+                    })),
+                )
+                    .into_response(),
+            );
         }
         Err(PilotAdmissionRecordRefusal::EvidenceRequired) => {
-            return evidence_required(
-                "pilot_admission_evidence_required",
-                "pilot admission needs evidence; it is recorded with the decision",
+            return governed_bad_request(
+                &state,
+                DashboardOperation::PilotAdmission,
+                evidence_required(
+                    "pilot_admission_evidence_required",
+                    "pilot admission needs evidence; it is recorded with the decision",
+                ),
             );
         }
     };
@@ -82,6 +88,7 @@ pub(in crate::api) async fn pilot_admission_task_action(
         json!({ "verdict": verdict }),
     );
     meta.role = Some(DASHBOARD_ACTOR.to_string());
+    meta.origin = dashboard_caller(&state, None, "");
     let result = helpers::blocking_join("task pilot admission", move || {
         run_audited_web_task_mutation(
             &core,
@@ -117,9 +124,16 @@ async fn record_post_deploy_met(
     criterion: Option<usize>,
     evidence: Option<String>,
 ) -> Response {
-    if let Err(denial) = authorized_caller(&DASHBOARD_TASK_POST_DEPLOY, state.operator_session()) {
-        return authorization_denied(denial);
-    }
+    let id = match validate_id(&id) {
+        Ok(id) => id.to_string(),
+        Err(message) => {
+            return governed_bad_request(
+                &state,
+                DashboardOperation::PostDeploy,
+                bad_request(message),
+            );
+        }
+    };
     let record = match PostDeployOperatorRecord::from_operator_input(
         criterion,
         PostDeployOutcome::Met,
@@ -127,19 +141,27 @@ async fn record_post_deploy_met(
     ) {
         Ok(record) => record,
         Err(PostDeployRecordRefusal::CriterionRequired) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": "post-deploy record needs a 1-based criterion index",
-                    "code": "post_deploy_criterion_required"
-                })),
-            )
-                .into_response();
+            return governed_bad_request(
+                &state,
+                DashboardOperation::PostDeploy,
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "error": "post-deploy record needs a 1-based criterion index",
+                        "code": "post_deploy_criterion_required"
+                    })),
+                )
+                    .into_response(),
+            );
         }
         Err(PostDeployRecordRefusal::EvidenceRequired) => {
-            return evidence_required(
-                "post_deploy_evidence_required",
-                "post-deploy record needs evidence; it is recorded with the measurement",
+            return governed_bad_request(
+                &state,
+                DashboardOperation::PostDeploy,
+                evidence_required(
+                    "post_deploy_evidence_required",
+                    "post-deploy record needs evidence; it is recorded with the measurement",
+                ),
             );
         }
     };
@@ -151,6 +173,7 @@ async fn record_post_deploy_met(
         json!({ "criterion": criterion }),
     );
     meta.role = Some(DASHBOARD_ACTOR.to_string());
+    meta.origin = dashboard_caller(&state, None, "");
     let result = helpers::blocking_join("task post-deploy record", move || {
         run_audited_web_task_mutation(
             &core,
@@ -186,10 +209,6 @@ pub(in crate::api) async fn post_deploy_task_action(
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<PostDeployBody>,
 ) -> Response {
-    let id = match validate_id(&id) {
-        Ok(id) => id.to_string(),
-        Err(message) => return bad_request(message),
-    };
     record_post_deploy_met(
         state,
         caller,
@@ -210,10 +229,6 @@ pub(in crate::api) async fn post_deploy_met_task_action(
     Path((id, criterion)): Path<(String, String)>,
     OptionalJson(body): OptionalJson<PostDeployBody>,
 ) -> Response {
-    let id = match validate_id(&id) {
-        Ok(id) => id.to_string(),
-        Err(message) => return bad_request(message),
-    };
     // Parsed here rather than by the extractor, so the operator check runs
     // before a malformed index is refused.
     record_post_deploy_met(

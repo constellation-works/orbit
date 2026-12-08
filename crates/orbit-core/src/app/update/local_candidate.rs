@@ -26,14 +26,13 @@
 //! runs and installs the staged copy, so replacing the candidate's pathname
 //! mid-update changes neither what runs nor what is installed.
 
-use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::generation::executable_generation;
 use orbit_common::security::release::normalize_sha256;
 use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use super::admission::{
     acquire_candidate_admissions, acquire_current_admissions, current_of, handover_of,

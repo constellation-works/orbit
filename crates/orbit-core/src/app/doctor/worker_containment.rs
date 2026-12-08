@@ -1,7 +1,7 @@
-use crate::OrbitRuntime;
 use orbit_config::{ConfigRoots, ResolvedConfig, WorkerContainmentSettings};
 
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
+use crate::OrbitRuntime;
 
 /// Report the `machine.worker_*` limits detached workers launch under, so an
 /// operator sees whether a runaway leaf is bounded in memory and CPU.

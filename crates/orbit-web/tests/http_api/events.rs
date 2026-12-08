@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use super::support::{Fixture, Server, isolated, json_ok};
 
 const WS: &str = "?workspace=ws_http_fixture";
+
 /// Bounds every stream read: a notice is due within one scan interval.
 const STREAM_TIMEOUT: Duration = Duration::from_secs(60);
 

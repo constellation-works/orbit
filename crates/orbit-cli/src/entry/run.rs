@@ -101,7 +101,8 @@ pub(crate) fn run(env: orbit_common::Env) {
         print_error(&error, &sink, operation.json_error_preference);
         orbit_common::observability::logging::exit(1);
     }
-    let _generation = pin_generation(&operation, &resolved, root_override.as_deref(), &env, &sink);
+    let mut generation =
+        pin_generation(&operation, &resolved, root_override.as_deref(), &env, &sink);
     let CommandOperation {
         runtime_need,
         task_owner_id,
@@ -172,6 +173,7 @@ pub(crate) fn run(env: orbit_common::Env) {
                 workspace_selector.as_deref(),
                 &env,
                 &resolved,
+                &mut generation,
             ),
         );
         finish_command(result, &sink, json_error_preference, None);
@@ -207,6 +209,7 @@ pub(crate) fn run(env: orbit_common::Env) {
         workspace_selector.as_deref(),
         &env,
         &resolved,
+        &mut generation,
     );
     // An app's `exec` authorizes and audits the command. The scope settles
     // that row once rendering finishes, and writes the row of an invocation

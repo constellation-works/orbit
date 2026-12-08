@@ -74,19 +74,22 @@ Each settlement's `accounting` (`{outcome, counts_as_failure, reason}`) says how
 a failure scan counts it, derived from its typed kind, class, pending-decision
 flag and the leaf's recorded step code, never its reason:
 
-- `outcome` is `failure`,
-  `review_decision_hold` (the pending decision above), `evidence_hold`,
-  `operator_cancel`, `upgrade_paused` (a `transient` settlement whose leaf recorded
-  `upgrade_quiesce`: an Orbit upgrade paused it), `delivery_hold` (an `environment`
-  settlement whose leaf recorded `delivery_stale_branch`: `worktree_setup` left a
-  retained branch or the owner base checkout untouched for operator inspection),
-  `provider_limit_hold` (a `release` with `failure_class: provider`,
-  `evidence: provider_unavailable` and recorded
-  `run_evidence.root_cause.code: provider_limit`), `policy_decision_hold` (a failed
-  `candidate` whose recorded `run_evidence.root_cause` has code `task_blocked_by_agent` and a
-  message parsing as blocker kind `unresolved_policy_decision` with nonempty evidence),
-  `baseline_red` (a `release` with `failure_class: baseline_red` and
-  `evidence: baseline_red`: the base is red and the owner holds the task), or `unrecorded`,
+- `outcome` is `failure`, `review_decision_hold` (the pending decision above),
+  `evidence_hold`, `operator_cancel`, `upgrade_paused` (a `transient` settlement
+  whose leaf recorded `upgrade_quiesce`: an Orbit upgrade paused it),
+  `delivery_hold` (an `environment` settlement whose leaf recorded
+  `delivery_stale_branch`: `worktree_setup` left a retained branch or the owner
+  base checkout untouched for operator inspection),
+  - `provider_limit_hold` (a `release` with `failure_class: provider`,
+    `evidence: provider_unavailable` and recorded `run_evidence.root_cause.code:
+    provider_limit`),
+  - `policy_decision_hold` (a failed `candidate` whose recorded
+    `run_evidence.root_cause` has code `task_blocked_by_agent` and a message
+    parsing as blocker kind `unresolved_policy_decision` with nonempty
+    evidence),
+  - `baseline_red` (a `release` with `failure_class: baseline_red` and
+    `evidence: baseline_red`: the base is red and the owner holds the task), or
+  - `unrecorded`,
 - with `counts_as_failure`
   (true for `failure` and `unrecorded`; false for every other outcome, including
   `baseline_red`) and

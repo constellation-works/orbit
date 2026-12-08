@@ -17,10 +17,6 @@
 //! or the legacy `refs/orbit/automation/<attempt id>` pins earlier releases
 //! wrote into one shared namespace, which no owner can prove are its own.
 
-use super::consumer_states;
-use crate::OrbitRuntime;
-use crate::app::automation::source::Source;
-use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 use orbit_automation::{
     AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
 };
@@ -31,6 +27,11 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::path::Path;
+
+use super::consumer_states;
+use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
+use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
 /// The shared namespace releases before owner scoping pinned attempts in.
 /// Counted and retained by cleanup; never written or deleted here.

@@ -1,11 +1,10 @@
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_types::record::{
     AuthorClass, NoticeEvidence, NoticeKind, NoticeLinkedTask, NoticeScope,
     resident_notice_key_prefix,
 };
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::notice::authority::NoticePoster;

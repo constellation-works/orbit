@@ -20,13 +20,14 @@ allow-listed environment.
 
 `PATH` and allowed toolchain variables resolve by default from the owner's
 interactive login shell, else a non-interactive login shell; each probe is
-bounded to 10 seconds and cached two minutes. Only allow-listed variables
-cross; the shell environment is not copied. Keep `rg`, `cargo` and other
-required tools on that `PATH`. Failed validation logs (nested build scripts
-included) show `Required validation PATH=…`; compare it with the service's
-`Environment=PATH=…` when a tool is missing. After changing the launching
-service's environment, restart it between runs and confirm a new box delivery
-passes `candidate_validate`.
+bounded to 10 seconds and cached two minutes. Only allow-listed variables cross;
+the shell environment is not copied. Keep `rg`, `cargo` and other required tools
+on that `PATH`.
+
+Failed validation logs (nested build scripts included) show `Required validation
+PATH=…`; compare it with the service's `Environment=PATH=…` when a tool is
+missing. After changing the launching service's environment, restart it between
+runs and confirm a new box delivery passes `candidate_validate`.
 
 `workflow.validation_env.path` prepends explicit entries (leading `~/` expands
 to the owner's home) to the resolved PATH and to agent sessions' PATH, so a
@@ -63,14 +64,16 @@ scope with it (2026-10-12). Scope units accept no `OOMScoreAdjust=`, so the
 worker sets it on itself before `systemd-run` execs it; check with
 `cat /proc/<worker_pid>/oom_score_adj`.
 
-`machine.worker_cpu_quota` keeps a runaway loop in one leaf from starving
-other leaves and the drain's admission control (2026-10-10 load average 89.7
-on 32 cores). Off by default; pick about cores ÷ drain concurrency, e.g.
-`orbit config set --global machine.worker_cpu_quota 400`. systemd enforces it
-only where the user manager delegates the cpu controller (check
-`cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers`);
-otherwise it is accepted but not enforced. No effect on macOS (no systemd
-scopes).
+`machine.worker_cpu_quota` keeps a runaway loop in one leaf from starving other
+leaves and the drain's admission control (2026-10-10 load average 89.7 on 32
+cores).
+
+Off by default; pick about cores ÷ drain concurrency, e.g. `orbit config set
+--global machine.worker_cpu_quota 400`. systemd enforces it only where the user
+manager delegates the cpu controller (check `cat
+/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id
+-u).service/cgroup.controllers`); otherwise it is accepted but not enforced. No
+effect on macOS (no systemd scopes).
 
 `orbit doctor` (row `worker-containment`) shows the configured limits.
 
@@ -87,44 +90,50 @@ cat "$scope_dir"/{memory.max,pids.max,memory.events,pids.events}
 ```
 
 A run failing after its scope hit a limit shows `worker_resource_limit` in
-`orbit run show`, naming `memory.max` / `pids.max` and the count of OOM kills
-or refused forks. The worker records it, or its launcher if the worker died
-and the launcher still watches. If the launcher had exited, the run can end
-`interrupted` / `process_not_found`; its `worker exit:` clause says no exit
-status was observed and what the scope recorded at claim time still reports:
-unit result and counters, or that the scope is gone plus its
-`journalctl --user -u <unit>` command. Correlate with
+`orbit run show`, naming `memory.max` / `pids.max` and the count of OOM kills or
+refused forks. The worker records it, or its launcher if the worker died and the
+launcher still watches.
+
+If the launcher had exited, the run can end `interrupted` / `process_not_found`;
+its `worker exit:` clause says no exit status was observed and what the scope
+recorded at claim time still reports: unit result and counters, or that the
+scope is gone plus its `journalctl --user -u <unit>` command. Correlate with
 `journalctl -k --since '1 hour ago' | rg -i 'oom|orbit-worker'`.
 
 When a drain and its leaves die together (user manager killed), no cancel is
 needed: `orbit run history` or `orbit run show` on the follower marks each run
 whose worker is gone `interrupted` and settles the pull claims they left with
-the owner (a dead leaf's recorded failure; release of a claim admitted but
-never launched). Only claims no live drain pulls for and whose leaf is not
-running are settled, so these reads contact no owner while a drain or leaf
-is alive. `--no-reconcile` reads stored records without either step.
+the owner (a dead leaf's recorded failure; release of a claim admitted but never
+launched).
+
+Only claims no live drain pulls for and whose leaf is not running are settled,
+so these reads contact no owner while a drain or leaf is alive. `--no-reconcile`
+reads stored records without either step.
 
 When containment is disabled, workers launch in the caller's cgroup by
-configuration and Linux logs one warning per Orbit process. With the default
-`warn` mode, if Linux's systemd-scope availability check cannot reach a user
-manager (containers, sandboxes, no `XDG_RUNTIME_DIR`), Orbit launches the
-worker in the caller's cgroup and logs one warning per Orbit process
-(`orbit log tail --level warn --target orbit.core.job_run`: "pipeline workers
-launch without a bounded systemd scope"). If the check succeeds but the
-selected scoped launcher later fails, worker startup fails without an
-uncontained retry.
+configuration and Linux logs one warning per Orbit process.
+
+With the default `warn` mode, if Linux's systemd-scope availability check cannot
+reach a user manager (containers, sandboxes, no `XDG_RUNTIME_DIR`), Orbit
+launches the worker in the caller's cgroup and logs one warning per Orbit
+process (`orbit log tail --level warn --target orbit.core.job_run`: "pipeline
+workers launch without a bounded systemd scope").
+
+If the check succeeds but the selected scoped launcher later fails, worker
+startup fails without an uncontained retry.
 
 macOS instead uses an in-worker watchdog when containment is enabled. Every
 second it checks the tracked process/session set's physical footprint and
 process count against `machine.worker_memory_max` and
 `machine.worker_tasks_max`; on breach it records the eight largest consumers,
-SIGTERMs descendants, SIGKILLs after one second, finalizes the run as failed
-and terminates the worker last. The worker owns it, so exiting the submitting
-CLI does not stop it. `orbit doctor` and submission notes label it
-**watchdog**, never kernel containment. `off` disables it; macOS has no
-memory high-water throttling or CPU quota. Percent limits use physical RAM;
-`infinity` disables only the memory ceiling. The five-second profile sampler
-is unchanged.
+SIGTERMs descendants, SIGKILLs after one second, finalizes the run as failed and
+terminates the worker last.
+
+The worker owns it, so exiting the submitting CLI does not stop it. `orbit
+doctor` and submission notes label it **watchdog**, never kernel containment.
+`off` disables it; macOS has no memory high-water throttling or CPU quota.
+Percent limits use physical RAM; `infinity` disables only the memory ceiling.
+The five-second profile sampler is unchanged.
 
 A breach shows `worker_resource_limit` in `orbit run show` with command names,
 PIDs and memory bytes of top consumers. The run keeps one bounded snapshot
@@ -149,12 +158,13 @@ included (strict stays kernel-only); `orbit run show` reports
 Uncontained workers share the launching service's cgroup. The rendered
 `orbit-sweep.service` carries `MemoryHigh=70%` and `TasksMax=4096` as a
 backstop; `orbit clock enable` rewrites an older installed unit.
-`orbit-web.service` is operator-installed: bound it with a user drop-in such
-as `~/.config/systemd/user/orbit-web.service.d/limits.conf` (`[Service]`
+
+`orbit-web.service` is operator-installed: bound it with a user drop-in such as
+`~/.config/systemd/user/orbit-web.service.d/limits.conf` (`[Service]`
 `MemoryHigh=`, `MemoryMax=`, `TasksMax=`), then `systemctl --user
-daemon-reload`; apply to the running unit with `systemctl --user
-set-property orbit-web.service …`, not a restart, which would interrupt
-in-flight uncontained runs.
+daemon-reload`; apply to the running unit with `systemctl --user set-property
+orbit-web.service …`, not a restart, which would interrupt in-flight uncontained
+runs.
 
 Restarts: a contained worker is outside the `orbit-web.service` and
 `orbit-sweep.service` cgroups, so restarting either never signals it. An

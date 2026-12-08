@@ -1,10 +1,9 @@
 //! Conservative integration-target ownership proof from an immutable Git tree.
 
+use git2::{ObjectType, Oid, Repository, Tree};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-use git2::{ObjectType, Oid, Repository, Tree};
 use toml::Value;
 
 use super::scenario_row::ScenarioRows;

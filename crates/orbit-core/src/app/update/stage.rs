@@ -7,15 +7,14 @@
 //! same-directory rename, which is atomic — so a crash can leave a stray
 //! staging file, but never a half-written `orbit`.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use chrono::NaiveDate;
 use orbit_common::OrbitError;
 use orbit_common::security::release::{
     RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
     checksum_for_asset, sha256_hex, verify_checksum_signature, verify_sha256_digest,
 };
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use super::source::{MAX_ARCHIVE_BYTES, ReleaseSource};
 

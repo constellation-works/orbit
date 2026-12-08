@@ -6,14 +6,6 @@
 //! so asking the outgoing process to converge state would apply the version
 //! the operator is leaving.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::{Duration, Instant};
-
-/// Environment variable bounding each `--version` and `update --contract`
-/// probe of a candidate or installed executable, in seconds.
-pub use orbit_common::env_vars::ORBIT_UPDATE_PROBE_TIMEOUT_SECS as PROBE_TIMEOUT_ENV;
 use orbit_common::fs::generation::{
     CompatibilityIdentity, GENERATION_CONTRACT, GenerationUpdate, HandoverCandidate,
     LEGACY_GENERATION_CONTRACT,
@@ -23,6 +15,14 @@ use orbit_common::process::{
 };
 use orbit_common::{Env, OrbitError};
 use serde::Serialize;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+/// Environment variable bounding each `--version` and `update --contract`
+/// probe of a candidate or installed executable, in seconds.
+pub use orbit_common::env_vars::ORBIT_UPDATE_PROBE_TIMEOUT_SECS as PROBE_TIMEOUT_ENV;
 
 /// How much of a failing step's stderr to carry into the report.
 const DETAIL_LIMIT: usize = 2000;

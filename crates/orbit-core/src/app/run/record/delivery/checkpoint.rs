@@ -6,10 +6,10 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-pub(super) use orbit_types::workflow::SuccessfulCheckpoint as Checkpoint;
-
 use super::observation::{DeliveryStep, MAX_ID_LEN};
 use crate::runtime::run_input::recorded_task_ids;
+
+pub(super) use orbit_types::workflow::SuccessfulCheckpoint as Checkpoint;
 
 pub(super) fn bounded_id<'a>(value: &'a str, field: &str) -> Result<&'a str, OrbitError> {
     let value = value.trim();

@@ -13,11 +13,7 @@ mod resident_recovery;
 
 pub(crate) use accept::accept_task_handoff_outcome;
 pub use accept::accepted_task_handoff;
-#[cfg(feature = "test-support")]
-pub use accept::{accept_task_handoff, landing_start_requests};
 pub use candidate::ExpectedCandidate;
-#[cfg(feature = "test-support")]
-pub use console::distributed_claim_console;
 pub use console::{DistributedClaimState, HandoffConsoleRefusal};
 pub use console::{
     ObservedClaim, approve_handoff_as_operator, distributed_claim_console_filtered,
@@ -31,3 +27,8 @@ pub use resident_recovery::{
     ClaimingHostRun, RESIDENT_RECOVER_REPLAY_SCOPE, abandoned_claim_evidence, current_claim,
     resident_recovery_target,
 };
+
+#[cfg(feature = "test-support")]
+pub use accept::{accept_task_handoff, landing_start_requests};
+#[cfg(feature = "test-support")]
+pub use console::distributed_claim_console;

@@ -1,15 +1,6 @@
 //! Observational runtime sources. Never use run listing/show or resume planners
 //! here: those entry points may reconcile owners or recover coordination journals.
 
-use super::source::{
-    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
-    workspace_degraded,
-};
-use crate::app::task;
-use crate::{
-    OrbitRuntime,
-    app::run::{self, AuditStepOutcome, RunOwnerLiveness},
-};
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{OrbitError, governance::attention::cursor};
 use orbit_store::contract::{ClaimInspection, JobRunQuery, LocalPullPhase};
@@ -25,6 +16,16 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
+};
+
+use super::source::{
+    AttentionCandidates, AttentionSourceContext, SharedOpenTasks, attention_reason, attention_task,
+    workspace_degraded,
+};
+use crate::app::task;
+use crate::{
+    OrbitRuntime,
+    app::run::{self, AuditStepOutcome, RunOwnerLiveness},
 };
 
 const RUNTIME_KINDS: [AttentionKind; 3] = [

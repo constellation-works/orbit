@@ -26,6 +26,7 @@ use std::path::PathBuf;
 
 use super::exec::{self, App, DashboardRow, Operation};
 use crate::Core;
+
 pub use dashboard::{DashboardConfigWrite, DashboardConfigWriteKind, DashboardConfigWriteResult};
 pub use orbit_config::ConfigScope;
 pub use orbit_runtime::refuse_indirect_uninitialized_caller_orbit;
@@ -33,10 +34,11 @@ pub use read::{
     ConfigGetResult, ConfigReadScope, ConfigShowData, ConfigShowRoots, ConfigShowWorkspaceBinding,
 };
 pub use view::parse_config_scope;
+pub use write::{ConfigUnsetRefusal, ConfigWriteInit, ConfigWriteOutcome, GuardedConfigUnset};
+
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use view::{effective_view, file_view, key_catalog};
-pub use write::{ConfigUnsetRefusal, ConfigWriteInit, ConfigWriteOutcome, GuardedConfigUnset};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use write::{

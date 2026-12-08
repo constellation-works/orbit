@@ -1,9 +1,5 @@
 //! The state consumer's entry point and its per-evaluation caches.
 
-use crate::OrbitRuntime;
-use crate::app::automation::preparation::InstructionSnapshot;
-use crate::app::automation::source::Source;
-use crate::app::automation::{PinOwner, consumer_key, preparation};
 use chrono::{DateTime, Utc};
 use orbit_automation::{
     AutomationError, automation_error_to_orbit,
@@ -19,6 +15,10 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::Host;
+use crate::OrbitRuntime;
+use crate::app::automation::preparation::InstructionSnapshot;
+use crate::app::automation::source::Source;
+use crate::app::automation::{PinOwner, consumer_key, preparation};
 
 impl<'a> Host<'a> {
     pub(crate) fn new(

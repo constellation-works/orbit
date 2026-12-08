@@ -1,8 +1,5 @@
 //! Persist and read owner-local accepted-result history.
 
-use std::io::Read;
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
 use orbit_common::fs::open_read_only_no_follow;
@@ -10,6 +7,8 @@ use orbit_types::workflow::{
     AUTO_TASK_ACCEPTED_HISTORY_SCHEMA_VERSION, AutoTaskAcceptedHistory,
     AutoTaskAcceptedHistoryFile, AutoTaskCompletionReceipt, AutoTaskResultStatus,
 };
+use std::io::Read;
+use std::path::PathBuf;
 
 use crate::OrbitRuntime;
 

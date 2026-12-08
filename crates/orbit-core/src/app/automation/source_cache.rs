@@ -1,13 +1,12 @@
 //! Source facts shared for one scheduler tick or routine inspection request.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::automation::SourceRevision;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 type HeadKey = (PathBuf, String, String);
 type LookupKey = (String, String, String);

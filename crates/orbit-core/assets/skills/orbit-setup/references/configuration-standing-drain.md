@@ -111,4 +111,4 @@ drain.keeper.submit` or `--tool drain.keeper.skip`.
 Two attention kinds report the keeper while enabled: `drain_paused` (medium)
 when intent has been `paused` over 12 hours while work waits, and
 `drain_breaker_open` (high) while the breaker is open. Neither is raised while
-the keeper is off. See [Attention](../../orbit/references/attention-kinds.md#standing-drain-keeper).
+the keeper is off. See [Attention](../../orbit/references/attention-kinds-hosts.md#standing-drain-keeper).

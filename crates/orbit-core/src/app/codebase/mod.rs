@@ -48,9 +48,14 @@ use serde_json::Value;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
+#[cfg(test)]
+use service::test_mark_absent_row_with_lookup;
+use service::{codebase_related_scan, codebase_scan};
+#[cfg(not(feature = "test-support"))]
+use service::{scan_analytics, scan_path_detail, scan_related};
 
+pub use super::tool_call::Input;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use diff_stat::{DIFF_STATS_BACKFILL_DEFAULT_LIMIT, DiffStatsBackfill};
 pub use fact::CodebaseFacts;
@@ -60,7 +65,6 @@ pub use risk::TaskRiskinessModel;
 pub use service::{
     CodebaseQuery, RelatedQuery, codebase_analytics, codebase_path_detail, codebase_related,
 };
-
 // Crate-internal re-exports for sibling apps, units and adapters.
 #[cfg(not(feature = "test-support"))]
 pub(crate) use diff_stat::landed_diff_stats;
@@ -72,11 +76,6 @@ pub(crate) use fact::{
     Anchor, BlockCause, SettledFailure, actor_kind, classify_block, failed_claim_settlements_of,
 };
 pub(crate) use service::codebase_scan_with_tasks;
-#[cfg(test)]
-use service::test_mark_absent_row_with_lookup;
-use service::{codebase_related_scan, codebase_scan};
-#[cfg(not(feature = "test-support"))]
-use service::{scan_analytics, scan_path_detail, scan_related};
 // `PilotAssessment` is named only by scorecard test fixtures.
 #[allow(unused_imports)]
 pub(crate) use pilot::{

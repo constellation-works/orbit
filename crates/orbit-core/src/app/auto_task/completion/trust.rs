@@ -1,7 +1,5 @@
 //! Trusted completion identity and admitted evidence from owner records.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_automation::condition::CheckedAutoTaskStep;
 use orbit_common::security::release::sha256_hex;
@@ -13,6 +11,7 @@ use orbit_types::workflow::{
     AutoTaskEvidenceCandidate, AutoTaskEvidenceRef, AutoTaskStepRecord,
 };
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 use super::super::step_observation::{StepContext, step_input_digest};
 use super::binding;

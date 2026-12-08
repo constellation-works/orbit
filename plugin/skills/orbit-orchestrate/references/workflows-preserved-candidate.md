@@ -29,9 +29,11 @@ Context selectors are preparation hints: a pilot or operator editing them keeps
 the candidate, and the resumed review reads the current ones. A bound
 source-repair admission instead freezes tags, plan, selectors and other
 task-digest inputs, except the exact system-recorded host selector widening and
-source-preserving system crew redraw. Stop and review changed metadata; if
-scope materially changes, get a supported fresh operator decision first.
-Generic resume does not reauthorize a bound source repair.
+source-preserving system crew redraw.
+
+Stop and review changed metadata; if scope materially changes, get a supported
+fresh operator decision first. Generic resume does not reauthorize a bound
+source repair.
 
 A candidate held for a red base (including a before-PR review hold whose only
 failed check also fails on the pinned base) resumes as `resumed_carried` once
@@ -43,9 +45,11 @@ On the hold's own base a resumed held candidate has the held tree, so evidence
 matches directly. On a moved base the review gate counts evidence only while the
 candidate's whole patch over its base is unchanged (`git patch-id --stable`);
 the review manifest and certificate record `evidence_carried` with both trees
-and the patch id. A conflict resolution or other change re-requests evidence,
-and the admission output's `evidence_carry` names the reason (`patch_changed`
-or `source_unavailable`). The same holds when completion rebases a reviewed head
+and the patch id.
+
+A conflict resolution or other change re-requests evidence, and the admission
+output's `evidence_carry` names the reason (`patch_changed` or
+`source_unavailable`). The same holds when completion rebases a reviewed head
 for re-review.
 
 To discard a candidate, run

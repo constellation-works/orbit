@@ -1,11 +1,10 @@
-# The resident cycle: escalate, record and checkpoint
+# The resident cycle: escalate and record
 
 Contents:
 
 - [4. Escalate by class](#4-escalate-by-class)
+- [Request comment shape](#request-comment-shape)
 - [5. Record refusals and capability failures](#5-record-refusals-and-capability-failures)
-- [6. Status line and warns](#6-status-line-and-warns)
-- [7. Checkpoint](#7-checkpoint)
 
 ## 4. Escalate by class
 
@@ -94,14 +93,14 @@ To escalate, in this order:
    as in [Request comment shape](#request-comment-shape)) with
    `decision_request` set to that id and `task` set to the human-crew task, so
    the assignment's thread shows the question without opening the human task.
-   - List it in checkpoint `requests[]` too: `decision_request` is the
-     id, `task` is the human-crew task, and `blocking` says whether it blocks.
+   - List it in checkpoint `requests[]` too: `decision_request` is the id,
+     `task` is the human-crew task, and `blocking` says whether it blocks.
      `decision_request` must be non-empty, so an entry without a returned id is
      refused. Escalations are non-blocking by default: an unanswered question
-     stops only the work that depends on its answer. Every escalation that
-     needs the operator also gets a warn notice
-     ([Status line and warns](#6-status-line-and-warns)) whose decision evidence
-     is that same id.
+     stops only the work that depends on its answer.
+     - Every escalation that needs the operator also gets a warn notice ([Status
+       line and warns](resident-cycle-checkpoint.md#6-status-line-and-warns)) whose decision evidence is
+       that same id.
 7. When the open-request cap refuses the raise after the human task was filed
    (5 open agent-raised requests per filer, 20 per workspace; the message
    says nothing was raised), nothing was written and no request id exists.
@@ -151,19 +150,19 @@ twelve keys are required, and an unknown key is refused.
 - `id` is the stable resident request ID for the question: unique within the
   assignment, not the cycle, and chosen when the question is first raised (for
   example `export-column`). Repeat the same value in each later cycle while the
-  question stays open, and on the checkpoint entry below. Never reuse a bare
-  cycle label such as `q1` for another question: answers are matched to
-  requests by this `id` across the assignment's history, so a reused `id`
-  attaches a prior human quote to the new question.
-- Build the comment from the decision object returned by `orbit.decision`
-  raise, including when `deduplicated` is true. Set `decision_request` to its
-  `id`, and copy its `summary` into `question`. Set `recommended` to the
-  `label` in its `answers[]` entry whose `id` matches the returned
-  `recommended` answer id. Do not use the retry's submitted question or option
-  label for these fields: a deduplicated raise returns the original decision
-  unchanged. Never invent an id. A relay that answers this question can pass
-  `decision_request` as its `request_id`, which names exactly one request.
-  Prefer it to the short `id`, which another request may share.
+  question stays open, and on the checkpoint entry below.
+  - Never reuse a bare cycle label such as `q1` for another question: answers
+    are matched to requests by this `id` across the assignment's history, so a
+    reused `id` attaches a prior human quote to the new question.
+- Build the comment from the decision object returned by `orbit.decision` raise,
+  including when `deduplicated` is true. Set `decision_request` to its `id`, and
+  copy its `summary` into `question`. Set `recommended` to the `label` in its
+  `answers[]` entry whose `id` matches the returned `recommended` answer id.
+  - Do not use the retry's submitted question or option label for these fields:
+    a deduplicated raise returns the original decision unchanged. Never invent
+    an id. A relay that answers this question can pass `decision_request` as its
+    `request_id`, which names exactly one request. Prefer it to the short `id`,
+    which another request may share.
 - `task` is the human-crew task that holds the decision, not the repair.
 - `class` is one of the eight values below.
 - `blocking` is `true` only when the question must stop work the checkpoint
@@ -243,112 +242,4 @@ raise on that task returns an id. Dropping it on a later checkpoint leaves the
 next wake with no request id and no task id. Something that broke or
 contradicted an assumption is also friction (`orbit.friction` action `add`).
 
-## 6. Status line and warns
-
-Notices are how the operator sees a resident without opening its task. Post
-them with `orbit.notice.post` in the mandate's own workspace; they need no
-right, no linked task and no evidence.
-
-**One status line, every cycle.** Before the checkpoint, post one `info`
-notice with `dedupe_key` `resident:<mandate id, lowercase>:status`: a title of
-at most 120 characters saying where the mandate stands now ("3 in review, 1
-waiting on a merge", "All quiet"), and a body only when it adds something. The
-post replaces the previous cycle's line in place (`outcome` `updated`); never
-post a second info notice or a different key.
-
-Name no expiry: Orbit sets it to
-twice the mandate's heartbeat, so a resident that stops cycling goes silent
-instead of looking alive, and naming one is refused. Post it even when nothing
-changed, since the post is what keeps the line alive. On a `handoff` or
-`ended` checkpoint the line says so. When the manager pauses, takes over,
-stops, resumes or releases the mandate, Orbit writes that line itself.
-
-**A warn for each thing that needs the operator.** A blocker or issue only
-the operator can clear gets one `warn` notice, never an `incident` (that kind
-means something is broken) and never a line in the status notice:
-
-- The title names the exact ask: "Decide: retry or drop the stuck delivery",
-  "Fix the GitHub credential on the build host", "Merge #412".
-- One warn per blocker. Give `linked_task` when a task is the blocker and let
-  the key derive, or pass `dedupe_key` `resident:<mandate>:warn:<blocker>` (for
-  example `…:warn:pr-412`). Posting the same key again updates that warn, so a
-  repeat cycle never opens a duplicate.
-- When the ask is a choice between options, raise it with `orbit.decision`
-  action `raise` as in step 4 and cite it in the warn's `evidence` as
-  `{"type": "decision", "value": "<decision request id>"}` only when that
-  raise returned the id, so the answer lands in task history. A warn with no
-  returned id is not a pending decision. Do not post decision evidence for a
-  cap refusal or any other raise that returned no id.
-- A warn lasts 72 hours from its last post. Re-post one that still stands when
-  its ask changes and at least once a day; one you stop re-posting lapses.
-- Close it yourself with `orbit.notice.close` (`dedupe_key` or `id`, and a
-  `reason`) in the cycle that sees the blocker cleared. You can close only
-  notices this mandate's cycles posted. A warn whose `linked_task` reaches
-  `done` closes itself.
-
-The brief lists the notices in scope, your own included: check it for warns
-you opened before posting or closing. The cap is 10 open non-status notices
-per mandate; its mandatory status line is exempt from that count but still
-counts toward the workspace-wide limit of 20 open notices. The rate remains
-30 posts an hour per mandate. A refusal is a cost to record, not a reason to
-drop the checkpoint.
-
-## 7. Checkpoint
-
-End every cycle with exactly one accepted `orbit.resident.checkpoint`
-record. Submit the complete checkpoint record:
-
-- your cycle and run ids,
-- the wake reasons and
-  digest from the brief,
-- the authority you observed,
-- `actions[]` with the
-  ledger key and result of every mutating action,
-- `decisions[]`,
-- `requests[]` still open or raised,
-- `notes` (at most 600
-  characters: only what changed this cycle and what is next),
-- the next planned wake,
-- continuity (`resumed`, `rebuilt` or `off`, carrying the brief's conversation
-  reference forward when you resume), and
-- one outcome:
-  - `progress` — work advanced.
-  - `idle` — you woke and there was nothing to do.
-  - `waiting` — only open requests remain. A refused raise, a warn with no
-    returned id, or an `open-request-cap` entry is not an open request, so none
-    of those alone is `waiting`.
-  - `handoff` — exit criteria met or deadline passed: stop dispatching, write
-    the assignment's execution summary (what was done, what is open, which
-    decisions are pending), and checkpoint. Do not change
-    the assignment's status: your run owns it, so that write is refused. The
-    finalize step moves it to `review` and no further cycle runs. An exit
-    criterion that names this move is met by the `handoff` checkpoint. Closing a
-    mandate is the human's call.
-  - `ended` — the mandate was stopped or taken over for good.
-
-Keep standing state in structured fields such as `requests[]` and `decisions[]`,
-carrying it forward without retelling it in prose. Also carry forward every
-`open-request-cap` entry in `actions[]` until that human-crew task's raise
-returns an id: the task id is in its `subject` when no request id exists.
-
-Put operator asks in
-`requests[]` and a warn notice, never a "FOR DANIEL" paragraph in notes. Notes are the cycle's delta, not a recurring status report.
-The brief has no older-notes tail; read task state when you need older detail.
-
-A checkpoint requires the mandate's live, unexpired cycle and matching `run_id`,
-and returns `{task_id, checkpoint}`. Observed authority in the record grants no
-rights. A malformed record, stale cycle, or a second checkpoint for the same
-cycle is refused without writes. If you cannot checkpoint, the finalize step
-synthesizes an `incomplete` checkpoint from the ledger, so the next cycle
-recovers rather than repeats — but a synthesized checkpoint carries no
-decisions or notes, so write your own whenever you can.
-
-Exactly one checkpoint can be accepted per cycle. A `resident_record_invalid`
-refusal is a validation failure before any checkpoint write: correct the
-invalid field and retry the complete record only while the same cycle and run
-are still live and no checkpoint has been accepted for that cycle. Do not
-retry `resident_cycle_stale` (the cycle or run no longer owns a live cycle) or
-`resident_checkpoint_exists` (a checkpoint was already accepted). For an
-ambiguous tool or transport failure, check the cycle's checkpoint history
-before retrying; if you cannot confirm that no checkpoint was written, do not
-risk a duplicate.
+Steps 6 and 7, the status line, warns and the checkpoint, are in [resident-cycle-checkpoint.md](resident-cycle-checkpoint.md).

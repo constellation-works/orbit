@@ -30,10 +30,11 @@ On a host with several owned workspaces the browser picks, in order: a valid
 `?workspace=` link (including `?workspace=all`), the choice remembered for that
 host (including **All workspaces**), a live drain on an active owned workspace,
 the server hint if it names an active owned workspace, then the first active
-owned workspace in registry order. If none is available, the picker selects the
-first owned entry in registry order and its board is unavailable. With exactly
-one owned workspace the browser opens it only if active; with none there is no
-board.
+owned workspace in registry order.
+
+If none is available, the picker selects the first owned entry in registry order
+and its board is unavailable. With exactly one owned workspace the browser opens
+it only if active; with none there is no board.
 
 The default port is 7878. `connect` reuses an existing remote loopback server,
 or starts one and owns its lifetime. The browser offers workspace selection,
@@ -46,10 +47,11 @@ Global search sits in the top bar of the `orbit web serve` dashboard on every
 destination; press `/` or choose the field. It finds tasks across all statuses.
 Substring search always spans every active workspace the selected host owns,
 whatever the Workspace picker says; within each match group the selected
-workspace ranks first. Rows from other workspaces carry a workspace label, as
-every row does under **All workspaces**. Unreadable workspaces appear on a
-separate `N workspaces unavailable` line. Typing part of a task ID or title
-lists compact matches.
+workspace ranks first.
+
+Rows from other workspaces carry a workspace label, as every row does under
+**All workspaces**. Unreadable workspaces appear on a separate `N workspaces
+unavailable` line. Typing part of a task ID or title lists compact matches.
 
 An exact task ID or run ID with Enter opens the full task or run page,
 resolving across the other active workspaces and selecting the owning one.
@@ -91,14 +93,15 @@ not read the riskiness score. To verify, open one task with an estimate and one
 without and check each Tasks row and detail for the percentage or the matching
 no-estimate state and reason. Nothing to configure.
 
-Under **All workspaces**, each status section lists tasks workspace by
-workspace in Workspace-picker order, each pill in that workspace's colour, and
-paging continues in that order; the **Workspaces** chip can narrow which appear,
-the rest staying in picker order. Nothing to configure. To verify order, check
-each status section keeps one workspace's rows together in picker order and
-the next page continues it. To verify colours, open the **Workspaces** chip:
-each pill matches its entry's colour there, which is the key. The rail picker
-has no colours; use it for order only.
+Under **All workspaces**, each status section lists tasks workspace by workspace
+in Workspace-picker order, each pill in that workspace's colour, and paging
+continues in that order; the **Workspaces** chip can narrow which appear, the
+rest staying in picker order. Nothing to configure.
+
+To verify order, check each status section keeps one workspace's rows together
+in picker order and the next page continues it. To verify colours, open the
+**Workspaces** chip: each pill matches its entry's colour there, which is the
+key. The rail picker has no colours; use it for order only.
 
 **Observe › Fleet › Drains** lists live drain rows across registered
 hosts and their workspaces when their drain readings are available. The workspace picker does not filter Fleet.
@@ -107,10 +110,11 @@ The Tasks dock's **Drain** pane holds the **Auto-drain** card and, beside it,
 the quick-start card **Start a window**. For a replica checkout target, the
 heading and toggle read **Start pulling on** plus the host name. On layouts
 1315px wide or less, a live window folds the quick-start card behind **Start
-another window**, which expands the form. Under **All workspaces**, pick the
-target in the Auto-drain panel's **Drain target** select (workspace-host pairs
-such as `site · owner-host (owner)` and `site · follower-host (pull)`) before
-starting a window.
+another window**, which expands the form.
+
+Under **All workspaces**, pick the target in the Auto-drain panel's **Drain
+target** select (workspace-host pairs such as `site · owner-host (owner)` and
+`site · follower-host (pull)`) before starting a window.
 
 A visible dashboard with a workspace selected opens a change stream for it;
 **All workspaces** has none and refreshes every 30 seconds. In the Tasks tab
@@ -151,14 +155,15 @@ dashboard must not depend on the serving machine.
   remembered choice, which only fills a URL without `?host=`. The serving
   host's own name selects the serving host. Back and Forward restore each
   history entry's host; an entry without `?host=` is the serving host.
-- Every panel, action, log tail and resource chip follows the selected host,
-  and the workspace picker lists its workspaces. **Observe › Fleet** keeps
-  editing the serving host's `hosts.toml`. The **Hosts** tab shows host cards,
-  or a table when there are more than six hosts, with load, memory, disk and
-  I/O readings. **Drains** lists live drains and pull drains whose readings
-  are available. Select a host to open its diagnostic drawer; use the host
-  picker to switch the dashboard to it. An unreachable host shows its state
-  instead of readings.
+- Every panel, action, log tail and resource chip follows the selected host, and
+  the workspace picker lists its workspaces. **Observe › Fleet** keeps editing
+  the serving host's `hosts.toml`. The **Hosts** tab shows host cards, or a
+  table when there are more than six hosts, with load, memory, disk and I/O
+  readings. **Drains** lists live drains and pull drains whose readings are
+  available.
+  - Select a host to open its diagnostic drawer; use the host picker to switch
+    the dashboard to it. An unreachable host shows its state instead of
+    readings.
 - Version or protocol skew shows a persistent banner and is never refused. An
   unreachable host replaces the panels with one state carrying a code
   (`unknown_host`, `unreachable_destination`, `process_timeout`,

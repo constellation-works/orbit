@@ -1,11 +1,9 @@
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_store::contract::ExperimentRecord;
-
-use crate::app::experiment::definition::{Kind, MetricSpec, metric_spec};
+use std::collections::BTreeSet;
 
 use super::model::{GuardrailArm, GuardrailReadout, ReadoutArm, ReadoutMetric, Verdict};
+use crate::app::experiment::definition::{Kind, MetricSpec, metric_spec};
 
 /// A guardrail threshold: its direction (`true` for an upper limit) and
 /// its value in the metric's units, given the control's mean.

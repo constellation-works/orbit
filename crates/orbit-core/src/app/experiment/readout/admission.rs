@@ -1,12 +1,13 @@
 //! Whether the latest admitted delivery actually received its enrolled arm.
 
-use crate::OrbitRuntime;
-use crate::app::task;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{ClaimInspection, JobRunQuery};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::OrbitRuntime;
+use crate::app::task;
 
 pub(super) struct ClaimTreatment {
     pub(super) at: DateTime<Utc>,

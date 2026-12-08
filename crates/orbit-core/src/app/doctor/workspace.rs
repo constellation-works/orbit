@@ -1,10 +1,9 @@
-use crate::app::gc;
-use std::fs;
-
 use orbit_common::protocol::yaml::parse_routine_yaml;
+use std::fs;
 
 use super::system::human_bytes;
 use super::*;
+use crate::app::gc;
 
 /// Store file size above which `orbit doctor` warns without store GC: 1 GiB.
 /// A host store past this with store GC disabled is worth a warning; a normal

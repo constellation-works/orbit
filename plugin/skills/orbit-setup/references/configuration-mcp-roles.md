@@ -61,10 +61,10 @@ first.
 built-in role baseline: tools, count and approximate token size, excluding
 configured or command-line additions. For a server's exact surface, connect an
 MCP client, initialize the session, send `notifications/initialized`, then
-call `tools/list`; the response is the effective advertised surface,
+call tools/list; the response is the effective advertised surface,
 including additional toolsets.
 
 For a local check, have a disposable foreground stdio client start `orbit mcp
-serve` with the intended selection and a short timeout, request `tools/list`,
+serve` with the intended selection and a short timeout, request tools/list,
 and exit after the response. Do not add `--operator` just to inspect the tool
 list.

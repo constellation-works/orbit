@@ -1,10 +1,11 @@
+use std::collections::HashSet;
+
 use super::read::{resolve_run, resolve_step_filter};
 use super::{Command, Operation, RunRead};
 use crate::app::run::PipelineWorkerLogSnapshot;
 use crate::runtime::audit::run::{RunAuditEvent, RunCliInvocationRecord};
 use crate::runtime::audit::run_events::RunEventsSelection;
 use crate::{JobRun, OrbitError, OrbitRuntime};
-use std::collections::HashSet;
 
 impl<'a> Command<'a, (JobRun, Vec<RunAuditEvent>)> {
     /// Read the events matching a run and optional step.

@@ -2,7 +2,15 @@
 
 ## Bounded response-correction rounds
 
-A read-only activity (such as the task pilot) declaring a `response_correction` policy gets a bounded second chance when its reply is rejected for formatting alone; only read-only activities declare it, so a correction never repeats a mutation. The parser stays the authority: the rejected reply never becomes a result. A fresh invocation with the same crew, tools and sandbox runs within the unspent wall-clock budget, and succeeds only if its own reply parses. This is not step recovery and never extends the budget.
+A read-only activity (such as the task pilot) declaring a `response_correction`
+policy gets a bounded second chance when its reply is rejected for formatting
+alone; only read-only activities declare it, so a correction never repeats a
+mutation. The parser stays the authority: the rejected reply never becomes a
+result.
+
+A fresh invocation with the same crew, tools and sandbox runs within the unspent
+wall-clock budget, and succeeds only if its own reply parses. This is not step
+recovery and never extends the budget.
 
 The fresh invocation receives one `rejection`:
 

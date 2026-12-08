@@ -1,11 +1,10 @@
 //! Disabling a plugin unlinks only the skill links its own install family
 //! owns; a link resolving outside the namespace is never removed.
 
-use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::fs::io::create_dir_symlink;
 use orbit_tools::plugin::load_plugin_dir;
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 
 use super::definition_fixture::DefinitionPlugin;
 use super::fixture::PluginFixture;

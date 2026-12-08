@@ -18,8 +18,6 @@
 //! A `finding_invalid` assessment holds it as `finding_invalid` ahead of
 //! every other finding; the apply step then rejects it.
 
-use std::collections::BTreeSet;
-
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::DispatchError;
 use orbit_types::task::{
@@ -30,20 +28,20 @@ use orbit_types::workflow::automation::members::PreparationPolicy;
 use orbit_types::workflow::{JobRunTriggerKind, TASK_PILOT_PIPELINE_JOB};
 use serde::Serialize;
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::app::task;
-use crate::app::task::legacy_decision;
-use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
-use crate::app::task::{
-    AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskDispatchPort, TaskRunReadPort,
-};
+use std::collections::BTreeSet;
 
 use super::apply::admission::{AppliedTaskMaterial, PreparedTaskSnapshot, ValidatedTask};
 use super::persist::{assessed_material_drift, with_task_locks};
 use super::promotion::{
     DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold_classification,
     auto_approval_opted_out, footprint_hold, promotion_findings, promotion_task_ids, warning_text,
+};
+use crate::OrbitRuntime;
+use crate::app::task;
+use crate::app::task::legacy_decision;
+use crate::app::task::pilot::{PILOT_VERIFIED_NO_DIFF, VerifiedNoDiff};
+use crate::app::task::{
+    AdmissionClosure, PromotionDecision, TaskAutomationPort, TaskDispatchPort, TaskRunReadPort,
 };
 
 const DRAIN_JOB: &str = "workspace_auto_pipeline";

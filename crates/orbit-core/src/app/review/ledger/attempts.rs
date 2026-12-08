@@ -5,12 +5,11 @@ use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_store::Tx;
+use orbit_store::contract::ReviewReserveRequest;
 use orbit_types::workflow::{
     ReviewAttempt, ReviewAttemptState, ReviewLedger, ReviewReservation, ReviewVerdict,
     ReviewerInvocation, ReviewerInvocationEvent,
 };
-
-use orbit_store::contract::ReviewReserveRequest;
 
 fn attempt_id(lineage_key: &str, index: u32) -> String {
     let digest = sha256_hex(lineage_key.as_bytes());

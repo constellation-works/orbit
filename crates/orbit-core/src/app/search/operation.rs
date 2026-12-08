@@ -1,13 +1,12 @@
 //! The search registry flow: it calls the runtime method its tool handler
 //! called before.
 
-use std::str::FromStr;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationInput;
 use orbit_common::governance::search::SearchVerb;
 use orbit_common::protocol::tool_input::{optional_string_list_alias, optional_u32_alias};
 use serde_json::Value;
+use std::str::FromStr;
 
 use super::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 use crate::OrbitRuntime;

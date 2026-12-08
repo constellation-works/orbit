@@ -114,22 +114,26 @@ jobs do not clear a failed aggregate.
 ### Recognize the bounded wait and its outcome
 
 Inherited handoff base updates share a persisted budget of three cumulative
-updates, each onto a different base commit, across polls, retries and
-restarts. After the first, a newer tip where every inherited job passes can
-permit another. A red, pending or unproven tip waits within the landing
-deadline, budget spent or not. Only a head already containing that passing tip
-that still fails earns candidate repair (one automatic repair, then requeue).
-These are verified merges of base advances into the PR branch; landing never
-edits or rebases the candidate to bypass a check.
+updates, each onto a different base commit, across polls, retries and restarts.
+After the first, a newer tip where every inherited job passes can permit
+another. A red, pending or unproven tip waits within the landing deadline,
+budget spent or not.
+
+Only a head already containing that passing tip that still fails earns candidate
+repair (one automatic repair, then requeue). These are verified merges of base
+advances into the PR branch; landing never edits or rebases the candidate to
+bypass a check.
 
 `landing_waiting_for_base` shows the wait. At the landing deadline an unresolved
-base wait stops in review with the reason `the base
-never recovered before the landing deadline`, and never reclassifies.
-Base-suspect observations get `max_base_ci_cycles` (default 3) per unchanged
-head/check/signature. At exhaustion, a same-check pass on a base-branch push run
-at a commit containing the candidate's base, with no same-check failure there
-or on the landing tip, proves the base green: the failure is reclassified
-`candidate` (`ci_base_suspect_reclassified`) and requeues to the backlog.
+base wait stops in review with the reason `the base never recovered before the
+landing deadline`, and never reclassifies. Base-suspect observations get
+`max_base_ci_cycles` (default 3) per unchanged head/check/signature.
+
+At exhaustion, a same-check pass on a base-branch push run at a commit
+containing the candidate's base, with no same-check failure there or on the
+landing tip, proves the base green: the failure is reclassified `candidate`
+(`ci_base_suspect_reclassified`) and requeues to the backlog.
+
 Without that proof (no pass, a red tip or an unreadable base), exhaustion holds
 the candidate in review as `delivery_base_checks_pending`, naming check,
 signature and missing evidence.
@@ -142,10 +146,12 @@ failure. Read the effective activity input and recorded deadline; never extend
 or restart the wait by assumption.
 
 A conclusive candidate failure ends the claim and returns the task to `backlog`
-at once, keeping the candidate and failure evidence for its next run, subject
-to the landing repair budget. The landing run is held as
-`delivery_landing_repair_requeue`, not failed, and is neither resumed nor
-handed back to completion. Exhausting the landing repair budget blocks the task
-for an operator. Unresolved base waits and undecided classification keep the
-candidate in review without ending the claim. Confirm the actual task and
-latest landing attempt state before recommending any action.
+at once, keeping the candidate and failure evidence for its next run, subject to
+the landing repair budget. The landing run is held as
+`delivery_landing_repair_requeue`, not failed, and is neither resumed nor handed
+back to completion. Exhausting the landing repair budget blocks the task for an
+operator.
+
+Unresolved base waits and undecided classification keep the candidate in review
+without ending the claim. Confirm the actual task and latest landing attempt
+state before recommending any action.

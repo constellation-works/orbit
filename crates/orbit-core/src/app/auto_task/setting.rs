@@ -10,9 +10,6 @@
 //! settings-only forks back under management during sync, and classifies forks
 //! for `show` and `orbit doctor`.
 
-use std::fs;
-use std::path::Path;
-
 use orbit_automation::auto_tasks::settings::{
     AutoTaskOverrides, AutoTaskSettings, AutoTaskSettingsTable, load_settings_table,
     split_overrides, write_settings_table,
@@ -23,17 +20,18 @@ use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::AutoTaskDefinition;
 use serde::Serialize;
+use std::fs;
+use std::path::Path;
 
+use super::body_history::historical_overrides;
+use super::loader::auto_tasks_dir;
+use super::{DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task};
 use crate::OrbitRuntime;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetAction, ManagedAssetLayout,
     ManagedAssetOutcome, ManagedAssetReconcileMode, load_managed_asset_manifest,
     resolve_confined_asset_path, restore_managed_asset,
 };
-
-use super::body_history::historical_overrides;
-use super::loader::auto_tasks_dir;
-use super::{DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task};
 
 /// The `assetKind` of the auto-task managed manifest.
 pub(crate) const AUTO_TASK_ASSET_KIND: &str = "auto_task";

@@ -10,12 +10,11 @@
 //! proved wrong is the reviewer's false reject, not the implementer's
 //! review reject.
 
-use std::collections::{BTreeMap, HashMap};
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_types::task::{DefectSeverity, RegressionEscape, RegressionNature};
 use orbit_types::workflow::ReviewVerdict;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashMap};
 
 use super::fact::{Problem, Record, RegressionLink, Review, TaskFacts, filing_attempt};
 use super::record::{Cause, label};

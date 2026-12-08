@@ -16,8 +16,6 @@
 //! canonical input) to one the dead cycle completed returns `already_done`
 //! without running, and one the dead cycle left in doubt is refused.
 
-use std::collections::BTreeSet;
-
 use chrono::Utc;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
@@ -33,6 +31,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 use super::cycle::live_cycle_from_history;
 use super::due::cycle_grant;

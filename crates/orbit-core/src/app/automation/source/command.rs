@@ -1,6 +1,5 @@
 //! Bounded child processes and git plumbing for one source pass.
 
-use crate::app::automation::SourceCache;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::process::supervisor::{
@@ -17,6 +16,7 @@ use std::{
 #[cfg(test)]
 use super::revision::source_deadline_forced;
 use super::{BudgetClock, SOURCE_DEADLINE, Source};
+use crate::app::automation::SourceCache;
 
 /// Budget for one local git or provider command. A fetch uses the time left
 /// on [`SOURCE_DEADLINE`] instead: two seconds is not a network fetch.

@@ -719,7 +719,9 @@ HOST_NOTICE_PREFIXES = ("SKIP:", "DEFERRED:", "skipping:", "skipping ")
 HOST_NOTICE_MARKERS = ("sandbox_apply: Operation not permitted",
                        "sandbox-exec cannot apply a profile",
                        "No permissions to create a new namespace",
-                       "No permissions to create new namespace")
+                       "No permissions to create new namespace",
+                       "Creating new namespace failed: Operation not permitted",
+                       "Creating new namespace failed: Permission denied")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 NEXTEST_STATUS = re.compile(r"^( *)([A-Z][A-Z0-9 +/]*?)\s+\[")
 # The existing task artifact inline ceiling, also enforced independently by

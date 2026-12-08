@@ -27,7 +27,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::control::{ResidentChannelCaller, ResidentControlAction, ResidentControlEntry};
+use super::control::{
+    ResidentChannelCaller, ResidentControlAction, ResidentControlEntry, ResidentStopCause,
+};
 use super::mandate::ResidentMandateState;
 use super::read::check_resident_mandate;
 use crate::OrbitRuntime;
@@ -1179,7 +1181,10 @@ fn attached_opening_pending_reason(seat: &str) -> String {
 
 /// Whether `entry` is an automated deadline expiry stop rather than a human/manager stop.
 pub(super) fn is_deadline_stop(entry: &ResidentControlEntry) -> bool {
-    !entry.human_actor && entry.by == "system" && entry.reason.starts_with("deadline:")
+    match entry.stop_cause {
+        Some(ResidentStopCause::Deadline) => true,
+        None => !entry.human_actor && entry.by == "system" && entry.reason.starts_with("deadline:"),
+    }
 }
 
 /// The latest mandate's human stop if it has not been lifted by a later seat resume.

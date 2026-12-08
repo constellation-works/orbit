@@ -2,8 +2,6 @@
 //! this host [ORB-25103]. The breaker is host-local scheduler state, so every
 //! checkout reports the routines its workspace defines.
 
-use super::source::attention_reason;
-use crate::OrbitRuntime;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
@@ -13,6 +11,9 @@ use orbit_types::tool::{
     AttentionWorkspace,
 };
 use serde_json::json;
+
+use super::source::attention_reason;
+use crate::OrbitRuntime;
 
 pub(super) fn routine_tripped_items(
     runtime: &OrbitRuntime,

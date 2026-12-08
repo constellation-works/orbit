@@ -1,7 +1,5 @@
 //! The persisted worker-exit record format and its readers.
 
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::Store;
@@ -9,6 +7,7 @@ use orbit_store::contract::AuditEventFilter;
 use orbit_types::workflow::{JobRun, JobRunState, WORKER_PROVENANCE_SEPARATOR};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 
 use super::lifecycle;
 use super::stop_evidence::stop_disposition;

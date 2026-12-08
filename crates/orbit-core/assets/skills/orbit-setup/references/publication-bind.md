@@ -67,13 +67,14 @@ this lineage's valid envelope (foreign content, or a different publication
 ID, workspace or authority), publishing refuses as an authority conflict and
 changes nothing remotely.
 
-There is deliberately no repo-wide guard against a foreign repository (e.g.
-a non-publication default branch with source commits): it would mean
-inspecting branches outside the lineage. The bound branch is the unit of
-trust: absent is safe to create; present must already be this lineage's
-envelope. Still keep the repository private and dedicated: task content may
-be sensitive, and anyone with write access could create a bound branch first
-and block (or, with matching identity facts, impersonate) a lineage.
+There is deliberately no repo-wide guard against a foreign repository (e.g. a
+non-publication default branch with source commits): it would mean inspecting
+branches outside the lineage. The bound branch is the unit of trust: absent is
+safe to create; present must already be this lineage's envelope.
+
+Still keep the repository private and dedicated: task content may be sensitive,
+and anyone with write access could create a bound branch first and block (or,
+with matching identity facts, impersonate) a lineage.
 
 Refused remotes: credentials in a URL, a local path, a checkout-local alias
 such as `origin`, and a remote equivalent to the source repository. Use the
@@ -98,14 +99,15 @@ host/owner/repository identity: SSH and HTTPS spellings compare equal; a
 different owner or repository needs the explicit rebind. No store edits or
 data migration are needed.
 
-A publication binding blocks a source identity change. Save
-`orbit workspace publication show --json`, remove the binding with
-`orbit workspace publication remove --confirm`, preview the source rebind
-with `--dry-run --json`, then apply without `--dry-run`. Update Git `origin`
-separately. Run `orbit workspace publication rebind` with reviewed settings,
-a new publication ID and an empty publication branch, then verify with
-`orbit workspace publication show --json`. Old snapshots keep their original
-source identity; the new binding has no last-success metadata.
+A publication binding blocks a source identity change. Save `orbit workspace
+publication show --json`, remove the binding with `orbit workspace publication
+remove --confirm`, preview the source rebind with `--dry-run --json`, then apply
+without `--dry-run`. Update Git `origin` separately.
+
+Run `orbit workspace publication rebind` with reviewed settings, a new
+publication ID and an empty publication branch, then verify with `orbit
+workspace publication show --json`. Old snapshots keep their original source
+identity; the new binding has no last-success metadata.
 
 For a transfer done by an older Orbit version, repeat
 `orbit workspace source-remote rebind --remote <registered-source-url>`; it
@@ -115,13 +117,14 @@ interrupted, repeat the command. `--dry-run` leaves both pairings untouched.
 
 ## Authenticate unattended HTTPS publication
 
-Publication ignores system and global Git configuration, including helpers
-from `gh auth setup-git`. The supported HTTPS path is an explicit
-`GIT_ASKPASS` executable. Orbit passes through `GIT_ASKPASS`, `PATH`, `HOME`,
+Publication ignores system and global Git configuration, including helpers from
+`gh auth setup-git`. The supported HTTPS path is an explicit `GIT_ASKPASS`
+executable. Orbit passes through `GIT_ASKPASS`, `PATH`, `HOME`,
 `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, `GH_TOKEN` and `GITHUB_TOKEN` when set, so
-the bridge can use the service account's GitHub CLI authentication. SSH can
-instead use `SSH_AUTH_SOCK`, `GIT_SSH` or `GIT_SSH_COMMAND` and the account's
-SSH configuration. Orbit sets `GIT_TERMINAL_PROMPT=0` and
+the bridge can use the service account's GitHub CLI authentication.
+
+SSH can instead use `SSH_AUTH_SOCK`, `GIT_SSH` or `GIT_SSH_COMMAND` and the
+account's SSH configuration. Orbit sets `GIT_TERMINAL_PROMPT=0` and
 `GCM_INTERACTIVE=never`; neither path may need a TTY or unlock prompt.
 
 For GitHub HTTPS, authenticate `gh` once as the account running Orbit, with
@@ -190,18 +193,19 @@ The operator enables it with `orbit routine enable task-publication-<workspace>`
 copying the name from `orbit routine list` (add `--workspace <name>` from
 another checkout). The command is operator-only (agent sessions are refused)
 and audited. Do not hand-edit `enabled` in
-`.orbit/routines/task_publication.yaml`; that skips the operator check and
+`task_publication.yaml` under `.orbit/routines/`; that skips the operator check and
 audit row. Then check `orbit routine list`.
 
-It runs Sunday 04:47 host-local (`47 4 * * 0`), `missed_run: skip`,
-`overlap: forbid`, targeting `job:task_publication_pipeline`, whose
-deterministic `task_publication` activity publishes only its runtime's own
-workspace with the same publisher and last-success bookkeeping as
-`orbit task publication publish`. Replicas list it as owner-only and never
-fire it. An unbound workspace succeeds with `skipped: publication_unbound`;
-unchanged content records `status: unchanged` without a commit. Authority
-conflicts and authentication failures fail the run with the publisher's
-error and a redacted remote URL.
+It runs Sunday 04:47 host-local (`47 4 * * 0`), `missed_run: skip`, `overlap:
+forbid`, targeting `job:task_publication_pipeline`, whose deterministic
+`task_publication` activity publishes only its runtime's own workspace with the
+same publisher and last-success bookkeeping as `orbit task publication publish`.
+Replicas list it as owner-only and never fire it.
+
+An unbound workspace succeeds with `skipped: publication_unbound`; unchanged
+content records `status: unchanged` without a commit. Authority conflicts and
+authentication failures fail the run with the publisher's error and a redacted
+remote URL.
 
 ```bash
 orbit run job task_publication_pipeline --wait

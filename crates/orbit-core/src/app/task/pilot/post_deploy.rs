@@ -13,10 +13,9 @@ use orbit_types::task::{Task, TaskComment};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::admission::criteria_digest;
 use crate::OrbitRuntime;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
-
-use super::admission::criteria_digest;
 
 /// The audit field the finding is persisted under.
 pub(super) const POST_DEPLOY_AUDIT_FIELD: &str = "post_deploy";

@@ -2,19 +2,17 @@
 //! validated task and its promotion decision, and the promotion steps that run
 //! once the pilot write has landed.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{CrewSource, TaskComplexity, TaskRelation, TaskStatus};
 use orbit_types::workflow::automation::members::PreparationPolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
+use super::super::drain_promotion::{self, Approval, DrainAdmissionDecision, DrainAuthority};
 use crate::OrbitRuntime;
 use crate::app::task::pilot::{NoDiffClosure, PILOT_VERIFIED_NO_DIFF};
 use crate::app::task::{CiSweepAdmissionDecision, CiSweepFilingEvidence, PromotionDecision};
-
-use super::super::drain_promotion::{self, Approval, DrainAdmissionDecision, DrainAuthority};
 
 #[derive(Clone)]
 pub(in super::super) struct PreparedTaskSnapshot {

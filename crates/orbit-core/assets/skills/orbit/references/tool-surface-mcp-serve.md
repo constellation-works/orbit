@@ -34,14 +34,14 @@ Contents:
   absolute registered checkout path. Most MCP clients cannot announce
   `_meta.orbit.workspace` on initialize, so without `--workspace` a
   workspace-scoped tool must repeat the selector on every call.
-  - Local
-    `orbit mcp init` and `orbit workspace init --mcp` write it into the
+  - Local `orbit mcp init` and `orbit workspace init --mcp` write it into the
     integrations they generate; a managed child that launches `orbit mcp serve`
     without the flag still inherits `ORBIT_WORKSPACE` from the trusted execution
     envelope. The federated init path is session-unbound. A client that does
     announce a workspace, and any explicit per-call `workspace`, still take
-    precedence. The selector is resolved against the accepting server's
-    registry per call, never from the server process cwd.
+    precedence.
+    - The selector is resolved against the accepting server's registry per call,
+      never from the server process cwd.
 - `--orchestrator <CREW>` is attribution only. Unlike `--operator` it grants
   nothing: a session still holds exactly the capabilities it was served with,
   and the crew named neither selects the crew a task executes under nor the

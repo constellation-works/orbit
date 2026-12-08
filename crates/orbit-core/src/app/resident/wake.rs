@@ -1,11 +1,10 @@
 //! Resident wake observations and their legacy grant and digest encoding.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_types::identity::OrbitId;
 use orbit_types::task::{DecisionRequest, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::ResidentWakeItems;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ResidentWakeItemKey {

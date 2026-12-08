@@ -23,26 +23,35 @@ use super::trust::{self, TrustedReleaseKey};
 
 /// The repository that publishes Orbit releases.
 const REPOSITORY: &str = "constellation-works/orbit";
+
 /// Releases read per check, newest first. A run of CLI-only releases longer
 /// than this hides the last desktop release until the next one ships.
 const RELEASES_PER_CHECK: usize = 20;
 
 pub(crate) const MANIFEST: &str = "orbit-desktop-checksums.txt";
+
 pub(crate) const SIGNATURE: &str = "orbit-desktop-checksums.txt.sig";
+
 pub(crate) const VERSION_FILE: &str = "orbit-desktop-version.txt";
 
 /// Size ceilings for each download.
 const MAX_LISTING_BYTES: u64 = 8 * 1024 * 1024;
+
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
+
 const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
+
 const MAX_VERSION_BYTES: u64 = 256;
+
 const MAX_BUNDLE_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Upper bound on a metadata request, connection included.
 const METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Upper bounds on a bundle download: connecting or waiting for the response
 /// headers, and the whole transfer.
 const BUNDLE_START_TIMEOUT: Duration = Duration::from_secs(60);
+
 const BUNDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// A stable release version, `MAJOR.MINOR.PATCH`.

@@ -1,5 +1,10 @@
 # Follow parent and child runs in history
 
+## Contents
+
+- [Check Parent And Child Runs](#check-parent-and-child-runs)
+- [Settlement hydration](#settlement-hydration)
+
 ## Check Parent And Child Runs
 
 A parent gate/auto run can fail through a child, and children can outlive a parent's gate failure:
@@ -64,9 +69,25 @@ pull claims an ended drain or leaf left.
 
 ## Settlement hydration
 
-Hydrate settled claims lacking leaf-run evidence: in `orbit run settlements --no-reconcile --json`, such a claim's `run_evidence.provenance` is null (no evidence row; its `build_state` and `root_cause_state` read `unrecorded` and say nothing about the run). Default hydration selects these after the supplied filters, independent of follower reads, so a claim whose run is absent or follower unreachable still takes a page slot and returns `absent` or `unreachable`. `--recheck` adds claims holding evidence.
+Hydrate settled claims lacking leaf-run evidence: in `orbit run settlements
+--no-reconcile --json`, such a claim's `run_evidence.provenance` is null (no
+evidence row; its `build_state` and `root_cause_state` read `unrecorded` and say
+nothing about the run).
 
-With `provenance` `settlement` or `hydrated`, evidence is held; an `unrecorded` `build_state` or `root_cause_state` there means the leaf's run record had no build or failing step — final, never hydrated. With `--recheck`, held evidence stays immutable: no leaf run returns `no_leaf_run`, follower lookup `absent` or `unreachable`, claim/run validation `mismatch`. Only a valid observation past those checks returns `replayed` (identical) or `conflict` (different). Listing settled claims needs no operator capability: `orbit run settlements --since 7d --no-reconcile --json`.
+Default hydration selects these after the supplied filters, independent of
+follower reads, so a claim whose run is absent or follower unreachable still
+takes a page slot and returns `absent` or `unreachable`. `--recheck` adds claims
+holding evidence.
+
+With `provenance` `settlement` or `hydrated`, evidence is held; an `unrecorded`
+`build_state` or `root_cause_state` there means the leaf's run record had no
+build or failing step — final, never hydrated. With `--recheck`, held evidence
+stays immutable: no leaf run returns `no_leaf_run`, follower lookup `absent` or
+`unreachable`, claim/run validation `mismatch`.
+
+Only a valid observation past those checks returns `replayed` (identical) or
+`conflict` (different). Listing settled claims needs no operator capability:
+`orbit run settlements --since 7d --no-reconcile --json`.
 
 Authority: `orbit run settlements-hydrate` is operator-only (on the owning host) and bounded; agent sessions, managed scans and claimed workers are refused. It writes only immutable `hydrated` evidence, changing no claim, task or run.
 

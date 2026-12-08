@@ -20,8 +20,6 @@
 //! hand's `crew` is a bare crew name: the recorded crew without its effort,
 //! else the one crew running the recorded model, else null.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{InvocationQuery, TaskRow};
@@ -31,6 +29,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 
 use super::crew_name::CrewNames;
 use super::fact::{self, FindingState};

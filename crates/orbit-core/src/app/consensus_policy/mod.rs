@@ -82,17 +82,10 @@ impl App for ConsensusApp {
             Command::Show => Outcome::Shown(view::show(settings)),
             Command::Lead(seat) => {
                 let rt = core.runtime();
-                let leader = super::resident::ConsensusLeader(rt);
-                // Refuse an unnameable seat before any election is touched.
-                leader.ensure_nameable(&seat)?;
-                // The operator's choice ends any open election first, so a
-                // deciding ballot cannot install a winner after the lease is
-                // named; a ballot that lands first is overridden by the
-                // lease written next.
                 let actor = rt.actor().resolve_write_label(None, None)?;
-                super::resident::ConsensusReader(rt).end_elections(&actor)?;
-                let lease = leader.name(&seat, chrono::Utc::now())?;
-                Outcome::LeaderNamed(lease)
+                // Naming checks the seat's shift under its lock before it
+                // withdraws any open election, then writes the lease.
+                Outcome::LeaderNamed(super::resident::ConsensusLeader(rt).name(&seat, &actor)?)
             }
             Command::Stats => {
                 Outcome::Stats(super::resident::ConsensusReader(core.runtime()).stats()?)

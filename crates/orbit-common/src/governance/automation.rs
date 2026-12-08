@@ -43,7 +43,11 @@ const EXPLAIN: OperationSpec<AutomationVerb> = OperationSpec {
     verb: AutomationVerb::Explain,
     cli_path: &["explain"],
     tool_name: "orbit.automation.explain",
-    tool_description: "Explain a routine or auto-task condition, or `job:<name>` steps, against live workspace state (read-only). Details: installed Orbit skill `references/tool-surface-capability-map.md`, row `Condition explain`.",
+    tool_description: concat!(
+        "Explain a routine or auto-task condition, or `job:<name>` steps, against live ",
+        "workspace state (read-only). Details: installed Orbit skill ",
+        "`references/tool-surface-capability-operations.md`, row `Condition explain`.",
+    ),
     cli_about: "Show a condition's matches, closest misses and clause tree over live state, or a job's auto-task steps",
     cli_help: CliHelp {
         long_about: Some(

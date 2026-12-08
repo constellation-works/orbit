@@ -2,12 +2,11 @@
 //! watches the process's actual cwd, including a deleted inode at a path that
 //! has since been recreated, without querying or recreating removed stores.
 
+use orbit_common::OrbitError;
 use std::io::ErrorKind;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
 
 const CWD_POLL_INTERVAL: Duration = Duration::from_secs(1);
 

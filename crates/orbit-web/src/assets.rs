@@ -13,8 +13,11 @@ use std::sync::Arc;
 use crate::state;
 
 const HTML: &str = "text/html; charset=utf-8";
+
 const CSS: &str = "text/css; charset=utf-8";
+
 const JS: &str = "application/javascript; charset=utf-8";
+
 const WOFF2: &str = "font/woff2";
 
 /// The dashboard stylesheet, served as one file from per-screen sources.
@@ -642,6 +645,7 @@ pub(crate) const DASHBOARD_CSP: &str = concat!(
     "base-uri 'none'; ",
     "frame-ancestors 'none'"
 );
+
 const DASHBOARD_CACHE_CONTROL: &str = "no-cache";
 
 struct DashboardAsset {

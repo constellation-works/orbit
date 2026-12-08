@@ -449,7 +449,11 @@ const SHOW: TaskOperation = TaskOperation {
     verb: TaskVerb::Show,
     cli_path: &["show"],
     tool_name: "orbit.task.show",
-    tool_description: "Fetch a task as JSON by globally unique `id`; optional `workspace` filters fail-closed. Use `fields` (`field`) for projections or `field: \"delivery\"` for commit/landing evidence. Projection, routing and delivery details: installed Orbit skill `references/task-fields-projections.md`.",
+    tool_description: "Fetch a task as JSON by globally unique `id`; optional `workspace` filters \
+        fail-closed. Use `fields` (`field`) for projections or `field: \
+        \"delivery\"` for commit/landing evidence. Projection, routing and \
+        delivery details: installed Orbit skill \
+        `references/task-fields-delivery.md`.",
     cli_about: "Show detailed information about a task, found by ID with an optional workspace filter",
     cli_help: CliHelp {
         long_about: Some(
@@ -502,7 +506,7 @@ const SHOW: TaskOperation = TaskOperation {
                         multiple: true,
                     },
                     help: Description::Static(
-                        "Print only the named fields, e.g. `--fields title,status`\n\nRepeat the flag or use a comma-separated list. Valid names and JSON output shapes: installed Orbit skill `references/task-fields-projections.md`. No pagination with a projection on a claimed read: drop the projection to page the full task, or drop pagination for a projection.",
+                        "Print only the named fields, e.g. `--fields title,status`\n\nRepeat the flag or use a comma-separated list. Valid names and JSON output shapes: installed Orbit skill `references/task-fields-delivery.md`. No pagination with a projection on a claimed read: drop the projection to page the full task, or drop pagination for a projection.",
                     ),
                     required: false,
                 }),

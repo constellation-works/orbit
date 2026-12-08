@@ -67,8 +67,10 @@ An exhausted cooperative budget exits nonzero and names deferred workspaces
 that never returns hits systemd's ten-minute startup timeout, which kills the
 service group so the timer recovers. Expect a finite `TimeoutStartUSec` and
 `KillMode=mixed`; `orbit clock repair` rewrites older units and preserves a
-paused clock. Fetch timeouts kill the command's process group, including
-`git-remote-http`; lock waits consume the source pass's 30-second budget.
+paused clock.
+
+Fetch timeouts kill the command's process group, including `git-remote-http`;
+lock waits consume the source pass's 30-second budget.
 
 On macOS the clock installer redirects sweep stdout/stderr to a file:
 
@@ -87,13 +89,15 @@ orbit sweep --dry-run
 ## Global JSONL Tracing
 
 The JSONL sink is separate from the sweep-service log. Its active file and
-rename-based archives are disposable; job/run stores are not. Ordinary
-processes use the home-global `~/.orbit/state/logs/orbit.jsonl` and
-`orbit-agent.jsonl` feeds. An Orbit-managed run uses its inherited registry
-root, but a different explicit `--root` or `ORBIT_ROOT` diverts both feeds to
-that root's `state/logs/`, keeping scratch startup logs out of the inherited
-registry. Only managed runs divert; unmanaged overrides keep the home-global
-feeds. Check the managed invocation's root when locating its logs.
+rename-based archives are disposable; job/run stores are not. Ordinary processes
+use the home-global `~/.orbit/state/logs/orbit.jsonl` and `orbit-agent.jsonl`
+feeds.
+
+An Orbit-managed run uses its inherited registry root, but a different explicit
+`--root` or `ORBIT_ROOT` diverts both feeds to that root's `state/logs/`,
+keeping scratch startup logs out of the inherited registry. Only managed runs
+divert; unmanaged overrides keep the home-global feeds. Check the managed
+invocation's root when locating its logs.
 
 ```bash
 # Preferred public reader: recent events, warnings, or one tracing target.

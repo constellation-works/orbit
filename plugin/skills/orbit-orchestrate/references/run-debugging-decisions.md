@@ -59,12 +59,15 @@ nothing.
 ### Agents read, never answer
 
 An agent session may read a request (reading never answers it) but may not
-answer one: `orbit.decision.answer` is registered inactive, so only the
-operator CLI and the dashboard answer. The one exception is a resident cycle
-granted `answer_triage`: it may answer a final-recovery triage request with its
-recommended answer when every answer is low risk and reversible and none needs
-a human action; its answer names the resident. Nor may an agent submit one:
-`orbit.decision.submit` is governed and never callable from an agent session.
+answer one: `orbit.decision.answer` is registered inactive, so only the operator
+CLI and the dashboard answer.
+
+The one exception is a resident cycle granted `answer_triage`: it may answer a
+final-recovery triage request with its recommended answer when every answer is
+low risk and reversible and none needs a human action; its answer names the
+resident. Nor may an agent submit one: `orbit.decision.submit` is governed and
+never callable from an agent session.
+
 Submissions come from a registered decision channel's plugin presenting a
 per-request token; `orbit decision submit` is its CLI form.
 

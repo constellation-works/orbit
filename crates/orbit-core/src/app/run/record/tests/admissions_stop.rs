@@ -1,16 +1,15 @@
 //! Deterministic first-checkpoint and terminalization races for admissions stop.
 
-use crate::app::run::DrainAdmissionsStopOutcome;
-use std::cell::Cell;
-use std::rc::Rc;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRunState;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::run::{
     assert_worker_checkpoint_preserved, running_run_without_state, test_runtime, worker_checkpoint,
 };
+use crate::app::run::DrainAdmissionsStopOutcome;
 use crate::app::run::DrainAdmissionsStopRequest;
 use crate::app::run::record::state_write::set_run_state_write_hook;
 use crate::application::run_isolated_test;

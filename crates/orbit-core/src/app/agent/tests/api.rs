@@ -1,7 +1,5 @@
 //! Regression fixtures exercise the public scorecard API. Facts are opaque to
 //! external callers; constructing them here avoids a mutable workspace fixture.
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{AgentExecutionRecord, InvocationAccountingFact};
@@ -10,6 +8,8 @@ use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::telemetry::AgentExecutionIdentity;
 use orbit_types::workflow::ReviewVerdict;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use crate::app::agent::fact::{Attempt, Finding, FindingState, RejectOutcome, Review, TaskFacts};
 use crate::app::agent::role::pilots::{Graded, grade_all};

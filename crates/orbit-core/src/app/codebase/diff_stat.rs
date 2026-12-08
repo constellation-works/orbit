@@ -24,8 +24,6 @@
 //! one, the delivery run's observed landing) for done tasks that have no row,
 //! diffs only commits the local checkout already holds, and counts the rest.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
@@ -33,6 +31,7 @@ use orbit_store::contract::{DiffClassCounts, LandedDiffSource, LandedDiffStats, 
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;

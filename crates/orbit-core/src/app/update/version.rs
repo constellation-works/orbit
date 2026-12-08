@@ -5,10 +5,9 @@
 //! version, and is it older than the one running — so this is a small
 //! purpose-built type rather than a semver dependency.
 
+use orbit_common::OrbitError;
 use std::cmp::Ordering;
 use std::fmt::{Display, Formatter};
-
-use orbit_common::OrbitError;
 
 /// One prerelease identifier. Numbers compare numerically (`rc.10` > `rc.2`);
 /// everything else compares lexically. `Numeric` is declared first so a number

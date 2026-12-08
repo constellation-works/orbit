@@ -3,6 +3,7 @@
 ## Contents
 
 - [Deprecated keys: translated, ignored or fixed](#deprecated-keys-translated-ignored-or-fixed)
+- [Deprecated `workflow.agent_corpus`](#deprecated-workflowagent_corpus)
 - [Verify the cleanup](#verify-the-cleanup)
 
 ## Deprecated keys: translated, ignored or fixed
@@ -52,11 +53,13 @@ those runtime features have no replacement.
 
 If no legacy pilot audit still needs the mapping, remove the table from the
 `config.toml` that sets it, or run `orbit doctor --fix-retired-config-keys`,
-which backs up edited files and removes deprecated keys. Review
-`orbit doctor --problems` first: the repair also removes other retired,
-deprecated or unknown keys it reports. Then check `orbit doctor --problems` for
-any remaining `workflow.agent_corpus` entry and run `orbit config show --all` to
-confirm the config loads without that key's deprecation warning.
+which backs up edited files and removes deprecated keys. Review `orbit doctor
+--problems` first: the repair also removes other retired, deprecated or unknown
+keys it reports.
+
+Then check `orbit doctor --problems` for any remaining `workflow.agent_corpus`
+entry and run `orbit config show --all` to confirm the config loads without that
+key's deprecation warning.
 
 **Fixed-bound** keys are ignored; Orbit uses the value shown. Delete them.
 

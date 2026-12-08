@@ -1,8 +1,7 @@
 //! Shared source citations and pinned-source refusals for pilot gates.
 
-use std::path::Path;
-
 use orbit_engine::DispatchError;
+use std::path::Path;
 
 use super::source::SourceSnapshot;
 

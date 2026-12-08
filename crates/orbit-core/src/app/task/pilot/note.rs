@@ -9,12 +9,11 @@
 //! Orbit never reads a note's meaning: admission, attention, the drain and
 //! freshness look at none of it, and no prompt Orbit builds carries it.
 
-use std::collections::BTreeSet;
-
 use orbit_types::workflow::{
     MAX_PILOT_NOTE_LABEL_LEN, MAX_PILOT_NOTE_TEXT_BYTES, MAX_PILOT_NOTES, PilotNoteInstruction,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Assessment field holding the kept notes: `{label, text, instruction}`,
 /// where `instruction` names the path, revision and SHA-256 the run was given.

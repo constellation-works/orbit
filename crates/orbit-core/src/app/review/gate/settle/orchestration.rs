@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::review_gate::{
@@ -15,7 +13,10 @@ use orbit_types::workflow::{
     ReviewerIdentity,
 };
 use serde_json::{Value, json};
+use std::time::Duration;
 
+use super::model::Settled;
+use super::{candidate, output, publication};
 use crate::OrbitRuntime;
 use crate::app::review::REVIEW_AUDIT;
 use crate::app::review::gate::admit::reviewer_identity;
@@ -29,9 +30,6 @@ use crate::app::review::gate::owed::{
     BubblewrapReach, defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
 };
 use crate::app::review::gate::release::release_review_attempt;
-
-use super::model::Settled;
-use super::{candidate, output, publication};
 
 /// Close the admitted attempt with an honest verdict.
 ///

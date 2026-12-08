@@ -1,10 +1,9 @@
 //! Monotonic time used by source budgets, separate from delivery timestamps.
 
+use orbit_common::Env;
 #[cfg(feature = "test-support")]
 use std::ffi::OsStr;
 use std::time::{Duration, Instant};
-
-use orbit_common::Env;
 
 /// Frozen elapsed time for isolated fixtures, inherited by their CLI children.
 /// Only dev-dependency builds with `test-support` recognize this variable.

@@ -14,8 +14,6 @@
 //! extension) share one completion audit: each keeps its own event name, and
 //! the arguments, the detail merge and the status mapping are one rule.
 
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{NotFoundKind, OrbitError};
@@ -25,6 +23,7 @@ use orbit_store::contract::{AuditEventInsertParams, JobRunStepParams};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::OrbitRuntime;
 

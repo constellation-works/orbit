@@ -3,11 +3,6 @@
 
 use orbit_common::OrbitError;
 
-use crate::app::plugin::build::build_log_path;
-use crate::runtime::plugin::build_witness::plugin_build_witness_path;
-use crate::runtime::plugin::grants::plugin_grant_witness_path;
-use crate::runtime::plugin::paths::plugin_namespace_dir;
-
 use super::super::super::lifecycle::FAIL_TREE_DELETE;
 use super::super::super::{
     PluginAddOptions, PluginEnableOptions, PluginRemoveOptions, enable_plugin, install_plugin,
@@ -15,6 +10,10 @@ use super::super::super::{
 };
 use super::super::build::{attach_build, build_record};
 use super::super::fixture::{PluginFixture, PluginSpecFixture};
+use crate::app::plugin::build::build_log_path;
+use crate::runtime::plugin::build_witness::plugin_build_witness_path;
+use crate::runtime::plugin::grants::plugin_grant_witness_path;
+use crate::runtime::plugin::paths::plugin_namespace_dir;
 
 /// A tree delete that fails must leave the row, grant witness and build
 /// witness for a retry, and the retry must finish the removal. Both trees the

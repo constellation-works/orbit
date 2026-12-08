@@ -8,10 +8,9 @@
 
 use orbit_common::OrbitError;
 
+use super::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
 use crate::OrbitRuntime;
 use crate::runtime::workspace::catalog::WorkspaceScope;
-
-use super::{GlobalSearchKind, GlobalSearchParams, GlobalSearchResponse};
 
 /// HTTP list ceiling, matching the dashboard's other list endpoints.
 const HTTP_MAX_LIMIT: usize = 200;

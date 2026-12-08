@@ -49,16 +49,15 @@ mod skill;
 
 mod visibility;
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::DASHBOARD_PLUGIN_PAGE_ACTION;
 use orbit_tools::ToolContext;
 use orbit_tools::plugin::{LoadedPlugin, resolve_declared_programs};
 use orbit_types::plugin::{PluginGrantSet, PluginProvenance};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::PathBuf;
 
 use super::exec::{self, App, DashboardRow, Operation};
 use crate::Core;
@@ -86,43 +85,25 @@ pub(crate) use panel::{plugin_panel_refresh_ms, read_plugin_panel};
 pub(crate) use runtime::{ensure_plugin_state_visible, stale_plugin_callback_session_count};
 pub(crate) use seed::{DEFAULT_AUTO_TASK_FILES, plugin_seeded_definitions};
 pub(crate) use visibility::{InactivePlugin, PluginActivity, inactive_plugin, is_listed};
-
 // The operations integration fixtures drive directly, public only under the
 // dev-only `test-support` feature.
 #[cfg(not(feature = "test-support"))]
 pub(crate) use conformance::test_plugin_dir;
-#[cfg(feature = "test-support")]
-pub use conformance::test_plugin_dir;
+pub use dashboard::{DashboardScope, DashboardToggle, PanelRead};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use inspect::{list_plugins, plugin_build_doctor, plugin_doctor, show_plugin};
-#[cfg(feature = "test-support")]
-pub use inspect::{list_plugins, plugin_build_doctor, plugin_doctor, show_plugin};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use install::upgrade_plugin;
-#[cfg(feature = "test-support")]
-pub use install::{install_plugin, upgrade_plugin};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use lifecycle::{
     disable_plugin, disable_plugin_in_workspace, enable_plugin, enable_plugin_in_workspace,
     remove_plugin, sync_plugins,
 };
-#[cfg(feature = "test-support")]
-pub use lifecycle::{
-    disable_plugin, disable_plugin_in_workspace, enable_plugin, enable_plugin_in_workspace,
-    remove_plugin, sync_plugins,
-};
+pub use page::{PageAction, PageActionRun, PageCall, PageSource};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use runtime::add_plugin;
-#[cfg(feature = "test-support")]
-pub use runtime::add_plugin;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use secret::{list_plugin_secrets, remove_plugin_secret, set_plugin_secret};
-#[cfg(feature = "test-support")]
-pub use secret::{list_plugin_secrets, remove_plugin_secret, set_plugin_secret};
-
-pub use dashboard::{DashboardScope, DashboardToggle, PanelRead};
-pub use page::{PageAction, PageActionRun, PageCall, PageSource};
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::adapter::command::{
     MAX_PLUGIN_SECRET_BYTES, PluginCliGroup, PluginCliVerb, PluginSecretValue,
@@ -141,6 +122,22 @@ pub use mcp_surface::{HostPluginMcpCache, HostPluginMcpSurface};
 pub use secret::PluginSecretStatus;
 pub use seed::PluginSeedOutcome;
 pub use skill::PluginSkillLink;
+
+#[cfg(feature = "test-support")]
+pub use conformance::test_plugin_dir;
+#[cfg(feature = "test-support")]
+pub use inspect::{list_plugins, plugin_build_doctor, plugin_doctor, show_plugin};
+#[cfg(feature = "test-support")]
+pub use install::{install_plugin, upgrade_plugin};
+#[cfg(feature = "test-support")]
+pub use lifecycle::{
+    disable_plugin, disable_plugin_in_workspace, enable_plugin, enable_plugin_in_workspace,
+    remove_plugin, sync_plugins,
+};
+#[cfg(feature = "test-support")]
+pub use runtime::add_plugin;
+#[cfg(feature = "test-support")]
+pub use secret::{list_plugin_secrets, remove_plugin_secret, set_plugin_secret};
 
 /// What `orbit plugin add --enable` produced, kept alongside the install
 /// summary rather than collapsed into it, so the CLI can render seeded

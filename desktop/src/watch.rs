@@ -34,6 +34,7 @@ use crate::tray::{Summary, Tray};
 
 /// Time between reads.
 const INTERVAL: Duration = Duration::from_secs(20);
+
 /// Upper bound on one request, connection included.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 

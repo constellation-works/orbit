@@ -22,8 +22,6 @@
 //! is live. A mandate is stalled when it has not checkpointed for twice its
 //! heartbeat, or its last three checkpoints are all `incomplete`.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_runtime::Stored;
@@ -36,6 +34,7 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 use super::cycle::live_cycle_from_history;
 use super::wake::{

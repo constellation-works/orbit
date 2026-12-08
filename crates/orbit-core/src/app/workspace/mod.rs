@@ -34,8 +34,6 @@ mod sync;
 
 mod tasks;
 
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationVerb;
@@ -48,11 +46,7 @@ use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspacePublicationBinding,
 };
 use serde_json::Value;
-
-pub use self::listing::{
-    HostWorkspaceListing, WorkspaceListRow, WorkspaceListSelection, list_host_workspaces,
-};
-pub use self::migrate::MigrateStatus;
+use std::path::{Path, PathBuf};
 
 use super::exec::{self, App, Operation};
 use crate::app::agent::{
@@ -66,6 +60,10 @@ use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
+pub use self::listing::{
+    HostWorkspaceListing, WorkspaceListRow, WorkspaceListSelection, list_host_workspaces,
+};
+pub use self::migrate::MigrateStatus;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::bootstrap::init::{
     InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,

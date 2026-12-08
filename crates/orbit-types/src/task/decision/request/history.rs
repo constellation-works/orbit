@@ -8,9 +8,9 @@ use super::gates::{CONSENSUS_CALL_APPROVE, CONSENSUS_CALL_DECLINE, DecisionGate}
 use super::model::{
     DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
     DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
-    DECISION_WITHDRAWN_EVENT, DecisionApplied, DecisionApplyState, DecisionRequest,
-    DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
-    PRECEDENT_ACTOR,
+    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionApplied,
+    DecisionApplyState, DecisionRequest, DecisionRequestState, DecisionResolution,
+    MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, PRECEDENT_ACTOR, reader_window_start,
 };
 use crate::task::{Task, TaskHistoryEntry, TaskStatus};
 use crate::workflow::{
@@ -75,6 +75,9 @@ pub fn decision_requests_from_history(
     let mut disputes: BTreeMap<String, Vec<ConsensusDispute>> = BTreeMap::new();
     // Settlements a dispute withdrew, until the request is answered again.
     let mut dispute_withdrawn = BTreeSet::new();
+    // Requests a dispute reopened with a new route. Their extended expiry
+    // outlives any later answer or reversal.
+    let mut dispute_extended = BTreeSet::new();
     let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
@@ -118,6 +121,7 @@ pub fn decision_requests_from_history(
                         if let Some(route) = dispute.route.clone() {
                             if let Some(state) = folded.get_mut(&dispute.request_id) {
                                 state.1 = true;
+                                dispute_extended.insert(dispute.request_id.clone());
                             }
                             dispute_withdrawn.insert(dispute.request_id.clone());
                             route_changes
@@ -366,8 +370,11 @@ pub fn decision_requests_from_history(
                         if !decision.tags.contains(&addition.tag) {
                             decision.tags.push(addition.tag);
                         }
+                        // An election keeps the quorum route it was called on,
+                        // including for tag rows recorded before it was fenced.
                         if let Some(route) = addition.route
                             && route.list > decision.route.list
+                            && decision.election.is_none()
                         {
                             decision.route = route;
                         }
@@ -382,7 +389,7 @@ pub fn decision_requests_from_history(
                 &mut decision.route,
                 &mut ballots,
                 &request.id,
-                request.raised_at,
+                reader_window_start(request.raised_at, &decision.disputes),
                 now,
                 election,
             );
@@ -406,10 +413,26 @@ pub fn decision_requests_from_history(
                 &mut call.route,
                 &mut ballots,
                 &request.id,
-                request.raised_at,
+                reader_window_start(request.raised_at, &call.disputes),
                 now,
                 false,
             );
+        }
+        // A disputed settlement gets a fresh lifetime, including time for the
+        // peers or the operator to act after escalation. It holds through
+        // a later answer or reversal, so channel tokens and the closed record
+        // keep the expiry they were minted against.
+        if dispute_extended.contains(&request.id)
+            && let Some(at) = request
+                .consensus_disputes()
+                .iter()
+                .filter(|dispute| dispute.route.is_some())
+                .map(|dispute| dispute.at)
+                .max()
+        {
+            request.expires_at = request
+                .expires_at
+                .max(at + chrono::Duration::hours(DEFAULT_DECISION_REQUEST_TTL_HOURS));
         }
         // An election that closes short of a quorum keeps the incumbent.
         // The operator naming a leader withdraws it first.
@@ -527,7 +550,7 @@ fn fold_consensus_route(
     route: &mut ConsensusCallRoute,
     ballots: &mut BTreeMap<String, Vec<ConsensusBallot>>,
     id: &str,
-    raised_at: chrono::DateTime<chrono::Utc>,
+    reader_since: chrono::DateTime<chrono::Utc>,
     now: chrono::DateTime<chrono::Utc>,
     election: bool,
 ) {
@@ -542,7 +565,7 @@ fn fold_consensus_route(
     }
     if route.list == ConsensusList::LeaderApproval
         && route.reader.is_some()
-        && now - raised_at >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
+        && now - reader_since >= chrono::Duration::hours(CONSENSUS_READER_TIMEOUT_HOURS)
     {
         route.to_operator = true;
     }

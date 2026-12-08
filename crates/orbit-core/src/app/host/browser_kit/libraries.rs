@@ -9,6 +9,9 @@
 //! libraries and the command that provides them are reported.
 
 use orbit_common::env_vars;
+use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
+use orbit_common::{Env, OrbitError};
+use orbit_exec::browser_kit::KitLayout;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
@@ -16,9 +19,6 @@ use std::time::Duration;
 
 use super::host::{find_on_path, run_interactive, run_probe, run_streaming};
 use super::install::LibraryOutcome;
-use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
-use orbit_common::{Env, OrbitError};
-use orbit_exec::browser_kit::KitLayout;
 
 const PROBE_DEADLINE: Duration = Duration::from_secs(60);
 /// Packages a server without fonts needs so Chromium does not crash in

@@ -2,13 +2,11 @@
 //! scale calibration (§4.2). Seeds are fixed so the same facts always give
 //! the same scales, intervals and bands.
 
+use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
-
-use crate::application::statistics::{SplitMix64, percentile};
-
 use super::measures::{MEASURE_COUNT, MEASURES, Observations, totals};
+use crate::application::statistics::{SplitMix64, percentile};
 
 /// Draws per resample, for scales and for intervals alike.
 pub(super) const DRAWS: usize = 1000;

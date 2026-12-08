@@ -3,21 +3,19 @@
 //!
 //! Tier: leaf. Names: none.
 
+use orbit_common::OrbitError;
+use orbit_types::tool::{ToolParam, ToolSessionContext};
+use serde_json::Value;
 use std::any::Any;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use orbit_common::OrbitError;
-use orbit_types::tool::{ToolParam, ToolSessionContext};
-use serde_json::Value;
+use super::exec::{self, App, Operation};
+use crate::Core;
 
 pub use crate::adapter::command::{
     DoctorResult, DoctorStatus, DryRunResult, ToolEntryPoint, ToolInfo,
 };
-
-use super::exec::{self, App, Operation};
-use crate::Core;
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::adapter::command::tool_suggestions::unknown_tool_error;
 pub use crate::adapter::command::{

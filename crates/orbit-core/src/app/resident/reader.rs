@@ -269,7 +269,8 @@ impl ConsensusReader<'_> {
                     .as_ref()
                     .is_some_and(|call| call.mandate_id == mandate_id);
             let answer = input["answer"].as_str().map(str::trim);
-            if matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
+            let ballot = checked_ballot(&request, input);
+            if !ballot && matches!(answer, Some(DISPUTE_ANSWER | ELECT_ANSWER)) {
                 let reason = note.ok_or_else(|| {
                     refused("consensus_reason_required", "give the reason as `note`")
                 })?;
@@ -296,7 +297,7 @@ impl ConsensusReader<'_> {
                 return target.request_for_settlement(&task_id, id);
             }
             let answer = required(input, "answer")?;
-            if answer == "appeal" {
+            if !ballot && answer == "appeal" {
                 if route.requester != seat
                     || !request
                         .consensus_call
@@ -445,18 +446,29 @@ impl ConsensusReader<'_> {
             }
             target.request_for_settlement(&task_id, id)
         };
-        // Order both task locks globally. The caller must still be live
-        // when the answer commits in the requesting workspace.
-        if mandate_id == task_id {
-            task::with_task_write_locked(rt, mandate_id, write)
-        } else if mandate_id < task_id.as_str() {
-            task::with_task_write_locked(rt, mandate_id, || {
-                task::with_task_write_locked(&owner, &task_id, write)
-            })
-        } else {
-            task::with_task_write_locked(&owner, &task_id, || {
+        let lock_and_write = || {
+            // Order both task locks globally. The caller must still be live
+            // when the answer commits in the requesting workspace.
+            if mandate_id == task_id {
                 task::with_task_write_locked(rt, mandate_id, write)
-            })
+            } else if mandate_id < task_id.as_str() {
+                task::with_task_write_locked(rt, mandate_id, || {
+                    task::with_task_write_locked(&owner, &task_id, write)
+                })
+            } else {
+                task::with_task_write_locked(&owner, &task_id, || {
+                    task::with_task_write_locked(rt, mandate_id, write)
+                })
+            }
+        };
+        let calling_election = input["answer"].as_str().map(str::trim) == Some(ELECT_ANSWER)
+            && !checked_ballot(&target.request_for_settlement(&task_id, id)?, input);
+        if calling_election {
+            #[cfg(feature = "test-support")]
+            super::leader::notify_election_open_arrival(&rt.global_root());
+            ConsensusLeader(rt).with_naming(lock_and_write)
+        } else {
+            lock_and_write()
         }
     }
 
@@ -650,10 +662,18 @@ pub(super) fn can_read(
     request.state == DecisionRequestState::Open
         && route.list == ConsensusList::LeaderApproval
         && request.consensus_verdicts().is_empty()
-        && now - request.raised_at
+        && now - request.reader_window_start()
             < chrono::Duration::hours(orbit_types::workflow::CONSENSUS_READER_TIMEOUT_HOURS)
         && reader.requester != seat
         && (lease.seat == seat || lease.seat == reader.requester)
+}
+
+/// Whether `checked` makes an action-word answer (`appeal`, `dispute`,
+/// `elect`) a ballot. Only an election reads `checked` as a ballot, so a
+/// configured seat with one of those names stays selectable there. A held
+/// call keeps those answers as commands with or without `checked`.
+fn checked_ballot(request: &DecisionRequest, input: &Value) -> bool {
+    !input["checked"].is_null() && request.consensus_election().is_some()
 }
 
 fn checked(input: &Value) -> Result<Vec<ConsensusCheck>, OrbitError> {

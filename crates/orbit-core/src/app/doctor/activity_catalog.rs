@@ -13,14 +13,13 @@
 //! linked or special entry cannot redirect or stall the scan. Traversal failures
 //! report the affected path rather than treating an unavailable inspection as healthy.
 
-use std::collections::BTreeMap;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_engine::activity_job::{
     CatalogError, load_activity_catalog_asset, validate_catalog_activity_tools,
 };
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
 

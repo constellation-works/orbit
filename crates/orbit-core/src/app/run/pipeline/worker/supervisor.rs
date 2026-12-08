@@ -59,27 +59,24 @@ pub(crate) mod worker_reap_hook {
     }
 }
 
-use orbit_common::env_vars;
-use std::sync::Arc;
-
 use chrono::DateTime;
+use orbit_common::env_vars;
 use orbit_store::Store;
+use orbit_types::workflow::OPERATOR_STOPPED_ERROR_CODE;
+use std::sync::Arc;
 
 use super::command::WorkerCommandConfig;
 use super::exit::note_exit_after_reconciliation;
 use super::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use super::*;
+use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
 use crate::app::run::WorkerScopeCgroup;
+#[cfg(unix)]
+use crate::app::run::active_cancellation_request;
 use crate::app::run::pipeline::wait::announce_worker_exit;
 use crate::app::run::{PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit};
 use crate::app::run::{WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit};
-use orbit_types::workflow::OPERATOR_STOPPED_ERROR_CODE;
-
-use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
 use crate::runtime::event_bus::EventLog;
-
-#[cfg(unix)]
-use crate::app::run::active_cancellation_request;
 
 /// Whether a failed launch could already have executed the worker.
 #[derive(Debug)]

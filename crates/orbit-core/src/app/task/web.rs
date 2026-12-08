@@ -1,11 +1,10 @@
 //! The dashboard's task writes and read models. Each calls the runtime
 //! method the dashboard's handler called before.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskWriteProvenance, TaskWriteSurface};
 use serde_json::Value;
+use std::sync::Arc;
 
 use super::projection::{TaskListProjection, task_detail_json};
 use super::{

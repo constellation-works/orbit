@@ -1,5 +1,11 @@
 # Configuration: tag instructions and review-skip tags
 
+## Contents
+
+- [Tag instructions](#tag-instructions)
+- [Review-skip tags](#review-skip-tags)
+- [Per-task pilot notes](#per-task-pilot-notes)
+
 ## Tag instructions
 
 A task tag can select extra instructions for the activities working on it.
@@ -107,12 +113,13 @@ instruction = false # turn off a note with this label from global config
 ```
 
 Labels start with a lowercase ASCII letter, contain only lowercase ASCII
-letters, digits, `_` or `-`, and are at most 32 characters. At most four
-active notes per workspace. `instruction` is a repository-relative path with
-`/` separators, no `..` or absolute path, or `false`. A workspace table
-replaces the global table for the same label; `instruction = false` removes a
-global note. A bad label, a fifth active note or a bad path is a config error.
-Unset, there is no `Pilot notes` section and no pilot-notes audit event.
+letters, digits, `_` or `-`, and are at most 32 characters. At most four active
+notes per workspace. `instruction` is a repository-relative path with `/`
+separators, no `..` or absolute path, or `false`. A workspace table replaces the
+global table for the same label; `instruction = false` removes a global note.
+
+A bad label, a fifth active note or a bad path is a config error. Unset, there
+is no `Pilot notes` section and no pilot-notes audit event.
 
 Edit `config.toml` directly; `orbit config get` and `orbit config set` do not
 read or write this table. Each file must be at most 4 KiB, valid UTF-8, and

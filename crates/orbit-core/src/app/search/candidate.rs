@@ -1,9 +1,8 @@
-use std::cell::RefCell;
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_search::{SOURCE_KIND_TASK, bm25_or_page, bm25_page};
 use orbit_types::task::TaskStatus;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use super::convert::lexical_task_hit;
 use super::filter::{SearchStatusFilters, resolve_task_statuses, task_has_all_tags};

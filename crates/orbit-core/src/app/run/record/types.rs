@@ -1,8 +1,9 @@
 use chrono::{DateTime, Utc};
-pub use orbit_store::contract::JobRunOrder;
 use orbit_types::workflow::JobRunState;
 use serde::Serialize;
 use serde_json::{Value, json};
+
+pub use orbit_store::contract::JobRunOrder;
 
 /// Parameters for filtering and paging job run listings.
 #[derive(Debug, Clone, Default)]

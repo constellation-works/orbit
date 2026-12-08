@@ -1,8 +1,6 @@
 //! The dashboard's auto-task listing and writes. Each calls the runtime
 //! method the dashboard's handler called before.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
@@ -11,6 +9,7 @@ use orbit_common::governance::authorization::{
 };
 use orbit_types::workflow::auto_task_tag;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::projection::AutoTaskListingProfile;
 use super::{

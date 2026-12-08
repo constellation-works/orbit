@@ -10,7 +10,9 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 pub(super) const HISTORY_DEFAULT_LIMIT: usize = 50;
+
 pub(super) const HISTORY_MAX_LIMIT: usize = 200;
+
 /// Default time window for header tile counts when `?since=` is omitted.
 pub(super) const DEFAULT_SUMMARY_WINDOW: &str = "24h";
 

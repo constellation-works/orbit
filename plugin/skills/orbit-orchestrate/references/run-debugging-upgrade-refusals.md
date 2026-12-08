@@ -64,25 +64,26 @@ What happens to the step and the task:
     per-task episode across hosts, keyed once by run or claim. The first two
     qualifying refusals return the task to `backlog` under history event
     `upgrade_pending_requeued`; for a claim, the settlement has phase `revoked`
-    and `last_event` `upgrade_pending_requeued`. The third qualifying refusal
-    blocks the task with its candidate kept under `upgrade_readmission_exhausted`;
-    a claimed settlement has phase `failed` and that same `last_event`. The
-    `orbit task show <task-id>` history note starts `upgrade readmission
-    exhausted:` and names the attempt IDs, candidate, blocker, last progress and
-    next action. Check it with `orbit run settlements --json` for a claimed leaf.
-    This limit is three outcomes per episode, with no time window; alternating
-    refusal kinds, hosts or builds still count.
+    and `last_event` `upgrade_pending_requeued`.
+    - The third qualifying refusal blocks the task with its candidate kept under
+      `upgrade_readmission_exhausted`; a claimed settlement has phase `failed`
+      and that same `last_event`. The `orbit task show <task-id>` history note
+      starts `upgrade readmission exhausted:` and names the attempt IDs,
+      candidate, blocker, last progress and next action.
+    - Check it with `orbit run settlements --json` for a claimed leaf. This
+      limit is three outcomes per episode, with no time window; alternating
+      refusal kinds, hosts or builds still count.
   - **Claim-release budget:** this separate per-task budget counts qualifying
     claimed releases only, not owner runs. An ordinary upgrade refusal counts
     toward its limit of two releases in 24 hours. If this budget alone is
     exhausted, the owner blocks the task under `claim_release_budget_exhausted`.
-    Check `orbit task show <task-id>` and `orbit run settlements --json`: task
-    status is `blocked`; history has that event with a note starting
-    `release budget exhausted (2 in 24h):`; the system comment starting
-    `Blocked: follower drains released this claim` lists the counted timestamps,
-    failure classes and reasons; the settlement has phase `failed` and
-    `last_event` `claim_release_budget_exhausted` (`release.budget_exhausted:
-    true` on the stored claim).
+    - Check `orbit task show <task-id>` and `orbit run settlements --json`: task
+      status is `blocked`; history has that event with a note starting `release
+      budget exhausted (2 in 24h):`; the system comment starting `Blocked:
+      follower drains released this claim` lists the counted timestamps, failure
+      classes and reasons; the settlement has phase `failed` and `last_event`
+      `claim_release_budget_exhausted` (`release.budget_exhausted: true` on the
+      stored claim).
   - A claimed refusal can exhaust both on the same release. The readmission
     breaker owns the task history event (`upgrade_readmission_exhausted`); the
     settlement records `release.budget_exhausted: true` as the claim-budget
@@ -95,15 +96,18 @@ What happens to the step and the task:
 An episode ends only when the task moves to `review` or `done`, or an operator
 records `upgrade_readmission_reset`. Requeues, probes, waiting and time do not
 end it. To reset an exhausted episode, first confirm `orbit doctor` reports the
-upgrade settled, then an operator runs
-`orbit task requeue <task-id> --reason '<why>'`. Requeue rechecks that the
-installed binary is compatible with live Orbit processes and that no upgrade is
-waiting to switch the store generation. If the upgrade is pending, processes
-still refuse the binary, or compatibility cannot be observed, it refuses without
-writing. A successful requeue records the operator, reason and previous attempts
-in `upgrade_readmission_reset`. A resident cannot perform this reset. For a
-claim-release-budget-only block, an operator requeues the task after its cutoff;
-that does not write `upgrade_readmission_reset`.
+upgrade settled, then an operator runs `orbit task requeue <task-id> --reason
+'<why>'`.
+
+Requeue rechecks that the installed binary is compatible with live Orbit
+processes and that no upgrade is waiting to switch the store generation. If the
+upgrade is pending, processes still refuse the binary, or compatibility cannot
+be observed, it refuses without writing. A successful requeue records the
+operator, reason and previous attempts in `upgrade_readmission_reset`.
+
+A resident cannot perform this reset. For a claim-release-budget-only block, an
+operator requeues the task after its cutoff; that does not write
+`upgrade_readmission_reset`.
 
 - A refused push still holds, leaving the candidate on the holding host. Evidence:
   - Owner run: the task's `candidate_held` entry. Host-local means no `durable_ref`
@@ -128,18 +132,20 @@ that does not write `upgrade_readmission_reset`.
       `Partial implementation candidate [<task-id>]` commit with an
       `Orbit-Partial-Candidate-Run: <run-id>` trailer; it moves no branch, index or
       file. The note reads `durable at` or `only on`, then `stopped at <step>`.
-    - Refused edits (protected or non-regular path, or unmerged changes): no partial
-      commit, so the failed carry creates no resumable partial candidate. The hook
-      reports `carry: failed` with a `reason` naming which of three refusals stopped
-      it, and no branch or head. The edits are not carried to `origin` and no
-      `claim_candidate_kept` entry is written, but they stay uncommitted in the
-      original worktree at refusal: the branch, index and files are unchanged. While
-      that checkout is retained, the edits remain there locally. Ordinary worktree GC
-      keeps a dirty checkout. A sweep that rescues a dirty candidate removes it only
-      after the candidate is recoverable: either a verified ref on `origin` (the run's
-      carry ref or published branch) has exactly the candidate tree, or GC saves and
-      verifies a rescue patch. Unmerged edits,
-      checked first, give `task worktree '<path>' has unresolved merge conflicts`.
+    - Refused edits (protected or non-regular path, or unmerged changes): no
+      partial commit, so the failed carry creates no resumable partial
+      candidate. The hook reports `carry: failed` with a `reason` naming which
+      of three refusals stopped it, and no branch or head.
+      - The edits are not carried to `origin` and no `claim_candidate_kept`
+        entry is written, but they stay uncommitted in the original worktree at
+        refusal: the branch, index and files are unchanged. While that checkout
+        is retained, the edits remain there locally. Ordinary worktree GC keeps
+        a dirty checkout.
+      - A sweep that rescues a dirty candidate removes it only after the
+        candidate is recoverable: either a verified ref on `origin` (the run's
+        carry ref or published branch) has exactly the candidate tree, or GC
+        saves and verifies a rescue patch. Unmerged edits, checked first, give
+        `task worktree '<path>' has unresolved merge conflicts`.
 
       - An untracked protected path (`??` in `git status`), of any file type, is
         refused next while candidate paths are listed: `task delivery refused protected untracked paths: […]`.

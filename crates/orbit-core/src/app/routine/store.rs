@@ -10,10 +10,9 @@
 //! replica checkout schedules only host-local worktree GC [ORB-14173] and
 //! store GC [ORB-16354] (design in `docs/design/routines/`).
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::Store;
+use std::path::Path;
 
 use crate::application::store_opener::StoreOpener;
 

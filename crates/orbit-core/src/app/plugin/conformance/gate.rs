@@ -25,14 +25,13 @@
 //! does not use Seatbelt and is unaffected; neither is Linux, whose Landlock
 //! nests inside the worker's sandbox.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_exec::SandboxExecApplyProbe;
 use orbit_tools::plugin::PluginSandboxProfile;
 use orbit_types::workflow::VALIDATION_ROUTE_UNAVAILABLE_MARKER;
 use serde_json::json;
+use std::path::PathBuf;
 
 use super::model::{PluginTestOptions, PluginTestReport};
 

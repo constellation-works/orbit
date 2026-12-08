@@ -28,8 +28,6 @@
 //! assessment-time done state is not stored, and a finished prerequisite must not
 //! turn a historical hold clean.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
     TASK_FIELDS_UPDATED_EVENT, Task, TaskComment, TaskHistoryEntry, TaskStatus,
@@ -38,6 +36,7 @@ use orbit_types::task::{
 use orbit_types::workflow::DrainHoldFinding;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::agent::effort::{
     MainActivity, MainInvocationUnit, ModelEffortKey, main_invocation_effort, model_effort_key,

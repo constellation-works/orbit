@@ -13,11 +13,13 @@ that matcher, delete/recreate the definition, or `restore` over a fork.
 `run-failure-patterns` (a demoted default a workspace may keep locally) is
 reconciled against its bundled reference body. If its body omits the bundled
 host-aware deduplication rule (machine id, leaf run id and task id), `orbit
-auto-task show` and `list` report a stale contract, `orbit doctor` flags it,
-and minting is held. `orbit auto-task update run-failure-patterns
---adopt-bundled-contract` appends only that paragraph and acceptance criterion,
-keeps every other field, cannot be combined with another edit, and writes
-nothing if the rule is present. Other stale forks use the procedure below.
+auto-task show` and `list` report a stale contract, `orbit doctor` flags it, and
+minting is held.
+
+`orbit auto-task update run-failure-patterns --adopt-bundled-contract` appends
+only that paragraph and acceptance criterion, keeps every other field, cannot be
+combined with another edit, and writes nothing if the rule is present. Other
+stale forks use the procedure below.
 
 Use the owning checkout and its registered workspace explicitly. This is an
 operator change after review, separate from preparing or testing a repair:
@@ -112,12 +114,14 @@ dashboard API, where its next evaluation reads `unavailable`. `enabled` and
 `disabled` follow the definition's `enabled` flag.
 
 Over MCP (opt-in in the operator profile via `--toolset automation` or
-`machine.mcp.toolsets`; otherwise `orbit auto-task` or
-`orbit tool run orbit.auto_task`): `orbit_auto_task` actions `add`, `list`,
-`update` and `mint`; action `update` with `enabled` is the kill-switch. Adding
-`expected_enabled` (the observed state) makes it a checked, atomic toggle,
-refused if the definition no longer matches; it needs operator authority and
-an explicit `workspace`, and accepts no other edits. `toggle`, `delete`,
+`machine.mcp.toolsets`; otherwise `orbit auto-task` or `orbit tool run
+orbit.auto_task`): `orbit_auto_task` actions `add`, `list`, `update` and `mint`;
+action `update` with `enabled` is the kill-switch.
+
+Adding `expected_enabled` (the observed state) makes it a checked, atomic
+toggle, refused if the definition no longer matches; it needs operator authority
+and an explicit `workspace`, and accepts no other edits. `toggle`, `delete`,
 `show`, `restore`, `recover` and `reset` are CLI-only (`orbit auto-task`).
-`delete` and `reset` need operator authority on every surface; a
-non-interactive caller sets `ORBIT_OPERATOR=1`, which is audited.
+
+`delete` and `reset` need operator authority on every surface; a non-interactive
+caller sets `ORBIT_OPERATOR=1`, which is audited.

@@ -1,22 +1,21 @@
 //! What on this machine routes to a host: the local replica checkouts it owns
 //! and the pull drains pending or running in them.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_registry::hosts::{ResolvedHost, load_host_registry};
 use orbit_registry::workspace_registry::{
     find_workspace_by_id, load_registry_from_read_only, registry_path_for,
 };
+use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry,
 };
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::{HostDependents, PullDrainDependent, PullDrains, ReplicaDependent};
 use crate::app::run::JobRunListParams;
 use crate::application::contracts::PULL_DRAIN_JOB;
-use orbit_types::workflow::JobRunState;
 
 impl HostDependents {
     pub fn is_empty(&self) -> bool {

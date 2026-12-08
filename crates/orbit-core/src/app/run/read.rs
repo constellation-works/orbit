@@ -1,7 +1,8 @@
+use orbit_types::workflow::JobTargetType;
+
 use crate::app::run::{JobPullSettlementPort, JobRunListParams, RunDisplayStep as RunStepRecord};
 use crate::runtime::audit::run::RunAuditStep;
 use crate::{JobRun, JobRunStep, OrbitError, OrbitRuntime};
-use orbit_types::workflow::JobTargetType;
 
 /// Whether a run read may reconcile stale runs before reporting them.
 ///

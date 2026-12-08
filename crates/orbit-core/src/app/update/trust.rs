@@ -7,17 +7,15 @@
 //! not honored: a variable meant for those installers must not silently change
 //! what `orbit update` trusts, and setting both is refused.
 
-use std::ffi::OsStr;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use chrono::NaiveDate;
-use orbit_common::security::release::{TRUSTED_RELEASE_KEYS, TrustedReleaseKey};
-use orbit_common::{Env, OrbitError};
-
 use orbit_common::env_vars::ORBIT_RELEASE_PUBLIC_KEY_FILE as PUBLIC_KEY_FILE_ENV;
 use orbit_common::env_vars::ORBIT_RELEASE_TRUSTED_KEYS_FILE as TRUSTED_KEYS_FILE_ENV;
 use orbit_common::env_vars::ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE;
+use orbit_common::security::release::{TRUSTED_RELEASE_KEYS, TrustedReleaseKey};
+use orbit_common::{Env, OrbitError};
+use std::ffi::OsStr;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 const TRUSTED_KEYS_ACK_ENV: &str = ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE;
 

@@ -11,9 +11,6 @@
 //! cannot pass it. macOS refuses a manifest that declares a network `fetch`
 //! phase (§3.3); its offline builds run.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-
 use orbit_common::{Env, OrbitError, env_vars};
 use orbit_tools::plugin::{
     LoadedPlugin, PluginBuildHostEnv, PluginBuildPlan, PluginBuildResult, PluginBuildRun,
@@ -24,6 +21,8 @@ use orbit_types::plugin::{
     PLUGIN_BUILD_CONSENT_FLAG, PluginBuildConsent, PluginBuildProgram, PluginBuildRecord,
     git_commit_source, parse_archive_digest,
 };
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
 use crate::runtime::plugin::paths::{plugin_namespace_dir, read_pin_file};

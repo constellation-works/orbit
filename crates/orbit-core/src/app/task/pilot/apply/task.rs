@@ -3,6 +3,11 @@
 //!
 //! Each phase returns the task's outcome as its error, so the first refusal
 //! settles the task and its siblings still apply.
+
+use orbit_common::OrbitError;
+use orbit_types::task::TaskComplexity;
+use serde_json::{Value, json};
+
 use super::super::PostDeployRequirement;
 use super::super::persist::{
     source_superseded, superseded_with_current, task_operation_id, task_outcome,
@@ -12,9 +17,6 @@ use super::admission::{PreparedTaskSnapshot, PromotionAuthority, ValidatedTask};
 use super::{Applied, ApplyContext, assess, scope, write};
 use crate::app::task;
 use crate::app::task::pilot::{MachineRequirement, NativeOsRequirement};
-use orbit_common::OrbitError;
-use orbit_types::task::TaskComplexity;
-use serde_json::{Value, json};
 
 /// A task's outcome: `Ok` once its assessment is applied, `Err` with any
 /// other settlement.

@@ -36,11 +36,10 @@
 //! release shipped for that stem ([`SUPERSEDED_ROUTINE_TEMPLATES`],
 //! [`RETIRED_ROUTINE_FILES`]). Anything else is a local edit and is preserved.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-
 use orbit_automation::routines::loader::declared_routine_names;
 use orbit_common::OrbitError;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use super::template::sanitize_routine_name_part;
 use crate::unit::managed_asset::RoutineMaterializationBinding;

@@ -1,10 +1,8 @@
+use serde::Serialize;
 use std::str::FromStr;
 
-use serde::Serialize;
-
-use crate::runtime::workspace::catalog::WorkspaceScope;
-
 use super::{DEFAULT_LIMIT, MAX_LIMIT};
+use crate::runtime::workspace::catalog::WorkspaceScope;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

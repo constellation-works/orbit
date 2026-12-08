@@ -1,10 +1,11 @@
 //! Which machine owns a delivery consumer, and whether this host may admit.
 
-use crate::OrbitRuntime;
 use orbit_automation::{automation_error_to_orbit, delivery};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::{DeliveryOwnership, DeliveryTrigger, OwnerAuthority};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
+
+use crate::OrbitRuntime;
 
 /// Resolve the ownership, effective trigger and epoch shared by delivery
 /// auto-task evaluation, inspection, recovery and reset.

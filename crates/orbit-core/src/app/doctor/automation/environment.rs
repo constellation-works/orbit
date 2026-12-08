@@ -2,10 +2,9 @@
 //! judged from this process plus `~/.orbit/clock.env`, and whether required
 //! validation resolves the same toolchain as agents.
 
-use std::collections::BTreeSet;
-
 use orbit_common::Env;
 use orbit_common::security::operator_env::clock_env_file_names;
+use std::collections::BTreeSet;
 
 use crate::app::doctor::*;
 

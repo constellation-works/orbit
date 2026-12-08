@@ -21,10 +21,9 @@
 //! reads they would have saved, and dropping the table rebuilds it on the
 //! next scan with identical facts.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use orbit_common::security::release::sha256_hex;
 use orbit_store::contract::CodebaseTaskFactsRow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::fact::{HistoryFacts, SettledFailure};
 use crate::OrbitRuntime;

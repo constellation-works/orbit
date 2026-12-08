@@ -202,10 +202,9 @@ mod filesystem {
     }
 }
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
 use orbit_common::fs::path::orbit_scratch_dir;
 use orbit_engine::ScratchGcReport;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::app::gc::tmp;
 use crate::{OrbitError, OrbitRuntime};

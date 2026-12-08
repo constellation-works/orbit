@@ -1,10 +1,9 @@
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_automation::condition::{ConditionCarrier, Truth};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::{ConditionAudit, ConditionOnEnable, ConditionState};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 use super::evaluate::{ConditionDefinition, condition_consumer};
 use super::host;

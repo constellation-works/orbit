@@ -78,7 +78,7 @@ the `automation_consumers` row: that leaves no audit record.
 
 Automation frictions are tagged `automation`, plus `history-diverged` for a
 rewritten history. Both ship in the default vocabulary. A missing
-`.orbit/frictions/tags.yaml` is seeded with the defaults. When a valid file
+`tags.yaml` under `.orbit/frictions/` is seeded with the defaults. When a valid file
 already exists, loads leave it untouched and add any missing defaults to the
 in-memory taxonomy; the existing YAML does not show those defaults until an
 operator saves them.

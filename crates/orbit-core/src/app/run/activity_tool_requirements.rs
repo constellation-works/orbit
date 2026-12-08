@@ -4,9 +4,6 @@
 //! The application owns this policy; the runtime-host adapter applies it
 //! while translating a tool grant for the engine.
 
-#[cfg(test)]
-use std::cell::RefCell;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     self, GrantedToolEffect, ToolGrantClassification, ToolGrantability,
@@ -16,6 +13,8 @@ use orbit_types::tool::{
     TOOL_ACTION_SEPARATOR, is_exact_canonical_tool_name, tool_family, tool_family_of_operation,
 };
 use orbit_types::workflow::activity_job::{ActivityToolDenyPolicy, ActivityV2Spec, tool_allowed};
+#[cfg(test)]
+use std::cell::RefCell;
 
 use crate::OrbitRuntime;
 

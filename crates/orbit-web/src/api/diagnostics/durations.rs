@@ -18,13 +18,18 @@ use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 const ACTIVITY: &str = "implement_one";
+
 /// Rows read per request; reaching it sets `truncated` on the response.
 const RECORD_LIMIT: usize = 100_000;
+
 /// The per-complexity actor table needs more runs than a short window holds.
 const COMPLEXITY_ACTORS_DAYS: i64 = 30;
+
 const SLOWEST_RUNS: usize = 8;
+
 /// Complexities a bucket reports on its own; the rest count toward `all` only.
 const BUCKET_SERIES: [&str; 3] = ["low", "medium", "hard"];
+
 /// Complexities the window totals report, `all` aside.
 const TOTAL_SERIES: [&str; 5] = ["low", "medium", "hard", "xhard", UNSET_BUCKET];
 

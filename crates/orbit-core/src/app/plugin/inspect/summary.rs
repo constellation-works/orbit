@@ -1,8 +1,5 @@
 //! `orbit plugin list` and `show`: one projected summary per plugin.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::{
     LoadedPlugin, PluginProgramStatus, mark_resolution_drift, page_digest_diagnostic,
@@ -12,11 +9,12 @@ use orbit_types::plugin::{
     PluginSandbox, PluginStatus, plugin_tool_name,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::profile::permission_rows;
-use crate::app::plugin::panel::{PluginLinkSummary, PluginPanelSummary, web_summaries};
-
 use crate::OrbitRuntime;
+use crate::app::plugin::panel::{PluginLinkSummary, PluginPanelSummary, web_summaries};
 use crate::runtime::plugin::backend::plugin_backend;
 use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants;

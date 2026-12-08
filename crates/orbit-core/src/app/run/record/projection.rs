@@ -1,20 +1,18 @@
 //! Shared JSON projection for persisted job runs.
 
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     ActivityDrawOrigin, CrewPurpose, FINAL_RECOVERY_CREWS_KEY, JobRun, JobRunState, JobRunStep,
     PipelineState, run_id_role,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
+use super::display_steps::{RunDisplayStep, RunDisplaySteps};
 use crate::OrbitRuntime;
 use crate::runtime::audit::run::{RunExecutionProgress, RunProviderProcess, RunRecoveryAttempts};
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 use crate::runtime::run_input::carried_task_ids;
-
-use super::display_steps::{RunDisplayStep, RunDisplaySteps};
 
 /// Byte cap on a bounded read's agent answer.
 pub const BOUNDED_RUN_ANSWER_MAX_BYTES: usize = 4096;

@@ -6,13 +6,6 @@ use orbit_types::plugin::{
     parse_archive_digest, parse_grants,
 };
 
-use crate::OrbitRuntime;
-use crate::runtime::plugin::build_witness::verify_build_record;
-use crate::runtime::plugin::cache::load_installed_plugin;
-use crate::runtime::plugin::grants::{verify_install_path, verify_recorded_grants};
-use crate::runtime::plugin::host::projected_status;
-use crate::runtime::plugin::paths::read_pin_file;
-
 use super::super::inspect::show_plugin;
 use super::super::seed::PluginSeedOutcome;
 use super::enable::{
@@ -23,6 +16,12 @@ use super::workspace::{
     disable_plugin_in_workspace, enable_plugin_in_workspace, workspace_plugin_toggles,
     write_workspace_toggle,
 };
+use crate::OrbitRuntime;
+use crate::runtime::plugin::build_witness::verify_build_record;
+use crate::runtime::plugin::cache::load_installed_plugin;
+use crate::runtime::plugin::grants::{verify_install_path, verify_recorded_grants};
+use crate::runtime::plugin::host::projected_status;
+use crate::runtime::plugin::paths::read_pin_file;
 
 /// What `orbit plugin sync` found for one pinned plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]

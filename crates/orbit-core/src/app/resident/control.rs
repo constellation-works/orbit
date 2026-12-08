@@ -98,6 +98,15 @@ impl ResidentControlState {
     }
 }
 
+/// Why a `resident_control` stop ended a mandate automatically, when it was
+/// not an operator or manager stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ResidentStopCause {
+    /// The mandate passed its configured deadline.
+    Deadline,
+}
+
 /// One `resident_control` history entry's note.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct ResidentControlEntry {
@@ -117,6 +126,9 @@ pub(crate) struct ResidentControlEntry {
     /// appends nothing when the id is already in history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) decision_id: Option<String>,
+    /// Typed cause when an automated system action stopped the mandate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stop_cause: Option<ResidentStopCause>,
 }
 
 /// The folded control record.
@@ -284,6 +296,7 @@ impl super::seat::ResidentSeats<'_> {
                     status_request: false,
                     by_session: recorded.by_session.clone(),
                     decision_id: Some(recorded.decision_id.clone()),
+                    stop_cause: None,
                 };
                 let note = serde_json::to_string(&entry).map_err(|error| {
                     OrbitError::Execution(format!("serialize control: {error}"))
@@ -415,6 +428,7 @@ pub fn control_resident(
                     by_session: recorded_session(params.by_session.as_deref())
                         .map(str::to_string),
                     decision_id: None,
+                    stop_cause: None,
                 };
                 let note = serde_json::to_string(&entry).map_err(|error| {
                     OrbitError::Execution(format!("serialize control: {error}"))
@@ -559,6 +573,7 @@ pub(super) fn record_resident_deadline_stop(
             status_request: false,
             by_session: None,
             decision_id: None,
+            stop_cause: Some(ResidentStopCause::Deadline),
         };
         let note = serde_json::to_string(&entry)
             .map_err(|error| OrbitError::Execution(format!("serialize control: {error}")))?;
@@ -590,6 +605,7 @@ pub(super) fn record_resident_deadline_stop(
                 status_request: false,
                 by_session: None,
                 decision_id: None,
+                stop_cause: Some(ResidentStopCause::Deadline),
             },
         );
     }

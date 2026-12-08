@@ -11,9 +11,11 @@ Implementation pipelines create worktrees; deterministic collection or filing
 jobs need not. Under the default seeding policy a fresh workspace seeds the
 `worktree-gc` routine enabled for hourly collection, but automatic reclamation
 needs the host's Orbit scheduler clock installed and enabled
-([automation-scheduler.md](automation-scheduler.md)). Without it, a workspace
-shipping on a schedule accumulates worktrees until the disk fills. **Make sure
-the host clock is running before, not after, scheduling ship traffic.**
+([automation-scheduler.md](automation-scheduler.md)).
+
+Without it, a workspace shipping on a schedule accumulates worktrees until the
+disk fills. **Make sure the host clock is running before, not after, scheduling
+ship traffic.**
 
 ```bash
 orbit gc worktrees                          # report only — the default is non-destructive
@@ -36,12 +38,16 @@ A worktree with uncommitted changes is kept (`skipped:dirty_rescue_candidate`),
 except by the scheduled `worktree_gc_pipeline`, which removes a settled run's
 dirty worktree once the candidate is recoverable: a carry ref or published
 branch on `origin` holding exactly it, or a patch it writes to
-`.orbit/state/rescue/worktree-gc/` and verifies first. The patch's base commit
-is pinned at `refs/orbit/rescue/worktree-gc/<run>-<tree>` until a deleting sweep
-sees the patch file is gone. `recovery` in the report names the source. Kept
-terminal worktrees report `retained_bytes`; `orbit run show <gc-run>` lists them
-with reasons. Details:
-[worktree reclaim runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-24-worktree-reclaim.md).
+`.orbit/state/rescue/worktree-gc/` and verifies first.
+
+The patch's base commit is pinned at
+`refs/orbit/rescue/worktree-gc/<run>-<tree>` until a deleting sweep sees the
+patch file is gone. `recovery` in the report names the source. Kept terminal
+worktrees report `retained_bytes`; `orbit run show <gc-run>` lists them with
+reasons.
+
+Details: [worktree reclaim
+runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-24-worktree-reclaim.md).
 Run the report a few times before relying on scheduled reclamation.
 
 ### Workspace scratch
@@ -61,19 +67,21 @@ orbit run job worktree_gc_pipeline --wait --input scratch_older_than_hours=0   #
 ```
 
 For a workspace default, edit `scratch_older_than_hours` in
-`.orbit/resources/jobs/worktree_gc_pipeline.yaml`; for a host-wide default, edit
+`worktree_gc_pipeline.yaml` under `.orbit/resources/jobs/`; for a host-wide default, edit
 the shipped job at `~/.orbit/resources/jobs/worktree_gc_pipeline.yaml` (local
 edits there are preserved, not refreshed from upstream). A run scoped to one
 run id (`target_run_id`) leaves scratch alone.
 
-Symlinks are removed as links, never followed out of `.orbit/tmp`. GC skips, with
-a reason, any entry a live process holds open, uses as its working directory or
-executes (from `/proc` on Linux, `lsof` on macOS; best effort, so other users'
-processes are invisible), or whose path a pending, running or retrying run's
-record or saved pipeline state names; retrying runs keep scratch between
-attempts. If the run inventory or required saved state cannot be read, the
-sweep fails before deleting anything. A failed removal skips that entry and the
-sweep continues.
+Symlinks are removed as links, never followed out of `.orbit/tmp`. GC skips,
+with a reason, any entry a live process holds open, uses as its working
+directory or executes (from `/proc` on Linux, `lsof` on macOS; best effort, so
+other users' processes are invisible), or whose path a pending, running or
+retrying run's record or saved pipeline state names; retrying runs keep scratch
+between attempts.
+
+If the run inventory or required saved state cannot be read, the sweep fails
+before deleting anything. A failed removal skips that entry and the sweep
+continues.
 
 `orbit run show <run> --json` reports under the `reap` step's `scratch` object,
 beside the worktree figures: `bytes_reclaimed`, `entries_removed`,
@@ -91,15 +99,19 @@ For other worktrees, GC reads tasks with this machine's prefix from its local
 store and asks the owner only for the owner's prefix, learned from existing
 claim admissions or a single foreign prefix among stored tasks. Claims identify
 the owner even beside other foreign task mirrors; without claims, multiple
-foreign prefixes are ambiguous. An unknown or ambiguous prefix keeps the
-worktree as `skipped:task_prefix_unroutable`, with no owner call. Missing local
-or owner tasks stay `skipped:task_unresolved`. Owner lookups use the owner's
-tool surface through the claim's own route (owner registered with
-`orbit host add`). A transport failure keeps the worktree as
-`skipped:owner_unreachable`, error in `detail`; rerun GC once the owner answers.
-`skipped:no_owner_route` means no route to ask at all (no `orbit host add`
-entry for the owner, or the checkout is not a registered workspace); `detail`
-says which. A status lookup failing without a transport error is
+foreign prefixes are ambiguous.
+
+An unknown or ambiguous prefix keeps the worktree as
+`skipped:task_prefix_unroutable`, with no owner call. Missing local or owner
+tasks stay `skipped:task_unresolved`. Owner lookups use the owner's tool surface
+through the claim's own route (owner registered with `orbit host add`).
+
+A transport failure keeps the worktree as `skipped:owner_unreachable`, error in
+`detail`; rerun GC once the owner answers. `skipped:no_owner_route` means no
+route to ask at all (no `orbit host add` entry for the owner, or the checkout is
+not a registered workspace); `detail` says which.
+
+A status lookup failing without a transport error is
 `skipped:owner_lookup_failed`, reason in `detail`; it does not establish the
 owner is down. The pull drain also reclaims each settled leaf's `target/` on its
 next pass, so follower disk does not depend on this schedule.
@@ -112,27 +124,31 @@ never removed (`skipped:not_registered_worktree`), unless it is the leftover of
 a removal that failed partway: its `.git` link is missing or names a vanished
 administrative directory, and it maps to a terminal run with no live worker
 whose tasks are settled. GC then removes it as `removed`, reason in `detail`.
-For any other such directory, `detail` gives the remedy:
-`git worktree repair <path>` if it was moved, otherwise inspect it and delete it
-by hand once nothing in it is needed.
+
+For any other such directory, `detail` gives the remedy: `git worktree repair
+<path>` if it was moved, otherwise inspect it and delete it by hand once nothing
+in it is needed.
 
 `--target-only` (alias of `--reclaim`) reclaims the declared `worktree.reclaim`
-paths, by default `target`, `.orbit/tmp/*-target` and `.orbit/tmp/base-wt`,
+paths, by default `target`, `.orbit/tmp/*-target` and `base-wt` under `.orbit/tmp/`,
 which hold most of a worktree's size. It deletes only those paths and keeps the
 checkout, uncommitted changes included, so a failed or blocked run can still be
 rescued. It needs a terminal run with no live recorded worker, not a settled
-task. A running run is never touched, and a path holding anything Git tracks is
-kept (`skipped:tracked_content`). The scheduled pipeline does the same for every
-kept terminal worktree. `bytes_reclaimed` is the size of the removed paths.
+task.
+
+A running run is never touched, and a path holding anything Git tracks is kept
+(`skipped:tracked_content`). The scheduled pipeline does the same for every kept
+terminal worktree. `bytes_reclaimed` is the size of the removed paths.
 
 `worktree.reclaim_below_free_mib` adds admission-time reclamation: unset by
 default, or a non-negative integer MiB (`u64`; `0` never triggers). While free
 space beneath the state directory is below it, admission reclaims the declared
 `worktree.reclaim` paths from the oldest terminal worktrees first, keeping
-checkouts and protecting active runs. Read the effective mark with
-`orbit config show --all`. Preview eligible output with
-`orbit gc worktrees --reclaim --dry-run --estimate-bytes` (GC eligibility, not a
-forced low-space admission). Actual admission reclamation records a
+checkouts and protecting active runs.
+
+Read the effective mark with `orbit config show --all`. Preview eligible output
+with `orbit gc worktrees --reclaim --dry-run --estimate-bytes` (GC eligibility,
+not a forced low-space admission). Actual admission reclamation records a
 `worktree.reclaim` audit event with reclaimed bytes. Setting and limits:
 [Configuration](configuration-settings-workflow.md#common-settings).
 
@@ -145,13 +161,15 @@ retain configured output for operator maintenance.
 
 Darwin uses readable no-follow directory handles and `fchmod` on held
 descriptors; unreadable directories or unprovable identities refuse reclamation
-rather than relaxing permissions for measurement. GC attributes each target to
-the runs whose recorded worktree path it was built for, and reclaims it once
-they are terminal with no live worker and the checkout is gone (or its kept
-output is being reclaimed). A scratch checkout's target (base rerun, host
-evidence, recovery) is reclaimed only through its base-cache lock or lease
-record, while GC holds that lock; a held lock reports
-`skipped:host_target_in_use`. Targets with no such record stay
+rather than relaxing permissions for measurement.
+
+GC attributes each target to the runs whose recorded worktree path it was built
+for, and reclaims it once they are terminal with no live worker and the checkout
+is gone (or its kept output is being reclaimed).
+
+A scratch checkout's target (base rerun, host evidence, recovery) is reclaimed
+only through its base-cache lock or lease record, while GC holds that lock; a
+held lock reports `skipped:host_target_in_use`. Targets with no such record stay
 `skipped:unattributed_host_target`. The worktree-GC routine and pipeline use the
 same collector.
 

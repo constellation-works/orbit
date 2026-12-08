@@ -60,7 +60,7 @@ pub(super) fn held_call(task: &str, comment: &str) -> Value {
     })
 }
 
-fn record_model(fx: &Fixture, run: &str, model: &str) {
+pub(super) fn record_model(fx: &Fixture, run: &str, model: &str) {
     let mut crew = fx.runtime.resolve_crew_for_task(Some("sol"), None).unwrap();
     crew.assignment.model = model.into();
     fx.jobs.record_job_run_crew(run, &crew).unwrap();

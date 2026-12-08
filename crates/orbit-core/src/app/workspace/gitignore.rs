@@ -1,9 +1,8 @@
 //! The managed Orbit ignore block shared by workspace initialization and sync.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
+use std::path::{Path, PathBuf};
 
 /// The Orbit-managed `.gitignore` block written by `orbit workspace init`.
 ///
