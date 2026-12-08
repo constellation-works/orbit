@@ -37,6 +37,7 @@ Stances Orbit holds across features, with the reason and the cost, one page each
 | [Operator Admission](./principles/05-operator-admission.md) | Operator admission: agents propose work and the operator controls its admission and authority |
 | [Pilot Before Promote](./principles/06-pilot-before-promote.md) | Pilot before promote: a task is checked against the current code before it enters the backlog, and the pilot holds it when the brief contradicts the tree |
 | [Refuse, Not Degrade](./principles/07-refuse-not-degrade.md) | Refuse, not degrade: when Orbit cannot verify a fact a step depends on, it refuses with a remediation hint and does not substitute a weaker path |
+| [Orbit Design Rules](./principles/08-orbit-design-rules.md) | Cross-feature rules for Orbit's core, upgrades, and activity outcomes |
 
 ### Lessons
 
