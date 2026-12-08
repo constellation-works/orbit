@@ -214,9 +214,14 @@ pub fn atomic_write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
 
 /// Atomically write secret-bearing bytes to `path` with private file
 /// permissions, even when replacing an existing file with broader permissions.
-pub(crate) fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
+pub fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut staged = StagedTextFile::new_internal_with_permissions(path, content, true, false)?;
     staged.commit()
+}
+
+/// Atomically write secret-bearing text to `path`; see [`atomic_write_private_bytes`].
+pub fn atomic_write_private_text(path: &Path, content: &str) -> io::Result<()> {
+    atomic_write_private_bytes(path, content.as_bytes())
 }
 
 /// Atomically save private text beneath a root using a relative directory.

@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockOptions, ReportScopedFileLockGuard, acquire_exclusive_file_lock_with_report_scope,
-    create_private_dir_all, open_read_only_no_follow, sync_parent_dir, write_new_private_text,
+    atomic_write_private_text, create_private_dir_all, open_read_only_no_follow,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -9,7 +9,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::registration::ChannelRegistration;
-use super::token;
 use crate::OrbitRuntime;
 use crate::runtime::plugin::paths::decision_channel_store_dir;
 use crate::runtime::plugin::sandbox_mask::{decision_channel_store_masked, not_visible};
@@ -110,15 +109,8 @@ pub(super) fn write_store_file(
     create_private_dir_all(&dir)
         .map_err(|error| OrbitError::Io(format!("create {}: {error}", dir.display())))?;
     let path = dir.join(file);
-    let staged = dir.join(format!(".{file}.{}.tmp", token::fresh_key_hex()?));
-    let result = write_new_private_text(&staged, body)
-        .and_then(|()| std::fs::rename(&staged, &path))
-        .and_then(|()| sync_parent_dir(&std::fs::File::open(&dir)?));
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&staged);
-        return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
-    }
-    Ok(())
+    atomic_write_private_text(&path, body)
+        .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))
 }
 
 /// Inside an agent sandbox the store is masked; reading the sentinel as an

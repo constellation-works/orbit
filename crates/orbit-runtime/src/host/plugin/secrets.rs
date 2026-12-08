@@ -17,8 +17,8 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, create_private_dir_all,
-    open_read_only_no_follow, sync_parent_dir, write_new_private_text,
+    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, atomic_write_private_text,
+    create_private_dir_all, open_read_only_no_follow, sync_parent_dir,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -383,18 +383,11 @@ impl PluginSecretStore {
         create_private_dir_all(&self.dir)
             .map_err(|error| OrbitError::Io(format!("create {}: {error}", self.dir.display())))?;
         restrict_dir(&self.dir)?;
-        let staged = self
-            .dir
-            .join(format!(".{plugin}.json.{}.tmp", fresh_version()?));
-        // An exclusive create at `0600`, then a rename over the old file: a
-        // reader sees the previous file or this one, and the value is never
-        // on disk under a broader mode.
-        let result =
-            write_new_private_text(&staged, &body).and_then(|()| std::fs::rename(&staged, &path));
-        if let Err(error) = result {
-            let _ = std::fs::remove_file(&staged);
-            return Err(OrbitError::Io(format!("write {}: {error}", path.display())));
-        }
+        // Stages a `0600` file beside the old one and renames it over: a reader
+        // sees the previous file or this one, and the value is never on disk
+        // under a broader mode.
+        atomic_write_private_text(&path, &body)
+            .map_err(|error| OrbitError::Io(format!("write {}: {error}", path.display())))?;
         // Sync bottom-up through the directories this store created, so a
         // concurrently created or previously unsynced one cannot leave the file
         // unreachable.
