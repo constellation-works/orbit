@@ -304,8 +304,9 @@ operator supplies values; a value never enters argv, the environment, logs, audi
   plus any stored name the manifest no longer declares (`undeclared`); `rm <ns> <name>` deletes
   one. No `secret` verb is a callback entry point, so a plugin backend running any of them is
   refused `policy_denied` before stdin or the store is touched (§4.3).
-- **Storage.** One JSON file per plugin at `<global_root>/state/plugin-secrets/<ns>.json`, mode
-  `0600` in a `0700` directory, replaced by rename and written under a per-plugin lock file. Each
+- **Storage.** On Unix, one JSON file per plugin at
+  `<global_root>/state/plugin-secrets/<ns>.json` has mode `0600` in a `0700` directory; it is
+  replaced by rename and written under a per-plugin lock file. Each
   write stamps a fresh random `version`; the store offers a versioned get for per-call delivery
   and a compare-and-swap put (applied only against the expected version, or only when unset)
   for backend rotation. There is no OS keychain backend: one file

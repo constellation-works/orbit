@@ -146,8 +146,8 @@ orbit plugin secret rm <ns> refresh_token
 - The value comes from stdin or a non-echoing prompt. A value on the command line is
   refused: argv is visible to other processes and lands in shell history. Only names the
   installed manifest declares can be set.
-- Values live in `~/.orbit/state/plugin-secrets/<ns>.json` (mode `0600`), unreadable by
-  every plugin backend, its own file included; Orbit reads and hands them over. A value
+- On Unix, values live in `~/.orbit/state/plugin-secrets/<ns>.json` (mode `0600`), unreadable
+  by every plugin backend, its own file included; Orbit reads and hands them over. A value
   never appears in CLI output, `plugin show`, the dashboard, logs or audit rows.
 - Each call carries the plugin's own set declared secrets in the request: `exec` reads
   `context.secrets` on stdin, `mcp` `params._meta.orbit.secrets` on tools/call. Each entry
