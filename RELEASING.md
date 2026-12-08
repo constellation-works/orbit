@@ -462,7 +462,7 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
 
    If the hotfix branch combined fix and bookkeeping, instead prepare a commit containing only the release bookkeeping on `backport/<slug>`. Open an ordinary PR into `agent-main` and merge it with squash or rebase. Review the diff to ensure no fix or unrelated development is included. Resolve conflicts on the back-port branch; don't force-push.
 
-5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files or CHANGELOG, stop and raise it with the human. The hotfix release and the next release both bump those files, so resolving the conflict changes which commit gets promoted.
+5. Don't rebase agent branches onto the new tip. If the 10b gate later reports a conflict on version files or CHANGELOG, don't resolve it on `agent-main`: the hotfix release and the next release both bump those files, so resolving the conflict changes which commit gets promoted. Follow [Promoting the first release after a hotfix](#promoting-the-first-release-after-a-hotfix) instead. If any file other than version files, lockfiles and `CHANGELOG.md` differs, stop and back-port it.
 
 ### Exception: main first
 
