@@ -243,6 +243,18 @@ try {
   assert.equal(emptyFallback.length, 1);
   assert.match(warnings.at(-1), /0 published advisories/u);
 
+  // An empty snapshot is not a last-good fallback for an empty live result.
+  const emptySnapshotPath = join(tempDir, 'empty-snapshot.json');
+  await writeFile(emptySnapshotPath, JSON.stringify({ advisories: [] }), 'utf8');
+  await assert.rejects(
+    () =>
+      loadSecurityAdvisories({
+        snapshotPath: emptySnapshotPath,
+        fetchFn: async () => makeResponse([]),
+      }),
+    /no non-empty fallback snapshot exists/u,
+  );
+
   // Without a snapshot (or fallback disabled), failure throws a clear one-line error
   await assert.rejects(
     () =>

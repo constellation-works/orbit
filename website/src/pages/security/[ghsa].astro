@@ -59,12 +59,6 @@ const showSeverityRow = Boolean(advisory.severity || cvssLabel);
 
   <table class="orbit-advisory-facts">
     <tbody>
-      <tr>
-        <th scope="row">Advisory</th>
-        <td>
-          <span class="orbit-mono">{advisory.ghsaId}</span>
-        </td>
-      </tr>
       {
         advisory.cveId && (
           <tr>

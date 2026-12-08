@@ -435,13 +435,16 @@ scoped to the CLI reference; other pages retain the shared wrapping policy.
 
 ## Site content and generated assets
 
-Pages are authored by hand under `website/src/content/docs/`, with two exceptions under
+Pages are authored by hand under `website/src/content/docs/`, with three route groups under
 `website/src/pages/`: `/changelog/` renders the repository's tracked `CHANGELOG.md` so the
-site never carries a drifting copy, and `/tasks/` is the landing for the task links Orbit
-mints into pull requests (`website/public/_redirects` sends `/tasks/<id>` there). Nothing on
-this site is fetched at build time. Besides the static pages, the build writes a derived Pagefind
-search index (`pagefind: true` in `astro.config.mjs`), so `npm run build` is a pure function of the
-tracked sources. Before website commands run, a cleanup hook removes the retired generated
+site never carries a drifting copy, `/tasks/` is the landing for the task links Orbit mints into
+pull requests (`website/public/_redirects` sends `/tasks/<id>` there), and `/security/` renders
+published advisories fetched from GitHub at build time. The advisory loader falls back to its
+fetch-generated snapshot when the API is unavailable; see `website/README.md` for the policy.
+Besides the static pages, the build writes a derived Pagefind search index
+(`pagefind: true` in `astro.config.mjs`). The security routes and Atom feed therefore depend on
+the live advisory response or that generated snapshot, alongside the tracked sources. Before
+website commands run, a cleanup hook removes the retired generated
 `website/src/content/docs/metrics/` directory left by older checkouts. Do not author pages in
 that reserved directory; the hook does not generate content.
 

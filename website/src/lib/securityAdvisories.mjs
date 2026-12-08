@@ -589,9 +589,9 @@ export async function loadSecurityAdvisories(options = {}) {
           `GitHub advisories API returned 0 published advisories while previous snapshot held ${snapshotRaw.length}`,
         );
       }
-      if (liveRaw.length === 0 && !snapshotRaw) {
+      if (liveRaw.length === 0 && (!snapshotRaw || snapshotRaw.length === 0)) {
         throw new Error(
-          'GitHub advisories API returned 0 published advisories and no fallback snapshot exists',
+          'GitHub advisories API returned 0 published advisories and no non-empty fallback snapshot exists',
         );
       }
       return await normalizeAndSortAdvisories(liveRaw);
