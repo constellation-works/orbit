@@ -4,7 +4,7 @@ summary: "Spec: an agent activity declares instruction sections, each a file of 
 last_validated: 2026-12-07
 title: Spec — Instruction sections
 owner: claude
-status: Draft
+status: Accepted
 feature: activity-job
 tags: [activity-job, spec]
 related_features: [activity-job, task-pilot]
@@ -18,8 +18,8 @@ An agent activity declares **sections**: named files of instruction text, each w
 The host appends a section to the prompt only for a run that matches the condition, and records
 which sections it loaded. The always-loaded instruction keeps what is true for every run.
 
-**Status.** Proposed on 2026-12-07 at the operator's request; nothing here is built. It waits on
-the operator's approval ([ORB-33786]). Every number is measured at `48960ebe0a` (agent-main,
+**Status.** The operator approved this design on 2026-12-07 ([ORB-33786]); nothing here is built.
+Every number is measured at `48960ebe0a` (agent-main,
 2026-12-07).
 
 **Scope.** The mechanism is defined for every agent activity. This spec designs one user, the

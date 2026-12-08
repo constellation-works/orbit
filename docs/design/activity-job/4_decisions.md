@@ -1943,8 +1943,8 @@ The delivery pipeline refreshes its own held PR, under the rules in
 
 **Recorded:** 2026-12-07 · [ORB-33786]
 
-*Proposed with the [instruction sections spec](./specs/instruction-sections.md); it binds once
-the operator approves that spec.*
+*Approved by the operator on 2026-12-07 with the
+[instruction sections spec](./specs/instruction-sections.md).*
 
 ### Context
 

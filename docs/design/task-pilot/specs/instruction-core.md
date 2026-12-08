@@ -4,7 +4,7 @@ summary: "Spec: the task-pilot instruction reduced to its core — what the pilo
 last_validated: 2026-12-07
 title: Spec — Pilot instruction core
 owner: claude
-status: Draft
+status: Accepted
 feature: task-pilot
 tags: [task-pilot, spec]
 related_features: [task-pilot, pilot-notes, eval-harness, activity-job, 0-orbit]
@@ -26,8 +26,8 @@ proposed, tested against what happened, recorded, and removed when it no longer 
 result. Automation already proposes pilot fixes. What has been missing is the test, the record
 and the removal ([The standing loop](#the-standing-loop)).
 
-**Status.** Proposed on 2026-12-07 at the operator's request; nothing here is built. It waits on
-the operator's approval ([ORB-33786]). Every number is measured at `48960ebe0a` (agent-main,
+**Status.** The operator approved this design on 2026-12-07 ([ORB-33786]); nothing here is built.
+Every number is measured at `48960ebe0a` (agent-main,
 2026-12-07) unless marked as an estimate.
 
 ## Why This Exists

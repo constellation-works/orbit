@@ -5,7 +5,7 @@ created_date: 2026-11-09
 updated_date: 2026-12-07
 status: Draft
 stage: shipped
-next: "Operator approval of the instruction-core design; then its fixture suite [ORB-33786]"
+next: "Build the instruction-core design, starting with its fixture suite and runner [ORB-33786]"
 feature: task-pilot
 doc_role: overview
 type: design
@@ -43,7 +43,7 @@ Persist each complete pilot assessment as a sealed task artifact (`pilot/assessm
 | Degraded reads for missing or unreadable evidence | [2_design.md](./2_design.md#assessment-persistence) | [ORB-23707], [ORB-23750], [ORB-23760] |
 | A no-diff verdict tags the task | [2_design.md](./2_design.md#a-no-diff-verdict-tags-the-task) | [ORB-26836] |
 | Compatibility with inline audits | [2_design.md](./2_design.md#compatibility) | [ORB-23677] |
-| The instruction reduced to its core (proposed) | [specs/instruction-core.md](./specs/instruction-core.md) | [ORB-33786] |
+| The instruction reduced to its core (approved, not built) | [specs/instruction-core.md](./specs/instruction-core.md) | [ORB-33786] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | [ORB-33786] |
 
 ## Task References

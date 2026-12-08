@@ -52,8 +52,8 @@ briefs that file pilot fixes.
 
 **Recorded:** 2026-12 · [ORB-33786]
 
-*Proposed with the [instruction core spec](./specs/instruction-core.md#the-standing-loop); it
-binds once the operator approves that spec.*
+*Approved by the operator on 2026-12-07 with the
+[instruction core spec](./specs/instruction-core.md#the-standing-loop).*
 
 ### Context
 
