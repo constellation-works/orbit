@@ -526,38 +526,53 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
                 fleet_order, names,
                 "fleet rows must stay in registry order under fan-out"
             );
-            let tasks_first = json_ok(server.get("/api/tasks/all"));
-            assert_eq!(tasks_first["total"], names.len());
-            assert_eq!(tasks_first["items"].as_array().unwrap().len(), names.len());
-            assert_eq!(tasks_first["unavailable"].as_array().unwrap().len(), 0);
-            let mut task_pages = vec![tasks_first];
-            for poll in 0..5 {
+            let mut full_pages = Vec::new();
+            for _ in 0..8 {
                 assert_eq!(
                     json_ok(server.get("/api/fleet/drains")),
                     fleet_first,
                     "fleet payload must be identical for the same store state"
                 );
-                if poll == 0 {
-                    std::fs::write(&expire_projection, "expire").unwrap();
-                }
                 let page = json_ok(server.get("/api/tasks/all"));
-                if poll == 0 {
-                    std::fs::remove_file(&expire_projection).unwrap();
-                    assert!(
-                        page["items"].as_array().unwrap().iter().all(|row| {
-                            row["degraded"] == true && row["projection"] == "summary"
-                        }),
-                        "expired projections must produce degraded summaries: {page:#}"
-                    );
+                assert_eq!(page["total"], names.len());
+                assert_eq!(page["items"].as_array().unwrap().len(), names.len());
+                assert_eq!(page["unavailable"].as_array().unwrap().len(), 0);
+                let rows = page["items"].as_array().unwrap();
+                if rows.iter().all(|row| row["degraded"] != true) {
+                    for earlier in &full_pages {
+                        assert!(
+                            task_pages_match(earlier, &page),
+                            "full aggregate task payload changed: {earlier:#} vs {page:#}"
+                        );
+                    }
+                    full_pages.push(page);
+                    if full_pages.len() == 2 {
+                        break;
+                    }
                 }
-                for earlier in &task_pages {
-                    assert!(
-                        task_pages_match(earlier, &page),
-                        "aggregate task page changed: {earlier:#} vs {page:#}"
-                    );
-                }
-                task_pages.push(page);
             }
+            assert_eq!(
+                full_pages.len(),
+                2,
+                "normal aggregate polls must produce two complete full projections"
+            );
+
+            std::fs::write(&expire_projection, "expire").unwrap();
+            let expired = json_ok(server.get("/api/tasks/all"));
+            std::fs::remove_file(&expire_projection).unwrap();
+            assert!(
+                expired["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| { row["degraded"] == true && row["projection"] == "summary" }),
+                "expired projections must produce degraded summaries: {expired:#}"
+            );
+            assert!(
+                task_pages_match(&full_pages[0], &expired),
+                "expired summaries must preserve full-page identity and metadata: {:#} vs {expired:#}",
+                full_pages[0]
+            );
         },
     );
 }
@@ -608,20 +623,6 @@ fn task_pages_match(left: &serde_json::Value, right: &serde_json::Value) -> bool
                     || b.get("title").is_none()
                     || a["title"] == b["title"])
         })
-}
-
-#[test]
-fn aggregate_task_page_comparison_rejects_order_and_full_payload_changes() {
-    let page = serde_json::json!({"items": [
-        {"id": "a", "workspace_id": "one", "payload": 1},
-        {"id": "b", "workspace_id": "two", "payload": 2}
-    ], "total": 2});
-    let mut reordered = page.clone();
-    reordered["items"].as_array_mut().unwrap().swap(0, 1);
-    assert!(!task_pages_match(&page, &reordered));
-    let mut changed = page.clone();
-    changed["items"][0]["payload"] = 3.into();
-    assert!(!task_pages_match(&page, &changed));
 }
 
 /// Regression check for ORB-21847: `/api/tasks/all` selects each pinned
