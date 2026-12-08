@@ -44,7 +44,7 @@ Contents:
     the operator CLI path, or an agent runs `orbit tool run
     orbit.friction --input '{"action":"update","id":"<id>","status":"resolved"}'` (same
     resolution metadata); a covering task there also counts.
-  - Other types (`produces`, `blocked_by`, `child_of`, `spawned_from`,
+  - Other types (`produces`, `child_of`, `spawned_from`,
     `regression_from`, `supersedes`, `related_to`) are tracked but inert. Only
     `produces`/`resolves` accept non-task artifact IDs; `covered_by` also
     accepts GitHub PR external keys as described in
