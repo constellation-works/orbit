@@ -444,7 +444,7 @@ fn project_rows(context: &RenderContext<'_>, pages: &mut [AggregateTaskPage]) ->
         .unzip();
     let state = context.state.clone();
     let handle = tokio::runtime::Handle::current();
-    let deadline = Instant::now() + ROW_PROJECTION_BUDGET;
+    let deadline = Instant::now() + projection_budget(context.state);
     let results = fan_out_until(batches, deadline, move |(source, rows)| {
         let riskiness = handle.block_on(cached_riskiness_model(&state, &source.runtime));
         task::exec(
@@ -490,4 +490,17 @@ fn project_rows(context: &RenderContext<'_>, pages: &mut [AggregateTaskPage]) ->
                 .collect()
         })
         .collect()
+}
+
+fn projection_budget(state: &DashboardState) -> Duration {
+    #[cfg(feature = "test-support")]
+    if state
+        .env()
+        .var("ORBIT_HTTP_TEST_EXPIRE_PROJECTION")
+        .is_some_and(|path| std::path::Path::new(&path).exists())
+    {
+        return Duration::ZERO;
+    }
+    let _ = state;
+    ROW_PROJECTION_BUDGET
 }

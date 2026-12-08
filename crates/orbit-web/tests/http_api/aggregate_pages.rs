@@ -481,8 +481,8 @@ fn fleet_drains_rows_match_workspace_readiness_across_workspaces() {
 }
 
 /// Regression guard for the aggregates' concurrent per-workspace fan-out:
-/// fleet rows stay in registry order and the merged task page is identical
-/// across repeated polls of one unchanged store state.
+/// fleet rows stay in registry order and task payloads remain stable, allowing
+/// only the documented deadline-dependent summary projection.
 #[test]
 fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
     isolated(
@@ -502,6 +502,7 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
                 .map(|(name, (_, repo))| (name.as_str(), repo.as_path()))
                 .collect::<Vec<_>>();
             write_registry(&global, &bindings);
+            let expire_projection = tmp.path().join("expire-projection");
             let server = spawn_server(
                 tmp.path(),
                 false,
@@ -509,7 +510,10 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
                 false,
                 &tmp.path().join("process.log"),
                 None,
-                &[],
+                &[(
+                    "ORBIT_HTTP_TEST_EXPIRE_PROJECTION",
+                    expire_projection.as_os_str(),
+                )],
             );
             let fleet_first = json_ok(server.get("/api/fleet/drains"));
             let fleet_rows = fleet_first["items"].as_array().unwrap();
@@ -524,21 +528,100 @@ fn aggregate_fan_out_preserves_row_order_and_payloads_across_polls() {
             );
             let tasks_first = json_ok(server.get("/api/tasks/all"));
             assert_eq!(tasks_first["total"], names.len());
+            assert_eq!(tasks_first["items"].as_array().unwrap().len(), names.len());
             assert_eq!(tasks_first["unavailable"].as_array().unwrap().len(), 0);
-            for _ in 0..5 {
+            let mut task_pages = vec![tasks_first];
+            for poll in 0..5 {
                 assert_eq!(
                     json_ok(server.get("/api/fleet/drains")),
                     fleet_first,
                     "fleet payload must be identical for the same store state"
                 );
-                assert_eq!(
-                    json_ok(server.get("/api/tasks/all")),
-                    tasks_first,
-                    "aggregate task page must be identical for the same store state"
-                );
+                if poll == 0 {
+                    std::fs::write(&expire_projection, "expire").unwrap();
+                }
+                let page = json_ok(server.get("/api/tasks/all"));
+                if poll == 0 {
+                    std::fs::remove_file(&expire_projection).unwrap();
+                    assert!(
+                        page["items"].as_array().unwrap().iter().all(|row| {
+                            row["degraded"] == true && row["projection"] == "summary"
+                        }),
+                        "expired projections must produce degraded summaries: {page:#}"
+                    );
+                }
+                for earlier in &task_pages {
+                    assert!(
+                        task_pages_match(earlier, &page),
+                        "aggregate task page changed: {earlier:#} vs {page:#}"
+                    );
+                }
+                task_pages.push(page);
             }
         },
     );
+}
+
+// Compare all full projections across polls, not only against the first poll:
+// the first itself may have missed its deadline. Summary fields that are
+// available on both sides still have to agree, including ordered identity.
+fn task_pages_match(left: &serde_json::Value, right: &serde_json::Value) -> bool {
+    let (Some(left_rows), Some(right_rows)) = (left["items"].as_array(), right["items"].as_array())
+    else {
+        return false;
+    };
+    let mut left_page = left.clone();
+    let mut right_page = right.clone();
+    left_page["items"] = serde_json::Value::Null;
+    right_page["items"] = serde_json::Value::Null;
+    left_page == right_page
+        && left_rows.len() == right_rows.len()
+        && left_rows.iter().zip(right_rows).all(|(a, b)| {
+            let degraded = |row: &serde_json::Value| row["degraded"] == true;
+            if !degraded(a) && !degraded(b) {
+                return a == b;
+            }
+            for row in [a, b].into_iter().filter(|row| degraded(row)) {
+                if row["projection"] != "summary" {
+                    return false;
+                }
+            }
+            [
+                "id",
+                "status",
+                "workspace_id",
+                "workspace_name",
+                "workspace_root",
+            ]
+            .into_iter()
+            .all(|key| a.get(key).is_some() && a.get(key) == b.get(key))
+                && a["created_at"]
+                    .as_str()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                    .zip(
+                        b["created_at"]
+                            .as_str()
+                            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()),
+                    )
+                    .is_some_and(|(a, b)| a == b)
+                && (a.get("title").is_none()
+                    || b.get("title").is_none()
+                    || a["title"] == b["title"])
+        })
+}
+
+#[test]
+fn aggregate_task_page_comparison_rejects_order_and_full_payload_changes() {
+    let page = serde_json::json!({"items": [
+        {"id": "a", "workspace_id": "one", "payload": 1},
+        {"id": "b", "workspace_id": "two", "payload": 2}
+    ], "total": 2});
+    let mut reordered = page.clone();
+    reordered["items"].as_array_mut().unwrap().swap(0, 1);
+    assert!(!task_pages_match(&page, &reordered));
+    let mut changed = page.clone();
+    changed["items"][0]["payload"] = 3.into();
+    assert!(!task_pages_match(&page, &changed));
 }
 
 /// Regression check for ORB-21847: `/api/tasks/all` selects each pinned
