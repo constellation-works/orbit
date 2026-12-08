@@ -2717,7 +2717,7 @@ step, written once per code and pull request head:
 
 | `code` | Meaning | Next step (`owner: operator`) |
 |---|---|---|
-| `completion_not_authorized` | The checks passed but the delivery never carried `--complete` (a `--complete` run that failed or held is not this case; its own hold or failure is the disposition) | Merge the pull request, then `orbit task settle-merged <task-id>` settles it, unless an unmet-criteria hold applies (see the settlement rules above): a newest report naming an unmet or partly met criterion, or one that cannot be read, keeps the merged task in `review` until you approve it or a later handoff reports every criterion met |
+| `completion_not_authorized` | The checks passed but the delivery never carried `--complete` (a `--complete` run that failed or held is not this case; its own hold or failure is the disposition) | Merge the pull request, then `orbit task settle-merged <task-id>` settles it, unless an unmet-criteria hold applies (see the settlement rules above): a newest report naming an unmet or partly met criterion, or one that cannot be read, keeps the merged task in `review` until an unclaimed task is approved or a later handoff reports every criterion met (a `handed_off` claim keeps the write lock, so recover it instead; see [after revoking a claimed handoff](#after-revoking-a-claimed-handoff)) |
 | `pull_request_conflicting` | The pull request conflicts with its base | Fix PR, or rebase it |
 | `required_checks_failed` | A required check failed on the head | Fix PR, or repair it |
 | `publication_identity_changed` | The pull request no longer matches the revision the stopped run published; the entry names what differs | Check the new head, then discard the candidate with `orbit task update <task-id> --status backlog --discard-candidate`: this closes the moved pull request, and the next run implements fresh and publishes a new one |
@@ -2746,11 +2746,21 @@ out:
   task lifecycle allows), or with `orbit task recover-claim <claim-id> --phase <phase> --status blocked --reason <reason> --request <key>`
   (or another `--status`).
 
+An unmet-criteria hold still refuses that settlement. While the newest report
+names an acceptance criterion unmet or partly met, or cannot be read, even the
+revoked handoff's exact merged pull request stays in `review`. Recover the claim
+instead: `orbit task recover-claim <claim-id> --phase handed_off --status done`
+accepts the shortfall (or an unreadable report); `--status blocked` or
+`--status backlog` follows it up (or diagnoses an unreadable report).
+
 Settlement is refused, with the reason, while an owner landing job still carries
 the handoff (its attempt is `dispatched`) or a merge intent is unresolved. It is
 also refused when the handoff's pull request is unmerged or merged into another
 branch, or when only some other pull request merged. A handoff whose authority was
-never revoked is refused too: approval or the owner's landing job completes it.
+never revoked is refused too: ordinary approval (`orbit task update <task-id>
+--approve`, dashboard **Approve**) is refused while its `handed_off` claim still
+protects the task. The owner's landing job completes that handoff; to withdraw
+it instead, revoke its authority and then recover the claim.
 
 ### After recovering a refused follower handoff
 

@@ -54,7 +54,16 @@ When exactly that handoff's PR merged into its landing branch outside Orbit,
 `revoked`, task `done`. It is refused while an owner landing job carries the
 handoff or a merge intent is unresolved.
 
-When the PR will not merge, recover the claim to any status the lifecycle allows
+An unmet-criteria hold still refuses that settlement. While the newest report
+names an acceptance criterion unmet or partly met, or cannot be read, the merged
+task stays in `review`. Recover the claim instead:
+`orbit task recover-claim <claim-id> --phase handed_off --status done
+--reason <reason> --request <key>` accepts the shortfall (or an unreadable
+report); `--status blocked` or `--status backlog` follows it up (or diagnoses
+an unreadable report).
+
+When the PR will not merge, or a hold above refuses its settlement, recover
+the claim to any status the lifecycle allows
 from `review` (`blocked`, `backlog`, `archived`, `rejected`, or `review` to keep
 it). Recovering a handed-off claim to `done` is also one write and keeps the
 ordinary completion gates: execution summary, any owed post-deploy measurement
