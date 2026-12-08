@@ -165,9 +165,11 @@ processes, so a saturated host favors the store, lock holders, and CLI over comp
   process. A worker already running under an older profile keeps that profile
   until its next launch, and may still refuse the niceness change.
 - IO (Linux only): the command runs in the best-effort class at level 7, the lowest
-  best-effort level, through `ionice -c 2 -n 7`. The idle class is not used, because it can
-  starve compilation while Orbit's store keeps issuing IO. Where `ionice` is not on `PATH`,
-  the IO class is left unchanged and the CPU policy still applies.
+  best-effort level, through `ionice -t -c 2 -n 7`. The idle class is not used, because it can
+  starve compilation while Orbit's store keeps issuing IO. The `-t` flag makes `ionice` run the
+  command even when it refuses the priority change. Where `ionice` is not on `PATH`, or refuses
+  the change, the IO class is left unchanged, the command still runs, and the CPU policy still
+  applies.
 
 The policy covers both admitted runs and the budget bypass (`ORBIT_BUILD_BUDGET=0`). Cargo
 invoked directly, outside the wrapper, keeps the caller's priority.
