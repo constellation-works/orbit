@@ -206,7 +206,6 @@ pub(in crate::adapter::tool_host) fn control(
         ("routine", "toggle") => vec!["expected_enabled", "enabled", "target"],
         ("routine", "set_trigger") => vec!["expected_trigger", "trigger", "target"],
         ("auto_task", "toggle") => vec!["expected_enabled", "enabled"],
-        ("auto_task", "mint") => vec!["acknowledge_unconditional"],
         ("job", "run") => vec![],
         _ => return Err(invalid("unsupported automation action")),
     };
@@ -214,7 +213,6 @@ pub(in crate::adapter::tool_host) fn control(
         "expected_enabled",
         "enabled",
         "target",
-        "acknowledge_unconditional",
         "expected_trigger",
         "trigger",
     ] {
@@ -255,15 +253,6 @@ pub(in crate::adapter::tool_host) fn control(
             .into_definition(&name)?;
             json!({"enabled":d.enabled,
                 "effective_enabled":crate::app::automation::auto_task_enabled(runtime, &d)})
-        }
-        ("auto_task", "mint") => {
-            if !boolean(&input, "acknowledge_unconditional")? {
-                return Err(invalid(
-                    "mint requires acknowledgement that schedule, enabled and dedupe are ignored",
-                ));
-            }
-            let task = crate::app::auto_task::auto_task_mint(runtime, &name)?;
-            json!({"task_id":task.id})
         }
         ("job", "run") => {
             let r = crate::app::run::submit_no_input_catalog_job_run(

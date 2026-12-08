@@ -184,6 +184,77 @@ fn trusted_child_admission_preserves_internal_pipeline_invocation() {
     assert_eq!(host.0.load(Ordering::SeqCst), 1);
 }
 
+#[test]
+fn acknowledged_auto_task_mint_routes_to_auto_task_action_and_screens_fields() {
+    use orbit_common::governance::auto_task::AutoTaskVerb;
+    use std::sync::Mutex;
+
+    struct RecordingHost(Mutex<Vec<(OrbitBuiltinAction, Value)>>);
+
+    impl OrbitToolHost for RecordingHost {
+        fn task_scope(&self) -> OrbitTaskScope {
+            OrbitTaskScope::default()
+        }
+
+        fn execute(
+            &self,
+            action: OrbitBuiltinAction,
+            input: Value,
+            _: Option<String>,
+            _: Option<String>,
+            _: Option<ReservationOwnerContext>,
+        ) -> Result<Value, OrbitError> {
+            self.0.lock().unwrap().push((action, input));
+            Ok(json!({"task_id": "TST-1"}))
+        }
+    }
+
+    let host = Arc::new(RecordingHost(Mutex::new(Vec::new())));
+    let ctx = ToolContext {
+        orbit_host: Some(host.clone()),
+        ..Default::default()
+    };
+
+    let with_extra = json!({
+        "workspace": "ws_fixture",
+        "name": "chore",
+        "acknowledge_unconditional": true,
+        "extra": 1,
+    });
+    assert!(matches!(
+        registry().execute("orbit.auto_task.mint", &ctx, with_extra),
+        Err(OrbitError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        registry().execute(
+            "orbit.auto_task.mint",
+            &ctx,
+            json!({"name":"chore","acknowledge_unconditional":true}),
+        ),
+        Err(OrbitError::InvalidInput(_))
+    ));
+    assert!(
+        host.0.lock().unwrap().is_empty(),
+        "input screening must reject before host dispatch"
+    );
+
+    registry()
+        .execute(
+            "orbit.auto_task.mint",
+            &ctx,
+            json!({"workspace":"ws_fixture","name":"chore","acknowledge_unconditional":true}),
+        )
+        .unwrap();
+
+    let calls = host.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, OrbitBuiltinAction::AutoTask(AutoTaskVerb::Mint));
+    assert_eq!(
+        calls[0].1,
+        json!({"workspace":"ws_fixture","name":"chore","acknowledge_unconditional":true})
+    );
+}
+
 fn registry() -> ToolRegistry {
     let mut registry = ToolRegistry::new();
     registry.register_builtins();

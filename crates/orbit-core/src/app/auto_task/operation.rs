@@ -16,13 +16,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::delete::{self, AutoTaskDeleteProfile};
+use super::mint::{self, AutoTaskMintAdmission, AutoTaskMintProfile};
 use super::projection::{self, AutoTaskListingProfile};
 use super::{
     AutoTaskAddParams, AutoTaskDeleteParams, AutoTaskTemplatePatch, AutoTaskUpdateParams,
     cursor_state_path, cursor_store,
 };
-use crate::OrbitRuntime;
 use crate::app::task;
+use crate::{Core, OrbitRuntime};
 
 /// A field-scoped template edit: absent fields are unchanged and present
 /// lists replace the stored ones.
@@ -62,10 +63,11 @@ impl From<TemplatePatchInput> for AutoTaskTemplatePatch {
 /// Run one auto-task verb. The exhaustive `match` is what makes a spec
 /// without a flow a compile error.
 pub(super) fn dispatch(
-    runtime: &OrbitRuntime,
+    core: &Core,
     verb: AutoTaskVerb,
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
+    let runtime = core.runtime();
     match verb {
         AutoTaskVerb::Add => add(runtime, input, None),
         AutoTaskVerb::List => list(runtime, input),
@@ -77,7 +79,7 @@ pub(super) fn dispatch(
             runtime,
             &input.required_string("name")?,
         )?),
-        AutoTaskVerb::Mint => mint(runtime, input),
+        AutoTaskVerb::Mint => mint(core, input),
         AutoTaskVerb::Recover => recover(runtime, input),
         AutoTaskVerb::Reset => reset(runtime, input),
     }
@@ -311,11 +313,15 @@ fn delete(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     delete::project_auto_task_delete_receipt(&report, AutoTaskDeleteProfile::Tool)
 }
 
-/// Mint one task from a definition on demand. `crud::auto_task_mint`
-/// owns the unconditional, cursor-neutral behavior.
-fn mint(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitError> {
-    let task = super::crud::auto_task_mint(runtime, &input.required_string("name")?)?;
-    crate::app::task::serialize_task(runtime, &task)
+/// Mint one task from a definition on demand. `mint::auto_task_mint_command`
+/// owns the admission rule and delegates creation to `crud::auto_task_mint`.
+fn mint(core: &Core, input: &OperationInput) -> Result<Value, OrbitError> {
+    let report = mint::auto_task_mint_command(
+        core,
+        &input.required_string("name")?,
+        AutoTaskMintAdmission::Unconditional,
+    )?;
+    mint::project_auto_task_mint_receipt(core, &report, AutoTaskMintProfile::Tool)
 }
 
 /// Recover a delivery consumer stalled by settings or rebased history.

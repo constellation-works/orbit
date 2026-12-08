@@ -51,6 +51,8 @@
 //! - `projection` — list-row documents for the ordinary tool, CLI markers,
 //!   bounded MCP and HTTP, preserving each surface's field and text contract.
 //! - `delete` — audited delete, and restore of a deleted shipped default.
+//! - `mint` — manual mint admission (unconditional vs acknowledged) and
+//!   surface receipt projections.
 //! - `setting` — operator settings layered over bundled bodies, and the
 //!   sync migration of settings-only forks.
 //!
@@ -80,6 +82,8 @@ mod job_step;
 
 mod listing;
 
+mod mint;
+
 mod operation;
 
 mod projection;
@@ -103,12 +107,12 @@ mod toggle;
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_types::workflow::AutoTaskSchedule;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::borrow::Cow;
 
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use super::tool_call;
-use crate::{Core, Task};
+use crate::Core;
 
 pub use super::tool_call::Input;
 pub(crate) use crate::app::plugin::DEFAULT_AUTO_TASK_FILES;
@@ -143,6 +147,11 @@ pub use listing::{
 pub use loader::{
     AutoTaskCollection, AutoTaskLoadError, LoadedAutoTask, auto_tasks_dir, collect_auto_tasks,
     definition_path,
+};
+pub use mint::{
+    AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal,
+    AutoTaskMintReport, UNCONDITIONAL_MINT_WARNING, auto_task_mint_command,
+    project_auto_task_mint_receipt,
 };
 pub use orbit_automation::auto_tasks::loader;
 pub use orbit_automation::auto_tasks::schedule;
@@ -200,6 +209,15 @@ pub(crate) const BASE_BRANCH_PLACEHOLDER: &str = "__ORBIT_BASE_BRANCH__";
 pub enum Command {
     /// One registry verb and the fields it is called with.
     Operation(AutoTaskVerb, Input),
+    /// An operator-acknowledged unconditional mint from the guarded MCP mode.
+    AcknowledgedMint {
+        /// The definition's name.
+        name: String,
+        /// The workspace selector echoed in the guarded receipt.
+        workspace: String,
+        /// Whether the caller confirmed unconditional minting.
+        acknowledge_unconditional: bool,
+    },
     /// Read the Auto-tasks panel's listing.
     Listing {
         /// Also list definitions whose seeding plugin is off here.
@@ -231,6 +249,8 @@ pub enum DashboardWrite {
     Mint {
         /// The definition's name.
         name: String,
+        /// Whether the request acknowledged unconditional minting.
+        acknowledge_unconditional: bool,
     },
     /// Replace a definition's schedule, compared with the observed one.
     Schedule {
@@ -274,8 +294,8 @@ pub enum DashboardWritten {
     Created(Result<Value, OrbitError>),
     /// What the toggle did.
     Toggled(Result<AutoTaskToggleOutcome, AutoTaskToggleError>),
-    /// The minted task.
-    Minted(Result<Box<Task>, OrbitError>),
+    /// What the manual mint created, or why it was refused or failed.
+    Minted(Result<Box<AutoTaskMintReport>, AutoTaskMintError>),
     /// What the schedule edit did.
     Scheduled(Result<AutoTaskScheduleOutcome, AutoTaskScheduleError>),
     /// The session may edit schedules; the undecoded body was not applied.
@@ -317,6 +337,12 @@ impl App for AutoTaskApp {
             Command::Operation(verb, input) => {
                 Operation::of(*verb, &input.fields).without_tool_row()
             }
+            Command::AcknowledgedMint {
+                name,
+                acknowledge_unconditional,
+                ..
+            } => Operation::of(AutoTaskVerb::Mint, &json!({ "name": name }))
+                .arguments(&json!({ "acknowledge_unconditional": acknowledge_unconditional })),
             Command::Listing { .. } => Operation::dashboard_read("auto-task", "listing"),
             Command::Dashboard(origin, write) => dashboard::operation(origin, write),
         }
@@ -328,8 +354,26 @@ impl App for AutoTaskApp {
                 core,
                 verb,
                 input,
-                |runtime, input, _caller| operation::dispatch(runtime, verb, input),
+                |_runtime, input, _caller| operation::dispatch(core, verb, input),
             )?),
+            Command::AcknowledgedMint {
+                name,
+                workspace,
+                acknowledge_unconditional,
+            } => {
+                let report = mint::auto_task_mint_command(
+                    core,
+                    &name,
+                    AutoTaskMintAdmission::Acknowledged(acknowledge_unconditional),
+                )?;
+                Outcome::Value(mint::project_auto_task_mint_receipt(
+                    core,
+                    &report,
+                    AutoTaskMintProfile::Acknowledged {
+                        workspace: &workspace,
+                    },
+                )?)
+            }
             Command::Listing {
                 include_inactive_plugins,
             } => Outcome::Listing(Box::new(dashboard::listing(

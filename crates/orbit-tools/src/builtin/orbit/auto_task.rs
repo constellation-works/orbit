@@ -2,8 +2,10 @@
 //!
 //! Every auto-task tool is served by the generic operation tool from the
 //! registry in `orbit_common::governance::auto_task`. What stays here is the
-//! one MCP-side fact the spec does not hold: three verbs have a guarded mode
-//! that another host action serves under stricter checks.
+//! MCP-side guarded mode dispatch: `list` and `update` route their guarded
+//! modes to desktop read/automation actions, while `mint`'s acknowledged mode
+//! enforces the operator-leaf, allowed-field and workspace checks before
+//! dispatching to the auto-task mint action.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
@@ -52,18 +54,16 @@ impl GuardedModes for AutoTaskVerb {
     }
 }
 
-/// An unconditional mint the caller acknowledged, served as an operator
-/// automation control.
-fn acknowledged_mint(ctx: &ToolContext, mut input: Value) -> Result<Value, OrbitError> {
+/// An unconditional mint the caller acknowledged, routed to the auto-task app's
+/// acknowledged mint command after surface input checks.
+fn acknowledged_mint(ctx: &ToolContext, input: Value) -> Result<Value, OrbitError> {
     super::domain_control::ensure_operator_leaf(ctx)?;
     super::reject_unknown_tool_arguments(
         &input,
         &operation_tool_schema(AutoTaskVerb::Mint.spec()),
     )?;
     required_string(&input, &["workspace"], "workspace")?;
-    input["action"] = json!("mint");
-    input["kind"] = json!("auto_task");
-    super::execute_host_action(ctx, input, OrbitBuiltinAction::DesktopAutomation)
+    super::execute_host_action(ctx, input, OrbitBuiltinAction::AutoTask(AutoTaskVerb::Mint))
 }
 
 /// The checked toggle is its own operation: it changes `enabled` and nothing
