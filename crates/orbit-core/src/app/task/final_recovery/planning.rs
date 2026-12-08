@@ -171,6 +171,8 @@ pub(super) fn plan(
                         Some(FinalRecoveryAct::Reversible),
                         "Review the retry history and decide whether to requeue the task.",
                     )
+                } else if task::requeue::run_published_through_pipeline(rt, task)? {
+                    RaisedDecision::review_published_wait(&limit, waits, task)
                 } else {
                     RaisedDecision::review_wait(&limit, waits)
                 };

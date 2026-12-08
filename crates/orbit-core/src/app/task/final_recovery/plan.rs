@@ -316,6 +316,54 @@ impl RaisedDecision {
             wait_history,
         }
     }
+
+    /// The wait review for `task` when its bound run published its pull
+    /// request through its own pipeline. Its requeue resumes that pull
+    /// request, which is admitted only once every required check on the
+    /// recorded head has passed, and an expired wait or a spent requeue
+    /// bound means that has not happened. The request also offers keeping
+    /// the task blocked, which always applies, recommends it, and names the
+    /// routes that move the task on.
+    pub(super) fn review_published_wait(
+        summary: &str,
+        wait_history: Vec<String>,
+        task: &Task,
+    ) -> Self {
+        let mut raise = Self::review_wait(summary, wait_history);
+        if let Some(done) = raise.answers.first_mut() {
+            done.label = "Requeue — resume the pull request".to_string();
+            done.consequence = "The task returns to backlog and its next run resumes the \
+                                published pull request. Refused until every required check on \
+                                the pull request's recorded head has passed."
+                .to_string();
+            if let Some(option) = done.option.as_mut() {
+                option.summary.clone_from(&done.label);
+            }
+        }
+        raise.answers.push(DecisionAnswer {
+            risk_tier: Default::default(),
+            id: "dismiss".to_string(),
+            label: "Keep blocked".to_string(),
+            consequence: "The task stays blocked and its pull request is kept; nothing is \
+                          requeued."
+                .to_string(),
+            option: None,
+        });
+        raise.recommended = Some("dismiss".to_string());
+        let run = task
+            .job_run_id
+            .as_deref()
+            .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
+        raise.human_action = Some(format!(
+            "{run} published this task's pull request, and a requeue resumes it only \
+             once every required check on its recorded head has passed. Once the base branch \
+             is green, rerun the pull request's failed required checks, then answer `done` \
+             (or run `orbit task requeue {id}`). To start over instead, discard the candidate \
+             with `orbit task requeue {id} --discard-candidate`.",
+            id = task.id
+        ));
+        raise
+    }
 }
 
 pub(super) fn comment_header(

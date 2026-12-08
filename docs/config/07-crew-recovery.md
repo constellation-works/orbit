@@ -181,7 +181,12 @@ including its condition, reason and expiry. A wait opens a decision only
 when the shared retry bound is spent or it reaches
 `workflow.final_recovery_wait_hours` (default 24, allowed 1–720) with its
 condition still outstanding. A seat with `answer_triage` can review the
-resulting reversible request, which carries the recent wait history. An escalation records `act = "reversible"` for an Orbit
+resulting reversible request, which carries the recent wait history. When the
+failed run published its own pull request, that request recommends keeping the
+task blocked: its requeue answer resumes the pull request, and is refused until
+every required check on the recorded head has passed. Once the base is green,
+rerun those checks and requeue, or discard the candidate with
+`orbit task requeue <id> --discard-candidate`. An escalation records `act = "reversible"` for an Orbit
 operation within the workspace seat's rights or `act = "authority"` for
 an act outside Orbit. Code records refused recovery steps and exhausted
 retry bounds as reversible.
