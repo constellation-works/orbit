@@ -404,7 +404,8 @@ pub fn apply_no_follow_flags(options: &mut OpenOptions) {
 #[cfg(not(unix))]
 fn apply_no_follow_final_component(_options: &mut OpenOptions) {}
 
-/// Restrict an already-open file to owner-only access.
+/// On Unix, restrict an already-open file to owner-only access. Other platforms
+/// set no permissions.
 ///
 /// A descriptor whose file is already at the private mode is left alone: the
 /// `fchmod` would be a no-op for permissions, but it still counts as a metadata

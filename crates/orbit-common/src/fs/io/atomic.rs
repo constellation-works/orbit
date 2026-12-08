@@ -212,8 +212,10 @@ pub fn atomic_write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     staged.commit()
 }
 
-/// Atomically write secret-bearing bytes to `path` with private file
-/// permissions, even when replacing an existing file with broader permissions.
+/// Atomically write secret-bearing bytes to `path`. On Unix the file is `0o600`
+/// even when it replaces a file with broader permissions. Other platforms run
+/// the same staging, sync, rename and parent-sync sequence but apply no private
+/// mode, so the owner-only guarantee is Unix-specific.
 pub fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut staged = StagedTextFile::new_internal_with_permissions(path, content, true, false)?;
     staged.commit()
@@ -363,7 +365,7 @@ pub fn write_private_bytes_beneath(
     ))
 }
 
-/// Publish `content` at `path` with private permissions, failing with
+/// Publish `content` at `path`, failing with
 /// [`io::ErrorKind::AlreadyExists`] when it is already there.
 ///
 /// The no-overwrite is the point: a caller that must not replace an existing
@@ -374,6 +376,7 @@ pub fn write_private_bytes_beneath(
 /// `AlreadyExists` reads the complete file, and an interrupted call leaves at
 /// most a stray staging sibling. On Unix the file is `0o600` whatever the
 /// ambient umask is, and parent directories this call creates are `0o700`.
+/// Other platforms apply no private mode.
 pub fn write_new_private_text(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         create_private_dir_all(parent)?;
