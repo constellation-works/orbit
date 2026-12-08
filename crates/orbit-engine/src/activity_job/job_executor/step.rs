@@ -228,6 +228,7 @@ pub(super) fn run_step_with_retry(
             },
         );
         thread::sleep(Duration::from_millis(backoff_ms));
+        ctx.ensure_run_not_terminal()?;
     }
 
     // Retries exhausted. [DANI-10438] Whether the last attempt errored or

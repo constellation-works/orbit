@@ -358,6 +358,56 @@ impl_test_host! {
     impl RuntimeHostProcessEnvironment for ScriptedHost {}
 }
 
+/// Reports a terminal run at the first lifecycle check after retry backoff.
+struct TerminalDuringRetryHost {
+    calls: AtomicUsize,
+    lifecycle_reads: AtomicUsize,
+}
+
+impl_test_host! {
+    impl Dispatch for TerminalDuringRetryHost {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _: &Value,
+            _: &Value,
+            _: orbit_tools::ToolContext,
+        ) -> Result<Value, DispatchError> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(DispatchError::action_failed(action, "retryable failure"))
+            } else {
+                Ok(json!({}))
+            }
+        }
+    }
+}
+
+impl_test_host! { impl HostEnvironment for TerminalDuringRetryHost {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for TerminalDuringRetryHost {} }
+
+impl_test_host! {
+    impl RunLifecycle for TerminalDuringRetryHost {
+        fn job_run_state(
+            &self,
+            _: &str,
+        ) -> Result<Option<JobRunState>, OrbitError> {
+            let read = self.lifecycle_reads.fetch_add(1, Ordering::SeqCst);
+            // The first three reads are the job, step, and pre-sleep fences;
+            // terminalization is observed on the post-sleep fence.
+            Ok((read >= 3).then_some(JobRunState::Failed))
+        }
+    }
+}
+
+impl_test_host! { impl Recovery for TerminalDuringRetryHost {} }
+
+impl_test_host! { impl ReviewGate for TerminalDuringRetryHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for TerminalDuringRetryHost {}
+}
+
 /// Serves the stub gate steps, a reviewer that fails its first `failures`
 /// dispatches like an unavailable provider, and a recovery that succeeds.
 struct ReviewerHost {
@@ -1366,6 +1416,40 @@ fn the_shipped_review_step_retries_then_recovers_a_failing_reviewer() {
     }
 }
 
+/// A run terminalized during retry backoff never dispatches the next attempt.
+fn terminal_run_during_retry_backoff_prevents_next_attempt() {
+    let host = TerminalDuringRetryHost {
+        calls: AtomicUsize::new(0),
+        lifecycle_reads: AtomicUsize::new(0),
+    };
+    let job = job_asset(json!([{
+        "id": "retrying",
+        "retry": {"max_attempts": 2, "initial_backoff_ms": 1, "backoff_cap_ms": 1},
+        "spec": {"type": "deterministic", "action": "probe", "config": {}}
+    }]));
+
+    let (result, events) = run_job_resume(&job, json!({}), "terminal-retry-run", &host, None);
+
+    assert!(
+        matches!(
+            result,
+            Err(DispatchError::RunTerminal {
+                state: JobRunState::Failed,
+                ..
+            })
+        ),
+        "terminalization during backoff stops the job: {result:?}"
+    );
+    assert_eq!(host.calls.load(Ordering::SeqCst), 1, "no second dispatch");
+    assert!(
+        has_event(&events, |kind| matches!(
+            kind,
+            V2AuditEventKind::StepRetry { step_id, .. } if step_id == "retrying"
+        )),
+        "the first retryable failure reached backoff: {events:?}"
+    );
+}
+
 /// Provider-unavailable dispatch errors bypass recovery (the CLI-outcome case lives in v2_cli_agent).
 fn provider_unavailable_dispatch_errors_do_not_attempt_recovery() {
     let host = StubHost {
@@ -2067,7 +2151,14 @@ runtime_contracts!(runtime_contracts_1: a_deterministic_step_binds_its_task_and_
 
 runtime_contracts!(runtime_contracts_2: fan_in_join_policy_decides_the_block_from_its_workers, loop_iterates_until_break_failure_or_budget, a_loop_opting_in_fails_when_it_exhausts_its_ceiling, the_shipped_pull_drain_loop_fails_when_exhausted, items_expression_rejects_non_array_json, when_false_step_skips_log_below_warn_and_other_skips_keep_warn);
 
-runtime_contracts!(runtime_contracts_3: incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpoint, the_shipped_review_step_retries_then_recovers_a_failing_reviewer, provider_unavailable_dispatch_errors_do_not_attempt_recovery, an_implementer_blocker_ends_implement_one_without_recovery);
+runtime_contracts!(
+    runtime_contracts_3:
+    incomplete_conflict_diagnostics_survive_resumed_execution_and_success_checkpoint,
+    the_shipped_review_step_retries_then_recovers_a_failing_reviewer,
+    terminal_run_during_retry_backoff_prevents_next_attempt,
+    provider_unavailable_dispatch_errors_do_not_attempt_recovery,
+    an_implementer_blocker_ends_implement_one_without_recovery
+);
 
 runtime_contracts!(runtime_contracts_4: an_upgrade_refusal_blocker_ends_the_step_as_upgrade_pending, an_upgrade_refusal_ends_any_step_but_a_task_blocker_only_the_implementers, a_malformed_blocker_is_not_a_stop_and_the_catalog_name_is, a_blocker_quoting_another_unrepairable_marker_is_not_retried, malformed_unfiled_findings_fail_implement_one_before_delivery, malformed_claimed_artifacts_fail_implement_one_before_delivery, malformed_regression_from_fails_implement_one_before_delivery);
 
