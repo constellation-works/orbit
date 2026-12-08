@@ -13,6 +13,7 @@ use super::jobs::{
 use super::log::{CheckReadGap, DeferredLogRead, prerequisite_log};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::ci::log_signature::error_signature;
+use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr_answers::RequiredChecks;
 
 /// What the failed checks on a pull request's head show an `--auto-fix`
@@ -58,6 +59,25 @@ pub(in crate::executor::automation::vcs) struct HeadCheckRead<'a> {
     pub(in crate::executor::automation::vcs) allow_suspect_repair: bool,
     pub(in crate::executor::automation::vcs) deadline_ms: Option<u64>,
     pub(in crate::executor::automation::vcs) dependency_context: Option<(&'a str, &'a str)>,
+}
+
+/// Resolve the accepted base revision a dependency proof binds to: the merge
+/// base of `head` and `origin/<base_branch>`.
+pub(in crate::executor::automation::vcs) fn dependency_base<
+    H: RuntimeHostProcessEnvironment + ?Sized,
+>(
+    host: &H,
+    workspace: &Path,
+    head: &str,
+    base_branch: Option<&str>,
+) -> Option<String> {
+    let base = base_branch?;
+    git_output(
+        &host.process_env(),
+        workspace,
+        &["merge-base", head, &format!("refs/remotes/origin/{base}")],
+    )
+    .ok()
 }
 
 /// Read the failed jobs behind `failed` on `head`, the exact commit the
@@ -228,7 +248,6 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
                     base_branch: base,
                     accepted_base: accepted,
                 },
-                &jobs,
                 job,
                 deadline_ms,
             )

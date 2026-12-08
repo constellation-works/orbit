@@ -15,7 +15,26 @@ repo = {"id": 500, "full_name": "orbit/test", "url": "https://api.github.com/rep
 app = {"id": 901 if config.get("wrong_app") else 900, "slug": "github-actions"}
 head, base = config["head"], config["base"]
 branch, base_branch = "orbit/landing-candidate", "agent-main"
-names = ["test", "lint", "independent"]
+names = config.get("job_names", ["test", "lint", "independent"])
+job_steps = config.get("job_steps", {})
+pending_jobs = config.get("pending_jobs", {})
+
+def next_commit_jobs_read():
+    counter = root / "commit-jobs-reads"
+    count = int(counter.read_text()) if counter.exists() else 0
+    count += 1
+    counter.write_text(str(count))
+    return count
+
+def current_commit_jobs_read():
+    counter = root / "commit-jobs-reads"
+    return int(counter.read_text()) if counter.exists() else 0
+
+def is_pending_job(name, reads):
+    if name not in pending_jobs:
+        return False
+    until_reads = pending_jobs[name]
+    return until_reads is None or reads < until_reads
 
 def outcome(name, is_base=False):
     if is_base:
@@ -69,25 +88,30 @@ def run(is_base=False):
         result.update(config.get("run_override", {}))
     return result
 
-def jobs(is_base=False, producing=False):
+def jobs(is_base=False, producing=False, reads=None):
     sha = base if is_base else head
     rows = []
     for index, name in enumerate(names):
-        step = "Wait" if name == "lint" else "Tests"
+        step = job_steps.get(name, "Wait" if name == "lint" else "Tests")
         conclusion = outcome(name, is_base)
+        pending = (not is_base and not producing and reads is not None and is_pending_job(name, reads))
+        status = "in_progress" if pending else "completed"
+        row_conclusion = None if pending else conclusion
         rows.append({"id": (2000 if is_base else 1000) + index + (10 * (phase - 1) if applied else 0), "run_id": 701 if is_base else 700,
                      "run_attempt": 1 if is_base else phase, "head_sha": sha, "name": name,
-                     "status": "completed", "conclusion": conclusion,
-                     "started_at": "2026-10-29T10:02:00Z" if applied else "2026-10-29T10:00:00Z", "completed_at": "2026-10-29T10:03:00Z" if applied else "2026-10-29T10:01:00Z",
+                     "status": status, "conclusion": row_conclusion,
+                     "started_at": "2026-10-29T10:02:00Z" if applied else "2026-10-29T10:00:00Z",
+                     "completed_at": None if pending else ("2026-10-29T10:03:00Z" if applied else "2026-10-29T10:01:00Z"),
                      "check_run_url": f"https://api.github.com/repos/orbit/test/check-runs/{1100 + index}",
-                     "steps": [{"name": step, "number": 1, "status": "completed", "conclusion": conclusion}]})
-    rows[1]["steps"][0]["number"] = 2
-    rows[1]["steps"].insert(0, {"name": "Check out producer", "number": 1, "status": "completed", "conclusion": "success"})
-    rows[1]["steps"].append({"name": "Own check", "number": 3, "status": "completed", "conclusion": "failure" if config.get("own_step") and not is_base else "success"})
+                     "steps": [{"name": step, "number": 1, "status": status, "conclusion": row_conclusion}]})
+    waiter_idx = names.index("lint")
+    rows[waiter_idx]["steps"][0]["number"] = 2
+    rows[waiter_idx]["steps"].insert(0, {"name": "Check out producer", "number": 1, "status": "completed", "conclusion": "success"})
+    rows[waiter_idx]["steps"].append({"name": "Own check", "number": 3, "status": "completed", "conclusion": "failure" if config.get("own_step") and not is_base else "success"})
     if producing:
-        rows[1]["status"] = "in_progress"
-        rows[1]["conclusion"] = None
-        rows[1]["steps"][1].update(status="in_progress", conclusion=None)
+        rows[waiter_idx]["status"] = "in_progress"
+        rows[waiter_idx]["conclusion"] = None
+        rows[waiter_idx]["steps"][1].update(status="in_progress", conclusion=None)
     if not is_base and not producing:
         for row in rows:
             row.update(config.get("job_overrides", {}).get(str(row["id"]), {}))
@@ -180,9 +204,31 @@ if "/status?" in endpoint:
     emit({"sha": head, "repository": repo, "total_count": 0, "statuses": []})
 if "/actions/runs" in endpoint:
     is_base = any(arg == f"head_sha={base}" or arg == "event=push" for arg in args) or f"head_sha={base}" in endpoint
+    is_commit_jobs = "--jq" in args
     if endpoint.endswith("/jobs") or "/jobs?" in endpoint:
-        emit(jobs(is_base="/701/" in endpoint))
+        if "/701/" in endpoint:
+            emit(jobs(is_base=True))
+        if is_commit_jobs and not is_base and config.get("extra_commit_runs"):
+            queue_path = root / "extra-commit-jobs-queue.json"
+            if queue_path.exists():
+                queue = json.loads(queue_path.read_text())
+                if queue:
+                    entry = queue.pop(0)
+                    queue_path.write_text(json.dumps(queue))
+                    if entry is not None:
+                        emit({"total_count": len(entry), "jobs": entry})
+        reads = next_commit_jobs_read() if (is_commit_jobs and not is_base) else current_commit_jobs_read()
+        emit(jobs(is_base=False, reads=reads if pending_jobs else None))
     if endpoint.endswith("/700"):
         emit(run())
-    emit({"total_count": 1, "workflow_runs": [run(is_base)]})
+    workflow_runs = [run(is_base)]
+    if is_commit_jobs and not is_base and config.get("extra_commit_runs"):
+        queue = [None]
+        for extra in config["extra_commit_runs"]:
+            extra_run = dict(run(False))
+            extra_run.update(extra["run"])
+            workflow_runs.append(extra_run)
+            queue.append(extra["jobs"])
+        (root / "extra-commit-jobs-queue.json").write_text(json.dumps(queue))
+    emit({"total_count": len(workflow_runs), "workflow_runs": workflow_runs})
 raise SystemExit(77)
