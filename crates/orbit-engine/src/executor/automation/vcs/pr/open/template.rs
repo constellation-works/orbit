@@ -6,10 +6,10 @@ use orbit_types::workflow::{
 };
 use std::collections::BTreeMap;
 
-use super::super::super::git::git_output_raw;
-use super::super::super::handoff::HandoffContext;
-use super::super::body::BODY_TEMPLATE_KEY;
 use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::git::git_output_raw;
+use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::pr::body::BODY_TEMPLATE_KEY;
 
 /// The text of the configured body template for a single-task delivery, as
 /// committed at `base_sha`, so a delivery cannot rewrite the template it is

@@ -34,7 +34,7 @@ pub(crate) fn completion_recovery_checks<
     input: &Value,
     task_id: &str,
 ) -> Result<CompletionRecoveryChecks, String> {
-    let pr = super::super::super::input::input_string_field(input, "pr_number")
+    let pr = crate::executor::automation::input::input_string_field(input, "pr_number")
         .or_else(|| {
             host.get_task(task_id)
                 .ok()

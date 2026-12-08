@@ -4,10 +4,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::git::git_output;
-use super::super::super::handoff::HandoffContext;
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::git::git_output;
+use crate::executor::automation::vcs::handoff::HandoffContext;
 
 /// Borrowed fields used to admit and deduplicate either kind of evidence.
 pub(super) struct ValidationRecord<'a> {

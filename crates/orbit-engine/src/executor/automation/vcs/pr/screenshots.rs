@@ -15,9 +15,9 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::super::git::git_run_bytes;
-use super::super::operations;
 use crate::context::{HostEnvironment, PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git::git_run_bytes;
+use crate::executor::automation::vcs::operations;
 
 /// Image width for a capture at most this many pixels wide: a phone-sized
 /// viewport renders narrower than a desktop one.
