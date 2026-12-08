@@ -43,7 +43,7 @@ Related operations share one tool and a required `action` field:
 | `orbit_auto_task` | `list`, `add`, `update`, `mint` |
 | `orbit_decision` | `list`, `show`, `raise` |
 | `orbit_codebase` | `show`, `related`, `analytics` |
-| `orbit_friction` | `add`, `update` |
+| `orbit_friction` | `add`, `update`, `stats` |
 | `orbit_task_artifact` | `get`, `put` |
 | `orbit_ui` | `open`, `inspect` |
 

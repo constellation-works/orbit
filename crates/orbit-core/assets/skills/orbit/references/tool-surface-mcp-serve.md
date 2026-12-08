@@ -107,7 +107,7 @@ with `machine.mcp.toolsets` (the flag replaces the config for that server):
 # Enable one toolset (for example, pilot-warning triage only):
 orbit mcp serve --mode federated --operator --toolset task-triage
 
-# Enable all six operator opt-in tools:
+# Enable the five operator opt-in toolsets (eight tools):
 orbit mcp serve --mode federated --operator \
   --toolset automation,codebase,pipelines,task-triage,ui
 
@@ -116,7 +116,7 @@ orbit config set --global machine.mcp.toolsets \
   '["automation","codebase","pipelines","task-triage","ui"]'
 ```
 
-Example `.mcp.json` entry opting an operator session into all six tools (or pass
+Example `.mcp.json` entry opting an operator session into those five toolsets (or pass
 only the toolsets you need, such as `"task-triage"`):
 
 ```json

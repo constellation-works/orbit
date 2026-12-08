@@ -21,8 +21,9 @@ const READER_TOOLS: [&str; 9] = [
     "orbit_workspace_list",
 ];
 
-/// The operator role's default advertised surface (16 tools; the six rarely
-/// used tools are opt-in via `--toolset` / `machine.mcp.toolsets`).
+/// The operator role's default advertised surface (16 tools; the opt-in tools
+/// in `OPERATOR_OPT_IN_TOOLS` and the other opt-in toolsets are enabled via
+/// `--toolset` / `machine.mcp.toolsets`).
 const OPERATOR_DEFAULT_TOOLS: [&str; 16] = [
     "orbit_attention",
     "orbit_command_exec",
@@ -477,7 +478,7 @@ fn default_and_operator_profiles_advertise_their_expected_surfaces() {
         assert_eq!(
             names,
             OPERATOR_DEFAULT_TOOLS.to_vec(),
-            "{case}: operator default surface must keep orbit_workflow and drop the six opt-in tools"
+            "{case}: operator default surface must keep orbit_workflow and drop the opt-in tools"
         );
         assert!(
             !names.contains(&"orbit_experiment_list"),
@@ -540,7 +541,7 @@ fn default_and_operator_profiles_advertise_their_expected_surfaces() {
         }
     }
 
-    // Opting in via `--toolset` restores all six tools and each accepts calls.
+    // Opting in via `--toolset` restores all eight opt-in tools and each accepts calls.
     let mut opted_in = workspace.serve_with_args(&[
         "--mode",
         "federated",
@@ -596,7 +597,7 @@ fn default_and_operator_profiles_advertise_their_expected_surfaces() {
     }
     drop(opted_in);
 
-    // Opting in via `machine.mcp.toolsets` host config restores all six too.
+    // Opting in via `machine.mcp.toolsets` host config restores all eight too.
     super::set_host_toolsets(
         &workspace,
         &["automation", "codebase", "pipelines", "task-triage", "ui"],
