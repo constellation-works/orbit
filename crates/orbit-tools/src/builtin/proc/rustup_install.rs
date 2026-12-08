@@ -618,10 +618,15 @@ fn rustup_home(env: &[(String, String)], workspace: &Path) -> PathBuf {
             workspace.join(path)
         };
     }
-    env_value(env, env_vars::HOME)
+    let home = env_value(env, env_vars::HOME)
         .or_else(|| env_value(env, env_vars::USERPROFILE))
         .map(|home| PathBuf::from(home).join(".rustup"))
-        .unwrap_or_else(|| PathBuf::from("/.rustup-unset"))
+        .unwrap_or_else(|| PathBuf::from("/.rustup-unset"));
+    if home.is_absolute() {
+        home
+    } else {
+        workspace.join(home)
+    }
 }
 
 fn rooted_inside_workspace(workspace: &Path, home: &Path) -> bool {
