@@ -35,6 +35,16 @@ on a follower or inside a claimed worker.
 The crew comes from `workflow.purpose_crews.final_recovery`. Setting it to `[]`
 opts out, which also turns off final recovery inside the delivery pipelines.
 
+A `requeue` decision can include an `after` condition to keep the task in the
+backlog until an observed condition clears: `task: <id>` waits for that blocked
+dependency to reach `done`, `base_green` waits for required checks on the base
+branch to pass, and `provider: <name>` waits for that provider hold to end.
+
+While it stands, `orbit attention` reports the task as `final_recovery_wait`
+with the condition, reason and expiry. `workflow.final_recovery_wait_hours`
+sets how long the wait can stand before Orbit turns it into a decision request;
+it defaults to `24` hours and accepts `1`–`720`.
+
 ### What a block gets: mechanical steps, a recheck, then a decision card
 
 Final recovery is the single decider for a blocked task; there is no separate
@@ -63,7 +73,10 @@ records why in a `blocked_task_rechecked` history entry.
 What that leaves, final recovery escalates or decides:
 
 - **`escalate`** names the diagnosis and the one human action. The task stays
-  blocked; its dashboard card shows the summary and that action.
+  blocked; its dashboard card shows the summary and that action. The required
+  `act` field is `reversible` for an Orbit operation the workspace seat can
+  perform under an existing right, or `authority` for an act outside Orbit,
+  such as changing credentials, a host or billing.
 - **`decide`** opens a decision request for a scope or requirements choice: a
   short summary, two or three options and a recommendation. Each option has a
   summary, a consequence, an optional field rewrite (`description`,
@@ -98,11 +111,16 @@ task and PR record the known-red tests. A before-PR or before-landing review
 settles the same way for a reviewer's red-base claim the host confirms. Every
 clock sweep on the owner judges those holds from cached base results only.
 
-When a held base ref has moved to an unchecked tip, the sweep dispatches one
-`baseline_hold_refresh_pipeline` run, at most one per workspace at a time. It
-executes the held command on the new tip and records the verdict; the hold lifts
-only when the command passes. The sweep never runs the command itself, so a long
-check never makes later ticks report `lock_busy`.
+When a held base ref has moved to an unchecked tip, or a `base_green`
+final-recovery wait needs a fresh cached result, the sweep dispatches one
+`baseline_hold_refresh_pipeline` run, at most one per workspace at a time.
+
+For a red-base hold, the pipeline executes the held command on the new tip and
+records its verdict. It also refreshes cached base checks for `base_green` waits.
+
+A red-base hold lifts only when its command passes; a final-recovery requeue
+resumes admission once the required checks pass. The sweep never runs the
+command itself, so a long check never makes later ticks report `lock_busy`.
 
 The same sweep files one `baseline-red-repair` task per red base failure (a
 command and the tests it fails on the base) at complexity `medium`, and links
