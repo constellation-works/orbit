@@ -166,8 +166,8 @@ pub(crate) fn run_deterministic(
             .run_task_publication()
             .map_err(|error| DispatchError::action_failed(action, error.to_string())),
         // The opt-in daily retention sweep: audit rows and blobs, then old
-        // terminal runs' pipeline state, then settled applied journal rows,
-        // under the configured windows.
+        // terminal runs' pipeline state, settled applied journal rows, and
+        // stored backlog forecasts under their retention windows.
         CoreDeterministicAction::StoreGc => {
             let audit = gc::gc_audit(runtime, true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;

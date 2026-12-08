@@ -1,4 +1,4 @@
-Drop the pipeline state of terminal runs older than `retention.runs_days`, keeping their run and step rows
+Drop the pipeline state of terminal runs older than `retention.runs_days`, keeping their run and step rows, and prune stored backlog forecasts older than 90 days
 
 Usage: orbit gc runs [OPTIONS]
 
@@ -21,7 +21,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
-Without --confirm this only reports. Only success, failed, timeout, cancelled and interrupted runs of this workspace, and of workspace ids that are no longer registered, are selected; another registered workspace keeps its own window. A held run, which review evidence can still resume, and every non-terminal run are never touched. The run row, its steps and its summary stay, so `orbit run show` and run history keep working, and `archived_at` records when the state was dropped.
+Without --confirm this only reports. Only success, failed, timeout, cancelled and interrupted runs of this workspace, and of workspace ids that are no longer registered, are selected; another registered workspace keeps its own window. A held run, which review evidence can still resume, and every non-terminal run are never touched. The run row, its steps and its summary stay, so `orbit run show` and run history keep working, and `archived_at` records when the state was dropped. Stored backlog forecasts older than 90 days go in the same pass, except each workspace's newest 60, which scoring and calibration keep reading.
 
 Rows kept by count, and the resource-history window: installed orbit-setup skill `references/maintenance-storage.md`.
 

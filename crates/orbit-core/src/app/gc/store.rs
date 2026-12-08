@@ -1,8 +1,8 @@
 //! Retention for the host store: audit rows and unreferenced audit blobs
 //! (`orbit gc audit`), the pipeline state of old terminal runs with the
-//! host's per-minute resource history and admission forecasts
-//! (`orbit gc runs`), and applied task commit journal rows
-//! (`orbit gc journal`).
+//! host's per-minute resource history, admission forecasts and stored
+//! backlog forecasts (`orbit gc runs`), and applied task commit journal
+//! rows (`orbit gc journal`).
 //!
 //! Each plans by default and deletes only when asked. Deletes run in batches of
 //! [`RETENTION_BATCH_ROWS`], each its own short write transaction, with a
@@ -49,6 +49,17 @@ pub const RESOURCE_MINUTES_RETENTION_DAYS: u32 = 30;
 ///
 /// The former `retention.journal_days` default, fixed when the key was removed [ORB-22808].
 pub const JOURNAL_RETENTION_DAYS: u32 = 14;
+
+/// Days a stored backlog forecast is kept. Scoring and the residual
+/// correction read the newest stored rows and the 90-day observation window
+/// behind them (a forecast scores only tasks done within 90 days of it), so
+/// the window never drops below that horizon.
+pub const BACKLOG_FORECAST_RETENTION_DAYS: u32 = 90;
+
+/// Newest stored backlog forecasts each workspace always keeps, whatever
+/// their age, so a workspace idle past the cutoff never empties what scoring
+/// reads. Matches the newest rows the scoring pass loads.
+pub const BACKLOG_FORECAST_KEPT_NEWEST: usize = 60;
 
 /// A blob written or reused this recently is never swept, whatever the
 /// reference scan saw: it covers a write published while the scan ran.
@@ -141,6 +152,20 @@ pub struct ResourceMinutesRetentionReport {
     pub rows_removed: u64,
 }
 
+/// Stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`]
+/// in one workspace, and how many an apply removed. Each workspace always
+/// keeps its newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows.
+#[derive(Debug, Clone, Serialize)]
+pub struct BacklogForecastRetentionReport {
+    pub table: &'static str,
+    pub retention_days: u32,
+    /// Newest rows per workspace that are kept whatever their age.
+    pub kept_newest: usize,
+    pub rows: u64,
+    pub bytes: u64,
+    pub rows_removed: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RunGcReport {
     pub apply: bool,
@@ -153,6 +178,8 @@ pub struct RunGcReport {
     /// The host's per-minute resource history and admission forecasts, pruned
     /// on their own fixed window.
     pub resource_minutes: Vec<ResourceMinutesRetentionReport>,
+    /// Stored backlog forecasts past their own fixed window.
+    pub backlog_forecasts: BacklogForecastRetentionReport,
     pub writes: BatchReport,
     pub store: StoreSpaceReport,
 }
@@ -324,7 +351,9 @@ pub fn gc_audit(
 /// dedupe and forecast-accuracy limiter shares. The host's per-minute resource
 /// history and admission forecasts older than
 /// [`RESOURCE_MINUTES_RETENTION_DAYS`] go in the same pass, except the
-/// newest deliveries of each profile key and the newest forecasts.
+/// newest deliveries of each profile key and the newest forecasts, as do
+/// stored backlog forecasts older than [`BACKLOG_FORECAST_RETENTION_DAYS`],
+/// except each workspace's newest [`BACKLOG_FORECAST_KEPT_NEWEST`] rows.
 pub fn gc_runs(
     rt: &OrbitRuntime,
     apply: bool,
@@ -414,6 +443,34 @@ pub fn gc_runs(
             rows_removed,
         });
     }
+    let forecast_cutoff = cutoff_for(BACKLOG_FORECAST_RETENTION_DAYS)?;
+    let forecast_pass = retention_pass(rt, RetentionIdSource::BacklogForecast)?;
+    let forecast_scope = RetentionWorkspaceScope {
+        workspace_id: &forecast_pass.workspace_id,
+        legacy_ids: forecast_pass.legacy_ids.as_deref(),
+    };
+    let RetentionSelection {
+        rows: forecast_rows,
+        bytes: forecast_bytes,
+    } = store.read()?.retention().backlog_forecast_selection(
+        forecast_scope,
+        forecast_cutoff,
+        BACKLOG_FORECAST_KEPT_NEWEST,
+    )?;
+    let forecast_removed = if apply && forecast_rows > 0 {
+        run_batches(&mut writes, || {
+            store.write(|tx| {
+                tx.retention().delete_backlog_forecast_batch(
+                    forecast_scope,
+                    forecast_cutoff,
+                    BACKLOG_FORECAST_KEPT_NEWEST,
+                    RETENTION_BATCH_ROWS,
+                )
+            })
+        })?
+    } else {
+        0
+    };
     Ok(RunGcReport {
         apply,
         retention_days: days,
@@ -422,6 +479,14 @@ pub fn gc_runs(
         state_bytes: bytes,
         runs_archived,
         resource_minutes,
+        backlog_forecasts: BacklogForecastRetentionReport {
+            table: "backlog_forecasts",
+            retention_days: BACKLOG_FORECAST_RETENTION_DAYS,
+            kept_newest: BACKLOG_FORECAST_KEPT_NEWEST,
+            rows: forecast_rows,
+            bytes: forecast_bytes,
+            rows_removed: forecast_removed,
+        },
         writes,
         store: store.read()?.retention().space()?.into(),
     })

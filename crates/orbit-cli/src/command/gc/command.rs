@@ -42,7 +42,8 @@ pub enum GcTarget {
     Deployments(DeploymentGcArgs),
     /// Prune audit rows older than `retention.audit_days` and the audit blobs no remaining row names
     Audit(AuditGcArgs),
-    /// Drop the pipeline state of terminal runs older than `retention.runs_days`, keeping their run and step rows
+    /// Drop the pipeline state of terminal runs older than `retention.runs_days`,
+    /// keeping their run and step rows, and prune stored backlog forecasts older than 90 days
     Runs(RunGcArgs),
     /// Delete applied task commit journal rows older than 14 days, keeping each task's newest
     Journal(JournalGcArgs),
@@ -204,6 +205,16 @@ impl ExecuteCore for RunGcArgs {
                 table.table, table.retention_days, table.rows, table.rows_removed
             )
         }));
+        let forecasts = &report.backlog_forecasts;
+        lines.push(format!(
+            "table={} scope=workspace retention_days={} kept_newest={} rows={} bytes={} rows_removed={}",
+            forecasts.table,
+            forecasts.retention_days,
+            forecasts.kept_newest,
+            forecasts.rows,
+            forecasts.bytes,
+            forecasts.rows_removed
+        ));
         lines.push(summary_line(&doc));
         Ok(Payload::blocks(doc, vec![Block::text(lines.join("\n"))]).into())
     }

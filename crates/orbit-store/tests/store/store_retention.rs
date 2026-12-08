@@ -603,3 +603,137 @@ fn forty_thousand_row_journal_selects_once_and_deletes_in_short_batches() {
             .is_empty()
     );
 }
+
+fn insert_backlog_forecast(store: &Store, workspace_id: &str, at: DateTime<Utc>) {
+    store
+        .write(|tx| {
+            tx.backlog_forecast()
+                .put(&orbit_store::contract::StoredBacklogForecast {
+                    workspace_id: workspace_id.to_string(),
+                    forecast_at: at,
+                    model_version: 25,
+                    inputs_json: format!("{{\"pad\":\"{}\"}}", "x".repeat(64)),
+                    result_json: "{\"p50\":1}".to_string(),
+                    tasks_json: "[]".to_string(),
+                })
+        })
+        .unwrap();
+}
+
+/// Backlog forecast retention selects rows past the cutoff in batches but
+/// never a workspace's newest rows, and never another workspace's rows.
+#[test]
+fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
+    const TEST: &str = "backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    let store = Store::open(&root.join("orbit.db")).unwrap();
+    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
+    // `ws_a` holds 100 hourly rows ending one day past the cutoff: 75 are
+    // older than the cutoff, but the newest 60 stay whatever their age, so
+    // only 40 are candidates.
+    let newest_a = cutoff + TimeDelta::days(1);
+    for i in 0..100 {
+        insert_backlog_forecast(&store, "ws_a", newest_a - TimeDelta::hours(i));
+    }
+    // `ws_b` is older than the cutoff throughout: its newest 60 stay, so
+    // only its oldest 10 are candidates.
+    let newest_b = cutoff - TimeDelta::days(1);
+    for i in 0..70 {
+        insert_backlog_forecast(&store, "ws_b", newest_b - TimeDelta::hours(i));
+    }
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .workspace_ids(RetentionIdSource::BacklogForecast)
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .backlog_forecast_selection(workspace_only("ws_a"), cutoff, 60)
+        .unwrap();
+    assert_eq!(plan.rows, 40);
+    assert!(plan.bytes > 40 * 64, "bytes cover the stored documents");
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM backlog_forecasts"),
+        170,
+        "planning wrote nothing"
+    );
+
+    let legacy = vec!["ws_b".to_string()];
+    let scope = RetentionWorkspaceScope {
+        workspace_id: "ws_a",
+        legacy_ids: Some(&legacy),
+    };
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .backlog_forecast_selection(scope, cutoff, 60)
+            .unwrap()
+            .rows,
+        50,
+        "a named legacy partition is pruned like this one"
+    );
+
+    let (removed, _) = drain(|| {
+        store
+            .write(|tx| {
+                tx.retention().delete_backlog_forecast_batch(
+                    workspace_only("ws_a"),
+                    cutoff,
+                    60,
+                    15,
+                )
+            })
+            .unwrap()
+    });
+    assert_eq!(removed, 40);
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_a'"
+        ),
+        60
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT COUNT(*) FROM backlog_forecasts WHERE workspace_id = 'ws_b'"
+        ),
+        70,
+        "another workspace is out of scope"
+    );
+    assert_eq!(
+        store
+            .connection()
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT MIN(forecast_at) FROM backlog_forecasts WHERE workspace_id = 'ws_a'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+        (newest_a - TimeDelta::hours(59)).to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        "the newest 60 rows stay"
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .backlog_forecast_selection(workspace_only("ws_a"), cutoff, 60)
+            .unwrap(),
+        RetentionSelection::default()
+    );
+}

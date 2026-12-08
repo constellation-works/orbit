@@ -33,7 +33,7 @@ use crate::contract::{
     AuditRetentionTable, JournalRetentionCandidates, RetentionIdSource, RetentionSelection,
     RetentionWorkspaceScope, StoreSpace, TaskLockDenialRecord,
 };
-use crate::driver::sqlite::codec::unsigned;
+use crate::driver::sqlite::codec::{stamp, unsigned};
 use crate::store::{Snapshot, Tx};
 
 /// Rows read per blob-reference chunk. Each chunk is its own read, so a scan
@@ -187,6 +187,43 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
         }
     }
 
+    /// Delete up to `limit` backlog forecast rows older than `cutoff`,
+    /// keeping each workspace's newest `keep_newest` rows whatever their
+    /// age, so a long idle stretch never empties what scoring reads. The
+    /// batch fills from each id in order. Returns how many went.
+    pub fn delete_backlog_forecast_batch(
+        &self,
+        scope: RetentionWorkspaceScope<'_>,
+        cutoff: DateTime<Utc>,
+        keep_newest: usize,
+        limit: usize,
+    ) -> Result<usize, OrbitError> {
+        let cutoff = stamp(cutoff);
+        let keep = i64::try_from(keep_newest).unwrap_or(i64::MAX);
+        let mut remaining = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut removed = 0usize;
+        for id in scope_ids(scope) {
+            if remaining <= 0 {
+                break;
+            }
+            let deleted = self
+                .conn
+                .execute(
+                    "DELETE FROM backlog_forecasts WHERE (workspace_id, forecast_at) IN ( \
+                         SELECT workspace_id, forecast_at FROM ( \
+                             SELECT workspace_id, forecast_at, \
+                                 ROW_NUMBER() OVER (ORDER BY forecast_at DESC) AS recency \
+                             FROM backlog_forecasts WHERE workspace_id = ?1) \
+                         WHERE recency > ?2 AND forecast_at < ?3 LIMIT ?4)",
+                    params![id, keep, cutoff, remaining],
+                )
+                .map_err(sqlite_store_error)?;
+            removed += deleted;
+            remaining -= i64::try_from(deleted).unwrap_or(0);
+        }
+        Ok(removed)
+    }
+
     /// Delete the named journal rows that are still `applied`. Returns how
     /// many went. No limit applies: every ID in `journal_ids` is processed,
     /// so the caller chunks the slice.
@@ -293,6 +330,43 @@ impl<Access> RetentionRepository<'_, Access> {
             archivable_runs_sql()
         );
         let (rows, bytes) = sum_scoped(conn, &scope_ids(scope), &cutoff.to_rfc3339(), &sql)?;
+        Ok(selection(rows, bytes))
+    }
+
+    /// Backlog forecast rows in `scope` older than `cutoff`, except each
+    /// workspace's newest `keep_newest` rows. Scoring and calibration read
+    /// the newest rows and the 90-day window behind them, so the retained
+    /// horizon must cover that window; a workspace idle past the cutoff
+    /// still keeps its newest rows.
+    pub fn backlog_forecast_selection(
+        &self,
+        scope: RetentionWorkspaceScope<'_>,
+        cutoff: DateTime<Utc>,
+        keep_newest: usize,
+    ) -> Result<RetentionSelection, OrbitError> {
+        let conn = self.conn;
+        let cutoff = stamp(cutoff);
+        let keep = i64::try_from(keep_newest).unwrap_or(i64::MAX);
+        let mut rows = 0i64;
+        let mut bytes = 0i64;
+        for id in scope_ids(scope) {
+            let (part_rows, part_bytes) = conn
+                .query_row(
+                    "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM ( \
+                         SELECT \
+                             octet_length(inputs_json) + octet_length(result_json) \
+                                 + octet_length(tasks_json) AS bytes, \
+                             forecast_at, \
+                             ROW_NUMBER() OVER (ORDER BY forecast_at DESC) AS recency \
+                         FROM backlog_forecasts WHERE workspace_id = ?1) \
+                     WHERE recency > ?2 AND forecast_at < ?3",
+                    params![id, keep, cutoff],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .map_err(sqlite_store_error)?;
+            rows += part_rows;
+            bytes += part_bytes;
+        }
         Ok(selection(rows, bytes))
     }
 
@@ -485,6 +559,7 @@ fn distinct_workspace_ids(
         RetentionIdSource::RunAudit => "SELECT DISTINCT workspace_id FROM v2_audit_events",
         RetentionIdSource::JobRuns => "SELECT DISTINCT workspace_id FROM job_runs",
         RetentionIdSource::CommitJournal => "SELECT DISTINCT workspace_id FROM task_commit_journal",
+        RetentionIdSource::BacklogForecast => "SELECT DISTINCT workspace_id FROM backlog_forecasts",
     };
     let mut stmt = conn.prepare(sql).map_err(sqlite_store_error)?;
     stmt.query_map([], |row| row.get::<_, String>(0))
