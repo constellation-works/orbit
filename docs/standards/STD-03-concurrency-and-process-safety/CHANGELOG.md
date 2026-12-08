@@ -2,6 +2,10 @@
 
 Version history of [STD-03](STD-03.md). Adopting repos pin the `version:` in its frontmatter as `STD-03@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **v3 (2026-12-08):** Added R33 (no legacy support before the first release) and R34 (legacy duties start with the first release tag), folded unchanged from STD-14 v1 §R1–§R2 (canon-structure step 8, ORB-33291; owner approved). The two rules now bind the 11 STD-03 adopters that did not adopt STD-14 (ORB-28767, standard-24).
+  - R34 (legacy duties start with the first release tag) moved from STD-14 §R2 (standard-24, ORB-28767).
+  - Retired STD-14 into STD-03@3 (§R33–§R34) with forwarding map in canon.toml and last text preserved under docs/standards/retired/.
+- **Editorial (2026-12-08, version unchanged):** R5 exemplar points to `crates/orbit-store/src/driver/file/yaml.rs#write_yaml_durable_with`, where the durable YAML writer moved from `crates/orbit-store/src/fs/yaml.rs`. No rule changed (ORB-33790).
 - **Editorial (2026-12-06, version unchanged):** R3, R8 and R9 exemplars point to `boundary/section.rs` and `boundary/commit.rs`, where Orbit's task commit boundary moved from the retired `boundary/coordination/` (ORB-33086).
 - **Editorial (2026-12-06, version unchanged):** R25 points to the managed-asset retirement helper’s definition. (ORB-33005).
 - **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure (including the R-line citations in `why.md`). No rule changed (ORB-29404).

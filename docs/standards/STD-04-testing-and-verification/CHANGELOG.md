@@ -2,6 +2,13 @@
 
 Version history of [STD-04](STD-04.md). Adopting repos pin the `version:` in its frontmatter as `STD-04@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **v3 (2026-12-08):** Added R26 to R30 under Performance work from STD-15 v1 (canon-structure step 8, ORB-33295; owner approved). The five rules now bind all 12 adopters of STD-04. R26 moved verbatim from STD-15 §R3 (ORB-31416, ORB-31442).
+  - R27 (performance claim provenance and noise control) moved verbatim from STD-15 §R4 (ORB-31171, ORB-31442).
+  - R28 (measurement fixture plan and cleanup) moved verbatim from STD-15 §R6 (ORB-31442, ORB-31416).
+  - R29 (confirm owner-certified design before optimization or measurement-method work) moved from the worker half of STD-15 §R2 (ORB-31419, ORB-31417, ORB-31171, ORB-31173).
+  - R30 (measurement worker budget ceiling and overrun stop) moved from the worker half of STD-15 §R5 (ORB-31416, ORB-31442).
+  - Retired STD-15 into STD-04@3 (§R26–§R30; R1 relocated to docs/standards/task-pilot.md; owner halves of R2 and R5 in .claude/skills/orchestration-session/SKILL.md) with forwarding map in canon.toml and last text preserved under docs/standards/retired/.
+- **Editorial (2026-12-08, version unchanged):** Frontmatter `binds.tags` adds `performance` and `perf-review` so performance tasks bind `STD-04` ahead of the `STD-15` fold; editorial, version unchanged (ORB-33292).
 - **Editorial (2026-12-06, version unchanged):** R1, R18, R22 and R23 identify the current review and cleanup references and the policy integration test. (ORB-33005).
 - **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure. No rule changed (ORB-29404).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.

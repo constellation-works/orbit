@@ -118,6 +118,24 @@ origin = "incident"
 refs = ["F2026-07-011", "F2026-07-183", "ORB-13013"]
 check = "review"
 
+[R33]
+state = "live"
+cluster = "Version skew and state evolution"
+added = { version = 3, date = "2026-12-08" }
+origin = "direction"
+refs = ["ORB-28767", "standard-24"]
+check = "review"
+moved_from = ["STD-14 §R1"]
+
+[R34]
+state = "live"
+cluster = "Version skew and state evolution"
+added = { version = 3, date = "2026-12-08" }
+origin = "direction"
+refs = ["standard-24", "ORB-28767"]
+check = "review"
+moved_from = ["STD-14 §R2"]
+
 [R11]
 state = "live"
 cluster = "Subprocesses"

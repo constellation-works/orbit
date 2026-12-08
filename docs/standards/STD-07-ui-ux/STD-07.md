@@ -2,8 +2,10 @@
 id: STD-07-ui-ux
 title: UI and UX — consistent spacing, shared edges, one type scale, minimal words, show each thing once, honest charts, stable layouts, visible state
 summary: "Eight principles and the normative rules that serve them, for every operator-facing screen (dashboards, web apps, sites, panels): sibling spacing and shared edges, layouts that never shift, one type scale, contrast and one meaning per colour, minimal words with helper text behind an info icon, tooltips only where they add something, no redundant or inert elements, answer-first data with honest charts, visible live state, responsive use of width, and turning each owner correction into a rule; follow it in any project that renders a UI."
-tags: [standard, ui, ux, design]
+tags: [standard, ui, ux]
 version: 20
+status: active
+concern: "Does the screen read correctly and calmly for the person using it?"
 created_date: 2026-11-09
 updated_date: 2026-11-25
 last_validated: 2026-11-15

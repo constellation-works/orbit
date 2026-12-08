@@ -109,3 +109,13 @@ R1 already puts regression tests at the production entry point. R23 extends the 
 - **Sole guards.** Several tests were the only guard of a security or incident invariant. Examples are symlink-escape refusal in destructive cleanup, and redaction across chunk boundaries.
 - **Hidden dependencies.** Some kept tests depend on support code that looks dead: `#[cfg(test)]` seams in production code, and an `#[ignore]`d test that a kept test re-execs as a crashing child (`orbit-common` `fs/io/tests/lock.rs`: `sigkilled_holder_releases_lock` re-execs `crash_holder_child`). Deleting it silently breaks the kept test.
 
+**R26.** ORB-31416 could show which query path did the work and test against repeated reads; ORB-31442 achieved doctor-output parity without producing timing samples. Those are different useful outcomes. Moved from STD-15 §R3 (retired into STD-04@3).
+
+**R27.** ORB-31171's historical fixture could not run the prescribed comparison, and a present-day parity result on ORB-31442 established neither the historical cause nor a p95 improvement. Moved from STD-15 §R4 (retired into STD-04@3).
+
+**R28.** ORB-31442 recorded 712,197 files and two coexisting 43 GiB trees; even a one-round, one-sample comparison called for an initial restore and five resets. ORB-31416 recorded a separate 40 GB fixture. Moved from STD-15 §R6 (retired into STD-04@3).
+
+**R29.** Four optimization tasks (ORB-31419, ORB-31417, ORB-31171, ORB-31173) reached backlog before their solutions were certified and were archived on 2026-12-05; the owner directed that solutions be design-certified before execution and measurement. Moved from the worker half of STD-15 §R2 (retired into STD-04@3); the owner-facing certification requirement lives in .claude/skills/orchestration-session/SKILL.md#performance-work (ORB-33292).
+
+**R30.** ORB-31416 ran 5 h 11 min overall; one timed restore alone took 69 min 6 s. ORB-31442 ran 3 h 20 min and ended before it produced samples. Per-command limits did not bound worker occupancy. Moved from the worker half of STD-15 §R5 (retired into STD-04@3); the owner-facing budget setup lives in .claude/skills/orchestration-session/SKILL.md#performance-work (ORB-33292).
+

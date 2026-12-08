@@ -90,6 +90,14 @@ origin = "direction"
 refs = ["ORB-29058", "standard-29"]
 check = "review"
 
+[R16]
+state = "live"
+cluster = "Decisions"
+added = { version = 6, date = "2026-12-08" }
+origin = "direction"
+refs = ["ORB-33222"]
+check = "review"
+
 [R12]
 state = "live"
 cluster = "Tasks and progress"

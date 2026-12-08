@@ -31,3 +31,8 @@ Each gate below is real and can be adopted. "Orbit:" says whether Orbit enforces
 | R20 | review-only. Where the store supports it, an idempotency key makes a repeated write safe. |
 | R21 | review-only. Destructive commands default to a dry run and require `--confirm` (STD-01 §R5). |
 | R22 | review-only. Orbit mounts `.git` read-only in managed runs, which prevents ref-level interference such as a shared stash. |
+| R26 | review-only |
+| R27 | review-only |
+| R28 | review-only |
+| R29 | review-only |
+| R30 | review-only |

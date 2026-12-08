@@ -11,3 +11,4 @@ Version history of [STD-06](STD-06.md). Adopting repos pin the `version:` in its
 - v5 (2026-11-28): Replace the scope track with a common feature scaffold and migrate scope documents (scribe standard-31, scribe standard-32). Adopters' scope templates, board generators and conventions text retire with the track.
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
 - **Editorial (2026-11-29, version unchanged):** lines that named the owner by name now say "the owner", so the canon names no person now that it is vendored into public repositories (canon design §14 step 8; chief, g-9, under canon-wording, ORB-30750).
+- v6 (2026-12-08): R16 (each `4_decisions.md` entry names, on a `**Principles:**` line, the canon principles that decided it and any it traded off, as `CP-n`; binds new and changed entries; review-only) (ORB-33222)

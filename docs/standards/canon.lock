@@ -1,58 +1,88 @@
 # Written by canon sync; do not edit.
-format = 1
+format = 2
 tool = "canon 0.1.0"
 
 [canon]
 url = "https://github.com/constellation-works/constellation.git"
 name = "constellation"
-commit = "b51efc4480436d769caf580f26f730c4bfdaa8b8"
+commit = "6116894bbeebf036a208728562c2869c5f355968"
+
+[principles]
+version = 1
+tree = "cd44563cad5958737c677846ecf7e5ee894b8e5c"
+
+[forward]
+"STD-10 §R1" = { successors = ["STD-11 §R20"], relocated = [] }
+"STD-10 §R10" = { successors = ["STD-11 §R16", "STD-11 §R25"], relocated = [] }
+"STD-10 §R11" = { successors = ["STD-11 §R18"], relocated = [] }
+"STD-10 §R12" = { successors = ["STD-11 §R18"], relocated = [] }
+"STD-10 §R13" = { successors = ["STD-11 §R17"], relocated = [] }
+"STD-10 §R2" = { successors = ["STD-11 §R21"], relocated = [] }
+"STD-10 §R3" = { successors = ["STD-11 §R22", "STD-11 §R7"], relocated = [] }
+"STD-10 §R4" = { successors = ["STD-11 §R14"], relocated = [] }
+"STD-10 §R5" = { successors = ["STD-11 §R7"], relocated = [] }
+"STD-10 §R6" = { successors = ["STD-11 §R7"], relocated = [] }
+"STD-10 §R7" = { successors = ["STD-11 §R23"], relocated = [] }
+"STD-10 §R8" = { successors = ["STD-11 §R11", "STD-11 §R23"], relocated = [] }
+"STD-10 §R9" = { successors = ["STD-11 §R24"], relocated = [] }
+"STD-13 §R1" = { successors = ["STD-09 §R28"], relocated = [] }
+"STD-13 §R2" = { successors = ["STD-09 §R29"], relocated = [] }
+"STD-13 §R3" = { successors = ["STD-09 §R30"], relocated = [] }
+"STD-14 §R1" = { successors = ["STD-03 §R33"], relocated = [] }
+"STD-14 §R2" = { successors = ["STD-03 §R34"], relocated = [] }
+"STD-15 §R1" = { successors = [], relocated = ["docs/standards/task-pilot.md#classify-performance-tasks — classify performance tasks before admitting them"] }
+"STD-15 §R2" = { successors = ["STD-04 §R29"], relocated = [".claude/skills/orchestration-session/SKILL.md#performance-work — owner-side design certification before optimization or harness work"] }
+"STD-15 §R3" = { successors = ["STD-04 §R26"], relocated = [] }
+"STD-15 §R4" = { successors = ["STD-04 §R27"], relocated = [] }
+"STD-15 §R5" = { successors = ["STD-04 §R30"], relocated = [".claude/skills/orchestration-session/SKILL.md#performance-work — owner-side measurement worker budgets and overrun decisions"] }
+"STD-15 §R6" = { successors = ["STD-04 §R28"], relocated = [] }
 
 [[standard]]
 id = "STD-01"
 version = 6
-tree = "3f55d44b60ff06fe53b2738d642e4de7ad2b1097"
+tree = "c533d6a2ff6fcace23a4bf88ac8214bd178d94f9"
 
 [[standard]]
 id = "STD-02"
-version = 11
-tree = "10256738e795ab0e36072ec680b963722f06138f"
+version = 14
+tree = "389bc99412ac7510875245bc3fab807a3aa7ac52"
 
 [[standard]]
 id = "STD-03"
-version = 2
-tree = "6410e5b72811c1742cae07e759caac5e5815203f"
+version = 3
+tree = "0a7122b48d3a532d56279d6f5486e7a2c274ccb8"
 
 [[standard]]
 id = "STD-04"
-version = 2
-tree = "34d7087d771974671bd1a78e45463e82e3ced4fd"
+version = 3
+tree = "ec43073a39baecae9c032ea85fb83415c0dd4875"
 
 [[standard]]
 id = "STD-05"
 version = 1
-tree = "691d0939cccdcae61703950d9fb16f1b7fdc6373"
+tree = "17c6422466bcc626d0064f5f130a323fcb5b4529"
 
 [[standard]]
 id = "STD-06"
-version = 5
-tree = "4605f994230e22f3b1f2650cab6e11b32450b4b2"
+version = 6
+tree = "ccaf129a6543f842ed45a08fa901a0eef216526f"
 
 [[standard]]
 id = "STD-07"
 version = 20
-tree = "154cc0bc3f088d995df3a04a43295f210233994b"
+tree = "77b5e91f365e885ae1a74e6c0371aa51c62c593b"
 
 [[standard]]
 id = "STD-08"
 version = 4
-tree = "b0574ffcbef215b2e5586223f77e4cce9f967477"
+tree = "9e9f0f683c905fb19c69b840423ec0ea8d5d1d3d"
 
 [[standard]]
 id = "STD-11"
 version = 6
-tree = "60e087ecdde7c8670ae2a96861b0941db6d04b7a"
+tree = "8f5ab179a711e9770f47d2f1b4359b98732c308e"
 
 [[standard]]
 id = "STD-12"
-version = 7
-tree = "d55053bd2b384fc920c050c76407105c5eb3cfdc"
+version = 9
+tree = "c276508136fee43704077c623ddcdab97fbde852"

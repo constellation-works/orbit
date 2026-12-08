@@ -6,7 +6,7 @@ Paths are relative to the constellation root. Live `orbit` invocations were chec
 
 - R1 — `codebases/orbit/crates/orbit-cli/src/command/mod.rs#Commands`, and live `orbit task --help` (noun `task`, verbs grouped under `Tasks:`/`Health:`/`Bundles:`).
 - R2 — `codebases/orbit/docs/design/terminal-interface/references/detail-commands.md#Covered` (each `<noun> list` paired with `<noun> show`).
-- R3 — `codebases/orbit/crates/orbit-cli/src/command/task/flow.rs` line 77 (`#[arg(long = "tag", action = ArgAction::Append, value_delimiter = ',')]`).
+- R3 — `codebases/orbit/crates/orbit-cli/src/command/operation/args.rs#arg_for` (`ParamType::StringList` uses `ArgAction::Append` with a value delimiter)
 - R4 — `codebases/orbit/crates/orbit-cli/src/command/mod.rs#Cli` (`--root`, `--workspace` with `global = true`), `codebases/orbit/crates/orbit-cli/src/entry/output_args.rs#format_arg`, and `codebases/orbit/crates/orbit-cli/tests/output/output_goldens.rs#global_format_controls_tool_run_output`.
 - R26 — `codebases/orbit/crates/orbit-cli/src/command/workspace/remove.rs#WorkspaceRemoveArgs` and `…/command/workspace/teardown.rs` (`#[arg(value_name = "WORKSPACE", id = "workspace_selector")]`), with the behaviour regression `codebases/orbit/crates/orbit-cli/tests/workspace/workspace_selector.rs#workspace_remove_deregisters_deleted_checkout_by_name_id_and_path`.
 - R5 — `codebases/orbit/crates/orbit-cli/src/command/confirmation.rs#require_confirmation`, and `codebases/orbit/docs/design-patterns/command.md#Destructive CLI confirmation`.

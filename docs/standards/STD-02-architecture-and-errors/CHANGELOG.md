@@ -1,7 +1,10 @@
-# Changelog — STD-02 Rust architecture and errors
+# Changelog — STD-02 Architecture and errors
 
 Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its frontmatter as `STD-02@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **14** (2026-12-08): New rule, a MUST: one command chokepoint, in a runtime unit below composition that is generic over the program's state; each application unit implements the app contract once and its entry point forwards to the chokepoint; a kit project uses `cw_app::App` and `cw_app::exec`; a chokepoint step joins the dependency-direction check (scribe standard-42, ORB-32340)
+- **13** (2026-12-08): New rule, a MUST: a `schema/` module holds only schema; `schema/mod.rs` is the ordered step list and defines no function, struct or enum; opening, ledger, compatibility and feature-ledger code lives in the driver beside it. Gate: a grep on `schema/mod.rs` (scribe standard-43).
+- **12** (2026-12-08): Format-2 structural conversion and directory rename (canon structure step 7): renamed the directory from its Rust-specific slug to `STD-02-architecture-and-errors`, retitled to "Architecture and errors", split the 29 Rust-only rules (`R1`–`R9`, `R11`–`R15`, `R17`–`R23`, `R35`, `R37`–`R38`, `R48`–`R52`) into the `rust/` subgroup (`rust/rules.md`, `binds.globs = ["**/*.rs"]`), kept the 23 common rules (`R10`, `R16`, `R24`–`R34`, `R36`, `R39`–`R47`) in `STD-02.md` and widened common `binds.globs` to `["**/*.rs", "**/*.py", "**/*.ts", "**/*.tsx", "**/*.sh"]`. No rule number, rule text, or `rules.toml` `changed` stamp was modified (ORB-33296).
 - **Editorial (2026-12-06, version unchanged):** R16 now cites the persisted `PolicyTimestamp` wrapper and preserves the no-current-time default. (ORB-33005).
 - **Editorial (2026-12-03, version unchanged):** exemplar pointers into Orbit repointed to the paths and symbols that resolve at Orbit `agent-main` after its architecture restructure. No rule changed (ORB-29404).
 - **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
