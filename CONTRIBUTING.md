@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Contributor guide: setup, change workflow, required checks, review process and agent use"
-last_validated: 2026-10-27
+last_validated: 2026-12-07
 ---
 
 # Contributing to Orbit
@@ -57,13 +57,13 @@ Tests that mutate Orbit state, spawn pipeline runs, or depend on the sandbox hav
 The existing public target `cargo test -p orbit-cli --test output help_goldens::`
 discovers `*.cases.json` files recursively under
 `crates/orbit-cli/tests/help_goldens/`. Each command family owns its sidecar
-(for example, `lease.cases.json`); a new family adds its own file without editing
+(for example, `doctor.cases.json`); a new family adds its own file without editing
 the Rust harness or a shared registration list. Each file is a nonempty JSON
 array of explicit argv and golden paths relative to that fixture directory:
 
 ```json
 [
-  {"argv": ["lease", "token", "create"], "golden": "lease/token-create.txt"}
+  {"argv": ["doctor", "admission-receipts"], "golden": "doctor/admission-receipts.txt"}
 ]
 ```
 

@@ -70,6 +70,14 @@ fi
 if [ "${ORBIT_TEST_FAIL_HOST_PREP:-0}" = 1 ] && [ "${1:-}" = init ]; then
   exit 1
 fi
+if [ -n "${ORBIT_TEST_CLOCK_STARTED:-}" ] && [ "${1:-}" = clock ] && [ "${2:-}" = repair ]; then
+  printf '%s\n' started > "$ORBIT_TEST_CLOCK_STARTED"
+  waited=0
+  while [ ! -e "$ORBIT_TEST_CLOCK_RELEASE" ] && [ "$waited" -lt 200 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
+  done
+fi
 printf '%s\n' "orbit test 0.0.0"
 BIN
   chmod 755 "$dir/orbit"
@@ -190,6 +198,70 @@ expect_shell_failure() {
   if ! grep -q "$expected_error" "$log_file"; then
     echo "FAIL: shell installer rejected $label for an unexpected reason" >&2
     cat "$log_file" >&2
+    exit 1
+  fi
+}
+
+# Deliver a signal while the installed binary is in best-effort `clock repair`.
+# The installer must stop with the signal's status and must not run on to the
+# PATH advice, and its EXIT cleanup must still remove its temporary directory.
+expect_shell_signal_exit() {
+  local release_dir="$1"
+  local signal="$2"
+  local expected_status="$3"
+  local label="signal-$signal"
+  local install_dir="$TMP_ROOT/install-$label"
+  local clock_started="$TMP_ROOT/clock-started-$label"
+  local clock_release="$TMP_ROOT/clock-release-$label"
+  local tmp_dir="$TMP_ROOT/tmp-$label"
+  local log_file="$TMP_ROOT/$label.log"
+  local pid status=0 polls=0
+
+  mkdir -p "$tmp_dir"
+  # Job control gives the background installer default signal dispositions. A
+  # plain background job inherits SIGINT as ignored, and no trap can replace it.
+  set -m
+  env ORBIT_INSTALL_BASE_URL="file://$release_dir" \
+    ORBIT_INSTALL_DIR="$install_dir" \
+    ORBIT_RELEASE_TRUSTED_KEYS_FILE="$TRUSTED_KEYS_FILE" \
+    ORBIT_RELEASE_TRUSTED_KEYS_FILE_ACKNOWLEDGE_TRUST_CHANGE=1 \
+    ORBIT_TEST_CLOCK_STARTED="$clock_started" \
+    ORBIT_TEST_CLOCK_RELEASE="$clock_release" \
+    TMPDIR="$tmp_dir" \
+    sh "$ROOT/install.sh" > "$log_file" 2>&1 &
+  pid=$!
+  set +m
+
+  while [ ! -e "$clock_started" ]; do
+    polls=$((polls + 1))
+    if [ "$polls" -gt 200 ]; then
+      kill "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      echo "FAIL: shell installer never reached clock repair for SIG$signal" >&2
+      cat "$log_file" >&2
+      exit 1
+    fi
+    sleep 0.05
+  done
+
+  kill "-$signal" "$pid"
+  # Releasing the repair only after the signal is queued makes delivery land
+  # inside the still-running command substitution, not after it returns.
+  : > "$clock_release"
+  wait "$pid" || status=$?
+
+  if [ "$status" -ne "$expected_status" ]; then
+    echo "FAIL: shell installer exited $status after SIG$signal, expected $expected_status" >&2
+    cat "$log_file" >&2
+    exit 1
+  fi
+  if grep -q 'Add Orbit to your PATH' "$log_file"; then
+    echo "FAIL: shell installer continued after SIG$signal" >&2
+    cat "$log_file" >&2
+    exit 1
+  fi
+  if compgen -G "$tmp_dir/orbit-install.*" > /dev/null; then
+    echo "FAIL: shell installer left its temporary directory after SIG$signal" >&2
     exit 1
   fi
 }
@@ -358,6 +430,10 @@ expect_shell_failure "$revoked_key_release" "revoked-key" 'revoked release signi
 expect_shell_failure "$untrusted_key_release" "untrusted-key" 'no trusted release signing key matched'
 expect_shell_failure "$symlink_release" "symlink-member" 'release archive member is a symlink'
 expect_shell_failure "$traversal_release" "traversal-member" 'unsafe release archive member'
+
+expect_shell_signal_exit "$good_release" HUP 129
+expect_shell_signal_exit "$good_release" INT 130
+expect_shell_signal_exit "$good_release" TERM 143
 
 # Use the same malformed dates for both installers and both optional fields.
 malformed_dates=('next-month' '2026-1-01' '2026-01-1' '26-01-01'
