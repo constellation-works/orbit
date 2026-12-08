@@ -73,14 +73,16 @@ the routine's `trigger.state` overrides either key for that routine (routine
 value, then workspace config, then default). Changing material or the resolved
 policy queues no new pilot for an assessed task.
 
-For example, after choosing a policy, set and inspect the workspace values:
+For example, after choosing a policy, set and inspect the workspace values.
+Replace `<workspace>` with the registered workspace name; `orbit routine list`
+shows the exact seeded routine name:
 
 ```bash
 orbit config set workflow.task_pilot_freshness.source_sensitivity context_files
 orbit config get workflow.task_pilot_freshness.source_sensitivity
 orbit config get workflow.task_pilot_freshness.material_fields
 orbit config show --all                    # effective config and provenance
-orbit routine show task_pilot              # inspect routine overrides
+orbit routine show 'task-pilot-<workspace>'  # inspect routine overrides
 orbit run readiness <id> --json             # inspect task holds
 ```
 

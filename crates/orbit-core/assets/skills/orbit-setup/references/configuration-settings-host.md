@@ -4,7 +4,6 @@
 
 | Key | Purpose |
 |---|---|
-
 | `workflow.distributed_completion` | Owner authority for accepted distributed-drain handoffs: `review` (default; each waits for operator approval) or `done` (acceptance authorizes owner landing). Owner configuration only; landing rechecks it. See [Distributed-drain completion policy](configuration-completion.md#distributed-drain-completion-policy). |
 | `tasks.id_start` | Floor for this machine's task-id allocator; forward-only. → [multi-host.md](multi-host.md) |
 | `execution.env.pass` | Environment variable names allow-listed into agent subprocesses. |

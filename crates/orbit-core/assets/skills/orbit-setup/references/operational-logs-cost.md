@@ -47,7 +47,7 @@ orbit config show
 Profiles summarize per-delivery CPU and memory on this host by workspace, work
 class and complexity (`auto-task:<template>` profiles omit complexity). Each key
 has a union window across crew models and one per crew model, each over its last
-`profile_window` completed deliveries regardless of age or Orbit version.
+50 completed deliveries regardless of age or Orbit version.
 Resumed or retried deliveries are excluded.
 
 Sparse keys fall back to broader profiles; check sample counts and spread first.
