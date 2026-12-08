@@ -39,14 +39,16 @@ on its own mandate using `gate: "consensus_decision"` and the configured
 tags. A seated cycle may answer its addressed peer requests. See
 [Resident consensus requests](tool-surface-decisions.md#resident-consensus-requests).
 
-Use a separate human-crew task for an ordinary operator escalation. Leave
+Use a separate human-crew task for an ordinary operator escalation outside
+consensus policy, including a security choice on a machine-owned repair. Leave
 a machine-owned repair on its assigned crew. Raising an ordinary operator
 request on that repair is refused.
 
 A warning posted afterwards, with no returned id, is
 not an open decision: do not store it in `requests[]`, do not cite it as
 decision evidence, and do not set outcome `waiting` for it. The next wake
-uses the route below. It does not repeat the refused repair as the target,
+uses the route below, or records a named capability failure. It does not repeat
+the refused repair as the target,
 and it does not keep waking as if the warning were pending.
 
 To escalate, in this order:
@@ -65,7 +67,8 @@ To escalate, in this order:
      carry that same entry on this cycle's one checkpoint. One retry of that raise per
      wake. An answer frees a slot. Until then the same question still dedupes,
      and a new question stays refused.
-3. Otherwise file one human-crew task related to the assignment. Discover the
+3. Otherwise file one human-crew task related to the assignment with
+   `orbit.task.add`. Discover the
    crew with `orbit config show` (a human crew has provider `human`) and
    confirm with `orbit config get crews.<name>.kind`, which answers `human`.
    Use the only human crew, or the crew the mandate names when more than one

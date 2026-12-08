@@ -962,55 +962,74 @@ fn resident_cycle_open_request_cap_retry_uses_checkpoint_actions() {
 #[test]
 fn resident_cycle_activity_names_the_final_recovery_triage_case_that_permits_recovery() {
     let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    // Wrapped YAML lines read as one sentence, so match on joined words.
+    let reference =
+        include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md");
+    // Wrapped lines read as one sentence, so match on joined words.
     let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(
-        prompt.contains("`block_triage` request that final recovery raised"),
-        "resident_cycle.yaml must name the gate and raiser that permit recovery"
-    );
-    assert!(
-        prompt.contains("its risk tier and every answer's risk tier are `routine` or `reversible`"),
-        "resident_cycle.yaml must bound the permitted request and its answers by risk tier"
-    );
-    assert!(
-        prompt.contains("no answer archives, rejects or lands the task"),
-        "resident_cycle.yaml must exclude answers that archive, reject or land"
-    );
-    assert!(
-        prompt.contains("Such a request permits `resume_delivery`"),
-        "resident_cycle.yaml must state that the permitted request allows resume_delivery"
-    );
-    assert!(
-        prompt.contains(
-            "the ban on answering, reversing or setting `auto` on a decision still holds"
-        ),
-        "resident_cycle.yaml must keep the ban on answering the permitted decision"
-    );
-    assert!(
-        prompt.contains("never answer, reverse, or set `auto` on a decision"),
-        "resident_cycle.yaml must keep the hard rule against answering decisions"
-    );
+    let reference = reference.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The instruction gates recovery on the reference section that holds the
+    // one copy of the exception, and keeps the two bans itself.
+    for needle in [
+        "as its Delivery recovery section says",
+        "An open decision on the task stops recovery.",
+        "final-recovery `block_triage` request that section qualifies",
+        "the ban on answering, reversing or setting `auto` on a decision still holds",
+        "never answer, reverse, or set `auto` on a decision",
+    ] {
+        assert!(
+            prompt.contains(needle),
+            "resident_cycle.yaml must gate recovery past an open decision: {needle}"
+        );
+    }
+    for needle in [
+        "### Delivery recovery",
+        "`block_triage` request that final recovery raised",
+        "its risk tier and every answer's risk tier are `routine` or `reversible`",
+        "no answer archives, rejects or lands the task",
+        "Such a request permits `resume_delivery`",
+        "Recovery does not answer that request.",
+        "do not call recovery past it",
+    ] {
+        assert!(
+            reference.contains(needle),
+            "resident-cycle-authority.md must name the request that permits recovery: {needle}"
+        );
+    }
 }
 
 #[test]
 fn resident_cycle_activity_distinguishes_quota_held_continuation_from_source_repair() {
     let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
-    // Wrapped YAML lines read as one sentence, so match on joined words.
+    let reference =
+        include_str!("../../../assets/skills/orbit/references/resident-cycle-authority.md");
+    // Wrapped lines read as one sentence, so match on joined words.
     let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
+    let reference = reference.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The instruction names the route and its two limits; the reference
+    // section it gates on holds the conditions.
     for needle in [
-        "Quota-held continuation. A task already in `review`",
-        "stopped held on a GitHub core quota is not a source repair",
-        "call the same `resume_delivery` with the exact held `run_id`",
-        "once the quota has verifiably reset and the original account has fresh capacity",
-        "with the reviewed publication unchanged and ends the completion at `done`",
-        "the cycle makes no `land` call",
-        "with no open decision on the task, not even a `block_triage` request",
-        "The one-attempt-per-cycle limit applies, and the source-repair exception above does not extend to this route.",
-        "The handoff remains at review.",
+        "a `review` task whose run stopped held on a GitHub core quota",
+        "one attempt per cycle",
+        "for a source repair and never for a quota-held continuation",
+        "A quota-held continuation ends at `done`: the cycle makes no `land` call.",
     ] {
         assert!(
             prompt.contains(needle),
-            "resident_cycle.yaml must keep the quota-held continuation and source-repair guidance: {needle}"
+            "resident_cycle.yaml must keep the quota-held continuation limits: {needle}"
+        );
+    }
+    for needle in [
+        "needs no source repair",
+        "the exact held `run_id`",
+        "once the quota has verifiably reset and the original account has fresh capacity",
+        "with the reviewed publication unchanged and completes it at `done`; no `land` call follows",
+        "with no open decision, including a `block_triage` request",
+        "The once-per-cycle limit covers this route too.",
+        "The handoff remains at review.",
+    ] {
+        assert!(
+            reference.contains(needle),
+            "resident-cycle-authority.md must keep the quota-held continuation and source-repair guidance: {needle}"
         );
     }
 }

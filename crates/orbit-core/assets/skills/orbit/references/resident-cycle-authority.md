@@ -3,6 +3,10 @@
 ## Contents
 
 - [3. Act within authority](#3-act-within-authority)
+  - [Delivery recovery](#delivery-recovery)
+  - [Claim recovery](#claim-recovery)
+  - [Landing](#landing)
+  - [Jobs, auto-tasks and config](#jobs-auto-tasks-and-config)
 
 Step 3 of the resident cycle. Checking and recovering come first, in [resident-cycle-act.md](resident-cycle-act.md).
 
@@ -28,9 +32,9 @@ friction between workspaces stays with the operator and the curation pass.
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; read the mandate's own workspace's claims with `orbit.drain.claims` and recover an abandoned claim with `orbit.task.recover` action `recover_claim` (see below) |
 | `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
-| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job with `orbit.pipeline.invoke`, or cancel a run with `orbit.pipeline.cancel` (`run_id` and `confirm: true`). Resident cycle and drain jobs are reserved. The shipped policy holds `store_gc_pipeline` for approval. |
-| `config` | In a covered workspace on this host, set one configuration key in that workspace's `config.toml` with `orbit.config.set` (`key` as a plain dotted string; `value` and `old_value` each as JSON text; `old_value` is `null` when the key is unset). `old_value` is a binding: a call whose key changed is refused as `consensus_lapsed`, and a held approval lapses the same way. Keys under `consensus`, `resident.seats`, `resident.default_rights`, `resident.keeper` and credentials are refused as `resident_config_floor`. The shipped policy holds every call for leader approval. |
-| `auto_task` | In a covered workspace on this host, add or update auto-task definitions with `orbit.auto_task.add` or `orbit.auto_task.update` when the cycle activity tool policy admits them; both default to leader approval. This does not mint a task immediately. |
+| `jobs` | In a covered workspace on this host, invoke a directly runnable catalog job or cancel a run; see [Jobs, auto-tasks and config](#jobs-auto-tasks-and-config) |
+| `config` | In a covered workspace on this host, set one configuration key in that workspace's `config.toml`; see the same section |
+| `auto_task` | In a covered workspace on this host, add or update auto-task definitions; see the same section |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
 A brief entry addressed to your seat with a `term` is a leader request. Open the relevant records and call `orbit.decision.answer` with its `id`, `answer` (`approve` or `decline`), `term`, and `checked` as an array of `{id, confirmed}` records. In shadow the verdict leaves settlement to the operator. A requester can send a peer decline to the operator with `answer: "appeal"`.
@@ -44,7 +48,7 @@ cycle's grant in a task comment when it approves the proposal.
 `delivery_stale_base`) and `host_unhealthy` for the covered workspaces while the cycle's grant is
 live; any other workspace still reports them as `capability` degraded.
 
-`orbit.workflow` action `auto` with `mode: "status"` reads drain readiness for the covered workspaces while the cycle is live, with or without any granted right, and refuses any other workspace as `resident_scope_refused`. Every status read names its `workspace`, including a read of the cycle's own (home) workspace. Both are reads only: they grant no write, and drain controls (`start`, `stop`, `resize`) stay operator-only.
+The cycle's instruction gives the drain status read (`orbit.workflow` action `auto` with `mode: "status"`) and its limits. A workspace outside the grant is refused as `resident_scope_refused`. Both are reads only: they grant no write.
 
 Core enforces the grant on every call, not the prompt: a write without this
 cycle's live grant, outside the covered workspaces, or without its right is
@@ -108,21 +112,28 @@ returns `already_up_to_date` as a no-op. A refreshed head needs no new review
 when only conflict-free base refresh merges follow the reviewed head, while
 `land` still requires the required checks to pass on the new head.
 
+### Delivery recovery
+
 To continue a blocked delivery with source changes, call `orbit.task.recover`
 action `resume_delivery` with `id`, `run_id`, `workspace` and `diagnosis`. Use
 the stopped failed or held run that preserved the published candidate. A task
 still in `review` qualifies only when that run's pull request conflicts with its
-base on the published head; the leaf gets the conflict to reconcile.
+base on the published head; the leaf gets the conflict to reconcile. A review
+task whose pull request does not conflict, or whose head moved, is refused.
 
-Describe the failure and the work still needed. Recovery requires before-PR or
+In `diagnosis`, give the observed failure and the task work still needed.
+Recovery requires before-PR or
 before-landing review policy. The leaf continues the candidate on the current
 base and makes all source changes it needs (the cycle itself makes none). It
 submits the candidate to the normal PR pipeline with review as the completion
 target and stops at review.
 
 Fresh validation and review run where their normal gates apply; light-delivery
-exemptions may make either gate not applicable. Landing remains a separate
-`merge` action.
+exemptions may make either gate not applicable. The handoff remains at review.
+
+Record the returned action key and watch the leaf through that handoff. Landing
+remains a separate `merge` action: use `land` only when required checks pass on
+the repaired head and any applicable review gate is satisfied.
 
 A task already in `review` whose delivery run is held on a GitHub core quota
 needs no source repair. Call the same `resume_delivery` with `id`, the exact
@@ -135,21 +146,28 @@ It requires an ordinary (non-security) task with no open decision, including a
 `block_triage` request, so the source-repair decision exception does not apply.
 Orbit refuses it while the quota stays exhausted or cannot be verified, after
 the run's checkpoints changed, or when the run already has a resumed run. Record
-a refusal as `refused`. The once-per-cycle limit covers this route too.
+a refusal as `refused` and do not retry it another way. The once-per-cycle
+limit covers this route too.
 
 A cycle can attempt delivery recovery once. A task can reserve one resident
 recovery per rolling 24 hours across mandates. The leaf shares a 120-minute
 deadline across its agent activities.
 
-An open decision permits source recovery only when it is a block-triage request
-raised by final recovery, has at least one answer, requires no human action, and
-both the request and every answer have routine or reversible risk. No answer may
-have an archive, reject or land action, even if its risk is reversible. Record a
-refusal and its decision reference for the operator.
+An open decision on the task stops source recovery, except a `block_triage`
+request that final recovery raised when it has at least one answer and no human
+action, its risk tier and every answer's risk tier are `routine` or
+`reversible`, and no answer archives, rejects or lands the task, even if that
+answer's risk is reversible. Such a request permits `resume_delivery`.
+
+Recovery does not answer that request. Any other open decision is the
+operator's: do not call recovery past it. Record a refusal and its decision
+reference for the operator.
 
 Decision answers remain operator authority, except that a resident holding
 `answer_triage` may answer this qualifying final-recovery request with its
 recommended answer.
+
+### Claim recovery
 
 To free a task whose drain claim was abandoned (an attention `claim_stale`
 item), read `orbit.drain.claims` for the mandate's own workspace, then call
@@ -166,6 +184,8 @@ Anything else is refused as `resident_claim_live` or
 `resident_claim_recovery_refused` and stays with the operator: record it as
 `refused` and leave the claim alone.
 
+### Landing
+
 To land, call `orbit.workflow` action `land` with the mandate's own workspace and the
 `task_id` of a task in `review`. It
 merges the task's delivery pull request under the forge's branch protection and
@@ -180,3 +200,31 @@ update answers `resident_done_pr_open`.
 Tasks you file stay `proposed` unless you hold `promote`. Name every task you
 file or dispatch in the checkpoint's `actions[]`, so later cycles
 can find it again.
+
+### Jobs, auto-tasks and config
+
+These rights reach any covered workspace on this host. Name the covered
+workspace when it differs from your own.
+
+- `jobs`: call `orbit.pipeline.invoke` with `job_name` and `input`, or use
+  `default_input: true` with `workspace` to use the catalog defaults. To cancel
+  a run, call `orbit.pipeline.cancel` with `run_id` and `confirm: true`.
+  Resident cycle and drain jobs are reserved. Invocation of `store_gc_pipeline`
+  ships on the leader approval list.
+- `auto_task`: call `orbit.auto_task` with action `add` or `update`, when the
+  cycle activity tool policy admits them. Both ship on the leader approval
+  list. Neither mints a task immediately.
+- `config`: call `orbit.config.set` with `key` as a plain dotted string, and
+  `value` and `old_value` each as JSON text such as `"main"` or `true`
+  (`old_value` is `null` when the key is unset). Every call ships on the leader
+  approval list.
+  - `old_value` is a binding: read the key first. A call whose key changed is
+    refused as `consensus_lapsed`, and a held approval lapses the same way.
+  - The write goes to the covered workspace's own `config.toml`.
+  - A resident never sets keys under `consensus`, `resident.seats`,
+    `resident.default_rights`, `resident.keeper` or credentials. They are
+    refused as `resident_config_floor`.
+
+For a held call, provide `consensus.reason`, `consensus.evidence` and
+`consensus.undo` so the broker can open the request. Record its ID and wait for
+approval.
