@@ -440,10 +440,16 @@ Where the implementation makes a decision above more precise:
   runtime, including credential locations configured beneath `/usr`.
 
 - **Live build validation.** The install-boundary fixtures run on Linux and macOS when
-  the build sandbox is available. On Linux a denied probe makes each test return after
-  printing `DEFERRED: agent lane sandbox cannot nest Bubblewrap: <test>: <reason>`, which
-  the isolated-child launcher repeats past output capture. Set
-  `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` to fail on that denial instead; the hosted
+  the build sandbox is available. On Linux only a nested namespace refusal reported by
+  the failed capability probe (`Bubblewrap capability probe failed: ` plus a recognized
+  namespace refusal) makes each test return after printing
+  `DEFERRED: agent lane sandbox cannot nest Bubblewrap: <test>: <reason>`, which
+  the isolated-child launcher repeats past output capture — and only while
+  `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX` is unset. Any other unavailable prerequisite
+  (a missing or unsuitable Bubblewrap, a probe that could not execute, or any other
+  probe failure) fails the test with `plugin build sandbox is unavailable
+  (<test>): <reason>`, as does every unavailable probe when
+  `ORBIT_REQUIRE_PLUGIN_BUILD_SANDBOX=1` is set; the hosted
   `Linux plugin build sandbox gate` in `ci.yml` sets it and also rejects any `SKIP:` or
   `DEFERRED:` line.
 
