@@ -323,7 +323,7 @@ export function appendRecoveryControls(actions, task, detail, context, mutable) 
     const settle = el("button", {
       class: "action settle-merged",
       text: "Settle merged PR",
-      "aria-description": disabledDescription || "Settle this task as done from its delivery pull request if that pull request already merged outside the pipeline into its target branch; if it has not merged, nothing changes",
+      "aria-description": disabledDescription || "Settle this task as done from its delivery pull request if that pull request already merged outside the pipeline into its target branch; if it has not merged, nothing changes. A merged delivery can still be refused, for example when its newest handoff report lists unmet criteria; the refusal reason appears beneath this task's actions",
     });
     settle.disabled = !mutable;
     settle.addEventListener("click", (e) => { e.stopPropagation(); runRecovery(task, detail, settle, context, "settle"); });
@@ -351,7 +351,7 @@ async function runRecovery(task, detail, btnNode, context, kind) {
   let successText;
   if (kind === "settle") {
     if (typeof window.confirm !== "function" || !window.confirm(
-      `Settle merged PR for ${task.id}? If its delivery pull request already merged outside the pipeline into its target branch, the task moves to done with a landing note naming the pull request and merge commit. If it has not merged, nothing changes and the refusal is shown here.`,
+      `Settle merged PR for ${task.id}? If its delivery pull request already merged outside the pipeline into its target branch, the task moves to done with a landing note naming the pull request and merge commit, unless Orbit refuses it. A merged delivery can still be refused, for example when its newest handoff report lists unmet or partly met criteria or cannot be read; the refusal reason then appears beneath this task's actions. If the pull request has not merged, nothing changes.`,
     )) return;
     suffix = "/settle-merged";
     body = {};
