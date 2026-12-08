@@ -312,7 +312,7 @@ pub(crate) fn open_read_only_no_follow_with_path(path: &Path) -> io::Result<(Fil
     let path = validated_private_file_path(path)?;
     let mut options = OpenOptions::new();
     options.read(true);
-    apply_read_only_no_follow(&mut options);
+    apply_no_follow_flags(&mut options);
     let file = options.open(&path)?;
     Ok((file, path))
 }
@@ -378,23 +378,28 @@ fn apply_no_follow_final_component(options: &mut OpenOptions) {
     options.custom_flags(libc::O_NOFOLLOW);
 }
 
-#[cfg(unix)]
-fn apply_read_only_no_follow(options: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt;
-
-    options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+/// Configure an open to avoid following the final path component.
+///
+/// On Unix, also sets close-on-exec and nonblocking flags. On Windows, opens
+/// reparse points themselves; callers must inspect the opened file's type.
+/// On other platforms this function leaves the options unchanged.
+pub fn apply_no_follow_flags(options: &mut OpenOptions) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = options;
+    }
 }
-
-#[cfg(windows)]
-fn apply_read_only_no_follow(options: &mut OpenOptions) {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-}
-
-#[cfg(not(any(unix, windows)))]
-fn apply_read_only_no_follow(_options: &mut OpenOptions) {}
 
 #[cfg(not(unix))]
 fn apply_no_follow_final_component(_options: &mut OpenOptions) {}

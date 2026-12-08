@@ -164,14 +164,7 @@ pub fn read_waits(directory: &Path, timeout_ms: u64) -> BuildBudgetWaits {
         {
             continue;
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let Ok(file) = options.open(entry.path()) else {
+        let Ok(file) = crate::fs::io::open_read_only_no_follow(&entry.path()) else {
             continue;
         };
         if !file.metadata().is_ok_and(|meta| meta.is_file()) {
@@ -189,7 +182,8 @@ pub fn read_waits(directory: &Path, timeout_ms: u64) -> BuildBudgetWaits {
             // A killed wrapper releases this lock, freezing credit at its
             // heartbeat. For a live wait, credit up to the current instant,
             // including admission begun just before the original deadline.
-            if let Ok(lock) = options.open(entry.path().with_extension("lock"))
+            if let Ok(lock) =
+                crate::fs::io::open_read_only_no_follow(&entry.path().with_extension("lock"))
                 && lock.metadata().is_ok_and(|meta| meta.is_file())
                 && lock
                     .try_lock_exclusive()

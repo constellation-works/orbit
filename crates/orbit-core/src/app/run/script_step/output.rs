@@ -17,6 +17,7 @@
 //! run it resumes, and only while the producer record equals it and every
 //! file still hashes to its recorded digest.
 
+use orbit_common::fs::io::open_read_only_no_follow;
 use orbit_engine::activity_job::script_stdout_output;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
 use orbit_types::workflow::activity_job::{
@@ -349,7 +350,7 @@ fn copy_entry(
     let source_path = out_dir.join(&entry.name);
     let unreadable =
         |error: std::io::Error| unavailable(format!("read out/{}: {error}", entry.name));
-    let mut source = open_no_follow(&source_path).map_err(unreadable)?;
+    let mut source = open_read_only_no_follow(&source_path).map_err(unreadable)?;
     let metadata = source.metadata().map_err(unreadable)?;
     #[cfg(unix)]
     {
@@ -397,20 +398,6 @@ fn copy_entry(
     orbit_common::fs::io::sync_file(&target)
         .map_err(|error| unavailable(format!("sync out/{}: {error}", entry.name)))?;
     Ok((copied, orbit_types::identity::lower_hex(hasher.finalize())))
-}
-
-#[cfg(unix)]
-fn open_no_follow(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open_no_follow(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().read(true).open(path)
 }
 
 fn create_private_file(path: &Path) -> std::io::Result<File> {
@@ -528,7 +515,7 @@ fn verify_stored_set(dir: &Path, set: &ScriptOutputSet) -> Result<(), String> {
 }
 
 fn hash_stored_file(path: &Path) -> std::io::Result<(u64, String)> {
-    let mut file = open_no_follow(path)?;
+    let mut file = open_read_only_no_follow(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
@@ -573,7 +560,7 @@ pub(crate) fn read_verified_script_output(
         ));
     }
     let read = || -> std::io::Result<Vec<u8>> {
-        let file = open_no_follow(&expected)?;
+        let file = open_read_only_no_follow(&expected)?;
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other("not a regular file"));
         }

@@ -11,6 +11,7 @@
 //! [`SCRIPT_INPUT_TREE_DOMAIN`] over every entry's relative path, kind and
 //! content. The digest is taken at admission; the bind is made at spawn.
 
+use orbit_common::fs::io::open_read_only_no_follow;
 use orbit_engine::activity_job::render_script_args;
 use orbit_exec::{ScriptSandboxInput, script_input_conflict};
 use orbit_types::workflow::activity_job::{
@@ -19,7 +20,6 @@ use orbit_types::workflow::activity_job::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
-use std::fs::{File, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -179,7 +179,7 @@ fn hash_tree(root: &Path) -> Result<(u64, String), String> {
 }
 
 fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
-    let mut file = open_no_follow(path)?;
+    let mut file = open_read_only_no_follow(path)?;
     if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("not a regular file"));
     }
@@ -195,20 +195,4 @@ fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
         hasher.update(&buffer[..read]);
     }
     Ok((total, orbit_types::identity::lower_hex(hasher.finalize())))
-}
-
-/// Open without following a final symlink and without blocking on a FIFO
-/// swapped in after the listing.
-#[cfg(unix)]
-fn open_no_follow(path: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-}
-
-#[cfg(not(unix))]
-fn open_no_follow(path: &Path) -> std::io::Result<File> {
-    OpenOptions::new().read(true).open(path)
 }
