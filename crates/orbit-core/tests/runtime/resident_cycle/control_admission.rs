@@ -606,3 +606,25 @@ fn stop_needs_an_identified_caller_and_leaves_live_work_running() {
         "{allowed:?}"
     );
 }
+
+/// The published route table must state the override rule that the governance
+/// resolver enforces: an unset or non-truthy `ORBIT_OPERATOR` gives a headless
+/// CLI no capability (`governance.rs` pins the resolver side).
+#[test]
+fn resident_control_route_table_states_the_override_rule() {
+    let site =
+        include_str!("../../../../../website/src/content/docs/reference/resident-mandates.md");
+    let text = site.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needle in [
+        "| Terminal CLI: standard input and standard error are both terminals, the process declares no agent, and `ORBIT_OPERATOR` is unset or not truthy | `operator` | Yes |",
+        "| CLI process with no agent declaration and `ORBIT_OPERATOR` set to a truthy value (see below), whatever its terminal | `operator` | Yes, audited |",
+        "| Any other CLI process: no agent declaration, `ORBIT_OPERATOR` unset or not truthy, and not both standard streams on a terminal | None | No |",
+        "to no capability, so `control` is refused.",
+        "On a terminal with a truthy override, the override is the provenance",
+    ] {
+        assert!(
+            text.contains(needle),
+            "resident-mandates.md must state the override rule: {needle}"
+        );
+    }
+}
