@@ -186,7 +186,7 @@ reports it as `mcp_toolset`.
 | `decisions` | `orbit.decision` |
 | `runs` | `orbit.run` actions `list`, `show`, `observe` |
 | `dispatch` | `orbit.workflow`, `orbit.run` action `resume` |
-| `pipelines` | `orbit.pipeline.invoke`, `orbit.pipeline.cancel` |
+| `pipelines` | `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set` |
 | `routines` | `orbit.routine.control` |
 | `automation` | `orbit.auto_task`, `orbit.automation.explain` |
 | `codebase` | `orbit.codebase` |
@@ -234,14 +234,14 @@ orbit config set --global machine.mcp.toolsets '["experiments"]'
 `--mode remote` asks the destination for the same role and toolsets, and
 `--mode federated` applies them to every destination.
 
-The `operator` role leaves six tools out by default. Add the five toolsets below
-to enable all six:
+The `operator` role leaves eight tools out by default. Add the five toolsets
+below to enable all eight:
 
 | Toolset | Tools |
 |---|---|
 | `automation` | `orbit.auto_task`, `orbit.automation.explain` |
 | `codebase` | `orbit.codebase` |
-| `pipelines` | `orbit.pipeline.invoke`, `orbit.pipeline.cancel` |
+| `pipelines` | `orbit.pipeline.invoke`, `orbit.pipeline.cancel`, `orbit.config.set` |
 | `task-triage` | `orbit.task.block_triage` |
 | `ui` | `orbit.ui` (`orbit_ui`) |
 

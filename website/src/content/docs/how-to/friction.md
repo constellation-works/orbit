@@ -32,8 +32,8 @@ orbit friction add \
 | `--during-task <TASK>` | The task you were working on. An ID that names no task is refused. |
 
 The record starts as `open`. The command prints its workspace ID, in the form
-`FYYYY-MM-NNN`, and its `canonical_id`, in the form `FR-0001`. `show`,
-`update`, `resolve` and `rehome` take either; see
+`FYYYY-MM-NNN`. Add `--json` for its `canonical_id`, in the form `FR-0001`.
+`show`, `update`, `resolve` and `rehome` take either; see
 [Refer to a record](#refer-to-a-record).
 
 The record lands in the active workspace. Select another with the global
