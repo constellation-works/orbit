@@ -5,7 +5,7 @@ use std::io;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::identity::{
-    ProbeOutcome, is_stable_token, probe_process_start_identity, stable_tokens_match,
+    ProbeOutcome, is_stable_token, probe_process_start_identity_for_token, stable_tokens_match,
 };
 
 /// A process identity retained across signals and waits. Linux uses a pidfd;
@@ -64,7 +64,7 @@ impl BoundProcess {
                         Ok(None)
                     };
                 }
-                let matches = match probe_process_start_identity(pid) {
+                let matches = match probe_process_start_identity_for_token(pid, expected) {
                     ProbeOutcome::Token(current) => stable_tokens_match(expected, &current),
                     ProbeOutcome::NoProcess => {
                         return if process.is_alive()? {

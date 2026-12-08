@@ -160,11 +160,15 @@ mod darwin {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::ffi::OsString;
+    use std::fs;
     use std::io::{self, ErrorKind};
 
     use crate::process::identity::{
-        KernelLiveness, SignalPresence, linux_probe_process_group_liveness_with,
-        linux_process_group_liveness_with,
+        KernelLiveness, PidNamespaceScope, ProbeOutcome, STABLE_TOKEN_PREFIX, SignalPresence,
+        current_pid_namespace, linux_probe_process_group_liveness_with,
+        linux_process_group_liveness_with, pid_namespace_scope,
+        probe_process_start_identity_for_token, process_start_identity_token, stable_tokens_match,
+        with_identity_proc_root,
     };
 
     #[derive(Clone, Copy)]
@@ -346,5 +350,75 @@ mod linux {
                 }
             }
         }
+    }
+
+    #[test]
+    fn live_identity_survives_wall_clock_steps() {
+        const BOOT: &str = "8b76b4cc-9c93-457a-8a13-c5381248dd2f";
+        const OTHER_BOOT: &str = "572291db-7c26-4196-b060-992854a190f0";
+        let procfs = tempfile::tempdir().expect("isolated proc fixture");
+        let root = procfs.path();
+        let pid = std::process::id();
+        let pid_path = root.join(pid.to_string());
+        fs::create_dir(&pid_path).expect("fixture process directory");
+        let namespace = current_pid_namespace().expect("live PID namespace");
+        let live_stat = fs::read_to_string(format!("/proc/{pid}/stat")).expect("live process stat");
+        let pid_stat = pid_path.join("stat");
+        fs::write(&pid_stat, &live_stat).expect("fixture process stat");
+        let boot_path = root.join("sys/kernel/random");
+        fs::create_dir_all(&boot_path).expect("fixture boot directory");
+        let boot_id = boot_path.join("boot_id");
+        fs::write(&boot_id, BOOT).expect("fixture boot ID");
+        let stat = root.join("stat");
+        let write_boot_time = |seconds| {
+            fs::write(&stat, format!("btime {seconds}\n")).expect("fixture wall-clock boot time");
+        };
+        let probe = |persisted: &str| match probe_process_start_identity_for_token(pid, persisted) {
+            ProbeOutcome::Token(token) => token,
+            other => panic!("expected a live process identity, got {other:?}"),
+        };
+        with_identity_proc_root(root, || {
+            write_boot_time(1_700_000_000);
+            let recorded = process_start_identity_token(pid).expect("record live identity");
+            let old = probe(STABLE_TOKEN_PREFIX);
+            assert_eq!(
+                pid_namespace_scope(Some(&recorded)),
+                PidNamespaceScope::Same
+            );
+
+            for step in [9, -9] {
+                write_boot_time(1_700_000_000 + step);
+                let current = probe(&recorded);
+                assert!(
+                    stable_tokens_match(&recorded, &current),
+                    "clock step {step}s"
+                );
+                assert_eq!(recorded, current);
+                assert!(!stable_tokens_match(&old, &probe(&old)));
+            }
+
+            let other_namespace = if namespace == "1" { "2" } else { "1" };
+            let foreign = recorded.replacen(
+                &format!("pidns={namespace}:"),
+                &format!("pidns={other_namespace}:"),
+                1,
+            );
+            assert_eq!(
+                pid_namespace_scope(Some(&foreign)),
+                PidNamespaceScope::Foreign
+            );
+            assert!(!stable_tokens_match(&recorded, &foreign));
+            fs::write(&boot_id, OTHER_BOOT).expect("fixture replacement boot ID");
+            assert!(!stable_tokens_match(&recorded, &probe(&recorded)));
+            fs::write(&boot_id, BOOT).expect("restore fixture boot ID");
+
+            let (comm, fields) = live_stat.rsplit_once(')').expect("process stat command");
+            let mut fields = fields.split_whitespace().collect::<Vec<_>>();
+            let changed_ticks = (fields[19].parse::<u64>().expect("start ticks") + 1).to_string();
+            fields[19] = &changed_ticks;
+            fs::write(&pid_stat, format!("{comm}) {}", fields.join(" ")))
+                .expect("fixture reused PID");
+            assert!(!stable_tokens_match(&recorded, &probe(&recorded)));
+        });
     }
 }

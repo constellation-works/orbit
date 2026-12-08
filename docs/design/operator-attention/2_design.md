@@ -219,7 +219,9 @@ unmeasured.
   The session gains no write capability [ORB-25254].
 - **`run_stuck` has no heartbeat.** `run_owner_liveness` compares the persisted pid/start token
   through the existing job owner classifier. Linux obtains stable process start identity from
-  `/proc/<pid>/stat` and `/proc/stat` (boot time), including the PID namespace in v2 tokens.
+  raw ticks in `/proc/<pid>/stat` and `/proc/sys/kernel/random/boot_id`, including the PID
+  namespace in v3 tokens. A recorded v1 or v2 token still uses the wall-clock value derived
+  from `/proc/stat`'s boot time and the start ticks.
   macOS reads libproc `proc_pidinfo(PROC_PIDTBSDINFO)` first, with a bounded UTC/C-locale
   `ps -o lstart=` fallback; legacy tokens use the existing legacy matcher. Both Unix paths
   use `kill(pid, 0)` as the fallback presence check: an unavailable identity probe with a
