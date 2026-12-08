@@ -365,13 +365,15 @@ exec 5<>"$req_fifo" 6<>"$resp_fifo"
 (
   exec 5>&-
   rc=0
-  python3 -u - "$req_fifo" "$resp_fifo" "$worker_out" "$worker_err" <<'PY' || rc=$?
+  python3 -u - "$req_fifo" "$resp_fifo" "$worker_out" "$worker_err" "$repo_root" <<'PY' || rc=$?
 import io
 import pathlib
 import re
 import sys
 
-req_fifo, resp_fifo, out_path, err_path = sys.argv[1:5]
+req_fifo, resp_fifo, out_path, err_path, repo_root_arg = sys.argv[1:6]
+repo_root_path = pathlib.Path(repo_root_arg)
+repo_root_resolved = repo_root_path.resolve()
 
 token_split_re = re.compile(
     r"(?P<line>//[^\n]*)|(?P<block>/\*)"
@@ -442,6 +444,8 @@ def crate_module_parts(file_path):
     """Module path of a Rust file relative to its crate `src/` directory."""
     resolved = file_path.resolve()
     for parent in resolved.parents:
+        if parent == repo_root_resolved or not parent.is_relative_to(repo_root_resolved):
+            break
         if parent.name != "src":
             continue
         names = list(resolved.relative_to(parent).with_suffix("").parts)
@@ -1554,8 +1558,13 @@ def run_inherent_calls_into(args, out, err):
     allowed = re.compile(args[3]) if len(args) > 3 and args[3] else None
     exempt = [p for p in (args[4].split("|") if len(args) > 4 and args[4] else [])]
     defs_root = pathlib.Path(args[5]) if len(args) > 5 and args[5] else app
-    crate_src = next((parent for parent in (defs_root, *defs_root.parents)
-                      if parent.name == "src"), None)
+    crate_src = None
+    for parent in (defs_root, *defs_root.parents):
+        if parent == repo_root_path or not parent.is_relative_to(repo_root_path):
+            break
+        if parent.name == "src":
+            crate_src = parent
+            break
     def_prefix = tuple(defs_root.relative_to(crate_src).parts) if crate_src else tuple(
         defs_root.relative_to(app.parent).parts
     )

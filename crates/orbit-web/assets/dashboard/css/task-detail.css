@@ -1090,6 +1090,11 @@
 .field-editor > * {
   max-width: 100%;
 }
+/* The criteria card is the editor's child, unlike the Description card around
+   its editor, so it must stretch to share the column's width. */
+.field-editor > .ac-list {
+  align-self: stretch;
+}
 /* `Edit` reads as a link in the section header (or after a value). */
 .field-edit {
   font: inherit;
