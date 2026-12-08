@@ -27,10 +27,11 @@ schema or authority safeguards.
 
 An activity must not depend on an agent's final response for its outcome. An agent-loop step's
 system of record is the durable artifact it leaves, such as task state, review threads, Git state,
-and the gates that read them. Response envelopes are advisory. The exception is a read-only
-activity whose only product is structured data and that explicitly sets
-`require_response_envelope: true` (`task_pilot` and `triage_failed_runs` today). An
-envelope-consuming step needs a recorded reason why no artifact exists.
+and the gates that read them. Response envelopes are advisory. The exception is an activity that
+explicitly sets `require_response_envelope: true` because a downstream step consumes the fields of
+its structured response. The
+[activity/job design §7.6a](../design/activity-job/2_design.md#76a-step-completion-protocol-vs-response-content)
+defines the flag. An envelope-consuming step needs a recorded reason why no artifact exists.
 
 ## Why
 
@@ -62,5 +63,6 @@ agent response as sufficient evidence.
 ## Applying it
 
 Before a change, ask which feature owns the behavior, what durable record the next step reads, and
-which configured clients remain active during the upgrade. The response-envelope exception is
-limited to read-only activities whose sole product is structured data.
+which configured clients remain active during the upgrade. The response-envelope exception covers
+only activities whose structured response a downstream step consumes; read-only access alone
+does not qualify an activity.
