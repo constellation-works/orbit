@@ -361,7 +361,7 @@ pub(super) fn settlement_candidate_with_claims(
         return Err(unsettled_claim_reason(&claim));
     }
     let revoked = revoked_handoff_with_claims(rt, &task, claims)?;
-    if let Some(owed) = settlement_hold(rt, &task.id) {
+    if let Some(owed) = settlement_hold(rt, &task.id, revoked.as_ref()) {
         return Err(owed);
     }
     build_candidate(rt.stores().tasks(), task, claims, backlog_delivery, revoked)
@@ -769,30 +769,78 @@ pub(super) fn stopped_publication_mismatch(
 /// `None` when nothing holds it: it still owes criteria after deploy, or its
 /// implementer handed off an acceptance criterion unmet or partly met. An
 /// unreadable history or unmet-criteria report holds it too. Approval, or a
-/// later handoff that reports every criterion met, releases it.
-pub(super) fn settlement_hold(rt: &OrbitRuntime, task_id: &str) -> Option<String> {
+/// later handoff that reports every criterion met, releases an unclaimed task;
+/// a `handed_off` claim must be recovered instead.
+pub(super) fn settlement_hold(
+    rt: &OrbitRuntime,
+    task_id: &str,
+    revoked: Option<&RevokedHandoff>,
+) -> Option<String> {
     let owed = task::get_task(rt, task_id)
         .and_then(|task| crate::app::task::ensure_post_deploy_criteria_met(rt, &task))
         .err()
         .map(|error| error.to_string());
     owed.or_else(|| match task::get_task_history(rt, task_id) {
-        Ok(history) => unmet_criteria_hold(&history),
-        Err(error) => Some(format!("held for review: unreadable task history: {error}")),
+        Ok(history) => unmet_criteria_hold(&history, revoked),
+        Err(error) => Some(match revoked {
+            Some(revoked) => format!(
+                "held for review: unreadable task history: {error}; {}",
+                recover_handed_off_claim_hint(&revoked.claim_id, "blocked", "to diagnose")
+            ),
+            None => format!("held for review: unreadable task history: {error}"),
+        }),
     })
+}
+
+fn recover_handed_off_claim_hint(claim_id: &str, primary_status: &str, detail: &str) -> String {
+    format!(
+        "recover the claim with `orbit task recover-claim {claim_id} --phase handed_off \
+         --status {primary_status} --reason <reason> --request <key>` {detail}"
+    )
 }
 
 /// Why the newest unmet-criteria report in `history` holds its task in
 /// review, or `None` when it names no criterion.
-fn unmet_criteria_hold(history: &[TaskHistoryEntry]) -> Option<String> {
+///
+/// An active `handed_off` claim (`revoked.is_some()`) rejects ordinary
+/// approval and cannot receive a later handoff until recovered, so the
+/// suggested remedy names `orbit task recover-claim` in that state.
+fn unmet_criteria_hold(
+    history: &[TaskHistoryEntry],
+    revoked: Option<&RevokedHandoff>,
+) -> Option<String> {
     match UnmetCriteriaReport::current(history) {
         Ok(None) => None,
-        Ok(Some(report)) => Some(format!(
-            "held for review: the implementer of run {} handed off {}; approve the task or \
-             have a later handoff report every criterion met",
-            report.run_id,
-            report.summary()
-        )),
-        Err(reason) => Some(format!("held for review: {reason}")),
+        Ok(Some(report)) => Some(match revoked {
+            Some(revoked) => format!(
+                "held for review: the implementer of run {} handed off {}; {}",
+                report.run_id,
+                report.summary(),
+                recover_handed_off_claim_hint(
+                    &revoked.claim_id,
+                    "done",
+                    "to accept the shortfall, or use `--status blocked` or `--status backlog` \
+                     to follow it up",
+                ),
+            ),
+            None => format!(
+                "held for review: the implementer of run {} handed off {}; approve the task or \
+                 have a later handoff report every criterion met",
+                report.run_id,
+                report.summary(),
+            ),
+        }),
+        Err(reason) => Some(match revoked {
+            Some(revoked) => format!(
+                "held for review: {reason}; {}",
+                recover_handed_off_claim_hint(
+                    &revoked.claim_id,
+                    "blocked",
+                    "to diagnose, or `--status done` to accept it",
+                ),
+            ),
+            None => format!("held for review: {reason}"),
+        }),
     }
 }
 
