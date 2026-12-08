@@ -383,6 +383,10 @@ reap_guard() {
   local status=0
   wait "$1" || status=$?
   cat "$guard_logs/$2.out"
+  if [[ "$status" -ne 0 && -s "$guard_logs/$2.out" ]]; then
+    cat "$guard_logs/$2.out" >&2
+    printf '\n' >&2
+  fi
   cat "$guard_logs/$2.err" >&2
   if [[ "$status" -ne 0 ]]; then
     echo "ci-guardrails: FAILED $3 (exit $status)" >&2
@@ -414,9 +418,15 @@ collect_finished_guard() {
 flush_finished_prefix() {
   local status
   while ((printed < launched)) && [[ -n "${finished[$printed]}" ]]; do
-    cat "$guard_logs/${slots[$printed]}.out"
-    cat "$guard_logs/${slots[$printed]}.err" >&2
     status="${statuses[$printed]}"
+    cat "$guard_logs/${slots[$printed]}.out"
+    # Mirror failed stdout before the timing boundary so diagnostics remain
+    # attributable when the caller captures stdout and stderr separately.
+    if [[ "$status" -ne 0 && -s "$guard_logs/${slots[$printed]}.out" ]]; then
+      cat "$guard_logs/${slots[$printed]}.out" >&2
+      printf '\n' >&2
+    fi
+    cat "$guard_logs/${slots[$printed]}.err" >&2
     if [[ "$status" -ne 0 ]]; then
       echo "ci-guardrails: FAILED ${names[$printed]} (exit $status)" >&2
       if [[ "$failed" -eq 0 ]]; then failed="$status"; fi

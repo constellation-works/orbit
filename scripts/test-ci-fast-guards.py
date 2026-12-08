@@ -837,6 +837,24 @@ log("end {name}")
         self.assertIn("ci-guardrails: FAILED test-build-budget.sh (exit 21)", result.stderr)
         self.assertRegex(result.stderr, r"ci-guardrails: test-build-budget\.sh [0-9.]+ s")
 
+    def test_failed_stdout_is_mirrored_before_guard_boundary(self):
+        self.prepare_ci()
+        diagnostic = "STD-11 §R11 docs/example.md: paragraph is too long"
+        self.write_executable(self.scripts / "check-orphan-modules.sh",
+                              f"#!/bin/sh\nprintf '%s' '{diagnostic}'\nexit 17\n")
+        self.write_executable(self.scripts / "check-doc-links.py",
+                              "#!/bin/sh\nprintf 'second finding\\n'\nexit 18\n")
+        result = self.run_guard("ci-guardrails.sh", "--guards")
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertIn(diagnostic, result.stdout)
+        self.assertRegex(result.stderr, re.escape(diagnostic) +
+                         r"\nci-guardrails: check-orphan-modules\.sh [0-9.]+ s\n"
+                         r"ci-guardrails: FAILED check-orphan-modules\.sh \(exit 17\)")
+        self.assertLess(result.stderr.index("FAILED check-orphan-modules.sh"),
+                        result.stderr.index("second finding"))
+        self.assertRegex(result.stderr, r"second finding\n+ci-guardrails: check-doc-links\.py [0-9.]+ s\n"
+                         r"ci-guardrails: FAILED check-doc-links\.py \(exit 18\)")
+
     def test_exclusive_self_tests_run_one_at_a_time_beside_a_lowered_pool(self):
         """Local and hosted modes keep the slow installer guard exclusive."""
         self.prepare_ci()
