@@ -253,7 +253,8 @@ fn execute_admitted(
         reservation_owner,
         activity,
     } = caller;
-    if let OrbitBuiltinAction::Task(verb) = action
+    if session_context.worker_invocation.is_some()
+        && let OrbitBuiltinAction::Task(verb) = action
         && task_verb_mutation_name(verb, &input).is_some()
         && let Some(run_id) = task_scope.run_id.as_deref()
     {
@@ -532,6 +533,11 @@ fn execute_admitted(
         }
         OrbitBuiltinAction::Task(verb) => {
             let mutation_verb = task_verb_mutation_name(verb, &input);
+            if mutation_verb.is_some()
+                && let Some(run_id) = task_scope.run_id.as_deref()
+            {
+                run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+            }
             let input_task_id = input
                 .get("id")
                 .and_then(Value::as_str)

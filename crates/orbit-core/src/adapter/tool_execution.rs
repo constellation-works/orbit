@@ -214,13 +214,15 @@ impl OrbitRuntime {
             error => error,
         })?;
 
-        if matches!(
-            name,
-            "orbit.task.add" | "orbit.task.artifact.put" | "orbit.task.update"
-        ) && let Some(run_id) = tool_context
-            .orbit_host
-            .as_ref()
-            .and_then(|host| host.task_scope().run_id)
+        if tool_context.session_context.worker_invocation.is_some()
+            && matches!(
+                name,
+                "orbit.task.add" | "orbit.task.artifact.put" | "orbit.task.update"
+            )
+            && let Some(run_id) = tool_context
+                .orbit_host
+                .as_ref()
+                .and_then(|host| host.task_scope().run_id)
         {
             crate::app::run::ensure_run_not_terminal(self.stores().jobs(), &run_id)?;
         }
