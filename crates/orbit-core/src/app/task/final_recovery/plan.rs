@@ -9,6 +9,7 @@ use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientIn
 
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use crate::app::task::decision::option_returns_blocked_task_to_backlog;
+use crate::application::contracts::{OwnerSourceIdentityRefusal, PipelineWaitPublication};
 
 pub(crate) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 
@@ -312,6 +313,87 @@ impl RaisedDecision {
             }],
             recommended: Some("done".to_string()),
             human_action: None,
+            act: Some(FinalRecoveryAct::Reversible),
+            wait_history,
+        }
+    }
+
+    /// Choose the wait-review decision request for `task` based on whether its
+    /// bound run has an authenticated pipeline pull request, recorded pipeline
+    /// output that a requeue cannot resume as a pipeline PR, or neither.
+    pub(super) fn review_wait_decision(
+        publication: Option<PipelineWaitPublication>,
+        summary: &str,
+        wait_history: Vec<String>,
+        task: &Task,
+    ) -> Self {
+        match publication {
+            Some(PipelineWaitPublication::AuthenticatedPr) => {
+                Self::review_published_wait(summary, wait_history, task)
+            }
+            Some(PipelineWaitPublication::Unresumable(refusal)) => {
+                Self::review_unresumable_pipeline_wait(summary, wait_history, task, refusal)
+            }
+            None => Self::review_wait(summary, wait_history),
+        }
+    }
+
+    /// The wait review for `task` when its bound run pushed or recorded a
+    /// pipeline publication that a requeue cannot resume as a pipeline pull
+    /// request (for example, `push` succeeded without an authenticated `pr_open`
+    /// checkpoint). Offers keeping the task blocked as a settleable option
+    /// and gives actionable guidance for that recorded state.
+    pub(super) fn review_unresumable_pipeline_wait(
+        summary: &str,
+        wait_history: Vec<String>,
+        task: &Task,
+        refusal: Option<OwnerSourceIdentityRefusal>,
+    ) -> Self {
+        let run = task
+            .job_run_id
+            .as_deref()
+            .map_or_else(|| "The task's run".to_string(), |id| format!("Run {id}"));
+        let human_action = match refusal {
+            Some(OwnerSourceIdentityRefusal::PrCheckpointMissing) => format!(
+                "{run} pushed a branch, but recorded no authenticated pull request \
+                 (`pr_open` did not succeed), so there is no pipeline pull request to \
+                 resume or wait on checks for. Answer `dismiss` to keep the task blocked; \
+                 once the run stops, discard the candidate with `orbit task requeue {id} \
+                 --discard-candidate` so the next run implements fresh (or run \
+                 `orbit task requeue {id}` only if its failure handoff separately \
+                 published a `[BLOCKED]` pull request). Without inherited source-repair \
+                 input and an authenticated failed `pr_open` attempt, explicit source \
+                 repair cannot adopt this push.",
+                id = task.id
+            ),
+            Some(reason) => format!(
+                "{run} published a candidate that a pipeline requeue cannot resume \
+                 ({reason}). Answer `dismiss` to keep the task blocked; once the run \
+                 stops, discard the candidate with `orbit task requeue {id} \
+                 --discard-candidate` so the next run implements fresh, or repair it \
+                 through explicit source repair.",
+                id = task.id
+            ),
+            None => format!(
+                "{run} pushed or recorded pipeline output outside an owner pull-request \
+                 publication, so a pipeline requeue cannot resume a pull request. Answer \
+                 `dismiss` to keep the task blocked; once the run stops, discard the \
+                 candidate with `orbit task requeue {id} --discard-candidate` so the \
+                 next run implements fresh.",
+                id = task.id
+            ),
+        };
+        Self {
+            summary: summary.to_string(),
+            answers: vec![DecisionAnswer {
+                risk_tier: Default::default(),
+                id: "dismiss".to_string(),
+                label: "Keep blocked".to_string(),
+                consequence: "The task stays blocked and nothing is requeued.".to_string(),
+                option: None,
+            }],
+            recommended: Some("dismiss".to_string()),
+            human_action: Some(human_action),
             act: Some(FinalRecoveryAct::Reversible),
             wait_history,
         }

@@ -12,7 +12,9 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::SourceRepairBinding;
 
-use crate::application::contracts::{ConflictSourceRepairRoute, OwnerSourceIdentityRefusal};
+use crate::application::contracts::{
+    ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
+};
 
 /// The authenticated identity of the pull request a task's own native run
 /// published, as review and settlement compare it with the forge.
@@ -77,6 +79,15 @@ pub(crate) trait TaskPublicationPort {
         task: &Task,
         run_id: &str,
     ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError>;
+
+    /// How `task`'s bound local run published through its own pipeline, for
+    /// deciding whether a wait-review request can offer to resume an
+    /// authenticated pipeline PR. `None` when the bound run did not publish
+    /// through its pipeline.
+    fn pipeline_wait_publication(
+        &self,
+        task: &Task,
+    ) -> Result<Option<PipelineWaitPublication>, OrbitError>;
 
     /// The authenticated failure-handoff preservation record for `task` and
     /// the binding its next run resumes.

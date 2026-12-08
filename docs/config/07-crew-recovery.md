@@ -199,6 +199,11 @@ records `act = "reversible"` for an Orbit operation within the workspace seat's
 rights or `act = "authority"` for an act outside Orbit. Code records refused
 recovery steps and exhausted retry bounds as reversible.
 
+A run that pushed without an authenticated pull request (for example when
+`pr_open` failed) gets a different review, which also needs an operator. It
+offers only **Keep blocked**; once the run stops, the operator discards the
+candidate with `orbit task requeue <id> --discard-candidate`.
+
 The bound has no configuration key. Before it escalates, final recovery runs
 bounded mechanical steps (resume the run, rerun CI, requeue), and a
 deterministic recheck settles a block whose pull request merged outside Orbit,

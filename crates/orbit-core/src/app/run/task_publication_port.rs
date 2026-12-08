@@ -6,7 +6,9 @@ use orbit_types::workflow::SourceRepairBinding;
 
 use super::TaskPort;
 use crate::app::task::{NativePublicationIdentity, TaskPublicationPort};
-use crate::application::contracts::{ConflictSourceRepairRoute, OwnerSourceIdentityRefusal};
+use crate::application::contracts::{
+    ConflictSourceRepairRoute, OwnerSourceIdentityRefusal, PipelineWaitPublication,
+};
 
 impl TaskPublicationPort for TaskPort<'_> {
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {
@@ -47,6 +49,13 @@ impl TaskPublicationPort for TaskPort<'_> {
         run_id: &str,
     ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError> {
         crate::app::run::published_owner_requeue_refusal(self.0, task, run_id)
+    }
+
+    fn pipeline_wait_publication(
+        &self,
+        task: &Task,
+    ) -> Result<Option<PipelineWaitPublication>, OrbitError> {
+        self.pipeline_wait_publication_impl(task)
     }
 
     fn failure_handoff_preservation(

@@ -89,6 +89,7 @@ use completion::base_wait::{
     completion_requeues_under_base_wait_before_asking_recovery,
     expired_published_base_wait_settles_through_its_options,
     published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
+    push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
 };
 use completion::mutation::{
     enabled_completion_refuses_repair_and_mutation_provenance,
@@ -1066,6 +1067,7 @@ crate::scenario_table!(
     completion_requeues_under_base_wait_before_asking_recovery,
     expired_published_base_wait_settles_through_its_options,
     published_base_wait_past_the_requeue_bound_offers_a_settleable_answer,
+    push_without_pr_open_past_the_requeue_bound_qualifies_wait_guidance,
 );
 
 crate::scenario_table!(
