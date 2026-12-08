@@ -688,12 +688,8 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
     let (removed, _) = drain(|| {
         store
             .write(|tx| {
-                tx.retention().delete_backlog_forecast_batch(
-                    workspace_only("ws_a"),
-                    cutoff,
-                    60,
-                    15,
-                )
+                tx.retention()
+                    .delete_backlog_forecast_batch(workspace_only("ws_a"), cutoff, 60, 15)
             })
             .unwrap()
     });
@@ -736,4 +732,51 @@ fn backlog_forecast_retention_keeps_newest_and_prunes_past_cutoff() {
             .unwrap(),
         RetentionSelection::default()
     );
+}
+
+#[test]
+fn blob_scan_reads_compressed_terminal_pipeline() {
+    const TEST: &str = "blob_scan_reads_compressed_terminal_pipeline";
+    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
+        return;
+    };
+    let store = Store::open(&root.join("references.db")).unwrap();
+    let mut state = orbit_types::workflow::PipelineState::new(
+        "jrun-compressed".into(),
+        "job".into(),
+        serde_json::json!({}),
+    );
+    state.pipeline = serde_json::json!({"collect": {"output_ref": "blob:unique-reference"}});
+    state.compact_for_terminal(orbit_types::workflow::JobRunState::Success);
+    let raw = serde_json::to_string(&state).unwrap();
+    {
+        let db = store.connection();
+        let db = db.lock().unwrap();
+        db.execute(
+            "INSERT INTO job_runs (workspace_id, run_id, job_id, attempt, state, scheduled_at, created_at) VALUES ('ws', 'jrun-compressed', 'job', 1, 'success', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        ).unwrap();
+        db.execute(
+            "INSERT INTO job_run_states (workspace_id, run_id, pipeline_state_json) VALUES ('ws', 'jrun-compressed', ?1)",
+            [raw],
+        ).unwrap();
+    }
+    let mut texts = Vec::new();
+    orbit_store::visit_blob_reference_text(&store, None, &mut |text| texts.push(text.to_string()))
+        .unwrap();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("blob:unique-reference"))
+    );
+    store
+        .connection()
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE job_run_states SET pipeline_state_json = ?1 WHERE run_id = 'jrun-compressed'",
+            [r#"{"terminal_pipeline_compressed":true,"#],
+        )
+        .unwrap();
+    assert!(orbit_store::visit_blob_reference_text(&store, None, &mut |_| {}).is_err());
 }

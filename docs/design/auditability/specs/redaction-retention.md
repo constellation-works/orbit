@@ -62,6 +62,8 @@ Activity/job traces and historical loop rows:
 
 Run pipeline state:
 
+- Success and cancelled runs store their pipeline payload compressed; readers restore it before display, delivery observation and blob-reference collection. Older binaries are fenced from stores using this representation.
+
 - Lives in `job_run_states`, beside the `job_runs` row.
 - Is dropped by `orbit gc runs --apply` for success, failed, timeout, cancelled and interrupted runs older than `retention.runs_days`, which also stamps `job_runs.archived_at`. Run rows, steps and summaries stay; held and non-terminal runs are never selected.
 - `retention.runs_days` and the command's `--older-than-days` override require at least

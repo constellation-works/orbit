@@ -59,7 +59,7 @@ const DEFAULT_NON_CODE_PATHS: &[&str] = &[
 /// the last automated look at a failed task is the most capable one.
 pub(crate) const DEFAULT_FINAL_RECOVERY_CREWS: &[&str] = &["sol:100", "opus:20"];
 
-/// Default `retention.audit_days` and `retention.runs_days`.
+/// Default `retention.audit_days`.
 pub(super) const DEFAULT_RETENTION_DAYS: u32 = 60;
 
 /// Default `machine.worker_memory_high`: throttle one run well before it can

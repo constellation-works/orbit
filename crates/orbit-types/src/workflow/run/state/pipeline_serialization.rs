@@ -4,7 +4,11 @@
 //! across intervening general fields. Keep the historical order and omission
 //! rules so rewriting a pre-grouping state.json leaves its bytes unchanged.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
+use serde_json::{Value, json};
+use std::borrow::Cow;
 
 use super::PipelineState;
 
@@ -27,12 +31,27 @@ impl Serialize for PipelineState {
             }};
         }
 
+        let pipeline = if self.terminal_pipeline_compressed {
+            let bytes = serde_json::to_vec(&self.pipeline).map_err(serde::ser::Error::custom)?;
+            let compressed =
+                zstd::stream::encode_all(bytes.as_slice(), 3).map_err(serde::ser::Error::custom)?;
+            let mut wrapper = json!({"_orbit_zstd_pipeline_v1": STANDARD.encode(compressed)});
+            if let Some(commit) = self.pipeline.get("commit") {
+                wrapper["commit"] = commit.clone();
+            }
+            Cow::Owned(wrapper)
+        } else {
+            Cow::Borrowed(&self.pipeline)
+        };
+
+        let compressed = self.terminal_pipeline_compressed;
         fields! {
             run_id: &self.run_id => false,
             job_id: &self.job_id => false,
             initial_input: &self.initial_input => false,
             crew_selection: &self.crew_selection => self.crew_selection.is_none(),
-            pipeline: &self.pipeline => false,
+            pipeline: &pipeline => false,
+            terminal_pipeline_compressed: &compressed => !compressed,
             step_outputs: &self.step_outputs => false,
             compound_outputs: &self.compound_outputs => self.compound_outputs.is_empty(),
             script_output_sets: &self.script_output_sets => self.script_output_sets.is_empty(),
@@ -80,4 +99,25 @@ impl Serialize for PipelineState {
             updated_at: &self.updated_at => false,
         }
     }
+}
+
+/// Decode a pipeline only when its enclosing state carries the format marker.
+pub(super) fn decode_pipeline(value: Value) -> Result<Value, String> {
+    let encoded = value
+        .get("_orbit_zstd_pipeline_v1")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "compressed pipeline has no payload".to_string())?;
+    let decoded = decode_terminal_pipeline_payload(encoded)?;
+    serde_json::from_slice(&decoded).map_err(|error| error.to_string())
+}
+
+/// Decode the compressed terminal-pipeline payload for a selective JSON reader.
+///
+/// `encoded` is the base64 value of `_orbit_zstd_pipeline_v1` in the persisted
+/// pipeline wrapper. The returned bytes contain the original pipeline JSON.
+pub fn decode_terminal_pipeline_payload(encoded: &str) -> Result<Vec<u8>, String> {
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|error| error.to_string())?;
+    zstd::stream::decode_all(bytes.as_slice()).map_err(|error| error.to_string())
 }

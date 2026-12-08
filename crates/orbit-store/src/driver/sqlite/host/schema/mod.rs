@@ -986,6 +986,13 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: consensus_lease::apply_elected_term,
     },
+    Migration {
+        version: 108,
+        name: "compressed_terminal_pipeline",
+        // Older binaries cannot interpret the compressed pipeline field.
+        compat: MigrationCompatibility::Breaking,
+        apply: job_run_states::apply_compressed_terminal_pipeline,
+    },
 ];
 
 #[cfg(test)]

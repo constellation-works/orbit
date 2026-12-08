@@ -16,6 +16,53 @@ use crate::workflow::JobRunTrigger;
 use crate::workflow::ReviewGateAdmissionOutput;
 use crate::workflow::child_dispatch::{ChildCancellation, ChildDispatch, ChildDispatchPhase};
 
+macro_rules! pipeline_state_eq_field {
+    (terminal_pipeline_compressed, $left:expr, $right:expr) => {
+        true
+    };
+    ($field:ident, $left:expr, $right:expr) => {
+        $left.$field == $right.$field
+    };
+}
+
+// The wire form is decoded before constructing the public state. The marker
+// belongs to the state, not the user-controlled pipeline map.
+macro_rules! pipeline_state {
+    ($( $(#[$attribute:meta])* pub $field:ident : $ty:ty, )*) => {
+        /// Persistent pipeline state for a job run.
+        ///
+        /// Steps read accumulated state from `pipeline` and write recovery
+        /// metadata back so retry and reconcile can resume from the snapshot.
+        #[derive(Debug, Clone, Deserialize)]
+        #[serde(try_from = "PipelineStateWire")]
+        pub struct PipelineState {
+            $( $(#[$attribute])* pub $field: $ty, )*
+        }
+
+        impl PartialEq for PipelineState {
+            fn eq(&self, other: &Self) -> bool {
+                true $(&& pipeline_state_eq_field!($field, self, other))*
+            }
+        }
+
+        #[derive(Deserialize)]
+        struct PipelineStateWire {
+            $( $(#[$attribute])* $field: $ty, )*
+        }
+
+        impl TryFrom<PipelineStateWire> for PipelineState {
+            type Error = String;
+
+            fn try_from(mut wire: PipelineStateWire) -> Result<Self, Self::Error> {
+                if wire.terminal_pipeline_compressed {
+                    wire.pipeline = super::pipeline_serialization::decode_pipeline(wire.pipeline)?;
+                }
+                Ok(Self { $( $field: wire.$field, )* })
+            }
+        }
+    };
+}
+
 /// The PR leaf step that admits the before-landing review of its open pull
 /// request [ORB-14849]; its output's `applies` says whether that review runs.
 const LANDING_REVIEW_ADMIT_STEP: &str = "landing_review_gate_admit";
@@ -76,13 +123,7 @@ pub struct ResidentCheckpointRefusal {
     pub message: String,
 }
 
-/// Persistent pipeline state for a job run.
-///
-/// Stored as `state.json` in the run bundle directory. Steps read accumulated
-/// state from `pipeline` and write their recovery metadata back so retry and
-/// reconcile can resume from the persisted snapshot.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct PipelineState {
+pipeline_state! {
     pub run_id: String,
     pub job_id: String,
     /// Merged job defaults + run input. Immutable after creation.
@@ -95,6 +136,9 @@ pub struct PipelineState {
     /// Accumulated pipeline state — each step's output is merged here.
     /// This replaces the in-memory `current_input` blob.
     pub pipeline: Value,
+    /// Compress the pipeline on serialization after terminal compaction.
+    #[serde(default)]
+    pub terminal_pipeline_compressed: bool,
     /// Raw per-step outputs keyed by global step index.
     /// These are used to rebuild `steps.*` template context during recovery;
     /// a finished run drops those its `pipeline` also holds (see
@@ -267,6 +311,7 @@ impl PipelineState {
             initial_input,
             crew_selection: None,
             pipeline,
+            terminal_pipeline_compressed: false,
             step_outputs: BTreeMap::new(),
             compound_outputs: BTreeMap::new(),
             script_output_sets: BTreeMap::new(),
@@ -626,7 +671,9 @@ impl PipelineState {
         if !matches!(run_state, JobRunState::Success | JobRunState::Cancelled) {
             return false;
         }
-        let mut compacted = !self.pipeline_patches.is_empty()
+        let mut compacted = !self.terminal_pipeline_compressed;
+        self.terminal_pipeline_compressed = true;
+        compacted |= !self.pipeline_patches.is_empty()
             || !self.compound_outputs.is_empty()
             || !self.skipped_steps.is_empty();
         let pipeline = &self.pipeline;
@@ -671,6 +718,7 @@ impl PipelineState {
         }
         self.step_outputs.extend(restored);
         self.step_output_pointers.clear();
+        self.terminal_pipeline_compressed = false;
         Ok(())
     }
 

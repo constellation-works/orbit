@@ -128,6 +128,11 @@ pub(crate) fn run_show_payload(
     // Which catalog layer answered for each reference this run's job makes,
     // and what that layer shadowed. A plugin activity a workspace file
     // overrides is otherwise invisible (plugins design §8).
+    let visible_state = state.as_ref().map(|state| {
+        let mut state = state.clone();
+        state.terminal_pipeline_compressed = false;
+        state
+    });
     let mut doc = json!({
         "run": run_projection,
         "recovery_attempts": recovery.to_json(),
@@ -136,7 +141,7 @@ pub(crate) fn run_show_payload(
             .iter()
             .map(CatalogReferenceLayer::to_json)
             .collect::<Vec<_>>(),
-        "pipeline_state": state,
+        "pipeline_state": visible_state,
         "rescue_candidate": rescue_candidate,
         // The steps the view below renders, whichever source answered. The
         // record's own `run.steps` stay exactly as stored, so a caller can
