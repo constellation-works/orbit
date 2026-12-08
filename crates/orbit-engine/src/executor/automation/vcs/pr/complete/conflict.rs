@@ -4,21 +4,21 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::{Value, json};
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::freshness::{
-    branch_freshness_against_ref, rebase_pr_branch, remote_branch_sha,
-};
-use super::super::super::push::push_batch_changes;
-use super::super::auto_fix::{AutoFix, admit, stopped};
 use super::mutation::record_completion_mutation;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::freshness::{
+    branch_freshness_against_ref, rebase_pr_branch, remote_branch_sha,
+};
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, commit_sha, resolve_worktree_start_point,
 };
+use crate::executor::automation::vcs::pr::auto_fix::{AutoFix, admit, stopped};
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
+use crate::executor::automation::vcs::push::push_batch_changes;
 
 pub(super) fn re_review_on_conflict(input: &Value) -> bool {
     input
@@ -224,7 +224,7 @@ where
     // pipeline's validation step. Validate the exact rewrite before either
     // publication or the independent re-review handoff.
     if input.get("auto_fix").and_then(Value::as_bool) == Some(true) {
-        super::super::super::candidate_validate::candidate_validate(
+        crate::executor::automation::vcs::candidate_validate::candidate_validate(
             host,
             &json!({
                 "job_run_id":input["job_run_id"], "completed_task_ids":input["completed_task_ids"],

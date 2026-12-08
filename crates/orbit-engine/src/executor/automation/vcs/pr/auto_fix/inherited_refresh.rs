@@ -18,12 +18,12 @@ use orbit_types::workflow::{
 use serde_json::json;
 use std::path::Path;
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::checks::{
-    self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
-};
 use super::checks::{AutoFixPull, required_failures};
 use crate::context::{HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::checks::{
+    self, CheckReadGap, DeferredLogRead, InheritedFailure, verify_refreshed_head_from_base,
+};
 use crate::executor::automation::vcs::freshness::{PrBase, resolve_pr_base};
 use crate::executor::automation::vcs::git::{git_output, slug};
 use crate::executor::automation::vcs::pr_answers::answers::read_pr_status;

@@ -444,7 +444,7 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment 
     {
         unreported.failed_workflow_runs = assessment.failed_workflow_runs.clone();
         return Ok(PrMergeState::Blocked(
-            super::super::workflow_failure::failed_workflow_diagnosis(
+            crate::executor::automation::vcs::pr::workflow_failure::failed_workflow_diagnosis(
                 &assessment.failed_workflow_runs[0],
             )
             .into(),

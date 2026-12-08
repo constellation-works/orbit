@@ -6,13 +6,14 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::path::Path;
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::checks::{
+use super::{admission, ledger, verdict};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
+use crate::executor::automation::vcs::checks::{
     BaseComparison, BaseTipOutcome, CheckReadGap, DeferredLogRead, HeadCheckEvidence,
     HeadCheckRead, head_check_evidence, unmoved_red_base,
 };
-use super::{admission, ledger, verdict};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::freshness::{PrBase, PrBaseError, resolve_pr_base};
 use crate::executor::automation::vcs::git::git_output;
 use crate::executor::automation::vcs::pr_answers::answers::{
@@ -225,7 +226,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
     pull: AutoFixPull<'_>,
     deadline_ms: u64,
     allow_unreadable_log_rerun: bool,
-    observation: &mut Option<super::super::super::checks::rerun_diagnostic::CiRerunDiagnostic>,
+    observation: &mut Option<CiRerunDiagnostic>,
 ) -> Result<CiRerunRecovery, OrbitError> {
     let AutoFixPull {
         auto_fix,
@@ -245,7 +246,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
     if status.head_branch.is_none() {
         return Ok(CiRerunRecovery::NotEligible);
     }
-    let failed = super::super::super::checks::failed_checks(status);
+    let failed = crate::executor::automation::vcs::checks::failed_checks(status);
     if failed.is_empty() {
         return Ok(CiRerunRecovery::NotEligible);
     }
@@ -267,7 +268,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
     // ambiguous send reply) and stops only on a later authenticated failed
     // attempt.
     if no_edit_repair_recorded(host, auto_fix, pr_number, head) {
-        match super::super::super::checks::request_no_edit_repair_rerun(
+        match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
             host,
             crate::executor::automation::vcs::checks::RerunLanding {
                 workspace,
@@ -311,7 +312,7 @@ pub(in crate::executor::automation::vcs::pr) fn recover_ci_rerun<
             crate::executor::automation::vcs::checks::CiRerunStep::NotEligible => {}
         }
     }
-    match super::super::super::checks::plan_ci_rerun(
+    match crate::executor::automation::vcs::checks::plan_ci_rerun(
         host,
         crate::executor::automation::vcs::checks::CiRerunPlanInputs {
             workspace,
@@ -381,7 +382,7 @@ pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
     if !no_edit_repair_recorded(host, auto_fix, pr_number, head) {
         return None;
     }
-    let failed = super::super::super::checks::failed_checks(status);
+    let failed = crate::executor::automation::vcs::checks::failed_checks(status);
     if failed.is_empty() {
         return None;
     }
@@ -392,7 +393,7 @@ pub(in crate::executor::automation::vcs::pr) fn failed_no_edit_rerun<
         branch,
         ..
     } = resolve_base(host, workspace, input, &base_name, Some(head)).ok()?;
-    match super::super::super::checks::request_no_edit_repair_rerun(
+    match crate::executor::automation::vcs::checks::request_no_edit_repair_rerun(
         host,
         crate::executor::automation::vcs::checks::RerunLanding {
             workspace,
@@ -608,7 +609,7 @@ pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     let Ok(PrBase { branch, tip, .. }) = resolve_base(host, workspace, input, &base, None) else {
         return Ok(None);
     };
-    super::super::super::checks::base_tip_check_evidence(
+    crate::executor::automation::vcs::checks::base_tip_check_evidence(
         host,
         workspace,
         head,

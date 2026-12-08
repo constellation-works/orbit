@@ -5,21 +5,21 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::candidate_validate::candidate_validate;
-use super::super::super::git::{
-    base_sync_mode_from_input, git_output, resolve_worktree_start_point,
-};
-use super::super::super::push::push_batch_changes;
 use super::{admission, ledger, verdict};
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate_resume::source_repair::published_head_in_run;
+use crate::executor::automation::vcs::candidate_validate::candidate_validate;
 use crate::executor::automation::vcs::freshness::remote_branch_sha;
 use crate::executor::automation::vcs::git::commit_sha;
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, git_output, resolve_worktree_start_point,
+};
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::push::push_batch_changes;
 
 /// What completion found on the branch before it read the pull request.
 pub(in crate::executor::automation::vcs::pr) enum LocalRepair {

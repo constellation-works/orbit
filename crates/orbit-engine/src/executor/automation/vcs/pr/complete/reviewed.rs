@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::Value;
 
-use super::super::super::super::input::input_string_field;
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::pr::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;

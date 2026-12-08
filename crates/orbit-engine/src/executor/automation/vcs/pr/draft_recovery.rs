@@ -1,18 +1,18 @@
 //! Recover only drafts whose section-gap evidence names the live body.
 
-use orbit_common::{OrbitError, security::release::sha256_hex};
-use orbit_types::{
-    task::{TaskDecision, TaskHistoryEntry},
-    workflow::{
-        MissingSectionPolicy, PR_DRAFT_RECOVERY_EVENT, PR_SECTION_GAP_EVENT, PrDraftRecovery,
-        PrDraftRecoveryOutcome, PrSectionGap,
-    },
+use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
+use orbit_types::workflow::{
+    MissingSectionPolicy, PR_DRAFT_RECOVERY_EVENT, PR_SECTION_GAP_EVENT, PrDraftRecovery,
+    PrDraftRecoveryOutcome, PrSectionGap,
 };
 use serde_json::json;
 
-use super::super::{handoff::HandoffContext, operations};
 use super::body;
 use crate::context::{HostEnvironment, PrConfig, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::handoff::HandoffContext;
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 pub(super) fn recover_section_gap_draft<H: RunLifecycle + HostEnvironment + ?Sized>(

@@ -8,13 +8,15 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::commit::squash_merge_fields;
-use super::super::super::handoff::load_handoff_context;
-use super::super::super::operations;
-use super::super::merge::{MergeStrategy, PermittedMerge, resolve_permitted_merge};
 use super::merge_quota::record_unsent_merge;
 use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::handoff::load_handoff_context;
+use crate::executor::automation::vcs::operations;
+use crate::executor::automation::vcs::pr::merge::{
+    MergeStrategy, PermittedMerge, resolve_permitted_merge,
+};
 use crate::executor::automation::vcs::pr_answers::answers::ReviewedMergeOutcome;
 
 /// What completion's durable task history allows a failed read to become.
@@ -55,7 +57,8 @@ pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     error: OrbitError,
 ) -> OrbitError {
     let within_budget = deadline_ms.is_none_or(|deadline| {
-        super::super::super::completion_deadline::now_ms().is_ok_and(|now| now < deadline)
+        crate::executor::automation::vcs::completion_deadline::now_ms()
+            .is_ok_and(|now| now < deadline)
     });
     let Some(failure) = error.private_vcs_failure() else {
         return error;
@@ -221,8 +224,8 @@ pub(super) fn request_merge<
         "report_ambiguous": reviewed_head_sha.is_some(),
         "report_conflict": reviewed_head_sha.is_some(),
         "workspace_path": workspace_path,
-        (super::super::super::PR_MERGE_ATTRIBUTION_FIELD):
-            super::super::super::pr_merge_attribution(input),
+        (crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD):
+            crate::executor::automation::vcs::pr_merge_attribution(input),
     });
     if let Value::Object(request) = &mut request {
         request.extend(squash_merge_fields(
@@ -260,7 +263,7 @@ pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
                 "pr_complete: could not resolve a permitted merge method for pull request \
              #{pr_number}: {error}; the task stays in review"
             ));
-            super::super::super::operations::carry_class(&error, wrapper)
+            crate::executor::automation::vcs::operations::carry_class(&error, wrapper)
         })?;
     *selected = Some(capabilities.clone());
     Ok(capabilities)
