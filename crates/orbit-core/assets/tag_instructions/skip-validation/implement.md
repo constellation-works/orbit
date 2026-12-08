@@ -8,5 +8,6 @@
   task's history; the hosted pull-request checks still gate it. State the
   skip in the execution summary. If the work needs any other path, the
   tag no longer applies: delivery validates the candidate normally, so
-  run the checks items 7 and 10 require and say why in the summary. This
-  exception applies throughout items 7 and 10.
+  run the checks required by the `Validation` section and say why in the
+  summary. This exception applies to local validation and its recording in
+  the execution summary.

@@ -5,4 +5,5 @@
   the product, and a review may reproduce a finding when its brief asks
   for it. Record that work in the brief's evidence artifacts and the
   execution summary. Leave the worktree clean; the pipeline hands off
-  on the tag. This exception applies throughout items 7, 10, and 12.
+  on the tag. This exception applies throughout the `Validation`,
+  `Scratch and cleanup`, and `Handoff` sections.

@@ -96,7 +96,7 @@ carrying it forward without retelling it in prose. Also carry forward every
 returns an id: the task id is in its `subject` when no request id exists.
 
 Put operator asks in
-`requests[]` and a warn notice, never a "FOR DANIEL" paragraph in notes. Notes are the cycle's delta, not a recurring status report.
+`requests[]` and a warn notice, never a "FOR THE OPERATOR" paragraph in notes. Notes are the cycle's delta, not a recurring status report.
 The brief has no older-notes tail; read task state when you need older detail.
 
 A checkpoint requires the mandate's live, unexpired cycle and matching `run_id`,
