@@ -1405,8 +1405,9 @@ differs, and `test-pr-state-workflows.py` asserts it. The step comment states th
 log line of that name is the input echoed.
 
 **Not changed.** The download is still four streams of 185 MB per job, so a runner
-at 3 MB/s per stream can still exceed two minutes (62 s at 3 MB/s, 120 s at 1.5 MB/s).
-Such a runner would fail all three attempts and the job; shrinking the transfer or a
+at about 1.5 MB/s per stream can still exceed two minutes (185 MB / 120 s is about
+1.54 MB/s before overhead; about 62 s at 3 MB/s, so 3 MB/s passes on its first attempt).
+Such a slow runner would fail all three attempts and the job; shrinking the transfer or a
 progress-based stall guard is a separate change. The hosted check owed: after the
 change lands, a first attempt over 120 s, or any job reaching attempt 3, is read
 against the 50.7 s maximum above.
