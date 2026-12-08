@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 TRANSPORT = r'''#!/usr/bin/env python3
@@ -85,6 +86,22 @@ elif os.environ.get("BENCH_NAMESPACES") == "unwritable":
           "(cache directory unset or not writable)")
 else:
     print(prefix + "ok")
+'''
+
+
+# Stands in for `python3` to give the benchmark's embedded Python a different
+# effective uid, so the ownership checks are exercised without root or chown.
+# BENCH_FAKE_EUID is "always" or the argument count of the one call to affect
+# (path admission passes three arguments, ownership verification two).
+FAKE_EUID = r'''#!{python}
+import os
+import sys
+
+args = sys.argv[1:]
+if os.environ["BENCH_FAKE_EUID"] in ("always", str(len(args) - 1)):
+    os.geteuid = lambda: os.getuid() + 1
+sys.argv = args
+exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})
 '''
 
 
@@ -237,6 +254,8 @@ def check_benchmark(script, root, scenario):
         if directory == work and scenario == "private-nested":
             continue  # Exercise a workdir and cache tail that do not exist yet.
         directory.mkdir(parents=True)
+        if directory == work:
+            directory.chmod(0o700)  # Independent of the caller's umask.
     sentinel = outside / "sentinel"
     sentinel.write_text("operator data\n")
     (fixture / "tree" / "fixture.txt").write_text("tiny archive\n")
@@ -348,6 +367,83 @@ def check_benchmark(script, root, scenario):
                 events=recorded, stderr=process.stderr[-3000:])
 
 
+def check_ownership(script, root, scenario):
+    """Check workdir allocation and refusal of workdirs another user could alter."""
+    fixture = root / scenario
+    work = fixture / "work"
+    scratch_tmp = fixture / "tmp"
+    tools = fixture / "bin"
+    for directory in (scratch_tmp, tools, fixture / "tree"):
+        directory.mkdir(parents=True)
+    (fixture / "tree" / "fixture.txt").write_text("tiny archive\n")
+    for relative in (".cargo/config.toml", "scripts/rustc-compiler-cache.sh"):
+        archived = fixture / "tree" / relative
+        archived.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(script.parent.parent / relative, archived)
+    events = fixture / "events.jsonl"
+    write_transport(tools, ("git", "cargo", "rustc", "sccache", "bwrap", "rm"))
+    default = scenario == "default-private"
+    if not default:
+        work.mkdir()
+        work.chmod({"group-writable": 0o770, "world-writable": 0o777}.get(
+            scenario.removeprefix("existing-"), 0o700))
+    if scenario.startswith("foreign"):
+        shim = tools / "python3"
+        shim.write_text(FAKE_EUID.replace("{python}", sys.executable))
+        shim.chmod(0o755)
+    env = dict(os.environ)
+    for key in list(env):
+        if key.startswith(("SCCACHE_", "ORBIT_COMPILER_CACHE_")):
+            del env[key]
+    env.update(PATH=str(tools) + os.pathsep + env["PATH"], TMPDIR=str(scratch_tmp),
+               ORBIT_COMPILER_CACHE_BIN=str(tools / "sccache"),
+               # Deletion guard root: everything the benchmark touches is below it.
+               BENCH_WORK=str(scratch_tmp if default else work),
+               BENCH_TREE=str(fixture / "tree"), BENCH_EVENTS=str(events),
+               BENCH_FAKE_EUID="always" if scenario == "foreign-owner" else "2")
+    if not default:
+        env.update(ORBIT_COMPILER_CACHE_BENCH_DIR=str(work),
+                   ORBIT_COMPILER_CACHE_BENCH_RESULT=str(work / "result.txt"))
+    process = subprocess.run(["bash", str(script)], env=env, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+    recorded = [json.loads(line) for line in events.read_text().splitlines()] if events.exists() else []
+    errors = []
+    if scenario == "existing-private":
+        if process.returncode != 0:
+            errors.append("private pre-existing workdir was refused")
+    elif default:
+        created = sorted(scratch_tmp.glob("orbit-compiler-cache-bench-*"))
+        if process.returncode != 0:
+            errors.append("default benchmark failed")
+        if len(created) != 1:
+            errors.append(f"expected one private default workdir, found {created}")
+        for directory in created:
+            info = directory.lstat()
+            if info.st_mode & 0o777 != 0o700 or info.st_uid != os.geteuid():
+                errors.append(f"default workdir is not private: {oct(info.st_mode & 0o777)}")
+            if not (directory / ".orbit-compiler-cache-bench-owner").is_file():
+                errors.append("default workdir was not claimed")
+    else:
+        if process.returncode == 0:
+            errors.append("unsafe workdir was accepted")
+        if any(event["tool"] in ("cargo", "sccache") for event in recorded):
+            errors.append("refusal occurred after build/daemon side effects")
+        if scenario == "foreign-marker-owner":
+            # Admission passed; the later verification refuses and preserves.
+            if not (work / ".orbit-compiler-cache-bench-owner").exists():
+                errors.append("admission did not claim the workdir")
+        elif (work / ".orbit-compiler-cache-bench-owner").exists() or (work / "result.txt").exists():
+            errors.append("refusal claimed or wrote into the workdir")
+        if "owned by the invoking user" not in process.stderr and scenario.startswith("foreign"):
+            errors.append("refusal did not name ownership")
+        if scenario.startswith("existing-") and "writable by group or others" not in process.stderr:
+            errors.append("refusal did not name the writable workdir")
+    if any(event.get("unsafe") for event in recorded):
+        errors.append("external or workdir deletion reached recorder")
+    return dict(scenario="ownership-" + scenario, exit_code=process.returncode, errors=errors,
+                events=recorded, stderr=process.stderr[-3000:])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--script", type=Path, default=Path(__file__).with_name("bench-compiler-cache.sh"))
@@ -366,6 +462,9 @@ def main():
             "required-opt-out", "optional-opt-out", "required-no-sccache", "optional-no-sccache",
             "required-no-sccache-opt-out", "required-unwritable", "optional-unwritable",
             "required-no-namespace", "optional-no-namespace")]
+        results += [check_ownership(args.script.resolve(), Path(directory), scenario) for scenario in (
+            "default-private", "existing-private", "existing-group-writable",
+            "existing-world-writable", "foreign-owner", "foreign-marker-owner")]
     if args.report:
         args.report.write_text(json.dumps(results, indent=2) + "\n")
     for result in results:
