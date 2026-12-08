@@ -6,6 +6,7 @@
 `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`,
 `review_delivery_stalled`, `run_failed`,
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
+`final_recovery_wait`,
 `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
 `drain_breaker_open`, `held_ready` and `provider_limit_wait`.
 

@@ -721,6 +721,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
                 &run,
                 &task,
                 FinalRecoveryDecision::Requeue {
+                    after: None,
                     reason: "retry after the environment repair".to_string(),
                 },
                 None,

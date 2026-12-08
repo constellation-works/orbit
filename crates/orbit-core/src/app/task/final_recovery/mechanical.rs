@@ -23,7 +23,8 @@ use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed,
+    CI_BASE_SUSPECT_EVENT, CiBaseSuspectRecord, FinalRecoveryAct, PR_AUTO_FIX_BASE_RED_EVENT,
+    PrAutoFixBaseRed,
 };
 
 use super::plan::Plan;
@@ -313,7 +314,7 @@ pub(super) fn plan_friction_reported(
     request: &FinalRecoveryRequest,
     header: &str,
     friction: FrictionRef<'_>,
-    human_action: &str,
+    action: (Option<FinalRecoveryAct>, &str),
     summary: Option<&str>,
 ) -> Plan {
     let attempt = || -> Step {
@@ -372,13 +373,7 @@ pub(super) fn plan_friction_reported(
             .map(str::to_string)
             .unwrap_or_else(|| diagnosis.clone());
         Ok(Plan::escalated_asking_action(
-            request,
-            header,
-            &diagnosis,
-            "",
-            None,
-            &summary,
-            human_action,
+            request, header, &diagnosis, "", None, &summary, action,
         ))
     };
     attempt().unwrap_or_else(|refusal| refused_step(request, header, "friction_reported", refusal))
@@ -426,7 +421,7 @@ fn refused_step(request: &FinalRecoveryRequest, header: &str, step: &str, refusa
         "",
         Some(refusal.clone()),
         &refusal,
-        &human_action,
+        (Some(FinalRecoveryAct::Reversible), &human_action),
     )
 }
 

@@ -317,6 +317,9 @@ pub(crate) fn build_context_from_roots(
                 review_baseline_commands: runtime_config.snapshot.review_baseline_commands.clone(),
                 validation_env,
                 workflow_distributed_completion,
+                final_recovery_wait_hours: runtime_config
+                    .snapshot
+                    .workflow_final_recovery_wait_hours,
                 task_pilot_freshness: runtime_config.snapshot.task_pilot_freshness(),
                 operation,
                 mid_run_steering: runtime_config.snapshot.mid_run_steering(),

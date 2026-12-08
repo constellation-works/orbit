@@ -716,6 +716,7 @@ fn final_recovery_reads_only_while_its_leaf_and_recovery_are_live() {
 
     let broker = fixture.serve(FINAL_RECOVERY_ACTIVITY);
     fixture.set_recovery(Some(FinalRecoveryDecision::Escalate {
+        act: None,
         diagnosis: "decided".into(),
         human_action: "look".into(),
         summary: None,

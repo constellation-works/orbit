@@ -160,6 +160,11 @@ impl RuntimeKernel {
         (!unset.is_empty()).then(|| unset_env_pass_message(&unset))
     }
 
+    /// Hours a final-recovery wait may stand before requesting a decision.
+    pub fn final_recovery_wait_hours(&self) -> u32 {
+        self.base().settings().final_recovery_wait_hours()
+    }
+
     /// `[workflow] distributed_completion`: `review` or `done`.
     pub fn workflow_distributed_completion(&self) -> &str {
         self.base().settings().workflow_distributed_completion()

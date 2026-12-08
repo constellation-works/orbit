@@ -384,7 +384,7 @@
   },
   {
     "name": "orbit.attention",
-    "description": "List operator waits and next actions, including `review_delivery_stalled`. Check degraded before trusting an empty result. See the Orbit skill's `references/attention-reading.md`.",
+    "description": "List waits and next actions. Check degraded before trusting an empty result. See the Orbit skill's `references/attention-reading.md`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -433,7 +433,8 @@
           "drain_paused",
           "drain_breaker_open",
           "held_ready",
-          "provider_limit_wait"
+          "provider_limit_wait",
+          "final_recovery_wait"
         ]
       },
       {
@@ -461,7 +462,8 @@
           "drain_paused",
           "drain_breaker_open",
           "held_ready",
-          "provider_limit_wait"
+          "provider_limit_wait",
+          "final_recovery_wait"
         ]
       },
       {

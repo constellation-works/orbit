@@ -733,6 +733,7 @@ fn an_escalation_blocks_the_task_and_continues_into_the_failure_path() {
         &run,
         &task,
         FinalRecoveryDecision::Escalate {
+            act: Some(orbit_types::workflow::FinalRecoveryAct::Authority),
             diagnosis: "the provider rejected the push".to_string(),
             human_action: "grant the token repository write access".to_string(),
             summary: None,

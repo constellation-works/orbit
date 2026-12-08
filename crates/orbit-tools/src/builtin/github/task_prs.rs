@@ -164,6 +164,32 @@ pub fn review_delivery(number: u64) -> ExecRequest {
     )
 }
 
+/// The base ref's current check rollup and classic branch protection.
+pub fn base_check_rollup(branch: &str) -> ExecRequest {
+    let query = "query($owner:String!,$repo:String!,$ref:String!){\
+        repository(owner:$owner,name:$repo){\
+        ref(qualifiedName:$ref){branchProtectionRule{requiredStatusChecks{context}} \
+        target{... on Commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} \
+        nodes{__typename ... on CheckRun{name status conclusion} \
+        ... on StatusContext{context state}}}}}}}}}";
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            "graphql".into(),
+            "-F".into(),
+            "owner={owner}".into(),
+            "-F".into(),
+            "repo={repo}".into(),
+            "-f".into(),
+            format!("ref=refs/heads/{branch}"),
+            "-f".into(),
+            format!("query={query}"),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    )
+}
+
 /// The newest ref update, including branch creation and force pushes.
 pub fn review_delivery_head_activity(
     repository: &str,

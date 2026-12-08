@@ -1,7 +1,7 @@
 [
   {
     "name": "orbit_attention",
-    "description": "List operator waits and next actions, including `review_delivery_stalled`. See the Orbit skill's `references/attention-reading.md`.",
+    "description": "List waits and next actions. See the Orbit skill's `references/attention-reading.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -47,7 +47,8 @@
               "drain_paused",
               "drain_breaker_open",
               "held_ready",
-              "provider_limit_wait"
+              "provider_limit_wait",
+              "final_recovery_wait"
             ]
           },
           "description": "Include kinds."
@@ -76,7 +77,8 @@
               "drain_paused",
               "drain_breaker_open",
               "held_ready",
-              "provider_limit_wait"
+              "provider_limit_wait",
+              "final_recovery_wait"
             ]
           },
           "description": "Exclude kinds."

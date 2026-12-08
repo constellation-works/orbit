@@ -39,6 +39,7 @@ const EVIDENCE_KEYS: [&str; 6] = [
 pub(super) enum FinalRecoveryInput {
     Ready(Value),
     Wait(String),
+    BaseRed(String),
 }
 
 /// The one task this run carries, from `task_id` or a one-element `task_ids`.
@@ -145,6 +146,9 @@ pub(super) fn final_recovery_input(
                 let checks = match checks {
                     crate::executor::automation::vcs::CompletionRecoveryChecks::Ready(checks) => {
                         checks
+                    }
+                    crate::executor::automation::vcs::CompletionRecoveryChecks::BaseRed(reason) => {
+                        return Ok(FinalRecoveryInput::BaseRed(reason));
                     }
                     crate::executor::automation::vcs::CompletionRecoveryChecks::Wait(reason) => {
                         return Ok(FinalRecoveryInput::Wait(reason));

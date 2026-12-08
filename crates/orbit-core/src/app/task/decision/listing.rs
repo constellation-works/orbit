@@ -772,6 +772,12 @@ pub(crate) fn board_decision_json(request: &DecisionRequest) -> Value {
     if let Some(summary) = &request.summary {
         entry["summary"] = json!(summary);
     }
+    if !request.wait_history.is_empty() {
+        entry["wait_history"] = json!(request.wait_history);
+    }
+    if let Some(act) = request.act {
+        entry["act"] = json!(act);
+    }
     if let Some(action) = &request.human_action {
         entry["human_action"] = json!(action);
     }
@@ -817,6 +823,12 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     });
     if let Some(summary) = &request.summary {
         entry["summary"] = json!(summary);
+    }
+    if !request.wait_history.is_empty() {
+        entry["wait_history"] = json!(request.wait_history);
+    }
+    if let Some(act) = request.act {
+        entry["act"] = json!(act);
     }
     if let Some(action) = &request.human_action {
         entry["human_action"] = json!(action);

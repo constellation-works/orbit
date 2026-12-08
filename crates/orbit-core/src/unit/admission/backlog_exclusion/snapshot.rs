@@ -21,7 +21,7 @@ use super::exclusions::{
     browser_kit_exclusion, clears_complexity_gate, host_labels_exclusion, host_os_exclusion,
     human_crew_exclusion, inherited_only_epic_root_exclusion, no_drain_exclusion,
     pilot_finding_exclusion, pilot_hold_exclusion, pilot_preparation_exclusion,
-    scheduled_exclusion, scheduled_exclusion_from_history,
+    recovery_wait_exclusion, scheduled_exclusion, scheduled_exclusion_from_history,
 };
 use super::listing::active_pilot_preparations;
 use super::ordering::task_root_id;
@@ -264,6 +264,18 @@ pub(super) fn backlog_snapshot_in_mode(
             .map(|row| scheduled_exclusion_from_history(task, &row.history))
             .unwrap_or_else(|| scheduled_exclusion(runtime, task))
         else {
+            return true;
+        };
+        excluded.push(exclusion);
+        false
+    });
+    backlog.retain(|task| {
+        let hold = pass_rows
+            .get(&task.id)
+            .and_then(Option::as_ref)
+            .map(|row| task::recovery_wait_in(runtime, task, &row.history, Utc::now()))
+            .unwrap_or_else(|| task::recovery_wait(runtime, task));
+        let Some(exclusion) = recovery_wait_exclusion(task, hold) else {
             return true;
         };
         excluded.push(exclusion);

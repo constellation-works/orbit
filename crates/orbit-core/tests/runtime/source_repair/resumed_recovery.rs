@@ -375,6 +375,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
         }),
         ("escalated", |s, _| {
             s.final_recovery.as_mut().unwrap().decision = Some(FinalRecoveryDecision::Escalate {
+                act: None,
                 diagnosis: "no".into(),
                 human_action: "no".into(),
                 summary: None,

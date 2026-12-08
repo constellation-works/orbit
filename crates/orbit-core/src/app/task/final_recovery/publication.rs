@@ -4,6 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::workflow::FinalRecoveryAct;
 
 use super::FINAL_RECOVERY_UNRESUMABLE_PUBLICATION_EVENT;
 use super::plan::Plan;
@@ -36,7 +37,10 @@ pub(super) fn unresumable_publication(
             "",
             Some(diagnosis.clone()),
             &diagnosis,
-            "Resume the interrupted run after its worker stops, or explicitly discard the candidate.",
+            (
+                Some(FinalRecoveryAct::Reversible),
+                "Resume the interrupted run after its worker stops, or explicitly discard the candidate.",
+            ),
         )));
     }
     let Some(reason) =
@@ -80,7 +84,7 @@ pub(super) fn unresumable_publication(
         "",
         Some(diagnosis.clone()),
         &diagnosis,
-        &human_action,
+        (Some(FinalRecoveryAct::Reversible), &human_action),
     );
     plan.history.push(
         TaskHistoryEntry::new(

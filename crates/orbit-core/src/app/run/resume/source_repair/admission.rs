@@ -286,6 +286,9 @@ impl SourceRepairSubmission<'_> {
         }
         // Linked replays return above. A reservation without a run must still
         // respect a backlog hold before it can readmit the task or start work.
+        if let Some(wait) = task::recovery_wait(self.rt, &task)? {
+            return Err(OrbitError::InvalidInput(wait.detail()));
+        }
         if let Some(hold) = task::schedule_hold(self.rt, &task)? {
             return Err(hold.refusal(&task.id));
         }

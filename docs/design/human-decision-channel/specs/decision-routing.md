@@ -19,8 +19,8 @@ things: a condition that is not yet true, a second reader with the workspace's c
 something only the operator holds. The first raises no request. The second goes to a seat. Only
 the third reaches the operator, and it is a closed list of kinds.
 
-**Status.** The operator approved this design on 2026-12-07 ([ORB-33806]); nothing here is
-built. Code
+**Status.** The operator approved this design on 2026-12-07 ([ORB-33806]). Stage 1 implements
+final-recovery waits and records the kind of act an escalation asks for. Code
 and documents were read at `397e90c18d` (agent-main, 2026-12-07). Figures are measured unless
 marked as an estimate.
 

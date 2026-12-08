@@ -792,7 +792,8 @@ fn a_github_rate_limit_is_requeued_without_an_agent() {
         assert!(
             matches!(
                 &applications[0].decision,
-                FinalRecoveryDecision::Requeue { reason } if reason.starts_with("provider-rate-limit:")
+                FinalRecoveryDecision::Requeue { reason, .. }
+                    if reason.starts_with("provider-rate-limit:")
             ),
             "a rate limit is requeued, never escalated: {:?}",
             applications[0].decision
@@ -1631,7 +1632,7 @@ fn completion_observation_classifies_retry_policy_and_candidate_refusal() {
         assert_eq!(decision.kind(), kind);
         let text = match decision {
             FinalRecoveryDecision::Resume { rationale, .. } => rationale,
-            FinalRecoveryDecision::Requeue { reason } => reason,
+            FinalRecoveryDecision::Requeue { reason, .. } => reason,
             FinalRecoveryDecision::Escalate { diagnosis, .. } => diagnosis,
             other => panic!("unexpected {other:?}"),
         };
@@ -1776,6 +1777,7 @@ fn transient_observation_held_after_recovery_parks_or_requeues() {
 /// their failure paths.
 fn replayed_candidate_change_escalation_holds_after_the_same_observation_failure() {
     let escalation = FinalRecoveryDecision::Escalate {
+        act: None,
         diagnosis: "unchanged completion reuse refused: candidate-changed: host has no \
                     authenticated completion prefix; original error: TLS handshake timeout"
             .to_string(),
@@ -1824,7 +1826,7 @@ fn replayed_candidate_change_escalation_holds_after_the_same_observation_failure
 fn decision_text(decision: &FinalRecoveryDecision) -> String {
     match decision {
         FinalRecoveryDecision::Resume { rationale, .. } => rationale.clone(),
-        FinalRecoveryDecision::Requeue { reason } => reason.clone(),
+        FinalRecoveryDecision::Requeue { reason, .. } => reason.clone(),
         FinalRecoveryDecision::Escalate {
             diagnosis,
             human_action,
@@ -1856,7 +1858,7 @@ fn finished_run_tls_observation_readmits_unchanged_publication() {
         "{}",
         application.fault.fault_evidence
     );
-    let FinalRecoveryDecision::Requeue { reason } = &application.decision else {
+    let FinalRecoveryDecision::Requeue { reason, .. } = &application.decision else {
         panic!("finished unchanged observation requeues: {application:?}");
     };
     assert!(reason.contains("stopped-run"), "{reason}");
@@ -1895,7 +1897,7 @@ fn finished_run_tls_observation_readmits_unchanged_publication() {
     let (host, _) = observe_finished_completion(changed_policy, vec![Reply::Observation]);
     assert_count(&host, "decide", 0);
     assert_count(&host, "work", 1);
-    let FinalRecoveryDecision::Requeue { reason } = &first_application(&host).decision else {
+    let FinalRecoveryDecision::Requeue { reason, .. } = &first_application(&host).decision else {
         panic!("a policy change stays a policy requeue, not a stopped-run resume");
     };
     assert!(reason.contains("policy-changed"), "{reason}");

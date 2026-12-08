@@ -173,6 +173,7 @@ pub(super) fn admit_resume_step(
             let failed = &job.steps[failed_index].id;
             (
                 FinalRecoveryDecision::Escalate {
+                    act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
                     diagnosis: format!(
                         "final recovery asked to resume from `{step_id}`, which is neither the \
                          failed step `{failed}` nor an earlier step of its phase"

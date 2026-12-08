@@ -163,7 +163,7 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
             .unwrap()
             .unwrap();
         assert!(matches!(&after.final_recovery.as_ref().unwrap().decision,
-            Some(orbit_types::workflow::FinalRecoveryDecision::Requeue { reason })
+            Some(orbit_types::workflow::FinalRecoveryDecision::Requeue { reason, .. })
             if reason.contains("policy-changed") && reason.contains(match change { "budget" => "review budget", "baseline" => "baseline commands", _ => "timing" })));
         assert!(
             task::get_task_history(&f.runtime, &f.task)

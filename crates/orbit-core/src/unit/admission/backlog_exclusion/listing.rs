@@ -12,7 +12,8 @@ use super::super::unknown_footprint::{FootprintGuard, FootprintWave, whole_tree_
 use super::exclusions::{
     browser_kit_exclusion, clears_complexity_gate, footprint_exclusion, host_labels_exclusion,
     host_os_exclusion, human_crew_exclusion, inherited_only_epic_root_exclusion,
-    pilot_finding_exclusion, pilot_preparation_exclusion, scheduled_exclusion,
+    pilot_finding_exclusion, pilot_preparation_exclusion, recovery_wait_exclusion,
+    scheduled_exclusion,
 };
 use super::snapshot::backlog_snapshot_in_mode;
 use super::{
@@ -282,6 +283,12 @@ fn list_backlog_tasks_impl(
                 }
             })?;
             if let Some(exclusion) = human_crew_exclusion(runtime, &task) {
+                excluded.push(exclusion);
+                continue;
+            }
+            if let Some(exclusion) =
+                recovery_wait_exclusion(&task, task::recovery_wait(runtime, &task))
+            {
                 excluded.push(exclusion);
                 continue;
             }

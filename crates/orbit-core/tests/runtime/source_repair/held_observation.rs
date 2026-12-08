@@ -49,6 +49,7 @@ fn held_observation_fixture() -> Fixture {
             task_id: f.task.clone(),
             failed_step_id: "complete_pr".into(),
             decision: orbit_types::workflow::FinalRecoveryDecision::Escalate {
+                act: None,
                 diagnosis: "unchanged completion reuse refused: candidate-changed: host has no \
                             authenticated completion prefix; original error: TLS handshake \
                             timeout"

@@ -44,6 +44,7 @@ pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) review_baseline_commands: Vec<String>,
     pub(crate) validation_env: orbit_exec::ValidationEnvPolicy,
     pub(crate) workflow_distributed_completion: String,
+    pub(crate) final_recovery_wait_hours: u32,
     pub(crate) task_pilot_freshness:
         orbit_types::workflow::automation::members::PreparationFreshness,
     pub(crate) operation: orbit_config::OperationPolicy,
@@ -110,6 +111,7 @@ pub struct OrbitRuntimeSettings {
     /// How far this owner takes an accepted distributed handoff: `review` or
     /// `done` (`[workflow] distributed_completion`, default `review`).
     workflow_distributed_completion: String,
+    final_recovery_wait_hours: u32,
     /// `[workflow.task_pilot_freshness]`: the global layer a task-pilot
     /// routine's `trigger.state.freshness` overrides [ORB-13638].
     task_pilot_freshness: orbit_types::workflow::automation::members::PreparationFreshness,
@@ -235,6 +237,7 @@ impl OrbitRuntimeSettings {
             review_baseline_commands: workflow.review_baseline_commands,
             validation_env: workflow.validation_env,
             workflow_distributed_completion: workflow.workflow_distributed_completion,
+            final_recovery_wait_hours: workflow.final_recovery_wait_hours,
             task_pilot_freshness: workflow.task_pilot_freshness,
             crews: crews.crews,
             human_crews: crews.human_crews,
@@ -286,6 +289,10 @@ impl OrbitRuntimeSettings {
     /// All configured per-activity CLI wall-clock budget overrides, in seconds.
     pub fn activity_wall_clock_timeouts(&self) -> &std::collections::BTreeMap<String, u64> {
         &self.activity_timeouts
+    }
+
+    pub(crate) fn final_recovery_wait_hours(&self) -> u32 {
+        self.final_recovery_wait_hours
     }
 
     pub(crate) fn tag_label_requirements(&self) -> &orbit_types::task::TagLabelRequirements {
