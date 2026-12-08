@@ -1779,6 +1779,19 @@ fn seat_pause_and_resume_keep_the_live_mandate_consistent() {
     assert!(assert_seat_and_mandate_agree(&runtime, &task_id));
     seat_control(&runtime, "resume").unwrap();
     assert!(!assert_seat_and_mandate_agree(&runtime, &task_id));
+    let replayed_controls: Vec<Value> = task::get_task_history(&runtime, &task_id)
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.event == "resident_control")
+        .filter_map(|entry| serde_json::from_str(entry.note.as_deref()?).ok())
+        .collect();
+    assert_eq!(replayed_controls.len(), 2, "{replayed_controls:?}");
+    assert!(
+        replayed_controls
+            .iter()
+            .all(|note| note.get("stop_cause").is_none()),
+        "seat-replayed controls omit stop_cause: {replayed_controls:?}"
+    );
 
     // A rival control arrives while the holder is between its two effects.
     // It waits for the holder, so each starting pair ends in the one state the
@@ -2459,6 +2472,144 @@ fn seated_mandate_is_refused_outside_its_workspace() {
     assert!(second.contains(&shift), "{second}");
 }
 
+/// Newly written deadline stops record `stop_cause: "deadline"`, archive a
+/// clean seated shift, and leave the shift keeper unblocked; pre-change
+/// persisted stops omitting `stop_cause` are classified identically; a human
+/// stop whose reason starts with `"deadline:"` is rejected as a deadline stop
+/// and kept as a human stop.
+fn deadline_stop_cause_and_legacy_fixture_classification() {
+    let (_temp, runtime) = keeper_shift_fixture();
+    let core = orbit_core::composition::core_for_command(runtime.clone());
+    let utc = FixedOffset::east_opt(0).unwrap();
+
+    // 1. Newly written deadline stop archives a clean seated shift and does not block the keeper.
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: first_shift,
+        ..
+    } = shift_tick(&runtime)
+    else {
+        panic!("expected first shift opened");
+    };
+    let after_first = Utc.with_ymd_and_hms(2026, 12, 6, 7, 5, 0).unwrap();
+    let expired = resident::expire_resident_mandates_past_deadline(&runtime, after_first).unwrap();
+    assert_eq!(expired, vec![first_shift.clone()]);
+    assert_eq!(
+        task::get_task(&runtime, &first_shift)
+            .unwrap()
+            .status
+            .cli_name(),
+        "archived"
+    );
+    let first_stop_note: Value = task::get_task_history(&runtime, &first_shift)
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == "resident_control")
+        .filter_map(|entry| entry.note.as_deref())
+        .find_map(|note| serde_json::from_str(note).ok())
+        .expect("deadline stop history note");
+    assert_eq!(
+        first_stop_note["stop_cause"], "deadline",
+        "{first_stop_note}"
+    );
+
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: second_shift,
+        ..
+    } = run_resident_shift_keeper_tick_in_tz_for_test(&core, after_first, &utc)
+        .unwrap()
+        .expect("keeper opens after typed deadline stop")
+    else {
+        panic!("expected second shift opened after typed deadline stop");
+    };
+    assert_ne!(second_shift, first_shift);
+
+    // 2. Pre-change persisted fixture omitting `stop_cause` is classified identically.
+    let after_second = Utc.with_ymd_and_hms(2026, 12, 7, 7, 5, 0).unwrap();
+    let legacy_stop = json!({
+        "action": "stop",
+        "state": "ended",
+        "reason": "deadline: the mandate deadline has passed",
+        "by": "system",
+    });
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &second_shift,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(after_second, "system", "resident_control")
+                        .with_note(Some(legacy_stop.to_string())),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    resident::expire_resident_mandates_past_deadline(&runtime, after_second).unwrap();
+    assert_eq!(
+        task::get_task(&runtime, &second_shift)
+            .unwrap()
+            .status
+            .cli_name(),
+        "archived"
+    );
+    let ResidentShiftKeeperDecision::Opened {
+        task_id: third_shift,
+        ..
+    } = run_resident_shift_keeper_tick_in_tz_for_test(&core, after_second, &utc)
+        .unwrap()
+        .expect("keeper opens after legacy deadline stop")
+    else {
+        panic!("expected third shift opened after legacy deadline stop");
+    };
+    assert_ne!(third_shift, second_shift);
+
+    // 3. Human stop whose reason starts with `"deadline:"` is NOT a deadline stop:
+    //    it omits `stop_cause`, moves to `review` (not archived), and blocks the keeper.
+    call(
+        &runtime,
+        "orbit.resident.control",
+        json!({
+            "task_id": third_shift,
+            "action": "stop",
+            "reason": "deadline: operator ended shift early"
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        task::get_task(&runtime, &third_shift)
+            .unwrap()
+            .status
+            .cli_name(),
+        "review"
+    );
+    let human_stop_note: Value = task::get_task_history(&runtime, &third_shift)
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == "resident_control")
+        .filter_map(|entry| entry.note.as_deref())
+        .find_map(|note| serde_json::from_str(note).ok())
+        .expect("human stop history note");
+    assert!(
+        human_stop_note.get("stop_cause").is_none(),
+        "human stop omits stop_cause: {human_stop_note}"
+    );
+    assert_eq!(human_stop_note["human_actor"], true, "{human_stop_note}");
+
+    let after_third = Utc.with_ymd_and_hms(2026, 12, 8, 7, 5, 0).unwrap();
+    assert_eq!(
+        run_resident_shift_keeper_tick_in_tz_for_test(&core, after_third, &utc).unwrap(),
+        Some(ResidentShiftKeeperDecision::Skipped {
+            seat: "alpha".into(),
+            reason: "seat_stopped",
+        })
+    );
+    assert_eq!(
+        call(&runtime, "orbit.resident.show", json!({"task_id": "alpha"})).unwrap()["state"],
+        "stopped"
+    );
+}
+
 crate::scenario_table!(
     resident_seat,
     one_mandate_per_seat_and_hand_opened_mandate_unchanged,
@@ -2484,4 +2635,5 @@ crate::scenario_table!(
     resident_handoff_does_not_invert_with_the_keeper_scan,
     guarded_start_checks_the_seat_before_publishing_a_mandate,
     seated_mandate_is_refused_outside_its_workspace,
+    deadline_stop_cause_and_legacy_fixture_classification,
 );

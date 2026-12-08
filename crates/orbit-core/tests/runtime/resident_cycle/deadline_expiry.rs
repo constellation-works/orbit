@@ -156,15 +156,21 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         "{summary}"
     );
     let history = task::get_task_history(&fx.runtime, &mandate).unwrap();
+    let control_note: Value = history
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == "resident_control")
+        .filter_map(|entry| entry.note.as_deref())
+        .find_map(|note| serde_json::from_str(note).ok())
+        .expect("the deadline stop is recorded in history");
+    assert_eq!(control_note["action"], "stop", "{control_note}");
+    assert_eq!(control_note["state"], "ended", "{control_note}");
+    assert_eq!(control_note["stop_cause"], "deadline", "{control_note}");
     assert!(
-        history.iter().any(|entry| {
-            entry.event == "resident_control"
-                && entry
-                    .note
-                    .as_deref()
-                    .is_some_and(|note| note.contains("\"deadline:"))
-        }),
-        "the deadline stop is recorded in history: {history:?}"
+        control_note["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("deadline:")),
+        "{control_note}"
     );
 
     // A mandate whose deadline is still ahead is untouched, and expiring

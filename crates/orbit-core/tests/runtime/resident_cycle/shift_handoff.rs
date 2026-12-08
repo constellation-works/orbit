@@ -134,6 +134,15 @@ fn routine_shift_handoff_closes_and_wakes_its_successor() {
     let assignment = task::get_task(&fx.runtime, &previous).unwrap();
     assert_eq!(assignment.status, TaskStatus::Archived);
     assert!(assignment.execution_summary.contains("Rollout is ready."));
+    let stop_note: Value = task::get_task_history(&fx.runtime, &previous)
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == "resident_control")
+        .filter_map(|entry| entry.note.as_deref())
+        .find_map(|note| serde_json::from_str(note).ok())
+        .expect("deadline stop history note");
+    assert_eq!(stop_note["stop_cause"], "deadline", "{stop_note}");
     let attention = fx.operator_call("orbit.attention", json!({"kind": "review_waiting"}));
     assert!(
         attention["items"]
@@ -252,5 +261,33 @@ fn exceptional_shift_handoffs_wait_in_review() {
     assert_eq!(
         task::get_task(&fx.runtime, &stopped).unwrap().status,
         TaskStatus::Review
+    );
+
+    let deadline_prefixed_human = seat_shift(&fx, deadline, &[]);
+    fx.operator_call(
+        "orbit.resident.control",
+        json!({
+            "task_id": deadline_prefixed_human,
+            "action": "stop",
+            "reason": "deadline: operator ended this shift early"
+        }),
+    );
+    assert_eq!(
+        task::get_task(&fx.runtime, &deadline_prefixed_human)
+            .unwrap()
+            .status,
+        TaskStatus::Review
+    );
+    let human_stop_note: Value = task::get_task_history(&fx.runtime, &deadline_prefixed_human)
+        .unwrap()
+        .iter()
+        .rev()
+        .filter(|entry| entry.event == "resident_control")
+        .filter_map(|entry| entry.note.as_deref())
+        .find_map(|note| serde_json::from_str(note).ok())
+        .expect("human stop history note");
+    assert!(
+        human_stop_note.get("stop_cause").is_none(),
+        "manual stop omits stop_cause: {human_stop_note}"
     );
 }
