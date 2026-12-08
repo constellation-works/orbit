@@ -2,7 +2,7 @@
 title: GitHub App Auth — Design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-08
 last_validated: 2026-12-07
 status: Accepted
 feature: github-app-auth
@@ -16,7 +16,7 @@ related_artifacts: [ORB-33794]
 
 # GitHub App Auth — Design
 
-The operator approved this design on 2026-12-07; no part of it is built. It specifies the two
+The operator approved this design on 2026-12-07. [ORB-33862] built slice 1; the App mode remains to be built. It specifies the two
 auth modes, the one place
 a GitHub credential enters a child process, how an installation token is minted and shared, what
 fails and how it is reported, and what changes for the operator. File and line references are to
@@ -61,7 +61,7 @@ something does, the key becomes a table keyed by repository owner.
 
 ## 2. One credential provider
 
-### What exists
+### Before slice 1
 
 `gh` runs through five lanes and `git` through six runners
 ([call sites](./references/call-sites.md)). Two `gh` lanes clear the environment to an allowlist
@@ -220,8 +220,8 @@ state is untouched; the next call tries again.
 
 ### Naming a missing permission
 
-Today nothing maps GitHub's permission refusal to a class
-([call sites](./references/call-sites.md#failure-classification-today)). Two changes, for both
+Before [ORB-33862], nothing mapped GitHub's permission refusal to a class
+([call sites](./references/call-sites.md#failure-classification-after-slice-1)). Two changes, for both
 modes:
 
 1. **A typed class.** The private-VCS failure classes gain `credential` and `permission`.
@@ -378,7 +378,7 @@ and no agent performs them:
 
 Each lands and is seen working before the next is filed.
 
-1. **One request builder, typed failures, `doctor` probes.** No new mode. It gives every `gh`
+1. **One request builder, typed failures, `doctor` probes.** Done in [ORB-33862]; no new mode. It gives every `gh`
    lane the cleared environment, adds the `credential` and `permission` classes, and adds the
    `github-auth` row with per-permission probes. This alone names today's missing Checks
    permission.
@@ -419,5 +419,6 @@ Each lands and is seen working before the next is filed.
 ## Task References
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
+- [ORB-33862] — build slice 1, including typed failures and doctor probes.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -2,7 +2,7 @@
 title: GitHub App Auth — Overview
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-08
 last_validated: 2026-12-07
 status: Accepted
 stage: building
@@ -18,8 +18,8 @@ related_artifacts: [ORB-33794]
 
 # GitHub App Auth — Overview
 
-Orbit authenticates to GitHub in one of two modes. `gh`, the default, is today's behaviour: the
-operator's `gh` login or `GH_TOKEN`. `app` uses a GitHub App installation: Orbit signs a short
+The design offers two GitHub authentication modes. `gh`, the current default, uses the
+operator's `gh` login or `GH_TOKEN`. The planned `app` mode uses a GitHub App installation: Orbit signs a short
 request with the App's private key, receives a token that lasts one hour and carries only the
 permissions the App was granted, and hands that token to every `gh` and `git` call it makes. The
 mechanisms are in [2_design.md](./2_design.md), the decisions in
@@ -27,7 +27,7 @@ mechanisms are in [2_design.md](./2_design.md), the decisions in
 [references/call-sites.md](./references/call-sites.md).
 
 **Status.** The operator asked for this design and approved it on 2026-12-07 ([ORB-33794]).
-Slice 1 (one request builder, typed failures, the `doctor` row) is built. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
+Slice 1 (one request builder, typed failures, the `doctor` row) was built by [ORB-33862]. Code facts were read at `397e90c18d` (agent-main, 2026-12-07);
 GitHub facts were read from docs.github.com on the same day.
 
 ## 1. Motivation
@@ -40,12 +40,11 @@ GitHub facts were read from docs.github.com on the same day.
 | The token is a long-lived secret | A personal access token does not expire unless its owner sets a date, and it sits in the host's shell profile |
 | Every pull request, merge and comment Orbit makes is attributed to one person's account | The token is that account's |
 | The token is edited by hand for each new private repository | A fine-grained token lists its repositories |
-| A missing permission surfaces as a stalled task | No Orbit code maps GitHub's permission refusal to a class; `orbit doctor` has no GitHub check ([call sites](./references/call-sites.md#failure-classification-today)) |
+| A missing permission surfaces as a stalled task | Before [ORB-33862], Orbit did not classify GitHub permission refusals or check GitHub auth in `orbit doctor` ([call sites](./references/call-sites.md#failure-classification-after-slice-1)) |
 
-Two things in Orbit's own code make any second mode hard today. `gh` is spawned through five
-lanes that build its environment three different ways, and `git` through six runners, so there is
-no one place to put a credential. And Orbit learns which account it is from `gh api user`, a call
-an installation token cannot make.
+Before slice 1, Orbit's five `gh` lanes built their environments three ways. [ORB-33862]
+centralized their environment; six `git` runners still need an App credential route. Orbit also
+learns its account from `gh api user`, a call an installation token cannot make.
 
 ### Intended outcome
 
@@ -79,18 +78,19 @@ an installation token cannot make.
 | Concern | File | Task |
 |---------|------|------|
 | Modes, config keys, scope and precedence | [2_design.md §1](./2_design.md#1-modes-and-configuration) | [ORB-33794] |
-| One credential provider for `gh` and `git` | [2_design.md §2](./2_design.md#2-one-credential-provider) | [ORB-33794] |
+| One credential provider for `gh` and `git` | [2_design.md §2](./2_design.md#2-one-credential-provider) | [ORB-33862] (slice 1 done); `git` route planned |
 | Minting, the token store, refresh and clock skew | [2_design.md §3](./2_design.md#3-the-installation-token) | [ORB-33794] |
-| Failure modes and how a missing permission is reported | [2_design.md §4](./2_design.md#4-failures) | [ORB-33794] |
+| Failure modes and how a missing permission is reported | [2_design.md §4](./2_design.md#4-failures) | [ORB-33862] (slice 1 done) |
 | Attribution, review independence and merge authority | [2_design.md §5](./2_design.md#5-attribution) | [ORB-33794] |
 | Required App permissions | [2_design.md §6](./2_design.md#6-required-permissions) | [ORB-33794] |
 | Migration, doctor, docs and the operator's own steps | [2_design.md §7](./2_design.md#7-migration) | [ORB-33794] |
-| Delivery slices | [2_design.md §8](./2_design.md#8-slices) | [ORB-33794] |
+| Delivery slices | [2_design.md §8](./2_design.md#8-slices) | [ORB-33862] (slice 1 done); later slices planned |
 | Every call site and its route | [references/call-sites.md](./references/call-sites.md) | [ORB-33794] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | [ORB-33794] |
 
 ## Task References
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
+- [ORB-33862] — build the shared request environment, typed failures and doctor probes.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

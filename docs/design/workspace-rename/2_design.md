@@ -2,7 +2,7 @@
 title: Workspace Rename — Design
 owner: daniel
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-08
 last_validated: 2026-12-07
 status: Accepted
 feature: workspace-rename
@@ -48,14 +48,14 @@ Renaming the key itself (Option A) would rewrite ~60 SQLite tables, task partiti
 3. **Resolve retired names permanently with a forwarding warning.**
    - `resolve_logical_workspace_with_forward` and `find_workspace_with_forward` check exact live `id` or `name` first, then fall back to `retired_names`.
    - Every forwarding resolution returns `forwarded_from: Some(retired_name)` and formats one shared warning naming the old name, new name, and id.
-   - **CLI:** `--workspace <old>`, `ORBIT_WORKSPACE=<old>`, `orbit tool run --input '{"workspace":"<old>"}'`, `--host <host> --workspace <old>`, and positional workspace selectors resolve the workspace and print the forwarding warning to `stderr` so `stdout` and `--json` stay unpolluted.
+   - **CLI:** `--workspace <old>`, `ORBIT_WORKSPACE=<old>`, `orbit tool run --input '{"workspace":"<old>"}'`, `--host <host> --workspace <old>`, and positional workspace selectors resolve the workspace and print the forwarding warning to `stderr` so `stdout` and `--json` stay unpolluted. [ORB-33587] repaired the warning when `tool run` selects the current checkout.
    - **MCP:** Direct and federated workspace resolution resolve retired names, emit a `tracing::warn!`, and attach the forwarding warning to the response `warnings` envelope key (preserving existing fields and structured content). Federated `host_workspace_selector` also matches `retired_names` from live discovery envelopes.
 4. **Bindings reached by rename.**
    - **Task records:** Untouched. Zero task ids, descriptions, comments, events, artifacts, or history rows change.
    - **Task-registry metadata:** `workspace_bindings.slug` is updated for the workspace's partition so subsequent `workspace init --force` and publication exports observe the new slug without touching any task data.
-   - **Routines:** The host store updates `routine_breakers.source_workspace` and `routine_fires.source_workspace` in one transaction. Publication happens first, so a store failure can leave the old sources behind. After the store recovers, repeat `orbit workspace rename <old> <new>` to reconcile all reserved previous names to the registered name; a subsequent rename also reconciles them. This preserves breaker and fire history and restores `routine_tripped` attention items.
+   - **Routines:** The host store updates `routine_breakers.source_workspace` and `routine_fires.source_workspace` in one transaction. Publication happens first, so a store failure can leave the old sources behind. After the store recovers, repeat `orbit workspace rename <old> <new>` to reconcile all reserved previous names to the registered name; a subsequent rename also reconciles them. This preserves breaker and fire history and restores `routine_tripped` attention items. [ORB-33594] serialized overlapping owner renames; [ORB-33630] added recovery for partial migration.
    - **Task publication bindings:** Keyed by `workspace_id`, so existing publication bindings keep working unchanged after rename and remain reachable by both the new name and the retired name.
-   - **Replicas on other hosts:** Owner discovery (`orbit.workspace.list` / federated discovery) advertises the updated `name` and `retired_names`. Replica registration (`POST /api/workspaces` and `register_replica`) accepts `id != canonicalize_workspace_id(name)`, propagates `retired_names`, and reconciles a renamed workspace on an existing replica checkout instead of failing with `path_registered`.
+   - **Replicas on other hosts:** Owner discovery (`orbit.workspace.list` / federated discovery) advertises the updated `name` and `retired_names`. Replica registration (`POST /api/workspaces` and `register_replica`) accepts `id != canonicalize_workspace_id(name)`, propagates `retired_names`, and reconciles a renamed workspace on an existing replica checkout instead of failing with `path_registered`. [ORB-33585] also migrates host-local routine sources during replica reconciliation.
    - **Workspace event:** `orbit workspace rename` records an audited workspace event (`command: "workspace"`, `subcommand: "rename"`, `target_type: "workspace"`, `target_id: <workspace_id>`, `workspace_id: <workspace_id>`) with `old_name`, `new_name`, and `retired_names` in `arguments_json`.
    - **Dashboard:** `DashboardState` reloads `workspaces.json` on mtime/length change and evicts cached runtimes whose `workspace_name` changed, so `/api/workspaces` and every workspace-scoped endpoint show the new name immediately.
 5. **Operator-only command.**
@@ -67,4 +67,10 @@ The stable `id` keeps its original spelling permanently. Renaming `boson` (`ws_b
 
 ## Task References
 
-- ORB-33412: approved Option B design and built workspace rename, retired-name forwarding, routine/replica/dashboard integration, and tests.
+- [ORB-33412] — approve Option B and build workspace rename and its integrations.
+- [ORB-33585] — preserve routine sources when an existing replica learns a rename.
+- [ORB-33587] — preserve forwarding warnings for tool runs in the current checkout.
+- [ORB-33594] — serialize overlapping rename migrations.
+- [ORB-33630] — recover routine state after a partial rename.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

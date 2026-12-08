@@ -2,7 +2,7 @@
 title: State Compatibility — Design
 owner: claude
 created_date: 2026-09-13
-updated_date: 2026-11-03
+updated_date: 2026-12-08
 last_validated: 2026-11-03
 status: Draft
 feature: state-compatibility
@@ -91,7 +91,7 @@ contract replaces.
 
 ## 3 The decision
 
-`contracts::compat::evaluate_newer_state` runs only when the recorded version
+`orbit_common::storage::compatibility::evaluate_newer_state` runs only when the recorded version
 exceeds the binary's supported version:
 
 1. No record → refuse (state written before this contract, or by a binary
@@ -121,7 +121,7 @@ inserted, so existing operator habits and log greps still match.
 
 For the store database, a read-only forward-compatible open pins the writer connection
 with `PRAGMA query_only=ON` before `Store::open` returns, and `Store` refuses
-its write surfaces (`with_transaction*`, store-metadata writes) with a scoped
+its transaction write surfaces (`with_transaction*`) with a scoped
 `OrbitError::Migration` naming the operation. The pragma is the guarantee;
 the early refusals only make the error actionable instead of
 `attempt to write a readonly database`. Reader-pool connections are already
@@ -131,6 +131,12 @@ For the layout, the pre-flight applies no migration and does not rewrite the
 marker or the record. There is no single choke point for arbitrary `.orbit/`
 file writes, so a layout change an older *writer* could damage refuses older
 binaries whether it is declared `ReadCompatible` or `Breaking`.
+
+[ORB-24570] retired the legacy v2 JSON importer and its store-metadata read/write
+helpers; obsolete run and audit JSON files are no longer imported on runtime open.
+
+A pending workspace layout migration is also bound to the generation authority
+protecting its live clients; [ORB-20244] refuses a mismatched authority before writes.
 
 ## 5 Surfaces
 
@@ -168,7 +174,7 @@ backfill helper, while a later entry can re-derive rows with a newer map.
 The store schema golden applies entries 1..N to an empty database independently
 for every N. It captures the normalized `sqlite_schema` rows (including
 indexes and SQL, excluding physical root-page numbers), ordered deterministically.
-The checked-in `migration/tests/store_schema.golden` stores lossless row additions
+The checked-in `crates/orbit-store/src/driver/sqlite/host/schema/tests/store_schema.golden` stores lossless row additions
 and removals between consecutive full dumps, so replaying the deltas reconstructs
 all prefixes, including entries that leave the schema unchanged. `make goldens`
 checks it; `make goldens UPDATE=1` regenerates it. A new entry adds a new prefix;
@@ -208,7 +214,8 @@ recognized v6. The pre-v5 rewrites and the v6 recognition now live only in
 that body; the recognition ignores the ledger's own `schema_meta` table,
 which the engine creates in the same transaction, and still mirrors envelope
 stamps a marked v6 may or may not carry. An unrecognized shape refuses
-before anything is written. Seeding the allocator is data, not shape: every
+before anything is written; [ORB-25913] aligned read-only observation guidance
+with that same adoption check. Seeding the allocator is data, not shape: every
 writable open that finds no `local` allocator row seeds it after the ledger
 has run.
 
@@ -216,7 +223,8 @@ Registry v2, `index_task_type`, is `Additive`: it adds a nullable
 `task_bundle_index.task_type` column and an index on workspace, type and
 creation time, for the defect trend. A binary without the entry keeps writing
 the registry; its upserts preserve the column's previous value and its inserts
-leave it `NULL`. Before reading defects, the newer binary checks the generated
+leave it `NULL`. [ORB-31927] also made read-only pre-ledger v5 listings
+project a missing task type as `NULL` and fall back to bundles. Before reading defects, the newer binary checks the generated
 index against canonical envelopes, including nullable `task_type` in both the
 comparison and persisted freshness fingerprints. A missing or stale type
 requests a best-effort workspace index rebuild from bundles. This covers both
@@ -322,7 +330,8 @@ There is no new layout version, and no shipped migration is changed.
 [ORB-15824] gave the protected `authority.db` its own registry on the
 shared SQLite ledger. Its additive v1 baseline lives in
 `crates/orbit-store/src/driver/sqlite/authority/schema/mod.rs` and freezes all five
-shipped tables, including the formerly first-use worker bindings. The database
+shipped tables, including the formerly first-use worker bindings. [ORB-28384] moved
+the authority database driver and ledger into `orbit-store` without changing the format. The database
 keeps its own `schema_meta` and `migration.compat`; it is separate from both
 the task registry and the ordinary store.
 
@@ -392,6 +401,11 @@ The listener store still requires writable storage and refuses newer schemas.
 - [ORB-15824] moved recovery authority onto its own versioned schema ledger.
 - [ORB-16825] repaired defect-index task-type freshness after writes from older binaries.
 - [ORB-17530] preserved older-client handoff compatibility with a sidecar and read-compatible v57.
+- [ORB-20244] bound layout upgrades to the authority protecting live clients.
 - [ORB-21604] fenced older workspace writers from dropping skipped-step resume markers with breaking layout v9.
+- [ORB-24570] retired the legacy v2 JSON importer and its metadata helpers.
+- [ORB-25913] aligned read-only guidance for unrecognized pre-ledger v6 registries.
+- [ORB-28384] moved the recovery authority ledger into the store driver.
+- [ORB-31927] repaired read-only listing for pre-ledger v5 registries.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

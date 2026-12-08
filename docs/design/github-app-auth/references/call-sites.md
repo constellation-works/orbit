@@ -11,9 +11,12 @@ Every production site where Orbit runs `gh`, calls GitHub over HTTP, reads `GH_T
 Test-only code is left out. Each listed site was opened and confirmed, except the nine named under
 [Not determined](#not-determined). Nothing was run.
 
+The tables below preserve the baseline for the design in [ORB-33794], before slice 1. [ORB-33862] moved the `gh` lanes
+to a cleared, provider-bound environment; the App and network `git` routes remain planned.
+
 ## Lanes and routes
 
-| Lane | Built by | Environment today | Route under the design |
+| Lane | Built by at baseline | Environment at baseline | Route under the design |
 |---|---|---|---|
 | L1 engine delivery (`vcs/operations/*`) | `build_vcs_request`, `crates/orbit-engine/src/executor/automation/vcs/operations/process.rs:212` | cleared to `gh_environment` | `GH_TOKEN` from the provider |
 | L2 engine sweeps (CI failure, security) | `github_host::run_gh_process`, `crates/orbit-engine/src/executor/automation/github_host.rs:64` | cleared to `gh_environment` | `GH_TOKEN` from the provider |
@@ -205,23 +208,22 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
   (`crates/orbit-engine/src/executor/automation/vcs/commit/author.rs`), set through
   `GIT_AUTHOR_*` and `GIT_COMMITTER_*`. There is no sign-off and no commit signing.
 
-## Failure classification today
+## Failure classification after slice 1
 
-- `PrivateVcsFailureClass` (`crates/orbit-common/src/error/kinds.rs:538`) has transient and
-  other variants only. No auth, permission or not-found class exists.
+- [ORB-33862] added `Credential` and `Permission` to `PrivateVcsFailureClass`
+  (`crates/orbit-common/src/error/kinds.rs`).
 - A text matcher in `vcs/operations/process.rs` labelled missing credentials. Slice 1 replaced
   it with the typed `credential` class. Rate limits are typed by `read_throttle` (`crates/orbit-tools/src/gh_request.rs:38`).
-- "Resource not accessible by integration" is mapped to no class. Ad hoc text mappers exist in
-  `vcs/operations/ci/rerun.rs:573`, `dependabot/query.rs:163` and
-  `crates/orbit-runtime/src/host/forge/mod.rs:719`.
+- The shared `classify_github_refusal` maps integration and personal-access-token permission
+  refusals to `Permission` (`crates/orbit-tools/src/github_auth/refusal.rs`).
 - The readers that need Checks read: the GraphQL status rollup and required-check queries
   (`vcs/operations/pr/status_rollup.rs`, `pr/queries.rs:401`, `builtin/github/task_prs.rs:110`,
   `:138`, `prerequisite/snapshot.rs:224`) and the REST check-run, check-suite, status and
   annotation reads (`check_annotations.rs:182`, `prerequisite/snapshot.rs:351`, `:365`,
   `prerequisite/evidence.rs:208`, `failed_workflow.rs:213`, `emission.rs:411`,
   `ci/query.rs:362`, `builtin/github/run/annotations.rs:23`).
-- `orbit doctor` has no GitHub auth check. Its one adjacent row, `forge-remote`
-  (`crates/orbit-core/src/app/doctor/workspace.rs:84`), checks only that a remote names a host.
+- `orbit doctor` reports a `github-auth` row with permission probes when run by the operator
+  (`crates/orbit-core/src/app/doctor/github_auth.rs`).
 
 ## Outside the crates
 
@@ -258,5 +260,6 @@ No other direct HTTP to GitHub exists in crates/: `api.github.com` appears only 
 ## Task References
 
 - [ORB-33794] — design configurable GitHub auth: gh (default) or a GitHub App.
+- [ORB-33862] — build the cleared environment, refusal classes and doctor probes.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
