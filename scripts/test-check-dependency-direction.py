@@ -2007,11 +2007,11 @@ class RelativeImportTests(unittest.TestCase):
             ("../app/doctor/note.rs", "// crate::bootstrap::browser_kit was the old path.\n"),
         ], rejected=False)
 
-    def run_guard(self, env=None, shell="bash"):
+    def run_guard(self, env=None, shell="bash", guard=None):
         """Run the public guard script once over the case's fixture tree."""
         with GUARD_RUNS_LOCK:
             GUARD_RUNS[0] += 1
-        command = [shell, str(self.guard)]
+        command = [shell, str(guard or self.guard)]
         deadline = self.guard_deadline_seconds or GUARD_TIMEOUT_SECONDS
         with _fixture_process(command, env=env or self.env) as process:
             return self._supervise_group(
@@ -3349,22 +3349,35 @@ class RelativeImportTests(unittest.TestCase):
     def test_inherent_call_in_scan_root_linked_outside_src_is_reported(self):
         # [ORB-33867] A scan root that resolves outside any `src` directory has
         # no crate module path; the guard crashed with a TypeError instead of
-        # reporting the adapter call in it.
-        linked = self.root / "outside-application"
-        self.app.rename(linked)
-        self.app.symlink_to(linked, target_is_directory=True)
-        caller = linked / "task/worker.rs"
-        caller.parent.mkdir(parents=True)
-        caller.write_text("impl OrbitRuntime {\n"
-                          "    fn drive(&self) { self.fresh_owner_probe(); }\n"
-                          "}\n")
-        adapter = self.root / "crates/orbit-core/src/adapter"
-        (adapter / "owner.rs").write_text(
-            "impl OrbitRuntime { pub(crate) fn fresh_owner_probe(&self) {} }\n")
-        result = self.run_guard()
-        self.assertEqual(result.stderr, "", result.stderr)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"{self.app / 'task/worker.rs'}:2:", result.stdout)
+        # reporting the adapter call in it. Scoping the probe to
+        # `pub(in crate::application)` and running inside a `src` ancestor
+        # ensures an ancestor `src` above the checkout cannot satisfy the check.
+        def check_layout(root, guard, env):
+            app = root / dependency_guard_fixture.CORE_APPLICATION
+            linked = root / "outside-application"
+            app.rename(linked)
+            app.symlink_to(linked, target_is_directory=True)
+            caller = linked / "task/worker.rs"
+            caller.parent.mkdir(parents=True)
+            caller.write_text("impl OrbitRuntime {\n"
+                              "    fn drive(&self) { self.fresh_owner_probe(); }\n"
+                              "}\n")
+            adapter = root / "crates/orbit-core/src/adapter"
+            (adapter / "owner.rs").write_text(
+                "impl OrbitRuntime { pub(in crate::application) fn fresh_owner_probe(&self) {} }\n")
+            result = self.run_guard(env=env, guard=guard)
+            self.assertEqual(result.stderr, "", result.stderr)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn(f"{app / 'task/worker.rs'}:2:", result.stdout)
+
+        with self.subTest(layout="ordinary"):
+            check_layout(self.root, self.guard, self.env)
+        with self.subTest(layout="src-ancestor"):
+            nested_root = self.root / "src/checkout"
+            nested_guard, nested_env = dependency_guard_fixture.prepare_guard_workspace(
+                nested_root,
+            )
+            check_layout(nested_root, nested_guard, dict(os.environ, **nested_env))
 
     def test_joiner_ports_and_their_mentions_accepted(self):
         # Both callers present in one run: acceptance must hold for each
