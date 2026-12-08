@@ -3379,6 +3379,23 @@ class RelativeImportTests(unittest.TestCase):
             )
             check_layout(nested_root, nested_guard, dict(os.environ, **nested_env))
 
+    def test_relative_import_in_scan_root_linked_outside_checkout_is_reported(self):
+        # [ORB-33940] A scan root linked to a source tree outside the checkout
+        # keeps its logical module path, so `super::super::adapter` resolves to
+        # `crate::adapter` instead of passing unchecked.
+        checkout = self.root / "checkout"
+        guard, env_updates = dependency_guard_fixture.prepare_guard_workspace(checkout)
+        app = checkout / dependency_guard_fixture.CORE_APPLICATION
+        linked = self.root / "external-copy/src/application"
+        linked.parent.mkdir(parents=True)
+        app.rename(linked)
+        app.symlink_to(linked, target_is_directory=True)
+        (linked / "worker.rs").write_text("use super::super::adapter::Owner;\n")
+        result = self.run_guard(env=dict(os.environ, **env_updates), guard=guard)
+        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"{app / 'worker.rs'}:1:", result.stdout)
+
     def test_joiner_ports_and_their_mentions_accepted(self):
         # Both callers present in one run: acceptance must hold for each
         # beside the other, which is at least as strong as one at a time.
