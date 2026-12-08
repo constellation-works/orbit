@@ -1451,8 +1451,18 @@ def inherent_visibility(toks, i, parts):
                 return []
             if inner == ["super"]:
                 return parts[:-1]
-            if inner[:1] == ["in"] and inner[1:2] == ["crate"]:
-                return inner[2:]
+            if inner[:1] == ["in"]:
+                restriction = inner[1:]
+                if restriction[:1] == ["crate"]:
+                    return restriction[1:]
+                if restriction[:1] == ["self"]:
+                    return parts + restriction[1:]
+                if restriction[:1] == ["super"]:
+                    scope = parts
+                    while restriction[:1] == ["super"]:
+                        scope = scope[:-1]
+                        restriction = restriction[1:]
+                    return scope + restriction
     return None
 
 
@@ -1544,9 +1554,12 @@ def run_inherent_calls_into(args, out, err):
     allowed = re.compile(args[3]) if len(args) > 3 and args[3] else None
     exempt = [p for p in (args[4].split("|") if len(args) > 4 and args[4] else [])]
     defs_root = pathlib.Path(args[5]) if len(args) > 5 and args[5] else app
-    def_prefix = tuple(defs_root.relative_to(app.parent).parts)
-    lower_path = [app.name, *[part for part in module.split("/") if part]]
-    names = set()
+    crate_src = next((parent for parent in (defs_root, *defs_root.parents)
+                      if parent.name == "src"), None)
+    def_prefix = tuple(defs_root.relative_to(crate_src).parts) if crate_src else tuple(
+        defs_root.relative_to(app.parent).parts
+    )
+    scopes_by_name = {}
     for top in upper:
         top_root = defs_root / top
         if not top_root.exists() and top != "" and (defs_root / f"{top}.rs").is_file():
@@ -1556,8 +1569,7 @@ def run_inherent_calls_into(args, out, err):
             print(f"dependency scan path missing: {missing}", file=err)
             return 1
         for fn_name, scope in orbit_runtime_methods(top_root, defs_root, def_prefix):
-            if lower_path[:len(scope)] == scope:
-                names.add(fn_name)
+            scopes_by_name.setdefault(fn_name, []).append(scope)
     scan_root = app / module
     if not scan_root.exists():
         alt = scan_root.with_name(scan_root.name + ".rs") if scan_root.suffix == "" else None
@@ -1570,9 +1582,20 @@ def run_inherent_calls_into(args, out, err):
     for path, rel in production_files(scan_root, app):
         if any(str(rel).startswith(e) for e in exempt):
             continue
+        entry = get_file(path)
+        lower_path = entry["module_parts"]
+        if lower_path is None:
+            lower_path = [app.name, *rel.with_suffix().parts]
+            if lower_path[-1:] == ["mod"]:
+                lower_path.pop()
+        elif lower_path[-1:] in (["lib"], ["main"]):
+            lower_path.pop()
+        names = {
+            name for name, scopes in scopes_by_name.items()
+            if any(lower_path[:len(scope)] == scope for scope in scopes)
+        }
         if not names:
             continue
-        entry = get_file(path)
         source = entry["source"]
         lines = entry["lines"]
         for t, start in get_inherent_candidates(entry):

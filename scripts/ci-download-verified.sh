@@ -190,31 +190,33 @@ def download():
     if args.cache_file is not None and args.cache_file == args.destination:
         raise ValueError("cache file must differ from the destination")
 
-    def verified_digest(path):
+    def verified_digest(path, staged=None):
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             while chunk := stream.read(1024 * 1024):
                 remaining()
                 digest.update(chunk)
+                if staged is not None:
+                    staged.write(chunk)
         return digest.hexdigest()
+
+    def stage_verified_copy(source, candidate):
+        with candidate.open("xb") as staged:
+            if verified_digest(source, staged) != args.sha256.lower():
+                raise ValueError("SHA-256 mismatch; refusing cached archive")
+        remaining()
 
     # Warm path: a restored archive is published only after the same SHA-256
     # check as a download. A tampered cache entry fails closed instead of
     # falling through to the network, so corruption is never masked.
-    # The check reads a private copy on the destination filesystem, and that
+    # Verification stages a private copy on the destination filesystem, and that
     # copy is what gets published. Linking the cache path instead would publish
     # whatever the path names by then, and would leave the destination sharing
     # the cache entry's inode. Publication never replaces an existing entry.
     if args.cache_file is not None and os.path.lexists(args.cache_file):
         with tempfile.TemporaryDirectory(prefix=".ci-download-", dir=args.destination.parent) as scratch:
             candidate = Path(scratch) / "cached"
-            with args.cache_file.open("rb") as source, candidate.open("xb") as staged:
-                while chunk := source.read(1024 * 1024):
-                    remaining()
-                    staged.write(chunk)
-            if verified_digest(candidate) != args.sha256.lower():
-                raise ValueError("SHA-256 mismatch; refusing cached archive")
-            remaining()
+            stage_verified_copy(args.cache_file, candidate)
             os.link(candidate, args.destination)
         log("cache=hit outcome=verified")
         return
@@ -274,9 +276,14 @@ def download():
                 if args.cache_file is not None and not os.path.lexists(args.cache_file):
                     try:
                         args.cache_file.parent.mkdir(parents=True, exist_ok=True)
-                        os.link(candidate, args.cache_file)
+                        with tempfile.TemporaryDirectory(
+                            prefix=".ci-download-", dir=args.cache_file.parent
+                        ) as cache_scratch:
+                            cached = Path(cache_scratch) / "archive"
+                            stage_verified_copy(candidate, cached)
+                            os.link(cached, args.cache_file)
                         log("cache=stored")
-                    except OSError as store_error:
+                    except (OSError, ValueError) as store_error:
                         log(f"cache=store_failed error={store_error}")
                 log(f"attempt={attempt} outcome=verified")
                 return

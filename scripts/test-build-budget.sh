@@ -1504,6 +1504,25 @@ grep -Fq 'slot=None' "$TMP/bypass/events" || fail "bypass unexpectedly acquired 
 PRIORITY_PROBE='python3 -c "import os; print(os.getpriority(os.PRIO_PROCESS, 0))"'
 if [[ "$(uname -s)" == Linux ]]; then
   PRIORITY_PROBE+='; ionice -p $$'
+  mkdir "$TMP/priority-refused"
+  cat >"$TMP/priority-refused/ionice" <<'EOF'
+#!/bin/sh
+ignore=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -t|--ignore) ignore=true ;;
+    --) shift; break ;;
+  esac
+  shift
+done
+"$ignore" || exit 79
+exec "$@"
+EOF
+  chmod +x "$TMP/priority-refused/ionice"
+  refused_status=0
+  PATH="$TMP/priority-refused:$PATH" ORBIT_BUILD_BUDGET_DIR="$TMP/locks-priority-refused" \
+    "$WRAPPER" -- sh -c 'exit 42' || refused_status=$?
+  [[ "$refused_status" -eq 42 ]] || fail "an IO priority refusal changed the wrapped command's status"
 fi
 
 # run_priority_case NAME [VAR=value ...] runs the probe through the wrapper with its own budget.

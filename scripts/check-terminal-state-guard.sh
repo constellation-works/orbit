@@ -24,7 +24,6 @@ cli_src="crates/orbit-cli/src"
 
 allowed=(
   "$cli_src/output/common/sink.rs"
-  "$cli_src/output/common/tests/sink.rs"
 )
 
 # `IsTerminal` covers `x.is_terminal()` too when the trait is imported by name
@@ -53,6 +52,12 @@ if [[ ! -e "$cli_src" ]]; then
 fi
 
 failed=0
+rg_tmp_out=""
+rg_tmp_err=""
+trap 'rm -f -- "$rg_tmp_out" "$rg_tmp_err"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 rg_tmp_out="$(mktemp)"
 rg_tmp_err="$(mktemp)"
 for pattern in "${patterns[@]}"; do
@@ -93,7 +98,6 @@ for pattern in "${patterns[@]}"; do
     fi
   done <"$rg_tmp_out"
 done
-rm -f "$rg_tmp_out" "$rg_tmp_err"
 
 if [[ "$failed" -ne 0 ]]; then
   echo "resolve it once in crates/orbit-cli/src/output/common/sink.rs and read it from there" >&2

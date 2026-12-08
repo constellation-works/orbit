@@ -135,6 +135,8 @@ def test_only(root, path):
         owners.add(directory.with_suffix(".rs"))
     if path.name == "mod.rs":
         owners.update(directory.parent / name for name in ("mod.rs", "lib.rs", "main.rs"))
+        if directory.parent.name:
+            owners.add(directory.parent.with_suffix(".rs"))
     gates = []
     for owner in sorted(owners):
         if owner == path or not (root / owner).is_file():

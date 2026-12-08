@@ -74,7 +74,7 @@ try:
     directories = (
         "a", "b", "a-target", "b-target", "warm-target", "real-custom-a",
         "real-custom-b", "probe", "probe-target", "probe-c", "probe-d",
-        "probe-c-target", "probe-d-target", "bin",
+        "probe-c-target", "probe-d-target", "bin", "timings",
     )
     files = ("sccache.sock", "last-elapsed", "bwrap-probe.err",
              "namespace-arm.out", ".orbit-compiler-cache-bench-owner")
@@ -231,7 +231,8 @@ cleanup() {
   if verify_bench_ownership; then
     stop_owned_daemon
     rm -rf "$WORKDIR/a" "$WORKDIR/b" "$WORKDIR/a-target" "$WORKDIR/b-target" \
-      "$WORKDIR/warm-target" \
+      "$WORKDIR/warm-target" "$WORKDIR/real-custom-a" "$WORKDIR/real-custom-b" \
+      "$WORKDIR/probe" "$WORKDIR/probe-target" "$WORKDIR/timings" \
       "$WORKDIR/probe-c" "$WORKDIR/probe-d" "$WORKDIR/probe-c-target" "$WORKDIR/probe-d-target" \
       || status=1
   else
@@ -248,7 +249,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 require_bench_ownership
-mkdir -p "$WORKDIR" "$CACHE_DIR" "$(dirname "$RESULT")"
+mkdir -p "$WORKDIR/timings" "$CACHE_DIR" "$(dirname "$RESULT")"
 require_bench_ownership
 set -o noclobber
 : >"$RESULT"
@@ -365,7 +366,7 @@ time_cmd() {
   local label="$1"
   shift
   local start end elapsed timefile status
-  timefile="$(mktemp "$WORKDIR/time-$label.XXXXXX")"
+  timefile="$(mktemp "$WORKDIR/timings/$label.XXXXXX")"
   start="$(now)"
   status=0
   # GNU time supports -f/-o; BSD time (macOS /usr/bin/time) does not.
@@ -378,6 +379,7 @@ time_cmd() {
   end="$(now)"
   elapsed="$(secs "$start" "$end")"
   log "    wall_s=$elapsed  $(tr '\n' ' ' <"$timefile")"
+  rm -- "$timefile"
   printf '%s\n' "$elapsed" >"$WORKDIR/last-elapsed"
   return "$status"
 }

@@ -99,6 +99,9 @@ class ProductionPathsTests(unittest.TestCase):
         self.write("crates/demo/src/test_support/mod.rs", "fn fixture() {}\n")
         self.write("crates/demo/src/lib.rs", "#[cfg(test)]\nmod test_support;\n")
         self.assert_passes()
+        self.write("crates/demo/src/helper.rs", "#[cfg(test)]\nmod test_support;\n")
+        self.write("crates/demo/src/helper/test_support/mod.rs", "fn fixture() {}\n")
+        self.assert_passes()
 
     def test_comments_literals_other_items_and_conditional_attributes_cannot_exempt(self):
         path = "crates/demo/src/child_test.rs"

@@ -49,6 +49,14 @@ class PortabilityTests(unittest.TestCase):
                 self.assertIn("crates/example/", result.stderr)
             return result
 
+    def test_precise_capture_syntax_does_not_start_an_import(self):
+        self.check_tree({"src/lib.rs": "fn capture<'a>(s: &'a str) -> impl Copy + use<'a> { s }"}, 0)
+        result = self.check_tree({"src/lib.rs": (
+            "fn capture<'a>(s: &'a str) -> impl Copy + use<'a> { s }\n" + IMPORT
+        )}, 1)
+        self.assertNotIn("src/lib.rs:1:", result.stderr)
+        self.assertIn("src/lib.rs:2:", result.stderr)
+
     def test_both_windows_compile_incidents_require_a_gate(self):
         for source in INCIDENTS:
             with self.subTest(source=source):

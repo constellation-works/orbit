@@ -84,12 +84,14 @@ class LogicalLine:
         self.line = line
 
 
-def _strip_comment(line: str) -> str:
+def _strip_comment(text: str) -> str:
+    kept = []
+    start = 0
     in_single = False
     in_double = False
     index = 0
-    while index < len(line):
-        char = line[index]
+    while index < len(text):
+        char = text[index]
         if char == "\\" and in_double:
             index += 2
             continue
@@ -98,9 +100,14 @@ def _strip_comment(line: str) -> str:
         elif char == '"' and not in_single:
             in_double = not in_double
         elif char == "#" and not in_single and not in_double:
-            return line[:index].rstrip()
+            kept.append(text[start:index].rstrip())
+            newline = text.find("\n", index)
+            if newline == -1:
+                return "".join(kept)
+            start = index = newline
         index += 1
-    return line.rstrip()
+    kept.append(text[start:].rstrip())
+    return "".join(kept)
 
 
 def _flow_depth(text: str) -> int:
@@ -150,7 +157,7 @@ def _logical_lines(text: str) -> list[LogicalLine]:
             index += 1
             if index >= len(physical):
                 raise YamlError("unclosed flow collection", start_line)
-            content += "\n" + physical[index]
+            content = _strip_comment(content + "\n" + physical[index])
             depth = _flow_depth(content)
         if depth < 0:
             raise YamlError("unbalanced flow collection", start_line)
@@ -297,6 +304,7 @@ def _parse_scalar(text: str, line: int) -> Any:
 def _split_key(text: str, line: int) -> tuple[str, str | None]:
     in_single = False
     in_double = False
+    depth = 0
     index = 0
     while index < len(text):
         char = text[index]
@@ -307,7 +315,11 @@ def _split_key(text: str, line: int) -> tuple[str, str | None]:
             in_single = not in_single
         elif char == '"' and not in_single:
             in_double = not in_double
-        elif char == ":" and not in_single and not in_double:
+        elif not in_single and not in_double and char in "[{":
+            depth += 1
+        elif not in_single and not in_double and char in "]}":
+            depth -= 1
+        elif char == ":" and not in_single and not in_double and depth == 0:
             rest = text[index + 1 :]
             if rest and rest[0] not in " \t\n#":
                 index += 1

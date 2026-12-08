@@ -195,12 +195,16 @@ def compound_matches_item(compound, stack):
                 return False
         element = re.match(r"[A-Za-z][\w-]*", compound)
         return element is None or element.group().lower() in stack.child_tags
+    end_item = re.search(
+        r":(?:last-(?:child|of-type)\b|nth-last-(?:child|of-type)\()",
+        strip_not_blocks(compound),
+    )
     if stack.child == "li":
-        return compound == "*" or compound.startswith("li") or ":last-child" in compound
+        return compound == "*" or re.match(r"li(?![\w-])", compound) is not None or bool(end_item)
     child_class = stack.child.removeprefix(".")
     names = positive_class_names(compound)
     aliases = {child_class, *(name.removeprefix(".") for name in stack.child_aliases)}
-    return compound == "*" or bool(names & aliases) or ":last-child" in compound
+    return compound == "*" or bool(names & aliases) or bool(end_item)
 
 
 def direct_child(selector, stack, *, all_items=False):
@@ -300,13 +304,10 @@ def matches_item(selector, stack):
         return True
     compound = last_compound(selector)
     aliases = {stack.child.removeprefix("."), *(name.removeprefix(".") for name in stack.child_aliases)}
+    if "::" in compound:
+        return False
     if stack.child == "li":
-        return re.match(r"li(?![\w-])", compound) is not None and "::" not in compound
-    if stack.child == "*":
-        # A `*` stack has no class of its own, so only its declared item
-        # aliases identify an item reached through a descendant combinator.
-        # Classes inside :not() are exclusions, not item references.
-        return bool(positive_class_names(compound) & aliases) and "::" not in compound
+        return re.match(r"li(?![\w-])", compound) is not None
     return bool(positive_class_names(compound) & aliases)
 
 
@@ -381,7 +382,8 @@ def check_shared_card_style(root):
     errors = []
     for selector_group, props in rules(path):
         for selector in selector_parts(selector_group):
-            if "card" not in class_names(selector):
+            compound = last_compound(selector)
+            if "::" in compound or "card" not in positive_class_names(compound):
                 continue
             location = f"{COMPONENTS}: {selector}"
             if "flex" in props:
@@ -415,8 +417,9 @@ def check_grid_stacks(root):
         cache.setdefault(stylesheet, list(rules(path)))
         has_start_alignment = False
         for selector_group, props in cache[stylesheet]:
-            if not any(container.removeprefix(".") in class_names(last_compound(selector.strip()))
-                       for selector in selector_group.split(",")):
+            compounds = (last_compound(selector) for selector in selector_parts(selector_group))
+            if not any("::" not in compound and container.removeprefix(".") in positive_class_names(compound)
+                       for compound in compounds):
                 continue
             if props.get("display") == "grid" or "align-content" in props:
                 if props.get("align-content") in {"start", "flex-start"}:

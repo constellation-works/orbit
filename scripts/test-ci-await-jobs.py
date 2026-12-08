@@ -76,6 +76,16 @@ class AwaitJobsTests(unittest.TestCase):
                     self.assertIn(option, result.stderr)
                     self.assertIn("finite", result.stderr)
 
+    def test_polling_requires_positive_interval_and_nonnegative_deadlines(self):
+        for option, value in (("--poll-seconds", "0"), ("--poll-seconds", "-1"),
+                              ("--timeout-seconds", "-1"), ("--absent-grace-seconds", "-1")):
+            with self.subTest(option=option, value=value):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "ci-await-jobs.py"), "--job", "fixture", f"{option}={value}"],
+                    env={"PATH": os.environ["PATH"]}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn(option, result.stderr)
+
     def setUp(self):
         scratch = SCRIPTS.parent / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

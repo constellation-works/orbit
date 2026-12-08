@@ -334,6 +334,18 @@ def check_benchmark(script, root, scenario):
             errors.append("private build was not exercised")
         if not any(event["tool"] == "sccache" and "--show-stats" in event["args"] for event in recorded):
             errors.append("private cache was not exercised")
+        # The rm shim records requests without deleting. Use the exit
+        # cleanup call because setup also resets the probe directories.
+        cleanup = set()
+        if recorded and recorded[-1]["tool"] == "rm":
+            cleanup = {Path(arg) for arg in recorded[-1]["args"] if not arg.startswith("-")}
+        outputs = [work / name for name in ("probe", "probe-target", "real-custom-a", "real-custom-b")]
+        outputs.extend(work.glob("time-*"))
+        outputs.extend(work.glob("timings/*"))
+        leftovers = [path.name for path in outputs
+                     if path not in cleanup and not any(parent in cleanup for parent in path.parents)]
+        if leftovers:
+            errors.append(f"temporary benchmark outputs were left behind: {sorted(leftovers)}")
         for event in recorded:
             if event["tool"] == "sccache" and event["args"] != ["--version"]:
                 if Path(event["cache"]) != cache.resolve():

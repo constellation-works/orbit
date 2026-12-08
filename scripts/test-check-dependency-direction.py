@@ -2262,6 +2262,20 @@ class RelativeImportTests(unittest.TestCase):
                 "        self.fresh_owner_method();\n    }\n}\n",
         }, rejected=True)
 
+    def test_app_scoped_inherent_methods_visible_from_task_files(self):
+        core = self.root / "crates/orbit-core/src"
+        caller = "app/task/worker.rs"
+        self.check_rejected_exact_rows(core, [
+            (caller, "fn drive(runtime: &OrbitRuntime) {\n    runtime.app_probe();\n}\n", 2),
+            (caller, "fn drive_again(runtime: &OrbitRuntime) {\n    runtime.app_parent_probe();\n}\n", 2),
+        ], shared={
+            "app/automation/state.rs":
+                "impl OrbitRuntime {\n"
+                "    pub(in crate::app) fn app_probe(&self) {}\n"
+                "    pub(in super::super) fn app_parent_probe(&self) {}\n"
+                "}\n",
+        })
+
     def test_task_reaches_codebase_only_through_its_port(self):
         # [ORB-22625] Task imported codebase's block classifier and called its
         # done-landing hook directly, climbing task -> codebase -> distributed.

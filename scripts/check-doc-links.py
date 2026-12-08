@@ -131,6 +131,7 @@ def anchors(text):
 
 
 def check(root):
+    root = root.resolve()
     repository_files = set(subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=root).decode().split("\0")) - {""}
@@ -177,7 +178,7 @@ def check(root):
             url = urlsplit(destination)
             if url.scheme or url.netloc or url.path.startswith("/"):
                 continue
-            target = (path.parent / unquote(url.path)).resolve() if url.path else path
+            target = path.parent / unquote(url.path) if url.path else path
             if (document.startswith("website/src/content/docs/") and url.path
                     and not Path(url.path).suffix):
                 # Starlight pages have directory URLs: ../ from a page's slug
@@ -187,8 +188,15 @@ def check(root):
                 target = route.with_suffix(".md")
                 if not target.is_file():
                     target = route / "index.md"
+            target = target.resolve()
+            if not target.is_relative_to(root):
+                report(offset, f"link target escapes repository: {destination}")
+                continue
             if not target.exists():
                 report(offset, f"missing link target: {destination}")
+                continue
+            if target.is_file() and target.relative_to(root).as_posix() not in repository_files:
+                report(offset, f"link target is outside the repository file inventory: {destination}")
                 continue
             if target.suffix.lower() == ".md" and url.fragment:
                 if target not in heading_cache:

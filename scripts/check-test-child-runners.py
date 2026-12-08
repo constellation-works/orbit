@@ -423,9 +423,14 @@ def match_exe_primary(tokens, start, end, bindings):
 
 
 def match_env_macro(tokens, start, end):
+    if start < end and tokens[start].text == "::":
+        start += 1
+    if (start + 1 < end and tokens[start].text in ("std", "core")
+            and tokens[start + 1].text == "::"):
+        start += 2
     if (
         start + 4 < end
-        and tokens[start].text == "env"
+        and tokens[start].text in ("env", "option_env")
         and tokens[start + 1].text == "!"
         and tokens[start + 2].text == "("
         and tokens[start + 3].kind == "string"
@@ -744,15 +749,18 @@ def nested_end(index, nested):
 
 
 def module_bindings(tokens, functions):
-    covered = [(fn["fn_index"], fn["close"]) for fn in functions]
-    bindings = {}
-    scopes = [bindings]
+    by_start = {fn["fn_index"]: fn for fn in functions}
+    function_scopes = {}
+    scopes = [{}]
     index = 0
     total = len(tokens)
     while index < total:
-        jump = nested_end(index, covered)
-        if jump is not None:
-            index = jump
+        fn = by_start.get(index)
+        if fn is not None:
+            # Keep the scope dictionaries so declarations after the function
+            # are visible too. Visit its body for nested items and scopes.
+            function_scopes[index] = tuple(scopes)
+            index = fn["start"] - 1
             continue
         text = tokens[index].text
         if text == "{":
@@ -767,22 +775,19 @@ def module_bindings(tokens, functions):
         if text in ("const", "static"):
             bound = simple_binding(tokens, index, total)
             if bound is not None:
-                name, expr_start, expr_end, nxt = bound
-                visible = {
-                    item
-                    for scope in scopes
-                    for item, kind in scope.items()
-                    if kind == "exe"
-                }
+                name, expr_start, expr_end, _ = bound
+                visible = {item for item, kind in visible_bindings(scopes).items() if kind == "exe"}
                 kind = "exe" if consumes(match_exe_expr(tokens, expr_start, expr_end, visible), expr_end) else "other"
                 scopes[-1][name] = kind
-                index = nxt
-                continue
         index += 1
-    return {name: kind for name, kind in bindings.items() if kind == "exe"}
+    return function_scopes
 
 
-def function_findings(tokens, functions, command_names, base_bindings):
+def visible_bindings(scopes):
+    return {name: kind for scope in scopes for name, kind in scope.items()}
+
+
+def function_findings(tokens, functions, command_names, function_scopes):
     findings = []
     for fn in functions:
         nested = [
@@ -790,7 +795,8 @@ def function_findings(tokens, functions, command_names, base_bindings):
             for other in functions
             if other is not fn and fn["start"] <= other["fn_index"] <= fn["end"]
         ]
-        scanner = Scanner(tokens, command_names, base_bindings)
+        bindings = visible_bindings(function_scopes[fn["fn_index"]])
+        scanner = Scanner(tokens, command_names, bindings)
         scanner.scan(fn["start"], fn["end"], nested)
         ordinals = {}
         for line, call in scanner.findings:
@@ -810,8 +816,8 @@ def scan_file(path, relative):
     tokens = tokenize(path.read_text(encoding="utf-8"))
     functions = find_functions(tokens)
     command_names = command_type_names(tokens)
-    base = module_bindings(tokens, functions)
-    return function_findings(tokens, functions, command_names, base)
+    scopes = module_bindings(tokens, functions)
+    return function_findings(tokens, functions, command_names, scopes)
 
 
 def load_allowlist():

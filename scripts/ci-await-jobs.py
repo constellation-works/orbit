@@ -552,6 +552,12 @@ def main():
     for option in ("poll_seconds", "timeout_seconds", "absent_grace_seconds"):
         if not math.isfinite(getattr(args, option)):
             parser.error(f"--{option.replace(chr(95), chr(45))} must be finite")
+    if args.poll_seconds <= 0:
+        parser.error("--poll-seconds must be positive")
+    if args.timeout_seconds < 0:
+        parser.error("--timeout-seconds must be non-negative")
+    if args.absent_grace_seconds < 0:
+        parser.error("--absent-grace-seconds must be non-negative")
     repository = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["GITHUB_RUN_ID"]
     poller = JobListingPoller(repository, run_id, args.poll_seconds)
