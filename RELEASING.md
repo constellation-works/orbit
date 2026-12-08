@@ -339,10 +339,10 @@ git cat-file -e "${tree}^{tree}" &&
 echo 'Conflicted paths:' &&
 printf '%s\n' "$merged" | sed '1d; /^$/q' &&
 echo 'Merged-tree differences:' &&
-git diff --name-only "$release" "$tree"
+git diff --no-renames --name-only "$release" "$tree"
 ```
 
-A Git error stops the check: exit 1 can also indicate an error, so the result must contain a valid tree. Confirm that both lists contain only version files, lockfiles and `CHANGELOG.md`, and that the tag's CHANGELOG already holds the hotfix section. Conflicted paths matter even when the merged tree matches the tag for those files. Then build the promotion branch from the tag with one `ours` merge of `main`, which keeps the tag's tree exactly:
+A Git error stops the check: exit 1 can also indicate an error, so the result must contain a valid tree. Confirm that both lists contain only version files, lockfiles and `CHANGELOG.md`, and that the tag's CHANGELOG already holds the hotfix section. Conflicted paths matter even when the merged tree matches the tag for those files, and `--no-renames` ensures both paths of any rename are listed. Then build the promotion branch from the tag with one `ours` merge of `main`, which keeps the tag's tree exactly:
 
 ```sh
 git switch -c "promote/${tag}" "$release" &&

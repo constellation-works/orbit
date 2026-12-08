@@ -1056,6 +1056,7 @@ class PostHotfixPromotionTests(PromotionFixture):
     def setUp(self):
         super().setUp()
         self.build()
+        self.commit_file(self.operator, "deps-template.txt", "deps-template\n", "initial template")
         self.commit_file(self.operator, "version.txt", "0.9.0\n", "initial version")
         self.commit_file(self.operator, "CHANGELOG.md", "old\n", "initial changelog")
         with self.main_accepts_pull_requests():
@@ -1065,12 +1066,15 @@ class PostHotfixPromotionTests(PromotionFixture):
         self.commit_file(self.other, "version.txt", "0.9.1\n", "hotfix version")
         self.commit_file(self.other, "CHANGELOG.md", "hotfix\n", "hotfix notes")
 
-    def prepare_release(self, delete=False, clean_change=False):
+    def prepare_release(self, delete=False, clean_change=False, rename=False):
         if delete:
             self.git(self.other, "rm", "base.txt")
             self.git(self.other, "commit", "-m", "delete on main")
         if clean_change:
             self.commit_file(self.other, "main-only.txt", "unbackported\n", "main-only change")
+        if rename:
+            self.git(self.other, "mv", "deps-template.txt", "deps.lock")
+            self.git(self.other, "commit", "-m", "rename template to lockfile on main")
         self.git(self.other, "push", "origin", "HEAD:refs/heads/hotfix/test")
         self.merge_pull_request("hotfix/test")
         self.sync_agent_main()
@@ -1105,6 +1109,21 @@ class PostHotfixPromotionTests(PromotionFixture):
         result = self.run_block("git merge-tree --write-tree --name-only")
         self.assertEqual(result.returncode, 0, self.describe(result))
         self.assertIn("main-only.txt", result.stdout.split("Merged-tree differences:")[1].splitlines())
+
+    def test_cleanly_merged_main_rename_lists_both_paths(self):
+        self.prepare_release(rename=True)
+        for mode in ("true", "copies"):
+            with self.subTest(diff_renames=mode):
+                self.git(self.operator, "config", "diff.renames", mode)
+                result = self.run_block("git merge-tree --write-tree --name-only")
+                self.assertEqual(result.returncode, 0, self.describe(result))
+                conflicts, differences = result.stdout.split("Merged-tree differences:")
+                conflict_lines = conflicts.splitlines()
+                difference_lines = differences.splitlines()
+                self.assertNotIn("deps-template.txt", conflict_lines)
+                self.assertNotIn("deps.lock", conflict_lines)
+                self.assertIn("deps-template.txt", difference_lines)
+                self.assertIn("deps.lock", difference_lines)
 
     def test_fatal_merge_tree_error_stops_check(self):
         self.prepare_release()
