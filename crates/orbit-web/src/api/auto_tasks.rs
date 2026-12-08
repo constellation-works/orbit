@@ -13,10 +13,10 @@ use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
 use orbit_core::app::auto_task::{
     AutoTaskDeleteError, AutoTaskDeleteParams, AutoTaskDeleteProfile, AutoTaskDeleteRefusal,
-    AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal, AutoTaskToggleError,
-    AutoTaskToggleOutcome, Command, DashboardWrite, DashboardWritten, Listing, Outcome,
-    UNCONDITIONAL_MINT_WARNING, exec, project_auto_task_delete_receipt,
-    project_auto_task_mint_receipt,
+    AutoTaskMintAdmission, AutoTaskMintError, AutoTaskMintProfile, AutoTaskMintRefusal,
+    AutoTaskToggleError, AutoTaskToggleOutcome, Command, DashboardWrite, DashboardWritten, Listing,
+    Outcome, UNCONDITIONAL_MINT_WARNING, exec, project_auto_task_delete_receipt,
+    project_auto_task_mint_receipt, validate_auto_task_mint_admission,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -263,6 +263,11 @@ pub(super) async fn mint_auto_task(
         Ok(core) => core,
         Err(response) => return *response,
     };
+    if let Err(refusal) = validate_auto_task_mint_admission(AutoTaskMintAdmission::Acknowledged(
+        body.acknowledge_unconditional,
+    )) {
+        return mint_refusal(refusal.into());
+    }
     let written = auto_task_write(
         "auto-task mint",
         Arc::clone(&core),

@@ -97,6 +97,16 @@ impl From<AutoTaskMintError> for OrbitError {
     }
 }
 
+/// Check whether a manual mint surface has acknowledged unconditional minting.
+pub fn validate_auto_task_mint_admission(
+    admission: AutoTaskMintAdmission,
+) -> Result<(), AutoTaskMintRefusal> {
+    if matches!(admission, AutoTaskMintAdmission::Acknowledged(false)) {
+        return Err(AutoTaskMintRefusal::UnconditionalNotAcknowledged);
+    }
+    Ok(())
+}
+
 /// Mint one task from `name` on demand under `admission`.
 ///
 /// Refuses with [`AutoTaskMintRefusal::UnconditionalNotAcknowledged`] before
@@ -107,9 +117,7 @@ pub fn auto_task_mint_command(
     name: &str,
     admission: AutoTaskMintAdmission,
 ) -> Result<AutoTaskMintReport, AutoTaskMintError> {
-    if matches!(admission, AutoTaskMintAdmission::Acknowledged(false)) {
-        return Err(AutoTaskMintRefusal::UnconditionalNotAcknowledged.into());
-    }
+    validate_auto_task_mint_admission(admission)?;
     let task = super::crud::auto_task_mint(core.runtime(), name)?;
     Ok(AutoTaskMintReport {
         name: name.to_string(),
