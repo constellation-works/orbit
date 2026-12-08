@@ -1471,11 +1471,14 @@ jobs:
             -E 'package(orbit-exec) & test(/^linux_landlock::tests::ruleset::/)'
 
       # The two native plugin-build tests return early with a `DEFERRED:`
-      # notice when the host cannot apply the Bubblewrap build profile. Run
-      # them once, in the first shard, with the capability required: a runner
-      # that cannot apply it fails this step instead of reporting the
-      # install-time build as covered (STD-04 §R8). The list count is checked
-      # first so a renamed test cannot pass on an empty selection.
+      # notice only for a nested namespace refusal reported by the failed
+      # Bubblewrap capability probe while the capability is optional. Any
+      # other unavailable prerequisite fails the test, as does every
+      # unavailable probe with the capability required. Run them once, in
+      # the first shard, with the capability required: a runner that cannot
+      # apply it fails this step instead of reporting the install-time build
+      # as covered (STD-04 §R8). The list count is checked first so a renamed
+      # test cannot pass on an empty selection.
       - name: Linux plugin build sandbox gate
         if: ${{ env.SHARD == '1' && (!contains(needs.scope.outputs.mode, ':') || contains(needs.scope.outputs.mode, 'orbit-core')) }}
         env:
