@@ -7,7 +7,7 @@ owner: claude
 status: Draft
 feature: task-pilot
 tags: [task-pilot, spec]
-related_features: [task-pilot, pilot-notes, eval-harness]
+related_features: [task-pilot, pilot-notes, eval-harness, activity-job]
 related_artifacts: [ORB-33786]
 last_updated: 2026-12-07
 ---
@@ -233,10 +233,11 @@ lane is seen to differ from it; none does today.
 
 ### Conditional sections
 
-A section is appended to the prompt only when prepare sees its condition in the partition. The
-mechanism exists for one case: `render_pilot_notes` appends the `Pilot notes` section after the
-built-in instruction. This spec generalizes it: prepare names the sections a partition needs, and
-the host appends each from its own asset file.
+A section is appended to the prompt only when its condition matches the run. The mechanism is
+not the pilot's own: [instruction sections](../../activity-job/specs/instruction-sections.md)
+defines it for every agent activity, and the pilot is its first user. Each row below is one
+declared section of `task_pilot`, with a condition over the activity's input and the partition's
+tasks.
 
 | Section | Condition prepare can see | Bytes today |
 |---|---|---|
@@ -370,7 +371,9 @@ Each step lands and is seen stable before the next is filed.
 
 1. The fixture suite and its runner; baseline the current instruction.
 2. The moves to code, one task each. The instruction loses only the lines each replaces.
-3. Conditional sections, moved verbatim. The fixtures decide.
+3. Conditional sections, moved verbatim, on step 1 of the
+   [instruction sections build order](../../activity-job/specs/instruction-sections.md#7-build-order).
+   The fixtures decide.
 4. The core rewritten to the forms above, under the budget. Fixtures, then the paired run, then
    the switch.
 5. The size gate, and the order-of-a-fix rule in the two automation briefs.
@@ -379,8 +382,8 @@ Each step lands and is seen stable before the next is filed.
 
 - No code was run and no instruction was rewritten; byte counts for kept parts are budgets.
 - Whether the output schema is sent to the model with each request.
-- Whether prepare can see every condition in [Conditional sections](#conditional-sections) before
-  the prompt is rendered; only the `Pilot notes` path was read.
+- Whether the host can see every condition in [Conditional sections](#conditional-sections)
+  before the prompt is rendered; only the `Pilot notes` and tag-instruction paths were read.
 - The request-per-tool-call assumption behind the token estimate.
 - `missed_scope_blocks` is unmeasured on the scorecard, so no threshold uses it.
 - Blame names the last commit to touch a line. An origin in a table may be a later edit of an
