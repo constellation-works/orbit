@@ -2396,8 +2396,8 @@ cancels pending, running and retrying runs. As the operator,
 resume it without a resident cycle:
 
 ```
-orbit tool run orbit.task.resume_delivery --input \
-  '{"id":"<task>","run_id":"<held run>","diagnosis":"<cause and remaining work>"}'
+orbit tool run orbit.task.recover --input \
+  '{"action":"resume_delivery","id":"<task>","run_id":"<held run>","diagnosis":"<cause and remaining work>"}'
 ```
 
 This starts a repair leaf on the kept candidate for a task in `review` or
