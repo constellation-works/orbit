@@ -1059,3 +1059,24 @@ fn resident_quota_continuation_guidance_matches_in_shipped_references() {
         }
     }
 }
+
+#[test]
+fn resident_consensus_instructions_raise_decisions_through_the_family_action() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    let reference =
+        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions.md");
+    for (name, text) in [
+        ("resident_cycle.yaml", activity),
+        ("tool-surface-decisions.md", reference),
+    ] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("`orbit.decision` action `raise`"),
+            "{name} must raise a decision with `orbit.decision` action `raise`"
+        );
+        assert!(
+            !text.contains("orbit.decision.raise"),
+            "{name} must not call `orbit.decision.raise`; the tool is not callable by that name"
+        );
+    }
+}
