@@ -24,11 +24,11 @@ use orbit_common::security::redaction::redact_all;
 use orbit_common::text::floor_char_boundary;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixReadDeferral, PrAutoFixReadReset};
 
-use super::super::super::checks::DeferredLogRead;
-use super::super::super::completion_deadline::now_ms;
 use super::{admission, ledger, verdict};
 use crate::context::RunLifecycle;
 use crate::executor::automation::read_throttle::read_not_before;
+use crate::executor::automation::vcs::checks::DeferredLogRead;
+use crate::executor::automation::vcs::completion_deadline::now_ms;
 use crate::executor::automation::vcs::operations::process::carry_read_hold;
 
 /// Waits one exact read may earn before completion stops holding.

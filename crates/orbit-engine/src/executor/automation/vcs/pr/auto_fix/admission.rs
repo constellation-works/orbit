@@ -5,9 +5,9 @@ use orbit_types::workflow::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-use super::super::super::super::input::input_string_field;
 use super::verdict;
 use crate::context::{PrAutoFixAdmission, PrAutoFixRequest, ReviewGate, RunLifecycle};
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::retry_lineage::repair_ledger_runs;
 
 /// What an auto-fix run may do, read once per completion step.

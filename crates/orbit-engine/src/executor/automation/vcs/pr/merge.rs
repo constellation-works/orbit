@@ -7,20 +7,22 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::super::input::{
-    canonicalize_existing_dir, input_string_field, required_job_run_id,
-};
-use super::super::commit::squash_merge_fields;
-use super::super::completion_hold::{
-    evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
-};
-use super::super::freshness::ensure_branch_fresh_against_base;
-use super::super::git::{base_sync_mode_from_input, git_command_success, git_output};
-use super::super::operations;
 use super::attribution::ship_done_attribution;
 use crate::context::{
     HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
 };
+use crate::executor::automation::input::{
+    canonicalize_existing_dir, input_string_field, required_job_run_id,
+};
+use crate::executor::automation::vcs::commit::squash_merge_fields;
+use crate::executor::automation::vcs::completion_hold::{
+    evaluate_completion_hold, pull_request_changed_paths, record_completion_hold,
+};
+use crate::executor::automation::vcs::freshness::ensure_branch_fresh_against_base;
+use crate::executor::automation::vcs::git::{
+    base_sync_mode_from_input, git_command_success, git_output,
+};
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::MergeCapabilities;
 use crate::executor::automation::vcs::unmet_criteria::{
     record_unmet_criteria_hold, unmet_criteria_hold,
@@ -281,7 +283,8 @@ pub(super) fn merge_batch_pr<
     // Check that ALL tasks have APPROVED pr_status
     for task in &batch_tasks {
         let pr_status_raw = task.pr_status.as_deref().unwrap_or("none");
-        let review_decision = super::super::super::review::normalize_review_decision(pr_status_raw);
+        let review_decision =
+            crate::executor::automation::review::normalize_review_decision(pr_status_raw);
         if review_decision != "APPROVED" {
             return Err(OrbitError::Execution(format!(
                 "task '{}' is not approved (pr_status={pr_status_raw})",
@@ -315,7 +318,8 @@ pub(super) fn merge_batch_pr<
         "strategy": merge_strategy.as_str(),
         "reviewed_head_sha": reviewed_head_sha,
         "workspace_path": workspace_path,
-        (super::super::PR_MERGE_ATTRIBUTION_FIELD): super::super::pr_merge_attribution(input),
+        (crate::executor::automation::vcs::PR_MERGE_ATTRIBUTION_FIELD):
+            crate::executor::automation::vcs::pr_merge_attribution(input),
     });
     if let Value::Object(request) = &mut request {
         request.extend(squash_merge_fields(
@@ -376,7 +380,7 @@ fn resolve_batch_workspace_path<H: HostEnvironment + RuntimeHostProcessEnvironme
         Some(path) => canonicalize_existing_dir(&path, "workspace_path"),
         None => {
             let repo_root = host.run_settings().repo_root()?.to_owned();
-            super::super::worktree::resolve_shared_worktree_path(
+            crate::executor::automation::vcs::worktree::resolve_shared_worktree_path(
                 &host.process_env(),
                 Path::new(&repo_root),
                 batch_id,

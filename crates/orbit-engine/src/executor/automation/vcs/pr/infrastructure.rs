@@ -8,12 +8,14 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::super::{completion_deadline::Deadline, operations, remote_probe::exact_remote_ref_sha};
 use super::auto_fix::{hold_auto_fix_stop, stopped, stopped_by};
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::completion_deadline::Deadline;
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::{
     CheckState, PullRequestStatus, RequiredChecks,
 };
+use crate::executor::automation::vcs::remote_probe::exact_remote_ref_sha;
 
 pub(super) enum InfrastructureStep {
     None,

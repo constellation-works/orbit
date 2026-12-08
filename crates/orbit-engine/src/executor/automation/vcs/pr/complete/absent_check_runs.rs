@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::Path;
 
-use super::super::super::operations;
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr_answers::answers::PullRequestStatus;
 
 /// How long a published head may report no run of any required check
@@ -111,7 +111,7 @@ impl AbsentCheckRuns {
                 poll.waited_seconds
             }
         };
-        let now_ms = super::super::super::completion_deadline::now_ms()?;
+        let now_ms = crate::executor::automation::vcs::completion_deadline::now_ms()?;
         if let Some(record) = recorded_retrigger(host, poll.task_ids, poll.pr_number, head)? {
             let waited_ms = now_ms.saturating_sub(record.requested_at_ms);
             if waited_ms >= RETRIGGER_WAIT_SECONDS * 1000 || poll.last_poll {

@@ -5,14 +5,6 @@ use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_revie
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use super::super::super::super::input::input_string_field;
-use super::super::super::super::task_update::{authorization_note, complete_tasks};
-use super::super::super::completion_hold::{
-    ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
-    record_completion_hold,
-};
-use super::super::super::handoff::load_handoff_context;
-use super::super::auto_fix::AutoFix;
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
@@ -21,6 +13,14 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
+use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::task_update::{authorization_note, complete_tasks};
+use crate::executor::automation::vcs::completion_hold::{
+    ChangedPaths, CompletionHoldCheck, evaluate_completion_hold, pull_request_changed_paths,
+    record_completion_hold,
+};
+use crate::executor::automation::vcs::handoff::load_handoff_context;
+use crate::executor::automation::vcs::pr::auto_fix::AutoFix;
 
 pub(in crate::executor::automation) fn pr_complete<H>(
     host: &H,
@@ -59,9 +59,10 @@ where
     };
     let mut delivery_fragment = None;
     let merge_outcome = if no_diff_expected {
-        if let Some(checkpoint) = super::super::super::commit::verified_clean_tree_checkpoint(input)
+        if let Some(checkpoint) =
+            crate::executor::automation::vcs::commit::verified_clean_tree_checkpoint(input)
         {
-            super::super::super::commit::verify_clean_tree_handoff(
+            crate::executor::automation::vcs::commit::verify_clean_tree_handoff(
                 host,
                 &context.tasks,
                 &context.workspace_path,

@@ -97,7 +97,7 @@ pub(in crate::executor::automation::vcs::pr) fn stopped_by(
     reason: &str,
     cause: &OrbitError,
 ) -> OrbitError {
-    super::super::super::operations::carry_class(cause, stopped(pr_number, reason))
+    crate::executor::automation::vcs::operations::carry_class(cause, stopped(pr_number, reason))
 }
 
 /// The failure that hands an admitted check repair to the step's repair
