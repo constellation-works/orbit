@@ -2629,7 +2629,13 @@ A task settles only when all of these hold:
   landing note then names the verified starting head and the merged head.
   A merged head carrying any other commit does not settle the task;
 - it owes no post-deploy acceptance criterion still awaiting an operator's met
-  record. Merging the pull request does not discharge that measurement.
+  record. Merging the pull request does not discharge that measurement;
+- its newest unmet-criteria report, if any, names no unmet or partly met
+  criterion and is readable. A report that names one, or cannot be read, keeps
+  the merged task in `review`. Approval releases the hold (`--approve` is refused
+  while a local run still lists the task), and so does a later implementer
+  handoff that reports every criterion met. See
+  [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
 The settlement records an `external_merge_settled` history entry from the old
 status to `done`. Its landing note names the pull request, the branch and the merge
@@ -2661,7 +2667,12 @@ deadline. It needs all of these:
 - no `completion.hold` rule holds it (a matching rule records `completion_held`
   and leaves the merge to you), and the pre-landing review covers the pull
   request's head;
-- its one open delivery pull request (several open ones record `ambiguous_delivery_pull_requests` and merge nothing) is mergeable with every required check passed. After a held run at least one required check must have passed on the head: a forge read that reports no required check (checks not started yet, or none readable) is not evidence, so a held delivery never merges before its checks ran.
+- its one open delivery pull request (several open ones record `ambiguous_delivery_pull_requests` and merge nothing) is mergeable with every required check passed. After a held run at least one required check must have passed on the head: a forge read that reports no required check (checks not started yet, or none readable) is not evidence, so a held delivery never merges before its checks ran;
+- no unmet-criteria hold applies: the newest report names no unmet or partly met
+  criterion and is readable, as in the settlement rules above. Under
+  `workflow.distributed_completion = "done"`, an owner landing of a claimed leaf
+  does not read that report yet, so the hold does not reach it. See
+  [unmet criteria hold](../config/11-review.md#unmet-criteria-hold).
 
 Before calling the forge, Orbit must write a `pr_merge` audit row with phase
 `requested`; if that write fails, Orbit does not request the merge. After the
