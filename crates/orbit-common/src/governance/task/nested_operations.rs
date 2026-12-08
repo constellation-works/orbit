@@ -5,8 +5,8 @@ use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use super::aliased_task_id;
 use super::operations::{TaskOperation, TaskVerb};
 use crate::governance::operation::{
-    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, UnknownFields,
-    aliased, both, cli_only, defaulted, mcp_only, required,
+    CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, RetiredField,
+    UnknownFields, aliased, both, cli_only, defaulted, mcp_only, required,
 };
 
 pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
@@ -75,14 +75,23 @@ pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     id_route: McpIdRouteDeclaration::Task,
 };
 
+/// The refusal's recovery for a write-target field: the tool has no file output,
+/// and the CLI's `--out` flag is the route that writes the bytes to disk.
+const ARTIFACT_FILE_ROUTE: &str = concat!(
+    "the tool returns the artifact inline as UTF-8 `content` or base64 ",
+    "`content_base64` and cannot write a file; to save it, use the CLI: ",
+    "`orbit task artifact get <id> <path> --out <file>`",
+);
+
 pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactGet,
     cli_path: &["artifact", "get"],
     tool_name: "orbit.task.artifact.get",
     tool_description: concat!(
-        "Read one stored task artifact by owning task ID and path (list first via ",
-        "`orbit.task.show`). Output, image and size rules: the orbit skill's ",
-        "tool-surface-registry-drain.md reference, section `Artifact and recovery tools`.",
+        "Read one stored task artifact by owning task ID and path (list via ",
+        "`orbit.task.show`). Returns bytes inline (UTF-8 `content`, base64 ",
+        "`content_base64`, or viewable images); it cannot write a file. Rules: the ",
+        "orbit skill's tool-surface-registry-drain.md, `Artifact and recovery tools`.",
     ),
     cli_about: "Read one stored artifact back out of a task",
     cli_help: CliHelp {
@@ -125,7 +134,17 @@ pub(super) const ARTIFACT_GET: TaskOperation = TaskOperation {
         )],
     ],
     at_least_one_of: &[],
-    retired_fields: &[RETIRED_AGENT_FIELD],
+    retired_fields: &[
+        RETIRED_AGENT_FIELD,
+        RetiredField::unknown_field("out", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("output", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("output_path", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("dest_path", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("dest", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("destination", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("save_path", ARTIFACT_FILE_ROUTE),
+        RetiredField::unknown_field("target_path", ARTIFACT_FILE_ROUTE),
+    ],
     unknown_fields: UnknownFields::Refuse,
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Task,

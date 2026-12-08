@@ -122,6 +122,10 @@ model unknown.
   raster images (PNG, JPEG, GIF, WebP) matching their declared type are also
   returned as viewable image content; SVG, HTML and mismatched payloads return
   opaque base64 only.
+- `orbit.task.artifact` action `get` never writes a file: a write-target field
+  (`dest_path`, `out`, `output_path` and similar) is refused as an unknown field.
+  To save the bytes to a file, use the CLI: `orbit task artifact get <id> <path>
+  --out <file>`.
 - `orbit.task.recover` action `repilot` (`orbit.task.repilot`) explicitly
   requests one new pilot assessment for a `proposed` or `backlog` task (operator
   authority on the owner, or a trusted live resident cycle holding `dispatch`

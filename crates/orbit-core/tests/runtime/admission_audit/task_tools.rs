@@ -80,6 +80,36 @@ mod artifact_get {
     }
 
     #[test]
+    fn write_target_fields_are_refused_and_the_plain_read_still_succeeds() {
+        if !crate::admission_audit::isolate(
+            module_path!(),
+            "write_target_fields_are_refused_and_the_plain_read_still_succeeds",
+        ) {
+            return;
+        }
+
+        let (_root, runtime, repo_root) = test_runtime();
+        let id = seeded_task(&runtime, &repo_root);
+        attach(&runtime, &id, "shots/screen.txt", b"screen".to_vec());
+
+        for field in ["dest_path", "output_path"] {
+            let mut input = json!({"id": id, "path": "shots/screen.txt"});
+            input[field] = json!(".orbit/tmp/screen.txt");
+            let error = run_tool_as_operator(&runtime, "orbit.task.artifact.get", input)
+                .expect_err("a write-target field is refused");
+            let message = error.to_string();
+            assert!(
+                message.contains(&format!("unknown field '{field}'"))
+                    && message.contains("--out <file>"),
+                "{field} must name the CLI file route, got {message}"
+            );
+        }
+
+        let read = get(&runtime, &id, "shots/screen.txt");
+        assert_eq!(read["content"], "screen");
+    }
+
+    #[test]
     fn traversal_and_absolute_paths_are_refused_before_any_read() {
         if !crate::admission_audit::isolate(
             module_path!(),
