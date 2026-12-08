@@ -241,9 +241,9 @@ lane is seen to differ from it; none does today.
 
 A section is appended to the prompt only when its condition matches the run. The mechanism is
 not the pilot's own: [instruction sections](../../activity-job/specs/instruction-sections.md)
-defines it for every agent activity, and the pilot is its first user. Each row below is one
-declared section of `task_pilot`, with a condition over the activity's input and the partition's
-tasks.
+defines it for every agent activity, and the pilot is its first user. Each row below is a mode
+of `task_pilot`, with a condition over the activity's input and the partition's tasks. Batch
+selection is delivered as two sections with the same condition; the other rows are one each.
 
 | Section | Condition prepare can see | Bytes today |
 |---|---|---|
@@ -257,8 +257,14 @@ tasks.
 | Agent corpus mapping | the partition carries `agent_corpus_mappings` | 1,129 |
 
 A section adds rules; it never overrides the core. Each has its own byte budget. Batch selection
-is over it today; about 900 of its bytes are the `empty` and `hold` cases that move to code, and
-the rest is compressed in the rewrite step.
+is over it today; about 900 of its bytes are the `empty` and `hold` cases that move to code in
+step 2, leaving an estimated 4,959 bytes. In step 3 split the remaining batch text at a rule
+boundary into two consecutive files, each measured at no more than 4,000 bytes. Both use the
+same batch condition and load together in the original order. Move the remaining rules verbatim,
+including the batch-lookup allowance and unverified-batch rule; do not drop or weaken rules to
+fit. The fixture suite compares the old and migrated instructions on every pilot crew and permits
+no regression. If the measured files do not fit or a fixture regresses, repair the split or
+return the rule to code before landing; compression belongs to the later rewrite.
 
 ## Examples
 
@@ -412,12 +418,13 @@ Each step lands and is seen stable before the next is filed.
 
 1. The fixture suite and its runner; baseline the current instruction.
 2. The moves to code, one task each. The instruction loses only the lines each replaces.
-3. Conditional sections, moved verbatim, on the
+3. Conditional sections, moved verbatim (batch selection split into two bounded files), on the
    [instruction sections mechanism](../../activity-job/specs/instruction-sections.md#4-first-user-the-task-pilot).
    The fixtures decide.
 4. The core rewritten to the forms above, under the budget. Fixtures, then the paired run, then
    the switch.
-5. The size gate, and the order-of-a-fix rule in the two automation briefs.
+5. The always-loaded instruction's size gate, and the order-of-a-fix rule in the two automation
+   briefs. The section size gate and catalog bound land in step 3.
 6. The removal pass, run by hand at the next change of a pilot crew's model.
 
 ## Not checked

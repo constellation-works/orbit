@@ -88,16 +88,23 @@ digest, the sections named, and the blocks the existing events already name.
 
 ## 4. First user: the task pilot
 
-The eight mode sections of the
+The eight modes of the
 [instruction core](../../task-pilot/specs/instruction-core.md#conditional-sections) are
 declared on `task_pilot`. Their conditions read `input` (the partition, `repair_attempt`,
-`response_correction`) and `task.tags`. They are moved verbatim, and the pilot's fixture suite
-decides whether the move changed a verdict.
+`response_correction`) and `task.tags`. After step 2 moves the batch `empty` and `hold` cases
+to code, split the remaining batch text at a rule boundary into two consecutive sections with
+the same batch condition. Measure each file at no more than 4,000 bytes before admission; both
+load together in the original order. The other seven modes each use one section. Move the
+remaining rules verbatim, including the batch-lookup allowance and unverified-batch rule, without
+dropping or weakening them. The pilot's origin-case fixture suite compares old and migrated
+instructions on every crew; no regression may land. If the split exceeds the bound or a fixture
+regresses, repair the split or move the rule to code before landing. Compression is part of
+the later core rewrite.
 
 This is step 3 of the
 [instruction core's delivery order](../../task-pilot/specs/instruction-core.md#delivery-order):
-the schema field, the load-time checks, the size gate and the audit event, then the eight
-declarations.
+the schema field, the load-time checks, the section size gate and the audit event, then the nine
+declarations. The always-loaded instruction's size gate follows in step 5.
 
 ## 5. Not in it
 
