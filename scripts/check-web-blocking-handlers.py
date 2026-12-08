@@ -180,7 +180,8 @@ def top_level_positions(source, start, end, *, signature=False):
         elif char in GROUP_END:
             stack.append(GROUP_END[char])
         elif char == "<" and (
-            (signature and (not stack or stack[-1] == ">"))
+            (signature and not stack)
+            or (stack and stack[-1] == ">")
             or source[index - 2:index] == "::"
         ):
             stack.append(">")

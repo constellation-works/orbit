@@ -1508,6 +1508,27 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         self.assertIn("fixture.rs:10: async fn eager calls state.pin()", result.stderr)
         self.assertEqual(result.stderr.count("fixture.rs:"), 2, result.stderr)
 
+    def test_web_blocking_guard_keeps_offload_closure_across_nested_turbofish_generics(self):
+        api = self.root / "crates/orbit-web/src/api"
+        api.mkdir(parents=True)
+        (api / "fixture.rs").write_text(
+            'async fn offloaded() {\n'
+            '    blocking("label", move || Result::<Vec<u8>, String>::Ok(state.pin())).await;\n'
+            '}\n'
+            'async fn eager_argument() {\n'
+            '    blocking_join(state.pin(), move || Result::<Vec<u8>, String>::Ok(1)).await;\n'
+            '}\n'
+            'async fn eager_statement() {\n'
+            '    let _ = Result::<Vec<u8>, String>::Ok(1);\n'
+            '    let pinned = state.pin();\n'
+            '}\n'
+        )
+        result = self.run_guard("check-web-blocking-handlers.py")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("fixture.rs:5: async fn eager_argument calls state.pin()", result.stderr)
+        self.assertIn("fixture.rs:9: async fn eager_statement calls state.pin()", result.stderr)
+        self.assertEqual(result.stderr.count("fixture.rs:"), 2, result.stderr)
+
     def test_fast_invokes_codeql_extension_schema_check(self):
         self.prepare_ci()
         self.write_executable(
