@@ -10,6 +10,53 @@ if ! REAL_PYTHON3="$(command -v python3)"; then
 fi
 export REAL_PYTHON3
 TMP="$(mktemp -d)"
+# Without procfs, read process identity through libproc: the macOS worker sandbox
+# refuses to exec the setuid /bin/ps, so `ps` fallbacks see nothing there.
+cat >"$TMP/procinfo.py" <<'PY'
+import ctypes
+import struct
+
+_PROC_PIDTBSDINFO = 3
+_BSDINFO_SIZE = 136
+_SZOMB = 5
+
+
+def _libproc():
+    try:
+        return ctypes.CDLL("/usr/lib/libproc.dylib")
+    except OSError:
+        return None
+
+
+def darwin_state(pid):
+    """Return (stat, ppid, identity) for a live PID from proc_pidinfo, or None."""
+    lib = _libproc()
+    if lib is None or pid <= 1:
+        return None
+    buf = ctypes.create_string_buffer(_BSDINFO_SIZE)
+    if lib.proc_pidinfo(pid, _PROC_PIDTBSDINFO, 0, buf, _BSDINFO_SIZE) != _BSDINFO_SIZE:
+        return None
+    (status,) = struct.unpack_from("I", buf.raw, 4)
+    (ppid,) = struct.unpack_from("I", buf.raw, 16)
+    sec, usec = struct.unpack_from("qq", buf.raw, 120)
+    return ("Z" if status == _SZOMB else "S", ppid, f"bsd:{sec}.{usec:06d}")
+
+
+def darwin_pids():
+    """Return every PID above 1 from proc_listallpids, or None."""
+    lib = _libproc()
+    if lib is None:
+        return None
+    count = lib.proc_listallpids(None, 0)
+    if count <= 0:
+        return None
+    pids = (ctypes.c_int * (count + 64))()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    if count <= 0:
+        return None
+    return [pid for pid in pids[:count] if pid > 1]
+PY
+export PYTHONPATH="$TMP${PYTHONPATH:+:$PYTHONPATH}"
 ISOLATED_HOME="$TMP/default-home"
 mkdir -p "$ISOLATED_HOME"
 export HOME="$ISOLATED_HOME"
@@ -106,6 +153,15 @@ import subprocess
 import sys
 import time
 
+try:
+    from procinfo import darwin_pids, darwin_state
+except ImportError:
+    def darwin_pids():
+        return None
+
+    def darwin_state(_pid):
+        return None
+
 
 def read_process_state(pid):
     try:
@@ -113,11 +169,16 @@ def read_process_state(pid):
             fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
         return fields[0], int(fields[1]), f"proc:{fields[19]}"
     except FileNotFoundError:
-        return None
+        # Without procfs (macOS) a missing stat file says nothing about the PID.
+        if os.path.isdir("/proc/self"):
+            return None
     except (OSError, IndexError, ValueError):
         pass
     if os.path.isdir("/proc/self"):
         return None
+    state = darwin_state(pid)
+    if state is not None:
+        return state
     try:
         env = dict(os.environ, LC_ALL="C", TZ="UTC")
         done = subprocess.run(
@@ -148,6 +209,15 @@ def snapshot_processes():
             if pid <= 1:
                 continue
             state = read_process_state(pid)
+            if state is not None:
+                entries[pid] = state
+        return entries
+
+    pids = darwin_pids()
+    if pids is not None:
+        entries = {}
+        for pid in pids:
+            state = darwin_state(pid)
             if state is not None:
                 entries[pid] = state
         return entries
@@ -325,6 +395,11 @@ except (OSError, IndexError):
     pass
 if os.path.isdir("/proc/self"):
     raise SystemExit(1)
+from procinfo import darwin_state
+state = darwin_state(pid)
+if state is not None:
+    print(state[2])
+    raise SystemExit(0)
 env = dict(os.environ, LC_ALL="C", TZ="UTC")
 done = subprocess.run(
     ["ps", "-o", "lstart=", "-p", str(pid)],
@@ -367,9 +442,16 @@ try:
         fields = handle.read().decode(errors="replace").rsplit(")", 1)[1].split()
     state = (fields[0], f"proc:{fields[19]}")
 except FileNotFoundError:
-    raise SystemExit(1)
+    # Without procfs (macOS) a missing stat file says nothing about the PID.
+    if os.path.isdir("/proc/self"):
+        raise SystemExit(1)
 except (OSError, IndexError):
     pass
+if state is None and not os.path.isdir("/proc/self"):
+    from procinfo import darwin_state
+    found = darwin_state(pid)
+    if found is not None:
+        state = (found[0], found[2])
 if state is None and not os.path.isdir("/proc/self"):
     env = dict(os.environ, LC_ALL="C", TZ="UTC")
     done = subprocess.run(
@@ -473,6 +555,10 @@ def process_identity(pid):
         pass
     if os.path.isdir("/proc/self"):
         return None
+    from procinfo import darwin_state
+    found = darwin_state(pid)
+    if found is not None:
+        return found[2]
     try:
         env = dict(os.environ, LC_ALL="C", TZ="UTC")
         done = subprocess.run(
@@ -1553,6 +1639,11 @@ try:
     identity = f"proc:{fields[19]}"
 except (OSError, IndexError):
     pass
+if identity is None and not os.path.isdir("/proc/self"):
+    from procinfo import darwin_state
+    found = darwin_state(pid)
+    if found is not None:
+        identity = found[2]
 if identity is None and not os.path.isdir("/proc/self"):
     env = dict(os.environ, LC_ALL="C", TZ="UTC")
     done = subprocess.run(
