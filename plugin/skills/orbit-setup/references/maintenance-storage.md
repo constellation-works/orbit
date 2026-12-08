@@ -107,11 +107,15 @@ yourself while nothing is using Orbit:
 sqlite3 ~/.orbit/orbit.db 'VACUUM;'
 ```
 
-`orbit doctor` reports what audit and run retention could reclaim now
-(`store-retention`), not journal rows. It warns when the store file exceeds 1
-GiB with no store-gc routine enabled, and names the enable command. To run the
-audit, run, and journal sweeps daily, enable the seeded `store-gc` routine
-([automation-scheduler.md](automation-scheduler.md)).
+`orbit doctor` reports audit, run and journal candidates alongside the shared
+host store size, free pages and largest tables and indexes. Workspace payload
+is a lower bound and excludes indexes and other tables; host candidates use the
+current workspace's windows and exclude index space.
+
+A store over 1 GiB warns
+regardless of routine status. Review all three plans before enabling the
+seeded `store-gc` routine ([automation-scheduler.md](automation-scheduler.md)).
+VACUUM returns free pages, not retained live data.
 
 On a replica checkout the same cron routine runs against that host's own store
 without calling the owner; enable it there when this machine is the only place

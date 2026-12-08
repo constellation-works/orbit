@@ -247,6 +247,50 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
 }
 
 impl<Access> RetentionRepository<'_, Access> {
+    /// Payload in recent audit, run-state and journal rows on this host.
+    /// This lower bound excludes indexes, row overhead and other tables.
+    pub fn recent_payload_bytes(
+        &self,
+        audit: DateTime<Utc>,
+        runs: DateTime<Utc>,
+        journal: DateTime<Utc>,
+    ) -> Result<u64, OrbitError> {
+        self.conn.query_row(
+            "SELECT (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM v2_audit_events WHERE ts >= ?1) + \
+             (SELECT COALESCE(SUM(octet_length(command) + COALESCE(octet_length(arguments_json), 0) + COALESCE(octet_length(stdout_truncated), 0) + COALESCE(octet_length(stderr_truncated), 0) + COALESCE(octet_length(error_message), 0) + octet_length(working_directory)), 0) FROM audit_events WHERE timestamp >= ?1) + \
+             (SELECT COALESCE(SUM(octet_length(s.pipeline_state_json)), 0) FROM job_run_states s JOIN job_runs r ON r.workspace_id = s.workspace_id AND r.run_id = s.run_id WHERE COALESCE(r.finished_at, r.created_at) >= ?2) + \
+             (SELECT COALESCE(SUM(octet_length(intent_json)), 0) FROM task_commit_journal WHERE COALESCE(applied_at, created_at) >= ?3)",
+            params![audit.to_rfc3339(), runs.to_rfc3339(), journal.to_rfc3339()],
+            |row| row.get::<_, i64>(0),
+        ).map(unsigned).map_err(sqlite_store_error)
+    }
+
+    /// Allocated SQLite pages by table or index, largest first. This includes
+    /// index and overflow pages, unlike the retention payload estimates.
+    pub fn largest_objects(&self) -> Result<Vec<(String, u64)>, OrbitError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, SUM(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 5",
+        ).map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, unsigned(row.get::<_, i64>(1)?)))
+            })
+            .map_err(sqlite_store_error)?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)
+    }
+
+    /// Selected large workspace payloads, including retained rows. This is a
+    /// lower bound, not an allocation or a share of indexes and other tables.
+    pub fn workspace_payload_bytes(&self, workspace_id: &str) -> Result<u64, OrbitError> {
+        self.conn.query_row(
+            "SELECT (SELECT COALESCE(SUM(octet_length(payload_json)), 0) FROM v2_audit_events WHERE workspace_id = ?1) + \
+             (SELECT COALESCE(SUM(octet_length(pipeline_state_json)), 0) FROM job_run_states WHERE workspace_id = ?1) + \
+             (SELECT COALESCE(SUM(octet_length(intent_json)), 0) FROM task_commit_journal WHERE workspace_id = ?1)",
+            [workspace_id], |row| row.get::<_, i64>(0),
+        ).map(unsigned).map_err(sqlite_store_error)
+    }
+
     /// All lock-conflict attempts in one workspace, independent of audit
     /// retention.
     pub fn task_lock_denials(

@@ -432,12 +432,7 @@ pub(super) fn doctor_check_task_reservations(runtime: &OrbitRuntime) -> Workspac
     )
 }
 
-/// What store retention could reclaim now under `retention.audit_days` and
-/// `retention.runs_days`. Measured without the blob reference scan, so the
-/// blob figure is an upper bound; `orbit gc audit` reports the exact one.
-///
-/// Warns when the store file is larger than [`STORE_WARN_BYTES`] and this
-/// workspace has no enabled routine targeting `store_gc_pipeline`.
+/// Report host-wide store accounting separately from workspace retention.
 pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
     const CHECK: &str = "store-retention";
     let overview = match gc::store_retention_overview(runtime) {
@@ -450,22 +445,6 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             );
         }
     };
-    let message = format!(
-        "reclaimable: audit {} rows ({}) older than {} days; run state of {} terminal runs \
-         ({}) older than {} days; up to {} of {} audit blobs; store file {} with {} free. \
-         Plan with `orbit gc audit` and `orbit gc runs`, apply with `--apply`",
-        overview.audit_rows,
-        human_bytes(overview.audit_bytes),
-        overview.audit_days,
-        overview.run_states,
-        human_bytes(overview.run_state_bytes),
-        overview.runs_days,
-        human_bytes(overview.blob_bytes_past_cutoff),
-        human_bytes(overview.blob_bytes),
-        human_bytes(overview.store.file_bytes),
-        human_bytes(overview.store.freelist_bytes),
-    );
-    let threshold = STORE_WARN_BYTES;
     let routine = match store_gc_routine(runtime) {
         Ok(routine) => routine,
         Err(error) => {
@@ -476,20 +455,63 @@ pub(super) fn doctor_check_store_retention(runtime: &OrbitRuntime) -> WorkspaceD
             );
         }
     };
-    if overview.store.file_bytes > threshold && !routine.enabled {
+    let holders = overview
+        .largest_objects
+        .iter()
+        .map(|(name, bytes)| format!("{name} {}", human_bytes(*bytes)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let candidate_and_free = overview
+        .host_candidate_bytes
+        .saturating_add(overview.store.freelist_bytes);
+    let characterization = if candidate_and_free > overview.store.file_bytes / 2 {
+        "candidate payload and free pages exceed half of the host store"
+    } else if overview.host_recent_payload_bytes > overview.store.file_bytes / 2 {
+        "recent retained payload exceeds half of the host store"
+    } else {
+        "neither candidate payload plus free pages nor recent payload accounts for half of the store; the reclaimable share of other pages is unknown"
+    };
+    let message = format!(
+        "host store {} ({} free); host-wide older candidate payload {}, using this workspace's windows (excludes indexes); {characterization}; largest tables/indexes: {holders}. \
+         Current workspace selected audit/run/journal payload {} (lower bound, excludes indexes and other tables); store-gc {}. \
+         Reclaimable payload: host command audit and run audit for this workspace and unregistered partitions {} rows ({}) older than {} days; terminal run state for this workspace and unregistered partitions {} runs ({}) older than {} days; journal for this workspace and unregistered partitions {} rows ({}) older than {} days. \
+         Workspace audit blobs: up to {} of {} may be reclaimable. Plan with `orbit gc audit`, `orbit gc runs`, and `orbit gc journal`.",
+        human_bytes(overview.store.file_bytes),
+        human_bytes(overview.store.freelist_bytes),
+        human_bytes(overview.host_candidate_bytes),
+        human_bytes(overview.workspace_payload_bytes),
+        if routine.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        overview.audit_rows,
+        human_bytes(overview.audit_bytes),
+        overview.audit_days,
+        overview.run_states,
+        human_bytes(overview.run_state_bytes),
+        overview.runs_days,
+        overview.journal_rows,
+        human_bytes(overview.journal_bytes),
+        overview.journal_days,
+        human_bytes(overview.blob_bytes_past_cutoff),
+        human_bytes(overview.blob_bytes),
+    );
+    if overview.store.file_bytes > STORE_WARN_BYTES {
         return actionable_check(
             CHECK,
             WorkspaceDoctorStatus::Warning,
-            format!(
-                "store file {} exceeds the {} store-size warning threshold. No store-gc routine is \
-                 enabled. {message} The default 30-day run window preserves reliability and forecast-accuracy evidence. Audit pruning removes older Health Events, Incidents, \
-                 Denials, orbit audit and diagnostics friction history. Run archival discards older raw \
-                 pipeline checkpoints; contention and committed-duration analytics stay. \
-                 VACUUM returns freed pages.",
-                human_bytes(overview.store.file_bytes),
-                human_bytes(threshold),
-            ),
-            store_gc_remediation(runtime, routine.name.as_deref()),
+            message,
+            if routine.enabled {
+                "Review all three GC plans before applying; VACUUM only returns free pages, \
+                 not retained data."
+                    .to_string()
+            } else {
+                format!(
+                    "{} Review retention effects first; VACUUM only returns free pages, not retained data.",
+                    store_gc_remediation(runtime, routine.name.as_deref())
+                )
+            },
         );
     }
     check(CHECK, WorkspaceDoctorStatus::Ok, message)
@@ -551,7 +573,7 @@ fn store_gc_remediation(runtime: &OrbitRuntime, name: Option<&str>) -> String {
         "target": "job:store_gc_pipeline",
     });
     format!(
-        "Review `orbit gc audit` and `orbit gc runs`, then set `enabled: true` in \
+        "If the plans show this workspace needs regular cleanup, set `enabled: true` in \
          `.orbit/routines/store_gc.yaml` (`{name}`), or run \
          `orbit tool run orbit.routine.control --input '{input}'`."
     )
