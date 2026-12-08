@@ -132,12 +132,15 @@ impl StoredSecret {
 #[derive(Debug, Clone)]
 pub struct PluginSecretStore {
     dir: PathBuf,
+    global_root: PathBuf,
 }
 
 impl PluginSecretStore {
+    /// The global root must already exist before a mutating operation.
     pub fn new(global_root: &Path) -> Self {
         Self {
             dir: plugin_secret_store_dir(global_root),
+            global_root: global_root.to_path_buf(),
         }
     }
 
@@ -282,30 +285,41 @@ impl PluginSecretStore {
     fn lock(&self, plugin: &str) -> Result<SecretLock, OrbitError> {
         let path = self.file_path(plugin)?.with_extension("lock");
         self.refuse_unusable_dir()?;
-        // Taking the lock creates any missing directories, so the part of the
-        // chain that is new has to be read first.
+        // The root is provisioned independently: creating it here would require
+        // opening its parent, which may be traverse-only.
+        if !self.global_root.is_dir() {
+            return Err(OrbitError::Io(format!(
+                "plugin secret global root is not a directory: {}",
+                self.global_root.display()
+            )));
+        }
         let sync_dirs = self.dirs_to_sync();
         let guard =
             acquire_exclusive_file_lock(&path, "plugin secrets", FileLockOptions::default())
                 .map_err(|error| OrbitError::Io(format!("lock {}: {error}", path.display())))?;
+        #[cfg(test)]
+        LOCK_OBSERVER.with(|slot| {
+            if let Some(observer) = slot.borrow_mut().as_mut() {
+                observer();
+            }
+        });
         Ok(SecretLock {
             _guard: guard,
             sync_dirs,
         })
     }
 
-    /// The store directory, then each directory above it that does not exist
-    /// yet, ending at the deepest ancestor that does. That ancestor gains an
-    /// entry for the first new directory; nothing above it changes, and it may
-    /// be traverse-only or refuse `fsync`, so it is never opened.
+    /// Every writer publishes the whole chain up to the provisioned root.
+    /// Existence alone cannot prove another initializer synced an entry.
     fn dirs_to_sync(&self) -> Vec<PathBuf> {
-        let dir = std::path::absolute(&self.dir).unwrap_or_else(|_| self.dir.clone());
-        let mut chain = Vec::new();
-        for ancestor in dir.ancestors() {
-            chain.push(ancestor.to_path_buf());
-            if ancestor.exists() {
+        let mut chain = vec![self.dir.clone()];
+        let mut current = self.dir.as_path();
+        while current != self.global_root {
+            let Some(parent) = current.parent() else {
                 break;
-            }
+            };
+            chain.push(parent.to_path_buf());
+            current = parent;
         }
         chain
     }
@@ -432,13 +446,10 @@ struct SecretLock {
 }
 
 impl SecretLock {
-    // A no-op can still have created the store while acquiring its lock.
-    // Publish that chain before a later operation mistakes it for durable.
+    // A no-op can create the store while acquiring its lock.
     fn sync_created_dirs(&self) -> Result<(), OrbitError> {
-        if self.sync_dirs.len() > 1 {
-            for dir in &self.sync_dirs {
-                sync_store_dir(dir)?;
-            }
+        for dir in &self.sync_dirs {
+            sync_store_dir(dir)?;
         }
         Ok(())
     }
@@ -449,8 +460,15 @@ type SyncObserver = Box<dyn FnMut(&Path)>;
 
 #[cfg(test)]
 thread_local! {
+    static LOCK_OBSERVER: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        std::cell::RefCell::new(None);
     static SYNC_OBSERVER: std::cell::RefCell<Option<SyncObserver>> =
         std::cell::RefCell::new(None);
+}
+
+#[cfg(test)]
+pub(super) fn observe_secret_lock(observer: Option<Box<dyn FnMut()>>) {
+    LOCK_OBSERVER.with(|slot| *slot.borrow_mut() = observer);
 }
 
 #[cfg(test)]

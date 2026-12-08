@@ -310,7 +310,9 @@ operator supplies values; a value never enters argv, the environment, logs, audi
   and a compare-and-swap put (applied only against the expected version, or only when unset)
   for backend rotation. There is no OS keychain backend: one file
   format keeps the semantics identical on every host and lets compare-and-swap sit under a
-  single lock.
+  single lock. The global root must already be provisioned before a mutation; each write syncs
+  the directory chain through that root so concurrent initialization cannot leave an acknowledged
+  secret unreachable after a crash. Ancestors above the global root are not opened.
 - **Unreadable to plugins.** `state/plugin-secrets/` is on the plugin sandbox's unreadable list
   with nothing granted back, not even a plugin's own file (§4.3); the host reads a value and
   hands it over. Agent sandboxes cannot read or write it either: every sandboxed agent run
