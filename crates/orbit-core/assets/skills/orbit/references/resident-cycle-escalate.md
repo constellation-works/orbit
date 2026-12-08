@@ -81,8 +81,10 @@ To escalate, in this order:
      failure.
 4. Leave the machine-owned repair on its own crew. The human-crew task is a
    separate related task (`related_to`). Work that must not start until the
-   answer lists that task in `dependencies`. Link anything else that must
-   wait with `blocked_by`; that relation does not hold admission.
+   answer lists that task in `dependencies`. `dependencies` and a `blocked_by`
+   entry in `relations` represent the same admission-holding prerequisite
+   edge: supply each prerequisite once, in one of the two fields, not both.
+   Link anything else that does not gate admission with `related_to`.
 5. Raise on that human-crew task: a question of one or two sentences, and two
    to four options. Each option is `{label, consequence, recommended, risk_tier}`.
    `label` and `consequence` are one line each. Exactly one option has
