@@ -213,6 +213,7 @@ body.operations-active .rail {
 a.routine-fire:hover { background: var(--bg-elev); }
 a.routine-fire:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .routine-failure-streak { color: var(--state-failed); }
+.routine-breaker-actions { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-top: var(--space-8); }
 .routine-failures { margin-bottom: var(--space-12); padding: var(--space-10) var(--space-12); border: 1px solid var(--state-failed); border-radius: var(--radius); color: var(--state-failed); font: var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere; }
 /* A job whose recent runs failed in a row: a danger note under its row head. */
 .job-failure-notice {

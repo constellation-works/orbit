@@ -1404,21 +1404,25 @@ function groupDurationInfo(runs) {
   };
 }
 
-function runGroupRow(group, attributed, listed) {
+function runGroupRow(group, attributed, foldedRuns, failure, failed) {
   const { runs, key } = group;
-  const expanded = expandedRunGroups.has(key);
+  const expanded = foldedRuns.length > 0 && expandedRunGroups.has(key);
   const first = runs[0];
   const latest = runs.reduce((a, b) => (runTimestampValue(b) > runTimestampValue(a) ? b : a));
   const ts = latest.finished_at || latest.started_at || latest.scheduled_at || latest.created_at;
-  const failed = runs.filter(runIsResumable);
-  const jobNames = runs.map((run) => run.job_id).join(", ");
+  const jobNames = foldedRuns.map((run) => run.job_id).join(", ");
   const elapsed = group.inFlight ? groupDurationInfo(runs) : null;
-  const toggle = el("button", {
-    class: "id run-group-toggle",
-    text: group.repeatedFailure ? `${expanded ? "▾" : "▸"} ${first.job_id}` : `${expanded ? "▾" : "▸"} ${runs.length} ${group.inFlight ? "runs" : "pipeline runs"}`,
-    "aria-description": group.repeatedFailure ? `${expanded ? "Hide" : "Show"} the ${runs.length} individual failed runs of ${first.job_id}` : `${expanded ? "Hide" : "Show"} ${jobNames}`,
-  });
-  const failure = group.repeatedFailure ? { run: first } : groupFailure(group, failed, listed);
+  const label = group.repeatedFailure ? first.job_id : `${runs.length} ${group.inFlight ? "runs" : "pipeline runs"}`;
+  const toggle = foldedRuns.length
+    ? el("button", {
+      class: "id run-group-toggle",
+      type: "button",
+      text: `${expanded ? "▾" : "▸"} ${label}`,
+      "aria-description": group.repeatedFailure
+        ? `${expanded ? "Hide" : "Show"} ${foldedRuns.length} older failed runs of ${first.job_id}`
+        : `${expanded ? "Hide" : "Show"} ${jobNames}`,
+    })
+    : el("span", { class: "id", text: label });
   let failedAt = el("span", { class: "run-failed-at" });
   if (failure && failure.run) failedAt = runFailedAtCell(failure.run, { withJob: !group.repeatedFailure });
   else if (failure) failedAt = rootCauseFailedAtCell(failure.cause);
@@ -1454,16 +1458,18 @@ function runGroupRow(group, attributed, listed) {
     el("span", { class: "run-actions" }),
   ]);
   row.dataset.key = `group-${key}`;
-  row.dataset.hash = `group-${key}-${expanded}-${ts}-${formatAge(ts)}-${JSON.stringify(group.inFlight ? groupTaskRun(group).tasks : first.tasks)}-${runs.map((run) => `${runIdentity(run)}:${run.state}:${runFailureHash(run)}`).join("|")}-${failureHash}${elapsed ? `-${fmtDuration(elapsed.durationMs)}-${elapsed.isLive}-${elapsed.longRun}` : ""}`;
-  row.style.cursor = "pointer";
-  makeRowDisclosure(row, toggle, {
-    expanded,
-    onToggle: () => {
-      if (expandedRunGroups.has(key)) expandedRunGroups.delete(key);
-      else expandedRunGroups.add(key);
-      renderRuns(currentRuns());
-    },
-  });
+  row.dataset.hash = `group-${key}-${expanded}-${foldedRuns.length}-${ts}-${formatAge(ts)}-${JSON.stringify(group.inFlight ? groupTaskRun(group).tasks : first.tasks)}-${runs.map((run) => `${runIdentity(run)}:${run.state}:${runFailureHash(run)}`).join("|")}-${failureHash}${elapsed ? `-${fmtDuration(elapsed.durationMs)}-${elapsed.isLive}-${elapsed.longRun}` : ""}`;
+  if (foldedRuns.length) {
+    row.style.cursor = "pointer";
+    makeRowDisclosure(row, toggle, {
+      expanded,
+      onToggle: () => {
+        if (expandedRunGroups.has(key)) expandedRunGroups.delete(key);
+        else expandedRunGroups.add(key);
+        renderRuns(currentRuns());
+      },
+    });
+  }
   return row;
 }
 
@@ -1490,7 +1496,7 @@ function runRowTaskCell(r, { child, sharedTaskInHeader, groupTaskId }) {
 // A task group's header carries the one task all its children share, so those
 // children leave the Task cell empty. A repeated-failure header spans tasks, so
 // its children keep their own links.
-function runRow(r, attributed, body, { child = false, groupState = "", sharedTaskInHeader = false, groupTaskId = "", groupKey = "" } = {}) {
+function runRow(r, attributed, body, { child = false, groupState = "", sharedTaskInHeader = false, failureInHeader = false, groupTaskId = "", groupKey = "" } = {}) {
   const ts = r.finished_at || r.started_at || r.scheduled_at || r.created_at;
   const friction = runFriction(r);
   const { durationMs, isLive } = runDurationInfo(r);
@@ -1526,7 +1532,7 @@ function runRow(r, attributed, body, { child = false, groupState = "", sharedTas
     attributed ? el("span", { class: "run-workspace", text: r.workspace_name || r.workspace_id, title: r.workspace_id }) : null,
     openButton,
     runRowTaskCell(r, { child, sharedTaskInHeader, groupTaskId }),
-    runFailedAtCell(r),
+    failureInHeader ? el("span", { class: "run-failed-at" }) : runFailedAtCell(r),
     runIdCell,
     el("span", { class: "when", text: formatAge(ts), title: ts ? formatDateTime(ts) : "" }),
     runDurationCell(r),
@@ -1542,7 +1548,7 @@ function runRow(r, attributed, body, { child = false, groupState = "", sharedTas
   row.dataset.key = `run-${runIdentity(r)}${groupKey ? `@${groupKey}` : ""}`;
   row.dataset.hash = `${runIdentity(r)}-${ts}-${formatAge(ts)}-${r.duration_ms}-${r.state}-${r.retry_source_run_id || ""}-${resumedAsId || ""}-${resumeRequestsInFlight.has(runIdentity(r)) ? "resuming" : ""}-${durationMs}-${formattedDuration}-${isLive ? "live" : ""}-${friction.longRun}-${child ? `child:${groupState}` : ""}-${runFailureHash(r)}`;
   row.style.cursor = "pointer";
-  row.dataset.hash += `-${JSON.stringify(r.tasks)}-${JSON.stringify(r.task_ids)}-${child && sharedTaskInHeader ? "header-task" : ""}-${groupTaskId}`;
+  row.dataset.hash += `-${JSON.stringify(r.tasks)}-${JSON.stringify(r.task_ids)}-${child && sharedTaskInHeader ? "header-task" : ""}-${groupTaskId}-${failureInHeader}`;
   // A run row opens the run detail view rather than disclosing inline, so its
   // button has no expansion state.
   makeRowDisclosure(row, openButton, { onToggle: (event) => {
@@ -1626,12 +1632,20 @@ export function renderRuns(runs) {
       continue;
     }
     const groupState = runGroupState(entry.runs);
-    frag.appendChild(runGroupRow(entry, attributed, top));
-    if (expandedRunGroups.has(entry.key)) {
-      for (const r of entry.runs) frag.appendChild(runRow(r, attributed, body, {
+    // Current actions stay on their own run rows. A repeated failure group
+    // is chronological, so only its newest failure stands above its history.
+    const foldedRuns = entry.repeatedFailure
+      ? entry.runs.slice(1)
+      : entry.runs.filter((run) => !runIsCancellable(run) && !runIsResumable(run));
+    const failed = entry.runs.filter(runIsResumable);
+    const failure = entry.repeatedFailure ? { run: entry.runs[0] } : groupFailure(entry, failed, top);
+    frag.appendChild(runGroupRow(entry, attributed, foldedRuns, failure, failed));
+    for (const r of entry.runs) {
+      if (expandedRunGroups.has(entry.key) || !foldedRuns.includes(r)) frag.appendChild(runRow(r, attributed, body, {
         child: true,
         groupState,
         sharedTaskInHeader: !entry.repeatedFailure && !entry.inFlight,
+        failureInHeader: r === failure?.run,
         groupTaskId: entry.inFlight ? entry.taskId : "",
         groupKey: entry.inFlight ? entry.key : "",
       }));

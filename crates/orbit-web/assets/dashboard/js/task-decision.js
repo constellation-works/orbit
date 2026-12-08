@@ -15,14 +15,14 @@ function openDecisions(task) {
 
 // Board rows and the task panel carry decision summaries: `options_state:
 // "deferred"` says the answers are not on the row. They come from the
-// request's own read when the operator opens the card, so a board read never
+// request's own read when the card renders, so a board read never
 // waits on candidate, review or forge evidence. A summary without the marker
 // comes from an older server and carries its options inline.
 function optionsDeferred(request) {
   return request?.options_state === "deferred";
 }
 
-// One explicit answer read per mounted request: `loading`, `loaded` (the
+// One answer read at a time per request: `loading`, `loaded` (the
 // request as the owner reads it now) or `error`. Keyed by workspace, task and
 // request, so another host's or workspace's card never shows these answers.
 // A load another load replaced, a workspace switch or a closed request
@@ -38,31 +38,32 @@ function forgetDecisionDetail(task, requestId) {
   decisionDetailLoads.delete(decisionDetailKey(task, requestId));
 }
 
-// Opening the card is the trigger. A second open while one read is in flight
-// joins it; Retry and a refreshed answer start a new read.
+// Return the loading entry so a card built during a render can show it
+// without re-entering the task renderer. Repaints share an in-flight read.
 function loadDecisionDetail(task, requestId, context) {
   const key = decisionDetailKey(task, requestId);
-  if (decisionDetailLoads.get(key)?.state === "loading") return;
+  const current = decisionDetailLoads.get(key);
+  if (current?.state === "loading") return current;
   const visit = captureWorkspaceVisit();
   const entry = { state: "loading" };
   decisionDetailLoads.set(key, entry);
-  taskShared.rerender(context);
   const path = visit.path(taskShared.taskWorkspacePath(
     task,
     `/api/decisions/${encodeURIComponent(requestId)}?task_id=${encodeURIComponent(task.id)}`,
   ));
   fetchJson(path).then((request) => {
-    if (!visit.isCurrent() || decisionDetailLoads.get(key) !== entry) return;
     if (!request || request.id !== requestId || request.task_id !== task.id) {
       throw new Error("The decision read answered for another request.");
     }
-    decisionDetailLoads.set(key, { state: "loaded", request });
-  }).catch((error) => {
+    return { state: "loaded", request };
+  }).catch((error) => ({
+    state: "error", message: error?.message || String(error),
+  })).then((result) => {
     if (!visit.isCurrent() || decisionDetailLoads.get(key) !== entry) return;
-    decisionDetailLoads.set(key, { state: "error", message: error?.message || String(error) });
-  }).finally(() => {
-    if (visit.isCurrent()) taskShared.rerender(context);
+    decisionDetailLoads.set(key, result);
+    taskShared.rerender(context);
   });
+  return entry;
 }
 
 // The card's options from the full request read: each answer's id, label,
@@ -78,50 +79,40 @@ function detailOptions(request) {
   }));
 }
 
-// What a deferred card shows below its prompt before options are listed: the
-// open control, a read in flight, a failure with Retry, or the request's
-// current state when it closed since the board read it. Null once loaded and open.
-function deferredOptionsState(task, request, context) {
-  const load = decisionDetailLoads.get(decisionDetailKey(task, request.id));
-  if (load?.state === "loaded") {
+function retryDecisionDetail(task, requestId, context) {
+  const retry = el("button", { class: "action", type: "button", text: "Retry" });
+  retry.addEventListener("click", (event) => {
+    event.stopPropagation();
+    loadDecisionDetail(task, requestId, context);
+    taskShared.rerender(context);
+  });
+  return retry;
+}
+
+function deferredOptionsState(task, request, load, context) {
+  if (load.state === "loaded") {
     const unverified = load.request.derived_answers?.state === "unavailable";
     if (load.request.state === "open" && !unverified) return { options: detailOptions(load.request) };
     if (load.request.state === "open") {
       // The owner could not read the evidence some answers depend on: the
       // stored answers stay answerable, the rest wait for Retry.
-      const retry = el("button", { class: "action decision-open", type: "button", text: "Retry" });
-      retry.addEventListener("click", (event) => {
-        event.stopPropagation();
-        loadDecisionDetail(task, request.id, context);
-      });
       return {
         options: detailOptions(load.request),
         notice: el("div", { class: "decision-pending" }, [
           el("p", { class: "action-error", role: "alert", text: `Some answers could not be checked: ${load.request.derived_answers.reason || "evidence unavailable"}` }),
-          retry,
+          retryDecisionDetail(task, request.id, context),
         ]),
       };
     }
     return { node: el("div", { class: "decision-pending", role: "status", text: `This decision is ${load.request.state}.` }) };
   }
-  if (load?.state === "loading") {
+  if (load.state === "loading") {
     return { node: el("div", { class: "decision-pending", role: "status", text: "Loading answers…" }) };
   }
-  const open = el("button", {
-    class: "action decision-open",
-    type: "button",
-    text: load?.state === "error" ? "Retry" : "Show answers",
-    "aria-description": `Load the answers for ${request.id}`,
-  });
-  open.addEventListener("click", (event) => {
-    event.stopPropagation();
-    loadDecisionDetail(task, request.id, context);
-  });
-  if (load?.state !== "error") return { node: open };
   return {
     node: el("div", { class: "decision-pending" }, [
       el("p", { class: "action-error", role: "alert", text: `Answers unavailable: ${load.message}` }),
-      open,
+      retryDecisionDetail(task, request.id, context),
     ]),
   };
 }
@@ -168,7 +159,7 @@ export function disclosedDecisions(task) {
 // One decision as a card: the short summary, the exact human action when only
 // a person outside Orbit can resolve it, a note field, and one button per
 // option beside its consequence, the recommended option marked. A deferred
-// summary lists its options only once the operator opens them (Show answers). Answering
+// summary loads its options when the card renders. Answering
 // posts to the decisions API, which applies the option in core as the human
 // writer — the same apply step as `orbit decision answer` — and the detail
 // then re-reads the task, whose request now reads answered and drops out of
@@ -189,7 +180,10 @@ export function buildDecisionCard(task, request, detail, context) {
   const refusalKey = decisionRefusalKey(task, request.id);
   let listed = request.options;
   if (optionsDeferred(request)) {
-    const deferred = deferredOptionsState(task, request, context);
+    const load = decisionDetailLoads.get(decisionDetailKey(task, request.id))
+      || loadDecisionDetail(task, request.id, context);
+    card.decisionDetailLoad = load;
+    const deferred = deferredOptionsState(task, request, load, context);
     if (deferred.node) {
       card.dataset.decisionRefusalHost = request.id;
       const refusal = taskShared.taskState.decisionAnswerRefusals.get(refusalKey);
@@ -444,10 +438,15 @@ function decisionRefusalNode(key, message, context) {
   return node;
 }
 
-// A detail kept for an open draft is not rebuilt, so the card paints the
-// refusal here. The same message stays put; a cleared one goes.
+// A retained detail keeps its editors. Refresh only a decision card whose
+// options changed, or update its refusal without replacing the controls.
 export function refreshDecisionAnswerFeedback(wrap, task, context) {
-  if (!wrap.querySelectorAll) return;
+  for (const request of openDecisions(task).filter(optionsDeferred)) {
+    const card = wrap.querySelector(`.decision-fields[data-request-id="${CSS.escape(request.id)}"]`);
+    if (card && card.decisionDetailLoad !== decisionDetailLoads.get(decisionDetailKey(task, request.id))) {
+      card.replaceWith(buildDecisionCard(task, request, card.closest(".task-detail"), context));
+    }
+  }
   const identity = taskShared.taskDispatchIdentity(task);
   for (const host of wrap.querySelectorAll("[data-decision-refusal-host]")) {
     const requestId = host.dataset.decisionRefusalHost;
@@ -501,7 +500,7 @@ async function answerDecision(task, detail, requestId, answer, note, btnNode, co
     taskShared.taskState.decisionAnswerRefusals.set(flightKey, message);
     taskShared.taskState.decisionAnswerFocus = flightKey;
     // The owner judged the answer on fresh evidence; the answers this card
-    // listed may no longer hold, so the next open reads them again.
+    // listed may no longer hold, so the rebuilt card reads them again.
     forgetDecisionDetail(task, requestId);
     taskShared.rerender(context);
     scheduleDecisionAnswerRefusalExpiry(flightKey, message, context);
