@@ -1179,46 +1179,56 @@ jobs:
       - *workflow-ci
 
       # A pattern downloads every matching artifact concurrently, one stream
-      # each, and verifies each artifact's digest. Of 240 shard first attempts
-      # in 20 full-scope runs (2026-11-20), every one took 1.95-31.81 s (median
-      # 4.6, p90 11.2, p99 22.2) and ended within 0.2 s of the action's own
-      # "Download artifact has finished successfully" line. Two earlier stalls
-      # had the same four-part shape: run 44227650517 held one part for 647 s,
-      # and run 44317809505 sat 167 s after that line. Each attempt therefore
-      # has one minute, about twice the measured maximum, so a stalled attempt
-      # costs at most 60 s of the 180 s the three attempts can spend
-      # (docs/design-patterns/test_strategy.md). Retry failures and timeouts up
-      # to twice, using a fresh directory each time so extraction cannot pick
-      # up a part from a failed attempt.
+      # each, and verifies each artifact's digest. Of 285 first attempts in 22
+      # full-scope runs (2026-12-07), every one took 1.64-50.7 s (median 5.6,
+      # p90 14.2, p99 25.0; 8 over 20 s, 1 over 30 s) and ended within 0.2 s of
+      # the action's own "Download artifact has finished successfully" line;
+      # none needed attempt 2. The slowest kept all four streams alive, with
+      # parts ending at 9, 15, 41 and 51 s. A bound that cuts such a transfer
+      # is not a stall guard: every retry downloads the same bytes at the same
+      # speed and times out too, so all three attempts fail together. Each
+      # attempt therefore has two minutes, about twice that maximum, and a
+      # stalled one (run 44227650517 held one part for 647 s; run 44317809505
+      # sat 167 s after the success line) costs at most 120 s. The three
+      # attempts together wait at most 360 s, well inside the shard's 45
+      # minutes (docs/design-patterns/test_strategy.md). Retry failures and
+      # timeouts up to twice, using a fresh directory each time so extraction
+      # cannot pick up a part from a failed attempt. `digest-mismatch: error`
+      # is the action's rule that a part whose digest differs fails the
+      # attempt; it is pinned on every attempt, and the `digest-mismatch:
+      # error` line each log prints is that input echoed, not a mismatch.
       - name: Download nextest archive
         id: nextest-archive-download
-        timeout-minutes: 1
+        timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nextest-archive-*
           merge-multiple: true
+          digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-1
 
       - name: Download nextest archive attempt 2
         id: nextest-archive-download-2
         if: ${{ steps.nextest-archive-download.outcome == 'failure' }}
-        timeout-minutes: 1
+        timeout-minutes: 2
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nextest-archive-*
           merge-multiple: true
+          digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-2
 
       - name: Download nextest archive attempt 3
         id: nextest-archive-download-3
         if: ${{ steps.nextest-archive-download.outcome == 'failure' && steps.nextest-archive-download-2.outcome == 'failure' }}
-        timeout-minutes: 1
+        timeout-minutes: 2
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nextest-archive-*
           merge-multiple: true
+          digest-mismatch: error
           path: ${{ runner.temp }}/nextest-archive-3
 
       # [ORB-28514] The toolchain finished installing while the checkout and the

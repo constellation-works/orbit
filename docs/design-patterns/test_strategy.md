@@ -1280,6 +1280,9 @@ kept as uncertainty, never zero. No local figure here claims the budget is resto
 
 ### Shard download attempts bounded at one minute (2026-11-20)
 
+The one-minute bound below was widened to two minutes on 2026-12-07; see
+[Shard download attempts widened to two minutes](#shard-download-attempts-widened-to-two-minutes-2026-12-07).
+
 ORB-25825 follows the ORB-25782 audit. In push run 44317809505 (job 134854277098,
 `Test partition 2`), the first `Download nextest archive` attempt logged all four
 digests and `Download artifact has finished successfully` 12.8 s after it started
@@ -1348,6 +1351,65 @@ completed PR `ci.yml` runs carry this revision, the operator runs
 [hosted CI budget handoff](../development/hosted-ci.md#hosted-ci-budget-handoff), and reads each
 shard's first-download step elapsed against the 31.8 s maximum above: a first attempt
 that times out at one minute while healthy would show as repeated attempts.
+
+### Shard download attempts widened to two minutes (2026-12-07)
+
+ORB-33572 follows friction F2026-12-127. A `Test partition` job failed before any
+test ran because all three `Download nextest archive` attempts ended at their
+one-minute bound: PR #13400 (run 47714955815, job 146290572907, partition 6) and
+PR #13435 (partition 8, attempt 3). Both runs were rerun, so the failed attempts'
+logs are gone and what happened inside them is not recorded. The `digest-mismatch`
+line in those logs is the action's own `digest-mismatch: error` input echoed in the
+`with:` block of every attempt, including the passing ones; it is not a mismatch.
+
+**Measured before editing.** The first `Download nextest archive` attempt of every
+`Test shard` and `Test partition` job in the 22 latest completed full-scope `ci.yml`
+runs (started 2026-12-07 06:09 to 09:28 UTC, 47761596603 to 47790287458; 13 test jobs per
+run, 285 read, one job of 47763328568 unreadable). Step elapsed is the step's group
+line to the next step's group line (70 jobs: first to last line of the step), read
+from the hosted job logs; the lag is that next line minus the action's own
+`finished successfully` line.
+
+| Measure over 285 first attempts | min | p50 | p90 | p99 | max |
+|---|---:|---:|---:|---:|---:|
+| Step elapsed (s) | 1.64 | 5.55 | 14.18 | 24.99 | **50.70** |
+
+Eight took over 20 s, one over 30 s (run 47790287458, `Test shard 2/3`: 50.7 s,
+with the four parts finishing at 9, 15, 41 and 51 s: every stream kept moving, the
+slowest at about 3.6 MB/s). The lag after the success line was at most 0.15 s
+where read. No job in these runs, nor in 9 further full-scope runs whose step
+conclusions were read (403 first attempts in 31 runs), ran attempt 2. The 2026-11-20 maximum was 31.8 s of
+240, so the tail grew from 31.8 to 50.7 s, within 9.3 s of the old bound. Run IDs: 47761596603, 47762768484, 47763328568, 47764606609, 47764692925, 47766645652, 47768308737, 47769331647, 47774763327, 47775502964, 47776395144, 47776650032, 47777320120, 47780727674, 47781257885, 47784034160, 47784374821, 47786319106, 47786620514, 47786636217, 47787341840, 47790287458. The per-job rows are attached to the task as
+`nextest-download-measure-2026-12-07.json`.
+
+**Cause.** A fixed bound shorter than a slow but progressing transfer fails every
+attempt identically, because each attempt re-downloads the same four parts on the
+same runner at the same speed from a fresh directory. Independent stalls (a held part,
+a hang after the success line) would be cleared by the retry, which is what the
+earlier incidents did. Three consecutive one-minute failures on one job fit a
+transfer slower than about 12 MB/s in aggregate (741 MB over 60 s), and
+[hosted CI](../development/hosted-ci.md) records single streams at 3-10 MB/s on some
+runners; they do not fit three independent stalls. That is an inference, as the failed
+logs were not kept.
+
+**The change.** Each of the three attempts has `timeout-minutes: 2` instead of 1, about
+twice the measured maximum (50.7 s) and four times the p99. A healthy slow transfer
+now passes on its first attempt. A stalled attempt is still cut off, at 120 s instead
+of 60 s, and the three attempts wait at most 360 s, not 180 s, still far below the
+45-minute shard timeout (`test-pr-state-workflows.py` asserts the sum stays below it).
+The 167 s hang of run 44317809505 would now cost 120 s + a normal retry. Kept as is:
+three attempts, a fresh directory each, extraction that requires every part, and the
+last attempt failing the shard. Added: `digest-mismatch: error`, the action's default,
+is set explicitly on every attempt so no attempt can accept an archive whose digest
+differs, and `test-pr-state-workflows.py` asserts it. The step comment states that the
+log line of that name is the input echoed.
+
+**Not changed.** The download is still four streams of 185 MB per job, so a runner
+at 3 MB/s per stream can still exceed two minutes (62 s at 3 MB/s, 120 s at 1.5 MB/s).
+Such a runner would fail all three attempts and the job; shrinking the transfer or a
+progress-based stall guard is a separate change. The hosted check owed: after the
+change lands, a first attempt over 120 s, or any job reaching attempt 3, is read
+against the 50.7 s maximum above.
 
 ### Thirteenth count partition (2026-11-20)
 
