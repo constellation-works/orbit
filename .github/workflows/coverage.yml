@@ -25,7 +25,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # Coverage mapping is embedded by instrumentation; debug line tables only
+  # increase artifact size. Keep both profiles aligned for shared units.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   ORBIT_REQUIRE_PROTECTED_SSH_REGRESSION: "1"
   NEXTEST_VERSION: 0.9.136
   NEXTEST_LINUX_SHA256: a098eed56f2dd88c7fdca1e554a6b99fa1ffbd2a7a1c41b865700112981f6f52
@@ -144,8 +147,16 @@ jobs:
       # fork could hold a freshly written executable open (ETXTBSY).
       - name: Collect workspace coverage
         run: |
+          echo "Disk before coverage collection:"
+          df -h /
           cargo llvm-cov nextest --workspace --locked --no-report \
             --no-fail-fast --lib --bins --tests
+
+      - name: Report disk after coverage collection
+        if: always()
+        run: |
+          echo "Disk after coverage collection:"
+          df -h /
 
       # [ORB-24096] When a `.profraw` is left truncated (for example, a test
       # process killed while LLVM writes its profile at exit), `llvm-profdata
