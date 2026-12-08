@@ -97,7 +97,7 @@ can.
 
 | Source | Rule |
 |---|---|
-| The option's action | As today for `block_triage`: `reject`, `land` and `archive` are `irreversible`, `dismiss` is `routine`, a requeue or a rewrite is `reversible` (`DecisionRequest::new`, `request/model.rs`) |
+| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible` |
 | The gate | As today: `review_approval` is `irreversible`; `proposed_approval`, `pilot_admission`, `resident_authority`, `script_grant`, `plugin_request` and `consensus_call` are `authority` |
 | The task's tags | New. A request on a task tagged `design`, `breaking-change` or `security` is `direction` as a whole, whatever its answers say |
 | The asker | For `agent_request`: one kind per option, as `risk_tier` is declared today. Omitted stays `unknown` |
