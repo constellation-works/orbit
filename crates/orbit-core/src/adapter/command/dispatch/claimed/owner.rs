@@ -698,6 +698,11 @@ pub(in crate::adapter::command::dispatch) fn execute_brokered(
     input: Value,
     session: ToolSessionContext,
 ) -> Result<Value, OrbitError> {
+    if matches!(tool, TASK_ADD | PUT)
+        && let Some(run_id) = run.job_run_id.as_deref()
+    {
+        crate::app::run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+    }
     let object = input
         .as_object()
         .ok_or_else(|| OrbitError::InvalidInput("request input must be an object".into()))?;

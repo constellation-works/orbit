@@ -26,7 +26,8 @@ proposed, tested against what happened, recorded, and removed when it no longer 
 result. Automation already proposes pilot fixes. What has been missing is the test, the record
 and the removal ([The standing loop](#the-standing-loop)).
 
-**Status.** The operator approved this design on 2026-12-07 ([ORB-33786]); nothing here is built.
+**Status.** The operator approved this design on 2026-12-07 ([ORB-33786]). The fixture suite
+and runner are implemented. The live baseline and later delivery steps are pending.
 Every number is measured at `48960ebe0a` (agent-main,
 2026-12-07) unless marked as an estimate.
 
@@ -353,8 +354,9 @@ About 40 to start, one per origin task named in the tables above.
   prose is cut and its fix moves to code.
 
 The suite is also what makes a later removal safe, which is what the 2026-10-24 shortening lacked.
-It needs a runner; the eval-harness feature is at `designing` and replays implementations, so the
-runner is either its first slice or a small job of its own.
+The suite uses a [standalone pilot job](../4_decisions.md#origin-fixtures-use-a-standalone-pilot-job).
+The [contributor guide](../../../development/validation-and-ci.md#pilot-origin-fixtures) gives the
+baseline and comparison commands.
 
 ### Paired shadow run
 

@@ -72,6 +72,8 @@ pub mod review_gate;
 
 mod scratch_target;
 
+pub(crate) mod unmet_criteria;
+
 mod validation_log;
 
 mod validation_scope;
@@ -121,6 +123,7 @@ pub use pr_answers::{CheckState, PullRequestStatus, classify_rollup_context};
 pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
 pub(crate) use resume::reconcile_resumed_failure_handoff;
+pub(crate) use unmet_criteria::record_implementer_unmet_criteria;
 pub(super) use worktree::setup_worktree;
 pub use worktree::{
     DependencyDeliveryEvidence, DependencyDeliveryScan, WORKTREE_IDENTITY_INPUT_KEYS,

@@ -227,7 +227,8 @@ else:
 
     def prepare_ci(self):
         source = (SCRIPTS / "ci-guardrails.sh").read_text()
-        for relative in re.findall(r'\$repo_root/((?:scripts|docs/standards)/[\w.-]+)', source):
+        guard_dirs = "scripts|docs/standards|tools/pilot-fixtures"
+        for relative in re.findall(rf'\$repo_root/((?:{guard_dirs})/[\w.-]+)', source):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             self.write_executable(path,
@@ -432,7 +433,9 @@ exec {shlex.quote(sys.executable)} "$@"
                      ".config/nextest.toml",
                      "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
                      "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
-                     "plugin/new.json", ".cargo/config.toml"):
+                     "plugin/new.json", ".cargo/config.toml", "tools/pilot-fixtures/cases.yaml",
+                     "crates/orbit-core/assets/activities/task_pilot.yaml",
+                     "docs/design/task-pilot/specs/instruction-core.md"):
             with self.subTest(path=path):
                 target = self.root / path
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -440,6 +443,7 @@ exec {shlex.quote(sys.executable)} "$@"
                 result = self.run_guard("ci-guardrails.sh", "--fast")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_self_tests(True)
+                self.assertTrue((self.guard_calls / "test-pilot-fixtures.py").is_file())
                 target.unlink()
         # Test the tracked path query independently of untracked inputs.
         target = self.scripts / "test-build-budget.sh"

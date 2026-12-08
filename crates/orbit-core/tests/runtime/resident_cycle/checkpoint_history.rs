@@ -1059,3 +1059,76 @@ fn resident_quota_continuation_guidance_matches_in_shipped_references() {
         }
     }
 }
+
+#[test]
+fn resident_consensus_instructions_raise_decisions_through_the_family_action() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    let reference =
+        include_str!("../../../assets/skills/orbit/references/tool-surface-decisions.md");
+    for (name, text) in [
+        ("resident_cycle.yaml", activity),
+        ("tool-surface-decisions.md", reference),
+    ] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            text.contains("`orbit.decision` action `raise`"),
+            "{name} must raise a decision with `orbit.decision` action `raise`"
+        );
+        assert!(
+            !text.contains("orbit.decision.raise"),
+            "{name} must not call `orbit.decision.raise`; the tool is not callable by that name"
+        );
+    }
+}
+
+#[test]
+fn resident_cycle_escalate_states_blocked_by_holds_admission() {
+    let core = include_str!("../../../assets/skills/orbit/references/resident-cycle-escalate.md");
+    let plugin =
+        include_str!("../../../../../plugin/skills/orbit/references/resident-cycle-escalate.md");
+    assert_eq!(core, plugin, "the plugin copy must match the shipped copy");
+    // Wrapped lines read as one sentence, so match on joined words.
+    let text = core.split_whitespace().collect::<Vec<_>>().join(" ");
+    // `dependencies` and `blocked_by` are the same prerequisite edge
+    // (`Task::dependencies` reads `BlockedBy` relations) and both hold drain
+    // admission, so the reference must never call `blocked_by` non-blocking.
+    assert!(
+        !text.contains("does not hold admission"),
+        "resident-cycle-escalate.md must not claim `blocked_by` does not hold admission"
+    );
+    for needle in [
+        "`dependencies` and a `blocked_by` entry in `relations` represent the same admission-holding prerequisite edge",
+        "supply each prerequisite once, in one of the two fields, not both",
+        "Link anything else that does not gate admission with `related_to`",
+    ] {
+        assert!(
+            text.contains(needle),
+            "resident-cycle-escalate.md must state that `blocked_by` holds admission: {needle}"
+        );
+    }
+}
+
+#[test]
+fn task_fields_relations_does_not_list_blocked_by_as_inert() {
+    let core = include_str!("../../../assets/skills/orbit/references/task-fields-relations.md");
+    let plugin =
+        include_str!("../../../../../plugin/skills/orbit/references/task-fields-relations.md");
+    assert_eq!(core, plugin, "the plugin copy must match the shipped copy");
+    // Wrapped lines read as one sentence, so match on joined words.
+    let text = core.split_whitespace().collect::<Vec<_>>().join(" ");
+    // `blocked_by` is the same prerequisite edge a `dependencies` entry writes
+    // (`Task::dependencies` reads `BlockedBy` relations), so the tracked-but-inert
+    // list must not name it; the dedicated `blocked_by` bullet keeps covering it.
+    assert!(
+        !text.contains("`produces`, `blocked_by`"),
+        "task-fields-relations.md must not list `blocked_by` among the inert relation types"
+    );
+    assert!(
+        text.contains("Other types (`produces`, `child_of`"),
+        "task-fields-relations.md must keep the inert list without `blocked_by`"
+    );
+    assert!(
+        text.contains("A `blocked_by` entry is the same prerequisite edge"),
+        "task-fields-relations.md must keep the `blocked_by` same-edge guidance"
+    );
+}

@@ -5,8 +5,9 @@ use orbit_common::OrbitError;
 use orbit_config::ConsensusQuorum;
 use orbit_store::ConsensusLease;
 use orbit_types::task::{
-    CONSENSUS_CALL_DECLINE, DECISION_ANSWERED_EVENT, DECISION_REOPENED_EVENT, DecisionGate,
-    DecisionRequest, DecisionRequestState, DecisionResolution, TaskHistoryEntry,
+    CONSENSUS_CALL_DECLINE, ConsensusResolutionSource, DECISION_ANSWERED_EVENT,
+    DECISION_REOPENED_EVENT, DecisionGate, DecisionRequest, DecisionRequestState,
+    DecisionResolution, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
     CONSENSUS_BALLOT_EVENT, CONSENSUS_PEER_ACTOR, CONSENSUS_VERDICT_EVENT, ConsensusBallot,
@@ -713,6 +714,9 @@ fn verdict_history(verdict: ConsensusVerdict) -> Vec<TaskHistoryEntry> {
             answer_id: verdict.answer_id,
             answered_by: CONSENSUS_PEER_ACTOR.to_string(),
             provenance: Some(format!("seat {}", verdict.reader)),
+            consensus_source: Some(ConsensusResolutionSource::Seat {
+                seat: verdict.reader,
+            }),
             note: verdict.note,
             answered_at: verdict.at,
             precedent: None,
@@ -771,6 +775,7 @@ fn ballot_history(
             answer_id: ballot.answer_id,
             answered_by: CONSENSUS_PEER_ACTOR.to_string(),
             provenance: Some("quorum panel".into()),
+            consensus_source: Some(ConsensusResolutionSource::QuorumPanel),
             note: None,
             answered_at: ballot.at,
             precedent: None,

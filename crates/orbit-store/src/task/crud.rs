@@ -236,7 +236,9 @@ impl TaskV2Store {
                 from_status: None,
                 to_status: None,
                 operation_id: None,
-                decision: None,
+                decision: Some(orbit_types::task::TaskDecision::ContextCreationAuthorized(
+                    grant,
+                )),
                 surface: None,
                 caller: None,
             });

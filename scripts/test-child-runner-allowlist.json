@@ -63,13 +63,6 @@
     "reason": "Short orbit update --contract --json of the installed binary, used to embed a contract in a fixture script."
   },
   {
-    "path": "crates/orbit-cli/tests/process/worktree_resolution.rs",
-    "function": "doctor_orphan_task_store_repair_deletes_only_confirmed_absent_checkouts",
-    "call": ".output()",
-    "ordinal": 0,
-    "reason": "Isolated --exact child via the StdCommand alias, then assert_child_test_passed. Classic hand-rolled runner, baselined until migrated."
-  },
-  {
     "path": "crates/orbit-cli/tests/support/secret_sinks.rs",
     "function": "seeded_secrets_stay_out_of_persistence_logs_and_children",
     "call": ".spawn()",

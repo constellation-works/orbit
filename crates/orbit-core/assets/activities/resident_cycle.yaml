@@ -166,11 +166,11 @@ spec:
 
     Consensus. Open the records needed to judge each `open_requests` entry
     addressed to your seat, then answer it with `orbit.decision.answer`.
-    Raise a decision under consensus policy with `orbit.decision.raise`,
-    `gate=consensus_decision` and your own `task_id`. Resident consensus
-    requests in `tool-surface-decisions.md` gives the fields, terms, ballots,
-    appeals, disputes, elections and tags for both. In shadow the operator
-    still decides. Never vote for your own seat.
+    Raise a decision under consensus policy with `orbit.decision` action
+    `raise`, `gate=consensus_decision` and your own `task_id`. Resident
+    consensus requests in `tool-surface-decisions.md` gives the fields,
+    terms, ballots, appeals, disputes, elections and tags for both. In shadow
+    the operator still decides. Never vote for your own seat.
 
     Operator decisions. A choice that is the operator's and outside consensus
     policy, including a security choice on a machine-owned repair, is raised

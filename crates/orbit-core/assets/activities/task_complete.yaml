@@ -11,7 +11,9 @@ spec:
     backlog approval or skip delivery. A planned task whose complexity, type
     or tags match a `completion.hold` rule stays in review instead, reported
     in `held_task_ids` with the hold; path rules are decided by the route
-    before its merge.
+    before its merge. A task whose implementer handed off an acceptance
+    criterion unmet or partly met stays in review too, reported in
+    `unmet_criteria_task_ids` with the reason recorded on the task.
   input_schema_json:
     type: object
     required: [job_run_id]
@@ -53,6 +55,14 @@ spec:
           type: string
       completion_hold:
         type: [object, "null"]
+      owed_task_ids:
+        type: array
+        items:
+          type: string
+      unmet_criteria_task_ids:
+        type: array
+        items:
+          type: string
       authorization:
         type: string
   action: task_complete

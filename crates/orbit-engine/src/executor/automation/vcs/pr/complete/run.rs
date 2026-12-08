@@ -272,6 +272,7 @@ where
         "merge": merge_outcome,
         "completed_task_ids": completion["completed_task_ids"],
         "skipped_task_ids": completion["skipped_task_ids"],
+        "unmet_criteria_task_ids": completion["unmet_criteria_task_ids"],
         "authorization": completion["authorization"],
     }))
 }

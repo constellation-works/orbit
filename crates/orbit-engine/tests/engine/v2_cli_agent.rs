@@ -47,6 +47,8 @@ mod tag_instructions;
 mod task_identity;
 #[cfg(unix)]
 mod truncated_envelope;
+#[cfg(unix)]
+mod unmet_criteria;
 
 use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
 use orbit_engine::activity_job::{

@@ -448,6 +448,7 @@ fn an_active_member_settles_when_its_request_is_answered() {
                     answer_id: "1".into(),
                     answered_by: "human:operator".into(),
                     provenance: None,
+                    consensus_source: None,
                     note: None,
                     answered_at: Utc::now(),
                     precedent: None,

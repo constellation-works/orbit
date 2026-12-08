@@ -2,6 +2,7 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_types::task::ConsensusResolutionSource;
 use orbit_types::workflow::{CONSENSUS_PEER_ACTOR, ConsensusList, ResidentComment};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -248,7 +249,8 @@ pub fn resident_digest(rt: &OrbitRuntime, since: Option<&str>) -> Result<Value, 
         if let Some(panel) = &route.panel
             && let Some(resolution) = request.resolution.as_ref()
             && resolution.answered_by == CONSENSUS_PEER_ACTOR
-            && resolution.provenance.as_deref() == Some("quorum panel")
+            && resolution.consensus_resolution_source()
+                == Some(ConsensusResolutionSource::QuorumPanel)
             && resolution.answered_at >= start
         {
             settlements.push((

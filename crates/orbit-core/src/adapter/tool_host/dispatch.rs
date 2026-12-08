@@ -253,6 +253,13 @@ fn execute_admitted(
         reservation_owner,
         activity,
     } = caller;
+    if session_context.worker_invocation.is_some()
+        && let OrbitBuiltinAction::Task(verb) = action
+        && task_verb_mutation_name(verb, &input).is_some()
+        && let Some(run_id) = task_scope.run_id.as_deref()
+    {
+        run::ensure_run_not_terminal(runtime.stores().jobs(), run_id)?;
+    }
     if let Some(mut result) =
         super::worker_tools::execute(runtime, session_context, action, &input)?
     {

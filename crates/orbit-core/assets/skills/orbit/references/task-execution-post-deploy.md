@@ -23,7 +23,8 @@ target. `candidate_evidence` is optional. The entry has no status field.
 
 The implement step admits each entry against the pilot's finding, with the
 host it names, and fails the step for an owed criterion the pilot did not type.
-Every other unmet criterion fails as before. An owner run records the admitted
+Any other criterion owed this way fails the step; report it in
+`unmet_criteria` instead. An owner run records the admitted
 entries as a `post_deploy_owed` history event; a claimed leaf carries them in
 its typed handoff, which the owner checks again before it accepts it.
 

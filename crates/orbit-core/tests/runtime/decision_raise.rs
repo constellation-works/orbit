@@ -948,6 +948,7 @@ fn seed_pending_apply(
         answer_id: "accept".into(),
         answered_by: "human:operator".into(),
         provenance: None,
+        consensus_source: None,
         note: None,
         answered_at,
         precedent: None,

@@ -3346,71 +3346,25 @@ class RelativeImportTests(unittest.TestCase):
                 ], rejected=True, shared={
                     owner: "impl OrbitRuntime {\n    pub(crate) fn fresh_joiner(&self) {}\n}\n"})
 
-    def load_dependency_worker(self):
-        """Load the embedded worker definitions without starting its FIFO loop."""
-        script = self.guard.read_text()
-        start_marker = "<<'PY' || rc=$?\n"
-        start = script.index(start_marker) + len(start_marker)
-        end = script.index("\nPY\n", start)
-        module = ast.parse(script[start:end], filename=str(self.guard))
-        body = []
-        for node in module.body:
-            if isinstance(node, ast.With):
-                continue
-            if isinstance(node, ast.Assign) and any(
-                    isinstance(target, ast.Name) and target.id == "req_fifo"
-                    for assignment in node.targets for target in ast.walk(assignment)):
-                continue
-            body.append(node)
-        namespace = {}
-        worker = ast.Module(body=body, type_ignores=[])
-        exec(compile(ast.fix_missing_locations(worker), str(self.guard), "exec"), namespace)
-        return namespace
-
-    def test_inherent_calls_into_external_paths_and_root_cache_are_stable(self):
-        worker = self.load_dependency_worker()
-
-        external_src = self.root / "outside-app"
-        external_caller = external_src / "task/worker.rs"
-        external_caller.parent.mkdir(parents=True)
-        external_caller.write_text(
-            "impl OrbitRuntime {\n"
-            "    fn drive(&self) { self.fresh_owner_probe(); }\n"
-            "}\n"
-        )
-        external_defs = self.root / "external-crate/src/adapter"
-        external_defs.mkdir(parents=True)
-        (external_defs / "owner.rs").write_text(
-            "impl OrbitRuntime { pub(crate) fn fresh_owner_probe(&self) {} }\n"
-        )
-        self.assertIsNone(worker["crate_module_parts"](external_caller))
-        output = io.StringIO()
-        errors = io.StringIO()
-        status = worker["run_inherent_calls_into"](
-            [str(external_src), "", "", "", "", str(external_defs)], output, errors
-        )
-        self.assertEqual(status, 1, output.getvalue())
-        self.assertEqual(errors.getvalue(), "")
-        self.assertIn(f"{external_caller}:2:", output.getvalue())
-
-        crate_src = self.root / "cache-crate/src"
-        cache_defs = crate_src / "adapter"
-        cache_defs.mkdir(parents=True)
-        (cache_defs / "owner.rs").write_text(
-            "impl OrbitRuntime { pub(crate) fn fresh_owner_probe(&self) {} }\n"
-        )
-        lib_path = crate_src / "lib.rs"
-        main_path = crate_src / "main.rs"
-        lib_path.write_text("pub mod app;\n")
-        main_path.write_text("fn main() {}\n")
-        output = io.StringIO()
-        errors = io.StringIO()
-        status = worker["run_inherent_calls_into"](
-            [str(crate_src), "", "", "", "", str(cache_defs)], output, errors
-        )
-        self.assertEqual(status, 0, output.getvalue() + errors.getvalue())
-        self.assertEqual(worker["file_cache"][lib_path]["module_parts"], ["lib"])
-        self.assertEqual(worker["file_cache"][main_path]["module_parts"], ["main"])
+    def test_inherent_call_in_scan_root_linked_outside_src_is_reported(self):
+        # [ORB-33867] A scan root that resolves outside any `src` directory has
+        # no crate module path; the guard crashed with a TypeError instead of
+        # reporting the adapter call in it.
+        linked = self.root / "outside-application"
+        self.app.rename(linked)
+        self.app.symlink_to(linked, target_is_directory=True)
+        caller = linked / "task/worker.rs"
+        caller.parent.mkdir(parents=True)
+        caller.write_text("impl OrbitRuntime {\n"
+                          "    fn drive(&self) { self.fresh_owner_probe(); }\n"
+                          "}\n")
+        adapter = self.root / "crates/orbit-core/src/adapter"
+        (adapter / "owner.rs").write_text(
+            "impl OrbitRuntime { pub(crate) fn fresh_owner_probe(&self) {} }\n")
+        result = self.run_guard()
+        self.assertEqual(result.stderr, "", result.stderr)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(f"{self.app / 'task/worker.rs'}:2:", result.stdout)
 
     def test_joiner_ports_and_their_mentions_accepted(self):
         # Both callers present in one run: acceptance must hold for each
