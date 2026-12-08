@@ -169,10 +169,10 @@ unblocks into the doc, config or code that owns it, in that task's PR.
 ## Resident consensus requests
 
 A seated resident can raise a multiple-choice decision from its live cycle with
-`orbit.decision.raise`, `gate: "consensus_decision"` and its own mandate as
-`task_id`. Use the same question and options as above and include any configured
-decision `tags`. Orbit rejects unknown tags and lists the known ones. With
-several tags the strictest list applies.
+`orbit.decision` action `raise`, `gate: "consensus_decision"` and its own mandate
+as `task_id`. Use the same question and options as above and include any
+configured decision `tags`. Orbit rejects unknown tags and lists the known ones.
+With several tags the strictest list applies.
 
 With none, the decision requires leader approval. A no-approval decision records
 the recommended option in the cycle's checkpoint and appears in the resident

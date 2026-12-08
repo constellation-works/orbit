@@ -65,10 +65,10 @@ runs in covered workspaces. Grant `config` to let it set one configuration key
 in a covered workspace, held for leader approval and never a key on the
 consensus floor.
 
-Grant `auto_task` to authorize `orbit.auto_task.add` and
-`orbit.auto_task.update` for definitions in covered workspaces. Add creates a
-definition and update edits one; neither immediately mints a task. Both default
-to leader approval, and the cycle activity's tool policy must also admit the
+Grant `auto_task` to authorize `orbit.auto_task` actions `add` and `update` for
+definitions in covered workspaces. Add creates a definition and update edits
+one; neither immediately mints a task. Both default to leader approval, and the
+cycle activity's tool policy must also admit the
 call before it reaches the broker.
 
 Grant `promote_held` to let a mandate approve eligible `no-auto-approve`
