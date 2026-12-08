@@ -21,6 +21,8 @@ related_artifacts: [ORB-33412]
 
 **Recorded:** 2026-12-07 · [ORB-33412]
 
+**Principles:** CP-1 and CP-2 decided it. CP-1 over CP-3: no record is rewritten to follow a rename, so an id keeps the spelling of a name the workspace no longer carries.
+
 **Code anchors:**
 - `crates/orbit-types/src/workspace/registry.rs::Workspace`
 - `crates/orbit-registry/src/workspace_registry/catalog/lookup.rs::resolve_logical_workspace_with_forward`
@@ -44,6 +46,8 @@ Cost: the raw `ws_<old>` identifier keeps its original spelling permanently acro
 ## Update host routine state on rename rather than switching routine source_workspace to workspace id
 
 **Recorded:** 2026-12-07 · [ORB-33412]
+
+**Principles:** CP-1, CP-2 and CP-4 decided it. CP-1 over CP-3: breakers and attention items must match their routine at once, though other machines keep their local name until reconciled.
 
 **Code anchors:**
 - `crates/orbit-core/src/app/workspace/registry.rs::rename`
